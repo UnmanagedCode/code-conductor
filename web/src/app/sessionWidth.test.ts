@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SESSION_WIDTH_MIN } from './sessionWidthScale';
 
 const KEY = 'code-conductor:session-column';
@@ -91,5 +91,45 @@ describe('the session width setting', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('in a sidebar-less shell', () => {
+  const RESIZABLE = '{"width":896,"full":false}';
+  afterEach(async () => {
+    const f = await import('@shared/focus');
+    f.setFocus(null);
+    f.setPageFocus(null);
+  });
+
+  it('reads Full while sidebar-less and the stored setting again after, never writing it', async () => {
+    // Invariant: the effective setting is Full under focus; the store and storage are untouched and the choice returns when focus ends.
+    localStorage.setItem(KEY, RESIZABLE);
+    const m = await fresh();
+    const { setPageFocus } = await import('@shared/focus');
+    expect(m.effectiveSessionWidthState(), 'control: no focus').toEqual({ width: 896, full: false });
+    setPageFocus({ sessionId: 's' });
+    expect(m.effectiveSessionWidthState()).toEqual({ width: 896, full: true });
+    expect(m.sessionWidthStore.get()).toEqual({ width: 896, full: false });
+    expect(localStorage.getItem(KEY)).toBe(RESIZABLE);
+    setPageFocus(null);
+    expect(m.effectiveSessionWidthState()).toEqual({ width: 896, full: false });
+    expect(localStorage.getItem(KEY)).toBe(RESIZABLE);
+  });
+
+  it('subscribeEffectiveSessionWidth notifies on a focus change and on a setting change; the unsubscribe stops both', async () => {
+    // Invariant: both sources notify, so a server focus arriving late republishes.
+    const m = await fresh();
+    const { setFocus } = await import('@shared/focus');
+    const fn = vi.fn();
+    const off = m.subscribeEffectiveSessionWidth(fn);
+    setFocus({ sessionId: 's' });
+    expect(fn, 'a focus change').toHaveBeenCalledTimes(1);
+    m.setSessionWidth(1024);
+    expect(fn, 'a setting change').toHaveBeenCalledTimes(2);
+    off();
+    setFocus(null);
+    m.setSessionWidth(900);
+    expect(fn, 'after the unsubscribe').toHaveBeenCalledTimes(2);
   });
 });

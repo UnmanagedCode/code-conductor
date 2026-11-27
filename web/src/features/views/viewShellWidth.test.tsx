@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setPageFocus } from '@shared/focus';
 import { setSessionFull, setSessionWidth } from '@/app/sessionWidth';
 import { ViewShell } from './ViewShell';
 import { CostsView } from './CostsView';
@@ -41,5 +42,20 @@ describe('full-page views follow the session width', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
     render(<TooltipProvider><CostsView /></TooltipProvider>);
     followsSetting('main[data-view="costs"] [data-session-width]');
+  });
+});
+
+describe('a sidebar-less shell', () => {
+  afterEach(() => { act(() => setPageFocus(null)); });
+
+  it("renders the view's box at Full, whatever the stored setting", () => {
+    // Invariant: full-page views follow the setting in effect, which is Full where there is no sidebar.
+    act(() => setSessionWidth(896));
+    render(<TooltipProvider><ViewShell title="T" data-view="costs">body</ViewShell></TooltipProvider>);
+    const box = document.querySelector<HTMLElement>('main[data-view] [data-session-width]')!;
+    expect(box.dataset.sessionWidth, 'control: no focus').toBe('896');
+    act(() => setPageFocus({ sessionId: 's' }));
+    expect(box.dataset.sessionWidth).toBe('full');
+    expect(box.style.maxWidth).toBe('none');
   });
 });

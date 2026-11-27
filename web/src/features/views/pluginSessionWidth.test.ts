@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DockMode } from './dockLayout';
 
 const KEY = 'code-conductor:session-column';
@@ -133,5 +133,38 @@ describe('in the side pane', () => {
     expect(published(), 'Full while hidden after full').toBe('none');
     w.setSessionFull(false);
     expect(published(), 'Resizable while hidden after full').toBe('1024px');
+  });
+});
+
+describe('in a sidebar-less shell', () => {
+  afterEach(async () => {
+    const f = await import('@shared/focus');
+    f.setFocus(null);
+    f.setPageFocus(null);
+  });
+
+  it('a sidebar-less shell publishes none in the full view, whatever the setting', async () => {
+    // Invariant: the plugin pages are told Full where there is no sidebar, and the stored width returns with the sidebar.
+    vi.resetModules();
+    localStorage.setItem(KEY, RESIZABLE);
+    const { setPageFocus } = await import('@shared/focus');
+    setPageFocus({ sessionId: 's' });
+    const { startPluginSessionWidth } = await import('./pluginSessionWidth');
+    const { dockModeStore } = await import('./dock');
+    startPluginSessionWidth();
+    dockModeStore.set({ mode: 'full' });
+    expect(published()).toBe('none');
+    setPageFocus(null);
+    expect(published()).toBe('896px');
+  });
+
+  it('a focus that arrives after start republishes none', async () => {
+    // Invariant: a server focus lands after first render and reaches the plugin pages live.
+    const w = await boot(RESIZABLE);
+    w.mode('full');
+    expect(published(), 'control: before the focus').toBe('896px');
+    const { setFocus } = await import('@shared/focus');
+    setFocus({ sessionId: 's' });
+    expect(published()).toBe('none');
   });
 });
