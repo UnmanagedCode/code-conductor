@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { createStore, useStore } from '@/state/createStore';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
+import { isSidebarless, subscribeSidebarless, useSidebarless } from '@/state/focus';
 import {
   SESSION_WIDTH_DEFAULT, SESSION_WIDTH_GUTTER, clampSessionWidth, parseSessionWidth, sessionWidthKey,
   type SessionWidthState,
@@ -42,14 +43,34 @@ export function resetSessionWidth() {
   setSessionWidth(SESSION_WIDTH_DEFAULT);
 }
 
+const effective = (s: SessionWidthState, sidebarless: boolean): SessionWidthState => (sidebarless ? { ...s, full: true } : s);
+
+/** The setting the column renders: the stored one, or Full in a sidebar-less shell (it has no control to change it). Derived on read; the stored setting is never written. */
+export function effectiveSessionWidthState(): SessionWidthState {
+  return effective(sessionWidthStore.get(), isSidebarless());
+}
+
+/** Notified when the effective setting may have changed: a committed setting change or a sidebar-less change. Returns the unsubscribe. */
+export function subscribeEffectiveSessionWidth(fn: () => void): () => void {
+  const offs = [sessionWidthStore.subscribe(fn), subscribeSidebarless(fn)];
+  return () => { for (const off of offs) off(); };
+}
+
+/** The effective setting as a hook. */
+export function useEffectiveSessionWidth(): SessionWidthState {
+  const width = useStore(sessionWidthStore, (s) => s.width);
+  const storedFull = useStore(sessionWidthStore, (s) => s.full);
+  const sidebarless = useSidebarless();
+  return useMemo(() => effective({ width, full: storedFull }, sidebarless), [width, storedFull, sidebarless]);
+}
+
 /**
  * The props every width box carries: the e2e hook and the width cap. The session column keeps a gutter clear per side on
  * desktop, which keeps its edge handles off the dock divider, the sidebar handle and the scrollbar. Full-page views have
  * no handles and pass `gutter: false` for the plain cap.
  */
 export function useSessionColumn({ gutter = true }: { gutter?: boolean } = {}) {
-  const width = useStore(sessionWidthStore, (s) => s.width);
-  const full = useStore(sessionWidthStore, (s) => s.full);
+  const { width, full } = useEffectiveSessionWidth();
   const live = useStore(sessionWidthDragStore, (s) => s.live);
   const desktop = useMediaQuery(WIDE_QUERY);
   return useMemo(() => {

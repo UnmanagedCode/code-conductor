@@ -11,6 +11,7 @@ vi.mock('@shared/ws', () => ({
 vi.mock('@/features/composer/Composer', () => ({ Composer: () => <div /> }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setPageFocus } from '@shared/focus';
 import { appStore } from '@/state/app';
 import { setSessionFull, setSessionWidth } from '@/app/sessionWidth';
 import { SESSION_WIDTH_MIN } from '@/app/sessionWidthScale';
@@ -217,5 +218,21 @@ describe('the session width handles', () => {
     expect('resizing' in document.body.dataset).toBe(true);
     act(() => setSessionFull(true));
     expect('resizing' in document.body.dataset).toBe(false);
+  });
+});
+
+describe('a sidebar-less shell', () => {
+  afterEach(() => { act(() => setPageFocus(null)); });
+
+  it('renders no handles under a Resizable setting, and the handles are there without focus', () => {
+    // Invariant: a shell with no sidebar has no width control, so no handles, whatever the stored setting.
+    mount();
+    expect(layer(), 'control: handles without focus').not.toBeNull();
+    cleanup();
+    act(() => setPageFocus({ sessionId: 'sess-A' }));
+    mount();
+    expect(layer()).toBeNull();
+    expect(document.querySelectorAll('[data-session-handle]')).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(KEY) ?? '{"full":false}').full).toBe(false);
   });
 });

@@ -1,10 +1,9 @@
 import * as React from 'react';
-import { useStore } from '@/state/createStore';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { RESIZE_HANDLE_CLASS, setResizing } from '@/lib/useResizableWidth';
 import { cn } from '@/lib/utils';
 import {
-  resetSessionWidth, sessionWidthDragStore, sessionWidthStore, setSessionWidth, useSessionColumn,
+  resetSessionWidth, sessionWidthDragStore, sessionWidthStore, setSessionWidth, useEffectiveSessionWidth, useSessionColumn,
 } from '@/app/sessionWidth';
 import { dragSessionWidth, fitSessionWidth } from '@/app/sessionWidthScale';
 
@@ -19,7 +18,7 @@ type Drag = { startX: number; start: number; room: number; last: number; moved: 
  */
 export function SessionWidthHandles() {
   const desktop = useMediaQuery(WIDE_QUERY);
-  const full = useStore(sessionWidthStore, (s) => s.full);
+  const { full } = useEffectiveSessionWidth();
   const column = useSessionColumn();
   const layerRef = React.useRef<HTMLDivElement>(null);
   const drag = React.useRef<Drag | null>(null);
@@ -34,7 +33,7 @@ export function SessionWidthHandles() {
     return d;
   }, []);
   const visible = desktop && !full;
-  // Hiding the handles (Full, a drawer viewport) or unmounting them (a session switch) mid-drag drops the body flag and the live width.
+  // Hiding the handles (Full, a sidebar-less shell, a drawer viewport) or unmounting them (a session switch) mid-drag drops the body flag and the live width.
   React.useEffect(() => () => { if (drag.current) end(); }, [visible, end]);
 
   if (!visible) return null;

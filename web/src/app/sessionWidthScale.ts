@@ -53,7 +53,7 @@ export function sessionWidthLabel(s: SessionWidthState): string {
   return s.full ? 'Full' : `Resizable, ${s.width} px`;
 }
 
-/** The `data-session-width` value: the setting, not the rendered width. */
+/** The `data-session-width` value: the setting in effect (`useSessionColumn`), not the rendered width. */
 export function sessionWidthKey(s: SessionWidthState): string {
   return s.full ? 'full' : String(s.width);
 }

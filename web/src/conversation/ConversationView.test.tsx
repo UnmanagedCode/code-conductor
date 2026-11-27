@@ -3,6 +3,8 @@ import { act, fireEvent, render } from '@testing-library/react';
 
 vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: () => {} }));
 
+import { setPageFocus } from '@shared/focus';
+import { setSessionWidth } from '@/app/sessionWidth';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { stickyPrompt } from '@/app/controller';
 import { ConversationView } from './ConversationView';
@@ -142,5 +144,22 @@ describe('pinned prompt', () => {
     touch(scroll, 'touchmove', [{ x: 0, y: 100 - SWIPE_MIN_PX }]);
     expect(reveal).toHaveBeenCalledTimes(1);
     expect(conceal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a sidebar-less shell', () => {
+  afterEach(() => { act(() => { setPageFocus(null); setSessionWidth(768); }); });
+
+  it('renders the transcript list and pin columns at Full', () => {
+    // Invariant: both transcript boxes follow the setting in effect, so they stay aligned with the composer box.
+    act(() => setSessionWidth(896));
+    const { pin, scroll } = mount();
+    const boxes = () => [scroll.firstElementChild, pin.querySelector(':scope > [data-session-width]')] as HTMLElement[];
+    for (const b of boxes()) expect(b.dataset.sessionWidth, 'control: no focus').toBe('896');
+    act(() => setPageFocus({ sessionId: 's' }));
+    for (const b of boxes()) {
+      expect(b.dataset.sessionWidth).toBe('full');
+      expect(b.style.maxWidth).toBe('none');
+    }
   });
 });

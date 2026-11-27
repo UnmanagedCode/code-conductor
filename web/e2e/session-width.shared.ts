@@ -401,3 +401,43 @@ export async function viewsFollowFlow({ page, cc }: Ctx): Promise<void> {
   await expect(page.locator(COSTS_BOX)).toHaveAttribute('data-session-width', String(SESSION_WIDTH_MIN));
   expect(await tileColumns(page), 'the totals do not sit four to a row on a narrow column').toBeLessThan(4);
 }
+
+// Invariants: a sidebar-less (`?focus=`) page renders the column Full (transcript list, bottom box, Settings) with no handles and tells plugin pages `none`; the stored setting is never written; the normal shell still renders it.
+/** Desktop: the same stored Resizable setting, read in the normal shell and in a focused page. */
+export async function focusFullWidthFlow({ page, cc }: Ctx): Promise<void> {
+  test.skip(test.info().project.name !== 'desktop', 'the setting has no visible effect below the desktop layout, so only a desktop tells forced Full from the stored width');
+  const { sessionId } = await spawnSession(cc, 'e2e-session-width-focus');
+  const stored = JSON.stringify({ width: 768, full: false });
+  await page.goto(`/#session=${sessionId}`);
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [COLUMN_KEY, stored] as const);
+  await page.reload();
+  const list = '[data-conversation] [data-session-width]';
+  const body = '[data-session-body]';
+  const near = (a: number, b: number, why: string) => expect(Math.abs(a - b), why).toBeLessThanOrEqual(0.5);
+  const clientWidth = (sel: string) => page.locator(sel).evaluate((e) => e.clientWidth);
+
+  await expect(page.locator(list)).toHaveAttribute('data-session-width', '768');
+  near(await boxWidth(page, list), 768, 'control: the normal shell renders the stored width');
+  await expect(sessionHandle(page, 'left')).toBeVisible();
+  await expect(sessionHandle(page, 'right')).toBeVisible();
+
+  await page.goto(`/?focus=${sessionId}`);
+  await expect(page.locator('[data-session-header]')).toBeVisible();
+  await expect(page.locator('[data-sidebar]')).toHaveCount(0);
+  await expect(page.locator(list)).toHaveAttribute('data-session-width', 'full');
+  near(await boxWidth(page, list), await clientWidth('[data-conversation]'), 'the transcript list fills the scroller');
+  near(await boxWidth(page, '[data-session-body] > div[data-session-width]'), await boxWidth(page, body), 'the bottom box fills the body');
+  await expect(page.locator('[data-session-handle]')).toHaveCount(0);
+  await expect(page.locator('html')).toHaveAttribute('data-cc-session-width', 'none');
+  expect(await page.evaluate((k) => localStorage.getItem(k), COLUMN_KEY), 'the stored setting is untouched').toBe(stored);
+
+  await page.goto(`/?focus=${sessionId}#settings`);
+  await expect(page.locator(SETTINGS_BOX)).toHaveAttribute('data-session-width', 'full');
+  near(await boxWidth(page, SETTINGS_BOX), await clientWidth(SETTINGS_PANE), 'Settings fills its pane');
+
+  await page.goto(`/#session=${sessionId}`);
+  await page.reload();
+  await expect(page.locator(list)).toHaveAttribute('data-session-width', '768');
+  near(await boxWidth(page, list), 768, 'the normal shell is back at the stored width');
+  await expect(sessionHandle(page, 'right')).toBeVisible();
+}

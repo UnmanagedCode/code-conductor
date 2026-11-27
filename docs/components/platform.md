@@ -162,7 +162,7 @@ who wrote a user turn, from in-band text shape plus the event flags (no author f
 
 ## `web/src/features/session/SessionWidthHandles.tsx`
 
-the session column's pointer-only edge handles: an `aria-hidden` overlay (`[data-session-handles]`) mounted last inside `SessionView`'s `[data-session-body]`, with a frame carrying the column's `maxWidth` so the strips sit on the column's edges. The drag's room is read once at `pointerdown` from the transcript scroller's `clientWidth` (the basis every box's `100%` resolves against); the live width goes through `sessionWidthDragStore`, and `setSessionWidth` runs once on release. Behaviour: [features/projects.md](../features/projects.md) → Session width.
+the session column's pointer-only edge handles: an `aria-hidden` overlay (`[data-session-handles]`) mounted last inside `SessionView`'s `[data-session-body]`, with a frame carrying the column's `maxWidth` so the strips sit on the column's edges. The drag's room is read once at `pointerdown` from the transcript scroller's `clientWidth` (the basis every box's `100%` resolves against); the live width goes through `sessionWidthDragStore`, and `setSessionWidth` runs once on release. It renders nothing under Full, a drawer viewport or a sidebar-less shell (`useEffectiveSessionWidth`). Behaviour: [features/projects.md](../features/projects.md) → Session width.
 
 ## `web/src/app/viewport.ts`
 
