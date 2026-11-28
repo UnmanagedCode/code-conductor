@@ -485,6 +485,8 @@ test('Plugins: an update whose post-update command failed relabels the entry up 
   });
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
+  await ui.pluginsTab(page, 'library');
+  await ui.libraryShowInstalled(page, true);
   const entry = ui.libraryEntry(page, `Share ${id}`);
   await ui.libraryAction(entry, 'Update').click();
   // The sentence is the contract here: it is the only text telling the user the backend still runs the old code.
@@ -515,6 +517,7 @@ test('Plugins: Install shows its progress in the entry and the status line, both
   });
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
+  await ui.pluginsTab(page, 'library');
   const entry = ui.libraryEntry(page, `Share ${id}`);
   await ui.libraryAction(entry, 'Install').click();
   await expect(ui.libraryAction(entry, 'Installing…')).toBeDisabled();
@@ -526,7 +529,7 @@ test('Plugins: Install shows its progress in the entry and the status line, both
   release();
   await expect(ui.libraryInstalledAs(entry)).toHaveText(`installed as ${id}`);
   await expect(ui.libraryAction(entry, 'Update')).toBeEnabled();
-  await expect(ui.libraryStatus(page)).toHaveText(/^1\b/);
+  await expect(ui.libraryStatus(page)).toHaveText(`Installed Share ${id}; it is now under Installed`);
   expect(installs).toEqual([id]);
 });
 
@@ -544,6 +547,8 @@ test('Plugins: a failed update keeps Update offered with the error, the pull out
   });
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
+  await ui.pluginsTab(page, 'library');
+  await ui.libraryShowInstalled(page, true);
   const entry = ui.libraryEntry(page, `Share ${id}`);
   const refused = 'git pull failed';
   await ui.libraryAction(entry, 'Update').click();
@@ -615,6 +620,8 @@ test('Plugins: Update all updates one behind entry at a time with its progress i
   }
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
+  await ui.pluginsTab(page, 'library');
+  await ui.libraryShowInstalled(page, true);
   const entryA = ui.libraryEntry(page, `Share ${a}`);
   const entryB = ui.libraryEntry(page, `Share ${b}`);
   const entryC = ui.libraryEntry(page, `Share ${c}`);
@@ -687,6 +694,8 @@ test('Plugins: Update all continues past a failed update, names it in the summar
   }
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
+  await ui.pluginsTab(page, 'library');
+  await ui.libraryShowInstalled(page, true);
   const entryA = ui.libraryEntry(page, `Share ${a}`);
   const entryB = ui.libraryEntry(page, `Share ${b}`);
   const updateAll = ui.libraryUpdateAll(page);

@@ -13,6 +13,7 @@ import { appStore } from '@/state/app';
 import { AboutSection, selfUpdateStore } from './AboutSection';
 import { LogoMark, Wordmark } from '@/components/logo/Logo';
 import { PluginsSection, pluginsStore } from './PluginsSection';
+import { showTab } from './test/pluginsHarness';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { LibraryEntry } from './pluginLogic';
 import { settle } from '@/test/settle';
@@ -339,6 +340,7 @@ describe('About: Update plugins', () => {
       [UPDATE('a')]: () => held.response,
     });
     const plugins = render(<TooltipProvider><PluginsSection /></TooltipProvider>);
+    showTab('library');
     fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
     plugins.unmount();
     render(<AboutSection />);
@@ -355,6 +357,7 @@ describe('About: Update plugins', () => {
     await waitFor(() => expect(pluginButtons()).toEqual([['Updating 1/2…', true]]));
     view.unmount();
     render(<TooltipProvider><PluginsSection /></TooltipProvider>);
+    showTab('library');
     const libraryButton = await screen.findByTitle(/Update every installed library plugin/);
     expect(libraryButton.textContent).toBe('Updating 1/2…');
     expect((libraryButton as HTMLButtonElement).disabled).toBe(true);
@@ -390,6 +393,7 @@ describe('About: Update plugins', () => {
       [UPDATE('a')]: () => held.response,
     });
     render(<TooltipProvider><PluginsSection /></TooltipProvider>);
+    showTab('library');
     fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
     act(() => held.push({ type: 'chunk', text: 'pulling a\n' }));
     await screen.findByText(/pulling a/);

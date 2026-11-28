@@ -219,10 +219,22 @@ test.describe('Settings layout', () => {
         if (p.sidebar !== null) {
           expect(await page.locator('aside[data-sidebar]').evaluate((e) => Math.round(e.getBoundingClientRect().width)), `${at(p)}: the sidebar's width`).toBe(p.sidebar);
         }
-        const r = await page.evaluate(measure, { id, eps: EPS });
-        expect(r.width, `${id} at ${at(p)}: the section's width`).toBeGreaterThan(0);
-        seen.add(id);
-        for (const m of r.violations) violations.push(`${id} @ ${at(p)}: ${m}`);
+        // Plugins is two lists behind tabs; the selected tab persists across points, so each is clicked explicitly.
+        const views = id === 'plugins' ? [{ label: 'plugins (installed)', tab: 'Installed' }, { label: 'plugins (library)', tab: 'Library' }] : [{ label: id, tab: null }];
+        for (const v of views) {
+          if (v.tab) {
+            await page.locator('[data-section="plugins"]').getByRole('tab', { name: new RegExp(`^${v.tab}`) }).click();
+            if (v.tab === 'Library') {
+              const toggle = page.locator('[data-section="plugins"]').getByRole('switch', { name: 'Show installed' });
+              if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
+            }
+            await settle(page, inFlight);
+          }
+          const r = await page.evaluate(measure, { id, eps: EPS });
+          expect(r.width, `${v.label} at ${at(p)}: the section's width`).toBeGreaterThan(0);
+          seen.add(id);
+          for (const m of r.violations) violations.push(`${v.label} @ ${at(p)}: ${m}`);
+        }
       }
     }
     expect([...seen].sort(), 'every nav section was measured').toEqual([...sections].sort());

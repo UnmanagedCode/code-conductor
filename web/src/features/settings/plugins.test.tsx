@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { TooltipProvider } from '@/components/ui/tooltip';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { Skip, Project } from './test/pluginsHarness';
 import { mockFetch, type Call } from './test/fetchMock';
 import { ndjsonStream } from './test/ndjson';
 
@@ -11,16 +11,12 @@ vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () =>
 vi.mock('@shared/capabilities', () => ({ loadCapabilities: vi.fn(), capabilities: vi.fn(() => null) }));
 
 import { loadCapabilities } from '@shared/capabilities';
-import { syncRoute, useRoute } from '@/state/route';
-import { PluginsSection } from './PluginsSection';
 import { pluginsStore } from './PluginsSection'; // step 2
 import type { LibraryEntry, PluginRow } from './pluginLogic';
 import { pluginsChangeStore, pluginsChangedSignal } from './pluginsSignal';
-import { SettingsView } from './SettingsView';
+import { leaveAndReenter, openAt, servePlugins, showTab, switchTo, wrap } from './test/pluginsHarness';
 
 type Stream = ReturnType<typeof ndjsonStream>;
-type Skip = { dir: string; file: string | null; reason: string };
-type Project = { name: string; worktrees: { worktreeName?: string }[] };
 type Final = { type: 'result'; ok: true; result: Record<string, unknown> } | { type: 'result'; ok: false; error: string; tail?: string };
 type Held = { response: Response; release: (json: unknown) => void };
 
@@ -69,16 +65,12 @@ function heldJson(status = 200): Held {
   return held;
 }
 
-/** Routes the three section GETs, Archived, Code Share's install and update streams, plus a test's own routes. */
+/** Routes the section GETs, Archived, Code Share's install and update streams, plus a test's own routes. */
 function serve(extra: Parameters<typeof mockFetch>[0] = {}) {
   streams = [];
-  calls = mockFetch({
-    'GET /api/plugins': () => ({ rows, notices: [] }),
-    'GET /api/projects': () => projects,
-    'GET /api/plugins/library': () => ({ entries: library, skipped }),
+  calls = servePlugins(() => ({ rows, library, skipped, projects }), {
     'POST /api/plugins/library/code-share/install': newStream,
     'POST /api/plugins/library/code-share/update': newStream,
-    'GET /api/archived': () => ({ groups: [] }),
     ...extra,
   });
 }
@@ -116,32 +108,6 @@ const gets = (url: '/api/plugins' | '/api/plugins/library') => calls.filter((c) 
 const posts = (url: string) => calls.filter((c) => c.method === 'POST' && c.url === url);
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 
-const wrap = () => render(<TooltipProvider><PluginsSection /></TooltipProvider>);
-
-function Host() {
-  const route = useRoute();
-  return route.view === 'settings' ? <SettingsView /> : <div data-testid="elsewhere" />;
-}
-function openAt(hash: string) {
-  history.replaceState(null, '', `/${hash}`);
-  syncRoute();
-  return render(<TooltipProvider><Host /></TooltipProvider>);
-}
-const heading = (name: string) => screen.findByRole('heading', { level: 2, name });
-const SECTION_HEADING = { plugins: 'Plugins', archived: 'Archived' } as const;
-type Section = keyof typeof SECTION_HEADING;
-async function switchTo(section: Section) {
-  fireEvent.click(within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', { name: SECTION_HEADING[section] }));
-  expect(location.hash).toBe(`#settings/${section}`);
-  await heading(SECTION_HEADING[section]);
-}
-async function leaveAndReenter(section: Section) {
-  act(() => { history.replaceState(null, '', '/#session=x'); syncRoute(); });
-  expect(document.querySelector('[data-settings-view]')).toBeNull();
-  act(() => { history.replaceState(null, '', `/#settings/${section}`); syncRoute(); });
-  await heading(SECTION_HEADING[section]);
-}
-
 beforeEach(() => {
   rows = [];
   library = [SHARE];
@@ -149,6 +115,7 @@ beforeEach(() => {
   projects = [];
   helds = [];
   pluginsStore.set(PLUGINS0); // step 2
+  pluginsStore.set({ view: { ...PLUGINS0.view, showInstalled: true } });
   vi.mocked(loadCapabilities).mockReset().mockResolvedValue({ remoteSystems: false, voice: false });
   serve();
 });
@@ -166,6 +133,7 @@ describe('Plugins → hook warnings', () => {
   // A failed post-install command does not fail the install: the entry relabels installed while the library line warns, error-toned, with the command output.
   it('an install whose post-install command failed still installs, and warns with the command output', async () => {
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     fireEvent.click(entryButton('code-share', 'Install'));
     const s = await streamAt(0);
@@ -183,6 +151,7 @@ describe('Plugins → hook warnings', () => {
   // A post-install command that ran and passed is no warning: the entry relabels installed, the library line is the load's own muted count, and no output tail shows.
   it('an install whose post-install command ran and passed shows no warning and no command output', async () => {
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     fireEvent.click(entryButton('code-share', 'Install'));
     const s = await streamAt(0);
@@ -190,7 +159,7 @@ describe('Plugins → hook warnings', () => {
     await finish(s, ok({ id: 'code-share', name: 'code-share', postClone: { ran: true, ok: true, code: 0, tail: 'added 12 packages' } }));
     await waitFor(() => expect(entryButtons('code-share')).toEqual(['Update']));
     expect(installedAs('code-share')).toBe('installed as code-share');
-    expect(libLine()).toMatch(/^1\b/);
+    expect(libLine()).toBe('Installed Code Share; it is now under Installed');
     expect(libTone()).toBe('muted');
     expect(tail()).toBe('');
   });
@@ -199,6 +168,7 @@ describe('Plugins → hook warnings', () => {
   it('an update whose post-update command failed still updates, and warns with the command output without claiming the backend kept old code', async () => {
     library = [INSTALLED];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     fireEvent.click(entryButton('code-share', 'Update'));
     const s = await streamAt(0);
@@ -218,6 +188,7 @@ describe('Plugins → hook warnings', () => {
   it('an update whose backend restart failed still updates, and warns with the restart error', async () => {
     library = [INSTALLED];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     fireEvent.click(entryButton('code-share', 'Update'));
     const s = await streamAt(0);
@@ -235,6 +206,7 @@ describe('Plugins → hook warnings', () => {
   it('an update whose post-update command and restart both failed reports the command, not the restart', async () => {
     library = [INSTALLED];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     fireEvent.click(entryButton('code-share', 'Update'));
     const s = await streamAt(0);
@@ -252,6 +224,7 @@ describe('Plugins → hook warnings', () => {
   it('an update whose restart was skipped after a failed post-update command says the backend still runs the old code, with the command output', async () => {
     library = [INSTALLED];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     fireEvent.click(entryButton('code-share', 'Update'));
     const s = await streamAt(0);
@@ -276,6 +249,7 @@ describe('Plugins → library', () => {
       { dir: '/mnt/gone', file: null, reason: 'library dir unreadable: ENOENT' },
     ];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^Skipped 3\b/));
     for (const part of ['/a/broken.json', '/b/broken.json', '/mnt/gone', 'unexpected token', 'ENOENT']) expect(libLine()).toContain(part);
     expect(libTone()).toBe('error');
@@ -286,6 +260,7 @@ describe('Plugins → library', () => {
     rows = [PL, OFF];
     library = [SHARE, OTHER];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^2\b/));
     const v0 = pluginsChangedSignal.version();
     fireEvent.click(entryButton('code-share', 'Install'));
@@ -294,11 +269,13 @@ describe('Plugins → library', () => {
     expect(libLine()).toMatch(/^Installing Code Share\b(?!.*failed)/);
     expect(libTone()).toBe('muted');
     expect(entryButton('other', 'Install').disabled).toBe(true);
+    showTab('installed');
     expect(button('Rescan').disabled).toBe(true);
     expect(button('Start').disabled).toBe(true);
     expect(button('Disable').disabled).toBe(true);
     expect(button('Enable').disabled).toBe(true);
     expect((screen.getByLabelText('Active version of Pl') as HTMLSelectElement).disabled).toBe(true);
+    showTab('library');
     await feed(s, 'Cloning into code-share...\n');
     await waitFor(() => expect(live('code-share')).toContain('Cloning into code-share...'));
 
@@ -307,15 +284,17 @@ describe('Plugins → library', () => {
     await waitFor(() => expect(entryButtons('code-share')).toEqual(['Update']));
     expect(badges('code-share')).toEqual(['installed']);
     expect(installedAs('code-share')).toBe('installed as code-share');
-    expect(libLine()).toMatch(/^2\b/);
+    expect(libLine()).toBe('Installed Code Share; it is now under Installed');
     expect(libTone()).toBe('muted');
     expect(posts('/api/plugins/library/code-share/install').length).toBe(1);
     expect(entryButton('other', 'Install').disabled).toBe(false);
+    showTab('installed');
     expect(button('Rescan').disabled).toBe(false);
     expect(button('Start').disabled).toBe(false);
     expect(button('Disable').disabled).toBe(false);
     expect(button('Enable').disabled).toBe(false);
     expect((screen.getByLabelText('Active version of Pl') as HTMLSelectElement).disabled).toBe(false);
+    showTab('library');
     expect(pluginsChangedSignal.version()).toBe(v0 + 1);
     expect(pluginsChangeStore.get().lastChange).toBeUndefined();
 
@@ -331,6 +310,7 @@ describe('Plugins → library', () => {
     let attempt = 0;
     serve({ 'POST /api/plugins/library/code-share/install': () => (attempt++ === 0 ? { status: 409, json: { error: 'library entry busy', tail: 'lock held' } } : newStream()) });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
 
     fireEvent.click(entryButton('code-share', 'Install'));
@@ -357,7 +337,7 @@ describe('Plugins → library', () => {
     await finish(s1, ok({ id: 'code-share', name: 'code-share', postClone: null }));
     await waitFor(() => expect(entryButtons('code-share')).toEqual(['Update']));
     expect(tail()).toBe('');
-    expect(libLine()).toMatch(/^1\b/);
+    expect(libLine()).toBe('Installed Code Share; it is now under Installed');
     expect(posts('/api/plugins/library/code-share/install').length).toBe(3);
   });
 
@@ -365,6 +345,7 @@ describe('Plugins → library', () => {
   it('a library entry offers Install until installed, Update while behind its origin, and no button once up to date', async () => {
     library = [SHARE, BEHIND, CURRENT];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^3\b/));
     expect(libTone()).toBe('muted');
     expect(entryButtons('code-share')).toEqual(['Install']);
@@ -382,6 +363,7 @@ describe('Plugins → library', () => {
     rows = [SHARE_A, SHARE_B, ELSEWHERE];
     library = [INSTALLED, BEHIND];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^2\b/));
     const g = gets('/api/plugins/library');
     fireEvent.click(entryButton('code-share', 'Update'));
@@ -409,6 +391,7 @@ describe('Plugins → library', () => {
   it('a failed update shows the error and pull output and keeps Update offered with its live log, reloading and announcing nothing; a stream that ends without a result fails too', async () => {
     library = [INSTALLED];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     const v0 = pluginsChangedSignal.version();
     const g = gets('/api/plugins/library');
@@ -463,19 +446,23 @@ describe('Plugins → library', () => {
     library = [INSTALLED];
     serve({ 'POST /api/plugins/rescan': () => ({ ok: true }) });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
 
     fireEvent.click(entryButton('code-share', 'Update'));
     await finish(await streamAt(0), failed('git pull failed'));
     await waitFor(() => expect(libLine()).toMatch(/Code Share.*git pull failed/));
+    showTab('installed');
     fireEvent.click(button('Rescan'));
     expect(posts('/api/plugins/rescan').length).toBe(1);
     await waitFor(() => expect(pluginsLine()).toMatch(/^1\b/));
 
+    showTab('library');
     fireEvent.click(entryButton('code-share', 'Update'));
     library = [UP_TO_DATE];
     await finish(await streamAt(1), ok({ project: 'code-share', postPull: null, restarted: null }));
     await waitFor(() => expect(entryButtons('code-share')).toEqual([]));
+    showTab('installed');
     fireEvent.click(button('Rescan'));
     expect(posts('/api/plugins/rescan').length).toBe(2);
     await waitFor(() => expect(pluginsLine()).toMatch(/^1\b/));
@@ -485,6 +472,7 @@ describe('Plugins → library', () => {
   it('an empty library says so and lists nothing', async () => {
     library = [];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/no library entries/i));
     expect(libTone()).toBe('muted');
     expect(screen.getByTestId('library-list').children.length).toBe(0);
@@ -495,6 +483,7 @@ describe('Plugins → state across remounts', () => {
   // An install still streaming keeps its progress line across a section switch.
   it("an install's progress line survives a section switch while it streams", async () => {
     openAt('#settings/plugins');
+    showTab('library');
     await waitFor(() => expect(entry('code-share')).not.toBeNull());
     fireEvent.click(entryButton('code-share', 'Install'));
     const s = await streamAt(0);
@@ -512,6 +501,7 @@ describe('Plugins → state across remounts', () => {
   // An install that ends after a section switch lands in the section shown: the entry relabels and its warning and output show.
   it('an install that ends after a section switch lands in the section shown: the entry relabels installed and its warning and output show', async () => {
     openAt('#settings/plugins');
+    showTab('library');
     await waitFor(() => expect(entry('code-share')).not.toBeNull());
     fireEvent.click(entryButton('code-share', 'Install'));
     const s = await streamAt(0);
@@ -530,6 +520,7 @@ describe('Plugins → state across remounts', () => {
   // A refused install's message, output and live log survive a section switch; reopening Settings replaces the message with the count and drops the log, keeping the output.
   it("a refused install's message, output and live log survive a section switch; reopening Settings replaces the message and drops the log but keeps the output", async () => {
     openAt('#settings/plugins');
+    showTab('library');
     await waitFor(() => expect(entry('code-share')).not.toBeNull());
     fireEvent.click(entryButton('code-share', 'Install'));
     const s = await streamAt(0);
@@ -557,6 +548,7 @@ describe('Plugins → state across remounts', () => {
   // Reopening Settings while an install streams keeps its progress line and live log (new behaviour, matching About's running update).
   it('an install still streaming when Settings is reopened keeps its progress line and live log', async () => {
     openAt('#settings/plugins');
+    showTab('library');
     await waitFor(() => expect(entry('code-share')).not.toBeNull());
     fireEvent.click(entryButton('code-share', 'Install'));
     const s = await streamAt(0);
@@ -569,7 +561,7 @@ describe('Plugins → state across remounts', () => {
     library = [INSTALLED];
     await finish(s, ok({ id: 'code-share', name: 'code-share', postClone: null }));
     await waitFor(() => expect(entryButtons('code-share')).toEqual(['Update']));
-    expect(libLine()).toMatch(/^1\b/);
+    expect(libLine()).toBe('Installed Code Share; it is now under Installed');
   });
 
   // A refused plugin action's message survives a section switch over the remount's count; reopening Settings replaces it with the plugin count.
@@ -577,8 +569,7 @@ describe('Plugins → state across remounts', () => {
     rows = [OFF];
     serve({ 'POST /api/plugins/off/enable': () => ({ status: 500, json: { error: 'enable boom' } }) });
     openAt('#settings/plugins');
-    await waitFor(() => expect(entry('code-share')).not.toBeNull());
-    fireEvent.click(button('Enable'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable' }));
     await waitFor(() => expect(pluginsLine()).toMatch(/off.*enable boom/));
     expect(pluginsTone()).toBe('error');
 
@@ -601,7 +592,7 @@ describe('Plugins → state across remounts', () => {
     const h = heldJson();
     serve({ 'POST /api/plugins/rescan': () => h.response, 'POST /api/plugins/pl/start': () => ({ ok: true }) });
     openAt('#settings/plugins');
-    await waitFor(() => expect(entry('code-share')).not.toBeNull());
+    await screen.findByRole('button', { name: 'Start' });
     fireEvent.click(button('Rescan'));
     await waitFor(() => expect(pluginsLine()).toMatch(/^Rescanning/));
     await switchTo('archived');
@@ -630,12 +621,15 @@ describe('Plugins → reloads', () => {
     library = [SHARE];
     serve({ 'POST /api/plugins/off/enable': () => ({ status: 500, json: { error: 'enable boom' } }), 'POST /api/plugins/rescan': () => ({ ok: true }) });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     const g = gets('/api/plugins/library');
 
+    showTab('installed');
     fireEvent.click(button('Enable'));
     await waitFor(() => expect(pluginsLine()).toMatch(/off.*enable boom/));
 
+    showTab('library');
     fireEvent.click(entryButton('code-share', 'Install'));
     const s = await streamAt(0);
     await feed(s, 'Cloning into code-share...\n');
@@ -645,8 +639,10 @@ describe('Plugins → reloads', () => {
       expect(entryButtons('code-share')).toEqual(['Update']);
       expect(gets('/api/plugins/library')).toBe(g + 1);
     });
+    showTab('installed');
     expect(pluginsLine()).toMatch(/^1\b/);
     expect(pluginsTone()).toBe('muted');
+    showTab('library');
     expect(live('code-share')).toBe('');
 
     fireEvent.click(entryButton('code-share', 'Update'));
@@ -656,9 +652,11 @@ describe('Plugins → reloads', () => {
     await waitFor(() => expect(libLine()).toMatch(/Code Share.*git pull failed/));
     expect(live('code-share')).toContain('Updating code-share');
 
+    showTab('installed');
     fireEvent.click(button('Rescan'));
     await waitFor(() => expect(posts('/api/plugins/rescan').length).toBe(1));
     await waitFor(() => expect(gets('/api/plugins/library')).toBe(g + 2));
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     expect(libTone()).toBe('muted');
     expect(tail()).toBe('fatal: diverged');
@@ -675,22 +673,26 @@ describe('Plugins → reloads', () => {
       'POST /api/plugins/rescan': () => ({ ok: true }),
     });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     const g = gets('/api/plugins/library');
 
     libraryDown = true;
+    showTab('installed');
     fireEvent.click(button('Rescan'));
     await waitFor(() => expect(pluginsLine()).toMatch(/library unavailable/));
     expect(pluginsTone()).toBe('error');
 
+    showTab('library');
     fireEvent.click(entryButton('code-share', 'Install'));
     await finish(await streamAt(0), ok({ id: 'code-share', name: 'code-share', postClone: null }));
     await waitFor(() => {
       expect(gets('/api/plugins/library')).toBe(g + 2);
       expect(entryButtons('code-share')).toEqual(['Install']);
     });
-    expect(libLine()).toMatch(/^1\b/);
+    expect(libLine()).toBe('Installed Code Share; it is now under Installed');
     expect(libTone()).toBe('muted');
+    showTab('installed');
     expect(pluginsLine()).toMatch(/library unavailable/);
   });
 });
@@ -725,6 +727,7 @@ describe('Plugins → Update all', () => {
   it('Update all is offered disabled when no installed library entry is behind its origin', async () => {
     library = [CURRENT, OTHER, STRAY];
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^3\b/));
     expect(entryButtons('stray')).toEqual(['Install']);
     expect(entryButtons('current')).toEqual([]);
@@ -738,6 +741,7 @@ describe('Plugins → Update all', () => {
     library = [INSTALLED, CURRENT, STRAY, BEHIND];
     serve({ 'POST /api/plugins/library/behind/update': newStream });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^4\b/));
     expect(updateAllButton().textContent).toMatch(/\(2\)/);
     expect(updateAllButton().disabled).toBe(false);
@@ -789,6 +793,7 @@ describe('Plugins → Update all', () => {
     library = [INSTALLED, BEHIND];
     serve({ 'POST /api/plugins/library/behind/update': newStream });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^2\b/));
     const v0 = pluginsChangedSignal.version();
 
@@ -827,6 +832,7 @@ describe('Plugins → Update all', () => {
     library = [INSTALLED, BEHIND];
     serve({ 'POST /api/plugins/library/behind/update': newStream });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^2\b/));
     const v0 = pluginsChangedSignal.version();
 
@@ -855,29 +861,33 @@ describe('Plugins → Update all', () => {
     library = [INSTALLED, BEHIND, OTHER];
     serve({ 'POST /api/plugins/library/behind/update': newStream });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^3\b/));
     fireEvent.click(updateAllButton());
     const s0 = await streamAt(0);
     await waitFor(() => expect(updateAllButton().textContent).toMatch(/1\/2/));
+    expect(entryButton('other', 'Install').disabled).toBe(true);
+    expect(entryButton('behind', 'Update').disabled).toBe(true);
+    showTab('installed');
     expect(button('Rescan').disabled).toBe(true);
     expect(button('Start').disabled).toBe(true);
     expect(button('Disable').disabled).toBe(true);
     expect(button('Enable').disabled).toBe(true);
     expect((screen.getByLabelText('Active version of Pl') as HTMLSelectElement).disabled).toBe(true);
-    expect(entryButton('other', 'Install').disabled).toBe(true);
-    expect(entryButton('behind', 'Update').disabled).toBe(true);
+    showTab('library');
 
     await finish(s0, ok({ project: 'code-share', postPull: null, restarted: null }));
     const s1 = await streamAt(1);
     library = [UP_TO_DATE, CAUGHT_UP, OTHER];
     await finish(s1, ok({ project: 'behind', postPull: null, restarted: null }));
     await waitFor(() => expect(libLine()).toMatch(/Updated 2 of 2/));
+    expect(entryButton('other', 'Install').disabled).toBe(false);
+    showTab('installed');
     expect(button('Rescan').disabled).toBe(false);
     expect(button('Start').disabled).toBe(false);
     expect(button('Disable').disabled).toBe(false);
     expect(button('Enable').disabled).toBe(false);
     expect((screen.getByLabelText('Active version of Pl') as HTMLSelectElement).disabled).toBe(false);
-    expect(entryButton('other', 'Install').disabled).toBe(false);
   });
 
   // A section switch or a reopened Settings mid-run reloads the lists but re-arms neither Update all nor any entry; the progress line and the live log stay, and the run lands in the section shown.
@@ -885,6 +895,7 @@ describe('Plugins → Update all', () => {
     library = [INSTALLED, BEHIND];
     serve({ 'POST /api/plugins/library/behind/update': newStream });
     openAt('#settings/plugins');
+    showTab('library');
     await waitFor(() => expect(entry('code-share')).not.toBeNull());
     fireEvent.click(updateAllButton());
     const s0 = await streamAt(0);
@@ -924,6 +935,7 @@ describe('Plugins → Update all', () => {
     const h = heldJson();
     serve({ 'POST /api/plugins/library/behind/update': newStream, 'POST /api/plugins/rescan': () => h.response });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^2\b/));
 
     fireEvent.click(entryButton('code-share', 'Update'));
@@ -936,8 +948,10 @@ describe('Plugins → Update all', () => {
     await waitFor(() => expect(updateAllButton().textContent).toMatch(/\(1\)/));
     expect(posts('/api/plugins/library/behind/update').length).toBe(0);
 
+    showTab('installed');
     fireEvent.click(button('Rescan'));
     await waitFor(() => expect(pluginsLine()).toMatch(/^Rescanning/));
+    showTab('library');
     expect(updateAllButton().disabled).toBe(true);
     fireEvent.click(updateAllButton());
     await act(async () => {});
@@ -946,7 +960,9 @@ describe('Plugins → Update all', () => {
     expect(libLine()).toMatch(/^2\b/);
 
     await act(async () => h.release({ ok: true }));
+    showTab('installed');
     await waitFor(() => expect(pluginsLine()).toMatch(/^1\b/));
+    showTab('library');
     fireEvent.click(updateAllButton());
     const s1 = await streamAt(1);
     library = [UP_TO_DATE, CAUGHT_UP];
@@ -964,13 +980,16 @@ describe('Plugins → Update all', () => {
       'POST /api/plugins/library/behind/update': newStream,
     });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^2\b/));
     libraryDown = true;
     fireEvent.click(updateAllButton());
     await finish(await streamAt(0), ok({ project: 'code-share', postPull: null, restarted: null }));
     await finish(await streamAt(1), ok({ project: 'behind', postPull: null, restarted: null }));
+    showTab('installed');
     await waitFor(() => expect(pluginsLine()).toMatch(/library unavailable/));
     expect(pluginsTone()).toBe('error');
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/Updated 2 of 2/));
     expect(updateAllButton().textContent).toMatch(/\(2\)/);
     expect(updateAllButton().disabled).toBe(false);
@@ -985,10 +1004,14 @@ describe('Plugins → Update all', () => {
     library = [INSTALLED, BEHIND];
     serve({ 'POST /api/plugins/rescan': () => ({ ok: true }) });
     wrap();
+    showTab('library');
     await waitFor(() => expect(updateAllButton().textContent).toMatch(/\(2\)/));
     expect(updateAllButton().disabled).toBe(false);
     library = [];
+    showTab('installed');
     fireEvent.click(button('Rescan'));
+    await waitFor(() => expect(posts('/api/plugins/rescan').length).toBe(1));
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/no library entries/i));
     expect(updateAllButton().textContent).toMatch(/^Update all\D*$/);
     expect(updateAllButton().disabled).toBe(true);
@@ -1009,6 +1032,7 @@ describe('Plugins → Update all', () => {
       'POST /api/plugins/library/behind/update': newStream,
     });
     wrap();
+    showTab('library');
     await waitFor(() => expect(libLine()).toMatch(/^3\b/));
     const g = gets('/api/plugins/library');
     fireEvent.click(updateAllButton());
@@ -1025,12 +1049,15 @@ describe('Plugins → Update all', () => {
     expect(entryButton('code-share', 'Update').disabled).toBe(true);
     expect(entryButton('behind', 'Update').disabled).toBe(true);
     expect(entryButton('other', 'Install').disabled).toBe(true);
+    showTab('installed');
     expect(button('Rescan').disabled).toBe(true);
     expect(button('Start').disabled).toBe(true);
+    showTab('library');
 
     await act(async () => h.release({ entries: library, skipped: [] }));
     await waitFor(() => expect(libLine()).toMatch(/Updated 2 of 2/));
     expect(entryButton('other', 'Install').disabled).toBe(false);
+    showTab('installed');
     expect(button('Rescan').disabled).toBe(false);
     expect(button('Start').disabled).toBe(false);
   });
@@ -1041,6 +1068,7 @@ describe('Plugins → Update all', () => {
     library = [INSTALLED, BEHIND];
     serve({ 'POST /api/plugins/library/behind/update': newStream, 'POST /api/plugins/rescan': () => ({ ok: true }) });
     wrap();
+    showTab('library');
     await waitFor(() => expect(updateAllButton().textContent).toMatch(/\(2\)/));
     const btn = updateAllButton();
     // A reload lands after the paint, Behind caught up; React re-renders only when this act ends.
@@ -1059,11 +1087,11 @@ describe('Plugins → Update all', () => {
     expect(posts('/api/plugins/library/behind/update').length).toBe(0);
 
     library = [INSTALLED, BEHIND];
+    showTab('installed');
     fireEvent.click(button('Rescan'));
-    await waitFor(() => {
-      expect(pluginsLine()).toMatch(/^1\b/);
-      expect(updateAllButton().textContent).toMatch(/\(2\)/);
-    });
+    await waitFor(() => expect(pluginsLine()).toMatch(/^1\b/));
+    showTab('library');
+    await waitFor(() => expect(updateAllButton().textContent).toMatch(/\(2\)/));
     const g = gets('/api/plugins/library');
     const btn2 = updateAllButton();
     act(() => {
@@ -1079,6 +1107,7 @@ describe('Plugins → Update all', () => {
     expect(gets('/api/plugins/library')).toBe(g);
     expect(libLine()).toMatch(/^2\b/);
     expect(updateAllButton().textContent).toMatch(/^Update all\D*$/);
+    showTab('installed');
     fireEvent.click(button('Rescan'));
     expect(posts('/api/plugins/rescan').length).toBe(2);
     await waitFor(() => expect(pluginsLine()).toMatch(/^1\b/));
@@ -1103,7 +1132,8 @@ describe('Plugins → action in flight', () => {
       'POST /api/plugins/pl/start': () => ({ ok: true }),
     });
     wrap();
-    await waitFor(() => expect(libLine()).toMatch(/^2\b/));
+    showTab('installed');
+    await waitFor(() => expect(plugin('ka')).not.toBeNull());
 
     fireEvent.click(rowBtn('ka', 'Restart'));
     await waitFor(() => expect(rowBtn('ka', 'Restarting…').disabled).toBe(true));
@@ -1115,10 +1145,12 @@ describe('Plugins → action in flight', () => {
     expect(rowBtn('pl', 'Disable').disabled).toBe(true);
     expect(rowBtn('off', 'Enable').disabled).toBe(true);
     expect(button('Rescan').disabled).toBe(true);
+    expect(pluginsLine()).toMatch(/^Restarting ka/);
+    showTab('library');
     expect(entryButton('code-share', 'Update').disabled).toBe(true);
     expect(entryButton('other', 'Install').disabled).toBe(true);
     expect(updateAllButton().disabled).toBe(true);
-    expect(pluginsLine()).toMatch(/^Restarting ka/);
+    showTab('installed');
 
     fireEvent.click(rowBtn('ka', 'Restarting…'));
     fireEvent.click(rowBtn('pl', 'Start'));
@@ -1138,11 +1170,13 @@ describe('Plugins → action in flight', () => {
     expect(rowBtn('pl', 'Start').disabled).toBe(false);
     expect(rowBtn('off', 'Enable').disabled).toBe(false);
     expect(button('Rescan').disabled).toBe(false);
+    await waitFor(() => expect(pluginsLine()).toMatch(/^3\b/));
+    expect(pluginsTone()).toBe('muted');
+    showTab('library');
     expect(entryButton('code-share', 'Update').disabled).toBe(false);
     expect(entryButton('other', 'Install').disabled).toBe(false);
     expect(updateAllButton().disabled).toBe(false);
-    await waitFor(() => expect(pluginsLine()).toMatch(/^3\b/));
-    expect(pluginsTone()).toBe('muted');
+    showTab('installed');
 
     fireEvent.click(rowBtn('pl', 'Start'));
     expect(posts('/api/plugins/pl/start').length).toBe(1);
@@ -1448,10 +1482,14 @@ describe('Plugins → Restart all', () => {
     const h = heldJson();
     serve({ 'POST /api/plugins/ka/restart': () => h.response, 'POST /api/plugins/rescan': () => ({ ok: true }) });
     wrap();
-    await waitFor(() => expect(libLine()).toMatch(/^2\b/));
+    await waitFor(() => expect(queryRestartAll()).not.toBeNull());
     fireEvent.click(restartAllButton());
     await waitFor(() => expect(restartAllButton().textContent).toMatch(/1\/1/));
-    for (const b of [button('Rescan'), rowBtn('ka', 'Stop'), kaSelect(), rowBtn('ka', 'Disable'), rowBtn('pl', 'Start'), rowBtn('off', 'Enable'), entryButton('code-share', 'Update'), entryButton('other', 'Install'), updateAllButton()]) {
+    for (const b of [button('Rescan'), rowBtn('ka', 'Stop'), kaSelect(), rowBtn('ka', 'Disable'), rowBtn('pl', 'Start'), rowBtn('off', 'Enable')]) {
+      expect(b.disabled).toBe(true);
+    }
+    showTab('library');
+    for (const b of [entryButton('code-share', 'Update'), entryButton('other', 'Install'), updateAllButton()]) {
       expect(b.disabled).toBe(true);
     }
     fireEvent.click(updateAllButton());
@@ -1460,23 +1498,32 @@ describe('Plugins → Restart all', () => {
 
     rows = [{ ...KA, stale: false }, PL, OFF];
     await act(async () => h.release({}));
+    showTab('installed');
     await waitFor(() => expect(pluginsLine()).toMatch(/^Restarted 1 of 1 plugin$/));
-    for (const b of [button('Rescan'), rowBtn('ka', 'Stop'), kaSelect(), rowBtn('pl', 'Start'), entryButton('code-share', 'Update'), updateAllButton()]) {
+    for (const b of [button('Rescan'), rowBtn('ka', 'Stop'), kaSelect(), rowBtn('pl', 'Start')]) {
+      expect(b.disabled).toBe(false);
+    }
+    showTab('library');
+    for (const b of [entryButton('code-share', 'Update'), updateAllButton()]) {
       expect(b.disabled).toBe(false);
     }
 
     rows = [KA, PL, OFF];
+    showTab('installed');
     fireEvent.click(button('Rescan'));
     await waitFor(() => expect(queryRestartAll()).not.toBeNull());
     const before = restartPosts().length;
+    showTab('library');
     fireEvent.click(updateAllButton());
     const s0 = await streamAt(0);
     await waitFor(() => expect(updateAllButton().textContent).toMatch(/1\/1/));
+    showTab('installed');
     expect(restartAllButton().disabled).toBe(true);
     expect(restartAllButton().textContent).toMatch(/\(1\)/);
     fireEvent.click(restartAllButton());
     await act(async () => {});
     expect(restartPosts().length).toBe(before);
+    showTab('library');
     library = [UP_TO_DATE, OTHER];
     await finish(s0, ok({ project: 'code-share', postPull: null, restarted: null }));
     await waitFor(() => expect(updateAllButton().textContent).toMatch(/^Update all\D*$/));
