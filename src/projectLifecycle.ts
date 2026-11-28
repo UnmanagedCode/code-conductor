@@ -20,6 +20,7 @@ import type { System } from './systems/system.ts';
 import type { WorktreeWiring } from './adoptWiring.ts';
 import { samePath } from './platform/index.ts';
 import { errCode, errMsg } from '../shared/basics.ts';
+import type { ProjectConventionSelection } from '../shared/wireRows.ts';
 
 // One `projects` signal once the project is whole: record, repository and seed files.
 export function createProject(...args: Parameters<typeof createProjectSteps>) {
@@ -557,8 +558,10 @@ export function adoptProject(...args: Parameters<typeof adoptProjectSteps>) {
 async function adoptProjectSteps(
   name: unknown,
   target: unknown,
-  { system: systemId = null, remoteId = null, onStaleRecord = null }: {
+  { system: systemId = null, remoteId = null, onStaleRecord = null, selection = { mode: 'unset' } }: {
     system?: unknown; remoteId?: unknown; onStaleRecord?: unknown;
+    // Already validated by the caller (src/mcp/handlers.ts adoptProject).
+    selection?: ProjectConventionSelection;
   } = {},
 ): Promise<AdoptResult> {
   if (onStaleRecord !== null && onStaleRecord !== undefined
@@ -889,7 +892,7 @@ async function adoptProjectSteps(
         console.warn(`adoptProject: '${name}' was relocated to '${real}', but its worktree `
           + `back-references could not be repaired: ${errMsg(e)}`);
       }
-      const worktreeWiring = await deliverAdopted(name, real, system, isGit);
+      const worktreeWiring = await deliverAdopted(name, real, system, isGit, selection);
       return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, worktreeWiring };
     }
     // This drops locked worktrees' registrations too, deliberately: the lock
@@ -910,7 +913,7 @@ async function adoptProjectSteps(
       reason: errMsg(e),
     };
   }
-  const worktreeWiring = await deliverAdopted(name, real, system, isGit);
+  const worktreeWiring = await deliverAdopted(name, real, system, isGit, selection);
   return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, worktreeWiring };
 }
 
@@ -953,15 +956,16 @@ async function staleDiscards(name: string): Promise<{ attachments: number; debug
 // write into the user's tree would happen silently at some later boot sweep
 // instead of inside the call they authorised. The git wiring goes FIRST so the
 // exclude entries exist before the files land and the tree never reads dirty.
+// A given selection replaces the tree's marker; an unset one keeps it.
 // Non-fatal: the RECORD (the symlink, or the project.json placement) is what
 // makes the adoption stand, so a failure here leaves the project adopted and
 // the next boot sweep retries the conventions.
-async function deliverAdopted(name: string, real: string, system: System, isGit: boolean): Promise<WorktreeWiring> {
+async function deliverAdopted(name: string, real: string, system: System, isGit: boolean, selection: ProjectConventionSelection): Promise<WorktreeWiring> {
   const { wireAdoptedTree } = await import('./adoptWiring.ts');
   const worktreeWiring = await wireAdoptedTree(system, name, real, isGit);
   try {
-    const { ensureProjectConventionsMd } = await import('./projectClaudeMd.ts');
-    await ensureProjectConventionsMd(name);
+    const { adoptProjectConventionsMd } = await import('./projectClaudeMd.ts');
+    await adoptProjectConventionsMd(name, selection);
   } catch (e) {
     console.warn(`adoptProject: CONVENTIONS.md not written into '${real}': ${errMsg(e)}`);
   }

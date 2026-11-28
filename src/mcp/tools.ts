@@ -974,7 +974,8 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'conventions until it symlinks `CLAUDE.local.md` to `$CC_PARENT_PATH/CONVENTIONS.md`. ' +
         'A path identifies a tree only together with its (system, remoteId), so the same path on two ' +
         'targets of one system is two adoptable trees. ' +
-        'Deleting an adopted project only deregisters it; the directory itself is never touched.',
+        'Deleting an adopted project only deregisters it; the directory itself is never touched. ' +
+        "`conventions`/`noProjectConventions` work as on create_project, returned `scaffold` included; given, they replace the target's CONVENTIONS.md selection, omitted they keep it.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -990,6 +991,8 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
               + 'keeps its stored state (attachments, debug captures, worktree registrations); `replace` '
               + 'discards that state and registers the target afresh. Omit to be refused with the counts.',
           },
+          conventions: { type: 'array', items: { type: 'string' } },
+          noProjectConventions: { type: 'boolean' },
         },
         required: ['name', 'path'],
       },

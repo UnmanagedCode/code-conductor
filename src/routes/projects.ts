@@ -1,6 +1,6 @@
 import express from 'express';
 import {
-  listProjects, adoptProject, summarizeSessions, deleteProject, getProjectForDelete, tryResolveProject, setProjectRemote, setProjectWorkspace, validateName, placeOf,
+  listProjects, summarizeSessions, deleteProject, getProjectForDelete, tryResolveProject, setProjectRemote, setProjectWorkspace, validateName, placeOf,
 } from '../projects.ts';
 import { suggestAdoptableDirs } from '../projectSuggestions.ts';
 import {
@@ -14,11 +14,11 @@ import { getCatalog as getProjectConventionsCatalog } from '../projectConvention
 import {
   readProjectSelection, selectionInput, setProjectConventions, slugsOf, type ProjectConventionSelection,
 } from '../projectClaudeMd.ts';
-// `createProject` is the whole create sequence `POST /projects` delegates to
-// (compose the document, compose the scaffold, create, warn on a degraded
-// catalog — card 2026-0282). Note `createProject` here is the HANDLER, not
-// `src/projects.ts`'s filesystem-level one it wraps.
-import { createProject } from '../mcp/handlers.ts';
+// `createProject` and `adoptProject` are the whole sequences `POST /projects` and
+// `POST /projects/external` delegate to (validate and compose the selection and
+// scaffold, write, warn on a degraded catalog — card 2026-0282). Both are the
+// HANDLERS, not `src/projects.ts`'s filesystem-level ones they wrap.
+import { createProject, adoptProject } from '../mcp/handlers.ts';
 import { remotePlacementRefused, capabilitySoftRefusal } from '../capabilities.ts';
 import { listDirectories } from '../dirListing.ts';
 import { type PlatformCapabilities } from '../platform/index.ts';
@@ -217,7 +217,10 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
   });
 
   // Adopt an existing directory as a project.
-  // Body: {name, path, system?, remoteId?, onStaleRecord?}.
+  // Body: {name, path, system?, remoteId?, onStaleRecord?, conventions?,
+  // noProjectConventions?}. The handler (src/mcp/handlers.ts adoptProject) owns
+  // the capability check, the selection check and the returned `scaffold`, as
+  // createProject does for POST /api/projects.
   // Mounted before the `/projects/:name` param routes so `external` can't be
   // read as a project name. Soft refusals return 200 with {ok:false, code,
   // reason} — same contract as POST /projects/:name/worktrees/:wt/merge — so a caller can
@@ -225,9 +228,8 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
   // hint comes from adoptProject itself (src/projectsChanged.ts).
   r.post('/projects/external', async (req, res, next) => {
     try {
-      const { name, path: targetPath, system, remoteId, onStaleRecord } = jsonBody(req);
-      if (remotePlacementRefused(capabilities, system)) return void res.json(capabilitySoftRefusal('remoteSystems'));
-      const result = await adoptProject(name, targetPath, { system, remoteId, onStaleRecord });
+      const { name, path: targetPath, system, remoteId, onStaleRecord, conventions, noProjectConventions } = jsonBody(req);
+      const result = await adoptProject({ name, path: targetPath, system, remoteId, onStaleRecord, conventions, noProjectConventions }, { capabilities });
       res.status(result.ok ? 201 : 200).json(result);
     } catch (e) { next(e); }
   });

@@ -318,6 +318,11 @@ export async function ensureProjectConventionsMd(projectName: string, { log }: {
   return writeProjectConventions(projectName, current => current, { log });
 }
 
+// Adopt's write: a given selection replaces the file's marker; unset keeps the file's own, as ensureProjectConventionsMd does.
+export function adoptProjectConventionsMd(projectName: string, selection: ProjectConventionSelection, { log }: { log?: RegenerateLog } = {}): Promise<WriteResult> {
+  return writeProjectConventions(projectName, current => (selection.mode === 'unset' ? current : selection), { log });
+}
+
 // THE writer of a project's CONVENTIONS.md, shared by the sweep (which keeps
 // the file's own selection) and the edit (which replaces it). `choose` maps the
 // file's current selection to the one to write, given the catalog this write
