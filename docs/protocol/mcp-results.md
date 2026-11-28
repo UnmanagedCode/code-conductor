@@ -170,7 +170,7 @@ It carries a **prose sentence, one per surface**, and neither names the missing 
 The object shape is required, not cosmetic: `degraded` is the array's own property, which neither `.map()` nor the dispatcher's `JSON.stringify(result)` carries.
 The project-scope sentence names the **committed** consequence, phrased conditionally on the loss because the flag fans out to every scope and can fire where nothing was lost: whatever is missing from the listing cannot appear in the line-1 `CONVENTIONS.md` marker of a project created from it, and no later regeneration adds it back.
 The conductor-scope one names the contrast — nothing there is committed, since the role doc is recomposed from the catalog on every spawn.
-`create_project` is not refused during a degrade; **on success only** it logs one server-side `createProject:` line naming the project, and that line — not the listing sentence — is where the lost **`scaffold`** directive is reported: a scaffold-bearing convention that dropped out of the listing cannot be picked, so no directive is emitted for it and nothing reissues one.
+`create_project` is not refused during a degrade; **on success only** it logs one server-side `createProject:` line naming the project, and that line — not the listing sentence — is where the lost **`scaffold`** directive is reported: a scaffold-bearing convention that dropped out of the listing cannot be picked, so no directive is emitted for it and nothing reissues one. `adopt_project` given a selection logs one `adoptProject:` line likewise (on success only); with no selection it logs none.
 The REST twins `GET /api/settings/conventions/{project,conductor}` deliberately do **not** carry the flag.
 
 <a name="disk-backed-reads-ring-first-fallback-on-demand"></a>
