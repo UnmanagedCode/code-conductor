@@ -146,7 +146,7 @@ describe('send and mic modes', () => {
     expect(c.button().disabled).toBe(true);
   });
 
-  it('every composer send (Send, a mid-turn steer, a queued send) tells the transcript once, naming the instance it went to', () => {
+  it('every composer send (Send, a mid-turn steer, a queued send) tells the transcript once, naming the instance it went to', async () => {
     // Invariant: each composer submit that sends a prompt emits promptSent exactly once with the target's id; an empty box emits nothing.
     const got: { id: string }[] = [];
     const off = on('promptSent', (e) => got.push(e));
@@ -155,13 +155,16 @@ describe('send and mic modes', () => {
     expect(got).toEqual([]);
     type(c.box(), 'a');
     fireEvent.click(c.button());
+    await settle();
     c.swap(inst('ps', { status: 'turn' }));
     type(c.box(), 'b');
     fireEvent.click(c.button());
+    await settle();
     c.swap(inst('ps', { autoResumeAt: 2_000_000_000 }));
     type(c.box(), 'c');
     expect(c.button().getAttribute('aria-label'), 'fixture check').toBe('Queue message');
     fireEvent.click(c.button());
+    await settle();
     off();
     expect(sent.filter(([t]) => t === 'prompt').map(([, p]) => p.text), 'fixture check').toEqual(['a', 'b', 'c']);
     expect(got).toEqual([{ id: 'i-ps' }, { id: 'i-ps' }, { id: 'i-ps' }]);
