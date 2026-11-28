@@ -11,9 +11,12 @@ import { send } from '@shared/ws';
 import { selectInstance } from '@/app/controller';
 import { startPristineWatch } from '@/app/pristine';
 import { draftStore } from '@/features/composer/drafts';
+import { on } from '@/app/events';
+import { beginGesture, gestureOvertaken } from '@/app/gestures';
 import { appStore } from '@/state/app';
 import { routeStore, syncRoute } from '@/state/route';
 import type { Instance } from '@/state/types';
+import { closeDock, dockCollapsedStore, dockModeStore, dockStore, setDockCollapsed } from './dock';
 import { pluginFrames } from './plugins';
 import { startPluginSessionBridge } from './pluginSession';
 import { postFrom, standInWindow, type StandIn } from './test/pluginHost';
@@ -43,6 +46,8 @@ function stubNetwork(opts: { locateFails?: boolean } = {}) {
       const hit = located[decodeURIComponent(loc[1])];
       return hit ? json(hit) : json({ error: 'no such session' }, 404);
     }
+    if (/^\/api\/sessions\/[^/]+\/lineage-events/.test(url)) return json({ events: [], hasMore: false, nextBefore: null });
+    if (/^\/api\/sessions\/[^/]+\/spawner$/.test(url)) return json(null);
     return json({});
   }));
 }
@@ -91,7 +96,10 @@ afterEach(() => {
   pluginFrames.leave();
   for (const id of pluginFrames.residentIds()) (pluginFrames as any).evict(pluginFrames.resident.get(id));
   document.body.innerHTML = '';
-  appStore.set({ instances: [], pristine: null, activeId: null });
+  closeDock();
+  setDockCollapsed(false);
+  dockModeStore.set({ mode: 'hidden' });
+  appStore.set({ instances: [], pristine: null, activeId: null, ended: null });
   vi.unstubAllGlobals();
 });
 
@@ -182,27 +190,120 @@ describe('openSession', () => {
     expect(appStore.get().activeId).toBe('b');
   });
 
+  /** An open of a session that is not live must never resume it: no POST, no subscribe frame for the ended pane. */
+  const noResume = () => {
+    expect(fetchCalls.filter((c) => c.startsWith('POST')), 'no restore or resume request').toEqual([]);
+    expect(sendMock.mock.calls.filter((c) => c[0] === 'subscribe' && String((c[1] as { id?: string })?.id).startsWith('ended:')), 'no subscription for the ended pane').toEqual([]);
+  };
+  const L = { project: 'q', worktreeName: 'wt', archived: false };
+
   it.each([
-    ['an exited-only instance', 's-b', () => appStore.set({ instances: [inst('a'), inst('b', { status: 'exited' })] }), 'SESSION_NOT_LIVE'],
-    ['a located archived session', 's-gone', () => { located['s-gone'] = { project: 'p', worktreeName: null, archived: true }; }, 'SESSION_NOT_LIVE'],
-    ['a located unarchived session no instance carries', 's-gone', () => { located['s-gone'] = { project: 'p', worktreeName: null, archived: false }; }, 'SESSION_NOT_LIVE'],
-    ['a session locate refuses', 's-gone', () => {}, 'SESSION_UNKNOWN'],
-  ])('refuses %s and changes nothing', async (_name, sid, arrange, code) => {
-    // Invariant: a session that is not live is refused with its code, with no selection change and no resume.
+    {
+      name: 'live', sid: 's-b', arrange: () => {}, expectLive: true as boolean | undefined,
+      activeId: 'b', ended: null, hash: '#session=s-b',
+    },
+    {
+      name: 'exited-only', sid: 's-b', arrange: () => appStore.set({ instances: [inst('a'), inst('b', { status: 'exited', project: 'dead-proj', worktree: WT, title: 'T' })] }), expectLive: false,
+      activeId: 'ended:s-b', ended: { project: 'dead-proj', title: 'T', ended: { source: 'session', worktreeName: 'feat' } }, hash: '#session=s-b', noLocate: true,
+    },
+    {
+      name: 'crashed-only', sid: 's-b', arrange: () => appStore.set({ instances: [inst('a'), inst('b', { status: 'crashed', project: 'dead-proj' })] }), expectLive: false,
+      activeId: 'ended:s-b', ended: { project: 'dead-proj', ended: { source: 'session', worktreeName: null } }, hash: '#session=s-b', noLocate: true,
+    },
+    {
+      name: 'locate unarchived', sid: 's-gone', arrange: () => { located['s-gone'] = { ...L }; }, expectLive: false,
+      activeId: 'ended:s-gone', ended: { project: 'q', ended: { worktreeName: 'wt' } }, hash: '#session=s-gone',
+    },
+    {
+      name: 'locate archived', sid: 's-gone', arrange: () => { located['s-gone'] = { ...L, archived: true }; }, expectLive: false,
+      activeId: 'ended:s-gone', ended: { project: 'q', ended: { worktreeName: 'wt' } }, hash: '#session=s-gone',
+    },
+  ])('opens $name as the selection', async ({ sid, arrange, expectLive, activeId, ended, hash, noLocate }) => {
+    // Invariant: a live session is selected as an instance, never as an ended pane; a dead instance opens the ended pane from its own project, worktree and title without a server lookup; a locate hit opens it at the place locate names, archived or not; opening never restores or resumes.
     arrange();
     const r = await ask(shared, 'openSession', { sessionId: sid });
-    expect(r).toMatchObject({ ok: false, code });
+    expect(r).toMatchObject({ cc: 1, type: 'result', ok: true, live: expectLive });
+    expect(appStore.get().activeId).toBe(activeId);
+    if (ended) expect(appStore.get().ended).toMatchObject(ended); else expect(appStore.get().ended).toBeNull();
+    expect(location.hash).toBe(hash);
+    if (noLocate) expect(fetchCalls.filter((c) => c.includes('/locate'))).toEqual([]);
+    if (expectLive === false) await vi.waitFor(() => expect(fetchCalls).toContain(`GET /api/sessions/${sid}/lineage-events?limit=200`));
+    noResume();
+  });
+
+  it.each([
+    ['a session locate refuses', () => {}, 'SESSION_UNKNOWN'],
+    ['a lookup that fails', () => stubNetwork({ locateFails: true }), 'LOOKUP_FAILED'],
+  ])('refuses %s and changes nothing', async (_name, arrange, code) => {
+    // Invariant: an unknown id, or a network failure (not mistaken for unknown), changes nothing and resumes nothing.
+    arrange();
+    const r = await ask(shared, 'openSession', { sessionId: 's-gone' });
+    expect(r).toEqual({ cc: 1, type: 'result', id: r.id, ok: false, code });
     expect(appStore.get().activeId).toBe('a');
+    expect(appStore.get().ended).toBeNull();
     expect(location.hash).toBe('#session=s-a');
-    expect(fetchCalls.filter((c) => c.startsWith('POST'))).toEqual([]);
+    noResume();
+  });
+
+  describe.each([
+    ['a live session', 's-b', () => {}],
+    ['an ended session', 's-gone', () => { located['s-gone'] = { ...L }; }],
+  ])('navigation parity for %s', (_name, sid, arrange) => {
+    beforeEach(arrange);
+
+    it('leaves a full-screen plugin view for the session', async () => {
+      // Invariant: full-screen / phone leaves the plugin view for the session, live or ended alike.
+      history.replaceState(null, '', '/#plugin/hub/');
+      syncRoute();
+      expect(routeStore.get().route.view, 'precondition').toBe('plugin');
+      await ask(shared, 'openSession', { sessionId: sid });
+      expect(routeStore.get().route.view).toBe('session');
+    });
+
+    it('keeps the docked plugin in split', async () => {
+      // Invariant: in split the dock stays and the session column switches.
+      dockStore.set({ id: 'hub' });
+      expect(routeStore.get().route.view, 'precondition').toBe('session');
+      await ask(shared, 'openSession', { sessionId: sid });
+      expect(dockStore.get().id).toBe('hub');
+      expect(routeStore.get().route.view).toBe('session');
+    });
+
+    it('collapses a split shown full-screen, as a user\'s pick does', async () => {
+      // Invariant: a split shown full-screen collapses on a plugin open.
+      dockStore.set({ id: 'hub' });
+      dockModeStore.set({ mode: 'full' });
+      expect(dockCollapsedStore.get().collapsed, 'precondition').toBe(false);
+      await ask(shared, 'openSession', { sessionId: sid });
+      expect(dockCollapsedStore.get().collapsed).toBe(true);
+    });
+
+    it('counts as a user gesture', async () => {
+      // Invariant: select is emitted with userGesture and a gesture begun earlier is overtaken, for both kinds.
+      const seen: { userGesture: boolean; sessionId: string | null }[] = [];
+      const off = on('select', (e) => { seen.push(e); });
+      const token = beginGesture();
+      await ask(shared, 'openSession', { sessionId: sid });
+      off();
+      expect(seen).toMatchObject([{ userGesture: true, sessionId: sid }]);
+      expect(gestureOvertaken(token)).toBe(true);
+    });
+  });
+
+  it('broadcasts the ended pane\'s real worktree', async () => {
+    // Invariant: after an ended worktree session opens, frames are told its worktree, not null.
+    located['s-gone'] = { ...L };
+    await ask(shared, 'openSession', { sessionId: 's-gone' });
+    expect(sessionMsgs(shared).at(-1)!.session).toEqual({ sessionId: 's-gone', project: 'q', worktree: 'wt' });
   });
 
   it('prefers a live instance over a dead one sharing the session id', async () => {
-    // Invariant: after a respawn the live instance wins over the dead one carrying the same session id.
+    // Invariant: after a respawn the live instance wins over the dead one carrying the same session id, even when the dead one is listed first, and is opened as an instance, not an ended pane.
     appStore.set({ instances: [inst('a'), inst('dead', { status: 'crashed', sessionId: 's-b' }), inst('b')] });
     const r = await ask(shared, 'openSession', { sessionId: 's-b' });
-    expect(r.ok).toBe(true);
+    expect(r).toMatchObject({ ok: true, live: true });
     expect(appStore.get().activeId).toBe('b');
+    expect(appStore.get().ended).toBeNull();
   });
 
   it('reports a failed lookup read as LOOKUP_FAILED', async () => {
@@ -261,6 +362,15 @@ describe('sendPrompt', () => {
     expect(await ask(shared, 'sendPrompt', { sessionId: 's-b', text: 'x' })).toMatchObject({ ok: false, code: 'SESSION_NOT_LIVE' });
     expect(await ask(shared, 'sendPrompt', { sessionId: 's-zz', text: 'x' })).toMatchObject({ ok: false, code: 'SESSION_UNKNOWN' });
     expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a located session as SESSION_NOT_LIVE without opening or selecting it', async () => {
+    // Invariant: the ended path belongs to openSession only; sendPrompt never opens, selects or sends.
+    located['s-gone'] = { project: 'q', worktreeName: 'wt', archived: false };
+    expect(await ask(shared, 'sendPrompt', { sessionId: 's-gone', text: 'x' })).toMatchObject({ ok: false, code: 'SESSION_NOT_LIVE' });
+    expect(sendMock.mock.calls.filter((c) => c[0] === 'prompt')).toEqual([]);
+    expect(appStore.get().activeId).toBe('a');
+    expect(appStore.get().ended).toBeNull();
   });
 
   it('reports a rejected ack as SEND_FAILED', async () => {

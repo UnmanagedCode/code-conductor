@@ -18,13 +18,13 @@ Plugin frontends include `<script src="../../pluginBridge.js"></script>` as a bl
 | child → parent | `ready` | — | bridge alive (initial `route` follows); the parent answers with a `session` |
 | child → parent | `route` | `{path}` | child-relative path (incl. search+hash), which **must begin with `/`** — the parent ignores a `route` whose path does not; parent mirrors it into `#plugin/<id><path>` via `replaceState` |
 | parent → child | `navigate` | `{path}` | external navigation; bridge `replaceState`s `<prefix><path>` and dispatches a synthetic `popstate` |
-| parent → child | `session` | `{session: {sessionId, project, worktree} \| null}` | the active session. `worktree` is the instance's `worktree.worktreeName` (the `worktreeName` key of `GET /api/projects/:name/worktrees`), `null` for the main checkout |
+| parent → child | `session` | `{session: {sessionId, project, worktree} \| null}` | the active session. `worktree` is the instance's `worktree.worktreeName` (the `worktreeName` key of `GET /api/projects/:name/worktrees`), `null` for the main checkout; for the read-only ended pane, the worktree its session ran in |
 | child → parent | `openLink` | `{href}` | a plain click on a link whose http(s) host is cc's link host (`cc.internal`), whatever its `target`, or on a `target="_top"` / `_parent` link to cc's own path + search with a `#plugin/` hash; the bridge prevents it and reports the resolved `href`; the parent shows it in the dock or follows it as a fragment navigation |
-| child → parent | `openSession` | `{id, sessionId}` | make a live session the selection, as a sidebar pick does |
+| child → parent | `openSession` | `{id, sessionId}` | make the session the selection: a live one as a sidebar pick does, an ended one in cc's read-only ended pane; never resumes |
 | child → parent | `sendPrompt` | `{id, sessionId, text}` | deliver `text` to a live session as its composer's Send does, without selecting it |
 | child → parent | `setChip` | `{id, sessionId, title, data}` | put the session's context chip (`PUT /api/sessions/:sid/chip`) |
 | child → parent | `clearChip` | `{id, sessionId}` | clear it (`DELETE /api/sessions/:sid/chip`, no `rev`) |
-| parent → child | `result` | `{id, ok, code?}` | the answer to one `openSession` / `sendPrompt` / `setChip` / `clearChip`, posted to the calling frame only |
+| parent → child | `result` | `{id, ok, live?, code?}` | the answer to one `openSession` / `sendPrompt` / `setChip` / `clearChip`, posted to the calling frame only; `live` (`openSession` success only): `true` for a live session, `false` for an ended one |
 
 **Active session** = `activeInstance(appStore.get())` (`web/src/state/app.ts`): cc's one selection, in every layout; `null` when nothing is selected or the selected instance has no `sessionId` yet. The per-layout table is in [plugin-ui.md](../plugin-ui.md) → Session awareness.
 
@@ -41,15 +41,17 @@ Plugin frontends include `<script src="../../pluginBridge.js"></script>` as a bl
 - `id` must be a string; a call without one is ignored (nowhere to reply). Exactly one `result` per received call.
 - The child accepts `session`, `result` and `navigate` only from `window.parent` (same origin and `ev.source`).
 - Accepted from any known frame (shared or resident, hidden included): same origin, and `ev.source` is that frame's `contentWindow`. An unknown source gets no reply.
-- Instance lookup by `sessionId`: the listed instances plus the pristine slot; a live instance (status not `exited`/`crashed`) wins over a dead one sharing the id; none → `GET /api/sessions/:sid/locate`.
-- `openSession` on a live session calls `selectInstance(id, {userGesture: true})` — what a sidebar row pick does (split: the session column switches and the dock stays; full-screen / phone: leaves the plugin view for the session). A session that is not live is refused; nothing is resumed.
+- Instance lookup by `sessionId`: the listed instances plus the pristine slot; a live instance (status not `exited`/`crashed`) wins over a dead one sharing the id; a dead one alone is an ended session (its project and worktree); none → `GET /api/sessions/:sid/locate`, whose 200 is an ended session at the `project` and `worktreeName` it names, archived or not.
+- `openSession` on a live session calls `selectInstance(id, {userGesture: true})` — what a sidebar row pick does (split: the session column switches and the dock stays; full-screen / phone: leaves the plugin view for the session). It resolves `{ok: true, live: true}`.
+- `openSession` on an ended session calls `openEndedSession({…, userGesture: true})` (`web/src/app/controller.ts`): the read-only ended pane Settings → Archived → Open shows, paged from disk, with the same navigation as a live pick. It resolves `{ok: true, live: false}`. An archived session opens the same way and stays archived.
+- cc never resumes a session for a plugin: the ended pane's Resume is the human's (it restores an archived session, then resumes).
 - `sendPrompt` goes through `web/src/features/composer/send.ts` (`promptSendable`, `sendPrompt`), the composer's own path: `text` is trimmed, `notePristineSent` runs, the `prompt` frame is sent with `{ack: true}`. The server treats it as typed text (`promptOrQueueSteer`: a steer when busy, queued under the overage lockout; a conducted worker's conductor wake fires on its turn end). It never changes the selection, the route, drafts or attachments.
 
 | `code` | When |
 |---|---|
 | `INVALID_ARGUMENT` | `sessionId` is not a non-empty string, or (`sendPrompt`) `text` is not a string or is empty after `trim()` |
 | `SESSION_UNKNOWN` | no instance carries the id and `locate` refuses it (`ApiError`) |
-| `SESSION_NOT_LIVE` | the session exists but no live instance carries it (`exited`/`crashed`, or a `locate` hit, archived or not) |
+| `SESSION_NOT_LIVE` | `sendPrompt` and the chip routes (see below): the session exists but no live instance carries it (`exited`/`crashed`, or a `locate` hit, archived or not). `openSession` never answers it |
 | `SESSION_NOT_READY` | `sendPrompt` only: live, but the composer's Send would be disabled (status not `idle`/`turn`, a `modelSwitch` in flight, a rewind/prune/model-switch hold (`rewriteBlocksPrompts`), `overageStoppedUnarmed`) |
 | `VIEW_ONLY` | `sendPrompt`, `setChip`, `clearChip`: cc runs under `--ui view`, or under `--ui interact` and the target is not the focused root session, so the call was refused client-side (`ViewOnlyError`); nothing was sent |
 | `SEND_FAILED` | `sendPrompt` only: the acked `prompt` frame was rejected (server error ack, closed socket, the 10 s ack timeout in `shared/ws.ts`) |
@@ -64,7 +66,7 @@ Plugin frontends include `<script src="../../pluginBridge.js"></script>` as a bl
 - Only the human composer's Send consumes it: the `prompt` frame carries `chip: <rev>` ([protocol/websocket.md](../protocol/websocket.md)). `ccBridge.sendPrompt`, the plan and question cards, MCP `send_prompt` and a Send to the owner never do, so the chip stays pending through them.
 - The session ending (a dead status outside a relaunch window) or a cc restart drops it; rewind, prune and a restart model switch keep it.
 
-**Child API.** Outside an embed, or on a host without these messages, `window.ccBridge` is absent. Embedded it holds `session` (`undefined` until the first `session` message, then the payload or `null`), `onSession(fn)` → unsubscribe (`fn` runs on every `session` message, and at once when one has arrived), and `openSession(sessionId)` / `sendPrompt(sessionId, text)` / `setChip(sessionId, {title, data})` / `clearChip(sessionId)` → `Promise<{ok, code?}>`. A promise never rejects: it resolves with the host's `result`. The parent sends exactly one `result` per received call, and bounds the slow parts: the send ack, the `locate` read and the chip request at 10 s each. A frame that navigates or reloads mid-call loses its reply, so a plugin that needs a deadline sets its own.
+**Child API.** Outside an embed, or on a host without these messages, `window.ccBridge` is absent. Embedded it holds `session` (`undefined` until the first `session` message, then the payload or `null`), `onSession(fn)` → unsubscribe (`fn` runs on every `session` message, and at once when one has arrived), and `openSession(sessionId)` → `Promise<{ok, live?, code?}>` (`live` on success), and `sendPrompt(sessionId, text)` / `setChip(sessionId, {title, data})` / `clearChip(sessionId)` → `Promise<{ok, code?}>`. A promise never rejects: it resolves with the host's `result`. The parent sends exactly one `result` per received call, and bounds the slow parts: the send ack, the `locate` read and the chip request at 10 s each. A frame that navigates or reloads mid-call loses its reply, so a plugin that needs a deadline sets its own.
 
 **Security.** `openSession` / `sendPrompt` let any plugin page, hidden keep-alive frames included, drive any session. That adds no reach: a plugin page is same-origin with cc and can already call cc's unauthenticated API and socket. It is why the content-rendering rules in [plugin-ui.md](../plugin-ui.md) Part 2 matter.
 

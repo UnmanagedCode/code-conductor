@@ -271,15 +271,15 @@ export async function widthFlow({ page }: Args): Promise<void> {
 
 // ── session awareness ────────────────────────────────────────────────────
 
-type BridgeResult = { ok: boolean; code?: string };
+type BridgeResult = { ok: boolean; live?: boolean; code?: string };
 /** What `window.ccBridge` in plugin `id`'s page holds as its session. */
 const bridgeSession = (page: Page, id: string) => probeFrame(page, id)?.evaluate(() => (window as unknown as { ccBridge: { session: { sessionId: string } | null | undefined } }).ccBridge.session) ?? Promise.resolve(undefined);
 /** Calls `ccBridge.<call>(...args)` in plugin `id`'s page and returns the host's result. */
 const bridgeCall = (page: Page, id: string, call: 'openSession' | 'sendPrompt' | 'setChip' | 'clearChip', args: unknown[]): Promise<BridgeResult> =>
-  probeFrame(page, id)!.evaluate(([c, a]) => (window as unknown as { ccBridge: Record<string, (...x: unknown[]) => Promise<{ ok: boolean; code?: string }>> }).ccBridge[c as string](...(a as unknown[])), [call, args] as const);
+  probeFrame(page, id)!.evaluate(([c, a]) => (window as unknown as { ccBridge: Record<string, (...x: unknown[]) => Promise<BridgeResult>> }).ccBridge[c as string](...(a as unknown[])), [call, args] as const);
 
 export async function sessionFlow({ page, cc }: Args): Promise<void> {
-  // Invariant: a plugin page, shown or hidden, follows the session the user views; sendPrompt delivers a prompt to another session without switching to it; openSession switches to a live one; an unknown id is refused with its code.
+  // Invariant: a plugin page, shown or hidden, follows the session the user views; sendPrompt delivers a prompt to another session without switching to it; openSession switches to a live one (live: true); an unknown id is refused with its code.
   const project = `plugin-session-${test.info().project.name}`;
   const a = await spawnSession(cc, project);
   const b = await spawnSession(cc, project);
@@ -302,7 +302,7 @@ export async function sessionFlow({ page, cc }: Args): Promise<void> {
   await expect(page, 'sending to A left the view on B').toHaveURL(new RegExp(`#session=${b.sessionId}$`));
   expect(await bridgeSession(page, KEEP.id), 'and the page still reads B').toMatchObject({ sessionId: b.sessionId });
 
-  expect(await bridgeCall(page, KEEP.id, 'openSession', [a.sessionId]), 'openSession').toEqual({ ok: true });
+  expect(await bridgeCall(page, KEEP.id, 'openSession', [a.sessionId]), 'openSession').toEqual({ ok: true, live: true });
   await expect(page, 'A is open again').toHaveURL(new RegExp(`#session=${a.sessionId}$`));
   await expect(next.userMessages(page).filter({ hasText: 'from plugin' }), "A's transcript holds the plugin's prompt").toBeVisible();
 

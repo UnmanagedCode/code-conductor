@@ -21,7 +21,7 @@
 //   child → parent  sendPrompt {id, sessionId, text}
 //   child → parent  setChip {id, sessionId, title, data}
 //   child → parent  clearChip {id, sessionId}
-//   parent → child  result {id, ok, code?}           (answers one call)
+//   parent → child  result {id, ok, live?, code?}    (answers one call; live: openSession only)
 //
 // Theme (not a message): the host's resolved theme — `.dark` on the parent's
 // <html> — is mirrored onto this page's <html> as `.dark` plus
@@ -131,19 +131,19 @@
   });
 
   // Session awareness. `session` stays undefined until the host's first
-  // message; a call's promise resolves with the host's result ({ok, code?}) and never rejects.
+  // message; a call's promise resolves with the host's result ({ok, live?, code?}) and never rejects.
   /** @type {{sessionId: string, project: string, worktree: string | null} | null | undefined} */
   var session;
   var hasSession = false;
   /** @type {Array<(s: unknown) => void>} */
   var subscribers = [];
-  /** @type {Map<string, (r: {ok: boolean, code?: string}) => void>} */
+  /** @type {Map<string, (r: {ok: boolean, live?: boolean, code?: string}) => void>} */
   var pending = new Map();
   var nextId = 0;
   /**
    * @param {string} type
    * @param {Record<string, unknown>} fields
-   * @returns {Promise<{ok: boolean, code?: string}>}
+   * @returns {Promise<{ok: boolean, live?: boolean, code?: string}>}
    */
   function call(type, fields) {
     var id = 'b' + (++nextId);
@@ -190,7 +190,7 @@
       var resolve = pending.get(d.id);
       if (!resolve) return;
       pending.delete(d.id);
-      resolve(d.ok ? { ok: true } : { ok: false, code: d.code });
+      resolve(d.ok ? (typeof d.live === 'boolean' ? { ok: true, live: d.live } : { ok: true }) : { ok: false, code: d.code });
       return;
     }
     if (d.type !== 'navigate' || typeof d.path !== 'string') return;
