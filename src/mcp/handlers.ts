@@ -50,7 +50,7 @@ import { buildApprovePrompt, buildRejectPrompt } from '../../shared/planApproval
 // submit — one canonical function, no fork. See shared/userQuestionAnswers.ts.
 import { formatUserQuestionAnswers, type Question, type UserQuestionAnswer } from '../../shared/userQuestionAnswers.ts';
 import { getCatalog as getProjectConventionsCatalog, composeProjectScaffold } from '../projectConventions.ts';
-import { composeProjectConventionsDocWithMeta, creationSelection, placementDisclosure, slugsOf } from '../projectClaudeMd.ts';
+import { composeProjectConventionsDocWithMeta, creationSelection, placementDisclosure, slugsOf, type ProjectConventionSelection } from '../projectClaudeMd.ts';
 import { getCatalog as getConductorConventionsCatalog, getSelection as getConductorSelection } from '../conductorConventions.ts';
 import { isKnownFamily, isKnownTier, defaultVersion, familyOf, CLAUDE_BACKEND_ID } from '../modelVersions.ts';
 import { getTierBackend, resolveRoleBackend, isResolvableRole, backendsForModel, defaultSpawnBinding, getDefaultSpawnTier, getLandingRenewNudge } from '../appSettings.ts';
@@ -2340,6 +2340,31 @@ export async function setProjectRemote(
 
 // ---------- create / introspect ----------
 
+// ONE line per create or adopt, outside every loop, on the single flag — a
+// per-entry line would be N lines per event, which is the class card 2026-0281
+// landed.
+// Emitted AFTER the operation succeeds, because the marker clause names an
+// artifact only a success produces: a refused create or adopt (a duplicate
+// name, an unreachable placement) writes no marker, so a line naming "its
+// CONVENTIONS.md marker" would send an operator looking for a file that was
+// never written.
+// It names the PROJECT because that is the only identifier available: the
+// flag carries no cause, and the lost plugin slug is unreachable from here
+// (the catalog's extraProvider is opaque and never reports what failed).
+// A `may`, because the flag fans out to every convention scope and so fires
+// even when the project scope lost nothing (card 2026-0282 §2, the no-loss
+// arm). No remedy, because the two degrade sources clear differently — a
+// compose-sourced one by itself, a scan-sourced one only via Rescan or
+// disabling the plugin — and the flag cannot tell them apart.
+// Create and adopt only, on purpose: `ensureProjectConventionsMd`'s regeneration
+// sweep reaches the same composition once per project and would emit a line for
+// every project a degrade cannot possibly have touched.
+// Adopt calls it only when the selection names slugs: an omitted or `none`
+// selection composes no project convention, so neither clause can apply.
+function warnDegradedComposition(op: 'createProject' | 'adoptProject', name: string): void {
+  console.warn(`${op}: project '${name}' composed over a DEGRADED convention catalog — a plugin's project conventions may be missing from its CONVENTIONS.md marker, and no later regeneration adds them back; a one-time scaffold directive may not have been emitted at all, and nothing reissues one`);
+}
+
 // The placement triple and the two convention fields are typed `unknown`,
 // matching `fsCreateProject` and `placementDisclosure`: both surfaces take
 // these straight off a request body (`POST /api/projects` delegates here), and
@@ -2355,37 +2380,35 @@ export async function createProject({ name, conventions, noProjectConventions, s
   });
   const scaffold = await composeProjectScaffold(name, slugsOf(selection));
   const created = await fsCreateProject(name, { conventionsDoc, system, remoteId, systemPath });
-  // ONE line per creation, outside every loop, on the single flag — a per-entry
-  // line would be N lines per event, which is the class card 2026-0281 landed.
-  // AFTER the create succeeds, because the marker clause names an artifact only
-  // a successful create produces: a refusal from `fsCreateProject` (409
-  // duplicate, 502 unreachable placement) writes no `CONVENTIONS.md` at all, so
-  // a line naming "its CONVENTIONS.md marker" would send an operator looking for
-  // a file that does not exist.
-  // It names the PROJECT because that is the only identifier available: the
-  // flag carries no cause, and the lost plugin slug is unreachable from here
-  // (the catalog's extraProvider is opaque and never reports what failed).
-  // A `may`, because the flag fans out to every convention scope and so fires
-  // even when the project scope lost nothing (card 2026-0282 §2, the no-loss
-  // arm). No remedy, because the two degrade sources clear differently — a
-  // compose-sourced one by itself, a scan-sourced one only via Rescan or
-  // disabling the plugin — and the flag cannot tell them apart.
-  // Create-only on purpose: `ensureProjectConventionsMd`'s regeneration sweep
-  // reaches the same composition once per project and would emit a line for
-  // every project a degrade cannot possibly have touched.
-  if (degraded) {
-    console.warn(`createProject: project '${name}' composed over a DEGRADED convention catalog — a plugin's project conventions may be missing from its CONVENTIONS.md marker, and no later regeneration adds them back; a one-time scaffold directive may not have been emitted at all, and nothing reissues one`);
-  }
+  if (degraded) warnDegradedComposition('createProject', name);
   // The scaffold directive is RETURNED, not persisted — fold it into your FIRST
   // send_prompt to the project's first worker (see create_project's description).
   return { ...created, ...(scaffold ? { scaffold } : {}) };
 }
 
-export async function adoptProject({ name, path: targetPath, system, remoteId, onStaleRecord }: {
-  name: string; path: string; system?: string; remoteId?: string; onStaleRecord?: string;
+// Same shape as createProject: the selection and the scaffold are checked and
+// composed here, before anything is registered, so both surfaces (the MCP tool
+// and POST /api/projects/external) share one implementation. A bad selection is
+// a SOFT refusal, like every other adopt refusal; the scaffold rides on `ok:true`
+// only and is never persisted.
+export async function adoptProject({ name, path: targetPath, system, remoteId, onStaleRecord, conventions, noProjectConventions }: {
+  name: unknown; path: unknown; system?: unknown; remoteId?: unknown; onStaleRecord?: unknown; conventions?: unknown; noProjectConventions?: unknown;
 }, { capabilities = hostPlatform.capabilities }: { capabilities?: PlatformCapabilities } = {}) {
+  let selection: ProjectConventionSelection;
+  let scaffold: string;
+  try {
+    selection = creationSelection({ conventions, noProjectConventions });
+    scaffold = await composeProjectScaffold(name as string, slugsOf(selection), { adopted: true });
+  } catch (e) {
+    if ((e as { statusCode?: unknown })?.statusCode !== 400) throw e;
+    return { ok: false as const, code: errCode(e) ?? 'INVALID_CONVENTIONS', reason: errMsg(e) };
+  }
   if (remotePlacementRefused(capabilities, system)) return capabilitySoftRefusal('remoteSystems');
-  return fsAdoptProject(name, targetPath, { system, remoteId, onStaleRecord });
+  const degraded = slugsOf(selection).length > 0 && (await getProjectConventionsCatalog()).degraded === true;
+  const result = await fsAdoptProject(name, targetPath, { system, remoteId, onStaleRecord, selection });
+  if (!result.ok) return result;
+  if (degraded) warnDegradedComposition('adoptProject', name as string);
+  return { ...result, ...(scaffold ? { scaffold } : {}) };
 }
 
 // Both listings return an OBJECT, not the bare array, so the catalog's

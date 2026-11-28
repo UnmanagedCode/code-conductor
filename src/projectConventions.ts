@@ -76,7 +76,9 @@ export const composeProjectConventionsBlockWithMeta = catalog.composeWithMeta;
 // conductor to fold into its first worker brief. Slugs are resolved in
 // selection order; unknown slug → 400; a slug without a scaffold facet is
 // skipped. No scaffold facets among the selection → '' (no scaffold).
-export async function composeProjectScaffold(projectName: string, slugs: string[]): Promise<string> {
+// `adopted` words the framing for an existing directory, so a worker is not
+// told a codebase it is about to work in was just created.
+export async function composeProjectScaffold(projectName: string, slugs: string[], { adopted = false }: { adopted?: boolean } = {}): Promise<string> {
   if (!Array.isArray(slugs) || slugs.length === 0) return '';
   const entries = await getCatalog();
   const bySlug = new Map(entries.map(e => [e.slug, e]));
@@ -90,6 +92,7 @@ export async function composeProjectScaffold(projectName: string, slugs: string[
   }
   if (steps.length === 0) return '';
   const numbered = steps.map((t, i) => `${i + 1}) ${t}`).join('\n\n');
-  return `Project "${projectName}" was created with these scaffolding steps. Complete them first, before other work:\n\n${numbered}`;
+  const how = adopted ? 'adopted (an existing directory)' : 'created';
+  return `Project "${projectName}" was ${how} with these scaffolding steps. Complete them first, before other work:\n\n${numbered}`;
 }
 

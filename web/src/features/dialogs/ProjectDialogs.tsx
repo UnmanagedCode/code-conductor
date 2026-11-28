@@ -46,6 +46,18 @@ function SubmitButton({ busy, children, ...rest }: React.ComponentProps<typeof B
 
 // ── New project ──────────────────────────────────────────────────────────
 
+// The scaffold text a create or an adopt returned, kept on the confirm pane so it isn't lost.
+function ScaffoldCopy({ scaffold, verb }: { scaffold: string; verb: 'created' | 'added' }) {
+  return (
+    <div className="grid gap-2">
+      <p className="text-sm text-muted-foreground">
+        This project was {verb} with scaffolding steps. The conductor folds them into the first worker's brief automatically; a copy is shown here so it isn't lost:
+      </p>
+      <Textarea readOnly rows={8} value={scaffold} className="font-mono text-xs" data-scaffold />
+    </div>
+  );
+}
+
 function NewProjectBody() {
   const p = usePlacement();
   const [name, setName] = React.useState('');
@@ -109,14 +121,7 @@ function NewProjectBody() {
           <DialogTitle className="flex items-center gap-2"><CheckIcon className="size-5 text-success" /> Project created</DialogTitle>
         </DialogHeader>
         {created.gitSkipped && <p className="text-sm text-muted-foreground" data-git-skipped>{created.gitSkipped}</p>}
-        {created.scaffold && (
-          <div className="grid gap-2">
-            <p className="text-sm text-muted-foreground">
-              This project was created with scaffolding steps. The conductor folds them into the first worker's brief automatically; a copy is shown here so it isn't lost:
-            </p>
-            <Textarea readOnly rows={8} value={created.scaffold} className="font-mono text-xs" data-scaffold />
-          </div>
-        )}
+        {created.scaffold && <ScaffoldCopy scaffold={created.scaffold} verb="created" />}
         <DialogFooter><Button onClick={() => closeDialog('newProject')} autoFocus>Done</Button></DialogFooter>
       </div>
     );
@@ -179,7 +184,8 @@ export function scanNote(scan: Scan) {
   return parts.join(' ');
 }
 
-type Target = { name: string; path: string; system: string | null; remoteId: string | null };
+// The conventions choice rides on the target so a stale retry re-sends what the first POST carried.
+type Target = { name: string; path: string; system: string | null; remoteId: string | null; conventions?: string[]; noProjectConventions?: true };
 
 function AdoptBody() {
   const p = usePlacement();
@@ -190,12 +196,18 @@ function AdoptBody() {
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [stale, setStale] = React.useState<{ target: Target; summary: string; discards: Record<string, number> | null; error: string } | null>(null);
+  const [conventions, setConventions] = React.useState<Convention[]>([]);
+  const { picked, none, chooseNone, togglePick } = useConventionPicks([], false);
+  const [added, setAdded] = React.useState<{ scaffold: string } | null>(null);
 
   React.useEffect(() => {
     void p.loadSystems();
     apiFetch<Scan>('/api/projects/suggestions')
       .then((s) => { setScan(s); setLocalNote(scanNote(s)); })
       .catch((e) => setLocalNote(`Could not scan for directories (${e.message}). Type a path below.`));
+    apiFetch<{ conventions?: Convention[] } | null>('/api/settings/conventions/project')
+      .then((d) => setConventions(d?.conventions ?? []))
+      .catch(() => { /* no catalog: offer nothing */ });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -217,6 +229,8 @@ function AdoptBody() {
       body.system = target.system;
       if (target.remoteId) body.remoteId = target.remoteId;
     }
+    if (target.noProjectConventions) body.noProjectConventions = true;
+    else if (target.conventions) body.conventions = target.conventions;
     if (onStaleRecord) body.onStaleRecord = onStaleRecord;
     let data: any;
     try {
@@ -227,7 +241,8 @@ function AdoptBody() {
     setBusy(false);
     if (data?.ok === true) {
       try { await refreshProjects(); } catch (e: any) { setError(e.message); return; }
-      closeDialog('adoptProject');
+      if (typeof data.scaffold === 'string' && data.scaffold) setAdded({ scaffold: data.scaffold });
+      else closeDialog('adoptProject');
       return;
     }
     if (data?.code === 'PROJECT_EXISTS_STALE') {
@@ -249,11 +264,26 @@ function AdoptBody() {
 
   function onAdopt() {
     const target: Target = { name: name.trim(), path: path.trim(), system, remoteId: p.chosenRemote };
+    // Nothing ticked and no explicit none sends neither, which keeps the tree's own marker.
+    if (none) target.noProjectConventions = true;
+    else if (picked.size) target.conventions = [...picked];
     if (!target.name) { setError('A project name is required.'); return; }
     if (!target.path) { setError('A directory is required.'); return; }
     const bad = target.system && !target.path.startsWith('/') ? `The path on '${target.system}' must be absolute.` : p.remoteError();
     if (bad) { setError(bad); return; }
     void submit(target, null);
+  }
+
+  if (added) {
+    return (
+      <div className="grid gap-4" data-step="confirm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><CheckIcon className="size-5 text-success" /> Project added</DialogTitle>
+        </DialogHeader>
+        <ScaffoldCopy scaffold={added.scaffold} verb="added" />
+        <DialogFooter><Button onClick={() => closeDialog('adoptProject')} autoFocus>Done</Button></DialogFooter>
+      </div>
+    );
   }
 
   if (stale) {
@@ -316,6 +346,8 @@ function AdoptBody() {
         </ul>
       )}
       <p className="text-xs text-muted-foreground" data-scan-note>{system ? `Type an absolute path on ${p.describe()}.` : localNote}</p>
+      <NoConventionsChoice checked={none} onChange={chooseNone} idPrefix="apd" />
+      <ConventionChecklist groups={groupConventions(conventions)} picked={picked} onToggle={togglePick} idPrefix="apd" />
       <FormError>{error}</FormError>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={() => closeDialog('adoptProject')}>Cancel</Button>

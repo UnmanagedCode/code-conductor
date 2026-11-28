@@ -320,7 +320,8 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
       obj({ status: lit('not-git') }),
       obj({ status: lit('failed'), reason: str }),
     ),
-  }),
+    scaffold: str,
+  }, { optional: ['scaffold'] }),
   list_project_conventions: obj({
     conventions: arr(obj({ slug: str, name: str, description: str, builtin: bool, hasScaffold: bool })),
     incomplete: str,

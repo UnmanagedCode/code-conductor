@@ -631,3 +631,104 @@ describe('Add project dialog', () => {
     expect(posts(calls)[0].body).not.toHaveProperty('system');
   });
 });
+
+describe('Add project dialog: conventions', () => {
+  const CONVENTIONS = [
+    { slug: 'design-guidelines', name: 'Design guidelines', description: 'core', builtin: true },
+    { slug: 'plug/setup', name: 'Setup', description: 'has a setup step', builtin: false, plugin: 'plug', scaffold: 'Run the setup' },
+    { slug: 'plug/plain', name: 'Plain', description: 'body only', builtin: false, plugin: 'plug' },
+  ];
+  const conventionsRoute = { 'GET /api/settings/conventions/project': () => ({ json: { conventions: CONVENTIONS }, }) };
+  const box = (slug: string) => document.querySelector(`[data-convention="${slug}"]`) as HTMLElement;
+  const noneBox = () => document.querySelector('[data-no-conventions]') as HTMLElement;
+  // Waiting for the checklist keeps a "neither sent" assertion from passing before the catalog arrives.
+  const checklist = () => waitFor(() => expect(document.querySelectorAll('legend').length).toBeGreaterThan(0));
+  const fill = () => { typeName('api'); setPath('/root/api'); };
+
+  // Contract: ticked boxes are posted as `conventions` and never alongside the none flag.
+  it('picked conventions are posted as conventions, with no noProjectConventions', async () => {
+    const calls = stub({ ...conventionsRoute, 'POST /api/projects/external': () => OK });
+    await renderAdopt();
+    await checklist();
+    fireEvent.click(box('design-guidelines'));
+    fireEvent.click(box('plug/plain'));
+    fill();
+    add();
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    const body = posts(calls)[0].body as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['conventions', 'name', 'path']);
+    expect([...(body.conventions as string[])].sort()).toEqual(['design-guidelines', 'plug/plain']);
+  });
+
+  // Contract: the explicit none choice is posted as the flag alone.
+  it('choosing no project conventions posts noProjectConventions: true and no conventions', async () => {
+    const calls = stub({ ...conventionsRoute, 'POST /api/projects/external': () => OK });
+    await renderAdopt();
+    await checklist();
+    fireEvent.click(noneBox());
+    fill();
+    add();
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0].body).toEqual({ name: 'api', path: '/root/api', noProjectConventions: true });
+  });
+
+  // Contract: no choice sends neither field, so the tree's own marker is kept server-side.
+  it('with the checklist loaded and nothing ticked the adopt posts neither field', async () => {
+    const calls = stub({ ...conventionsRoute, 'POST /api/projects/external': () => OK });
+    await renderAdopt();
+    await checklist();
+    fill();
+    add();
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0].body).toEqual({ name: 'api', path: '/root/api' });
+  });
+
+  // Contract: the stale retry carries what the first POST carried.
+  it('Relocate and Replace re-send the selection the first POST carried', async () => {
+    for (const [button, action] of [['Relocate', 'relocate'], ['Replace', 'replace']] as const) {
+      let n = 0;
+      const calls = stub({ ...conventionsRoute, 'POST /api/projects/external': () => (++n === 1 ? STALE : OK) });
+      const r = await renderAdopt();
+      await checklist();
+      fireEvent.click(box('design-guidelines'));
+      fill();
+      add();
+      fireEvent.click(await screen.findByRole('button', { name: button }));
+      await waitFor(() => expect(posts(calls)).toHaveLength(2));
+      expect(posts(calls).map((c) => c.body)).toEqual([
+        { name: 'api', path: '/root/api', conventions: ['design-guidelines'] },
+        { name: 'api', path: '/root/api', conventions: ['design-guidelines'], onStaleRecord: action },
+      ]);
+      r.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Contract: a returned scaffold is shown (not lost) on a confirm pane; Done closes.
+  it('an adopt answered with a scaffold stops on a confirm pane showing it, and Done closes the dialog', async () => {
+    stub({ ...conventionsRoute, 'POST /api/projects/external': () => ({ status: 201, json: { ok: true, scaffold: 'Project "api" was adopted. Do the setup' } }) });
+    await renderAdopt();
+    await checklist();
+    fireEvent.click(box('plug/setup'));
+    fill();
+    add();
+    await waitFor(() => expect((document.querySelector('[data-scaffold]') as HTMLTextAreaElement | null)?.value).toBe('Project "api" was adopted. Do the setup'));
+    expect(dialogStore.get().adoptProject).toBe(true);
+    expect(refreshProjects).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(dialogStore.get().adoptProject).toBe(false));
+  });
+
+  // Contract: a refused selection shows the server's reason on the form and changes nothing.
+  it('an INVALID_CONVENTIONS refusal shows its reason on the form', async () => {
+    stub({ ...conventionsRoute, 'POST /api/projects/external': () => ({ json: { ok: false, code: 'INVALID_CONVENTIONS', reason: "unknown convention slug 'x'" } }) });
+    await renderAdopt();
+    await checklist();
+    fireEvent.click(box('design-guidelines'));
+    fill();
+    add();
+    await waitFor(() => expect(alertText()).toBe("unknown convention slug 'x'"));
+    expect(screen.getByRole('button', { name: 'Add project' })).toBeTruthy();
+    expect(refreshProjects).not.toHaveBeenCalled();
+  });
+});

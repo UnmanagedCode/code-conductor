@@ -28,6 +28,7 @@ import { buildTools } from '../src/mcp/tools.ts';
 import { REFUSAL_SCHEMA } from '../src/mcp/outputSchemas.ts';
 import { buildMcpRouter } from '../src/mcp/server.ts';
 import { encodeCwd, archiveSessionForCwd, localPlace } from '../src/projects.ts';
+import { addCustomConvention } from '../src/projectConventions.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { _resetForTest as resetShellEnvCache } from '../src/claudeShellEnv.ts';
@@ -181,6 +182,11 @@ test('projects and conventions', async () => {
     const local = await fs.realpath(await mkdtemp('cc-conf-adopt-'));
     await ok('adopt_project', { name: 'app', path: local });
   }
+  // Local target on every host: the closed outputSchema must admit `scaffold`
+  // on a selection with a setup step, whichever branch ran above.
+  await addCustomConvention({ slug: 'conf-setup', name: 'S', description: 'd', body: '', scaffold: 'Set up' });
+  const withScaffold = await ok('adopt_project', { name: 'app2', path: await fs.realpath(await mkdtemp('cc-conf-adopt-')), conventions: ['conf-setup'] });
+  assert.equal(typeof withScaffold.scaffold, 'string');
   await ok('list_project_conventions', {});
   await ok('list_conductor_conventions', {});
 });
