@@ -698,3 +698,20 @@ test('regenerateAllProjectConventions records a failing project and keeps going'
   assert.equal(by['zzz-after'].regenerated, true, 'the sweep reached PAST the failing project');
   assert.ok(warned.some(w => w.includes('mmm-broken')), 'and said which project failed');
 });
+
+// PINS: the outside-the-work-tree leg keeps today's refusal — a repo whose own
+// `core.worktree` points elsewhere is TARGET_INSIDE_REPO naming that work tree
+// (git answers an absolute --show-cdup there, which is never "the root").
+test('a dir whose repo\'s core.worktree points elsewhere is refused naming that work tree', async () => {
+  const x = path.join(home, 'x-repo');
+  const y = path.join(home, 'y-tree');
+  await fs.mkdir(x, { recursive: true });
+  await fs.mkdir(y, { recursive: true });
+  await git(x, 'init', '-q');
+  await git(x, 'config', 'core.worktree', y);
+  const r = await api(baseUrl, 'POST', '/api/projects/external', { name: 'cw', path: x });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.ok, false, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'TARGET_INSIDE_REPO');
+  assert.ok(r.body.reason.includes(await fs.realpath(y)), r.body.reason);
+});

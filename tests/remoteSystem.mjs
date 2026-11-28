@@ -126,3 +126,33 @@ export function assertTreeUnchanged(assert, before, after, msg) {
     assert.ok(b && Buffer.compare(v, b) === 0, `${msg} (${k} bytes)`);
   }
 }
+
+// A System whose `git` spells absolute paths in a form cc does not hold
+// (`Z:/…` where cc holds `/…`), while relative answers (`../../`, `.git`, an
+// empty line) pass through. Wraps `exec` on the live handle's prototype and
+// applies only to `rev-parse` and `worktree list` on system `sysId`, so a
+// provider-backed local system is untouched. ASSUMES A POSIX TEST HOST: the
+// rewritten `Z:/…` is what `requireAbsolute` rejects there.
+//
+// `ignorePathFormat` drops `--path-format=relative` before the real git runs,
+// simulating a git that answers an absolute path anyway.
+export async function withForeignGitSpelling(sysId, body, { ignorePathFormat = false } = {}) {
+  const { liveSystemProto } = await import('./systemHandle.mjs');
+  const { systemById } = await import('../src/systems/registry.ts');
+  const proto = liveSystemProto(await systemById(sysId, null, 'test'));
+  const orig = proto.exec;
+  proto.exec = async function (spec, opts) {
+    let argv = spec?.argv ?? [];
+    const isGit = argv[0] === 'git' || path.basename(String(argv[0])) === 'git';
+    const wanted = isGit && this.id === sysId
+      && (argv.includes('rev-parse') || (argv.includes('worktree') && argv.includes('list')));
+    if (!wanted) return orig.call(this, spec, opts);
+    if (ignorePathFormat) argv = argv.filter(a => a !== '--path-format=relative');
+    const r = await orig.call(this, { ...spec, argv }, opts);
+    const rewrite = (s) => String(s ?? '').split('\n')
+      .map(l => l.startsWith('/') ? `Z:${l}` : l.startsWith('worktree /') ? `worktree Z:${l.slice('worktree '.length)}` : l)
+      .join('\n');
+    return { ...r, stdout: rewrite(r.stdout), output: rewrite(r.output) };
+  };
+  try { return await body(); } finally { proto.exec = orig; }
+}
