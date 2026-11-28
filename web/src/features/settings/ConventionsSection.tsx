@@ -264,7 +264,7 @@ export function ConventionsPanel({ scope, hasToggle, hasCoreRow, noun, bodyPlace
           </Field>
           <SkillPreview body={form.body} scope={scope} slug={form.slug.trim() || '<slug>'} />
           {scope === 'project' && (
-            <Field label="Scaffold (one-time setup directive)" htmlFor={`${base}-scaffold`} className="@xl:col-span-2" hint="Returned by create_project when this convention is picked, for the conductor to fold into the project's first worker brief. Never written to the project; leave empty for none.">
+            <Field label="Scaffold (one-time setup directive)" htmlFor={`${base}-scaffold`} className="@xl:col-span-2" hint="Returned once when this convention is picked as a project is created or added. A conductor calling create_project or adopt_project folds it into the project's first worker brief; the New project and Add project dialogs only show it, for you to paste into your first prompt. Never written to the project; leave empty for none.">
               <Textarea id={`${base}-scaffold`} className="min-h-20 text-[13px]" value={form.scaffold} onChange={(e) => setField({ scaffold: e.target.value })} />
             </Field>
           )}

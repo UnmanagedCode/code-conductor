@@ -182,8 +182,9 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
       // argument unchanged so `validName === name`. The 201 body is the
       // handler's return verbatim, as it was before the delegation.
       //
-      // Scaffold directive is returned (not persisted) — the caller folds it
-      // into the first worker brief. See create_project's description.
+      // Scaffold directive is returned (not persisted). The web UI only shows it on its
+      // confirm pane — nothing delivers it to a session; an MCP caller's duty is in
+      // create_project's description.
       const created = await createProject({
         name: validName, conventions, noProjectConventions, system, remoteId, systemPath,
       }, { capabilities });

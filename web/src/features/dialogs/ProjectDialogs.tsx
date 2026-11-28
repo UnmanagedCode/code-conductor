@@ -46,12 +46,12 @@ function SubmitButton({ busy, children, ...rest }: React.ComponentProps<typeof B
 
 // ── New project ──────────────────────────────────────────────────────────
 
-// The scaffold text a create or an adopt returned, kept on the confirm pane so it isn't lost.
+// The scaffold text a create or an adopt returned. Shown so the user can carry it into the project's first prompt — nothing delivers it to a session.
 function ScaffoldCopy({ scaffold, verb }: { scaffold: string; verb: 'created' | 'added' }) {
   return (
     <div className="grid gap-2">
-      <p className="text-sm text-muted-foreground">
-        This project was {verb} with scaffolding steps. The conductor folds them into the first worker's brief automatically; a copy is shown here so it isn't lost:
+      <p className="text-sm text-muted-foreground" data-scaffold-instructions>
+        This project was {verb} with one-time setup steps. Nothing runs them for you: cc does not save them or send them to any session. Copy them into your first prompt for this project — to a session in it, or to the conductor you ask to work on it:
       </p>
       <Textarea readOnly rows={8} value={scaffold} className="font-mono text-xs" data-scaffold />
     </div>

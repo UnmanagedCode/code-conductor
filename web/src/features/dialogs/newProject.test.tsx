@@ -176,13 +176,16 @@ describe('New project dialog', () => {
     expect(dialogStore.get().newProject).toBe(true);
   });
 
-  // A scaffold-only create shows the scaffold and no git notice.
+  // Contract: the confirm pane shows the scaffold and tells the user nothing delivers it, so they must carry it into the first prompt.
   it('a scaffold-only create shows the scaffold and no git notice', async () => {
     stub({ 'POST /api/projects': () => created({ scaffold: 'do the thing' }) });
     await renderNew();
     typeName('demo');
     create();
     await waitFor(() => expect((document.querySelector('[data-scaffold]') as HTMLTextAreaElement | null)?.value).toBe('do the thing'));
+    expect(document.querySelector('[data-scaffold-instructions]')?.textContent).toBe(
+      'This project was created with one-time setup steps. Nothing runs them for you: cc does not save them or send them to any session. Copy them into your first prompt for this project — to a session in it, or to the conductor you ask to work on it:');
+    expect(document.querySelector('[data-step="confirm"]')?.textContent).not.toMatch(/automatically/i);
     expect(document.querySelector('[data-git-skipped]')).toBeNull();
   });
 
