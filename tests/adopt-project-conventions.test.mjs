@@ -340,3 +340,35 @@ test('POST /api/projects/external answers an invalid selection 200 {ok:false, co
   assert.equal(r.body.code, 'CONVENTIONS_NONE_WITH_SLUGS');
   assert.equal(await readProjectRecord('app'), null);
 });
+
+// With the seed fragments unreadable, composing the catalog fails with a plain
+// (non-400) error. CC_CONVENTIONS_DIR names an empty scratch dir for the call.
+async function withUnreadableSeeds(fn) {
+  const empty = path.join(home, 'no-seeds');
+  await fs.mkdir(empty, { recursive: true });
+  const prev = process.env.CC_CONVENTIONS_DIR;
+  process.env.CC_CONVENTIONS_DIR = empty;
+  try { return await fn(); }
+  finally { if (prev === undefined) delete process.env.CC_CONVENTIONS_DIR; else process.env.CC_CONVENTIONS_DIR = prev; }
+}
+
+// PINS: only a 400 selection/scaffold error becomes a soft refusal; any other
+// failure propagates and nothing is registered.
+test('a non-400 failure composing the selection is rethrown, not refused as INVALID_CONVENTIONS', async () => {
+  const { repoPath } = await makeOutsideRepo();
+  await withUnreadableSeeds(async () => {
+    await assert.rejects(
+      () => mcpAdoptProject({ name: 'app', path: repoPath, conventions: ['design-guidelines'] }),
+      (e) => { assert.notEqual(e?.statusCode, 400); assert.notEqual(e?.code, 'INVALID_CONVENTIONS'); return true; },
+    );
+  });
+  assert.equal(await readProjectRecord('app'), null, 'nothing was registered');
+});
+
+// PINS: the same failure over HTTP is a server error, not adopt's 200 soft refusal.
+test('POST /api/projects/external answers a non-400 composition failure with a 5xx', async () => {
+  const { repoPath } = await makeOutsideRepo();
+  const r = await withUnreadableSeeds(() => api(baseUrl, 'POST', '/api/projects/external', { name: 'app', path: repoPath, conventions: ['design-guidelines'] }));
+  assert.ok(r.status >= 500, `${r.status} ${JSON.stringify(r.body)}`);
+  assert.equal(await readProjectRecord('app'), null);
+});

@@ -181,11 +181,12 @@ test('projects and conventions', async () => {
   } else {
     const local = await fs.realpath(await mkdtemp('cc-conf-adopt-'));
     await ok('adopt_project', { name: 'app', path: local });
-    // The closed outputSchema must admit `scaffold` on a selection with a setup step.
-    await addCustomConvention({ slug: 'conf-setup', name: 'S', description: 'd', body: '', scaffold: 'Set up' });
-    const withScaffold = await ok('adopt_project', { name: 'app2', path: await fs.realpath(await mkdtemp('cc-conf-adopt-')), conventions: ['conf-setup'] });
-    assert.equal(typeof withScaffold.scaffold, 'string');
   }
+  // Local target on every host: the closed outputSchema must admit `scaffold`
+  // on a selection with a setup step, whichever branch ran above.
+  await addCustomConvention({ slug: 'conf-setup', name: 'S', description: 'd', body: '', scaffold: 'Set up' });
+  const withScaffold = await ok('adopt_project', { name: 'app2', path: await fs.realpath(await mkdtemp('cc-conf-adopt-')), conventions: ['conf-setup'] });
+  assert.equal(typeof withScaffold.scaffold, 'string');
   await ok('list_project_conventions', {});
   await ok('list_conductor_conventions', {});
 });
