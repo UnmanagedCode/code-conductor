@@ -17,7 +17,7 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
   id: `grid-plug-${n}`, name: `Grid Plug ${n}`, project: `grid-proj-${n}`, state: 'stopped', enabled: true, hasBackend: true, localOnly: [], ...over,
 });
 const longRow = row(0, {
-  id: 'grid-plug-long', name: LONG, project: LONG, errors: [`${LONG} ${LONG}`],
+  id: 'grid-plug-long', name: LONG, project: LONG, errors: [`${LONG} ${LONG}`], conventions: [{ name: LONG, description: LONG }],
   exits: [{ pid: 1, startedAt: new Date(0).toISOString(), at: new Date(0).toISOString(), how: 'exit', code: 1, signal: null, stopRequested: false, lastAliveAt: null }],
 });
 const entry = (n: number, over: Record<string, unknown> = {}) => ({
@@ -65,6 +65,27 @@ async function noSidewaysScroll(page: Page, label: string): Promise<void> {
   expect(o.col, `${label}: the Settings column scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
+/** Every card's box sits inside its grid, no visible descendant leaves its card, and the grid itself does not scroll sideways. */
+async function expectContained(page: Page, tab: 'Installed' | 'Library', label: string): Promise<void> {
+  await expect(cardsOf(page, tab).first()).toBeVisible();
+  const r = await listOf(page, tab).evaluate((grid, eps) => {
+    const g = grid.getBoundingClientRect();
+    const escapes: string[] = [];
+    for (const card of Array.from(grid.children)) {
+      const c = card.getBoundingClientRect();
+      if (c.left < g.left - eps || c.right > g.right + eps) escapes.push(`card ${card.getAttribute('data-plugin') ?? card.getAttribute('data-entry')} leaves the grid`);
+      for (const d of Array.from(card.querySelectorAll('*'))) {
+        const b = d.getBoundingClientRect();
+        if (b.width === 0 || b.height === 0) continue;
+        if (b.left < c.left - eps || b.right > c.right + eps) escapes.push(`${d.tagName.toLowerCase()} "${(d.textContent ?? '').trim().slice(0, 30)}" [${Math.round(b.left)}..${Math.round(b.right)}] outside card [${Math.round(c.left)}..${Math.round(c.right)}]`);
+      }
+    }
+    return { escapes, over: grid.scrollWidth - grid.clientWidth };
+  }, EPS);
+  expect(r.escapes, `${label}: descendants outside their card`).toEqual([]);
+  expect(r.over, `${label}: the grid scrolls sideways`).toBeLessThanOrEqual(0);
+}
+
 const WIDE = { viewport: { width: 1920, height: 1080 }, sidebar: 220, column: { width: SESSION_WIDTH_MIN, full: true } };
 
 test.describe('Settings → Plugins grid', () => {
@@ -88,17 +109,22 @@ test.describe('Settings → Plugins grid', () => {
     for (const tab of ['Installed', 'Library'] as const) {
       await showTab(page, tab);
       await expect(cardsOf(page, tab).first()).toBeVisible();
-      const grid = (await listOf(page, tab).boundingBox())!;
-      for (const [i, b] of (await boxes(cardsOf(page, tab))).entries()) {
-        expect(b.left, `${tab} card ${i} left`).toBeGreaterThanOrEqual(grid.x - EPS);
-        expect(b.right, `${tab} card ${i} right`).toBeLessThanOrEqual(grid.x + grid.width + EPS);
-      }
+      await expectContained(page, tab, tab);
       await noSidewaysScroll(page, tab);
     }
     const repo = page.locator('[data-entry="grid-lib-long"] .truncate');
     const t = await repo.evaluate((e) => ({ scroll: e.scrollWidth, client: e.clientWidth, right: e.getBoundingClientRect().right, card: e.closest('[data-entry]')!.getBoundingClientRect().right }));
     expect(t.scroll, 'the long repo line is truncated').toBeGreaterThan(t.client);
     expect(t.right, 'its right edge stays inside the card').toBeLessThanOrEqual(t.card + EPS);
+  });
+
+  // The narrowest desktop card: a 768px viewport with the widest sidebar leaves a card of about 130px.
+  test('at 768px beside the widest sidebar every card still holds its content, badges included', async ({ page }) => {
+    await openPlugins(page, { viewport: { width: 768, height: 900 }, sidebar: 560, rows: [longRow, row(1)], entries: [longEntry, entry(1)] });
+    for (const tab of ['Installed', 'Library'] as const) {
+      await showTab(page, tab);
+      await expectContained(page, tab, `${tab} @ 768px, sidebar 560`);
+    }
   });
 
   // auto-fill: a lone card keeps one column's width rather than spanning the whole grid.

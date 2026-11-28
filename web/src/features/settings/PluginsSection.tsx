@@ -343,7 +343,7 @@ export function PluginsSection() {
                 </div>
                 <div className="mt-1 text-xs break-words [overflow-wrap:anywhere] text-muted-foreground">{metaBits(row).join(' · ')}</div>
                 {contribs.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">{contribs.map((c) => <Badge key={c} variant="outline" className="font-normal">{c}</Badge>)}</div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">{contribs.map((c) => <Badge key={c} variant="outline" className="max-w-full min-w-0 shrink text-left font-normal whitespace-normal [overflow-wrap:anywhere]">{c}</Badge>)}</div>
                 )}
                 {!!row.conventions?.length && (
                   <ul className="mt-2 space-y-0.5 text-xs">

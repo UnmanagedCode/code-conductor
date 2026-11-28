@@ -30,7 +30,7 @@ let skipped: Skip[];
 let projects: Project[];
 let streams: Stream[];
 let calls: ReturnType<typeof servePlugins>;
-const VIEW0 = pluginsStore.get().view;
+const STORE0 = pluginsStore.get();
 
 function newStream(): Response {
   const s = ndjsonStream();
@@ -65,7 +65,7 @@ beforeEach(() => {
   library = [SHARE];
   skipped = [];
   projects = [];
-  pluginsStore.set({ rows: null, library: null, note: null, libNote: null, libTail: '', live: {}, busy: false, acting: null, busyEntry: null, view: VIEW0 });
+  pluginsStore.set(STORE0);
   vi.mocked(loadCapabilities).mockReset().mockResolvedValue({ remoteSystems: false, voice: false });
   serve();
 });
@@ -174,6 +174,21 @@ describe('Plugins → Library filter', () => {
     expect(entryIds()).toEqual(['code-share', 'behind', 'current']);
     expect(libLine()).not.toContain('showing');
     expect(libLine()).toMatch(/^3 in library/);
+  });
+
+  // The status line's filter wording, reached through the search box with Show installed on, so the query alone hides entries.
+  it('names how many entries a query hides on the status line, with Show installed on', async () => {
+    library = [SHARE, BEHIND, CURRENT];
+    wrap();
+    showTab('library');
+    await waitFor(() => expect(entryIds()).toEqual(['code-share', 'behind']));
+    fireEvent.click(showInstalledSwitch());
+    expect(libLine()).toBe('3 in library · 2 installed');
+    typeQuery('be');
+    expect(entryIds()).toEqual(['behind']);
+    expect(libLine()).toBe('3 in library · 2 installed · showing 1 of 3');
+    typeQuery('');
+    expect(libLine()).toBe('3 in library · 2 installed');
   });
 
   // The busy-entry exception: the entry an action runs on stays while it runs, then leaves once it is up to date.
