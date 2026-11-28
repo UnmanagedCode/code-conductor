@@ -1,16 +1,20 @@
 // Getting a fast-forward pull past cc's own regenerated convention files.
 //
-// cc rewrites a registered project's tracked CONVENTIONS.md and prepends the
-// import to its CLAUDE.md (src/projectClaudeMd.ts), so any checkout cc pulls
-// into — a Plugin Library clone, cc's own checkout when it is registered —
-// carries that dirt, and `git pull --ff-only` refuses whenever upstream touches
-// either file. The one rule: discard only what is PROVEN to be cc's output,
-// pull, then regenerate whether the pull succeeded or not. Hand-made changes
-// are never discarded; git alone decides whether they block the pull.
+// cc rewrites a registered project's CONVENTIONS.md and writes the
+// `@CONVENTIONS.md` import into its CLAUDE.local.md — or, when a CLAUDE.md
+// already carries the line, nowhere (src/projectClaudeMd.ts). A checkout cc
+// pulls into — a Plugin Library clone, cc's own checkout when it is registered —
+// can therefore carry that dirt, and `git pull --ff-only` refuses whenever
+// upstream touches one of those paths. A CLAUDE.md whose only change is a
+// prepended import (written by an older cc) is discardable too. The one rule:
+// discard only what is PROVEN to be cc's output, pull, then regenerate whether
+// the pull succeeded or not. Hand-made changes are never discarded; git alone
+// decides whether they block the pull.
 //
 // Proof is the generator's own functions applied to HEAD's blob:
-//   - CLAUDE.md is cc's iff it equals withConventionsImport(HEAD's blob), modulo
-//     line endings (a CRLF checkout of an LF blob is still cc's write);
+//   - CLAUDE.md and CLAUDE.local.md are cc's iff they equal
+//     withConventionsImport(HEAD's blob), modulo line endings (a CRLF checkout
+//     of an LF blob is still cc's write);
 //   - CONVENTIONS.md is cc's iff its line 1 (without its `\r`) equals the marker
 //     cc derives from HEAD's copy. The body is app-owned; line 1 is the project's selection,
 //     which only the user changes — by hand, or through the sidebar's Edit
@@ -27,7 +31,7 @@ import { withConventionsImport } from './conventionsImport.ts';
 import { firstLine, withEol } from './lineEndings.ts';
 import { buildMarker, selectionOf, ensureProjectConventionsMd } from './projectClaudeMd.ts';
 
-const CANDIDATES = new Set(['CLAUDE.md', 'CONVENTIONS.md']);
+const CANDIDATES = new Set(['CLAUDE.md', 'CLAUDE.local.md', 'CONVENTIONS.md']);
 
 // A pseudo-ref or git-dir entry present while a merge/rebase/cherry-pick/revert
 // is under way: the tree is mid-operation, so nothing in it is discarded.
@@ -125,7 +129,7 @@ async function isGenerated(system: System, dir: string, file: string, kind: 'tra
   // what the generator produced from HEAD.
   if ((kind === 'untracked') !== (head === null)) return false;
   const current = await system.readFile(path.join(dir, file));
-  if (file === 'CLAUDE.md') {
+  if (file === 'CLAUDE.md' || file === 'CLAUDE.local.md') {
     const want = withConventionsImport(head);
     return want !== null && withEol(current, '\n') === withEol(want, '\n');
   }

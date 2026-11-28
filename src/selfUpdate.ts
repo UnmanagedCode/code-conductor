@@ -118,7 +118,7 @@ export async function applySelfUpdate({
     onValidated?.();
 
     // A checkout registered as a project carries cc's own regenerated
-    // CONVENTIONS.md/CLAUDE.md; they are discarded before the pull and
+    // CONVENTIONS.md and its import file (CLAUDE.md/CLAUDE.local.md); they are discarded before the pull and
     // regenerated after it (src/conventionsCheckout.ts). An unregistered one is
     // never written by cc, so it is pulled untouched — and so is one paired only
     // with a project on another system, which regeneration would write through

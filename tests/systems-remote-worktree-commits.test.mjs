@@ -82,10 +82,12 @@ describe('commit history for a worktree on a system', () => {
   });
 
   // PINS: `git status` runs in the worktree ON THE SYSTEM, not in the parent
-  // tree. Adoption leaves untracked files in the parent, so the parent answers
+  // tree. The parent is given an untracked file, so it answers
   // TRUE throughout — which is what makes the fresh worktree's `false` the
   // discriminator: a status taken in the parent could not produce it.
   test('hasUncommitted tracks the remote worktree, not the parent tree', async () => {
+    // Adopt keeps its own files out of git status, so the parent is made dirty here.
+    await fs.writeFile(path.join(tree, 'parent-dirt.txt'), 'x\n');
     const wtUrl = `/api/projects/app/worktrees/${encodeURIComponent(wt.worktreeName)}/commits`;
 
     const parent = await api(baseUrl, 'GET', '/api/projects/app/commits');

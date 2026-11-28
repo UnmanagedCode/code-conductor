@@ -118,7 +118,7 @@ test('writeFile: exclusive refuses an existing file, atomic creates parents and 
     await sys.writeFile(f, 'first', { exclusive: true });
     await assert.rejects(() => sys.writeFile(f, 'second', { exclusive: true }),
       (e) => e.code === 'EEXIST',
-      'EEXIST is what ensureConventionsImport branches on — it must not be swallowed');
+      'EEXIST is what the import writer (ensureImportIn) branches on — it must not be swallowed');
     assert.equal(await fs.readFile(f, 'utf8'), 'first');
 
     const nested = path.join(dir, 'a', 'b', 'atomic.txt');

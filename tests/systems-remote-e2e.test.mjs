@@ -182,7 +182,7 @@ describe('a project on a system, end to end, with no worker', () => {
     // CONVENTIONS.md was delivered INTO THE TREE ON THE SYSTEM, as the adopt
     // contract promises for a local one.
     assert.equal(await exists(path.join(tree, 'CONVENTIONS.md')), true);
-    assert.match(await fs.readFile(path.join(tree, 'CLAUDE.md'), 'utf8'), /@CONVENTIONS\.md/);
+    assert.match(await fs.readFile(path.join(tree, 'CLAUDE.local.md'), 'utf8'), /@CONVENTIONS\.md/);
 
     const st = await callTool(baseUrl, 'project_status', { project: 'existing' });
     assert.match(st, /CONVENTIONS\.md/, 'the tree is readable through the tools');

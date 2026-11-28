@@ -14,7 +14,7 @@ FS ops on `<projectsRoot>/`; the store-root helpers (`projectsRoot`, `orchStoreR
 It must never import `projects.ts`: `src/projectLifecycle.ts` imports `heldNameReason`, `projectKeyCollisionReason` and `writeProjectRecord` from it, and those three are not re-exported.
 Its `systems/transcriptKey.ts` import stays lazy, because that module statically imports `projects.ts`.
 
-**`src/projectLifecycle.ts`** holds project lifecycle: creation (`createProject`, with `validatePlacementInput`, the CLAUDE.md and CONVENTIONS.md seed and `commitScaffold`), adoption (`adoptProject`, `heldRecordVerdict`, `staleDiscards`, `deliverAdoptedConventions`), the target change (`setProjectRemote`, `validateRemoteId`, `normalizeSystemPath`) and deregistration (`getProjectForDelete`, `deleteProject`, `removeProjectStoreDir`); `projects.ts` re-exports its public names.
+**`src/projectLifecycle.ts`** holds project lifecycle: creation (`createProject`, with `validatePlacementInput`, the CLAUDE.md and CONVENTIONS.md seed and `commitScaffold`), adoption (`adoptProject`, `heldRecordVerdict`, `staleDiscards`, `deliverAdopted`), the target change (`setProjectRemote`, `validateRemoteId`, `normalizeSystemPath`) and deregistration (`getProjectForDelete`, `deleteProject`, `removeProjectStoreDir`); `projects.ts` re-exports its public names.
 It must never import `projects.ts`, and it reaches `worktrees.ts`, `projectsCache.ts` and `projectClaudeMd.ts` only by dynamic import: `worktrees.ts` and `projectClaudeMd.ts` statically import `projects.ts`, so a static edge to either closes a cycle.
 
 **`resolveProjectDir(name)` is THE resolution chokepoint** every project path in the app comes from, and it is **ONE record read with no filesystem probing**.
@@ -182,7 +182,7 @@ the reader of the session store's spawn-time facts (`parent` / `project` / `work
 ## `src/conduct.ts`
 
 two entry points.
-`ensureConductProject()` lazy-creates `<projectsRoot>/.conduct/` (the cwd of every conductor session), guarantees its `CLAUDE.md` carries the `@CONVENTIONS.md` import via the shared `ensureConventionsImport` (`src/conventionsImport.ts`), and returns `{path, created}` (`created` = the dir was created).
+`ensureConductProject()` lazy-creates `<projectsRoot>/.conduct/` (the cwd of every conductor session), guarantees its `CLAUDE.md` carries the `@CONVENTIONS.md` import via `ensureClaudeMdImport` (`src/conventionsImport.ts`), and returns `{path, created}` (`created` = the dir was created).
 `materializeCurrentConduct()` calls that ensure, then writes `` `${await composeCurrentWorkspace()}\n${await composeCurrentConduct()}` `` to `conductConventionsPath()` = `<projectsRoot>/.conduct/CONVENTIONS.md` (`writeFileAtomic`, one fixed path) — the conductor is a delivery destination for **workspace** conventions too, and they go first (the workspace text ends with a newline, so exactly one blank line separates them and the role doc's generated footer stays last).
 It is called from `Instance.launch()` for `isConductorInstance()` instances only — before **every** spawn and resume, since every (re)launch entry point funnels through `launch()`, the sole caller of `spawn()`.
 A compose/write failure propagates (a role-less conductor is worse than a surfaced error).

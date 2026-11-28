@@ -249,11 +249,13 @@ describe('a remote project refuses what it cannot do, by name', () => {
   // what proves it: the reference provider IS this machine, so a hook that
   // still ran would find the script and leave the marker behind.
   test('a store-sourced post-worktree hook refuses on a remote project', async () => {
-    await adoptRemote();
+    // The store hook exists BEFORE adopt, so adopt leaves it the project's hook
+    // instead of seeding an in-tree one that would win the lookup.
     const marker = path.join(home, 'store-hook-ran');
     await fs.mkdir(projectStoreDir('app'), { recursive: true });
     await fs.writeFile(path.join(projectStoreDir('app'), 'post-worktree-create.sh'),
       `#!/bin/bash\ntouch ${JSON.stringify(marker)}\n`);
+    await adoptRemote();
 
     const wt = await createWorktree('app', { name: 'feature' });
     const hook = wt.postWorktreeCreate;

@@ -1,6 +1,7 @@
-// Ownership of a project's in-tree `CONVENTIONS.md` — the one file
-// code-conductor writes into a project tree, imported by that project's
-// `CLAUDE.md` via `@CONVENTIONS.md`. It carries BOTH convention scopes:
+// Ownership of a project's in-tree `CONVENTIONS.md`, imported via
+// `@CONVENTIONS.md` by that project's `CLAUDE.md` when it already says so and
+// otherwise by `CLAUDE.local.md` (src/conventionsImport.ts) — the tracked
+// CLAUDE.md is never written. Regeneration touches no git state. It carries BOTH convention scopes:
 //   - workspace ("applies to every project"), composed unconditionally from the
 //     installation-wide selection in <store>/conventions/workspace.json;
 //   - project (per-project pick), whose source of truth is line 1 of this very
@@ -37,7 +38,7 @@ import path from 'node:path';
 import { listProjects, resolveProjectDir } from './projects.ts';
 import { composeProjectConventionsBlockWithMeta, getCatalog } from './projectConventions.ts';
 import { composeCurrentWorkspace, composeCurrentWorkspaceParts } from './workspaceConventions.ts';
-import { ensureConventionsImport } from './conventionsImport.ts';
+import { ensureProjectConventionsImport } from './conventionsImport.ts';
 import { eolOf, firstLine, withEol } from './lineEndings.ts';
 import { LOCAL_SYSTEM_ID } from './systems/registry.ts';
 import type { System } from './systems/system.ts';
@@ -61,7 +62,7 @@ const PROJECT_HEADING = '# Project conventions';
 // It is here rather than in the workspace or conductor scope because it is a
 // fact about THIS project's placement, and it must arrive through the channel
 // that already reaches a worker on it: this file, imported by the project's
-// CLAUDE.md.
+// CLAUDE.md or CLAUDE.local.md.
 //
 // Held to the workspace "System-prompt docs" rule — each sentence changes what
 // the agent does, and both were measured:
@@ -310,8 +311,8 @@ type WriteResult =
 //     (no file / non-marker line 1 / zero-slug marker all mean unset; unset and
 //     none carry no slug, so they never decline. The old body is discarded and
 //     the marker — when there is one — is kept verbatim.)
-// Also ensures the project's CLAUDE.md carries the `@CONVENTIONS.md` import on
-// every non-declining run: a CONVENTIONS.md nothing imports delivers nothing,
+// Also ensures the project imports it (CLAUDE.md already, else CLAUDE.local.md —
+// ensureProjectConventionsImport) on every non-declining run: a CONVENTIONS.md nothing imports delivers nothing,
 // and a project can appear at any time (a repo dropped into the projects root).
 export async function ensureProjectConventionsMd(projectName: string, { log }: { log?: RegenerateLog } = {}): Promise<WriteResult> {
   return writeProjectConventions(projectName, current => current, { log });
@@ -385,7 +386,7 @@ async function writeUnlocked(
     return { skipped: 'catalog-degraded', missing };
   }
 
-  await ensureConventionsImport(system, projPath);
+  await ensureProjectConventionsImport(system, projPath);
   const content = await composeProjectConventionsDoc(selection, {
     missing,
     // `resolved.path` IS the path on the system for a remote project, and null

@@ -311,7 +311,16 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
   set_project_workspace: obj({ project: str, workspace: nullable(str) }),
   set_project_remote: obj({ name: str, system: str, remoteId: nullable(str), systemPath: nullable(str) }),
   create_project: obj({ name: str, path: str, system: str, remoteId: nullable(str), gitSkipped: str, scaffold: str }, { optional: ['gitSkipped', 'scaffold'] }),
-  adopt_project: obj({ ok: lit(true), name: str, path: str, system: str, remoteId: nullable(str) }),
+  adopt_project: obj({
+    ok: lit(true), name: str, path: str, system: str, remoteId: nullable(str),
+    worktreeWiring: variants(
+      obj({ status: lit('seeded'), hook: str }),
+      obj({ status: lit('present'), hook: str }),
+      obj({ status: lit('skipped'), hook: str, source: oneOf('in-tree', 'store') }),
+      obj({ status: lit('not-git') }),
+      obj({ status: lit('failed'), reason: str }),
+    ),
+  }),
   list_project_conventions: obj({
     conventions: arr(obj({ slug: str, name: str, description: str, builtin: bool, hasScaffold: bool })),
     incomplete: str,

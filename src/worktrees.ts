@@ -404,6 +404,22 @@ const WORKTREE_HOOKS: Record<WorktreeHookEvent, { script: string; disableVar: st
 };
 const WORKTREE_HOOK_TIMEOUT_MS = 120_000;
 
+// Where a project's `event` hook lives, in priority order: in-tree (read from
+// the project's own system) then the store (cc's own disk, keyed by project
+// name, whatever system the project is on). Null when neither holds one.
+export async function findWorktreeHook(
+  system: System,
+  event: WorktreeHookEvent,
+  { parentPath, parentProject }: { parentPath: string; parentProject: string },
+): Promise<{ path: string; source: 'in-tree' | 'store' } | null> {
+  const script = WORKTREE_HOOKS[event].script;
+  const inTree = path.join(parentPath, '.code-conductor', script);
+  if (await systemFileExists(system, inTree)) return { path: inTree, source: 'in-tree' };
+  const inStore = path.join(projectStoreDir(parentProject), script);
+  if (await fileExists(inStore)) return { path: inStore, source: 'store' };
+  return null;
+}
+
 // Run a worktree lifecycle hook: `post-worktree-create.sh` with cwd in the new
 // worktree, or `post-worktree-merge.sh` with cwd in the merge target. Resolved
 // from two locations, in priority order:
@@ -425,14 +441,9 @@ export async function runWorktreeHook(
     return { ran: false, skipped: 'disabled' };
   }
 
-  const inTree = path.join(meta.parentPath, '.code-conductor', hook.script);
-  const inStore = path.join(projectStoreDir(meta.parentProject), hook.script);
-  let scriptPath: string | null = null;
-  let source: string | null = null;
-  // The in-tree script is read from the project's system; the store one is cc's
-  // own, always local.
-  if (await systemFileExists(system, inTree)) { scriptPath = inTree; source = 'in-tree'; }
-  else if (await fileExists(inStore)) { scriptPath = inStore; source = 'store'; }
+  const found = await findWorktreeHook(system, event, { parentPath: meta.parentPath, parentProject: meta.parentProject });
+  const scriptPath = found?.path ?? null;
+  const source = found?.source ?? null;
   if (!scriptPath) return { ran: false };
 
   // BUCKET 3: A STORE-SOURCED HOOK IS LOCAL-ONLY. The script lives under cc's

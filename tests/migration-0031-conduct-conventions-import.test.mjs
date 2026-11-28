@@ -15,6 +15,7 @@ import path from 'node:path';
 import { runMigrations } from '../migrations/index.mjs';
 import * as m0031 from '../migrations/0031-conduct-conventions-import.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
+import { withConventionsImport } from '../src/conventionsImport.ts';
 
 // Migration 0004 moves $HOME/.code-conductor/{whisper.cpp,piper} into the migrated root;
 // this file runs the whole chain, so HOME is a registry dir it owns, never the real one.
@@ -142,4 +143,17 @@ test('idempotent: a second run is applied:false and leaves both files byte-ident
   assert.equal(second.applied, false);
   assert.equal(await fs.readFile(claudeMd, 'utf8'), afterFirst);
   assert.equal(await exists(promptMd), false);
+});
+
+// INVARIANT: the migration's duplicated literal never drifts from the writer —
+// a migrated install and a fresh ensure converge byte-for-byte.
+test('the migration writes exactly withConventionsImport() for an absent and an LF-existing CLAUDE.md', async () => {
+  for (const existing of [null, '# mine\n']) {
+    const root = await mkTempRoot();
+    const claudeMd = path.join(root, '.conduct', 'CLAUDE.md');
+    await fs.mkdir(path.join(root, '.conduct'), { recursive: true });
+    if (existing !== null) await fs.writeFile(claudeMd, existing);
+    await m0031.run({ root, log() {} });
+    assert.equal(await fs.readFile(claudeMd, 'utf8'), withConventionsImport(existing));
+  }
 });

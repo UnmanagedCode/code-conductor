@@ -19,7 +19,7 @@ import {
   encodeCwd, findSessionLocation, validateName, projectStoreDir,
   readProjectRecord, orchStoreRoot, localWorktreesRoot, pluginsRoot, localPlace,
 } from '../src/projects.ts';
-import { createWorktree, listWorktrees } from '../src/worktrees.ts';
+import { createWorktree, listWorktrees, mergeWorktreeIntoParent, removeWorktree } from '../src/worktrees.ts';
 import { ensureProjectConventionsMd, regenerateAllProjectConventions } from '../src/projectClaudeMd.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -519,17 +519,39 @@ test('validateName refuses the dot-only names that would escape the projects roo
 
 // ── conventions delivery ───────────────────────────────────────────────────
 
-// PINS: adoption writes its two files INTO the target, in the call the user
-// authorised — not silently at some later boot sweep.
-test('adopt writes CONVENTIONS.md into the target and ensures the CLAUDE.md import', async () => {
-  const { repoPath, real } = await makeOutsideRepo();
-  await fs.writeFile(path.join(repoPath, 'CLAUDE.md'), '# existing\n');
-  assert.equal((await adoptProject('ext', repoPath)).ok, true);
+// A repo whose tracked CLAUDE.md is committed, as a user's repo would be.
+async function makeRepoWithClaudeMd(dirName, claudeMd) {
+  const r = await makeOutsideRepo(dirName);
+  await fs.writeFile(path.join(r.repoPath, 'CLAUDE.md'), claudeMd);
+  await git(r.repoPath, 'add', '.');
+  await git(r.repoPath, 'commit', '-q', '-m', 'claude md');
+  return r;
+}
+const porcelain = async (dir) => (await git(dir, 'status', '--porcelain')).stdout.trim();
+const exists = (p) => fs.access(p).then(() => true, () => false);
+const readlink = (p) => fs.readlink(p);
+
+// PINS (criterion 1): adopting a git repo leaves its working tree CLEAN — the
+// tracked CLAUDE.md is byte-identical, the import lives in the untracked
+// CLAUDE.local.md, and CONVENTIONS.md is written, in the call the user authorised.
+test('adopt leaves a git repo clean: CONVENTIONS.md written, the import in CLAUDE.local.md, CLAUDE.md untouched', async () => {
+  const { repoPath, real } = await makeRepoWithClaudeMd('ext-repo', '# existing\n');
+  const res = await adoptProject('ext', repoPath);
+  assert.equal(res.ok, true);
+  assert.equal(res.worktreeWiring.status, 'seeded');
 
   assert.ok((await fs.readFile(path.join(real, 'CONVENTIONS.md'), 'utf8')).length > 0);
-  const claudeMd = await fs.readFile(path.join(real, 'CLAUDE.md'), 'utf8');
-  assert.match(claudeMd, /@CONVENTIONS\.md/);
-  assert.match(claudeMd, /# existing/, 'existing content is kept');
+  assert.equal(await fs.readFile(path.join(real, 'CLAUDE.local.md'), 'utf8'), '@CONVENTIONS.md\n');
+  await git(repoPath, 'diff', '--quiet', 'HEAD', '--', 'CLAUDE.md');
+  assert.equal(await porcelain(repoPath), '');
+});
+
+// PINS (criterion 8): a tracked CLAUDE.md that already imports needs no second import.
+test('adopt: a tracked CLAUDE.md that already imports -> no CLAUDE.local.md', async () => {
+  const { repoPath, real } = await makeRepoWithClaudeMd('ext-repo', '@CONVENTIONS.md\n# existing\n');
+  assert.equal((await adoptProject('ext', repoPath)).ok, true);
+  assert.equal(await exists(path.join(real, 'CLAUDE.local.md')), false);
+  assert.equal(await porcelain(repoPath), '');
 });
 
 // PINS: adoption touches a history that is the user's — only the path that MADE
@@ -539,7 +561,109 @@ test('adopt_project adds no commit to the repo it adopts', async () => {
   assert.equal((await git(repoPath, 'rev-list', '--count', 'HEAD')).stdout.trim(), '1');
   assert.equal((await adoptProject('ext', repoPath)).ok, true);
   assert.equal((await git(repoPath, 'rev-list', '--count', 'HEAD')).stdout.trim(), '1');
-  assert.match((await git(repoPath, 'status', '--porcelain')).stdout, /^\?\? CONVENTIONS\.md$/m);
+  assert.equal(await porcelain(repoPath), '', 'every file cc wrote is kept out of git status');
+});
+
+// PINS (criterion 7): a create hook the project already has is never touched,
+// and the result names it.
+test('adopt: an in-tree create hook stays byte-identical and is named by skipped', async () => {
+  const { repoPath, real } = await makeOutsideRepo();
+  const hook = path.join(repoPath, '.code-conductor', 'post-worktree-create.sh');
+  await fs.mkdir(path.dirname(hook));
+  await fs.writeFile(hook, '#!/bin/bash\necho mine\n');
+  const res = await adoptProject('ext', repoPath);
+  assert.deepEqual(res.worktreeWiring, { status: 'skipped', hook: path.join(real, '.code-conductor', 'post-worktree-create.sh'), source: 'in-tree' });
+  assert.equal(await fs.readFile(hook, 'utf8'), '#!/bin/bash\necho mine\n');
+});
+
+test('adopt: a store create hook stays byte-identical and is named by skipped', async () => {
+  const { repoPath } = await makeOutsideRepo();
+  const store = projectStoreDir('ext');
+  await fs.mkdir(store, { recursive: true });
+  await fs.writeFile(path.join(store, 'post-worktree-create.sh'), 'echo store\n');
+  const res = await adoptProject('ext', repoPath);
+  assert.deepEqual(res.worktreeWiring, { status: 'skipped', hook: path.join(store, 'post-worktree-create.sh'), source: 'store' });
+  assert.equal(await fs.readFile(path.join(store, 'post-worktree-create.sh'), 'utf8'), 'echo store\n');
+  assert.equal(await exists(path.join(repoPath, '.code-conductor')), false);
+});
+
+// PINS (criterion 10): a non-git directory gets no git wiring.
+test('adopt: a non-git directory -> not-git, no .code-conductor, but the import is delivered', async () => {
+  const plainDir = path.join(home, 'plain-wiring');
+  await fs.mkdir(plainDir);
+  const res = await adoptProject('plain', plainDir);
+  assert.deepEqual(res.worktreeWiring, { status: 'not-git' });
+  assert.equal(await exists(path.join(plainDir, '.code-conductor')), false);
+  assert.equal(await fs.readFile(path.join(plainDir, 'CLAUDE.local.md'), 'utf8'), '@CONVENTIONS.md\n');
+});
+
+// PINS (criteria 3, 4, 5): a worktree of an adopted repo loads the conventions
+// (links to the root's file), reads clean, merges and removes without force.
+test('adopted repo: worktree and derived worktree get the links, read clean, merge and remove cleanly', async () => {
+  const { repoPath, real } = await makeRepoWithClaudeMd('ext-repo', '# existing\n');
+  assert.equal((await adoptProject('ext', repoPath)).ok, true);
+
+  const first = await createWorktree('ext', { name: 'first' });
+  assert.equal(first.postWorktreeCreate.ran, true);
+  assert.equal(first.postWorktreeCreate.source, 'in-tree');
+  const rootConv = path.join(real, 'CONVENTIONS.md');
+  assert.equal(await readlink(path.join(first.worktreePath, 'CLAUDE.local.md')), rootConv);
+  assert.equal(await readlink(path.join(first.worktreePath, 'CONVENTIONS.md')), rootConv);
+  assert.equal(await readlink(path.join(first.worktreePath, '.code-conductor')), path.join(real, '.code-conductor'));
+  assert.equal(await porcelain(first.worktreePath), '');
+
+  const derived = await createWorktree('ext', { name: 'derived', baseWorktree: first.worktreeName });
+  assert.equal(derived.postWorktreeCreate.ran, true);
+  assert.equal(derived.postWorktreeCreate.source, 'in-tree');
+  assert.equal(await readlink(path.join(derived.worktreePath, 'CLAUDE.local.md')), rootConv);
+  assert.equal(await porcelain(derived.worktreePath), '');
+
+  const solo = await createWorktree('ext', { name: 'solo' });
+  await fs.writeFile(path.join(solo.worktreePath, 'work.txt'), 'w\n');
+  await git(solo.worktreePath, 'add', 'work.txt');
+  await git(solo.worktreePath, 'commit', '-q', '-m', 'work');
+  const merged = await mergeWorktreeIntoParent('ext', solo.worktreeName);
+  assert.equal(merged.ok, true, JSON.stringify(merged));
+
+  await removeWorktree('ext', solo.worktreeName);
+  await removeWorktree('ext', derived.worktreeName);
+  await removeWorktree('ext', first.worktreeName);
+});
+
+// PINS (criterion 6): regenerating after a selection change reaches a worktree
+// through its link — the worktree reads the root's NEW bytes.
+test('regenerated CONVENTIONS.md is what the worktree\'s CLAUDE.local.md reads', async () => {
+  const { repoPath, real } = await makeRepoWithClaudeMd('ext-repo', '# existing\n');
+  assert.equal((await adoptProject('ext', repoPath)).ok, true);
+  const wt = await createWorktree('ext', { name: 'one' });
+  const conv = path.join(real, 'CONVENTIONS.md');
+  await fs.writeFile(conv, '<!-- cc:conventions -->\nSTALE\n');
+  await ensureProjectConventionsMd('ext');
+  const rootBytes = await fs.readFile(conv, 'utf8');
+  assert.doesNotMatch(rootBytes, /STALE/);
+  assert.equal(await fs.readFile(path.join(wt.worktreePath, 'CLAUDE.local.md'), 'utf8'), rootBytes);
+});
+
+// PINS: re-adopting the same directory is idempotent — own seed reads present,
+// each exclude entry stays single, nothing else moves.
+test('re-adopting after delete_project: present, excludes not duplicated, files unchanged', async () => {
+  const { repoPath, real } = await makeRepoWithClaudeMd('ext-repo', '# existing\n');
+  assert.equal((await adoptProject('ext', repoPath)).worktreeWiring.status, 'seeded');
+  const exclude = path.join(real, '.git', 'info', 'exclude');
+  const read = async () => ({
+    exclude: await fs.readFile(exclude, 'utf8'),
+    local: await fs.readFile(path.join(real, 'CLAUDE.local.md'), 'utf8'),
+    hook: await fs.readFile(path.join(real, '.code-conductor', 'post-worktree-create.sh'), 'utf8'),
+  });
+  const before = await read();
+  await deleteProject('ext');
+  const again = await adoptProject('ext', repoPath);
+  assert.equal(again.worktreeWiring.status, 'present');
+  assert.deepEqual(await read(), before);
+  for (const e of ['/CONVENTIONS.md', '/CLAUDE.local.md', '/.code-conductor']) {
+    assert.equal(before.exclude.split('\n').filter(l => l === e).length, 1);
+  }
+  assert.equal(await porcelain(repoPath), '');
 });
 
 // PINS: an unregistered name is a DECLINE, not an error — the sweep's cheapest

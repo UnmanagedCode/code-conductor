@@ -252,6 +252,8 @@ test('adopt_project registers an out-of-root repo and returns its realpath as JS
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.equal(res.path, await fs.realpath(repoPath));
   assert.equal(res.external, undefined, 'a project has no kind flag — only its path differs');
+  assert.equal(res.worktreeWiring.status, 'seeded', 'the local-only git wiring is reported');
+  assert.equal(res.worktreeWiring.hook, path.join(res.path, '.code-conductor', 'post-worktree-create.sh'));
 
   // Discovery rides the existing text-rendered list_projects, and an
   // out-of-root project's row is shape-identical to any other's.

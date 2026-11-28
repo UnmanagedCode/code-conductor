@@ -213,8 +213,6 @@ describe('a provider that accepts every operation and answers none', () => {
     remote = await bindRemoteSystem();
     tree = await seedRepo(path.join(remote.root, 'app'));
     assert.equal((await adoptProject('app', tree, { system: remote.id })).ok, true);
-    await git(tree, 'add', '-A');
-    await git(tree, 'commit', '-q', '-m', 'conventions');
     wt = await createWorktree('app', { name: 'feature' });
   });
   afterEach(async () => { await ctx.instances.shutdown(); disposeSystemHandles(); await rmrf(home); });

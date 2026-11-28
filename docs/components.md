@@ -163,6 +163,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/projectClaudeMd.ts`](components/web.md#srcprojectclaudemdts)
 - [`src/conventionsCheckout.ts`](components/web.md#srcconventionscheckoutts)
 - [`src/conventionsImport.ts`](components/web.md#srcconventionsimportts)
+- [`src/adoptWiring.ts`](components/web.md#srcadoptwiringts)
 - [`src/wsHub.ts`](components/web.md#srcwshubts)
 - [`src/accountUsage.ts`](components/web.md#srcaccountusagets)
 - [`src/cacheEstimate.ts`](components/web.md#srccacheestimatets)

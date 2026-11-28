@@ -17,6 +17,7 @@ import {
 import { LOCAL_SYSTEM_ID, localSystem, placementOf, systemById } from './systems/registry.ts';
 import { REMOTE_ID_MAX, remoteIdDefect } from './systems/protocol.ts';
 import type { System } from './systems/system.ts';
+import type { WorktreeWiring } from './adoptWiring.ts';
 import { samePath } from './platform/index.ts';
 import { errCode, errMsg } from '../shared/basics.ts';
 
@@ -183,7 +184,7 @@ const SCAFFOLD_COMMIT_MESSAGE =
 // a 500 over a project that is already fully on disk — the half-created state
 // this ordering exists to avoid. The observable for "no commit" already exists
 // and needs no second channel: `unbornHead` on the project listings.
-// `deliverAdoptedConventions` warns-and-continues for the same reason.
+// `deliverAdopted` warns-and-continues for the same reason.
 //
 // `runGit` is passed in rather than imported: worktrees.ts statically imports
 // projects.ts, so createProject reaches it through a dynamic import and there is
@@ -499,7 +500,11 @@ function isWithin(inner: string, outer: string): boolean {
 }
 
 export type AdoptResult =
-  | { ok: true; name: string; path: string; system: string; remoteId: string | null }
+  | {
+    ok: true; name: string; path: string; system: string; remoteId: string | null;
+    // The local-only git wiring adopt added (src/adoptWiring.ts).
+    worktreeWiring: WorktreeWiring;
+  }
   | {
     ok: false; code: string; reason: string;
     // PROJECT_EXISTS_STALE only: where the held record points, and what a
@@ -712,7 +717,8 @@ async function adoptProjectSteps(
     if (!isGitOwnershipRefusal(e)) throw e;
     return { ok: false, code: 'TARGET_DUBIOUS_OWNERSHIP', reason: errMsg(e) };
   }
-  if (top.code === 0) {
+  const isGit = top.code === 0;
+  if (isGit) {
     let topReal = top.stdout.trim();
     try { topReal = await system.realpath(topReal); } catch { /* compare what git printed */ }
     if (!samePath(topReal, real)) {
@@ -723,7 +729,7 @@ async function adoptProjectSteps(
     }
   } else if (bareOrGitDir) {
     // A repository cc cannot host a project in. Adopting one writes
-    // CONVENTIONS.md and the @CONVENTIONS.md import INTO A REPOSITORY'S
+    // CONVENTIONS.md, CLAUDE.local.md and the git wiring INTO A REPOSITORY'S
     // INTERNALS — and for a `.git` that repository is an ENCLOSING one the user
     // never chose, which is the exact hazard the branch above refuses and the
     // one `--show-toplevel` is blind to. A bare repo is the other half: it
@@ -842,7 +848,7 @@ async function adoptProjectSteps(
       // And so were its worktrees' back-references, in both directions. Lazy
       // import for the projects.ts ↔ worktrees.ts edge, as everywhere here.
       //
-      // NON-FATAL, for the same reason deliverAdoptedConventions below is: the
+      // NON-FATAL, for the same reason deliverAdopted below is: the
       // RECORD is what makes the relocation stand, and it is already written.
       // Throwing here would answer a 500 for a relocation that succeeded — and
       // the retry then gets an ordinary PROJECT_EXISTS, because the name now
@@ -856,8 +862,8 @@ async function adoptProjectSteps(
         console.warn(`adoptProject: '${name}' was relocated to '${real}', but its worktree `
           + `back-references could not be repaired: ${errMsg(e)}`);
       }
-      await deliverAdoptedConventions(name, real);
-      return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null };
+      const worktreeWiring = await deliverAdopted(name, real, system, isGit);
+      return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, worktreeWiring };
     }
     // This drops locked worktrees' registrations too, deliberately: the lock
     // guards branches against being landed or destroyed, and this touches no
@@ -877,8 +883,8 @@ async function adoptProjectSteps(
       reason: errMsg(e),
     };
   }
-  await deliverAdoptedConventions(name, real);
-  return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null };
+  const worktreeWiring = await deliverAdopted(name, real, system, isGit);
+  return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, worktreeWiring };
 }
 
 // Does the path a held record names still exist? Three answers, because "cc
@@ -918,14 +924,19 @@ async function staleDiscards(name: string): Promise<{ attachments: number; debug
 // Deliver the conventions into the adopted tree NOW — symmetric with
 // createProject, which seeds both files at creation. Without this the first
 // write into the user's tree would happen silently at some later boot sweep
-// instead of inside the call they authorised. Non-fatal: the RECORD (the
-// symlink, or the project.json placement) is what makes the adoption stand, so
-// a failure here leaves the project adopted and the next boot sweep retries.
-async function deliverAdoptedConventions(name: string, real: string): Promise<void> {
+// instead of inside the call they authorised. The git wiring goes FIRST so the
+// exclude entries exist before the files land and the tree never reads dirty.
+// Non-fatal: the RECORD (the symlink, or the project.json placement) is what
+// makes the adoption stand, so a failure here leaves the project adopted and
+// the next boot sweep retries the conventions.
+async function deliverAdopted(name: string, real: string, system: System, isGit: boolean): Promise<WorktreeWiring> {
+  const { wireAdoptedTree } = await import('./adoptWiring.ts');
+  const worktreeWiring = await wireAdoptedTree(system, name, real, isGit);
   try {
     const { ensureProjectConventionsMd } = await import('./projectClaudeMd.ts');
     await ensureProjectConventionsMd(name);
   } catch (e) {
     console.warn(`adoptProject: CONVENTIONS.md not written into '${real}': ${errMsg(e)}`);
   }
+  return worktreeWiring;
 }

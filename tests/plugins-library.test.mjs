@@ -952,7 +952,7 @@ async function setupConventionsRepo(env, seedFiles = { 'file.txt': 'v1', 'CLAUDE
     async head() { return (await run('git', ['-C', clone, 'rev-parse', 'HEAD'])).stdout.trim(); },
     async remoteHead() { return (await run('git', ['-C', remote, 'rev-parse', 'main'])).stdout.trim(); },
     async status() { return (await run('git', ['-C', clone, 'status', '--porcelain=v1'])).stdout; },
-    async snapshot() { return { conv: await read('CONVENTIONS.md'), claude: await read('CLAUDE.md') }; },
+    async snapshot() { return { conv: await read('CONVENTIONS.md'), claude: await read('CLAUDE.md').catch(() => null), local: await read('CLAUDE.local.md').catch(() => null) }; },
     async cleanup() { await rmrf(remote); await rmrf(seed); },
   };
 }
@@ -963,7 +963,7 @@ test('update(): only generated files dirty, upstream changes an unrelated file -
   try {
     await r.regenerate();
     const before = await r.snapshot();
-    assert.match(await r.status(), /^ M CLAUDE\.md$/m, 'precondition: CLAUDE.md is dirty');
+    assert.match(await r.status(), /^\?\? CLAUDE\.local\.md$/m, 'precondition: the import file is untracked');
     assert.match(await r.status(), /^ M CONVENTIONS\.md$/m, 'precondition: CONVENTIONS.md is dirty');
     await r.pushUpstream({ 'file.txt': 'v2' });
 
@@ -994,7 +994,8 @@ test('update(): upstream changes CONVENTIONS.md and CLAUDE.md -> resolves; the l
     await r.regenerate();
     assert.equal(after, await r.read('CONVENTIONS.md'), 'CONVENTIONS.md is a fresh regeneration');
     assert.notEqual(after, '<!-- cc:conventions -->\n\nA newer author copy.\n');
-    assert.equal(await r.read('CLAUDE.md'), `@CONVENTIONS.md\n${newClaude}`);
+    assert.equal(await r.read('CLAUDE.md'), newClaude, 'the tracked CLAUDE.md is never written');
+    assert.equal(await r.read('CLAUDE.local.md'), '@CONVENTIONS.md\n');
   } finally {
     await r.cleanup();
     await env.restore();
@@ -1161,7 +1162,7 @@ test('update(): the discard and the regeneration are reported as pull-phase chun
     await r.pushUpstream({ 'CONVENTIONS.md': '<!-- cc:conventions -->\n\nRevised.\n' });
     const chunks = [];
     await createPluginLibrary().update('code-x', { onChunk: (phase, text) => chunks.push({ phase, text }) });
-    const discard = chunks.findIndex(c => c.phase === 'pull' && /discarded cc-generated/.test(c.text) && /CLAUDE\.md/.test(c.text) && /CONVENTIONS\.md/.test(c.text));
+    const discard = chunks.findIndex(c => c.phase === 'pull' && /discarded cc-generated/.test(c.text) && /CLAUDE\.local\.md/.test(c.text) && /CONVENTIONS\.md/.test(c.text));
     const regen = chunks.findIndex(c => c.phase === 'pull' && /regenerated CONVENTIONS\.md/.test(c.text));
     assert.ok(discard >= 0, `a discard line naming both files: ${JSON.stringify(chunks)}`);
     assert.ok(regen > discard, `a regeneration line after it: ${JSON.stringify(chunks)}`);
@@ -1224,7 +1225,7 @@ test('update(): a repo that tracks neither file — cc\'s untracked copies are d
     const r = await setupConventionsRepo(env, { 'file.txt': 'v1' });
     try {
       await r.regenerate();
-      assert.match(await r.status(), /^\?\? CLAUDE\.md$/m, 'precondition: CLAUDE.md is untracked');
+      assert.match(await r.status(), /^\?\? CLAUDE\.local\.md$/m, 'precondition: CLAUDE.local.md is untracked');
       assert.match(await r.status(), /^\?\? CONVENTIONS\.md$/m, 'precondition: CONVENTIONS.md is untracked');
       await fs.writeFile(path.join(r.clone, 'notes.txt'), 'mine\n');
       const before = await r.snapshot();
@@ -1233,7 +1234,7 @@ test('update(): a repo that tracks neither file — cc\'s untracked copies are d
       const chunks = [];
       await createPluginLibrary().update('code-x', { onChunk: (phase, text) => chunks.push(text) });
       assert.equal(await r.head(), await r.remoteHead());
-      assert.ok(chunks.some(c => /discarded cc-generated/.test(c) && /CLAUDE\.md/.test(c) && /CONVENTIONS\.md/.test(c)),
+      assert.ok(chunks.some(c => /discarded cc-generated/.test(c) && /CLAUDE\.local\.md/.test(c) && /CONVENTIONS\.md/.test(c)),
         `both untracked files went through the discard: ${JSON.stringify(chunks)}`);
       assert.deepEqual(await r.snapshot(), before, 'regenerated');
       assert.equal(await r.read('notes.txt'), 'mine\n');
@@ -1252,7 +1253,8 @@ test('update(): a repo that tracks neither file — cc\'s untracked copies are d
 
       await createPluginLibrary().update('code-x');
       assert.equal(await r.head(), await r.remoteHead());
-      assert.equal(await r.read('CLAUDE.md'), '@CONVENTIONS.md\n# Up\n');
+      assert.equal(await r.read('CLAUDE.md'), '# Up\n', 'the tracked CLAUDE.md is never written');
+      assert.equal(await r.read('CLAUDE.local.md'), '@CONVENTIONS.md\n', 'the import is re-derived');
       const after = await r.read('CONVENTIONS.md');
       await r.regenerate();
       assert.equal(await r.read('CONVENTIONS.md'), after, 'CONVENTIONS.md is a fresh regeneration');
@@ -1268,6 +1270,8 @@ test('update(): an untracked CLAUDE.md whose deletion is staged is never removed
   const r = await setupConventionsRepo(env);
   try {
     await r.regenerate();
+    // A CLAUDE.md as an older cc wrote it (the import prepended) — still a candidate.
+    await fs.writeFile(path.join(r.clone, 'CLAUDE.md'), `@CONVENTIONS.md\n${UPSTREAM_CLAUDE}`);
     await git(r.clone, 'rm', '-q', '--cached', 'CLAUDE.md');
     assert.match(await r.status(), /^D  CLAUDE\.md$/m, 'precondition: deletion staged');
     assert.match(await r.status(), /^\?\? CLAUDE\.md$/m, 'precondition: the file is untracked');
@@ -1380,19 +1384,19 @@ test('update(): when the pull and the regeneration both fail, the error says bot
   }
 });
 
-test('update(): classification I/O failure never blocks the pull — a dangling-symlink CLAUDE.md', async () => {
+test('update(): classification I/O failure never blocks the pull — a dangling-symlink CLAUDE.local.md', async () => {
   const env = await makePluginRoot();
   const r = await setupConventionsRepo(env, { 'file.txt': 'v1', 'CONVENTIONS.md': UPSTREAM_CONVENTIONS });
   try {
     await r.regenerate();
-    await fs.rm(path.join(r.clone, 'CLAUDE.md'));
-    await fs.symlink(path.join(r.clone, 'nowhere'), path.join(r.clone, 'CLAUDE.md'));
-    assert.match(await r.status(), /^\?\? CLAUDE\.md$/m, 'precondition: the symlink is untracked');
+    await fs.rm(path.join(r.clone, 'CLAUDE.local.md'));
+    await fs.symlink(path.join(r.clone, 'nowhere'), path.join(r.clone, 'CLAUDE.local.md'));
+    assert.match(await r.status(), /^\?\? CLAUDE\.local\.md$/m, 'precondition: the symlink is untracked');
     await r.pushUpstream({ 'file.txt': 'v2' });
 
     await createPluginLibrary().update('code-x');
     assert.equal(await r.head(), await r.remoteHead());
-    assert.equal((await fs.lstat(path.join(r.clone, 'CLAUDE.md'))).isSymbolicLink(), true, 'the symlink is left alone');
+    assert.equal((await fs.lstat(path.join(r.clone, 'CLAUDE.local.md'))).isSymbolicLink(), true, 'the symlink is left alone');
   } finally {
     await r.cleanup();
     await env.restore();
@@ -1989,7 +1993,7 @@ test('update(): a CRLF working tree of cc-generated files (core.autocrlf=true, L
     assert.match(await r.read('CONVENTIONS.md'), /\r\n/, 'precondition: CRLF checkout');
     await r.regenerate();
     const before = await r.snapshot();
-    assert.match(before.claude, /^@CONVENTIONS\.md\r\n/, 'precondition: CRLF import line');
+    assert.equal(before.local, '@CONVENTIONS.md\n', 'precondition: the import file is cc\'s new write');
     await r.pushUpstream({ 'file.txt': 'v2' });
 
     await createPluginLibrary().update('code-x');
