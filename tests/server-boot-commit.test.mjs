@@ -32,7 +32,8 @@ function git(cwd, ...args) {
 
 // A committed repo registered as project `name`, with a store merge hook that
 // prints what it was handed. The boot regenerates CONVENTIONS.md / CLAUDE.md
-// in every project, so the fixture ignores both and stays clean to merge into.
+// in every project (and CLAUDE.local.md when CLAUDE.md lacks the import), so the
+// fixture ignores them and stays clean to merge into.
 async function project(projectsRoot, name, { commit = true } = {}) {
   const dir = path.join(projectsRoot, name);
   await fs.mkdir(path.join(dir, 'src'), { recursive: true });
@@ -40,7 +41,7 @@ async function project(projectsRoot, name, { commit = true } = {}) {
   await git(dir, 'config', 'user.email', 'test@example.com');
   await git(dir, 'config', 'user.name', 'test');
   await git(dir, 'config', 'commit.gpgsign', 'false');
-  await fs.writeFile(path.join(dir, '.gitignore'), 'CONVENTIONS.md\nCLAUDE.md\n');
+  await fs.writeFile(path.join(dir, '.gitignore'), 'CONVENTIONS.md\nCLAUDE.md\nCLAUDE.local.md\n');
   await fs.writeFile(path.join(dir, 'src', 'server.ts'), 'v1\n');
   if (commit) {
     await git(dir, 'add', '-A');

@@ -14,7 +14,8 @@ import { findWorktreeHook, runGit } from './worktrees.ts';
 import { errCode, errMsg } from '../shared/basics.ts';
 
 // No trailing slash, so each entry also matches the symlink the hook creates.
-export const ADOPT_EXCLUDES = ['/CONVENTIONS.md', '/CLAUDE.local.md', '/.code-conductor'];
+// Git patterns, which use `/` on every host.
+export const ADOPT_EXCLUDES = ['CONVENTIONS.md', 'CLAUDE.local.md', '.code-conductor'].map(name => `/${name}`);
 
 const HOOK_ASSET_PATH = path.join(import.meta.dirname, 'adoptedWorktreeHook.sh');
 const HOOK_RELATIVE = path.join('.code-conductor', 'post-worktree-create.sh');

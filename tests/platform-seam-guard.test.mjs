@@ -57,6 +57,7 @@ test('no detached spawn, login-shell flag or group kill outside src/platform/', 
 const FRAGMENT_RE = /(?<!~)\\?\/\\?\.(?:claude|code-conductor)\b/;
 const DISPLAY_TEXT = [
   '<projectsRoot>/.code-conductor/playbooks/',   // tool description shown to the model
+  '`/.code-conductor` to',                       // adopt_project's description: git exclude patterns, `/` on every host
 ];
 
 test('no `/`-separated .claude / .code-conductor fragment in a literal', () => {

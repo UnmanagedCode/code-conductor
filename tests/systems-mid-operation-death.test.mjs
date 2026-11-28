@@ -61,11 +61,9 @@ describe('a system that dies mid-operation', () => {
     remote = await bindRemoteSystem();
     tree = await seedRepo(path.join(remote.root, 'app'));
     assert.equal((await adoptProject('app', tree, { system: remote.id })).ok, true);
-    // Adopt materialises CONVENTIONS.md / CLAUDE.md into the tree; commit them
-    // so the parent is CLEAN and a merge reaches its later steps rather than
-    // stopping at the dirty-parent guard.
-    await git(tree, 'add', '-A');
-    await git(tree, 'commit', '-q', '-m', 'conventions');
+    // Adopt keeps the files it writes out of git status, so the parent is
+    // already CLEAN and a merge reaches its later steps rather than stopping at
+    // the dirty-parent guard.
     wt = await createWorktree('app', { name: 'feature' });
     // A commit on the worktree branch, so a merge has something to do.
     await fs.writeFile(path.join(wt.worktreePath, 'app.txt'), 'v2\n');
@@ -195,9 +193,12 @@ describe('a system that dies mid-operation', () => {
     test(`a merge hook whose system fails it still reports the landed merge: ${how}`, async () => {
       // Committed on the branch: the hook is read from the target after the
       // merge, so the merge itself brings it in.
+      // Adopt's create hook linked `.code-conductor` to the parent's and the
+      // exclude names it, so the branch gets a real dir, added with -f.
+      await fs.rm(path.join(wt.worktreePath, '.code-conductor'), { force: true });
       await fs.mkdir(path.join(wt.worktreePath, '.code-conductor'), { recursive: true });
       await fs.writeFile(path.join(wt.worktreePath, '.code-conductor', 'post-worktree-merge.sh'), '#!/bin/bash\necho hook\n');
-      await git(wt.worktreePath, 'add', '-A');
+      await git(wt.worktreePath, 'add', '-f', '.code-conductor');
       await git(wt.worktreePath, 'commit', '-q', '-m', 'merge hook');
       await goFlaky(cfg);
       const r = await mergeWorktreeIntoParent('app', wt.worktreeName);
