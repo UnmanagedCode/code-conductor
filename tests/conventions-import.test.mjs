@@ -1,5 +1,5 @@
 // withConventionsImport (src/conventionsImport.ts): the bytes
-// ensureConventionsImport writes for a given CLAUDE.md, or null for no write.
+// the import writers put in a given CLAUDE.md or CLAUDE.local.md, or null for no write.
 // The update-time classifier relies on it being exactly the writer's content.
 
 import { test } from 'node:test';
