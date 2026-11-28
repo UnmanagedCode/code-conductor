@@ -9,6 +9,7 @@ vi.mock('@/app/controller', async (orig) => ({ ...(await orig<typeof import('@/a
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { selectInstance } from '@/app/controller';
+import { on } from '@/app/events';
 import { conductorColor } from '@shared/conductorColor';
 import { draftStore } from './drafts';
 import { C1, C1_LABEL, C2, C2_LABEL, fleet, seedWorkerFleet, type Fleet } from '@/test/workerFleet';
@@ -151,6 +152,24 @@ describe('first-send check', () => {
     typeAndEnter('other');
     expect(prompts()).toHaveLength(2);
     expect(choice()).not.toBeNull();
+  });
+
+  it('the first send into W1 opens the choice and tells the transcript nothing; Send to conductor and Send to worker each name their target', () => {
+    // Invariant: promptSent fires only for a prompt actually sent, and names the instance that received it.
+    const got: { id: string }[] = [];
+    const off = on('promptSent', (e) => got.push(e));
+    const m = mount(f.w1);
+    typeAndEnter('hello');
+    expect(got).toEqual([]);
+    fireEvent.click(need(optionBtn(/^Send to conductor$/)));
+    expect(got).toEqual([{ id: f.c1.id }]);
+    m.unmount();
+    got.length = 0;
+    mount(f.w1);
+    typeAndEnter('again');
+    fireEvent.click(need(optionBtn(/^Send to worker$/)));
+    off();
+    expect(got).toEqual([{ id: f.w1.id }]);
   });
 
   it('after a module reset the W1 ack still holds', async () => {

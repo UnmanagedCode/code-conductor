@@ -6,7 +6,7 @@ vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: 
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { voiceStore } from '@/features/voice/store';
-import { emit } from '@/app/events';
+import { emit, on } from '@/app/events';
 import { stickyPrompt } from '@/app/controller';
 import type { Instance } from '@/state/types';
 import { CONDUCTOR_LABEL } from '@shared/conductors';
@@ -142,6 +142,27 @@ describe('send and mic modes', () => {
     c.swap(inst('s1', { modelSwitch: { from: 'a', to: 'b', fromBackend: 'claude', toBackend: 'claude' } }));
     type(c.box(), 'x');
     expect(c.button().disabled).toBe(true);
+  });
+
+  it('every composer send (Send, a mid-turn steer, a queued send) tells the transcript once, naming the instance it went to', () => {
+    // Invariant: each composer submit that sends a prompt emits promptSent exactly once with the target's id; an empty box emits nothing.
+    const got: { id: string }[] = [];
+    const off = on('promptSent', (e) => got.push(e));
+    const c = mount(inst('ps'));
+    fireEvent.keyDown(c.box(), { key: 'Enter' });
+    expect(got).toEqual([]);
+    type(c.box(), 'a');
+    fireEvent.click(c.button());
+    c.swap(inst('ps', { status: 'turn' }));
+    type(c.box(), 'b');
+    fireEvent.click(c.button());
+    c.swap(inst('ps', { autoResumeAt: 2_000_000_000 }));
+    type(c.box(), 'c');
+    expect(c.button().getAttribute('aria-label'), 'fixture check').toBe('Queue message');
+    fireEvent.click(c.button());
+    off();
+    expect(sent.filter(([t]) => t === 'prompt').map(([, p]) => p.text), 'fixture check').toEqual(['a', 'b', 'c']);
+    expect(got).toEqual([{ id: 'i-ps' }, { id: 'i-ps' }, { id: 'i-ps' }]);
   });
 
   it('overage: paused sessions queue; an unarmed stop cannot send', () => {

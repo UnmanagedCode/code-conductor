@@ -7,7 +7,7 @@ import type { Instance } from '@/state/types';
 import { projectLabel } from '@shared/conductors';
 import { formatAutoResumeTime } from '@shared/usage';
 import { stickyPrompt } from '@/app/controller';
-import { on } from '@/app/events';
+import { emit, on } from '@/app/events';
 import { reportPristineDraft, setPristineDraftSource } from '@/app/pristine';
 import { voiceStore } from '@/features/voice/store';
 import { cn } from '@/lib/utils';
@@ -235,6 +235,7 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
     const body = buildBody(target.id === inst?.id);
     if (!body) return;
     sendPrompt(target, body);
+    emit('promptSent', { id: target.id });
     clearAfterSend();
   }
 

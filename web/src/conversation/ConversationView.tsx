@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ArrowDownIcon, LoaderCircleIcon, HistoryIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { on } from '@/app/events';
 import { appUrl } from '@shared/appUrl';
 import { followViewLink } from '@/components/viewLinks';
 import { useStore } from '@/state/createStore';
@@ -175,6 +176,15 @@ export function ConversationView({ empty }: { empty?: React.ReactNode }) {
     ro.observe(list);
     return () => ro.disconnect();
   }, []);
+
+  // A prompt the composer sent to this session brings the reader to the bottom wherever they were, and the reply
+  // is followed from there. It takes the frame's decision, so a finger on the transcript holds the write for the lift.
+  React.useEffect(() => on('promptSent', ({ id }) => {
+    const el = scrollRef.current;
+    if (!el || id !== appStore.get().activeId) return;
+    follow.current = true;
+    keepUp(el);
+  }), []);
 
   // Register the viewport the lazy pager measures and splices against.
   React.useEffect(() => {
