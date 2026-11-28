@@ -227,10 +227,8 @@ describe('openSession', () => {
     if (ended) expect(appStore.get().ended).toMatchObject(ended); else expect(appStore.get().ended).toBeNull();
     expect(location.hash).toBe(hash);
     if (noLocate) expect(fetchCalls.filter((c) => c.includes('/locate'))).toEqual([]);
-    if (expectLive === false) {
-      await vi.waitFor(() => expect(fetchCalls).toContain(`GET /api/sessions/${sid}/lineage-events?limit=200`));
-      noResume();
-    }
+    if (expectLive === false) await vi.waitFor(() => expect(fetchCalls).toContain(`GET /api/sessions/${sid}/lineage-events?limit=200`));
+    noResume();
   });
 
   it.each([
@@ -297,6 +295,15 @@ describe('openSession', () => {
     located['s-gone'] = { ...L };
     await ask(shared, 'openSession', { sessionId: 's-gone' });
     expect(sessionMsgs(shared).at(-1)!.session).toEqual({ sessionId: 's-gone', project: 'q', worktree: 'wt' });
+  });
+
+  it('prefers a live instance over a dead one sharing the session id', async () => {
+    // Invariant: after a respawn the live instance wins over the dead one carrying the same session id, even when the dead one is listed first, and is opened as an instance, not an ended pane.
+    appStore.set({ instances: [inst('a'), inst('dead', { status: 'crashed', sessionId: 's-b' }), inst('b')] });
+    const r = await ask(shared, 'openSession', { sessionId: 's-b' });
+    expect(r).toMatchObject({ ok: true, live: true });
+    expect(appStore.get().activeId).toBe('b');
+    expect(appStore.get().ended).toBeNull();
   });
 
   it('reports a failed lookup read as LOOKUP_FAILED', async () => {
