@@ -203,12 +203,12 @@ describe('openSession', () => {
       activeId: 'b', ended: null, hash: '#session=s-b',
     },
     {
-      name: 'exited-only', sid: 's-b', arrange: () => appStore.set({ instances: [inst('a'), inst('b', { status: 'exited', worktree: WT, title: 'T' })] }), expectLive: false,
-      activeId: 'ended:s-b', ended: { project: 'p', title: 'T', ended: { source: 'session', worktreeName: 'feat' } }, hash: '#session=s-b', noLocate: true,
+      name: 'exited-only', sid: 's-b', arrange: () => appStore.set({ instances: [inst('a'), inst('b', { status: 'exited', project: 'dead-proj', worktree: WT, title: 'T' })] }), expectLive: false,
+      activeId: 'ended:s-b', ended: { project: 'dead-proj', title: 'T', ended: { source: 'session', worktreeName: 'feat' } }, hash: '#session=s-b', noLocate: true,
     },
     {
-      name: 'crashed-only', sid: 's-b', arrange: () => appStore.set({ instances: [inst('a'), inst('b', { status: 'crashed' })] }), expectLive: false,
-      activeId: 'ended:s-b', ended: { project: 'p', ended: { source: 'session', worktreeName: null } }, hash: '#session=s-b', noLocate: true,
+      name: 'crashed-only', sid: 's-b', arrange: () => appStore.set({ instances: [inst('a'), inst('b', { status: 'crashed', project: 'dead-proj' })] }), expectLive: false,
+      activeId: 'ended:s-b', ended: { project: 'dead-proj', ended: { source: 'session', worktreeName: null } }, hash: '#session=s-b', noLocate: true,
     },
     {
       name: 'locate unarchived', sid: 's-gone', arrange: () => { located['s-gone'] = { ...L }; }, expectLive: false,
