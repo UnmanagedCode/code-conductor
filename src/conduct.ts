@@ -10,7 +10,7 @@ import { projectsRoot, writeFileAtomic, readProjectRecord, registerProject } fro
 import { composeCurrentConductParts } from './conductorConventions.ts';
 import { composeCurrentWorkspaceParts } from './workspaceConventions.ts';
 import { writeConventionSkills } from './conventionSkills.ts';
-import { ensureConventionsImport } from './conventionsImport.ts';
+import { ensureClaudeMdImport } from './conventionsImport.ts';
 // The name is homed in the systems registry, which pins this project to the
 // local system and must not import this module to do it (see the constant's
 // comment there). Re-exported so `.conduct`'s name still comes from here.
@@ -94,7 +94,7 @@ async function ensureConductProjectOnce(): Promise<{ path: string; created: bool
   }
   // Resolved, not assumed: `.conduct` is PINNED to the local system, so this is
   // the one call that both proves and uses the pin.
-  await ensureConventionsImport(await resolveSystem(CONDUCT_PROJECT_NAME), dir);
+  await ensureClaudeMdImport(await resolveSystem(CONDUCT_PROJECT_NAME), dir);
   return { path: dir, created };
 }
 

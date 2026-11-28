@@ -369,8 +369,9 @@ test('routes: GET /api/settings/self-update returns status; POST streams NDJSON 
 // ── Pulling past cc's own regenerated convention files ───────────────────────
 //
 // When cc's checkout is itself a registered project, cc regenerates its tracked
-// CONVENTIONS.md and prepends the import to its CLAUDE.md — the dirt below is
-// made by the real generator. The seed carries both files so both go ` M`.
+// CONVENTIONS.md and writes the import into the untracked CLAUDE.local.md (or
+// CLAUDE.md when that already imports) — the dirt below is made by the real
+// generator. The seed carries both tracked files so CONVENTIONS.md goes ` M`.
 async function setupRegisterableRepo() {
   const r = await setupRepo();
   await r.pushUpstream('conventions', {
@@ -384,6 +385,7 @@ async function setupRegisterableRepo() {
 const snapshot = async (dir) => ({
   conv: await fs.readFile(path.join(dir, 'CONVENTIONS.md'), 'utf8'),
   claude: await fs.readFile(path.join(dir, 'CLAUDE.md'), 'utf8'),
+  local: await fs.readFile(path.join(dir, 'CLAUDE.local.md'), 'utf8').catch(() => null),
 });
 
 test('applySelfUpdate: a registered checkout with cc-generated dirt pulls an upstream CONVENTIONS.md change', async () => {
@@ -400,7 +402,53 @@ test('applySelfUpdate: a registered checkout with cc-generated dirt pulls an ups
     const after = await snapshot(r.clone);
     await ensureProjectConventionsMd('cc-self');
     assert.deepEqual(await snapshot(r.clone), after, 'the checkout holds a fresh regeneration');
-    assert.equal(after.claude, '@CONVENTIONS.md\n# cc\n');
+    assert.equal(after.claude, '# cc\n', 'the tracked CLAUDE.md is never written');
+    assert.equal(after.local, '@CONVENTIONS.md\n');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
+// INVARIANT: an untracked CLAUDE.local.md that is exactly cc's own write is
+// proven discardable, so an upstream that adds that path still pulls; after the
+// pull the import is regenerated into whatever the checkout now holds.
+test('applySelfUpdate: an untracked CLAUDE.local.md equal to the generator\'s write is discarded before the pull and regenerated after', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    await ensureProjectConventionsMd('cc-self');
+    assert.equal(await fs.readFile(path.join(r.clone, 'CLAUDE.local.md'), 'utf8'), '@CONVENTIONS.md\n', 'precondition');
+    await r.pushUpstream('v2', { 'CLAUDE.local.md': 'upstream local\n', 'server.txt': 'v2' });
+
+    const result = await applySelfUpdate({ repoRoot: r.clone, npmCmd: 'true' });
+    assert.equal(result.ok, true);
+    assert.equal(await fs.readFile(path.join(r.clone, 'server.txt'), 'utf8'), 'v2');
+    assert.equal(await fs.readFile(path.join(r.clone, 'CLAUDE.local.md'), 'utf8'), '@CONVENTIONS.md\nupstream local\n');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
+// INVARIANT: a hand-edited CLAUDE.local.md is never discarded — git alone
+// decides, and the refusal names it as a change cc did not generate.
+test('applySelfUpdate: a hand-edited CLAUDE.local.md is named as other dirt and its content survives', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    await ensureProjectConventionsMd('cc-self');
+    await fs.writeFile(path.join(r.clone, 'CLAUDE.local.md'), '# mine\n');
+    await r.pushUpstream('v2', { 'CLAUDE.local.md': 'upstream local\n' });
+
+    let err;
+    try { await applySelfUpdate({ repoRoot: r.clone, npmCmd: 'true' }); } catch (e) { err = e; }
+    assert.equal(err?.statusCode, 502);
+    assert.match(err.message, /local changes cc did not generate: .*CLAUDE\.local\.md/);
+    // The post-failure regeneration only prepends the import; every hand-written byte stays.
+    assert.equal(await fs.readFile(path.join(r.clone, 'CLAUDE.local.md'), 'utf8'), '@CONVENTIONS.md\n# mine\n');
   } finally {
     await r.cleanup();
     await env.restore();
@@ -417,7 +465,7 @@ test('applySelfUpdate: an unregistered checkout is never touched — the same di
     await git(env.root, 'clone', '-q', r.remote, 'twin');
     await registerLocalProject('twin', twin);
     await ensureProjectConventionsMd('twin');
-    for (const f of ['CONVENTIONS.md', 'CLAUDE.md']) await fs.copyFile(path.join(twin, f), path.join(r.clone, f));
+    for (const f of ['CONVENTIONS.md', 'CLAUDE.local.md']) await fs.copyFile(path.join(twin, f), path.join(r.clone, f));
     const before = await snapshot(r.clone);
     await r.pushUpstream('v2', { 'CONVENTIONS.md': '<!-- cc:conventions -->\n\nA newer copy.\n' });
 
@@ -443,7 +491,7 @@ test('applySelfUpdate: a checkout matched only by a project on a remote system i
     assert.equal((await findSelfProject(r.clone))?.name, 'cc-remote', 'precondition: findSelfProject pairs them');
     await ensureProjectConventionsMd('cc-remote');
     const before = await snapshot(r.clone);
-    assert.notEqual(before.claude, '# cc\n', 'precondition: the generator wrote the import');
+    assert.equal(before.local, '@CONVENTIONS.md\n', 'precondition: the generator wrote the import');
     await r.pushUpstream('v2', { 'CONVENTIONS.md': '<!-- cc:conventions -->\n\nA newer copy.\n' });
 
     let err;

@@ -1,6 +1,7 @@
-// Ownership of a project's in-tree `CONVENTIONS.md` — the one file
-// code-conductor writes into a project tree, imported by that project's
-// `CLAUDE.md` via `@CONVENTIONS.md`. It carries BOTH convention scopes:
+// Ownership of a project's in-tree `CONVENTIONS.md`, imported via
+// `@CONVENTIONS.md` by that project's `CLAUDE.md` when it already says so and
+// otherwise by `CLAUDE.local.md` (src/conventionsImport.ts) — the tracked
+// CLAUDE.md is never written. Regeneration touches no git state. It carries BOTH convention scopes:
 //   - workspace ("applies to every project"), composed unconditionally from the
 //     installation-wide selection in <store>/conventions/workspace.json;
 //   - project (per-project pick), whose source of truth is line 1 of this very
@@ -37,7 +38,7 @@ import path from 'node:path';
 import { listProjects, resolveProjectDir } from './projects.ts';
 import { composeProjectConventionsBlockWithMeta, getCatalog } from './projectConventions.ts';
 import { composeCurrentWorkspace, composeCurrentWorkspaceParts } from './workspaceConventions.ts';
-import { ensureConventionsImport } from './conventionsImport.ts';
+import { ensureProjectConventionsImport } from './conventionsImport.ts';
 import { eolOf, firstLine, withEol } from './lineEndings.ts';
 import { LOCAL_SYSTEM_ID } from './systems/registry.ts';
 import type { System } from './systems/system.ts';
@@ -385,7 +386,7 @@ async function writeUnlocked(
     return { skipped: 'catalog-degraded', missing };
   }
 
-  await ensureConventionsImport(system, projPath);
+  await ensureProjectConventionsImport(system, projPath);
   const content = await composeProjectConventionsDoc(selection, {
     missing,
     // `resolved.path` IS the path on the system for a remote project, and null

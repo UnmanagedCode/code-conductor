@@ -1,10 +1,12 @@
-// The one implementation of "make this dir's CLAUDE.md import its
-// CONVENTIONS.md". Shared by `.conduct` (src/conduct.ts) and every project
-// (src/projectClaudeMd.ts): both deliver a generated CONVENTIONS.md through
-// the same `@`-import channel, and a CONVENTIONS.md nothing imports delivers
+// The one implementation of "make this dir import its CONVENTIONS.md". Two
+// entry points over one writer: `.conduct` (src/conduct.ts) imports from its own
+// CLAUDE.md; every project (src/projectClaudeMd.ts) imports from CLAUDE.md when
+// that already says so and from the untracked CLAUDE.local.md otherwise, so
+// cc never dirties a tracked file. A CONVENTIONS.md nothing imports delivers
 // nothing. The content half (withConventionsImport) is also what
-// src/conventionsCheckout.ts compares a working-tree CLAUDE.md against to tell
-// cc's own write from a hand edit — so it must stay the writer's exact output.
+// src/conventionsCheckout.ts compares a working-tree CLAUDE.md or
+// CLAUDE.local.md against to tell cc's own write from a hand edit — so it must
+// stay the writer's exact output.
 //
 // migrations/0031-conduct-conventions-import.mjs duplicates the literal and the
 // prepend shape (built-ins only — see migrations/migrations.md); all three must
@@ -19,9 +21,9 @@ import { errCode } from '../shared/basics.ts';
 
 const CONVENTIONS_IMPORT_LINE = '@CONVENTIONS.md';
 
-// Guarantee `<dir>/CLAUDE.md` carries a line whose trim() is exactly the
-// import. Three branches, and the third is what makes this safe to run on boot,
-// on the Conduct-tap ensure route, on resume-restart and on every project
+// Guarantee `file` carries a line whose trim() is exactly the import. Three
+// branches, and the third is what makes this safe to run on boot, on the
+// Conduct-tap ensure route, on resume-restart and on every project
 // regeneration:
 //   - absent            → create with the import alone;
 //   - present, no import → PREPEND it, every existing byte kept below (the file
@@ -30,8 +32,7 @@ const CONVENTIONS_IMPORT_LINE = '@CONVENTIONS.md';
 //                          churn.
 // Detection is line-level, not substring: prose mentioning the filename must
 // not read as an import.
-export async function ensureConventionsImport(system: System, dir: string): Promise<void> {
-  const target = path.join(dir, 'CLAUDE.md');
+async function ensureImportIn(system: System, target: string): Promise<void> {
   let existing: string | null = null;
   try {
     // Exclusive create so a concurrent ensure can't clobber a file that appeared
@@ -47,10 +48,31 @@ export async function ensureConventionsImport(system: System, dir: string): Prom
   if (next !== null) await system.writeFile(target, next, { atomic: true });
 }
 
-// The bytes ensureConventionsImport writes for a CLAUDE.md holding `existing`
-// (null: absent), or null when it writes nothing.
+// `.conduct`'s channel: the import lives in `<dir>/CLAUDE.md`, which cc owns there.
+export async function ensureClaudeMdImport(system: System, dir: string): Promise<void> {
+  await ensureImportIn(system, path.join(dir, 'CLAUDE.md'));
+}
+
+// A project's channel: the tracked `CLAUDE.md` is the user's, so cc never writes
+// it. If it already imports, nothing is written; otherwise the import goes in
+// the untracked `CLAUDE.local.md`, which the CLI loads the same way.
+export async function ensureProjectConventionsImport(system: System, dir: string): Promise<void> {
+  let claudeMd: string | null = null;
+  try { claudeMd = await system.readFile(path.join(dir, 'CLAUDE.md')); }
+  catch (e) { if (errCode(e) !== 'ENOENT') throw e; }
+  if (claudeMd !== null && hasConventionsImport(claudeMd)) return;
+  await ensureImportIn(system, path.join(dir, 'CLAUDE.local.md'));
+}
+
+// Does `text` carry the import as a line of its own?
+export function hasConventionsImport(text: string): boolean {
+  return text.split('\n').some(line => line.trim() === CONVENTIONS_IMPORT_LINE);
+}
+
+// The bytes the import writers put in a CLAUDE.md or CLAUDE.local.md holding
+// `existing` (null: absent), or null when they write nothing.
 export function withConventionsImport(existing: string | null): string | null {
   if (existing === null) return `${CONVENTIONS_IMPORT_LINE}\n`;
-  if (existing.split('\n').some(line => line.trim() === CONVENTIONS_IMPORT_LINE)) return null;
+  if (hasConventionsImport(existing)) return null;
   return `${CONVENTIONS_IMPORT_LINE}${eolOf(existing)}${existing}`;
 }

@@ -230,21 +230,39 @@ test('an all-unresolvable marker regenerates to note + workspace, marker verbati
 });
 
 // T11 — the import line is what makes any of this reach a session. A project
-// whose CLAUDE.md predates the split has no `@CONVENTIONS.md` line at all.
-test('regeneration ensures the @CONVENTIONS.md import, prepending it and never duplicating it', async () => {
+// whose CLAUDE.md predates the split has no `@CONVENTIONS.md` line at all; the
+// tracked CLAUDE.md is the user's, so the import goes in the untracked
+// CLAUDE.local.md and regeneration touches no git state.
+test('regeneration puts the import in CLAUDE.local.md, never edits CLAUDE.md, and touches no git state', async () => {
   await createProject('needs-import');
   const claudeMd = claudeMdPath('needs-import');
+  const dir = path.dirname(claudeMd);
   await fs.writeFile(claudeMd, '# mine\n');
+  const exclude = path.join(dir, '.git', 'info', 'exclude');
+  const excludeBefore = await fs.readFile(exclude, 'utf8').catch(() => null);
 
   await ensureProjectConventionsMd('needs-import');
-  const first = await fs.readFile(claudeMd, 'utf8');
-  assert.equal(first.split('\n').filter(l => l.trim() === '@CONVENTIONS.md').length, 1);
-  assert.match(first, /# mine/, 'the user\'s own content survives');
+  const local = path.join(dir, 'CLAUDE.local.md');
+  assert.equal(await fs.readFile(claudeMd, 'utf8'), '# mine\n', 'CLAUDE.md is byte-identical');
+  assert.equal(await fs.readFile(local, 'utf8'), '@CONVENTIONS.md\n');
+  assert.equal(await fs.readFile(exclude, 'utf8').catch(() => null), excludeBefore, 'info/exclude untouched');
+  await assert.rejects(() => fs.stat(path.join(dir, '.code-conductor')), 'no .code-conductor created');
 
+  const stat = await fs.stat(local);
   await ensureProjectConventionsMd('needs-import');
-  const second = await fs.readFile(claudeMd, 'utf8');
-  assert.equal(second, first, 'a repeat ensure is a byte-identical no-op');
-  assert.equal(second.split('\n').filter(l => l.trim() === '@CONVENTIONS.md').length, 1, 'no duplicate import');
+  const again = await fs.stat(local);
+  assert.equal(await fs.readFile(local, 'utf8'), '@CONVENTIONS.md\n', 'a repeat ensure leaves no duplicate');
+  assert.equal(again.mtimeMs, stat.mtimeMs, 'and writes nothing');
+});
+
+// T11b — a project whose CLAUDE.md already imports needs no CLAUDE.local.md.
+test('regeneration writes no CLAUDE.local.md when CLAUDE.md already imports', async () => {
+  await createProject('has-import');
+  const claudeMd = claudeMdPath('has-import');
+  await fs.writeFile(claudeMd, '@CONVENTIONS.md\n# mine\n');
+  await ensureProjectConventionsMd('has-import');
+  assert.equal(await fs.readFile(claudeMd, 'utf8'), '@CONVENTIONS.md\n# mine\n');
+  await assert.rejects(() => fs.stat(path.join(path.dirname(claudeMd), 'CLAUDE.local.md')));
 });
 
 // T12 — the workspace block cannot accumulate across regenerations.
@@ -629,21 +647,24 @@ test('composeProjectConventionsDocWithMeta returns the same document, plus the c
   }
 });
 
-test('a CRLF CONVENTIONS.md keeps its selection and stays CRLF; a CRLF CLAUDE.md gains a CRLF import', async () => {
+test('a CRLF CONVENTIONS.md keeps its selection and stays CRLF; a CRLF CLAUDE.local.md gains a CRLF import, CLAUDE.md untouched', async () => {
   const doc = await composeProjectConventionsDoc(slugSelection(['documentation-guidelines']));
   await createProject('crlf-proj', { conventionsDoc: doc });
   const target = conventionsPath('crlf-proj');
   await fs.writeFile(target, doc.replace(/\n/g, '\r\n'));
   await fs.writeFile(claudeMdPath('crlf-proj'), '# mine\r\nbody\r\n');
+  const localMd = path.join(projectsRoot, 'crlf-proj', 'CLAUDE.local.md');
+  await fs.writeFile(localMd, '# local\r\n');
 
   await ensureProjectConventionsMd('crlf-proj');
   const first = await fs.readFile(target, 'utf8');
   assert.equal(first, doc.replace(/\n/g, '\r\n'), 'selection kept, whole file CRLF');
   assert.ok(!/(?<!\r)\n/.test(first), 'no lone LF');
-  const claude = await fs.readFile(claudeMdPath('crlf-proj'), 'utf8');
-  assert.equal(claude, '@CONVENTIONS.md\r\n# mine\r\nbody\r\n');
+  assert.equal(await fs.readFile(claudeMdPath('crlf-proj'), 'utf8'), '# mine\r\nbody\r\n');
+  const claude = await fs.readFile(localMd, 'utf8');
+  assert.equal(claude, '@CONVENTIONS.md\r\n# local\r\n');
 
   await ensureProjectConventionsMd('crlf-proj');
   assert.equal(await fs.readFile(target, 'utf8'), first, 'a second run is byte-identical');
-  assert.equal(await fs.readFile(claudeMdPath('crlf-proj'), 'utf8'), claude);
+  assert.equal(await fs.readFile(localMd, 'utf8'), claude);
 });
