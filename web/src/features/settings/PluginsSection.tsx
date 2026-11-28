@@ -5,13 +5,15 @@ import { Badge } from '@/components/ui/badge';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { SectionIntro, SettingsCard, Status, LogBox } from './ui';
 import { ApiError } from '@shared/http';
 import { json, post, errText, streamAction, capLog } from './api';
 import { notifyPluginsChanged, type PluginsChange } from './pluginsSignal';
 import {
-  backendLocalOnly, canRestart, contributions, exitSummary, hookWarning, isUsable, metaBits, restartableRows, updatableEntries, updateChange, updateWarning,
+  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, updatableEntries, updateChange, updateWarning, visibleLibrary,
   type LibraryEntry, type PluginRow, type UpdateResult,
 } from './pluginLogic';
 import { createStore, useStore } from '@/state/createStore';
@@ -28,6 +30,7 @@ const PENDING_LABEL: Record<PluginAction, string> = {
   restart: 'Restarting…', disable: 'Disabling…', version: 'Switching…', autostart: 'Saving…',
 };
 
+type PluginsView = { tab: 'installed' | 'library'; query: string; showInstalled: boolean };
 type Line = { text: string; error?: boolean } | null;
 type ProjectWorktrees = { name: string; worktrees?: { worktreeName?: string }[] };
 type PluginsState = {
@@ -49,10 +52,13 @@ type PluginsState = {
   busyEntry: { id: string; label: string } | null;
   updatingAll: string | null;
   restartingAll: string | null;
+  /** The selected tab and the Library filter; kept for the page's lifetime, never touched by a load or a reset. */
+  view: PluginsView;
 };
 const PLUGINS0: PluginsState = {
   rows: null, worktrees: {}, library: null, loaded: { text: 'Loading…' }, libLoaded: { text: 'Loading…' },
   note: null, libNote: null, libTail: '', live: {}, busy: false, acting: null, busyEntry: null, updatingAll: null, restartingAll: null,
+  view: { tab: 'installed', query: '', showInstalled: false },
 };
 
 // The section's lists, status lines, output and running action live at module
@@ -86,7 +92,7 @@ export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
       : { text: plugins.rows.length ? `${plugins.rows.length} plugin${plugins.rows.length === 1 ? '' : 's'}` : 'No plugins found. A plugin is a project with a conductor.plugin.json at its root.' };
     const libLoaded: Line = lib.skipped?.length
       ? { error: true, text: `Skipped ${lib.skipped.length} library drop-in(s): ${lib.skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}` }
-      : { text: lib.entries.length ? `${lib.entries.length} available` : 'No library entries.' };
+      : lib.entries.length ? null : { text: 'No library entries.' };
     pluginsStore.set({ rows: plugins.rows, worktrees, library: lib.entries, loaded, libLoaded, ...(reset ? { note: null, libNote: null, live: {} } : {}) });
     return plugins.rows;
   } catch (e) {
@@ -103,6 +109,8 @@ export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
 export function resetPluginNotes() {
   if (!pluginsStore.get().busy) pluginsStore.set({ note: null, libNote: null, live: {} });
 }
+
+const setView = (v: Partial<PluginsView>) => pluginsStore.set((s) => ({ view: { ...s.view, ...v } }));
 
 const appendLive = (id: string) => (text: string) => pluginsStore.set((s) => ({ live: { ...s.live, [id]: capLog(s.live[id] ?? '', text) } }));
 
@@ -130,7 +138,7 @@ async function install(entry: LibraryEntry) {
     await loadPlugins(true);
     notifyPluginsChanged(undefined);
     const w = hookWarning(entry.name, 'Installed', 'post-install', result?.postClone);
-    pluginsStore.set(w ? { libNote: { error: true, text: w.text }, libTail: w.tail ?? '' } : { libNote: null });
+    pluginsStore.set(w ? { libNote: { error: true, text: w.text }, libTail: w.tail ?? '' } : { libNote: { text: `Installed ${entry.name}; it is now under Installed` } });
   } catch (e) {
     const tail = e instanceof ApiError ? e.tail : undefined;
     pluginsStore.set({ libNote: { error: true, text: `Installing ${entry.name} failed: ${errText(e)}` }, ...(tail ? { libTail: tail } : {}) });
@@ -272,14 +280,25 @@ function BackendLog({ id }: { id: string }) {
   );
 }
 
+// One column per 24rem of the Settings column; auto-fill (not auto-fit) keeps a lone card at one track's width.
+const CARD_GRID = 'grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,24rem),1fr))]';
+
+function CountChip({ n, title }: { n: number | null; title?: string }) {
+  return n === null ? null : <span className="rounded-full bg-background/60 px-1.5 text-xs text-muted-foreground tabular-nums" title={title}>{n}</span>;
+}
+
 export function PluginsSection() {
-  const { rows, worktrees, library, loaded, libLoaded, note, libNote, libTail, live, acting, busyEntry } = useStore(pluginsStore, (s) => s);
+  const { rows, worktrees, library, loaded, libLoaded, note, libNote, libTail, live, acting, busyEntry, view } = useStore(pluginsStore, (s) => s);
   const { updatable, progress: updatingAll, locked, run: runUpdateAll } = useUpdateAllPlugins();
   const restartable = useStore(pluginsStore, (s) => restartableRows(s.rows).length);
   const restartingAll = useStore(pluginsStore, (s) => s.restartingAll);
   React.useEffect(() => { void loadPlugins(false); }, []);
   const status = note ?? loaded;
-  const libStatus = libNote ?? libLoaded;
+  const shown = visibleLibrary(library, view, busyEntry?.id ?? null);
+  const libStatus = libNote ?? libLoaded ?? (library ? { text: libraryLine(library, shown.length) } : null);
+  // A hidden installed entry the query matches: what Show installed would add to a no-match list.
+  const hiddenMatch = !view.showInstalled && (library || []).some((e) => e.installed && matchesLibraryQuery(e, view.query));
+  const emptyKind = !library?.length || shown.length ? null : view.query.trim() ? 'no-match' : !view.showInstalled ? 'all-installed' : null;
   const isActing = (id: string | null, a: PluginAction) => acting?.id === id && acting.action === a;
   const label = (id: string | null, a: PluginAction, icon: React.ReactNode, idle: string) =>
     isActing(id, a) ? <><LoaderCircleIcon className="animate-spin" /> {PENDING_LABEL[a]}</> : <>{icon}{icon ? ' ' : ''}{idle}</>;
@@ -289,6 +308,14 @@ export function PluginsSection() {
       <SectionIntro title="Plugins">
         Projects with a <code>conductor.plugin.json</code> run as embedded apps: a proxied backend under <code>/plugins/&lt;id&gt;/</code>, an entry in the sidebar's app switcher, and optionally MCP tools for sessions in the plugin's project. Plugins are trusted code with the same access as this UI.
       </SectionIntro>
+      <Tabs value={view.tab} onValueChange={(t) => setView({ tab: t === 'library' ? 'library' : 'installed' })} data-plugins-tabs>
+        <TabsList aria-label="Plugin lists" className="h-auto max-w-full flex-wrap justify-start">
+          <TabsTrigger value="installed" className="h-8 min-w-0">Installed <CountChip n={rows ? rows.length : null} /></TabsTrigger>
+          <TabsTrigger value="library" className="h-8 min-w-0">
+            Library <CountChip n={library ? availableCount(library) : null} title={library ? `${availableCount(library)} not installed of ${library.length}` : undefined} />
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="installed">
       <SettingsCard
         title="Installed"
         action={
@@ -303,7 +330,7 @@ export function PluginsSection() {
         }
       >
         <Status text={status?.text} tone={status?.error ? 'error' : 'muted'} />
-        <div className="grid gap-3" data-testid="plugin-list">
+        <div className={CARD_GRID} data-testid="plugin-list">
           {(rows || []).map((row) => {
             const localOnly = Array.isArray(row.localOnly) ? row.localOnly : [];
             const contribs = contributions(row);
@@ -314,9 +341,9 @@ export function PluginsSection() {
                   <span className="min-w-0 font-medium break-words">{row.name}</span>
                   <Badge variant={STATE_VARIANT[row.state] ?? 'secondary'}>{row.state}</Badge>
                 </div>
-                <div className="mt-1 text-xs break-words text-muted-foreground">{metaBits(row).join(' · ')}</div>
+                <div className="mt-1 text-xs break-words [overflow-wrap:anywhere] text-muted-foreground">{metaBits(row).join(' · ')}</div>
                 {contribs.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">{contribs.map((c) => <Badge key={c} variant="outline" className="font-normal">{c}</Badge>)}</div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">{contribs.map((c) => <Badge key={c} variant="outline" className="max-w-full min-w-0 shrink text-left font-normal whitespace-normal [overflow-wrap:anywhere]">{c}</Badge>)}</div>
                 )}
                 {!!row.conventions?.length && (
                   <ul className="mt-2 space-y-0.5 text-xs">
@@ -327,7 +354,7 @@ export function PluginsSection() {
                 )}
                 {!!row.errors?.length && <Status className="mt-2" text={row.errors.join('; ')} tone="error" />}
                 {row.hasBackend && !backendLocalOnly(row) && !!row.exits?.length && (
-                  <div className="mt-1 text-xs break-words text-muted-foreground">Last exit: {exitSummary(row.exits[0])}</div>
+                  <div className="mt-1 text-xs break-words [overflow-wrap:anywhere] text-muted-foreground">Last exit: {exitSummary(row.exits[0])}</div>
                 )}
                 {row.crashTail && (
                   <details className="mt-2"><summary className="cursor-pointer text-xs text-destructive">Crash output</summary><LogBox text={row.crashTail} className="mt-1" /></details>
@@ -398,10 +425,12 @@ export function PluginsSection() {
           })}
         </div>
       </SettingsCard>
+        </TabsContent>
 
+        <TabsContent value="library">
       <SettingsCard
         title="Plugin Library"
-        description="Plugins you can clone into your projects root. Once installed, a plugin appears above (rescan if needed); enable it there."
+        description="Plugins you can clone into your projects root. Once installed, a plugin appears under Installed (rescan if needed); enable it there."
         action={
           <Button variant="outline" size="sm" disabled={!updatable || locked} onClick={runUpdateAll} title="Update every installed library plugin that is behind its origin, one at a time">
             {updatingAll ?? (updatable ? `Update all (${updatable})` : 'Update all')}
@@ -409,8 +438,22 @@ export function PluginsSection() {
         }
       >
         <Status text={libStatus?.text} tone={libStatus?.error ? 'error' : 'muted'} />
-        <div className="grid gap-3 @3xl:grid-cols-2" data-testid="library-list">
-          {(library || []).map((e) => (
+        <div className="flex flex-wrap items-center gap-3" data-library-filter>
+          <Input
+            type="search"
+            aria-label="Filter library"
+            placeholder="Search name or description"
+            className="min-w-0 flex-1 basis-48"
+            value={view.query}
+            onChange={(e) => setView({ query: e.target.value })}
+          />
+          <Label className="text-xs font-normal text-muted-foreground">
+            <Switch checked={view.showInstalled} aria-label="Show installed" data-library-show-installed onCheckedChange={(v) => setView({ showInstalled: v })} />
+            Show installed
+          </Label>
+        </div>
+        <div className={CARD_GRID} data-testid="library-list">
+          {shown.map((e) => (
             <div key={e.id} data-entry={e.id} className={cn('flex min-w-0 flex-col rounded-xl border px-4 py-3', e.installed && 'bg-muted/30')}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 font-medium break-words">{e.name}</span>
@@ -434,10 +477,21 @@ export function PluginsSection() {
             </div>
           ))}
         </div>
+        {emptyKind && (
+          <div data-library-empty={emptyKind} className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
+            <span className="min-w-0 break-words">
+              {emptyKind === 'all-installed' ? 'Every library plugin is installed and up to date.' : `No library plugins match "${view.query.trim()}".`}
+            </span>
+            {emptyKind === 'no-match' && <Button size="sm" variant="outline" onClick={() => setView({ query: '' })}>Clear search</Button>}
+            {(emptyKind === 'all-installed' || hiddenMatch) && <Button size="sm" variant="outline" onClick={() => setView({ showInstalled: true })}>Show installed</Button>}
+          </div>
+        )}
         {libTail && (
           <details open className="rounded-lg border"><summary className="cursor-pointer px-3 py-2 text-xs font-medium">Install output</summary><LogBox text={libTail} className="rounded-none" /></details>
         )}
       </SettingsCard>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

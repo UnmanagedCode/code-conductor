@@ -331,6 +331,12 @@ export interface Ui {
   pluginVersionSelect(row: Locator): Locator;
   /** The row of controls the version select sits in: the width it must stay within. */
   pluginActionRow(row: Locator): Locator;
+  /** Selects Settings → Plugins' `Installed` or `Library` tab and waits until it is the selected one. */
+  pluginsTab(page: Page, tab: 'installed' | 'library'): Promise<void>;
+  /** Sets the Plugin Library's Show installed switch (off by default: up-to-date installed entries are hidden). */
+  libraryShowInstalled(page: Page, on: boolean): Promise<void>;
+  /** The Plugin Library's text filter. */
+  libraryFilter(page: Page): Locator;
 
   // Sidebar B4 (card 2026-0643)
   /** Selects the Projects lens and reads whether workspace `name`'s group is open. */
@@ -1082,6 +1088,17 @@ export const next: Ui = {
   pluginVersionSelect: (row) => row.locator('select[aria-label^="Active version of "]'),
   // The flex row holding Start/Stop, the select's wrapper and Disable.
   pluginActionRow: (row) => row.locator('div:has(> [data-slot="native-select-wrapper"])'),
+  async pluginsTab(page, tab) {
+    const trigger = next.settingsView(page).getByRole('tab', { name: tab === 'library' ? /^Library/ : /^Installed/ });
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-selected', 'true');
+  },
+  async libraryShowInstalled(page, on) {
+    const toggle = next.settingsView(page).getByRole('switch', { name: 'Show installed' });
+    if ((await toggle.getAttribute('aria-checked')) !== String(on)) await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', String(on));
+  },
+  libraryFilter: (page) => next.settingsView(page).getByRole('searchbox', { name: 'Filter library' }),
 
   // Sidebar B4 (card 2026-0643)
   async workspaceOpen(page, name) {

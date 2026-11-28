@@ -92,3 +92,30 @@ export function hookWarning(name: string, verb: string, hookLabel: string, hook?
   if (!hook?.ran || hook.ok) return null;
   return { text: `${verb} ${name}, but its ${hookLabel} command failed`, tail: hook.tail };
 }
+
+/** The Library filter's text match: name, description or id, case-insensitive; an empty query matches everything. */
+export function matchesLibraryQuery(e: LibraryEntry, q: string): boolean {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return true;
+  return [e.name, e.description ?? '', e.id].some((f) => f.toLowerCase().includes(needle));
+}
+
+/** Show installed OFF hides only installed entries that are up to date; the entry an action runs on always stays. */
+export const libraryEntryShown = (e: LibraryEntry, showInstalled: boolean, busyId: string | null): boolean =>
+  !e.installed || showInstalled || !!e.updateAvailable || e.id === busyId;
+
+export type LibraryView = { query: string; showInstalled: boolean };
+
+/** The entries the Library list renders, in list order. */
+export const visibleLibrary = (entries: LibraryEntry[] | null, v: LibraryView, busyId: string | null): LibraryEntry[] =>
+  (entries || []).filter((e) => matchesLibraryQuery(e, v.query) && libraryEntryShown(e, v.showInstalled, busyId));
+
+/** The Library status line; names the filter only while it hides something. */
+export function libraryLine(entries: LibraryEntry[], shown: number): string {
+  const n = entries.length;
+  const base = `${n} in library · ${entries.filter((e) => e.installed).length} installed`;
+  return shown < n ? `${base} · showing ${shown} of ${n}` : base;
+}
+
+/** The Library tab's count: entries not yet installed. */
+export const availableCount = (entries: LibraryEntry[]): number => entries.filter((e) => !e.installed).length;

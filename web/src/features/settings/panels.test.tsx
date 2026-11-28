@@ -24,7 +24,8 @@ import { BackendsSection, backendsDraftStore } from './BackendsSection';
 import { SystemsSection, systemsDraftStore } from './SystemsSection';
 import { ModelsSection, EffortPicker, modelsDraftStore } from './models/ModelsSection';
 import { ArchivedSection } from './ArchivedSection';
-import { PluginsSection } from './PluginsSection';
+import { PluginsSection, pluginsStore } from './PluginsSection';
+import { showTab } from './test/pluginsHarness';
 import { pluginsChangeStore, pluginsChangedSignal } from './pluginsSignal';
 import { on } from '@/app/events';
 import { ConfirmHost, toast } from '@/ui/feedback';
@@ -1003,6 +1004,8 @@ describe('Archived', () => {
 describe('Plugins', () => {
   const lib = { entries: [] };
   const row = (over: object) => ({ id: 'pl', name: 'Pl', project: 'pl', state: 'stopped', enabled: true, hasBackend: true, ...over });
+  const VIEW0 = pluginsStore.get().view;
+  beforeEach(() => pluginsStore.set({ view: VIEW0 }));
 
   it('a plugin whose backend is local-only on a system hides Start and says so', async () => {
     mockFetch({
@@ -1042,8 +1045,9 @@ describe('Plugins', () => {
       ] }),
     });
     const empty = wrap(<PluginsSection />);
+    showTab('library');
     // Read Update all only once this load's library line has replaced the previous store's.
-    await waitFor(() => expect(screen.getByText('2 available')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/^2 in library/)).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Update all' })).toHaveProperty('disabled', true);
     empty.unmount();
     mockFetch({
@@ -1054,6 +1058,7 @@ describe('Plugins', () => {
       ] }),
     });
     wrap(<PluginsSection />);
+    showTab('library');
     expect(await screen.findByRole('button', { name: 'Update all (1)' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('button', { name: 'Install' })).toBeTruthy();
   });
