@@ -82,7 +82,7 @@ function EditConventionsBody({ project }: { project: Project }) {
       />
       {added.filter((c) => !!c.scaffold).map((c) => (
         <p key={c.slug} className="text-xs text-muted-foreground" data-scaffold-note>
-          {c.name} has a one-time setup step that only runs when a project is created; adding it here does not run it.
+          {c.name} has a one-time setup step that only runs when a project is created or adopted; adding it here does not run it.
         </p>
       ))}
       <FormError>{error}</FormError>
