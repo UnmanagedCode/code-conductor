@@ -2340,13 +2340,14 @@ export async function setProjectRemote(
 
 // ---------- create / introspect ----------
 
-// ONE line per creation, outside every loop, on the single flag — a per-entry
-// line would be N lines per event, which is the class card 2026-0281 landed.
-// AFTER the create succeeds, because the marker clause names an artifact only
-// a successful create produces: a refusal from `fsCreateProject` (409
-// duplicate, 502 unreachable placement) writes no `CONVENTIONS.md` at all, so
-// a line naming "its CONVENTIONS.md marker" would send an operator looking for
-// a file that does not exist.
+// ONE line per create or adopt, outside every loop, on the single flag — a
+// per-entry line would be N lines per event, which is the class card 2026-0281
+// landed.
+// Emitted AFTER the operation succeeds, because the marker clause names an
+// artifact only a success produces: a refused create or adopt (a duplicate
+// name, an unreachable placement) writes no marker, so a line naming "its
+// CONVENTIONS.md marker" would send an operator looking for a file that was
+// never written.
 // It names the PROJECT because that is the only identifier available: the
 // flag carries no cause, and the lost plugin slug is unreachable from here
 // (the catalog's extraProvider is opaque and never reports what failed).
@@ -2355,11 +2356,11 @@ export async function setProjectRemote(
 // arm). No remedy, because the two degrade sources clear differently — a
 // compose-sourced one by itself, a scan-sourced one only via Rescan or
 // disabling the plugin — and the flag cannot tell them apart.
-// Create and adopt only, on purpose: `ensureProjectConventionsMd`'s regeneration sweep
-// reaches the same composition once per project and would emit a line for
+// Create and adopt only, on purpose: `ensureProjectConventionsMd`'s regeneration
+// sweep reaches the same composition once per project and would emit a line for
 // every project a degrade cannot possibly have touched.
-// Adopt warns only when a selection was given and only on success: omitted
-// means the tree's own marker stays, which composes nothing new.
+// Adopt calls it only when the selection names slugs: an omitted or `none`
+// selection composes no project convention, so neither clause can apply.
 function warnDegradedComposition(op: 'createProject' | 'adoptProject', name: string): void {
   console.warn(`${op}: project '${name}' composed over a DEGRADED convention catalog — a plugin's project conventions may be missing from its CONVENTIONS.md marker, and no later regeneration adds them back; a one-time scaffold directive may not have been emitted at all, and nothing reissues one`);
 }
@@ -2403,7 +2404,7 @@ export async function adoptProject({ name, path: targetPath, system, remoteId, o
     return { ok: false as const, code: errCode(e) ?? 'INVALID_CONVENTIONS', reason: errMsg(e) };
   }
   if (remotePlacementRefused(capabilities, system)) return capabilitySoftRefusal('remoteSystems');
-  const degraded = selection.mode !== 'unset' && (await getProjectConventionsCatalog()).degraded === true;
+  const degraded = slugsOf(selection).length > 0 && (await getProjectConventionsCatalog()).degraded === true;
   const result = await fsAdoptProject(name, targetPath, { system, remoteId, onStaleRecord, selection });
   if (!result.ok) return result;
   if (degraded) warnDegradedComposition('adoptProject', name as string);

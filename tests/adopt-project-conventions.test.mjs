@@ -99,7 +99,7 @@ async function snapshot(dir) {
   };
 }
 
-async function assertRefusedUntouched(name, repoPath, res, code) {
+async function assertRefusedUntouched(name, res, code) {
   assert.equal(res.ok, false, JSON.stringify(res));
   assert.equal(res.code, code);
   assert.equal('scaffold' in res, false);
@@ -203,7 +203,7 @@ test('an unknown slug refuses INVALID_CONVENTIONS before anything is registered 
   await seed(real, MARKER_TESTING);
   const before = await snapshot(real);
   const res = await mcpAdoptProject({ name: 'app', path: repoPath, conventions: ['no-such-convention'] });
-  await assertRefusedUntouched('app', repoPath, res, 'INVALID_CONVENTIONS');
+  await assertRefusedUntouched('app', res, 'INVALID_CONVENTIONS');
   assert.match(res.reason, /no-such-convention/);
   assert.deepEqual(await snapshot(real), before);
 });
@@ -213,7 +213,7 @@ test('noProjectConventions with conventions refuses CONVENTIONS_NONE_WITH_SLUGS,
   const { repoPath, real } = await makeOutsideRepo();
   const before = await snapshot(real);
   const res = await mcpAdoptProject({ name: 'app', path: repoPath, conventions: ['design-guidelines'], noProjectConventions: true });
-  await assertRefusedUntouched('app', repoPath, res, 'CONVENTIONS_NONE_WITH_SLUGS');
+  await assertRefusedUntouched('app', res, 'CONVENTIONS_NONE_WITH_SLUGS');
   assert.deepEqual(await snapshot(real), before);
 });
 
@@ -222,7 +222,7 @@ test('a non-array conventions refuses INVALID_CONVENTIONS, writing nothing', asy
   const { repoPath, real } = await makeOutsideRepo();
   const before = await snapshot(real);
   const res = await mcpAdoptProject({ name: 'app', path: repoPath, conventions: 'design-guidelines' });
-  await assertRefusedUntouched('app', repoPath, res, 'INVALID_CONVENTIONS');
+  await assertRefusedUntouched('app', res, 'INVALID_CONVENTIONS');
   assert.deepEqual(await snapshot(real), before);
 });
 
@@ -231,7 +231,7 @@ test('a non-boolean noProjectConventions refuses INVALID_CONVENTIONS, writing no
   const { repoPath, real } = await makeOutsideRepo();
   const before = await snapshot(real);
   const res = await mcpAdoptProject({ name: 'app', path: repoPath, noProjectConventions: 'yes' });
-  await assertRefusedUntouched('app', repoPath, res, 'INVALID_CONVENTIONS');
+  await assertRefusedUntouched('app', res, 'INVALID_CONVENTIONS');
   assert.deepEqual(await snapshot(real), before);
 });
 
@@ -282,6 +282,23 @@ test('a degraded catalog logs no adoptProject line when no selection is given', 
   throwingProvider();
   const { repoPath } = await makeOutsideRepo();
   const { value, lines } = await withWarns(() => mcpAdoptProject({ name: 'quiet', path: repoPath }));
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(census(lines).adoptProject, undefined, lines.join('\n'));
+});
+
+// PINS: a healthy catalog logs nothing, so the degraded conjunct is load-bearing.
+test('a healthy catalog logs no adoptProject line when a selection is given', async () => {
+  const { repoPath } = await makeOutsideRepo();
+  const { value, lines } = await withWarns(() => mcpAdoptProject({ name: 'healthy', path: repoPath, conventions: ['design-guidelines'] }));
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(census(lines).adoptProject, undefined, lines.join('\n'));
+});
+
+// PINS: an explicit none names no slug, so neither clause of the warning applies.
+test('none over a degraded catalog logs no adoptProject line', async () => {
+  throwingProvider();
+  const { repoPath } = await makeOutsideRepo();
+  const { value, lines } = await withWarns(() => mcpAdoptProject({ name: 'nonesel', path: repoPath, noProjectConventions: true }));
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(census(lines).adoptProject, undefined, lines.join('\n'));
 });
