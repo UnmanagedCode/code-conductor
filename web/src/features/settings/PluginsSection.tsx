@@ -309,9 +309,9 @@ export function PluginsSection() {
         Projects with a <code>conductor.plugin.json</code> run as embedded apps: a proxied backend under <code>/plugins/&lt;id&gt;/</code>, an entry in the sidebar's app switcher, and optionally MCP tools for sessions in the plugin's project. Plugins are trusted code with the same access as this UI.
       </SectionIntro>
       <Tabs value={view.tab} onValueChange={(t) => setView({ tab: t === 'library' ? 'library' : 'installed' })} data-plugins-tabs>
-        <TabsList aria-label="Plugin lists">
-          <TabsTrigger value="installed">Installed <CountChip n={rows ? rows.length : null} /></TabsTrigger>
-          <TabsTrigger value="library">
+        <TabsList aria-label="Plugin lists" className="h-auto max-w-full flex-wrap justify-start">
+          <TabsTrigger value="installed" className="h-8 min-w-0">Installed <CountChip n={rows ? rows.length : null} /></TabsTrigger>
+          <TabsTrigger value="library" className="h-8 min-w-0">
             Library <CountChip n={library ? availableCount(library) : null} title={library ? `${availableCount(library)} not installed of ${library.length}` : undefined} />
           </TabsTrigger>
         </TabsList>
