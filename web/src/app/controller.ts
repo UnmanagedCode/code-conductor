@@ -517,6 +517,7 @@ export function startController() {
       interrupting: !!m.interrupting,
       modelSwitch: m.modelSwitch ?? null,
       modelSwitchFailure: m.modelSwitchFailure ?? null,
+      rewriteBlocksPrompts: !!m.rewriteBlocksPrompts,
     });
   });
 

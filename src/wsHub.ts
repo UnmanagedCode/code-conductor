@@ -86,6 +86,7 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
       interrupting: !!summary.interrupting,
       modelSwitch: summary.modelSwitch ?? null,
       modelSwitchFailure: summary.modelSwitchFailure ?? null,
+      rewriteBlocksPrompts: !!summary.rewriteBlocksPrompts,
     } satisfies StatusFrame);
     if (subs) for (const ws of subs) safeSend(ws, payload);
     broadcastAll(JSON.stringify({ t: 'instances' } satisfies InstancesHintFrame));

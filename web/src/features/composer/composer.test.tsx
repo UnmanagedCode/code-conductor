@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const sent: [string, any][] = [];
-vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: (t: string, p: any) => { sent.push([t, p]); } }));
+vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: (t: string, p: any) => { sent.push([t, p]); return Promise.resolve({ t: 'ack', reqId: 'x', ok: true }); } }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { voiceStore } from '@/features/voice/store';
@@ -99,11 +99,12 @@ describe('send and mic modes', () => {
     expect(c.button().getAttribute('aria-label')).toBe('Dictate');
   });
 
-  it('Send submits the typed message and clears the box; Enter sends, Shift+Enter does not', () => {
+  it('Send submits the typed message and clears the box; Enter sends, Shift+Enter does not', async () => {
     const c = mount(inst('s1'));
     type(c.box(), 'hello');
     fireEvent.click(c.button());
     expect(sent).toEqual([['prompt', { id: 'i-s1', text: 'hello' }]]);
+    await settle();
     expect(c.box().value).toBe('');
     type(c.box(), 'two');
     fireEvent.keyDown(c.box(), { key: 'Enter', shiftKey: true });
@@ -120,6 +121,7 @@ describe('send and mic modes', () => {
     await waitFor(() => expect(c.box().value).toBe('dictated words'));
     fireEvent.click(c.button());
     expect(sent).toEqual([['prompt', { id: 'i-s1', text: '<transcribed>\ndictated words' }]]);
+    await settle();
     type(c.box(), 'typed only');
     fireEvent.click(c.button());
     expect(sent.at(-1)![1].text).toBe('typed only');
@@ -144,7 +146,7 @@ describe('send and mic modes', () => {
     expect(c.button().disabled).toBe(true);
   });
 
-  it('every composer send (Send, a mid-turn steer, a queued send) tells the transcript once, naming the instance it went to', () => {
+  it('every composer send (Send, a mid-turn steer, a queued send) tells the transcript once, naming the instance it went to', async () => {
     // Invariant: each composer submit that sends a prompt emits promptSent exactly once with the target's id; an empty box emits nothing.
     const got: { id: string }[] = [];
     const off = on('promptSent', (e) => got.push(e));
@@ -153,13 +155,16 @@ describe('send and mic modes', () => {
     expect(got).toEqual([]);
     type(c.box(), 'a');
     fireEvent.click(c.button());
+    await settle();
     c.swap(inst('ps', { status: 'turn' }));
     type(c.box(), 'b');
     fireEvent.click(c.button());
+    await settle();
     c.swap(inst('ps', { autoResumeAt: 2_000_000_000 }));
     type(c.box(), 'c');
     expect(c.button().getAttribute('aria-label'), 'fixture check').toBe('Queue message');
     fireEvent.click(c.button());
+    await settle();
     off();
     expect(sent.filter(([t]) => t === 'prompt').map(([, p]) => p.text), 'fixture check').toEqual(['a', 'b', 'c']);
     expect(got).toEqual([{ id: 'i-ps' }, { id: 'i-ps' }, { id: 'i-ps' }]);
@@ -228,12 +233,12 @@ describe('drafts', () => {
     expect(JSON.parse(localStorage.getItem(`${DRAFT_KEY_PREFIX}s7`)!).text).toBe('flush me');
   });
 
-  it('sending clears the stored draft and a pending save cannot bring it back', () => {
+  it('sending clears the stored draft and a pending save cannot bring it back', async () => {
     vi.useFakeTimers();
     const c = mount(inst('s3'));
     type(c.box(), 'gone soon');
     fireEvent.click(c.button());
-    vi.advanceTimersByTime(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(localStorage.getItem(`${DRAFT_KEY_PREFIX}s3`)).toBeNull();
   });
 

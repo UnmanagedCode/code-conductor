@@ -81,6 +81,7 @@ export interface StatusFrame {
   interrupting: boolean;
   modelSwitch: ModelSwitchState | null;
   modelSwitchFailure: ModelSwitchFailure | null;
+  rewriteBlocksPrompts: boolean;
 }
 
 // The session's pending context chip changed: the new chip, or null once it is

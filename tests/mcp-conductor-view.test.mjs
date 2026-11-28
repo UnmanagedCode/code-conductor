@@ -65,7 +65,7 @@ const WITHHELD_KEYS = [
   'id', 'callerInstanceId', 'debugDir', 'autoApprovePlan',
   'playbookEnforcement', 'interrupting', 'overageStoppedUnarmed',
   'turnEndSeq', 'viewedSeq', 'liveTurnEnds', 'lastTurnError', 'liveAsks',
-  'modelSwitch', 'modelSwitchFailure', 'pristine', 'displayLabel',
+  'modelSwitch', 'modelSwitchFailure', 'rewriteBlocksPrompts', 'pristine', 'displayLabel',
 ];
 
 // The keys of a LIVE worker row in the published list_sessions result schema.

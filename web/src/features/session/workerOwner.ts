@@ -50,6 +50,7 @@ export function ownerSendBlock(owner: WorkerOwner): string | null {
   if (!instance) return `${label} isn't running`;
   if (promptSendable(instance)) return null;
   if (instance.modelSwitch) return `${label} is switching model`;
+  if (instance.rewriteBlocksPrompts) return `${label} is restarting`;
   if (instance.overageStoppedUnarmed) return `${label} is stopped for overage`;
   return instance.status === 'spawning' ? `${label} is starting` : `${label} isn't running`;
 }

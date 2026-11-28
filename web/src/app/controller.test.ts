@@ -134,6 +134,15 @@ describe('routing session data', () => {
     expect(b.appStore.get().instances[0]).toMatchObject({ status: 'turn', mode: 'plan', model: M2, modelSwitch: sw, interrupting: true });
   });
 
+  it('R3 a status frame carries the rewrite hold onto the instance entry, and its absence clears it', async () => {
+    // Invariant: the wire field reaches the instance the composer reads.
+    const b = await boot({ instances: [{ id: 'S', model: M1 }] });
+    b.emit('status', { id: 'S', status: 'idle', mode: 'plan', model: M1, sessionId: 'sid', modelSwitch: null, modelSwitchFailure: null, rewriteBlocksPrompts: true });
+    expect(b.appStore.get().instances[0].rewriteBlocksPrompts).toBe(true);
+    b.emit('status', { id: 'S', status: 'idle', mode: 'plan', model: M1, sessionId: 'sid', modelSwitch: null, modelSwitchFailure: null, rewriteBlocksPrompts: false });
+    expect(b.appStore.get().instances[0].rewriteBlocksPrompts).toBe(false);
+  });
+
   it('R3 a failure frame clears the switch and reverts the model; no status frame touches a known context window (mirrors ctx-latch-model-switch R3)', async () => {
     const b = await boot({ instances: [{ id: 'S', model: M1, contextWindowTokens: 200_000 }] });
     const sw = { from: M1, to: M2 };

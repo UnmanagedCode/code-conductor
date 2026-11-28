@@ -135,6 +135,8 @@ export type InstanceSummary = {
   // A restart model switch in flight, and the last one's failure.
   modelSwitch: ModelSwitchState | null;
   modelSwitchFailure: ModelSwitchFailure | null;
+  // true from the claim of a rewind/prune/restart model switch until `prompts_unblocked`; `prompt()` refuses 409 meanwhile
+  rewriteBlocksPrompts: boolean;
 };
 
 // InstanceManager.list()'s row: the summary plus the two wake facts the manager joins on.

@@ -1477,6 +1477,9 @@ export class Instance extends EventEmitter implements InstanceLike {
       // launching), and the last one's failure.
       modelSwitch: this._modelSwitch,
       modelSwitchFailure: this._modelSwitchFailure,
+      // True from the claim of a rewind/prune/restart model switch until
+      // `prompts_unblocked`: prompt() refuses 409 meanwhile.
+      rewriteBlocksPrompts: this.rewriteBlocksPrompts,
     };
   }
 
@@ -3789,9 +3792,19 @@ export class Instance extends EventEmitter implements InstanceLike {
   // prompt there would start a turn on a model not yet confirmed.
   // Release the rewrite claim and tell the hub prompts are accepted again: a wake
   // held while rewriteBlocksPrompts was true is flushed on this event.
+  // A blocking claim/release also emits `status` (summary carries
+  // `rewriteBlocksPrompts`): the relaunched CLI's `idle` lands while the hold is
+  // still in place, so clients gate Send on the field, not on `idle`.
+  _beginMutation(kind: RewriteKind): void {
+    this._mutating = kind;
+    if (this.rewriteBlocksPrompts) this.emit('status', this.summary());
+  }
+
   _endMutation(): void {
+    const blocked = this.rewriteBlocksPrompts;
     this._mutating = null;
     this.emit('prompts_unblocked');
+    if (blocked) this.emit('status', this.summary());
   }
 
   get rewriteBlocksPrompts(): boolean {
@@ -4280,7 +4293,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       startSeq: currentSegmentScope(this).startSeq,
       proc: this.proc,
     };
-    this._mutating = 'fork';
+    this._beginMutation('fork');
     return pin;
   }
 
@@ -4344,7 +4357,7 @@ export class Instance extends EventEmitter implements InstanceLike {
         new Error(`inputMode must be one of ${[...INPUT_MODES].join('|')}`), { statusCode: 400 },
       );
     }
-    this._mutating = 'prune';
+    this._beginMutation('prune');
     this.beginRotation('prune');
     // The relaunch window (see _beginRelaunch): a normal session relaunches right
     // after the kill and must not be archived or dropped out from under it.

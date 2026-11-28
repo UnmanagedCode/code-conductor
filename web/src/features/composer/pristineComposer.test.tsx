@@ -13,7 +13,7 @@ const sent: Sent[] = [];
 vi.mock('@shared/ws', () => ({
   bus: new EventTarget(),
   connect: () => {},
-  send: (t: string, payload: unknown) => { sent.push([t, payload]); },
+  send: (t: string, payload: unknown) => { sent.push([t, payload]); return Promise.resolve({ t: 'ack', reqId: 'x', ok: true }); },
 }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';

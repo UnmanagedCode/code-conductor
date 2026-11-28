@@ -5,13 +5,14 @@
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { settle } from '@/test/settle';
 
 type Sent = { type: string; payload: { id?: string; text?: string } };
 const sent: Sent[] = [];
 vi.mock('@shared/ws', () => ({
   bus: new EventTarget(),
   connect: () => {},
-  send: (type: string, payload: Sent['payload']) => { sent.push({ type, payload }); },
+  send: (type: string, payload: Sent['payload']) => { sent.push({ type, payload }); return Promise.resolve({ t: 'ack', reqId: 'x', ok: true }); },
 }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -192,12 +193,13 @@ describe('restoring', () => {
     expect(sent).toEqual([{ type: 'prompt', payload: { id: 'i-reload-a', text: '<transcribed>\ndictated words' } }]);
   });
 
-  it("the transcribed flag belongs to its own session's draft", () => {
+  it("the transcribed flag belongs to its own session's draft", async () => {
     seed('flag-a', { text: 'spoken', transcribed: true });
     const c = mount(inst('flag-a'));
     c.swap(inst('flag-b'));
     type('typed');
     fireEvent.click(sendButton());
+    await settle();
     c.swap(inst('flag-a'));
     fireEvent.click(sendButton());
     expect(sent.map((s) => s.payload.text), "B never inherits A's flag").toEqual(['typed', '<transcribed>\nspoken']);
@@ -279,7 +281,7 @@ describe('prune', () => {
 });
 
 describe('storage that fails', () => {
-  it('when removeItem throws, a draft stays per session in memory and a sent draft does not come back', () => {
+  it('when removeItem throws, a draft stays per session in memory and a sent draft does not come back', async () => {
     const removals = vi.spyOn(localStorage, 'removeItem').mockImplementation(() => { throw new Error('storage refused'); });
     const c = mount(inst('rm-a'));
     type('in memory');
@@ -288,6 +290,7 @@ describe('storage that fails', () => {
     c.swap(inst('rm-a'));
     expect(box().value).toBe('in memory');
     fireEvent.click(sendButton());
+    await settle();
     expect(callsFor(removals, 'rm-a'), 'positive control: the send tried to remove the stored draft').toBeGreaterThan(0);
     expect(storedText('rm-a'), 'the failed removal left the stored copy behind').toBe('in memory');
     c.swap(inst('rm-b'));

@@ -168,7 +168,9 @@ interface DiffFileRow {
 // SESSION_SWITCHING_MODEL), `pristine` (the browser's presence state for New
 // conductor — UI-only; no MCP payload carries a hidden one), `displayLabel` (the
 // sidebar's label, for plugins; list_sessions / describe_session render their
-// own from `title` and `firstPrompt`).
+// own from `title` and `firstPrompt`), `rewriteBlocksPrompts` (UI-only, like
+// `modelSwitch`: a conductor's send_prompt gets the code-less 409 from
+// Instance.prompt() (rendered CONFLICT by codeForStatus) and its wakes are held).
 export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'project',
   // Load-bearing for the conductor's self-identification check: it confirms its
