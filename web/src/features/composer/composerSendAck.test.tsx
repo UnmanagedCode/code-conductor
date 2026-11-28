@@ -19,6 +19,7 @@ import { emit } from '@/app/events';
 import type { Instance } from '@/state/types';
 import { Composer } from './Composer';
 import { draftStore } from './drafts';
+import { attachmentStore } from './attachments';
 import { settle } from '@/test/settle';
 
 const inst = (sessionId: string, extra: Partial<Instance> = {}): Instance => ({ id: `i-${sessionId}`, project: 'demo', status: 'idle', sessionId, mode: 'x', ...extra });
@@ -194,18 +195,19 @@ describe('attachments of a send that moved on', () => {
     expect(hasAttachment('sent.txt')).toBe(false);
   });
 
-  it('files added to the session after the send are kept', async () => {
-    // Invariant: attachments added after the send are not removed by its ok.
+  it('an attachment that was not shipped survives the ok', async () => {
+    // Invariant: on the moved-on path an ok removes only the shipped ids — a file added to the session
+    // while the send was in flight stays listed.
     const c = mount(inst('s1'));
     await attach(c.container, 'sent.txt');
     enter();
     c.swap(inst('s2'));
-    c.swap(inst('s1'));
+    act(() => attachmentStore.add('s1', [{ id: 9001, name: 'extra.txt', size: 1, mediaType: 'text/plain', isImage: false, dataBase64: 'eA==' }]));
     await act(async () => { calls[0].resolve(OK); });
     await settle();
+    c.swap(inst('s1'));
     expect(hasAttachment('sent.txt')).toBe(false);
-    await attach(c.container, 'later.txt');
-    expect(hasAttachment('later.txt')).toBe(true);
+    expect(hasAttachment('extra.txt')).toBe(true);
   });
 });
 
