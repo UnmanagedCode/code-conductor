@@ -163,8 +163,8 @@ export async function suggestAdoptableDirs(
         isGitRepo,
         ...(name === null ? {} : { suggestedName: name }),
       });
-      // STOP AT A REPO TOPLEVEL. `adoptProject` refuses any directory whose
-      // `git rev-parse --show-toplevel` answers something other than itself,
+      // STOP AT A REPO TOPLEVEL. `adoptProject` refuses any directory that
+      // git places below a work tree's root (non-empty `--show-cdup`),
       // so every descendant of a repo is unadoptable and descending would
       // produce only rows the backend rejects.
       if (isGitRepo) continue;

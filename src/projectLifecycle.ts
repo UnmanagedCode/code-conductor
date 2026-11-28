@@ -175,6 +175,13 @@ const SCAFFOLD_AUTHOR_EMAIL = 'code-conductor@invalid';
 const SCAFFOLD_COMMIT_MESSAGE =
   'Initial commit\n\nScaffolded by code-conductor when the project was created.\n';
 
+// `rev-parse` answers split into lines WITHOUT trimming: at a work-tree root
+// `--show-cdup` prints an empty line, which is the meaningful answer and which a
+// trim would turn into "no line". Removes one trailing newline, then splits.
+function revParseLines(stdout: string): (string | undefined)[] {
+  return stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+}
+
 // Close creation with a commit of exactly what creation wrote, so a brand-new
 // project is worktree-ready immediately (worktrees branch off HEAD, and
 // createWorktree refuses an unborn one).
@@ -209,17 +216,23 @@ async function commitScaffold(
     // target is a precondition rather than something to notice afterwards.
     //
     // Both halves matter and both come from one command: the git dir says WHICH
-    // repository the commit would land in, the top level says which working
-    // tree `add -A` would sweep. git resolves symlinks in both answers, so the
-    // comparison is against the realpath — `full` itself can differ by a
-    // symlinked ancestor and would then mismatch for no real reason.
+    // repository the commit would land in, an empty `--show-cdup` says `full`
+    // IS that repository's work-tree root, so `add -A` sweeps only this tree.
+    // Both are answers relative to the cwd, so they carry no path spelling: a
+    // System's git may print absolute paths in a form cc does not hold, and
+    // comparing one would refuse the project's own fresh repo. From a fresh
+    // repo's root `--git-dir` is `.git`; an ambient `GIT_DIR` prints a foreign
+    // absolute path, and `core.worktree` / `GIT_WORK_TREE` makes the cdup
+    // non-empty — both still refuse. The git dir is resolved against the
+    // realpath, since `full` itself can differ by a symlinked ancestor.
     const real = await system.realpath(full);
-    const where = await runGit(system, full, ['rev-parse', '--absolute-git-dir', '--show-toplevel']);
-    const [gitDir, topLevel] = where.stdout.trim().split('\n');
-    if (where.code !== 0 || !samePath(gitDir, path.join(real, '.git')) || !samePath(topLevel, real)) {
+    const where = await runGit(system, full, ['rev-parse', '--git-dir', '--show-cdup']);
+    const [gitDir, cdup] = revParseLines(where.stdout);
+    if (where.code !== 0 || gitDir === undefined
+        || !samePath(path.resolve(real, gitDir), path.join(real, '.git')) || cdup !== '') {
       console.warn(`createProject: refusing the initial commit in ${full} — git resolves that `
-        + `directory to a different repository (git dir '${gitDir ?? ''}', work tree `
-        + `'${topLevel ?? ''}'), and committing there would write into history that is not this `
+        + `directory to a different repository (git dir '${gitDir ?? ''}', path to its work-tree `
+        + `root '${cdup ?? ''}'), and committing there would write into history that is not this `
         + 'project\'s; the project was created and its HEAD is unborn, so its first worktree needs '
         + 'a commit first');
       return;
@@ -675,10 +688,18 @@ async function adoptProjectSteps(
   // TWO PROBES, AND THE ORDER IS LOAD-BEARING. Each answers ONE question, and
   // neither answers the other's:
   //
-  //   --show-toplevel  "which work tree claims `real`?" It ANSWERS only when one
-  //                    does; its failure says no more than "none does" — equally
-  //                    true of a plain directory, of a git dir with no work
-  //                    tree, and of a system carrying no `git` binary at all.
+  //   rev-parse --show-toplevel --show-cdup
+  //                    its EXIT answers "which work tree claims `real`?" — it
+  //                    ANSWERS only when one does; its failure says no more than
+  //                    "none does", equally true of a plain directory, of a git
+  //                    dir with no work tree, and of a system carrying no `git`
+  //                    binary at all. Its RELATIVE `--show-cdup` line answers "is
+  //                    `real` that work tree's root?" — empty exactly then.
+  //                    Decided from that, never by comparing the printed
+  //                    absolute toplevel: a System's git may spell absolute
+  //                    paths in a form cc does not hold. A git dir outside its
+  //                    work tree prints the work tree itself as the cdup
+  //                    (absolute), so it is never the root and refuses.
   //   --git-dir        "is there a git dir at or above `real`?" — asked ONLY on
   //                    that failure, which is where it separates those three.
   //
@@ -711,7 +732,7 @@ async function adoptProjectSteps(
   let top: Awaited<ReturnType<typeof runGit>>;
   let bareOrGitDir = false;
   try {
-    top = await runGit(system, real, ['rev-parse', '--show-toplevel']);
+    top = await runGit(system, real, ['rev-parse', '--show-toplevel', '--show-cdup']);
     if (top.code !== 0) bareOrGitDir = await isGitRepo(system, real);
   } catch (e) {
     if (!isGitOwnershipRefusal(e)) throw e;
@@ -719,12 +740,18 @@ async function adoptProjectSteps(
   }
   const isGit = top.code === 0;
   if (isGit) {
-    let topReal = top.stdout.trim();
-    try { topReal = await system.realpath(topReal); } catch { /* compare what git printed */ }
-    if (!samePath(topReal, real)) {
+    const [printedTop, cdup] = revParseLines(top.stdout);
+    if (cdup !== '') {
+      // The toplevel as cc spells it, so the user can adopt it next: the cdup
+      // resolved from `real`. A foreign absolute cdup resolves to nothing that
+      // exists, and then the message names what git printed.
+      let shown = printedTop ?? '';
+      if (cdup !== undefined) {
+        try { shown = await system.realpath(path.resolve(real, cdup)); } catch { /* name what git printed */ }
+      }
       return {
         ok: false, code: 'TARGET_INSIDE_REPO',
-        reason: `'${real}' is inside the git repository whose toplevel is '${topReal}' — adopt that instead.`,
+        reason: `'${real}' is inside the git repository whose toplevel is '${shown}' — adopt that instead.`,
       };
     }
   } else if (bareOrGitDir) {

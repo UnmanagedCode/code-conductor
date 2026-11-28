@@ -99,10 +99,24 @@ async function classify(system: System, dir: string): Promise<Dirt | null> {
   for (const ref of IN_PROGRESS_REFS) {
     if ((await runGit(system, dir, ['rev-parse', '-q', '--verify', ref])).code === 0) return null;
   }
+  // The git dir's entries are asked for RELATIVE to the cwd (`--path-format`,
+  // git >= 2.31), because a System's git may spell an absolute path in a form
+  // cc cannot resolve — and a path that resolves to nothing would read as "no
+  // rebase in progress". Git computes the relative answer from its physical cwd,
+  // so `..` resolves against the realpath.
+  const base = await system.realpath(dir);
   for (const name of IN_PROGRESS_DIRS) {
-    const p = await runGit(system, dir, ['rev-parse', '--git-path', name]);
+    const p = await runGit(system, dir, ['rev-parse', '--path-format=relative', '--git-path', name]);
     if (p.code !== 0) return null;
-    if (await system.stat(path.resolve(dir, p.stdout.trim())) !== null) return null;
+    const resolved = path.resolve(base, p.stdout.trim());
+    // FAIL CLOSED: the git dir's own directory always exists, so a missing
+    // parent means git's answer did not resolve on this System (a foreign
+    // absolute spelling, or an older git echoing the unknown flag). classifyOrNull
+    // warns and the pull runs untouched.
+    if (await system.stat(path.dirname(resolved)) === null) {
+      throw new Error(`\`git rev-parse --git-path ${name}\` answered '${p.stdout.trim()}' in ${dir}, which does not resolve on this system`);
+    }
+    if (await system.stat(resolved) !== null) return null;
   }
 
   const dirt: Dirt = { tracked: [], untracked: [], other: [] };
