@@ -967,9 +967,9 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'resolved), which is what list_projects reports. ' +
         'WRITES INTO THE TARGET, kept out of git: `CONVENTIONS.md` (cc-owned, overwritten) and an ' +
         '`@CONVENTIONS.md` line prepended to `CLAUDE.local.md` (none when `CLAUDE.md` already has one). ' +
-        'In a git target cc adds `/CONVENTIONS.md`, `/CLAUDE.local.md` and `/.code-conductor` to ' +
-        '`info/exclude` and, when no post-worktree-create hook exists in-tree or in the store, seeds ' +
-        '`.code-conductor/post-worktree-create.sh`, which links them into new worktrees. ' +
+        'In a git target cc lists both in `info/exclude` and, when no post-worktree-create hook exists ' +
+        'in-tree or in the store, seeds an excluded `.code-conductor/post-worktree-create.sh` that links ' +
+        'the conventions into new worktrees. ' +
         "`worktreeWiring.status: 'skipped'` names the existing hook instead: worktree sessions load no " +
         'conventions until it symlinks `CLAUDE.local.md` to `$CC_PARENT_PATH/CONVENTIONS.md`. ' +
         'A path identifies a tree only together with its (system, remoteId), so the same path on two ' +
