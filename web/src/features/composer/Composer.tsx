@@ -2,6 +2,7 @@ import * as React from 'react';
 import { ArrowUpIcon, ClockIcon, LoaderCircleIcon, MicIcon, PaperclipIcon, SquareIcon, XIcon, FileIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { toast } from '@/ui/feedback';
 import { useStore } from '@/state/createStore';
 import type { Instance } from '@/state/types';
 import { projectLabel } from '@shared/conductors';
@@ -48,12 +49,19 @@ export function composerPlaceholder(inst: Instance | null, owner: WorkerOwner): 
   return !inst ? 'Select or start a session to chat'
     : inst.ended ? 'This session has ended · its transcript is read-only'
     : inst.modelSwitch ? 'Switching model · the session is restarting…'
+    : inst.rewriteBlocksPrompts ? 'Restarting the session · send once it is back…'
     : status === 'turn' ? (owner.kind === 'owned' ? `Agent is working · type to steer ${name} (worker of ${owner.label})` : 'Agent is working · type to steer the running turn')
     : status === 'spawning' ? 'Starting the session…'
     : status === 'crashed' || status === 'exited' ? 'The session is not running · resume it to continue'
     : owner.kind === 'owned' ? `Message ${name} · worker of ${owner.label}…`
     : owner.kind === 'unknown' ? `Message ${name} · conducted worker…`
     : `Message ${name}…`;
+}
+
+/** The toast description for a refused send; a timeout may still have delivered. */
+function describeSendError(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  return m === 'timeout' ? 'The server did not answer, so the message may still arrive — check the transcript before resending.' : m;
 }
 
 export type ComposerHandle = { focus: () => void };
@@ -78,12 +86,18 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
   const owner = useWorkerOwner(inst);
   const ownerBlock = ownerSendBlock(owner);
   const [choice, setChoice] = React.useState(false);
+  // A send awaiting the server's ack: the box keeps its content until an ok, and is read-only meanwhile.
+  const [sending, setSending] = React.useState(false);
+  const sendingRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+  React.useLayoutEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const blockId = React.useId();
 
   React.useImperativeHandle(ref, () => ({ focus: () => taRef.current?.focus() }), []);
 
   const status = inst?.status ?? null;
   const canType = !!inst && ['idle', 'turn', 'spawning'].includes(status!);
+  const canEdit = canType && !sending;
   const overageUnarmed = !!inst?.overageStoppedUnarmed;
   const canSend = !!inst && promptSendable(inst);
   const overagePaused = !!(inst?.overageActive || inst?.autoResumeAt) && !overageUnarmed;
@@ -230,34 +244,59 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
     noteChange('', false);
   }
 
-  function deliver(target: Instance) {
+  /** What a send that was acked ok clears: the sending session's box, or, once the view moved on, its stored draft and attachments. */
+  function clearSent(snap: { sid: string | null; text: string }) {
+    if (mountedRef.current && sidRef.current === snap.sid) {
+      // A prefill that replaced the box mid-flight is text this send did not carry.
+      if (taRef.current && taRef.current.value === snap.text) clearAfterSend();
+      return;
+    }
+    if (snap.sid && draftStore.load(snap.sid)?.text === snap.text) {
+      draftStore.clear(snap.sid);
+      attachmentStore.discard(snap.sid);
+    }
+  }
+
+  async function deliver(target: Instance, onOk?: () => void) {
     // The chip belongs to the session it was set on: a send to the owner never carries it.
     const body = buildBody(target.id === inst?.id);
-    if (!body) return;
-    sendPrompt(target, body);
-    emit('promptSent', { id: target.id });
-    clearAfterSend();
+    if (!body || sendingRef.current) return;
+    const snap = { sid: sidRef.current, text: taRef.current?.value ?? text };
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      const acked = sendPrompt(target, body);
+      // The transcript follows the send at once (not on the ack): a refusal leaves only a scroll behind.
+      emit('promptSent', { id: target.id });
+      await acked;
+    } catch (e) {
+      toast.error('Message not sent', describeSendError(e));
+      return;
+    } finally {
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
+    }
+    clearSent(snap);
+    onOk?.();
   }
 
   function submit() {
-    if (!inst || !canSend || !buildBody()) return;
+    if (!inst || !canSend || sendingRef.current || !buildBody()) return;
     // A conducted worker's first send from here asks whether the text was meant for its owner.
     if (owner.kind === 'owned' && inst.sessionId && !isWorkerSendAcked(inst.sessionId)) { setChoice(true); taRef.current?.focus(); return; }
-    deliver(inst);
+    void deliver(inst);
   }
 
   function sendHere() {
-    if (!inst?.sessionId || !canSend || !buildBody()) return;
+    if (!inst?.sessionId || !canSend || sendingRef.current || !buildBody()) return;
     ackWorkerSend(inst.sessionId);
     setChoice(false);
-    deliver(inst);
+    void deliver(inst);
   }
 
   function sendToOwner() {
-    if (owner.kind !== 'owned' || !owner.instance || ownerBlock || !canSend || !buildBody(false)) return;
-    deliver(owner.instance);
-    setChoice(false);
-    openOwner(owner);
+    if (owner.kind !== 'owned' || !owner.instance || ownerBlock || !canSend || sendingRef.current || !buildBody(false)) return;
+    void deliver(owner.instance, () => { setChoice(false); openOwner(owner); });
   }
 
   // ── Dictation ───────────────────────────────────────────────────────
@@ -377,7 +416,7 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
   const sendDisabled = mode === 'transcribing' ? true
     : mode === 'mic' ? !voice.micAvailable
     : mode === 'recording' ? false
-    : !canSend || !hasContent;
+    : !canSend || !hasContent || sending;
   const sendTitle = mode === 'recording' ? 'Recording · tap to stop and transcribe'
     : mode === 'transcribing' ? 'Transcribing…'
     : mode === 'mic' ? (voice.micAvailable ? `Tap to dictate · tap again to stop · ${DICTATE_SHORTCUT} in the message box` : 'Install Whisper in Settings → Voice to dictate')
@@ -399,8 +438,8 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
           onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setChoice(false); taRef.current?.focus(); } }}
         >
           <span className="min-w-0 flex-1 basis-full text-muted-foreground">{inst?.title || (inst && projectLabel(inst.project))} is a worker of {owner.label}.</span>
-          <Button size="sm" onClick={sendHere} disabled={!canSend || !hasContent}>Send to worker</Button>
-          <Button size="sm" variant="outline" onClick={sendToOwner} disabled={!!ownerBlock || !canSend || !hasOwnContent} aria-describedby={ownerBlock ? blockId : undefined}>
+          <Button size="sm" onClick={sendHere} disabled={!canSend || !hasContent || sending}>Send to worker</Button>
+          <Button size="sm" variant="outline" onClick={sendToOwner} disabled={!!ownerBlock || !canSend || !hasOwnContent || sending} aria-describedby={ownerBlock ? blockId : undefined}>
             Send to conductor
           </Button>
           {ownerBlock && <span id={blockId} className="basis-full text-muted-foreground">{ownerBlock}</span>}
@@ -417,14 +456,14 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
         style={owner.kind === 'owned' ? ownerStyle(owner.sessionId) : undefined}
         data-owner={owner.kind === 'owned' ? owner.sessionId : undefined}
         onDragOver={(e) => {
-          if (!canType || !Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+          if (!canEdit || !Array.from(e.dataTransfer?.types || []).includes('Files')) return;
           e.preventDefault();
           setDragOver(true);
         }}
         onDragLeave={() => setDragOver(false)}
         onDrop={(e) => {
           setDragOver(false);
-          if (!canType) return;
+          if (!canEdit) return;
           const files = Array.from(e.dataTransfer?.files || []);
           if (!files.length) return;
           e.preventDefault();
@@ -448,7 +487,7 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
                 {a.isImage && a.objectUrl ? <img src={a.objectUrl} alt={a.name} className="size-7 rounded object-cover" /> : <FileIcon className="size-4 text-muted-foreground" />}
                 <span className="min-w-0 truncate">{a.error ? `${a.name} · ${a.error}` : `${a.name} · ${fmtSize(a.size)}`}</span>
                 {!a.error && a.dataBase64 === undefined && <LoaderCircleIcon className="size-3 animate-spin" />}
-                <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`Remove ${a.name}`} onClick={() => removeAttachment(a.id)}><XIcon className="size-3" /></Button>
+                <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`Remove ${a.name}`} disabled={sending} onClick={() => removeAttachment(a.id)}><XIcon className="size-3" /></Button>
               </div>
             ))}
           </div>
@@ -461,6 +500,7 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
           rows={1}
           value={text}
           disabled={!canType}
+          readOnly={sending}
           placeholder={placeholder}
           onChange={(e) => {
             const v = e.target.value;
@@ -482,7 +522,7 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
             // The shortcut toggles dictation whatever the box holds; an auto-repeat does nothing.
             if (dictateKeys && e.key === 'Enter' && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              if (e.repeat) return;
+              if (e.repeat || sending) return;
               if (dictation.state === 'idle') startDictation();
               else if (dictation.state === 'recording') dictation.stop();
               return;
@@ -494,7 +534,7 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
             }
           }}
           onPaste={(e) => {
-            if (!canType) return;
+            if (!canEdit) return;
             const files = Array.from(e.clipboardData?.files || []);
             if (!files.length) return;
             e.preventDefault();
@@ -504,10 +544,10 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
           aria-keyshortcuts={dictateKeys && canType ? DICTATE_SHORTCUT : undefined}
         />
         <div className="flex items-center gap-1 px-2 pb-2">
-          <input ref={fileRef} type="file" multiple hidden onChange={(e) => { const f = Array.from(e.target.files || []); e.target.value = ''; void addFiles(f); }} />
+          <input ref={fileRef} type="file" multiple hidden onChange={(e) => { const f = Array.from(e.target.files || []); e.target.value = ''; if (canEdit) void addFiles(f); }} />
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Attach files" className="text-muted-foreground" disabled={!canType} onClick={() => fileRef.current?.click()}>
+              <Button variant="ghost" size="icon-sm" aria-label="Attach files" className="text-muted-foreground" disabled={!canEdit} onClick={() => fileRef.current?.click()}>
                 <PaperclipIcon />
               </Button>
             </TooltipTrigger>

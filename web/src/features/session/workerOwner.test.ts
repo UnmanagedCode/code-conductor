@@ -96,6 +96,12 @@ describe('ownerSendBlock', () => {
     expect(reasons[4]).toBe(reasons[5]);
     expect(new Set(reasons).size).toBe(4);
   });
+
+  it('an owner under a rewrite hold → a reason naming it', () => {
+    // Invariant: the owner path refuses while the owner's prompts are held, with a reason that names the owner.
+    const f = fleet();
+    expect(ownerSendBlock(owned({ ...f.c1, rewriteBlocksPrompts: true }))).toContain('Alpha');
+  });
 });
 
 describe('isBackToOwnerKey', () => {

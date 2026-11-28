@@ -435,6 +435,9 @@ test('the ack arrives once the switch is accepted, before it settles', async () 
     assert.deepEqual(inst.summary().modelSwitch, sw, 'still switching when the ack lands');
     const statusMid = await c.wait(m => m.t === 'status' && m.id === inst.id && m.modelSwitch);
     assert.deepEqual(statusMid.modelSwitch, sw);
+    assert.equal(statusMid.rewriteBlocksPrompts, true, 'the claim emit carries the hold');
+    const statusEnd = await c.wait(m => m.t === 'status' && m.id === inst.id && m.modelSwitch === null && m.model === B);
+    assert.equal(statusEnd.rewriteBlocksPrompts, false, 'the settling frame lifts the hold');
     await settled(inst);
   } finally { await c.close(); }
 });

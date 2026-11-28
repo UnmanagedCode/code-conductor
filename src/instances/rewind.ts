@@ -93,7 +93,7 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
   if (this.status === 'turn') {
     throw httpError(409, 'cannot rewind during a running turn — interrupt first');
   }
-  this._mutating = 'rewind';
+  this._beginMutation('rewind');
   let windowOpen = false;
   let rewound = false;
   try {
@@ -183,7 +183,7 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
   if (this.status === 'turn') {
     throw httpError(409, 'cannot rewind during a running turn — interrupt first');
   }
-  this._mutating = 'rewind';
+  this._beginMutation('rewind');
   let windowOpen = false;
   let committed = false;
   let preFile: string | null = null;

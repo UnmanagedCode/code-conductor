@@ -154,10 +154,10 @@ export function _beginRestartSwitch(this: Instance, { model, backend, effort }: 
   // rollback restores this.model itself, never this label.
   const from = this.model ?? ACCOUNT_DEFAULT_MODEL_LABEL;
   const fromBackend = this.backend;
-  this._mutating = 'model_switch';
   this._modelSwitch = { from, to, fromBackend, toBackend: backend };
   this._modelSwitchFailure = null;
-  this.emit('status', this.summary());
+  // One status emit carrying both `modelSwitch` and the hold.
+  this._beginMutation('model_switch');
   this._modelSwitchRun = this._runRestartSwitch({ from, to, fromBackend, toBackend: backend, effort });
   return { restart: true };
 }

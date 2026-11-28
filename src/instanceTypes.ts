@@ -273,6 +273,7 @@ export interface InstanceLike {
   readonly debug: boolean;
   readonly debugDir: string | null;
   _mutating: RewriteKind | null;
+  _beginMutation(kind: RewriteKind): void;
   readonly rewriteBlocksPrompts: boolean;
   // `userMessageIndex` is the bubble's live ordinal, `expectedText` its text.
   rewindToUserMessage(userMessageIndex: number, expectedText: string): Promise<{ droppedText: string }>;

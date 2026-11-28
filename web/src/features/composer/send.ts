@@ -1,6 +1,6 @@
 // The one prompt-send path: the composer's Send and the plugin bridge's
 // `sendPrompt` both go through here, so a prompt a plugin delivers reaches the
-// server exactly as typed text does.
+// server exactly as typed text does. Always acked: callers learn of a refusal.
 import { send } from '@shared/ws';
 import type { AckFrame } from '@shared/wsFrames';
 import { notePristineSent } from '@/app/pristine';
@@ -15,14 +15,13 @@ export type PromptBody = {
 
 /** Whether the composer's Send is enabled for `inst`. */
 export const promptSendable = (inst: Instance): boolean =>
-  ['idle', 'turn'].includes(inst.status) && !inst.modelSwitch && !inst.overageStoppedUnarmed;
+  ['idle', 'turn'].includes(inst.status) && !inst.modelSwitch && !inst.rewriteBlocksPrompts && !inst.overageStoppedUnarmed;
 
-export function sendPrompt(inst: Instance, body: PromptBody, opts: { ack: true }): Promise<AckFrame>;
-export function sendPrompt(inst: Instance, body: PromptBody): void;
-export function sendPrompt(inst: Instance, body: PromptBody, opts?: { ack: true }): Promise<AckFrame> | void {
+/** Resolves on the server's ok ack; rejects on its refusal, a closed socket or no reply in time. */
+export function sendPrompt(inst: Instance, body: PromptBody): Promise<AckFrame> {
   const payload: Record<string, unknown> = { id: inst.id, text: body.text };
   if (body.attachments?.length) payload.attachments = body.attachments;
   if (body.chip !== undefined) payload.chip = body.chip;
   notePristineSent(inst.id);
-  return opts ? send('prompt', payload, opts) : send('prompt', payload);
+  return send('prompt', payload, { ack: true });
 }

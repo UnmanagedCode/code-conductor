@@ -13,7 +13,7 @@ const sent: Sent[] = [];
 vi.mock('@shared/ws', () => ({
   bus: new EventTarget(),
   connect: () => {},
-  send: (type: string, payload: Sent['payload']) => { sent.push({ type, payload }); },
+  send: (type: string, payload: Sent['payload']) => { sent.push({ type, payload }); return Promise.resolve({ t: 'ack', reqId: 'x', ok: true }); },
 }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -149,6 +149,7 @@ describe('per-session lists', () => {
     await settle();
     type('hi');
     fireEvent.click(sendButton());
+    await settle();
     expect(sent.map((s) => s.payload)).toEqual([{ id: 'i-send-b', text: 'hi', attachments: [{ name: 'b1.png', mediaType: 'image/png', dataBase64: btoa('B1') }] }]);
     expect(chips(), "B's list is cleared").toEqual([]);
     c.swap(inst('send-a'));
@@ -223,6 +224,7 @@ describe('previews', () => {
     expect(revoked(), 'no switch revoked a preview').toEqual([]);
     expect(previews(), 'positive control: B shows its previews').toEqual([['b1.png', 'blob:preview-2'], ['b2.png', 'blob:preview-3']]);
     fireEvent.click(sendButton());
+    await settle();
     expect(revoked(), "the send revoked B's previews, and only those").toEqual(['blob:preview-2', 'blob:preview-3']);
     c.swap(inst('rev-a'));
     expect(previews(), "A's preview is still live").toEqual([['a1.png', 'blob:preview-1']]);
@@ -278,6 +280,7 @@ describe('encodes', () => {
     expect(chips(), 'the second file does not land in B').toEqual([]);
     type('for B');
     fireEvent.click(sendButton());
+    await settle();
     expect(sent[0].payload, 'B sends no attachments').toEqual({ id: 'i-enc-b', text: 'for B' });
     c.swap(inst('enc-a'));
     expect(chips()).toEqual(['Remove one.png', 'Remove two.png']);
@@ -294,6 +297,7 @@ describe('encodes', () => {
     await settle();
     expect(chips(), 'positive control: the file still encoding shows as a chip').toEqual(['Remove done.txt', 'Remove slow.png']);
     fireEvent.click(sendButton());
+    await settle();
     expect(sentAttachments(0), 'only the finished file is shipped').toEqual([['done.txt', btoa('done.txt')]]);
     expect(chips(), 'the send clears the list, the file in flight included').toEqual([]);
     expect(revoked(), "the in-flight file's preview is revoked").toEqual(['blob:preview-1']);
@@ -335,6 +339,7 @@ describe('leaving the session view (the composer unmounts)', () => {
     expect(chips(), 'the chips are back after leaving the session view').toEqual(['Remove keep.png', 'Remove keep-notes.txt']);
     expect(previews(), 'with the same preview').toEqual([['keep.png', 'blob:preview-1']]);
     fireEvent.click(sendButton());
+    await settle();
     expect(sentAttachments(0)).toEqual([['keep.png', btoa('KEEP')], ['keep-notes.txt', btoa('keep-notes.txt')]]);
     expect(revoked(), 'the send revokes the kept preview, once').toEqual(['blob:preview-1']);
   });

@@ -68,7 +68,7 @@ async function handleCall(d: { type: string; id: string; sessionId?: unknown; te
   }
   if (!promptSendable(found.inst)) return { ok: false, code: 'SESSION_NOT_READY' };
   try {
-    await sendPrompt(found.inst, { text: (d.text as string).trim() }, { ack: true });
+    await sendPrompt(found.inst, { text: (d.text as string).trim() });
     return { ok: true };
   } catch (e) {
     return { ok: false, code: e instanceof ViewOnlyError ? 'VIEW_ONLY' : 'SEND_FAILED' };

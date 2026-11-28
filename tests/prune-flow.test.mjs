@@ -314,7 +314,7 @@ test('Instance.forkAtUserMessage claims _mutating with no await after the check'
   const method = src.slice(src.indexOf('async forkAtUserMessage('));
   assert.ok(method, 'Instance.forkAtUserMessage must exist — the guard sequence lives there');
   const check = method.indexOf('another rewind/fork/prune is in progress');
-  const claim = method.indexOf("this._mutating = 'fork'");
+  const claim = method.indexOf("this._beginMutation('fork')");
   assert.ok(check > 0 && claim > check, 'forkAtUserMessage must check _mutating before claiming it');
   assert.doesNotMatch(
     method.slice(check, claim), /\bawait\b/,

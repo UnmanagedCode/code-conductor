@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const sent: [string, any][] = [];
-vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: (t: string, p: any) => { sent.push([t, p]); } }));
+let nextAck: Promise<unknown> | null = null;
+vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: (t: string, p: any) => { sent.push([t, p]); const a = nextAck; nextAck = null; return a ?? Promise.resolve({ t: 'ack', reqId: 'x', ok: true }); } }));
+const toastError = vi.fn();
+vi.mock('@/ui/feedback', async (orig) => ({ ...(await orig<typeof import('@/ui/feedback')>()), toast: { error: (...a: unknown[]) => toastError(...a) } }));
 vi.mock('@/app/controller', async (orig) => ({ ...(await orig<typeof import('@/app/controller')>()), selectInstance: vi.fn() }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -12,6 +15,7 @@ import { selectInstance } from '@/app/controller';
 import { on } from '@/app/events';
 import { conductorColor } from '@shared/conductorColor';
 import { draftStore } from './drafts';
+import { settle } from '@/test/settle';
 import { C1, C1_LABEL, C2, C2_LABEL, fleet, seedWorkerFleet, type Fleet } from '@/test/workerFleet';
 import { Composer, composerPlaceholder } from './Composer';
 import { WORKER_SEND_ACK_KEY, isWorkerSendAcked } from './workerSendAck';
@@ -21,6 +25,8 @@ let f: Fleet;
 const SIDS = ['cond-a', 'cond-b', 'h-one', 'w-one', 'w-two', 'w-unknown', 'w-inactive', 'w-absent'];
 beforeEach(() => {
   sent.length = 0;
+  nextAck = null;
+  toastError.mockClear();
   localStorage.clear();
   for (const s of SIDS) draftStore.clear(s);
   vi.mocked(selectInstance).mockClear();
@@ -134,13 +140,14 @@ describe('first-send check', () => {
     expect(choice()).not.toBeNull();
   });
 
-  it('Send to worker sends one prompt {id: W1.id, text} and acks; the next Enter sends at once; W2 still asks', () => {
+  it('Send to worker sends one prompt {id: W1.id, text} and acks; the next Enter sends at once; W2 still asks', async () => {
     const m = mount(f.w1);
     typeAndEnter('first');
     draftStore.save(f.w1.sessionId, { text: 'first', transcribed: false });
     expect(draftStore.load(f.w1.sessionId)).toEqual({ text: 'first', transcribed: false });
     fireEvent.click(need(optionBtn(/^Send to worker$/)));
     expect(prompts()).toEqual([{ id: f.w1.id, text: 'first' }]);
+    await settle();
     expect(box().value).toBe('');
     expect(draftStore.load(f.w1.sessionId)).toBeFalsy();
     expect(choice()).toBeNull();
@@ -148,6 +155,7 @@ describe('first-send check', () => {
     typeAndEnter('second');
     expect(prompts()).toEqual([{ id: f.w1.id, text: 'first' }, { id: f.w1.id, text: 'second' }]);
     expect(choice()).toBeNull();
+    await settle();
     m.swap(f.w2);
     typeAndEnter('other');
     expect(prompts()).toHaveLength(2);
@@ -192,7 +200,7 @@ describe('first-send check', () => {
     typeAndEnter('redirect me');
     draftStore.save(f.w1.sessionId, { text: 'redirect me', transcribed: false });
     expect(draftStore.load(f.w1.sessionId)).toEqual({ text: 'redirect me', transcribed: false });
-    fireEvent.click(need(optionBtn(/^Send to conductor$/)));
+    await act(async () => { fireEvent.click(need(optionBtn(/^Send to conductor$/))); });
     expect(prompts()).toEqual([{ id: f.c1.id, text: 'redirect me', attachments: [{ name: 'note.txt', mediaType: 'text/plain', dataBase64: btoa('hi') }] }]);
     expect(box().value).toBe('');
     expect(draftStore.load(f.w1.sessionId)).toBeFalsy();
@@ -200,6 +208,21 @@ describe('first-send check', () => {
     expect(vi.mocked(selectInstance).mock.calls).toEqual([[f.c1.id, { push: true, userGesture: true }]]);
     expect(isWorkerSendAcked(f.w1.sessionId)).toBe(false);
     expect(choice()).toBeNull();
+  });
+
+  it('a refused Send to conductor navigates nowhere and keeps the text, the choice and the draft', async () => {
+    // Invariant: the owner path opens the owner only after the owner accepted the prompt.
+    nextAck = Promise.reject(new Error('session is being rewritten (rewind/prune) — retry in a moment'));
+    mount(f.w1);
+    typeAndEnter('redirect me');
+    draftStore.save(f.w1.sessionId, { text: 'redirect me', transcribed: false });
+    await act(async () => { fireEvent.click(need(optionBtn(/^Send to conductor$/))); });
+    expect(prompts()).toHaveLength(1);
+    expect(vi.mocked(selectInstance)).not.toHaveBeenCalled();
+    expect(box().value).toBe('redirect me');
+    expect(draftStore.load(f.w1.sessionId)?.text).toBe('redirect me');
+    expect(choice()).not.toBeNull();
+    expect(toastError).toHaveBeenCalledTimes(1);
   });
 
   it('C1 mid-turn: the redirect is enabled and delivers (steer)', () => {
