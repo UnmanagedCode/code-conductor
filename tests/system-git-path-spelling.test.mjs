@@ -35,8 +35,10 @@ afterEach(async () => {
   await rmrf(home);
 });
 
+const GENERATED = ['CLAUDE.local.md', 'CONVENTIONS.md'];
+
 // A linked worktree of `repo`, adopted as project 'wtp' BEFORE the wrapper is
-// on, so adopt writes the untracked generated CLAUDE.md / CONVENTIONS.md.
+// on, so adopt writes the generated CLAUDE.local.md / CONVENTIONS.md.
 async function adoptedLinkedWorktree(at = path.join(remote.root, 'wt')) {
   const wt = at;
   await fs.mkdir(path.dirname(wt), { recursive: true });
@@ -44,9 +46,12 @@ async function adoptedLinkedWorktree(at = path.join(remote.root, 'wt')) {
   const real = await fs.realpath(wt);
   const r = await adoptProject('wtp', wt, { system: remote.id });
   assert.equal(r.ok, true, JSON.stringify(r));
-  for (const f of ['CLAUDE.md', 'CONVENTIONS.md']) {
+  for (const f of GENERATED) {
     assert.ok(await fs.stat(path.join(real, f)).then(() => true, () => false), `precondition: ${f} generated`);
   }
+  // Adopt keeps its files out of git through the shared info/exclude. Emptying
+  // it makes them untracked, which is the dirt the pull discards.
+  await fs.writeFile(path.join(realRepo, '.git', 'info', 'exclude'), '');
   return real;
 }
 
@@ -117,8 +122,7 @@ test('a mid-rebase linked-worktree project on a foreign-spelling System has noth
 test('control: without a rebase the same fixture has its generated files discarded', async () => {
   const wt = await adoptedLinkedWorktree();
   const { seen } = await pullWith(wt, (go) => withForeignGitSpelling(remote.id, go));
-  assert.equal(seen.has('CLAUDE.md'), false);
-  assert.equal(seen.has('CONVENTIONS.md'), false);
+  for (const f of GENERATED) assert.equal(seen.has(f), false, `${f} discarded`);
 });
 
 // PINS: git computes its relative --git-path answer from its PHYSICAL cwd, so a
