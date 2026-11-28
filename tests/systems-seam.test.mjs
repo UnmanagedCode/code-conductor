@@ -262,7 +262,31 @@ test('regenerating CONVENTIONS.md writes into the project tree only through the 
     const r = await mods.projectClaudeMd.ensureProjectConventionsMd('ext');
     assert.equal(r.regenerated, true);
   });
-  assert.match(await fsp.readFile(path.join(target, 'CLAUDE.md'), 'utf8'), /@CONVENTIONS\.md/);
+  assert.match(await fsp.readFile(path.join(target, 'CLAUDE.local.md'), 'utf8'), /@CONVENTIONS\.md/);
+});
+
+// INVARIANT: adopt's local-only git wiring — the info/exclude entries, the
+// seeded hook, CLAUDE.local.md and CONVENTIONS.md — lands in the tree only
+// through the System, and reads back as the wiring it reports.
+test('adopting a git repo writes the exclude entries, the hook and the import only through the System', async () => {
+  const repo2 = path.join(home, 'wired-repo');
+  await fsp.mkdir(repo2, { recursive: true });
+  await git(repo2, 'init', '-q', '-b', 'main');
+  await git(repo2, 'config', 'user.email', 'test@example.com');
+  await git(repo2, 'config', 'user.name', 'test');
+  await git(repo2, 'config', 'commit.gpgsign', 'false');
+  await fsp.writeFile(path.join(repo2, 'README.md'), '# wired\n');
+  await git(repo2, 'add', '.');
+  await git(repo2, 'commit', '-q', '-m', 'initial');
+  const tree2 = await fsp.realpath(repo2);
+
+  const res = await drive('adoptProject wiring', () => mods.projects.adoptProject('wired', repo2), { tree: tree2 });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(res.worktreeWiring, { status: 'seeded', hook: path.join(tree2, '.code-conductor', 'post-worktree-create.sh') });
+  const exclude = await fsp.readFile(path.join(tree2, '.git', 'info', 'exclude'), 'utf8');
+  for (const e of ['/CONVENTIONS.md', '/CLAUDE.local.md', '/.code-conductor']) assert.match(exclude, new RegExp(`^${e.replace(/[./]/g, '\\$&')}$`, 'm'));
+  assert.match(await fsp.readFile(path.join(tree2, 'CLAUDE.local.md'), 'utf8'), /@CONVENTIONS\.md/);
+  await mods.projects.deleteProject('wired');
 });
 
 // A REGRESSION PIN, not a red-proof: this passes before card 2026-0318's fix

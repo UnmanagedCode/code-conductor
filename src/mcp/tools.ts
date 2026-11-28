@@ -965,10 +965,13 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         "A plain non-git directory is fine — it becomes an ordinary " +
         "non-git project. Afterwards the project's path is the target's REAL path (symlinks " +
         'resolved), which is what list_projects reports. ' +
-        'WRITES INTO THE TARGET: cc creates/overwrites `<target>/CONVENTIONS.md` (its own file, ' +
-        'carrying the workspace + project conventions) and ensures `<target>/CLAUDE.md` has an ' +
-        '`@CONVENTIONS.md` line, prepending it without touching existing content. Both land in the ' +
-        'target directory; in a git target they are changes to commit. ' +
+        'WRITES INTO THE TARGET, kept out of git: `CONVENTIONS.md` (cc-owned, overwritten) and an ' +
+        '`@CONVENTIONS.md` line prepended to `CLAUDE.local.md` (none when `CLAUDE.md` already has one). ' +
+        'In a git target cc adds `/CONVENTIONS.md`, `/CLAUDE.local.md` and `/.code-conductor` to ' +
+        '`info/exclude` and, when no post-worktree-create hook exists in-tree or in the store, seeds ' +
+        '`.code-conductor/post-worktree-create.sh`, which links them into new worktrees. ' +
+        "`worktreeWiring.status: 'skipped'` names the existing hook instead: worktree sessions load no " +
+        'conventions until it symlinks `CLAUDE.local.md` to `$CC_PARENT_PATH/CONVENTIONS.md`. ' +
         'A path identifies a tree only together with its (system, remoteId), so the same path on two ' +
         'targets of one system is two adoptable trees. ' +
         'Deleting an adopted project only deregisters it; the directory itself is never touched.',
