@@ -311,8 +311,8 @@ type WriteResult =
 //     (no file / non-marker line 1 / zero-slug marker all mean unset; unset and
 //     none carry no slug, so they never decline. The old body is discarded and
 //     the marker — when there is one — is kept verbatim.)
-// Also ensures the project's CLAUDE.md carries the `@CONVENTIONS.md` import on
-// every non-declining run: a CONVENTIONS.md nothing imports delivers nothing,
+// Also ensures the project imports it (CLAUDE.md already, else CLAUDE.local.md —
+// ensureProjectConventionsImport) on every non-declining run: a CONVENTIONS.md nothing imports delivers nothing,
 // and a project can appear at any time (a repo dropped into the projects root).
 export async function ensureProjectConventionsMd(projectName: string, { log }: { log?: RegenerateLog } = {}): Promise<WriteResult> {
   return writeProjectConventions(projectName, current => current, { log });

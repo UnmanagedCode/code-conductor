@@ -649,7 +649,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     // uses this as the signal to switch its response into streaming mode.
     onValidated?.();
 
-    // cc's own regenerated CONVENTIONS.md/CLAUDE.md are discarded before the
+    // cc's own regenerated CONVENTIONS.md and import file (CLAUDE.md/CLAUDE.local.md) are discarded before the
     // pull and regenerated after it, on failure too (src/conventionsCheckout.ts).
     // ff-only itself never mutates on failure (diverged/dirty/no-remote/
     // not-a-repo all refuse cleanly) — surface the tail rather than attempting

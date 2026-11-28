@@ -61,8 +61,10 @@ cc takes the first script it finds, in this order:
 | Shared with other clones | yes | no | no |
 | Versioned, and a branch can change it | yes | no | no |
 | Remote-system projects | runs | runs | skipped `STORE_HOOK_LOCAL_ONLY` |
-| Derived worktrees (`baseWorktree`) | runs: read from the base's checkout, which has it | **does not run**: the base's checkout has no copy | runs |
+| Derived worktrees (`baseWorktree`) | runs: read from the base's checkout, which has it | runs when the create hook links `.code-conductor` from the parent (adopt's seed does); otherwise **does not run**: the base's checkout has no copy | runs |
 | Must not dirty the merge target | committed | needs the exclude line, or every merge into the root is refused `PARENT_DIRTY` (no override) | outside the tree |
+
+`adopt_project` seeds a placement-B create hook in a git target that has no create hook in-tree or in the store.
 
 Use A when the hook is part of the project, C for setup specific to this machine, and B only for a one-machine hook on a remote-system project. The samples below take `SRC` (the script to install) and `HOOK` (its script name); run A and B from the project root (the main checkout).
 
@@ -107,6 +109,7 @@ cp "$SRC" "$DEST/$HOOK"
 For `.env`, local config, or an out-of-tree directory. The sample handles the exclude:
 - `git rev-parse --git-path info/exclude` is the **common** git dir's file even from a worktree, so one entry covers the main checkout and every worktree.
 - The entry is `/<name>` with **no trailing slash**: git sees a symlink as a file, and `<name>/` does not match it. A project whose `.gitignore` has only `node_modules/` sees the linked `node_modules` as untracked.
+- An `@`-import inside a symlinked memory file (`CLAUDE.local.md`) resolves next to the link's target, and a headless session drops an import resolving outside the worktree: link the memory file straight to the content it imports.
 - An unignored link makes the worktree dirty: `merge_worktree` refuses `WORKTREE_DIRTY` (override `allowDirty`), and so does `delete_worktree` (override `force`).
 
 ```bash create-link-from-parent
