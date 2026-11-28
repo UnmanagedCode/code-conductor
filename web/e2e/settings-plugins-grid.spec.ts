@@ -65,7 +65,7 @@ async function noSidewaysScroll(page: Page, label: string): Promise<void> {
   expect(o.col, `${label}: the Settings column scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
-/** Every card's box sits inside its grid, no visible descendant leaves its card, and the grid itself does not scroll sideways. */
+/** Every card's box sits inside its grid, no visible descendant or painted text leaves its card, and the grid itself does not scroll sideways. */
 async function expectContained(page: Page, tab: 'Installed' | 'Library', label: string): Promise<void> {
   await expect(cardsOf(page, tab).first()).toBeVisible();
   const r = await listOf(page, tab).evaluate((grid, eps) => {
@@ -74,6 +74,9 @@ async function expectContained(page: Page, tab: 'Installed' | 'Library', label: 
     for (const card of Array.from(grid.children)) {
       const c = card.getBoundingClientRect();
       if (c.left < g.left - eps || c.right > g.right + eps) escapes.push(`card ${card.getAttribute('data-plugin') ?? card.getAttribute('data-entry')} leaves the grid`);
+      // Painted text that outruns a shrunk element's own box shows up only as the card's scrollable overflow.
+      const over = card.scrollWidth - card.clientWidth;
+      if (over > eps) escapes.push(`card ${card.getAttribute('data-plugin') ?? card.getAttribute('data-entry')} scrolls sideways by ${over}px`);
       for (const d of Array.from(card.querySelectorAll('*'))) {
         const b = d.getBoundingClientRect();
         if (b.width === 0 || b.height === 0) continue;
