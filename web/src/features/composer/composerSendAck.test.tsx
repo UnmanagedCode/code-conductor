@@ -29,6 +29,8 @@ beforeEach(() => {
   calls.length = 0;
   toastError.mockClear();
   localStorage.clear();
+  draftStore.clear('s1');
+  draftStore.clear('s2');
   URL.createObjectURL = () => 'blob:x';
   URL.revokeObjectURL = () => {};
 });
@@ -112,6 +114,98 @@ describe('in flight', () => {
     await settle();
     expect(sent).toHaveLength(1);
     c.unmount();
+  });
+});
+
+describe('same-tick double send', () => {
+  it('two Enter keydowns before any render send exactly one frame', () => {
+    // Invariant: the synchronous in-flight guard, not the rendered disabled state, stops a second send.
+    mount(inst('s1'));
+    type('once');
+    let disabledBetween: boolean | null = null;
+    act(() => {
+      enter();
+      disabledBetween = sendBtn().disabled;
+      enter();
+    });
+    // Positive control: the rendered Send had not yet gone disabled, so only the ref can stop the second send.
+    expect(disabledBetween).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe('inertness in flight', () => {
+  it('paste, drop, attachment remove, the file input and the attach button change nothing', async () => {
+    // Invariant: while a send is in flight the attachment list cannot change.
+    const c = mount(inst('s1'));
+    type('hold');
+    await attach(c.container, 'kept.txt');
+    enter();
+    const file = new File(['z'], 'late.txt', { type: 'text/plain' });
+    fireEvent.paste(box(), { clipboardData: { files: [file] } });
+    fireEvent.drop(document.querySelector('[data-composer]')!, { dataTransfer: { files: [file], types: ['Files'] } });
+    const input = c.container.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    fireEvent.change(input);
+    await settle();
+    expect(hasAttachment('late.txt')).toBe(false);
+    expect((screen.getByRole('button', { name: 'Attach files' }) as HTMLButtonElement).disabled).toBe(true);
+    const remove = screen.getByRole('button', { name: 'Remove kept.txt' }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(true);
+    fireEvent.click(remove);
+    expect(hasAttachment('kept.txt')).toBe(true);
+  });
+});
+
+describe('the lock is per session', () => {
+  it('another session is editable and sendable at once, and the first send still settles into its own', async () => {
+    // Invariant: the in-flight lock applies only to the session that sent.
+    const c = mount(inst('s1'));
+    type('from one');
+    draftStore.save('s1', { text: 'from one', transcribed: false });
+    enter();
+    c.swap(inst('s2'));
+    expect(box().readOnly).toBe(false);
+    type('from two');
+    expect(sendBtn().disabled).toBe(false);
+    enter();
+    expect(sent).toHaveLength(2);
+    expect(sent[1][1]).toMatchObject({ id: 'i-s2', text: 'from two' });
+    await act(async () => { calls[0].resolve(OK); });
+    await settle();
+    expect(draftStore.load('s1')).toBeFalsy();
+    await act(async () => { calls[1].resolve(OK); });
+    await settle();
+    expect(box().value).toBe('');
+  });
+});
+
+describe('attachments of a send that moved on', () => {
+  it('an attachment-only send removes exactly the sent files from its session once acked', async () => {
+    // Invariant: on ok, exactly the attachments that were sent leave the sending session, text empty or not.
+    const c = mount(inst('s1'));
+    await attach(c.container, 'sent.txt');
+    enter();
+    expect(sent).toHaveLength(1);
+    c.swap(inst('s2'));
+    await act(async () => { calls[0].resolve(OK); });
+    await settle();
+    c.swap(inst('s1'));
+    expect(hasAttachment('sent.txt')).toBe(false);
+  });
+
+  it('files added to the session after the send are kept', async () => {
+    // Invariant: attachments added after the send are not removed by its ok.
+    const c = mount(inst('s1'));
+    await attach(c.container, 'sent.txt');
+    enter();
+    c.swap(inst('s2'));
+    c.swap(inst('s1'));
+    await act(async () => { calls[0].resolve(OK); });
+    await settle();
+    expect(hasAttachment('sent.txt')).toBe(false);
+    await attach(c.container, 'later.txt');
+    expect(hasAttachment('later.txt')).toBe(true);
   });
 });
 

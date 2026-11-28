@@ -64,7 +64,15 @@ function wsClient() {
   });
 }
 
+// The claim itself is announced: the first status after it is the OLD process still idle, already
+// blocked — before any exit/spawn of the relaunch (whose own frames also carry the hold).
+function assertAnnouncedAtClaim(log) {
+  const first = log.find(e => typeof e === 'object');
+  assert.deepEqual(first, { status: 'idle', blocked: true }, `the claim emits idle+blocked first: ${JSON.stringify(log)}`);
+}
+
 function assertHeldThenReleased(log) {
+  assertAnnouncedAtClaim(log);
   const end = log.indexOf('unblocked');
   assert.ok(end > 0, `prompts_unblocked fired: ${JSON.stringify(log)}`);
   const before = log.slice(0, end);

@@ -144,6 +144,19 @@ test('undoing the latest managed renewal relaunches the pre-renewal segment cut 
   await waitFor(() => echoes(inst).includes('carry on') && inst.status === 'idle');
 });
 
+test('undoing a renewal announces the hold at the claim, while the old process is still idle', async () => {
+  // Invariant: rewriteBlocksPrompts is announced AT the claim — the first status is the old process
+  // idle and blocked, ahead of any exit/spawn status (which carry the hold on their own).
+  const { N, segments } = managedChain('h', { persistent: true });
+  const { inst } = await resumeChain(segments, { persistent: true });
+  const log = [];
+  instances.on('status', (s) => { if (s.id === inst.id) log.push({ status: s.status, blocked: s.rewriteBlocksPrompts }); });
+  const r = await undo(inst, { boundary: N });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(log[0], { status: 'idle', blocked: true }, JSON.stringify(log));
+  await waitFor(() => log.some(e => e.blocked === false));
+});
+
 // The flag a launch was started with, and its value.
 const launchedWith = (inst, flag, id) => {
   const argv = inst._spawnArgv ?? [];

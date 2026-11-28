@@ -86,9 +86,11 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
   const owner = useWorkerOwner(inst);
   const ownerBlock = ownerSendBlock(owner);
   const [choice, setChoice] = React.useState(false);
-  // A send awaiting the server's ack: the box keeps its content until an ok, and is read-only meanwhile.
-  const [sending, setSending] = React.useState(false);
-  const sendingRef = React.useRef(false);
+  // Sends awaiting the server's ack, by the session that sent: that session's box keeps its content
+  // until an ok and is read-only meanwhile; another session's composer is unaffected.
+  const [inflight, setInflight] = React.useState<ReadonlySet<string | null>>(new Set());
+  const inflightRef = React.useRef<Set<string | null>>(new Set());
+  const sending = inflight.has(sid);
   const mountedRef = React.useRef(true);
   React.useLayoutEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const blockId = React.useId();
@@ -224,10 +226,13 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
   }
 
   // ── Send ────────────────────────────────────────────────────────────
+  /** The attachments that finished encoding: what a send ships. */
+  const readyAttachments = () => pending.filter((p) => !p.error && typeof p.dataBase64 === 'string');
+
   /** The prompt body the box holds: its text and the attachments that finished encoding; null when there is neither. */
   function buildBody(withChip = true) {
     const t = text.trim();
-    const ready = pending.filter((p) => !p.error && typeof p.dataBase64 === 'string');
+    const ready = readyAttachments();
     const chipRev = withChip && chip ? chip.rev : undefined;
     if (!t && !ready.length && chipRev === undefined) return null;
     return {
@@ -245,25 +250,26 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
   }
 
   /** What a send that was acked ok clears: the sending session's box, or, once the view moved on, its stored draft and attachments. */
-  function clearSent(snap: { sid: string | null; text: string }) {
+  function clearSent(snap: { sid: string | null; text: string; attachmentIds: number[] }) {
+    // Exactly the files that were shipped leave the sending session; later ones stay.
+    for (const id of snap.attachmentIds) attachmentStore.remove(snap.sid, id);
     if (mountedRef.current && sidRef.current === snap.sid) {
       // A prefill that replaced the box mid-flight is text this send did not carry.
       if (taRef.current && taRef.current.value === snap.text) clearAfterSend();
       return;
     }
-    if (snap.sid && draftStore.load(snap.sid)?.text === snap.text) {
-      draftStore.clear(snap.sid);
-      attachmentStore.discard(snap.sid);
-    }
+    // A switch's flush saved the box as it stood; an empty box left no record.
+    if (snap.sid && (draftStore.load(snap.sid)?.text ?? '') === snap.text) draftStore.clear(snap.sid);
   }
 
   async function deliver(target: Instance, onOk?: () => void) {
     // The chip belongs to the session it was set on: a send to the owner never carries it.
     const body = buildBody(target.id === inst?.id);
-    if (!body || sendingRef.current) return;
-    const snap = { sid: sidRef.current, text: taRef.current?.value ?? text };
-    sendingRef.current = true;
-    setSending(true);
+    const from = sidRef.current;
+    if (!body || inflightRef.current.has(from)) return;
+    const snap = { sid: from, text: taRef.current?.value ?? text, attachmentIds: readyAttachments().map((p) => p.id) };
+    inflightRef.current.add(from);
+    setInflight(new Set(inflightRef.current));
     try {
       const acked = sendPrompt(target, body);
       // The transcript follows the send at once (not on the ack): a refusal leaves only a scroll behind.
@@ -273,29 +279,29 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
       toast.error('Message not sent', describeSendError(e));
       return;
     } finally {
-      sendingRef.current = false;
-      if (mountedRef.current) setSending(false);
+      inflightRef.current.delete(from);
+      if (mountedRef.current) setInflight(new Set(inflightRef.current));
     }
     clearSent(snap);
     onOk?.();
   }
 
   function submit() {
-    if (!inst || !canSend || sendingRef.current || !buildBody()) return;
+    if (!inst || !canSend || inflightRef.current.has(sidRef.current) || !buildBody()) return;
     // A conducted worker's first send from here asks whether the text was meant for its owner.
     if (owner.kind === 'owned' && inst.sessionId && !isWorkerSendAcked(inst.sessionId)) { setChoice(true); taRef.current?.focus(); return; }
     void deliver(inst);
   }
 
   function sendHere() {
-    if (!inst?.sessionId || !canSend || sendingRef.current || !buildBody()) return;
+    if (!inst?.sessionId || !canSend || inflightRef.current.has(sidRef.current) || !buildBody()) return;
     ackWorkerSend(inst.sessionId);
     setChoice(false);
     void deliver(inst);
   }
 
   function sendToOwner() {
-    if (owner.kind !== 'owned' || !owner.instance || ownerBlock || !canSend || sendingRef.current || !buildBody(false)) return;
+    if (owner.kind !== 'owned' || !owner.instance || ownerBlock || !canSend || inflightRef.current.has(sidRef.current) || !buildBody(false)) return;
     void deliver(owner.instance, () => { setChoice(false); openOwner(owner); });
   }
 

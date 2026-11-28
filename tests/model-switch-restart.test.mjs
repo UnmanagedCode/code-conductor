@@ -429,9 +429,15 @@ test('the ack arrives once the switch is accepted, before it settles', async () 
   try {
     c.send({ t: 'subscribe', id: inst.id });
     await c.wait(m => m.t === 'snapshot');
+    const seen = c.messages.length;
     const ack = await frame(c, inst, 'balanced', 'k1');
     assert.equal(ack.ok, true);
     const sw = { from: A, to: B, fromBackend: 'ollama', toBackend: 'ollama' };
+    // The claim frame itself — the first status after the request: the old process still idle, holding.
+    const claim = await c.wait(m => m.t === 'status' && m.id === inst.id && c.messages.indexOf(m) >= seen);
+    assert.equal(claim.status, 'idle');
+    assert.deepEqual(claim.modelSwitch, sw);
+    assert.equal(claim.rewriteBlocksPrompts, true);
     assert.deepEqual(inst.summary().modelSwitch, sw, 'still switching when the ack lands');
     const statusMid = await c.wait(m => m.t === 'status' && m.id === inst.id && m.modelSwitch);
     assert.deepEqual(statusMid.modelSwitch, sw);
