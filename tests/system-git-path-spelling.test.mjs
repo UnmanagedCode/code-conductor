@@ -121,6 +121,25 @@ test('control: without a rebase the same fixture has its generated files discard
   assert.equal(seen.has('CONVENTIONS.md'), false);
 });
 
+// PINS: git computes its relative --git-path answer from its PHYSICAL cwd, so a
+// checkout reached through a symlinked ancestor must resolve that answer against
+// realpath(dir). The link and its target sit at different depths, so resolving
+// against the symlinked spelling lands on a missing parent and fails closed;
+// that leaves the tree untouched too, so the row also asserts that no
+// `--git-path` warning was printed — only a correct resolution passes both.
+test('a mid-rebase worktree reached through a symlinked ancestor is detected, not failed closed', async () => {
+  const physical = path.join(remote.root, 'x', 'y');
+  await fs.mkdir(physical, { recursive: true });
+  await fs.symlink(physical, path.join(remote.root, 'lnk'));
+  const wt = await adoptedLinkedWorktree(path.join(physical, 'wt'));
+  await startRebase();
+  const before = await snapshotTree(wt);
+  const { seen, warnings } = await pullWith(path.join(remote.root, 'lnk', 'wt'),
+    (go) => withForeignGitSpelling(remote.id, go));
+  assertTreeUnchanged(assert, before, seen, 'run saw the tree untouched');
+  assert.equal(warnings.some(w => w.includes('--git-path')), false, warnings.join('\n'));
+});
+
 // PINS: a git-path answer that does not resolve on the System is
 // can't-classify (warned, pulled as-is), never "no rebase in progress".
 test('a git that ignores --path-format fails closed: tree untouched and --git-path warned', async () => {
