@@ -704,7 +704,7 @@ describe('Add project dialog: conventions', () => {
     }
   });
 
-  // Contract: a returned scaffold is shown (not lost) on a confirm pane; Done closes.
+  // Contract: a returned scaffold is shown (not lost) on a confirm pane, which says nothing delivers it to a session; Done closes.
   it('an adopt answered with a scaffold stops on a confirm pane showing it, and Done closes the dialog', async () => {
     stub({ ...conventionsRoute, 'POST /api/projects/external': () => ({ status: 201, json: { ok: true, scaffold: 'Project "api" was adopted. Do the setup' } }) });
     await renderAdopt();
@@ -713,6 +713,9 @@ describe('Add project dialog: conventions', () => {
     fill();
     add();
     await waitFor(() => expect((document.querySelector('[data-scaffold]') as HTMLTextAreaElement | null)?.value).toBe('Project "api" was adopted. Do the setup'));
+    expect(document.querySelector('[data-scaffold-instructions]')?.textContent).toBe(
+      'This project was added with one-time setup steps. Nothing runs them for you: cc does not save them or send them to any session. Copy them into your first prompt for this project — to a session in it, or to the conductor you ask to work on it:');
+    expect(document.querySelector('[data-step="confirm"]')?.textContent).not.toMatch(/automatically/i);
     expect(dialogStore.get().adoptProject).toBe(true);
     expect(refreshProjects).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
