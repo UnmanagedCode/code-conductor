@@ -269,6 +269,24 @@ describe('window.ccBridge (session awareness)', () => {
     expect(await clear).toEqual({ ok: true });
   });
 
+  it('an openSession result passes through a boolean live on success and nothing else', async () => {
+    // Invariant: the client surfaces `live` only as a boolean on an ok result; a non-boolean live or a live on a refusal is dropped.
+    const b = runBridge();
+    const open = (sid: string) => { const p = b.win.ccBridge.openSession(sid); return { p, id: calls(b, 'openSession').at(-1).id as string }; };
+    const ended = open('s1');
+    const live = open('s2');
+    const junk = open('s3');
+    const refused = open('s4');
+    deliver(b, { cc: 1, type: 'result', id: ended.id, ok: true, live: false });
+    deliver(b, { cc: 1, type: 'result', id: live.id, ok: true, live: true });
+    deliver(b, { cc: 1, type: 'result', id: junk.id, ok: true, live: 'yes' });
+    deliver(b, { cc: 1, type: 'result', id: refused.id, ok: false, code: 'SESSION_UNKNOWN', live: true });
+    expect(await ended.p).toEqual({ ok: true, live: false });
+    expect(await live.p).toEqual({ ok: true, live: true });
+    expect(await junk.p).toEqual({ ok: true });
+    expect(await refused.p).toEqual({ ok: false, code: 'SESSION_UNKNOWN' });
+  });
+
   it('a result resolves the call with its id only, in any order; unknown ids and foreign origins resolve nothing', async () => {
     // Invariant: replies are matched by id, never by order, and only a host-origin reply counts.
     const b = runBridge();

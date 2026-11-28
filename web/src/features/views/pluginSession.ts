@@ -5,7 +5,7 @@
 import { ApiError, apiFetch } from '@shared/http';
 import { isLiveStatus } from '@shared/conductors';
 import { ViewOnlyError } from '@shared/viewOnly';
-import { selectInstance } from '@/app/controller';
+import { openEndedSession, selectInstance } from '@/app/controller';
 import { activeInstance, appStore } from '@/state/app';
 import type { Instance } from '@/state/types';
 import { promptSendable, sendPrompt } from '@/features/composer/send';
@@ -18,7 +18,7 @@ export type BridgeSession = { sessionId: string; project: string; worktree: stri
 export function activeSessionPayload(): BridgeSession | null {
   const inst = activeInstance(appStore.get());
   if (!inst?.sessionId) return null;
-  return { sessionId: inst.sessionId, project: inst.project, worktree: inst.worktree?.worktreeName ?? null };
+  return { sessionId: inst.sessionId, project: inst.project, worktree: inst.worktree?.worktreeName ?? inst.ended?.worktreeName ?? null };
 }
 
 const sessionMsg = (session: BridgeSession | null) => ({ cc: 1, type: 'session', session });
@@ -28,24 +28,28 @@ const LOCATE_TIMEOUT_MS = 10_000;
 
 class LocateTimeout extends Error {}
 
-type Lookup = { inst: Instance } | { code: 'SESSION_UNKNOWN' | 'SESSION_NOT_LIVE' | 'LOOKUP_FAILED' };
+type EndedPlace = { project: string; worktreeName: string | null; title: string | null };
+type Lookup = { inst: Instance } | { ended: EndedPlace } | { code: 'SESSION_UNKNOWN' | 'LOOKUP_FAILED' };
 
-/** A live instance carrying `sessionId`, else why there is none. */
+/** A live instance carrying `sessionId`, else where the ended session is, else why there is none. */
 async function lookup(sessionId: string): Promise<Lookup> {
   const s = appStore.get();
   const carrying = [...s.instances, ...(s.pristine ? [s.pristine] : [])].filter((i) => i.sessionId === sessionId);
   const live = carrying.find((i) => isLiveStatus(i.status));
   if (live) return { inst: live };
-  if (carrying.length) return { code: 'SESSION_NOT_LIVE' };
+  if (carrying.length) {
+    const dead = carrying[0];
+    return { ended: { project: dead.project, worktreeName: dead.worktree?.worktreeName ?? null, title: dead.title ?? null } };
+  }
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(new LocateTimeout()), LOCATE_TIMEOUT_MS);
   try {
     // apiFetch may not honour the signal in every path, so the timeout also races the read.
-    await Promise.race([
-      apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/locate`, { signal: ctl.signal }),
+    const hit = await Promise.race([
+      apiFetch<{ project: string; worktreeName: string | null; archived: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}/locate`, { signal: ctl.signal }),
       new Promise<never>((_, reject) => ctl.signal.addEventListener('abort', () => reject(new LocateTimeout()))),
     ]);
-    return { code: 'SESSION_NOT_LIVE' };
+    return { ended: { project: hit.project, worktreeName: hit.worktreeName, title: null } };
   } catch (e) {
     return { code: e instanceof ApiError ? 'SESSION_UNKNOWN' : 'LOOKUP_FAILED' };
   } finally {
@@ -55,7 +59,7 @@ async function lookup(sessionId: string): Promise<Lookup> {
 
 type Reply = (m: unknown) => void;
 
-async function handleCall(d: { type: string; id: string; sessionId?: unknown; text?: unknown; title?: unknown; data?: unknown }): Promise<{ ok: true } | { ok: false; code: string }> {
+async function handleCall(d: { type: string; id: string; sessionId?: unknown; text?: unknown; title?: unknown; data?: unknown }): Promise<{ ok: true; live?: boolean } | { ok: false; code: string }> {
   if (d.type === 'setChip' || d.type === 'clearChip') return handleChipCall(d);
   const sendingText = d.type === 'sendPrompt';
   if (typeof d.sessionId !== 'string' || !d.sessionId) return { ok: false, code: 'INVALID_ARGUMENT' };
@@ -63,9 +67,15 @@ async function handleCall(d: { type: string; id: string; sessionId?: unknown; te
   const found = await lookup(d.sessionId);
   if ('code' in found) return { ok: false, code: found.code };
   if (!sendingText) {
+    if ('ended' in found) {
+      // The reply does not wait on the transcript read; lazyHistory logs a failed one.
+      void openEndedSession({ sessionId: d.sessionId, ...found.ended, userGesture: true });
+      return { ok: true, live: false };
+    }
     selectInstance(found.inst.id, { userGesture: true });
-    return { ok: true };
+    return { ok: true, live: true };
   }
+  if ('ended' in found) return { ok: false, code: 'SESSION_NOT_LIVE' };
   if (!promptSendable(found.inst)) return { ok: false, code: 'SESSION_NOT_READY' };
   try {
     await sendPrompt(found.inst, { text: (d.text as string).trim() });

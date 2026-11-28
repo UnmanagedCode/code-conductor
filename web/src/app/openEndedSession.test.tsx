@@ -75,6 +75,35 @@ describe('openEndedSession', () => {
   });
 });
 
+describe('openEndedSession userGesture', () => {
+  async function openWith(userGesture: boolean | undefined) {
+    vi.resetModules();
+    routeFetch({ 'GET /api/': () => ({ json: EMPTY_PAGE }) });
+    const c = await import('./controller');
+    const { on } = await import('./events');
+    const { beginGesture, gestureOvertaken } = await import('./gestures');
+    const seen: unknown[] = [];
+    on('select', (e) => { seen.push(e); });
+    const token = beginGesture();
+    await act(async () => { await c.openEndedSession({ sessionId: 's-g', project: 'p', worktreeName: null, ...(userGesture === undefined ? {} : { userGesture }) }); });
+    return { seen, overtaken: gestureOvertaken(token) };
+  }
+
+  // Invariant: with userGesture the open is announced as a user's pick and overtakes a gesture started before it.
+  it('opted in, emits select as a user gesture and overtakes an earlier pending gesture', async () => {
+    const r = await openWith(true);
+    expect(r.seen).toEqual([{ id: 'ended:s-g', sessionId: 's-g', userGesture: true }]);
+    expect(r.overtaken).toBe(true);
+  });
+
+  // Invariant: the option is opt-in, so Settings → Open and the anchor restore stay non-gestures that overtake nothing.
+  it('by default, emits select as automatic and leaves an earlier pending gesture standing', async () => {
+    const r = await openWith(undefined);
+    expect(r.seen).toEqual([{ id: 'ended:s-g', sessionId: 's-g', userGesture: false }]);
+    expect(r.overtaken).toBe(false);
+  });
+});
+
 
 // The recorded spawn lineage (GET /api/sessions/:sid/spawner) reaches the read-only pane's header.
 const EMPTY_PAGE = { events: [], hasMore: false, segment: null, nextBefore: null, pageSegment: null, currentSegmentId: null };

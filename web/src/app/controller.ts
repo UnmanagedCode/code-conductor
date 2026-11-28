@@ -294,9 +294,11 @@ export function selectInstance(id: string | null, opts: SelectOptions = {}) {
 /**
  * Show a session that has no instance, read-only: its transcript pages from disk
  * (newest first) and the composer stays disabled. The anchor names it, so a
- * reload reopens it the same way.
+ * reload reopens it the same way. With `userGesture` the open behaves as a user's
+ * pick: it overtakes pending gestures, and the dock collapses where `select` says so.
  */
-export function openEndedSession({ sessionId, project, worktreeName, title = null, push = false }: { sessionId: string; project: string; worktreeName: string | null; title?: string | null; push?: boolean }) {
+export function openEndedSession({ sessionId, project, worktreeName, title = null, push = false, userGesture = false }: { sessionId: string; project: string; worktreeName: string | null; title?: string | null; push?: boolean; userGesture?: boolean }) {
+  if (userGesture) gestureSelected();
   const prev = appStore.get().activeId;
   if (prev) send('unsubscribe', { id: prev });
   const ended: Instance = {
@@ -306,7 +308,7 @@ export function openEndedSession({ sessionId, project, worktreeName, title = nul
   appStore.set({ activeId: ended.id, ended });
   conversation.clear();
   lazyHistory.reset();
-  emit('select', { id: ended.id, sessionId, userGesture: false });
+  emit('select', { id: ended.id, sessionId, userGesture });
   if (push) pushSessionAnchor(sessionId); else writeSessionAnchor(sessionId);
   syncRoute();
   closeSidebarOnMobile();
