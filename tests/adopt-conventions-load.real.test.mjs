@@ -103,3 +103,23 @@ t('a doubled @CONVENTIONS.md import loads the conventions once', async () => {
   await fs.writeFile(path.join(repo, 'CLAUDE.local.md'), '@CONVENTIONS.md\n');
   assert.equal(await markerCount(repo, marker), 1);
 });
+
+// INVARIANT: when the tracked CLAUDE.md already imports, the root gets no
+// CLAUDE.local.md, and a worktree's checked-out CLAUDE.md imports the SYMLINKED
+// CONVENTIONS.md — which the CLI drops (resolves outside the worktree). The
+// worktree's conventions then arrive only through the CLAUDE.local.md link to
+// the parent's CONVENTIONS.md, and must still load exactly once.
+t('a tracked CLAUDE.md that already imports: the worktree still loads the conventions once, via CLAUDE.local.md', async () => {
+  const repo = await makeRepo(path.join(home, 'tracked-import'), { 'CLAUDE.md': '@CONVENTIONS.md\n# mine\n' });
+  const res = await adoptProject('tracked-import', repo);
+  assert.equal(res.ok, true, JSON.stringify(res));
+  await assert.rejects(() => fs.stat(path.join(repo, 'CLAUDE.local.md')), 'precondition: the root has no CLAUDE.local.md');
+  const marker = `TRACKEDMARK-${Date.now().toString(36)}`;
+  await fs.appendFile(path.join(repo, 'CONVENTIONS.md'), `\n${marker}\n`);
+
+  const wt = await createWorktree('tracked-import', { name: 'one' });
+  assert.equal((await fs.lstat(path.join(wt.worktreePath, 'CLAUDE.local.md'))).isSymbolicLink(), true, 'precondition: the hook linked it');
+
+  assert.equal(await markerCount(repo, marker), 1, 'root');
+  assert.equal(await markerCount(wt.worktreePath, marker), 1, 'worktree');
+});

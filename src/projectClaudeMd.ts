@@ -62,7 +62,7 @@ const PROJECT_HEADING = '# Project conventions';
 // It is here rather than in the workspace or conductor scope because it is a
 // fact about THIS project's placement, and it must arrive through the channel
 // that already reaches a worker on it: this file, imported by the project's
-// CLAUDE.md.
+// CLAUDE.md or CLAUDE.local.md.
 //
 // Held to the workspace "System-prompt docs" rule — each sentence changes what
 // the agent does, and both were measured:
