@@ -255,6 +255,18 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     postClone: 'npm install',
     postPull: 'npm install',
   },
+  {
+    id: 'code-vscode',
+    name: 'Code VS Code',
+    description: 'Opens cc conductor sessions in VS Code editor tabs, with the editor selection sent to the session as context.',
+    repo: 'https://github.com/UnmanagedCode/code-vscode',
+  },
+  {
+    id: 'code-focus',
+    name: 'Code Focus',
+    description: 'Human-owned focus cards (a title, a description and todos) with attached cc sessions, grouped like cc\'s sidebar.',
+    repo: 'https://github.com/UnmanagedCode/code-focus',
+  },
 ];
 
 // The plugin-host surface install()/update() read (see createPluginHost in
