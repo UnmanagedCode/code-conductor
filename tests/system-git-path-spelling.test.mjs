@@ -37,8 +37,9 @@ afterEach(async () => {
 
 // A linked worktree of `repo`, adopted as project 'wtp' BEFORE the wrapper is
 // on, so adopt writes the untracked generated CLAUDE.md / CONVENTIONS.md.
-async function adoptedLinkedWorktree() {
-  const wt = path.join(remote.root, 'wt');
+async function adoptedLinkedWorktree(at = path.join(remote.root, 'wt')) {
+  const wt = at;
+  await fs.mkdir(path.dirname(wt), { recursive: true });
   await git(repo, 'worktree', 'add', '-q', '-b', 'side', wt);
   const real = await fs.realpath(wt);
   const r = await adoptProject('wtp', wt, { system: remote.id });
