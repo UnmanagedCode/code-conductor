@@ -2355,7 +2355,7 @@ export async function setProjectRemote(
 // arm). No remedy, because the two degrade sources clear differently — a
 // compose-sourced one by itself, a scan-sourced one only via Rescan or
 // disabling the plugin — and the flag cannot tell them apart.
-// Create-only on purpose: `ensureProjectConventionsMd`'s regeneration sweep
+// Create and adopt only, on purpose: `ensureProjectConventionsMd`'s regeneration sweep
 // reaches the same composition once per project and would emit a line for
 // every project a degrade cannot possibly have touched.
 // Adopt warns only when a selection was given and only on success: omitted
