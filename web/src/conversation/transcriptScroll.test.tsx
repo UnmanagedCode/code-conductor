@@ -28,6 +28,7 @@ import type { UiEvent } from '@shared/uiEvent';
 import { ConversationView } from './ConversationView';
 import { flush } from './renderModel';
 import { settle } from '@/test/settle';
+import { emit } from '@/app/events';
 
 const ITEM_PX = 100;
 const VIEW_PX = 800;
@@ -688,5 +689,79 @@ describe('a resize with no frame', () => {
     expect(observers.some((o) => o.targets.has(view.el)), 'fixture check: an observer watches the scroll root').toBe(true);
     view.unmount();
     expect(observers.every((o) => o.targets.size === 0)).toBe(true);
+  });
+});
+
+describe('a prompt sent from the composer', () => {
+  const BASE = 30 * ITEM_PX;
+  const sent = (id: string) => act(() => { emit('promptSent', { id }); });
+  async function replayed() {
+    const view = mount();
+    await snapshot('i1', echoes('replayed', 30));
+    fireEvent.scroll(view.el);
+    expect(view.el.scrollTop, 'fixture check: at the bottom').toBe(bottom(BASE));
+    return view;
+  }
+
+  it('a reader scrolled up who sends from the composer lands at the bottom and follows the reply as it streams', async () => {
+    // Invariant: a composer send to the shown session re-arms following and writes its bottom, wherever the reader was.
+    const { container, el } = await replayed();
+    scrollTo(el, 1200);
+    await live('i1', echo('live 0'));
+    expect(el.scrollTop, 'precondition: the reader stayed put').toBe(1200);
+    expect(jump(container), 'precondition: Jump to latest is offered').not.toBeNull();
+    sent('i1');
+    expect(el.scrollTop).toBe(bottom(31 * ITEM_PX));
+    expect(jump(container)).toBeNull();
+    await live('i1', echo('sent prompt'));
+    await live('i1', echo('reply'));
+    expect(el.scrollTop).toBe(bottom(33 * ITEM_PX));
+  });
+
+  it('a reader nudged up inside the affordance band, offered no Jump to latest, still lands at the bottom on a send', async () => {
+    // Invariant: the send re-arms following whether or not Jump to latest is offered.
+    const { container, el } = await replayed();
+    scrollTo(el, bottom(BASE) - 30);
+    expect(jump(container), 'precondition: no Jump to latest in the band').toBeNull();
+    await live('i1', echo('live 0'));
+    expect(el.scrollTop).toBe(bottom(BASE) - 30);
+    sent('i1');
+    expect(el.scrollTop).toBe(bottom(BASE + ITEM_PX));
+    await live('i1', echo('live 1'));
+    expect(el.scrollTop).toBe(bottom(BASE + 2 * ITEM_PX));
+  });
+
+  it('a send to another instance moves nothing', async () => {
+    // Invariant: only a send to the session shown moves its transcript.
+    const { container, el } = await replayed();
+    scrollTo(el, 1200);
+    sent('i2');
+    expect(el.scrollTop).toBe(1200);
+    await live('i1', echo('live 0'));
+    expect(el.scrollTop).toBe(1200);
+    expect(jump(container)).not.toBeNull();
+  });
+
+  it('a send while a finger rests on the transcript writes nothing until the lift, which catches up once', async () => {
+    // Invariant: the send goes through the touch gate, so nothing is written under a finger.
+    const { container, el } = await replayed();
+    scrollTo(el, 1200);
+    touch(el, 'touchstart', 1);
+    sent('i1');
+    expect(el.scrollTop).toBe(1200);
+    touch(el, 'touchend', 0);
+    expect(el.scrollTop).toBe(bottom(BASE));
+    expect(jump(container)).toBeNull();
+  });
+
+  it('a send writes the bottom exactly once, and schedules no later write', async () => {
+    // Invariant: the send adds no second scroll beside the frame's own.
+    const { el } = await replayed();
+    scrollTo(el, 1200);
+    const w = rootWrites;
+    sent('i1');
+    await settle();
+    expect(rootWrites - w).toBe(1);
+    expect(el.scrollTop).toBe(bottom(BASE));
   });
 });

@@ -6,6 +6,8 @@ type Events = {
   instances: void;
   /** Prefill the composer (rewind / fork drop the prompt back in). */
   prefill: { text: string };
+  /** The composer sent a prompt to instance `id` (Send, a mid-turn steer, a queued send). */
+  promptSent: { id: string };
   /** An outer assistant text block finalized (TTS auto-speak). */
   assistantText: { text: string; nodeId: string };
   /** Cached per-place session lists are stale: one place's, or every place's when null. */
