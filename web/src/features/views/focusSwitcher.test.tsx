@@ -124,7 +124,7 @@ describe.each(SOURCES)('%s', (_source, focusOn) => {
     expect(location.hash, 'full view').toBe('#plugin/alpha/');
     expect(mode()).toBe('full');
     expect(placement(), 'full: the bar\'s').toEqual(['pane']);
-    expect(titleSwitcher(), 'full: the hidden header\'s title is plain').toBeNull();
+    expect(sessionHeader(), 'full: the plugin route renders no session header').toBeNull();
     await pressColumn('Dock to side');
     expect(mode(), 'docked').toBe('split');
     expect(headerShown(), 'beside the session').toBe(true);

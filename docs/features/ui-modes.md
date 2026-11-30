@@ -89,7 +89,7 @@ Each refusal notifies `onViewOnlyRefusal`; `startViewOnlyNotice` (`web/src/app/v
 ## Plugins
 
 - Plugin views still load in every mode (`POST /api/plugins/:id/start` is allowed). A plugin page's own requests bypass both chokepoints.
-- The app switcher stays in every mode, the focused top-level session's title included (focus mode): it is navigation. Its requests are GETs plus the allowlisted plugin start.
+- The app switcher stays in every mode, the focused top-level session's title included (focus mode): it is navigation. Its requests are GETs plus the allowlisted plugin start (`POST /api/plugins/:id/start`) and, on a Conductor pick, the viewed marker (`POST /api/sessions/:sid/viewed`).
 - `ccBridge.sendPrompt` goes through `send('prompt')`, and `setChip` / `clearChip` through the chip REST route: each answers result code `VIEW_ONLY` under `view`, and under `interact` for any session but the focused root, which it reaches ([plugins/runtime.md](../plugins/runtime.md)).
 - The composer's context chip goes with the Composer: no chip under `view`, and under `interact` only for the focused root.
 - A plugin reads `uiMode` and `focus.sessionId` from `/api/health` to hide its own controls ([plugin-ui.md](../plugin-ui.md#ui-modes)).

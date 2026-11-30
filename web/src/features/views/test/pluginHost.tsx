@@ -189,7 +189,7 @@ export function emitWidth(px: number) {
   });
 }
 
-// ── the app switcher (a Radix DropdownMenu: the plugin column's bar, the sidebar or the drawer) ──
+// ── the app switcher (a Radix DropdownMenu: the plugin column's bar, the sidebar, the drawer, or in focus mode a top-level session's title, the `header` slot) ──
 
 /** The sidebar column outside the phone drawer. */
 export const sidebar = () => [...document.querySelectorAll('[data-sidebar]')].find((e) => !e.closest('[data-slot="sheet-content"]')) as HTMLElement;
@@ -200,7 +200,7 @@ export const switcher = () => {
   return all[0] ?? null;
 };
 
-/** Opens the switcher's menu (focus + ArrowDown, as Radix opens on a keyboard press) and returns it; with none in the page it opens the drawer first (a phone's switcher on a session lives there). While it is open Radix hides the rest from role queries. */
+/** Opens the switcher's menu (focus + ArrowDown, as Radix opens on a keyboard press) and returns it, wherever the one switcher shows (the bar, the sidebar, the drawer, or in focus mode a top-level session's title); with none in the page it opens the drawer first (a phone's switcher on a session lives there). While it is open Radix hides the rest from role queries. */
 export async function openSwitcher(): Promise<HTMLElement> {
   if (!switcher() && !uiStore.get().sidebarOpen) {
     await act(async () => { uiStore.set({ sidebarOpen: true }); });

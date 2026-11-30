@@ -20,7 +20,8 @@ vi.mock('@/app/sessionActions', async (orig) => ({
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { formatAutoResumeTime } from '@shared/usage';
 import { applyModelsPayload } from '@shared/models';
-import { CONDUCTOR_LABEL } from '@shared/conductors';
+import { CONDUCT_PROJECT, CONDUCTOR_LABEL } from '@shared/conductors';
+import { appStore } from '@/state/app';
 import { respawnActive, syncWorktree } from '@/app/sessionActions';
 import { stickyPrompt } from '@/app/controller';
 import { SWIPE_MIN_PX } from '@/conversation/stickyPrompt';
@@ -405,13 +406,23 @@ describe('title block', () => {
   });
 
   it('in focus mode a conducted worker\'s title stays a plain heading, whether or not its owner is known', () => {
-    // Invariant: only a top-level session's title is the switcher; a worker (conducted) keeps the plain h1 with its owner line.
+    // Invariant: only a top-level session's title is the switcher; a worker (conducted) keeps the plain h1 beside its owner line, both when its owner is listed (the Back-to-owner chip, its way up) and when it is unknown.
     focusWithApps();
-    const r = render(tree(base({ conducted: true })));
-    const h1 = screen.getByRole('heading', { level: 1, name: TITLE });
-    expect(document.querySelector('[data-owner-chip]'), 'fixture check: a worker\'s owner line').not.toBeNull();
-    expect(h1.querySelector('button, [data-app-switcher]')).toBeNull();
-    r.unmount();
+    const saved = appStore.get();
+    const conductor: Instance = { id: 'c1', project: CONDUCT_PROJECT, status: 'idle', sessionId: 'sess-c', mode: 'default', title: 'The conductor' };
+    const owned = base({ conducted: true, callerInstanceId: 'c1', rootSessionId: 'sess-c', parentSessionId: 'sess-c' });
+    try {
+      appStore.set({ instances: [owned, conductor], conductSessions: [] });
+      let r = render(tree(owned));
+      expect(screen.getByRole('button', { name: /^Back to / }), 'fixture check: the owned worker\'s Back-to-owner chip').toBeTruthy();
+      expect(screen.getByRole('heading', { level: 1, name: TITLE }).querySelector('button, [data-app-switcher]'), 'owned worker: a plain title').toBeNull();
+      r.unmount();
+      appStore.set({ instances: [], conductSessions: [] });
+      r = render(tree(base({ conducted: true })));
+      expect(document.querySelector('[data-owner-chip="unknown"]'), 'fixture check: the unknown-owner line').not.toBeNull();
+      expect(screen.getByRole('heading', { level: 1, name: TITLE }).querySelector('button, [data-app-switcher]'), 'unknown-owner worker: a plain title').toBeNull();
+      r.unmount();
+    } finally { appStore.set(saved); }
     render(tree(base()));
     expect(titleButton(), 'control: a top-level session\'s title is the switcher').toBeTruthy();
   });
