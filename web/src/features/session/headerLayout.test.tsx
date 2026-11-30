@@ -25,6 +25,8 @@ import { respawnActive, syncWorktree } from '@/app/sessionActions';
 import { stickyPrompt } from '@/app/controller';
 import { SWIPE_MIN_PX } from '@/conversation/stickyPrompt';
 import type { Instance, InstanceWorktree } from '@/state/types';
+import { setPageFocus } from '@shared/focus';
+import { catalogStore, type PluginRow } from '@/features/views/plugins';
 import { RESTART_BUSY_TITLE, SessionHeader } from './SessionHeader';
 
 // ── fake viewport width ─────────────────────────────────────────────────────
@@ -56,7 +58,11 @@ beforeEach(() => {
     };
   });
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setPageFocus(null);
+  catalogStore.set({ apps: [] });
+});
 
 /** Sets the width before a render (no listener yet) or crosses md under a mounted header. */
 function setWide(v: boolean) {
@@ -90,6 +96,15 @@ function mountHeader(inst: Instance) {
 }
 
 const header = () => document.querySelector('[data-session-header]') as HTMLElement;
+
+/** Focus mode (no sidebar) with one app listed: the conditions under which a top-level session's title is the app switcher. */
+const APPS: PluginRow[] = [{ id: 'alpha', name: 'Alpha', enabled: true, hasFrontend: true }];
+function focusWithApps() {
+  setPageFocus({ sessionId: 'sess-1' });
+  catalogStore.set({ apps: APPS });
+}
+/** The title's switcher button inside the h1, asserted to be there. */
+const titleButton = () => within(screen.getByRole('heading', { level: 1, name: TITLE })).getByRole('button', { name: TITLE });
 const trigger = () => screen.queryByRole('button', { name: 'Session actions' });
 const barSync = () => within(header()).queryAllByRole('button', { name: 'Sync' });
 const menus = () => screen.queryAllByRole('menu');
@@ -353,16 +368,52 @@ describe('title block', () => {
   });
 
   it('the title block\'s DOM is identical below and above md', () => {
+    // Invariant: the title block does not change across md, with a sidebar (a plain h1) and in focus mode (the h1 holds the switcher at both widths).
+    /** Generated ids differ per mount; the structure is what must match. */
+    const stripIds = (h: string) => h.replace(/ (id|aria-describedby|aria-controls)="[^"]*"/g, ' $1="ID"');
     const html = (w: boolean) => {
       setWide(w);
       const r = render(tree(base({ autoResumeAt: 1_900_000_000, queuedCount: 1 })));
-      const out = screen.getByRole('heading', { level: 1 }).parentElement!.parentElement!.innerHTML;
+      const h1 = screen.getByRole('heading', { level: 1 });
+      const out = { html: stripIds(h1.parentElement!.parentElement!.innerHTML), switcher: h1.querySelector('[data-app-switcher]') !== null };
       r.unmount();
       return out;
     };
     const narrow = html(false);
-    expect(narrow).toContain(TITLE);
-    expect(html(true)).toBe(narrow);
+    expect(narrow.html).toContain(TITLE);
+    expect(narrow.switcher, 'with a sidebar the h1 is plain').toBe(false);
+    expect(html(true)).toEqual(narrow);
+    focusWithApps();
+    const focusNarrow = html(false);
+    expect(focusNarrow.switcher, 'focus, below md: the h1 holds the switcher').toBe(true);
+    expect(html(true), 'focus, from md up: the same block').toEqual(focusNarrow);
+  });
+
+  it('in focus mode with apps listed the h1 still names the session and holds a menu button named by the title, described "Switch app", opened by Enter', async () => {
+    // Invariant: the title as trigger keeps the heading's semantics (level 1, named by the session title), is a keyboard-operable menu button, and says what it does.
+    focusWithApps();
+    render(tree(base()));
+    const h1 = screen.getByRole('heading', { level: 1, name: TITLE });
+    const button = within(h1).getByRole('button', { name: TITLE, description: 'Switch app' });
+    expect(button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(menus()).toHaveLength(0);
+    await act(async () => { button.focus(); fireEvent.keyDown(button, { key: 'Enter' }); });
+    expect(menus()).toHaveLength(1);
+    const checked = within(menus()[0]).getAllByRole('menuitemradio').filter((e) => e.getAttribute('aria-checked') === 'true');
+    expect(checked.map((e) => e.getAttribute('data-app-id') ?? 'conductor'), 'Conductor is checked').toEqual(['conductor']);
+    await act(async () => { fireEvent.keyDown(menus()[0], { key: 'Escape' }); });
+  });
+
+  it('in focus mode a conducted worker\'s title stays a plain heading, whether or not its owner is known', () => {
+    // Invariant: only a top-level session's title is the switcher; a worker (conducted) keeps the plain h1 with its owner line.
+    focusWithApps();
+    const r = render(tree(base({ conducted: true })));
+    const h1 = screen.getByRole('heading', { level: 1, name: TITLE });
+    expect(document.querySelector('[data-owner-chip]'), 'fixture check: a worker\'s owner line').not.toBeNull();
+    expect(h1.querySelector('button, [data-app-switcher]')).toBeNull();
+    r.unmount();
+    render(tree(base()));
+    expect(titleButton(), 'control: a top-level session\'s title is the switcher').toBeTruthy();
   });
 });
 
@@ -428,6 +479,31 @@ describe('swipe zone', () => {
     expect(start.defaultPrevented).toBe(false);
     await act(async () => { fireEvent.click(plan); });
     expect(sent).toEqual([['mode', { id: 'inst-1', mode: 'plan' }, { ack: true }]]);
+  });
+
+  it('in focus mode a swipe starting on the title switcher reveals or conceals and leaves the menu closed; a touch tap opens it; a mouse press opens it', async () => {
+    // Invariant: the swipe zone survives the title becoming a trigger: touch opens on the tap (click), never on finger-down, so a swipe from the title opens nothing.
+    focusWithApps();
+    render(tree(base()));
+    const b = titleButton();
+    for (const dir of ['down', 'up'] as const) {
+      fireEvent.pointerDown(b, { pointerType: 'touch', button: 0 });
+      swipe(b, dir);
+      fireEvent.pointerUp(b, { pointerType: 'touch', button: 0 });
+    }
+    expect(calls(), 'the swipes reached the header').toEqual([1, 1]);
+    expect(menus(), 'no menu after the swipes (no click follows a moved touch)').toHaveLength(0);
+    await act(async () => {
+      fireEvent.pointerDown(b, { pointerType: 'touch', button: 0 });
+      fireEvent.pointerUp(b, { pointerType: 'touch', button: 0 });
+      fireEvent.click(b);
+    });
+    expect(menus(), 'a touch tap opens it').toHaveLength(1);
+    await act(async () => { fireEvent.keyDown(menus()[0], { key: 'Escape' }); });
+    expect(menus(), 'fixture check: closed').toHaveLength(0);
+    await act(async () => { fireEvent.pointerDown(b, { pointerType: 'mouse', button: 0 }); });
+    expect(menus(), 'a mouse press opens it').toHaveLength(1);
+    await act(async () => { fireEvent.keyDown(menus()[0], { key: 'Escape' }); });
   });
 
   it('with ⋮ open, a swipe on the bar still reveals', async () => {
