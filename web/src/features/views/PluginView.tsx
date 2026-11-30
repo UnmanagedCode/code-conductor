@@ -214,7 +214,7 @@ export function PluginView() {
           {/* Never conditional and never re-parented: moving an iframe in the DOM reloads it. */}
           <div ref={hostRef} className="absolute inset-0" data-plugin-host />
           {overlay && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/90 p-6 backdrop-blur-sm" data-plugin-overlay>
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/90 p-6" data-plugin-overlay>
               <div className="w-full max-w-lg space-y-4 text-center">
                 {overlay.retry ? <PlugIcon className="mx-auto size-8 text-destructive" /> : <LoaderCircleIcon className="mx-auto size-8 animate-spin text-primary" />}
                 <pre className={cn('max-h-80 overflow-auto text-left font-sans text-sm whitespace-pre-wrap', overlay.retry ? 'rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-destructive' : 'text-center text-muted-foreground')}>
