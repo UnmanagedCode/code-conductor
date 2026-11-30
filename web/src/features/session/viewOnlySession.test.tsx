@@ -16,6 +16,7 @@ import { setUiMode } from '@shared/viewOnly';
 import { setFocus } from '@shared/focus';
 import type { Instance, InstanceWorktree, Project } from '@/state/types';
 import { routeFetch } from '@/test/routeFetch';
+import { catalogStore } from '@/features/views/plugins';
 import { SessionView } from './SessionView';
 
 const WORKTREE: InstanceWorktree = { worktreeName: 'wt-a', branch: 'code-conductor/wt-a', baseBranch: 'main', baseSha: 'abcdef012345', postWorktreeCreate: null };
@@ -49,7 +50,7 @@ const items = (menu: HTMLElement) => within(menu).queryAllByRole('menuitem').con
 const has = (menu: HTMLElement, re: RegExp) => items(menu).some((t) => re.test(t));
 
 beforeEach(() => seed());
-afterEach(() => { cleanup(); setUiMode('full'); setFocus(null); });
+afterEach(() => { cleanup(); setUiMode('full'); setFocus(null); catalogStore.set({ apps: [] }); });
 
 // The workers panel reads the session's spawned sessions; answer it (and any other read) with `{}`.
 beforeEach(() => { routeFetch({}); });
@@ -170,6 +171,22 @@ describe('view-only session view', () => {
     setUiMode('full');
     renderView();
     expect(banner().getByRole('button', { name: 'Resume' })).toBeTruthy();
+  });
+});
+
+describe('the title switcher under a read-only UI mode', () => {
+  it.each(['view', 'interact'] as const)('header under %s: the title switcher is still offered; Permission mode, Sync and ⋮ stay absent', (ui) => {
+    // Invariant: the app switcher is navigation, not a mutating control, so a read-only mode keeps it while the mutating header controls stay hidden.
+    seed({ instances: [inst('A', { title: 'Root task', worktree: WORKTREE })], activeId: 'A' });
+    catalogStore.set({ apps: [{ id: 'alpha', name: 'Alpha', enabled: true, hasFrontend: true }] });
+    setFocus({ sessionId: 'sess-A' });
+    setUiMode(ui);
+    renderView();
+    const h1 = screen.getByRole('heading', { level: 1, name: 'Root task' });
+    expect(within(h1).getByRole('button', { name: 'Root task', description: 'Switch app' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Permission mode' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sync' })).toBeNull();
+    expect(trigger()).toBeNull();
   });
 });
 

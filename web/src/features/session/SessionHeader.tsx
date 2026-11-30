@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { useSessionViewOnly, useViewOnly } from '@/state/viewOnly';
 import { useFocusMode } from '@/state/focus';
+import { SessionTitleSwitcher } from '@/features/views/AppSwitcher';
 
 const BETWEEN_TURNS_TITLE = 'Model can only be changed between turns';
 export const RESTART_BUSY_TITLE = 'Switching restarts the session. Wait for the running turn to finish.';
@@ -258,6 +259,7 @@ export function SessionHeader({ inst, onMenu }: { inst: Instance; onMenu: () => 
     return trackSwipes(headerRef.current, () => stickyPrompt.reveal(), () => stickyPrompt.conceal());
   }, []);
 
+  const plainTitle = <h1 className="min-w-0 overflow-clip text-sm font-semibold text-ellipsis whitespace-nowrap" title={`session ${inst.sessionId ?? '?'}`}>{inst.title || projectName}</h1>;
   const groups = canMenu ? modelGroups(inst) : [];
   const restartShown = groups.some(([, es]) => es.some((e) => e.state.kind === 'restart'));
 
@@ -270,7 +272,10 @@ export function SessionHeader({ inst, onMenu }: { inst: Instance; onMenu: () => 
           awaitingUser={inst.awaitingUser} awaitingUserSource={inst.awaitingUserSource} className="ring-offset-background" />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <h1 className="min-w-0 overflow-clip text-sm font-semibold text-ellipsis whitespace-nowrap" title={`session ${inst.sessionId ?? '?'}`}>{inst.title || projectName}</h1>
+            {/* A top-level session's title is the app switcher where no sidebar holds one; a worker keeps the plain h1, its way up being the owner chip. */}
+            {owner.kind === 'none' ? (
+              <SessionTitleSwitcher title={inst.title || projectName} sessionTitle={`session ${inst.sessionId ?? '?'}`} fallback={plainTitle} />
+            ) : plainTitle}
             {inst.modelSwitch ? (
               <Badge variant="info" className="shrink-0"><RefreshCwIcon className="animate-spin" />Switching to {inst.modelSwitch.to}{crossed(inst.modelSwitch) ? ` on ${inst.modelSwitch.toBackend}` : ''}</Badge>
             ) : inst.status === 'turn' && inst.interrupting ? (

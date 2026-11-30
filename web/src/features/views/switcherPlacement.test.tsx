@@ -4,7 +4,7 @@
 // copy of the current breakpoint (the desktop column, or the phone drawer). Every
 // copy is counted in the DOM, CSS-hidden ones included, since happy-dom applies
 // no stylesheet. Also: a pick from the bar keeps the column's mode, nothing
-// listed leaves plain titles, and the bar's copy adds no catalog read.
+// listed leaves plain titles, and the plugin column alone reads the catalog.
 import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, within } from '@testing-library/react';
@@ -21,7 +21,7 @@ vi.mock('@/features/views/CommitsView', () => ({ CommitsView: () => <div data-vi
 vi.mock('@/features/dialogs/DialogsHost', () => ({ DialogsHost: () => null }));
 
 import { uiStore } from '@/app/ui';
-import { notifyPluginsChanged, pluginsChangedSignal } from '@/features/settings/pluginsSignal';
+import { notifyPluginsChanged } from '@/features/settings/pluginsSignal';
 import { openCommits } from './api';
 import { ACTIVE, checkedApps, closeSwitcher, column, DOCK_CATALOG, dockSplit, emitWidth, endHost, entryId, go, keepRow, mountApp, net, pickApp, plainRow, pluginView, pressColumn, resetHost, sidebar, stubResizeObserver, switcherEntries } from './test/pluginHost';
 import { settle } from '@/test/settle';
@@ -307,18 +307,18 @@ describe('nothing listed', () => {
 });
 
 describe('the bar\'s switcher', () => {
-  it('adds no catalog read: the sidebar\'s one at boot, none on entering the full view or docking', async () => {
-    // Invariant: only the sidebar copy reads the catalog on mount; the bar's copy, mounted with the column, reads none.
-    // PluginView also refreshes on mount once any plugin change was announced (an earlier test's bump), so boot counts that one too.
-    const boot = 1 + (pluginsChangedSignal.version() === 0 ? 0 : 1);
+  it('the catalog is read once at boot by the plugin column, and not again on entering the full view, docking or opening the phone drawer', async () => {
+    // Invariant: the plugin column reads /api/plugins once on mount (whatever plugin changes were announced before it), and no switcher copy reads it: not the bar's, not the sidebar's, not the drawer's.
     await mountApp();
     const reads = () => net.calls.filter((c) => c === 'GET /api/plugins').length;
-    expect(reads(), 'boot').toBe(boot);
+    expect(reads(), 'boot').toBe(1);
     await pickApp('beta');
-    expect(reads(), 'full').toBe(boot);
+    expect(reads(), 'full').toBe(1);
     await pressColumn('Dock to side');
     expect(mode(), 'fixture check: split').toBe('split');
-    expect(reads(), 'split').toBe(boot);
+    expect(reads(), 'split').toBe(1);
+    await openDrawer();
+    expect(reads(), 'the drawer opened').toBe(1);
   });
 
   it('the Conductor entry shows the small logo, not animated', async () => {

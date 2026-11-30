@@ -103,11 +103,11 @@ export function PluginView() {
     if (routeFull) closeSidebarOnMobile();
   }, [shownId, subpath, routeFull]);
 
-  // A Settings → Plugins action: refresh the switcher's catalog and evict stale resident frames.
+  // The column owns the switcher's catalog read: it is mounted in every shell, sidebar or none. It reads on mount and
+  // on each Settings → Plugins action, which also evicts stale resident frames.
   React.useEffect(() => {
-    if (pluginsRev === 0) return;
     void refreshCatalog();
-    void pluginFrames.reconcile(pluginsChangeStore.get().lastChange);
+    if (pluginsRev !== 0) void pluginFrames.reconcile(pluginsChangeStore.get().lastChange);
   }, [pluginsRev]);
 
   // A keyboard activation hands focus to the control that replaces the pressed one; otherwise it would sit in the inert section.

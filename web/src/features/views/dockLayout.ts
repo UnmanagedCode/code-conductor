@@ -15,11 +15,12 @@ export const DOCK_TRANSCRIPT_MIN_WIDTH = 400;
 
 export type DockMode = 'hidden' | 'split' | 'rail' | 'full';
 
-export type SwitcherSlot = 'pane' | 'sidebar' | 'drawer';
+export type SwitcherSlot = 'pane' | 'sidebar' | 'drawer' | 'header';
 
-/** Where the one app switcher shows: the column's bar while it shows a plugin at split or full width; else the sidebar copy of the current breakpoint (the rail has no room for it). */
-export function switcherSlot(mode: DockMode, desktop: boolean): SwitcherSlot {
+/** Where the one app switcher shows: the column's bar while it shows a plugin at split or full width; else, with no sidebar (focus mode), the session header's title; else the sidebar copy of the current breakpoint (the rail has no room for it). */
+export function switcherSlot(mode: DockMode, desktop: boolean, sidebarless: boolean): SwitcherSlot {
   if (mode === 'split' || mode === 'full') return 'pane';
+  if (sidebarless) return 'header';
   return desktop ? 'sidebar' : 'drawer';
 }
 

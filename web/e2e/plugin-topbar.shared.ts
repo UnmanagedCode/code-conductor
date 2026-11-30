@@ -2,12 +2,16 @@
 // plugin's page, never over it, and stays reachable while the start overlay is up; on desktop
 // the same bar carries Dock to side. Every viewport's bar holds the app switcher (labelled
 // with the plugin's name) and ends in Collapse plugin dock (desktop) or Close plugin (drawer viewports).
+// In focus mode (no sidebar) the bar keeps its switcher, and with the column hidden a top-level
+// session's title in the session header is the one switcher.
 // The bodies are shared by the per-project spec files.
 import type { Locator, Page } from '@playwright/test';
-import { test, expect } from './harness/fixtures.ts';
+import { test, expect, type Cc } from './harness/fixtures.ts';
+import { api, spawnSession } from './harness/api.ts';
 import { readProbe } from './harness/pluginProbe.ts';
 
 type Ctx = { page: Page };
+type CcCtx = { page: Page; cc: Cc };
 type Box = { x: number; y: number; width: number; height: number };
 
 export const PROBE = { id: 'topbar-probe', name: 'Topbar probe', keepAlive: false } as const;
@@ -146,4 +150,106 @@ export async function desktopStripFlow({ page }: Ctx): Promise<void> {
   const frameBox = await boxOf(v.locator('iframe:visible'), 'the frame');
   expect(frameBox.y, 'the frame starts below the bar').toBeGreaterThanOrEqual(barBox.y + barBox.height - 0.5);
   expect(Math.abs(frameBox.y + frameBox.height - (viewBox.y + viewBox.height)), 'the frame reaches the view\'s bottom edge').toBeLessThanOrEqual(0.5);
+}
+
+/** Whether `inner` lies within `outer`, to half a pixel. */
+const inside = (inner: Box, outer: Box) => inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5
+  && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5;
+
+// Invariant: in focus mode (no sidebar) a plugin's full view keeps a working app switcher in its bar, hit at its centre, with no Open sidebar button; below md Close plugin sits right of it, on desktop Dock to side and Collapse show; one switcher in the page.
+/** Every viewport: the bar's switcher with no sidebar. */
+export async function focusBarFlow({ page }: Ctx): Promise<void> {
+  await page.goto(`/?focus=nope#plugin/${PROBE.id}/`);
+  await pageLoaded(page);
+  const v = view(page);
+  const bar = v.locator('header');
+  const sw = bar.getByRole('button', { name: 'Switch app', exact: true });
+  await expect(sw, 'the bar\'s switcher').toBeVisible();
+  await expect(sw).toContainText(PROBE.name);
+  await expect(page.getByRole('button', { name: 'Open sidebar' }), 'no Open sidebar in focus mode').toHaveCount(0);
+  const barBox = await boxOf(bar, 'the bar');
+  const swBox = await boxOf(sw, 'the switcher');
+  expect(inside(swBox, barBox), 'the switcher within the bar').toBe(true);
+  expect(await hitIs(page, swBox.x + swBox.width / 2, swBox.y + swBox.height / 2, 'button[aria-label="Switch app"]'), 'the switcher is hit at its centre').toBe(true);
+  if (isDesktop()) {
+    await expect(bar.getByRole('button', { name: 'Dock to side', exact: true }), 'Dock to side: the catalog is listed').toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Collapse plugin dock', exact: true })).toBeVisible();
+  } else {
+    const closeBox = await boxOf(bar.getByRole('button', { name: 'Close plugin', exact: true }), 'Close plugin');
+    expect(closeBox.x, 'Close plugin is right of the switcher').toBeGreaterThanOrEqual(swBox.x + swBox.width - 0.5);
+  }
+  await expect(page.locator('[data-app-switcher]'), 'one switcher in the page').toHaveCount(1);
+  await sw.click();
+  const menu = page.getByRole('menu');
+  await expect(menu.locator(`[data-app-id="${PROBE.id}"]`), 'the menu lists the probe').toBeVisible();
+  await expect(menu.getByRole('menuitemradio').first(), 'Conductor first').toContainText('Conductor');
+  await page.keyboard.press('Escape');
+}
+
+/** A session title no phone header fits on one line. */
+const LONG_TITLE = 'A top-level session whose title runs far past the width of a phone header';
+
+/** A real touch swipe (CDP touch events) of `dy` px starting at `l`'s centre. */
+async function swipeFrom(page: Page, l: Locator, dy: number) {
+  const b = await boxOf(l, 'the swipe start');
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: string, at?: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === undefined ? [] : [{ x, y: at }] } as never);
+  await touch('touchStart', y);
+  for (let i = 1; i <= 12; i++) await touch('touchMove', y + (dy * i) / 12);
+  await touch('touchEnd');
+  await cdp.detach();
+}
+
+// Invariant: in focus mode a top-level session's title is the one switcher: inside the header's h1, within the header and hit at its centre with its chevron, truncated on a phone; a tap (click on desktop) opens Conductor and the probe; a pick opens the probe (below md replacing the session) and a way back returns to the title switcher; a real swipe from it opens nothing.
+/** Every viewport: the session title as the switcher, and a round trip through the probe. */
+export async function focusTitleSwitcherFlow({ page, cc }: CcCtx): Promise<void> {
+  const s = await spawnSession(cc, `topbar-focus-${test.info().project.name}`);
+  const t = await api(cc, 'PUT', `/api/sessions/${s.sessionId}/title`, { title: LONG_TITLE });
+  expect(t.status, `PUT title: ${JSON.stringify(t.body)}`).toBeLessThan(300);
+  await page.goto(`/?focus=${s.sessionId}`);
+  const header = page.locator('[data-session-header]');
+  const trigger = header.locator('h1 [data-app-switcher]');
+  await expect(trigger, 'the title is the switcher').toBeVisible();
+  await expect(trigger).toContainText(LONG_TITLE);
+  await expect(page.locator('[data-app-switcher]'), 'one switcher in the page').toHaveCount(1);
+  const headerBox = await boxOf(header, 'the header');
+  const tBox = await boxOf(trigger, 'the title switcher');
+  expect(inside(tBox, headerBox), 'the trigger within the header').toBe(true);
+  expect(inside(await boxOf(trigger.locator('svg'), 'the chevron'), headerBox), 'the chevron within the header').toBe(true);
+  expect(await hitIs(page, tBox.x + tBox.width / 2, tBox.y + tBox.height / 2, '[data-session-header] h1 [data-app-switcher]'), 'the trigger is hit at its centre').toBe(true);
+  const menu = page.getByRole('menu');
+  if (!isDesktop()) {
+    const text = trigger.locator('span').first();
+    expect(await text.evaluate((e) => e.scrollWidth > e.clientWidth), 'the title truncates').toBe(true);
+    await trigger.tap();
+  } else {
+    await trigger.click();
+  }
+  await expect(menu.locator(`[data-app-id="${PROBE.id}"]`), 'the menu lists the probe').toBeVisible();
+  await expect(menu.getByRole('menuitemradio').first(), 'Conductor first').toContainText('Conductor');
+  const shot = test.info().outputPath('title-switcher.png');
+  await page.screenshot({ path: shot });
+  await test.info().attach('title-switcher', { path: shot, contentType: 'image/png' });
+  const entry = menu.locator(`[data-app-id="${PROBE.id}"]`);
+  if (isDesktop()) await entry.click(); else await entry.tap();
+  await pageLoaded(page);
+  const bar = view(page).locator('header');
+  await expect(bar.getByRole('button', { name: 'Switch app', exact: true }), 'the full view\'s bar holds the switcher').toBeVisible();
+  if (isDesktop()) {
+    await bar.getByRole('button', { name: 'Switch app', exact: true }).click();
+    await menu.getByRole('menuitemradio').first().click();
+  } else {
+    await expect(header, 'the full view replaces the session').toHaveCount(0);
+    await bar.getByRole('button', { name: 'Close plugin', exact: true }).tap();
+  }
+  await expect(trigger, 'back on the session, the title is the switcher again').toBeVisible();
+  await expect(page.locator('[data-app-switcher]'), 'one switcher in the page').toHaveCount(1);
+  if (!isDesktop()) {
+    // Last: Chrome fires no click for a tap right after a swipe (any button), so no tap may follow these.
+    await swipeFrom(page, trigger, 80);
+    await swipeFrom(page, trigger, -80);
+    await expect(menu, 'a swipe from the title opens no menu').toHaveCount(0);
+  }
 }

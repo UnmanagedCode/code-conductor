@@ -151,21 +151,29 @@ describe('shownApp', () => {
 
 describe('switcherSlot', () => {
   it.each([
-    ['hidden', true, 'sidebar'],
-    ['hidden', false, 'drawer'],
-    ['rail', true, 'sidebar'],
-    ['rail', false, 'drawer'],
-    ['split', true, 'pane'],
-    ['split', false, 'pane'],
-    ['full', true, 'pane'],
-    ['full', false, 'pane'],
-  ] as const)('%s on desktop=%s shows it in the %s', (mode, desktop, slot) => {
-    // Invariant: the switcher is in the pane exactly when the column's bar is reachable and shows a plugin (split or full); else the current breakpoint's sidebar copy.
-    expect(switcherSlot(mode, desktop)).toBe(slot);
+    ['hidden', true, false, 'sidebar'],
+    ['hidden', false, false, 'drawer'],
+    ['rail', true, false, 'sidebar'],
+    ['rail', false, false, 'drawer'],
+    ['split', true, false, 'pane'],
+    ['split', false, false, 'pane'],
+    ['full', true, false, 'pane'],
+    ['full', false, false, 'pane'],
+    ['hidden', true, true, 'header'],
+    ['hidden', false, true, 'header'],
+    ['rail', true, true, 'header'],
+    ['rail', false, true, 'header'],
+    ['split', true, true, 'pane'],
+    ['split', false, true, 'pane'],
+    ['full', true, true, 'pane'],
+    ['full', false, true, 'pane'],
+  ] as const)('%s on desktop=%s sidebarless=%s shows it in the %s', (mode, desktop, sidebarless, slot) => {
+    // Invariant: the switcher is in the pane exactly when the column's bar is reachable and shows a plugin (split or full); else, with a sidebar, the current breakpoint's sidebar copy, and with none, the session header's title.
+    expect(switcherSlot(mode, desktop, sidebarless)).toBe(slot);
   });
 
-  it('every dockLayout input places it in one slot whatever room the main row leaves, and never in the desktop sidebar below md', () => {
-    // Invariant: the placement never depends on the measured width (so the published mode is enough), and a phone never places it in the CSS-hidden aside.
+  it('every dockLayout input places it in one slot whatever room the main row leaves: never in the desktop sidebar below md, never in the header with a sidebar, never in a sidebar slot without one', () => {
+    // Invariant: the placement never depends on the measured width (so the published mode is enough), a phone never places it in the CSS-hidden aside, and the header slot exists exactly where no sidebar can mount and the bar shows no plugin.
     const ids = [null, 'alpha', 'gone'] as const;
     const rooms = [null, SPLIT_MIN_ROW - 1, 1100] as const;
     const modes = new Set<DockMode>();
@@ -173,16 +181,23 @@ describe('switcherSlot', () => {
       for (const routePluginId of ids)
         for (const dockId of ids)
           for (const collapsed of [false, true])
-            for (const desktop of [false, true]) {
-              const slots = new Set(rooms.map((available) => {
-                const { mode } = dockLayout(input({ view, routePluginId, dockId, collapsed, desktop, available }));
-                modes.add(mode);
-                return switcherSlot(mode, desktop);
-              }));
-              const where = JSON.stringify({ view, routePluginId, dockId, collapsed, desktop });
-              expect(slots.size, `one slot for every room: ${where}`).toBe(1);
-              if (!desktop) expect(slots.has('sidebar'), `below md never the desktop sidebar: ${where}`).toBe(false);
-            }
+            for (const desktop of [false, true])
+              for (const sidebarless of [false, true]) {
+                const placed = rooms.map((available) => {
+                  const { mode } = dockLayout(input({ view, routePluginId, dockId, collapsed, desktop, available }));
+                  modes.add(mode);
+                  return { mode, slot: switcherSlot(mode, desktop, sidebarless) };
+                });
+                const slots = new Set(placed.map((p) => p.slot));
+                const where = JSON.stringify({ view, routePluginId, dockId, collapsed, desktop, sidebarless });
+                expect(slots.size, `one slot for every room: ${where}`).toBe(1);
+                if (!desktop) expect(slots.has('sidebar'), `below md never the desktop sidebar: ${where}`).toBe(false);
+                for (const { mode, slot } of placed) {
+                  const barShows = mode === 'split' || mode === 'full';
+                  expect(slot === 'header', `header iff sidebarless and the bar shows no plugin: ${where}`).toBe(sidebarless && !barShows);
+                  if (sidebarless) expect(['sidebar', 'drawer'].includes(slot), `no sidebar slot without a sidebar: ${where}`).toBe(false);
+                }
+              }
     expect([...modes].sort(), 'fixture check: the sweep reaches every mode').toEqual(['full', 'hidden', 'rail', 'split']);
   });
 });
