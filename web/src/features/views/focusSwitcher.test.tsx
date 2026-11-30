@@ -8,7 +8,7 @@
 // ones included, since happy-dom applies no stylesheet.
 import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, screen } from '@testing-library/react';
+import { act, cleanup, screen, within } from '@testing-library/react';
 
 vi.mock('@/app/controller', () => ({
   selectInstance: vi.fn(), send: vi.fn(), refreshProjects: vi.fn(), refreshInstances: vi.fn(),
@@ -143,12 +143,16 @@ describe.each(SOURCES)('%s', (_source, focusOn) => {
 
   it('desktop focus: in the rail the title holds the switcher and its Conductor ends the dock', async () => {
     // Invariant: the rail has no switcher, so the title is the one; it checks the docked plugin, and its Conductor closes the dock.
+    // Invariant: with a plugin current (docked in the rail) the heading and its trigger are still named by the session title, never the plugin's label.
     await mountApp();
     await pickApp('alpha');
     await pressColumn('Dock to side');
     await pressColumn('Collapse plugin dock');
     expect(mode(), 'fixture check: rail').toBe('rail');
     expect(placement()).toEqual(['header']);
+    // Exact-string name queries: each matches only an element whose full accessible name is the session title.
+    const h1 = within(sessionHeader()!).getByRole('heading', { level: 1, name: TITLE });
+    expect(within(h1).getByRole('button', { name: TITLE }), 'the trigger is named by the session title, not the docked plugin').toBe(titleSwitcher());
     expect((await menuNow()).checked).toEqual(['alpha']);
     await pickApp('conductor');
     expect(dockStore.get().id, 'the dock is closed').toBeNull();

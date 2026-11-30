@@ -492,8 +492,9 @@ describe('swipe zone', () => {
     expect(sent).toEqual([['mode', { id: 'inst-1', mode: 'plan' }, { ack: true }]]);
   });
 
-  it('in focus mode a swipe starting on the title switcher reveals or conceals and leaves the menu closed; a touch tap opens it; a mouse press opens it', async () => {
+  it('in focus mode a swipe starting on the title switcher reveals or conceals and leaves the menu closed; a touch tap opens it; a mouse click opens it and leaves it open', async () => {
     // Invariant: the swipe zone survives the title becoming a trigger: touch opens on the tap (click), never on finger-down, so a swipe from the title opens nothing.
+    // Invariant: a mouse click (pointerdown, then click) opens the menu and leaves it open: only a touch or pen press makes the click toggle.
     focusWithApps();
     render(tree(base()));
     const b = titleButton();
@@ -514,6 +515,12 @@ describe('swipe zone', () => {
     expect(menus(), 'fixture check: closed').toHaveLength(0);
     await act(async () => { fireEvent.pointerDown(b, { pointerType: 'mouse', button: 0 }); });
     expect(menus(), 'a mouse press opens it').toHaveLength(1);
+    await act(async () => {
+      fireEvent.pointerUp(b, { pointerType: 'mouse', button: 0 });
+      fireEvent.click(b, { button: 0, detail: 1 });
+    });
+    expect(menus(), 'the click that ends the mouse press leaves it open').toHaveLength(1);
+    expect(b.getAttribute('aria-expanded'), 'the trigger reads open').toBe('true');
     await act(async () => { fireEvent.keyDown(menus()[0], { key: 'Escape' }); });
   });
 
