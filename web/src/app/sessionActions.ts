@@ -11,7 +11,8 @@ import type { Instance, PostWorktreeHook, Project } from '@/state/types';
 import { confirmDialog, toast } from '@/ui/feedback';
 import { ensureSubscribed, openEndedSession, refreshInstances, refreshProjects, selectInstance } from './controller';
 import { emit } from './events';
-import { hookFailed, hookOutputTail, hookResultLabel } from './hookResult';
+import { hookOutputTail, hookResultLabel } from './hookResult';
+import { hookFailed } from '@shared/worktreeHook';
 import { beginGesture, gestureOvertaken } from './gestures';
 
 const instances = () => appStore.get().instances;
@@ -320,6 +321,14 @@ export async function removeWorktree(project: string, worktreeName: string) {
       await apiFetch(url, { method: 'DELETE' });
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409)) throw e;
+      // The project's pre-delete hook failed: force cannot skip it, so offer none.
+      const body = e.body as { code?: string; preWorktreeDelete?: PostWorktreeHook } | null;
+      if (body?.code === 'PRE_DELETE_HOOK_FAILED') {
+        const hook = body.preWorktreeDelete;
+        toast.error('Pre-delete hook failed — worktree kept',
+          [e.message, hook && hookResultLabel(hook), hook && hookOutputTail(hook)].filter(Boolean).join('\n'));
+        return;
+      }
       if (!(await confirmDialog({ title: 'Force remove?', description: e.message, confirmLabel: 'Force remove', destructive: true }))) return;
       await apiFetch(`${url}?force=1`, { method: 'DELETE' });
     }

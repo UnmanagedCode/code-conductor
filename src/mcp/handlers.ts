@@ -2253,9 +2253,17 @@ export async function deleteWorktree({ project, worktree, force = false }: { pro
   // Checked BEFORE the removal (it reads the branch), queued only once the
   // removal succeeded.
   const landingNudge = await landingRenewNudge(project, wt, ctx);
-  await removeWorktree(project, wtName, { force });
+  let removed: Awaited<ReturnType<typeof removeWorktree>>;
+  try {
+    removed = await removeWorktree(project, wtName, { force });
+  } catch (e) {
+    // The project's delete hook failed: an expected refusal carrying its report.
+    const err = e as Error & { code?: string; preWorktreeDelete?: unknown };
+    if (err.code !== 'PRE_DELETE_HOOK_FAILED') throw e;
+    return { ok: false, code: err.code, reason: err.message, preWorktreeDelete: err.preWorktreeDelete };
+  }
   queueCallerNudge(ctx, landingNudge);
-  return { project, worktree: wtName };
+  return { project, worktree: wtName, preWorktreeDelete: removed.preWorktreeDelete };
 }
 
 export async function syncWorktree({ project, worktree }: { project: string; worktree: string }) {

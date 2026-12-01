@@ -15,13 +15,15 @@ export interface BackgroundJob {
   startedAt: number;
 }
 
-// A worktree hook's report: `postWorktreeCreate` / `postWorktreeMerge`.
+// A worktree hook's report: `postWorktreeCreate` / `postWorktreeMerge` /
+// `preWorktreeDelete`.
 export interface WorktreeHookResult {
   ran: boolean;
-  // Why the hook did not run, when a hook was found: `'disabled'` for the
-  // event's kill-switch, `'STORE_HOOK_LOCAL_ONLY'` for a store-sourced script on
-  // a non-local system (see runWorktreeHook).
-  skipped?: 'disabled' | 'STORE_HOOK_LOCAL_ONLY';
+  // Why the hook did not run: `'disabled'` for the event's kill-switch,
+  // `'STORE_HOOK_LOCAL_ONLY'` for a store-sourced script on a non-local system
+  // (see runWorktreeHook), `'NO_CHECKOUT'` for a delete whose worktree
+  // directory is already gone (see requirePreDeleteHook).
+  skipped?: 'disabled' | 'STORE_HOOK_LOCAL_ONLY' | 'NO_CHECKOUT';
   source?: string | null;
   exitCode?: number | null;
   durationMs?: number;

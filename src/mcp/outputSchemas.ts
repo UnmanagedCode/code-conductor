@@ -89,7 +89,7 @@ const AWAITING_USER_SOURCE = oneOf('tool', 'text', null);
 
 const HOOK_RESULT = obj({
   ran: bool,
-  skipped: oneOf('disabled', 'STORE_HOOK_LOCAL_ONLY'),
+  skipped: oneOf('disabled', 'STORE_HOOK_LOCAL_ONLY', 'NO_CHECKOUT'),
   source: nullable(str),
   exitCode: nullable(int),
   durationMs: num,
@@ -295,7 +295,7 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
   interrupt_turn: obj({ sessionId: nullable(str), status: str, interrupting: bool }),
   kill_instance: obj({ sessionId: str }),
   create_worktree: obj({ ...WORKTREE_PROPS, postWorktreeCreate: HOOK_RESULT }, { optional: WORKTREE_OPTIONAL }),
-  delete_worktree: obj({ project: str, worktree: str }),
+  delete_worktree: obj({ project: str, worktree: str, preWorktreeDelete: HOOK_RESULT }),
   sync_worktree: variants(
     obj({ ...SYNC_BASE, action: lit('already-in-sync') }),
     obj({ ...SYNC_BASE, action: lit('fast-forwarded'), newSha: str }),

@@ -84,6 +84,7 @@ export const ENV_VARS: Readonly<Record<string, EnvVar>> = {
   ORCH_DISABLE_POST_WORKTREE_MERGE_HOOK: { kind: 'knob', default: null, purpose: '=1 disables the post-worktree-merge hook.' },
   ORCH_POST_WORKTREE_TIMEOUT_MS: { kind: 'knob', default: 'WORKTREE_HOOK_TIMEOUT_MS', purpose: 'Timeout for the post-worktree-create hook.' },
   ORCH_POST_WORKTREE_MERGE_TIMEOUT_MS: { kind: 'knob', default: 'WORKTREE_HOOK_TIMEOUT_MS', purpose: 'Timeout for the post-worktree-merge hook.' },
+  ORCH_PRE_WORKTREE_DELETE_TIMEOUT_MS: { kind: 'knob', default: 'WORKTREE_HOOK_TIMEOUT_MS', purpose: 'Timeout for the pre-worktree-delete hook.' },
   ORCH_EVENT_RING_CAP: { kind: 'knob', default: 'DEFAULT_RING_CAP', purpose: 'Event ring capacity.' },
   ORCH_SNAPSHOT_TAIL: { kind: 'knob', default: 'DEFAULT_SNAPSHOT_TAIL', purpose: 'Events sent on a WebSocket subscribe.' },
   ORCH_SUBSCRIBE_TIMEOUT_MS: { kind: 'knob', default: '1_800_000', purpose: 'Idle-wake heartbeat interval.' },

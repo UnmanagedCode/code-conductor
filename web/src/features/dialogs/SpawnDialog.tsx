@@ -22,7 +22,8 @@ import {
 import { modelsSignal } from '@/app/models';
 import { refreshInstances, refreshProjects, selectInstance } from '@/app/controller';
 import { beginGesture, gestureOvertaken } from '@/app/gestures';
-import { hookFailed, hookResultLabel } from '@/app/hookResult';
+import { hookResultLabel } from '@/app/hookResult';
+import { hookFailed } from '@shared/worktreeHook';
 import { cn } from '@/lib/utils';
 import { closeDialog, dialogStore } from './api';
 import { FormError } from './FormError';

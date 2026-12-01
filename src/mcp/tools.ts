@@ -713,7 +713,9 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
       description:
         'Remove a worktree (git deregister + branch delete + dir sweep). Refuses if a live instance ' +
         'is attached, the working tree is dirty, or another worktree is based on this one ' +
-        '— unless force:true, which kills any attached instance and deletes the branch its children are based on.',
+        '— unless force:true, which kills any attached instance and deletes the branch its children are based on. ' +
+        "The project's pre-worktree-delete.sh runs before removal; if it fails the delete is refused " +
+        'PRE_DELETE_HOOK_FAILED, even with force. The result carries preWorktreeDelete.',
       inputSchema: {
         type: 'object',
         properties: {

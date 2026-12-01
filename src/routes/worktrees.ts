@@ -169,7 +169,8 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
   });
 
   // Remove a worktree. Refuses if there's a live instance attached or
-  // the worktree has uncommitted changes (unless ?force=1). The user's lock
+  // the worktree has uncommitted changes (unless ?force=1), or if the project's
+  // pre-worktree-delete hook fails (force or not). The user's lock
   // does not apply here: this is the human's delete, and only MCP
   // delete_worktree refuses a locked worktree.
   r.delete('/projects/:name/worktrees/:wt', async (req, res, next) => {
@@ -205,12 +206,19 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
       // too — the DIRECTORY was already gone at that throw, and listWorktrees
       // prunes by `git worktree list`, so the cached row was already the only
       // thing still showing it. (card 2026-0308 §G10, superseding §1.5.)
+      let removed: Awaited<ReturnType<typeof removeWorktree>>;
       try {
-        await removeWorktree(req.params.name, wtName, { force });
+        removed = await removeWorktree(req.params.name, wtName, { force });
+      } catch (e) {
+        // errorBody drops extra fields, so the hook's report is rendered here.
+        const err = e as Error & { code?: string; preWorktreeDelete?: unknown };
+        if (err.code !== 'PRE_DELETE_HOOK_FAILED') throw e;
+        res.status(409).json({ error: err.message, code: err.code, preWorktreeDelete: err.preWorktreeDelete });
+        return;
       } finally {
         invalidate(req.params.name);
       }
-      res.json({ ok: true });
+      res.json({ ok: true, preWorktreeDelete: removed.preWorktreeDelete });
     } catch (e) { next(e); }
   });
 }

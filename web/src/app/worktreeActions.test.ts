@@ -357,6 +357,30 @@ describe('removing a worktree', () => {
     expect(controller.refreshInstances).not.toHaveBeenCalled();
     expect(toasts).toEqual([]);
   });
+
+  it('a PRE_DELETE_HOOK_FAILED 409 offers no force retry: one DELETE, one error toast carrying the hook report', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method });
+      return {
+        ok: false, status: 409,
+        json: async () => ({
+          error: "worktree 'wt-a' was not deleted: its pre-delete hook exited 3.",
+          code: 'PRE_DELETE_HOOK_FAILED',
+          preWorktreeDelete: { ran: true, source: 'in-tree', exitCode: 3, durationMs: 12, output: 'unlink failed: node_modules' },
+        }),
+      };
+    }));
+    vi.mocked(controller.refreshProjects).mockClear();
+    await removeWorktree('demo', 'wt-a');
+    expect(calls).toEqual([{ url: '/api/projects/demo/worktrees/wt-a', method: 'DELETE' }]);
+    expect(confirms).toHaveLength(1);
+    expect(confirms.some((c) => c.startsWith('Force remove?'))).toBe(false);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(/exited 3/);
+    expect(toasts[0]).toMatch(/exit 3 \(12ms\)/);
+    expect(toasts[0]).toMatch(/unlink failed: node_modules/);
+    expect(controller.refreshProjects).not.toHaveBeenCalled();
+  });
 });
 
 // The post-merge hook's report rides on a landed merge: it is named in the
