@@ -404,6 +404,23 @@ test('cascade: a malformed project record still runs the hook on its local check
   assert.equal(await exists(wt.worktreePath), false, 'and the sweep removed it after the hook');
 });
 
+// PINS: on the cascade's sweep path a stray non-directory at a registered
+// checkout path is skipped, not refused CHECKOUT_NOT_A_DIRECTORY — it has no
+// checkout and no links — so a project with a malformed record and a stray file
+// stays deletable, the hook never runs for it, and the sweep removes the file.
+test('cascade: a malformed record plus a stray file at a checkout path is deletable; no hook runs for the file', async () => {
+  const repo = await makeRealRepo();
+  const wt = await createWorktree('demo');
+  await fs.rm(wt.worktreePath, { recursive: true, force: true });
+  await fs.writeFile(wt.worktreePath, 'stray\n');
+  await fs.writeFile(path.join(projectStoreDir('demo'), 'project.json'), '{ not json');
+  await installHook(repo, logging('ran', 1));
+  const r = await api(baseUrl, 'DELETE', '/api/projects/demo');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(await logLines(), []);
+  assert.equal(await exists(wt.worktreePath), false, 'the sweep removed the stray file');
+});
+
 // PINS: a registered worktree git no longer lists (its admin dir is gone, the
 // checkout is not) is missing from the git-filtered listing the cascade walks,
 // but deleteProject's sweep removes its directory — so it gets the hook first,

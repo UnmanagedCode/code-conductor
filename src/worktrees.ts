@@ -1700,8 +1700,10 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   // So here the registrations go and the directories and branches stay, for the
   // same reason the project's own tree does.
   // A record cc cannot READ has no location to act on, and deleting the project
-  // is the repair for exactly that state — so the registrations go and nothing
-  // is refused. Same rule as the remote branch below.
+  // is the repair for exactly that state — so the registrations go with no
+  // dirty or dependents guard run. Same rule as the remote branch below. The
+  // one refusal left is a failing delete hook on a checkout deleteProject's
+  // sweep would remove (hookSweptCheckouts).
   let placement: Awaited<ReturnType<typeof projectPlacement>> | 'unreadable';
   try { placement = await projectPlacement(projectName); }
   catch { placement = 'unreadable'; }
@@ -1742,7 +1744,7 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
     // throws on a failing hook, which aborts the cascade with the registration
     // still in place.
     if (!(await checkoutIsProtectable(system, wt))) {
-      await requirePreDeleteHook(system, wt);
+      await cascadePreDeleteHook(system, wt);
       await dropWorktreeStoreEntry(projectName, wt.worktreeName);
       continue;
     }
@@ -1766,13 +1768,15 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
 // THE DELETE HOOK FOR CHECKOUTS deleteProject's SWEEP WOULD REMOVE UNHOOKED.
 // deleteProject `fs.rm`s `<localWorktreesRoot>/<project>` whatever cc's records
 // say, so every REGISTERED worktree whose checkout sits there gets
-// requirePreDeleteHook first — read from the store, not from the git-filtered
+// cascadePreDeleteHook first — read from the store, not from the git-filtered
 // listing, because a registration git no longer lists, or a project whose
 // record cannot be read, still has its directory swept. `except` names the
 // registrations the caller hooks itself (removeWorktree, or the
 // checkoutIsProtectable branch). A failing hook throws and aborts the cascade
-// before anything is dropped. The checkout is cc's own, on this machine, so the
-// hook runs on `localSystem()` whatever the project's record says or fails to.
+// before anything is dropped — though not before the hooks of earlier
+// registrations have run, which a retry repeats (hooks must be idempotent). The
+// checkout is cc's own, on this machine, so the hook runs on `localSystem()`
+// whatever the project's record says or fails to.
 async function hookSweptCheckouts(projectName: string, except: Set<string>): Promise<void> {
   const root = path.join(localWorktreesRoot(), projectName);
   for (const key of await registeredWorktreeNames(projectName)) {
@@ -1781,8 +1785,18 @@ async function hookSweptCheckouts(projectName: string, except: Set<string>): Pro
     if (!meta?.worktreePath) continue;
     const rel = path.relative(root, meta.worktreePath);
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
-    await requirePreDeleteHook(localSystem(), meta);
+    await cascadePreDeleteHook(localSystem(), meta);
   }
+}
+
+// The cascade's delete hook: requirePreDeleteHook, except that a non-directory
+// at the checkout path is skipped rather than refused CHECKOUT_NOT_A_DIRECTORY.
+// It has no checkout and no links, and deleteProject's `fs.rm` removes it
+// safely, so a stray file never makes a project undeletable. An explicit
+// single-worktree delete keeps the refusal.
+async function cascadePreDeleteHook(system: System, meta: WorktreeMeta): Promise<void> {
+  if ((await statCheckout(system, meta))?.kind !== 'dir') return;
+  await requirePreDeleteHook(system, meta);
 }
 
 // Is there anything here a dirty check could be about? Both halves are needed:
