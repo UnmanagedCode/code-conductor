@@ -334,6 +334,20 @@ test('delete-unlink-links has no LINKS of its own: an entry added only to recipe
   assert.match(r.preWorktreeDelete.output, /shared-dir: link removed/);
 });
 
+// PINS: a record whose last line has no newline still has that path detached.
+test('delete-unlink-links detaches a recorded path on an unterminated last line', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+  await place('place-tracked', repo, { SRC: await sampleFile('delete-unlink-links'), HOOK: DELETE });
+  const wt = await createWorktree('demo');
+  const gitDir = (await git(wt.worktreePath, 'rev-parse', '--git-dir')).trim();
+  await fs.writeFile(path.resolve(wt.worktreePath, gitDir, 'cc-linked-paths'), 'node_modules\n.env');
+  const h = await runWorktreeHook(new LocalSystem(), 'delete', wt, { cwd: wt.worktreePath });
+  assert.equal(h.exitCode, 0, JSON.stringify(h));
+  assert.match(h.output, /\.env: link removed/);
+  await assert.rejects(fs.lstat(path.join(wt.worktreePath, '.env')), { code: 'ENOENT' });
+});
+
 // ── Merge recipe ───────────────────────────────────────────────────────────
 
 // A fake `npm` first on PATH: logs "<cwd> <argv>" outside every tree and writes
