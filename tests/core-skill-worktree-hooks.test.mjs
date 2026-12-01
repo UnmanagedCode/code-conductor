@@ -9,7 +9,7 @@ import { readFileSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { bootServer, freshProjectsRoot, rmrf, registerLocalProject } from './helpers.mjs';
+import { api, bootServer, freshProjectsRoot, rmrf, registerLocalProject } from './helpers.mjs';
 import { createWorktree, mergeWorktreeIntoParent, removeWorktree, runWorktreeHook } from '../src/worktrees.ts';
 import { projectStoreDir } from '../src/projects.ts';
 import { LocalSystem } from '../src/systems/localSystem.ts';
@@ -30,8 +30,8 @@ function samples() {
   return out;
 }
 
-let ctx, instances, home, projectsRoot, S;
-before(async () => { ctx = await bootServer({ scenarioPath: SCENARIO }); ({ instances } = ctx); S = samples(); });
+let ctx, instances, baseUrl, home, projectsRoot, S;
+before(async () => { ctx = await bootServer({ scenarioPath: SCENARIO }); ({ instances, baseUrl } = ctx); S = samples(); });
 after(async () => { await ctx.close(); });
 beforeEach(async () => { ({ home, projectsRoot } = await freshProjectsRoot()); });
 afterEach(async () => { await instances.shutdown(); await rmrf(home); });
@@ -138,6 +138,19 @@ test('create-link-from-parent re-run on the same worktree: exit 0, no duplicate 
   for (const e of ['/node_modules', '/.env']) assert.equal(lines.filter((l) => l === e).length, 1, e);
   assert.equal(await porcelain(wt.worktreePath), '');
   assert.deepEqual(await recorded(wt), ['node_modules', '.env'], 'each link recorded once, across the re-run');
+});
+
+// PINS the record's de-dup: a re-run that RE-CREATES a link (it was removed by
+// hand) goes through record() again, and the path is still recorded once.
+test('create-link-from-parent re-creating a removed link records that path still exactly once', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+  const wt = await createWorktree('demo');
+  await fs.rm(path.join(wt.worktreePath, '.env'));
+  const again = await runWorktreeHook(new LocalSystem(), 'create', wt, { cwd: wt.worktreePath });
+  assert.equal(again.exitCode, 0, JSON.stringify(again));
+  assert.match(again.output, /\.env: linked from/, 'premise: the re-run re-created the link');
+  assert.deepEqual(await recorded(wt), ['node_modules', '.env']);
 });
 
 test('create-link-from-parent with a source missing in the parent: warns, links the rest, exit 0', async () => {
@@ -332,6 +345,37 @@ test('delete-unlink-links has no LINKS of its own: an entry added only to recipe
   const r = await removeWorktree('demo', wt.worktreeName);
   assert.equal(r.preWorktreeDelete.exitCode, 0, JSON.stringify(r.preWorktreeDelete));
   assert.match(r.preWorktreeDelete.output, /shared-dir: link removed/);
+});
+
+// PINS recipe 5's no-record arm: with no create hook nothing was ever
+// recorded, so the delete hook exits 0 saying so, and the delete goes ahead.
+test('delete-unlink-links with nothing recorded exits 0 and the delete proceeds', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('delete-unlink-links'), HOOK: DELETE });
+  const wt = await createWorktree('demo');
+  const r = await api(baseUrl, 'DELETE', `/api/projects/demo/worktrees/${wt.worktreeName}`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.preWorktreeDelete.exitCode, 0, JSON.stringify(r.body.preWorktreeDelete));
+  assert.match(r.body.preWorktreeDelete.output, /no links recorded/);
+  await assert.rejects(fs.lstat(wt.worktreePath), { code: 'ENOENT' });
+});
+
+// PINS recipe 5's unresolvable-git-dir arm: when `git rev-parse --git-dir`
+// fails in the worktree (the parent's .git moved aside), the record cannot be
+// found, so the hook exits 1 and the delete is refused with the links in place.
+test('delete-unlink-links exits 1 when the git dir cannot be resolved, refusing the delete', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+  await place('place-tracked', repo, { SRC: await sampleFile('delete-unlink-links'), HOOK: DELETE });
+  const wt = await createWorktree('demo');
+  await fs.rename(path.join(repo, '.git'), path.join(repo, '.git-aside'));
+  await assert.rejects(removeWorktree('demo', wt.worktreeName, { force: true }), (e) => {
+    assert.equal(e.code, 'PRE_DELETE_HOOK_FAILED', e.message);
+    assert.equal(e.preWorktreeDelete.exitCode, 1);
+    assert.match(e.preWorktreeDelete.output, /no git dir/);
+    return true;
+  });
+  assert.ok((await fs.lstat(path.join(wt.worktreePath, 'node_modules'))).isSymbolicLink(), 'the links are left in place');
 });
 
 // PINS: a record whose last line has no newline still has that path detached.
