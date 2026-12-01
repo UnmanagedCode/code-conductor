@@ -82,7 +82,7 @@ for (const width of [220, 300, 560]) for (const variant of PAGES) {
       await expect(f.locator('[data-session-header]')).toHaveCount(0);
       await expect(f.getByRole('tablist')).toHaveCount(variant.tablist ? 1 : 0);
       if (width === 220) {
-        const bad = await violations(frame, '[data-sidebar]');
+        const bad = await violations(frame, true, '[data-sidebar]');
         expect(bad, bad.join('\n')).toEqual([]);
       }
     } finally {
@@ -96,10 +96,10 @@ for (const width of [220, 300, 560]) for (const variant of PAGES) {
 type Rect = { left: number; top: number; right: number; bottom: number };
 
 /** Every geometry violation of the open menus, selects and dialogs in `frame` (or of the elements `scope` selects), as text. */
-async function violations(frame: Frame, scope = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]'): Promise<string[]> {
+async function violations(frame: Frame, allowEllipsis: boolean, scope = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]'): Promise<string[]> {
   // Measured at rest: an opening surface is scaled and a closing one is still in the page.
   await frame.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
-  return frame.evaluate((scopeSelector) => {
+  return frame.evaluate(({ scopeSelector, allowEllipsis }) => {
     const vis = (el: Element) => el.getClientRects().length > 0 && !el.closest('.sr-only, [data-state="closed"]');
     const rect = (el: Element): Rect => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
     const bad: string[] = [];
@@ -110,17 +110,29 @@ async function violations(frame: Frame, scope = '[role="menu"], [role="dialog"],
       const sr = rect(s);
       const label = `${s.getAttribute('role')}[${name(s)}]`;
       if (sr.left < -0.5 || sr.right > innerWidth + 0.5) bad.push(`${label} runs off the sides: ${JSON.stringify(sr)}`);
-      if (s.scrollWidth > s.clientWidth + 1) bad.push(`${label} overflows horizontally: ${s.scrollWidth} > ${s.clientWidth}`);
-      // No word is broken across lines: a word's client rects all sit on one line.
+      if (s.scrollWidth > s.clientWidth + 1) {
+        const wide = [...s.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > sr.right + 1 && vis(e)).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}.${(e as HTMLElement).className.toString().slice(0, 50)}`);
+        bad.push(`${label} overflows horizontally: ${s.scrollWidth} > ${s.clientWidth} (${wide.join(' | ')})`);
+      }
+      // No word is split across lines (see below).
       const walker = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         if (!n.parentElement || n.parentElement.closest('.sr-only') || !vis(n.parentElement)) continue;
-        for (const m of (n.textContent ?? '').matchAll(/\S+/g)) {
+        // A filesystem path is set to break anywhere (`break-all`): it is an identifier, not a word.
+        if (getComputedStyle(n.parentElement).wordBreak === 'break-all') continue;
+        // A word is split when two neighbouring letters or digits sit on different lines; a line ending after a hyphen or slash is fine.
+        const text = n.textContent ?? '';
+        let prevTop: number | null = null;
+        for (let i = 0; i < text.length; i++) {
+          if (/\s/.test(text[i]!)) { prevTop = null; continue; }
           const range = document.createRange();
-          range.setStart(n, m.index!);
-          range.setEnd(n, m.index! + m[0].length);
-          const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
-          if (lines.size > 1) bad.push(`${label}: "${m[0]}" is broken across lines`);
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const box = [...range.getClientRects()].find((r) => r.width > 0);
+          if (!box) continue;
+          const top = Math.round(box.top);
+          if (prevTop !== null && top !== prevTop && /[\p{L}\p{N}]/u.test(text[i]!) && /[\p{L}\p{N}]/u.test(text[i - 1]!)) bad.push(`${label}: "${text.slice(Math.max(0, i - 6), i + 6)}" is split inside a word`);
+          prevTop = top;
         }
       }
       const controls = [...s.querySelectorAll('button, a[href], input, select, textarea, [role^="menuitem"], [role="option"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"]')].filter(vis);
@@ -137,12 +149,13 @@ async function violations(frame: Frame, scope = '[role="menu"], [role="dialog"],
         if (!hit || !(hit === c || c.contains(hit) || (hit as Element).closest('label')?.contains(c))) bad.push(`${cn}: not hit at its centre (${JSON.stringify(r)}, hit ${hit ? `${hit.tagName.toLowerCase()}.${(hit as HTMLElement).className.toString().slice(0, 60)}` : 'nothing'})`);
         for (const t of [c, ...c.querySelectorAll('span, p')]) {
           if (t.closest('.sr-only')) continue;
-          if (t.scrollWidth > t.clientWidth + 1 && getComputedStyle(t).overflowX !== 'visible' && !(t as HTMLElement).dataset.truncates) bad.push(`${cn}: label cut (${t.scrollWidth} > ${t.clientWidth})`);
+          const ellipsis = allowEllipsis && getComputedStyle(t).textOverflow === 'ellipsis'; // a row label cut with an ellipsis is the sidebar's design
+          if (t.scrollWidth > t.clientWidth + 1 && getComputedStyle(t).overflowX !== 'visible' && !ellipsis) bad.push(`${cn}: label cut (${t.scrollWidth} > ${t.clientWidth})`);
         }
       }
     }
     return bad;
-  }, scope);
+  }, { scopeSelector: scope, allowEllipsis });
 }
 
 type Surface = { name: string; search?: string; plugins?: boolean; open: (page: Page, frame: ReturnType<EmbedHost['frame']>) => Promise<void> };
@@ -195,7 +208,7 @@ for (const s of SURFACES) {
       if (s.plugins) await stubPluginCatalog(page);
       await openSidebar(page, host, s.search ?? '?view=sidebar', 220);
       await s.open(page, host.frame(page));
-      const bad = await violations(ccFrame(page, host));
+      const bad = await violations(ccFrame(page, host), false);
       expect(bad, bad.join('\n')).toEqual([]);
     } finally {
       await host.close();

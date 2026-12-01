@@ -44,7 +44,7 @@ function PluginEntry({ app, item, row, tag }: { app: PluginRow; item: PluginMenu
   return (
     <DropdownMenuItem textValue={item.label} aria-describedby={tag ? tagId : undefined} onSelect={() => openPluginForRow(app.id, item.path, row)}>
       <PluginIcon icon={app.icon} />
-      <span className="min-w-0 truncate">{item.label}</span>
+      <span className="min-w-0 truncate max-[360px]:overflow-visible max-[360px]:break-words max-[360px]:whitespace-normal">{item.label}</span>
       {tag && <DropdownMenuShortcut id={tagId} aria-hidden className="max-w-24 shrink-0 truncate pl-3 tracking-normal">{tag}</DropdownMenuShortcut>}
     </DropdownMenuItem>
   );

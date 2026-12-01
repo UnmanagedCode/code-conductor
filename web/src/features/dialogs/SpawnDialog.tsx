@@ -130,7 +130,7 @@ function SpawnBody({ project, worktreeIntent }: { project: string; worktreeInten
 
   return (
     <form
-      className="grid gap-5"
+      className="grid gap-5 max-[360px]:grid-cols-[minmax(0,1fr)]"
       onSubmit={(e) => { e.preventDefault(); void spawn(); }}
     >
       <DialogHeader>
