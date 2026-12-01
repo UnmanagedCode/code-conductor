@@ -17,6 +17,8 @@ import {
 } from '../src/worktrees.ts';
 import { projectStoreDir } from '../src/projects.ts';
 import { hookFailed } from '../shared/worktreeHook.ts';
+import { LocalSystem } from '../src/systems/localSystem.ts';
+import { posixPlatform } from '../src/platform/posix.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-instance.json');
@@ -240,6 +242,32 @@ test('force runs a passing hook, and cannot override a failing one — REST ?for
   assert.equal(mf.code, 'PRE_DELETE_HOOK_FAILED', JSON.stringify(mf));
   await assertIntact(repo, c);
   assert.equal(await exists(path.join(c.worktreePath, 'dirty.txt')), true);
+});
+
+// PINS the spawn-error arm: a hook found but impossible to start reports
+// `ran:true, error:true`, and that refuses the delete with the "could not
+// start" reason, carrying the report, with the tree intact. The platform's
+// hook command is a binary that does not exist; every other command (the
+// stat) goes through unchanged.
+test('a hook that cannot be started refuses PRE_DELETE_HOOK_FAILED "could not start"; tree intact', async () => {
+  const repo = await makeRealRepo();
+  await installHook(repo, logging('ran'));
+  const wt = await createWorktree('demo');
+  const platform = {
+    ...posixPlatform,
+    commandFor: (spec) => (spec.argv?.includes(path.join(repo, '.code-conductor', HOOK))
+      ? { command: path.join(home, 'no-such-binary'), args: [], options: {} }
+      : posixPlatform.commandFor(spec)),
+  };
+  await assert.rejects(requirePreDeleteHook(new LocalSystem(platform), wt), (e) => {
+    assert.equal(e.code, 'PRE_DELETE_HOOK_FAILED', e.message);
+    assert.match(e.message, /pre-delete hook could not start/);
+    assert.equal(e.preWorktreeDelete.ran, true);
+    assert.equal(e.preWorktreeDelete.error, true);
+    return true;
+  });
+  await assertIntact(repo, wt);
+  assert.deepEqual(await logLines(), []);
 });
 
 // ── Refused deletes run no hook ────────────────────────────────────────────
