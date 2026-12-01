@@ -146,10 +146,11 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
 
       <div className="mt-3 flex items-center gap-1.5 px-3">
         {lensTabs ? (
-          <Tabs value={lens} onValueChange={(v) => setLens(v as 'conductors' | 'projects')} className="flex-1">
+          <Tabs value={lens} onValueChange={(v) => setLens(v as 'conductors' | 'projects')} className="min-w-0 flex-1">
             <TabsList className="w-full">
-              <TabsTrigger value="conductors">Conductors</TabsTrigger>
-              <TabsTrigger value="projects">Projects</TabsTrigger>
+              {/* Below 360px (a host's narrow panel) the tabs give up padding so both labels fit beside the ≡ button. */}
+              <TabsTrigger value="conductors" className="max-[360px]:px-1">Conductors</TabsTrigger>
+              <TabsTrigger value="projects" className="max-[360px]:px-1">Projects</TabsTrigger>
             </TabsList>
           </Tabs>
         ) : <div className="flex-1" />}
@@ -159,7 +160,7 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
               <Button variant="ghost" size="icon-sm" aria-label="Project actions" className="text-muted-foreground"><MenuIcon /></Button>
             </DropdownMenuTrigger>
           </Hint>
-          <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={(e) => e.preventDefault()}>
+          <DropdownMenuContent align="end" className="w-56 max-w-(--radix-dropdown-menu-content-available-width)" onCloseAutoFocus={(e) => e.preventDefault()}>
             <DropdownMenuItem onSelect={go(openNewProjectDialog)}><FolderPlusIcon /> New project</DropdownMenuItem>
             <DropdownMenuItem onSelect={go(openAdoptProjectDialog)}><FolderInputIcon /> Add existing directory</DropdownMenuItem>
             <DropdownMenuItem onSelect={go(() => openWorkspaceDialog(null))}><LayersIcon /> New workspace</DropdownMenuItem>

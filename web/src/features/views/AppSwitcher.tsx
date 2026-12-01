@@ -62,7 +62,7 @@ function SwitcherMenu({ s, open, onOpenChange, triggerProps, children }: {
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild {...triggerProps}>{children}</DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
+      <DropdownMenuContent align="start" className="w-56 max-w-(--radix-dropdown-menu-content-available-width)">
         <DropdownMenuLabel>Apps</DropdownMenuLabel>
         {/* The checked entry is the plugin on screen, full or split (Conductor while none, or the route names an unlisted plugin). Picking the shown plugin, or Conductor from Conductor, changes nothing; picking Conductor while the route names an unlisted plugin leaves its view. */}
         <DropdownMenuRadioGroup value={current?.id ?? CONDUCTOR}>
