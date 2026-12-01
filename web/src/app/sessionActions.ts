@@ -329,6 +329,8 @@ export async function removeWorktree(project: string, worktreeName: string) {
           [e.message, hook && hookResultLabel(hook), hook && hookOutputTail(hook)].filter(Boolean).join('\n'));
         return;
       }
+      // Something other than a checkout at its path: force cannot help either.
+      if (body?.code === 'CHECKOUT_NOT_A_DIRECTORY') throw e;
       if (!(await confirmDialog({ title: 'Force remove?', description: e.message, confirmLabel: 'Force remove', destructive: true }))) return;
       await apiFetch(`${url}?force=1`, { method: 'DELETE' });
     }

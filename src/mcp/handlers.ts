@@ -2257,10 +2257,14 @@ export async function deleteWorktree({ project, worktree, force = false }: { pro
   try {
     removed = await removeWorktree(project, wtName, { force });
   } catch (e) {
-    // The project's delete hook failed: an expected refusal carrying its report.
+    // The project's delete hook failed (carrying its report), or something other
+    // than a checkout sits at its path: expected refusals force cannot clear.
     const err = e as Error & { code?: string; preWorktreeDelete?: unknown };
-    if (err.code !== 'PRE_DELETE_HOOK_FAILED') throw e;
-    return { ok: false, code: err.code, reason: err.message, preWorktreeDelete: err.preWorktreeDelete };
+    if (err.code === 'PRE_DELETE_HOOK_FAILED') {
+      return { ok: false, code: err.code, reason: err.message, preWorktreeDelete: err.preWorktreeDelete };
+    }
+    if (err.code === 'CHECKOUT_NOT_A_DIRECTORY') return { ok: false, code: err.code, reason: err.message };
+    throw e;
   }
   queueCallerNudge(ctx, landingNudge);
   return { project, worktree: wtName, preWorktreeDelete: removed.preWorktreeDelete };

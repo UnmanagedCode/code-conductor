@@ -314,8 +314,9 @@ test('a checkout already gone stays deletable: hook not run, skipped NO_CHECKOUT
 
 // PINS: only an ABSENT checkout reads as NO_CHECKOUT. A file where the
 // checkout should be is not "already gone": the delete refuses 409
-// CHECKOUT_NOT_A_DIRECTORY naming what is there, force or not, without running
-// the hook, and the file and the registration both remain.
+// CHECKOUT_NOT_A_DIRECTORY naming what is there, force or not — REST 409 and
+// an MCP soft refusal — without running the hook, and the file and the
+// registration both remain.
 test('a file at the checkout path refuses CHECKOUT_NOT_A_DIRECTORY naming it, runs no hook, keeps everything', async () => {
   const repo = await makeRealRepo();
   await installHook(repo, logging('ran'));
@@ -326,6 +327,10 @@ test('a file at the checkout path refuses CHECKOUT_NOT_A_DIRECTORY naming it, ru
   assert.equal(r.status, 409, JSON.stringify(r.body));
   assert.equal(r.body.code, 'CHECKOUT_NOT_A_DIRECTORY');
   assert.match(r.body.error, /is a file, not a directory/);
+  const m = await mcpDelete({ project: 'demo', worktree: wt.worktreeName, force: true });
+  assert.equal(m.ok, false, JSON.stringify(m));
+  assert.equal(m.code, 'CHECKOUT_NOT_A_DIRECTORY', 'MCP soft-refuses it, force or not');
+  assert.match(m.reason, /is a file, not a directory/);
   assert.equal(await fs.readFile(wt.worktreePath, 'utf8'), 'not a checkout\n');
   assert.ok((await registeredWorktreeNames('demo')).includes(wt.worktreeName), 'the registration remains');
   assert.deepEqual(await logLines(), []);

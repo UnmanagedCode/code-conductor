@@ -381,6 +381,23 @@ describe('removing a worktree', () => {
     expect(toasts[0]).toMatch(/unlink failed: node_modules/);
     expect(controller.refreshProjects).not.toHaveBeenCalled();
   });
+
+  it('a CHECKOUT_NOT_A_DIRECTORY 409 offers no force retry either: one DELETE, one error toast with the reason', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, method: init.method });
+      return {
+        ok: false, status: 409,
+        json: async () => ({ error: "worktree 'wt-a' was not deleted: its checkout path /x is a file, not a directory", code: 'CHECKOUT_NOT_A_DIRECTORY' }),
+      };
+    }));
+    vi.mocked(controller.refreshProjects).mockClear();
+    await removeWorktree('demo', 'wt-a');
+    expect(calls).toEqual([{ url: '/api/projects/demo/worktrees/wt-a', method: 'DELETE' }]);
+    expect(confirms).toHaveLength(1);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(/is a file, not a directory/);
+    expect(controller.refreshProjects).not.toHaveBeenCalled();
+  });
 });
 
 // The post-merge hook's report rides on a landed merge: it is named in the
