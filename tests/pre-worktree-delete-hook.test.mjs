@@ -400,7 +400,7 @@ test('a hook lookup whose stat faults reports ran:false, error:true on every eve
   }
 });
 
-test('requirePreDeleteHook: a lookup fault refuses PRE_DELETE_HOOK_FAILED; a stat fault on the checkout propagates, never NO_CHECKOUT', async () => {
+test('requirePreDeleteHook: a lookup fault refuses PRE_DELETE_HOOK_FAILED; a stat fault on the checkout is a system refusal, never NO_CHECKOUT', async () => {
   const meta = META(home);
   const dirSystem = { ...faultingSystem((p) => p.endsWith(HOOK)), stat: async (p) => {
     if (p === meta.worktreePath) return { kind: 'dir' };
@@ -408,8 +408,26 @@ test('requirePreDeleteHook: a lookup fault refuses PRE_DELETE_HOOK_FAILED; a sta
   } };
   await assert.rejects(requirePreDeleteHook(dirSystem, meta),
     (e) => e.code === 'PRE_DELETE_HOOK_FAILED' && e.preWorktreeDelete.error === true);
-  await assert.rejects(requirePreDeleteHook(faultingSystem(() => true), meta),
-    (e) => /stat fault/.test(e.message) && e.code !== 'PRE_DELETE_HOOK_FAILED');
+  await assert.rejects(requirePreDeleteHook(faultingSystem(() => true), meta), (e) => {
+    assert.equal(e.code, 'PRE_DELETE_STAT_FAILED', e.message);
+    assert.equal(e.statusCode, 502);
+    assert.equal(e.systemRefusal, true);
+    assert.match(e.message, /stat fault/);
+    return true;
+  });
+});
+
+// PINS: a checkout stat whose answer never arrived (ETIMEDOUT, as a provider
+// past its operation deadline throws) maps to runGit's timed-out family: 504,
+// systemRefusal, a code naming the pre-delete stat.
+test('requirePreDeleteHook: a timed-out checkout stat is 504 PRE_DELETE_STAT_TIMED_OUT with systemRefusal', async () => {
+  const sys = { id: 'wbox', stat: async () => { throw Object.assign(new Error('deadline'), { code: 'ETIMEDOUT' }); } };
+  await assert.rejects(requirePreDeleteHook(sys, META(home)), (e) => {
+    assert.equal(e.code, 'PRE_DELETE_STAT_TIMED_OUT', e.message);
+    assert.equal(e.statusCode, 504);
+    assert.equal(e.systemRefusal, true);
+    return true;
+  });
 });
 
 test('the delete_worktree description names preWorktreeDelete and PRE_DELETE_HOOK_FAILED', async () => {

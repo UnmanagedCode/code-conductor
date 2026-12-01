@@ -33,12 +33,13 @@ const CEILING_MS = 1_000;
 import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { access } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
 const { bootServer, api, freshProjectsRoot, rmrf } = await import('./helpers.mjs');
 const { bindRemoteSystem, seedRepo, git, wedgeLaunch, timedOutCode1Launch } = await import('./remoteSystem.mjs');
 const { ProviderSystem, EXEC_TIMEOUT_SLACK_MS } = await import('../src/systems/providerSystem.ts');
-const { createWorktree, listWorktrees, runGit } = await import('../src/worktrees.ts');
+const { createWorktree, listWorktrees, registeredWorktreeNames, runGit } = await import('../src/worktrees.ts');
 const { adoptProject, findSessionLocation } = await import('../src/projects.ts');
 const { updateSystem } = await import('../src/appSettings.ts');
 const { disposeSystemHandles, isSystemRefusal } = await import('../src/systems/registry.ts');
@@ -253,6 +254,20 @@ describe('a provider that accepts every operation and answers none', () => {
     const got = await listWorktrees('app');
     assert.deepEqual(got.map(w => w.worktreeName), [wt.worktreeName]);
     assert.equal(await findSessionLocation(randomUUID()), null);
+  });
+
+  // PINS: a FORCED delete skips the dirty check, so its first operation on the
+  // system is the pre-delete hook's checkout stat. Against a provider that
+  // never answers, that is a 504 system refusal naming the step
+  // (PRE_DELETE_STAT_TIMED_OUT) — the GIT_TIMED_OUT family, never a bare 500 —
+  // and nothing was removed: the registration and the checkout both remain.
+  test('a forced worktree DELETE fails 504 PRE_DELETE_STAT_TIMED_OUT at the pre-delete stat, removing nothing', async () => {
+    await goMute();
+    const { status, body } = await api(baseUrl, 'DELETE', `/api/projects/app/worktrees/${wt.worktreeName}?force=1`);
+    assert.equal(status, 504, JSON.stringify(body));
+    assert.equal(body.code, 'PRE_DELETE_STAT_TIMED_OUT', JSON.stringify(body));
+    assert.ok((await registeredWorktreeNames('app')).includes(wt.worktreeName), 'the registration remains');
+    await access(wt.worktreePath);
   });
 
   // PINS card 2026-0299 §6's ruling: a timed-out walk answers EXACTLY as a walk

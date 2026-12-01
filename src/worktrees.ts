@@ -25,7 +25,7 @@ import {
   transcriptCollisionReason, transcriptCwdCollision,
 } from './systems/transcriptKey.ts';
 import { classifySpawnError, type FsErrorCode } from './systems/protocol.ts';
-import type { System } from './systems/system.ts';
+import type { System, SystemStat } from './systems/system.ts';
 import { createKeyedQueue } from './keyedQueue.ts';
 import { REBASE_PROMPT_LEAD } from '../shared/injectedTurns.ts';
 import { errCode } from '../shared/basics.ts';
@@ -576,6 +576,24 @@ async function runMergeHook(system: System, meta: WorktreeMeta, preSha: string, 
   }
 }
 
+// The pre-delete stat of a worktree's checkout. A FAULT is a system refusal in
+// runGit's vocabulary — 504 when the answer never arrived, 502 otherwise, with
+// `systemRefusal` — under a code naming this step, so a delete against a system
+// that does not answer fails the way its git steps would, not as a bare 500.
+async function statCheckout(system: System, meta: WorktreeMeta): Promise<SystemStat | null> {
+  try { return await system.stat(meta.worktreePath); }
+  catch (e) {
+    const timedOut = errCode(e) === 'ETIMEDOUT';
+    throw httpError(
+      timedOut ? 504 : 502,
+      `could not check worktree '${meta.worktreeName}'s checkout ${meta.worktreePath} on system '${system.id}' `
+      + `before its pre-delete hook${timedOut ? ': the system did not answer before the operation deadline' : `: ${e instanceof Error ? e.message : String(e)}`}`
+      + ` — nothing was deleted`,
+      { code: timedOut ? 'PRE_DELETE_STAT_TIMED_OUT' : 'PRE_DELETE_STAT_FAILED', systemRefusal: true },
+    );
+  }
+}
+
 // The delete event's hook, run before cc removes a worktree's directory — so a
 // project can detach links (a Windows junction is followed by the delete) that
 // point into its main checkout. Called only once every refusal has passed.
@@ -584,10 +602,10 @@ async function runMergeHook(system: System, meta: WorktreeMeta, preSha: string, 
 // touched; `force` does not override it, because the hook protects ANOTHER
 // checkout, not this worktree's own work. A checkout that is already gone has
 // nothing to detach: the hook is skipped (`NO_CHECKOUT`) rather than spawned in
-// a missing cwd, which would leave the worktree undeletable. A `stat` fault
-// propagates: "could not ask" is not "absent".
+// a missing cwd, which would leave the worktree undeletable. A `stat` fault is
+// a system refusal (statCheckout): "could not ask" is not "absent".
 export async function requirePreDeleteHook(system: System, meta: WorktreeMeta): Promise<WorktreeHookResult> {
-  if ((await system.stat(meta.worktreePath))?.kind !== 'dir') return { ran: false, skipped: 'NO_CHECKOUT' };
+  if ((await statCheckout(system, meta))?.kind !== 'dir') return { ran: false, skipped: 'NO_CHECKOUT' };
   const r = await runWorktreeHook(system, 'delete', meta, { cwd: meta.worktreePath });
   if (!hookFailed(r)) return r;
   const status = r.skipped === 'STORE_HOOK_LOCAL_ONLY'
