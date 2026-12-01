@@ -115,7 +115,7 @@ For `.env`, local config, or an out-of-tree directory. The sample handles the ex
 - The entry is `/<name>` with **no trailing slash**: git sees a symlink as a file, and `<name>/` does not match it. A project whose `.gitignore` has only `node_modules/` sees the linked `node_modules` as untracked.
 - An `@`-import inside a symlinked memory file (`CLAUDE.local.md`) resolves next to the link's target, and a headless session drops an import resolving outside the worktree: link the memory file straight to the content it imports.
 - An unignored link makes the worktree dirty: `merge_worktree` refuses `WORKTREE_DIRTY` (override `allowDirty`), and so does `delete_worktree` (override `force`).
-- On Windows (Git Bash) `ln -s` silently copies without Developer Mode, so the sample makes a directory a junction (`mklink /J`) and a file a hard link (`mklink /H`). An editor that saves by replacing a hard-linked file breaks the link.
+- On Windows (Git Bash) `ln -s` silently copies without Developer Mode, so the sample makes a directory a junction (`mklink /J`) and a file a hard link (`mklink /H`); `mklink` reports a failure on stdout, which the sample prints before exiting 1. An editor that saves by replacing a hard-linked file breaks the link.
 - Each link it creates is recorded, one path per line, in `$(git rev-parse --git-dir)/cc-linked-paths`: private to the worktree, never tracked, gone with it. Recipe 5 reads that record.
 - **On Windows a worktree delete follows a junction and wipes the parent's copy: whenever this recipe runs on Windows, recipe 5 is required as the delete hook.**
 
@@ -138,14 +138,14 @@ for name in $LINKS; do
     echo "[post-worktree-create] $name: already present, left alone"
   elif [ ! -e "$PARENT/$name" ]; then
     echo "[post-worktree-create] WARNING: $PARENT/$name not found, not linked" >&2
-  elif [ -n "$WINDOWS" ] && [ -d "$PARENT/$name" ]; then
-    cmd //c mklink //J "$name" "$(cygpath -w "$PARENT/$name")" > /dev/null
-    record "$name"
-    echo "[post-worktree-create] $name: junction to $PARENT"
   elif [ -n "$WINDOWS" ]; then
-    cmd //c mklink //H "$name" "$(cygpath -w "$PARENT/$name")" > /dev/null
+    if [ -d "$PARENT/$name" ]; then flag=//J how="junction to"; else flag=//H how="hard-linked from"; fi
+    if ! out="$(cmd //c mklink "$flag" "$name" "$(cygpath -w "$PARENT/$name")" 2>&1)"; then
+      echo "[post-worktree-create] $name: mklink failed: $out" >&2
+      exit 1
+    fi
     record "$name"
-    echo "[post-worktree-create] $name: hard-linked from $PARENT"
+    echo "[post-worktree-create] $name: $how $PARENT"
   else
     ln -s "$PARENT/$name" "$name"
     record "$name"

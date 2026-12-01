@@ -224,10 +224,10 @@ test('B (untracked): a derived worktree runs no in-tree hook; a store copy then 
 // (`cmd //c mklink //J <name> <windows path>`) and a FILE as a hard link
 // (`mklink //H`), the target path converted by `cygpath -w`. Stub `uname`, `cmd`,
 // `cygpath` and `ln` first on PATH exercise that branch on Linux; `cmd` logs its
-// argv one arg per line, `ln` logs and fails.
-test('create-link-from-parent on Windows: a directory becomes a junction, a file a hard link, never ln', async () => {
-  const repo = await makeRepo();
-  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+// argv one arg per line and prints a success line on stdout as mklink does,
+// which the recipe keeps out of its one-line-per-entry output; `ln` logs and
+// fails.
+async function windowsStubs(cmdBody) {
   const bin = path.join(home, 'winbin');
   const cmdLog = path.join(home, 'cmd.log');
   const lnLog = path.join(home, 'ln.log');
@@ -235,13 +235,21 @@ test('create-link-from-parent on Windows: a directory becomes a junction, a file
   const stub = (name, body) => fs.writeFile(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   await stub('uname', 'echo MINGW64_NT-10.0');
   await stub('cygpath', '[ "$1" = -w ] && echo "WIN:$2"');
-  await stub('cmd', `for a in "$@"; do echo "$a" >> ${JSON.stringify(cmdLog)}; done; echo --- >> ${JSON.stringify(cmdLog)}`);
+  await stub('cmd', cmdBody ?? `for a in "$@"; do echo "$a" >> ${JSON.stringify(cmdLog)}; done; echo --- >> ${JSON.stringify(cmdLog)}; echo "Junction created for $4"`);
   await stub('ln', `echo "ln $*" >> ${JSON.stringify(lnLog)}; exit 1`);
   const prev = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${prev}`;
-  let wt;
-  try { wt = await createWorktree('demo'); } finally { process.env.PATH = prev; }
+  try { return { wt: await createWorktree('demo'), cmdLog, lnLog }; } finally { process.env.PATH = prev; }
+}
+
+test('create-link-from-parent on Windows: a directory becomes a junction, a file a hard link, never ln', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+  const { wt, cmdLog, lnLog } = await windowsStubs();
   assert.equal(wt.postWorktreeCreate.exitCode, 0, JSON.stringify(wt.postWorktreeCreate));
+  const out = wt.postWorktreeCreate.output.split('\n');
+  assert.equal(out.length, 2, `one line per entry, mklink's own success text kept out: ${JSON.stringify(out)}`);
+  assert.ok(out.every((l) => l.startsWith('[post-worktree-create] ')), JSON.stringify(out));
   const calls = (await fs.readFile(cmdLog, 'utf8')).split('---\n').filter(Boolean).map((c) => c.trimEnd().split('\n'));
   assert.deepEqual(calls, [
     ['//c', 'mklink', '//J', 'node_modules', `WIN:${wt.parentPath}/node_modules`],
@@ -249,6 +257,18 @@ test('create-link-from-parent on Windows: a directory becomes a junction, a file
   ]);
   assert.equal(await fs.readFile(lnLog, 'utf8').catch(() => ''), '', 'ln is never called on Windows');
   assert.deepEqual(await recorded(wt), ['node_modules', '.env'], 'both links are recorded for recipe 5');
+});
+
+// PINS: a failing mklink's text (cmd builtins report on stdout) reaches the
+// hook's output, and the hook fails rather than recording a link it never made.
+test('create-link-from-parent on Windows: a failing mklink prints its own error and exits non-zero, recording nothing', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+  const { wt } = await windowsStubs('echo "Cannot create a file when that file already exists."; exit 1');
+  const h = wt.postWorktreeCreate;
+  assert.equal(h.exitCode, 1, JSON.stringify(h));
+  assert.match(h.output, /node_modules: mklink failed: Cannot create a file when that file already exists\./);
+  await assert.rejects(recorded(wt), { code: 'ENOENT' });
 });
 
 // ── Delete recipe ──────────────────────────────────────────────────────────
