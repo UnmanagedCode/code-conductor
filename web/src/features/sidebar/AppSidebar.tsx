@@ -12,6 +12,7 @@ import { LogoTile, Wordmark } from '@/components/logo/Logo';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
 import { closeView, useRoute } from '@/state/route';
+import { useHostViews, useSidebarPage, useThemeToggleShown } from '@/state/embed';
 import { useViewOnly } from '@/state/viewOnly';
 import { closeSidebarOnMobile, setLens, uiStore } from '@/app/ui';
 import { themeStore, toggleTheme } from '@/app/theme';
@@ -77,13 +78,16 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
   const active = useStore(appStore, activeInstance);
   const route = useRoute();
   const viewOnly = useViewOnly();
+  const page = useSidebarPage();
+  const hostViews = useHostViews();
   const { width, live, handleProps } = useResizableWidth({
     storageKey: SIDEBAR_WIDTH_STORAGE_KEY, min: SIDEBAR_MIN_WIDTH, max: SIDEBAR_MAX_WIDTH, defaultWidth: SIDEBAR_DEFAULT_WIDTH, edge: 'right', label: 'Resize sidebar',
   });
   // The desktop copy is hidden below `md` and never takes `/`; the drawer copy exists only while the drawer is open.
   const wide = useMediaQuery(WIDE_QUERY);
-  const filterActive = mobile || wide;
-  useSlashToFocus(filterActive, rootRef);
+  const filterActive = mobile || wide || !!page;
+  const lensTabs = !page || page.lenses.length > 1;
+  useSlashToFocus(filterActive && (!page || page.lenses.includes('projects')), rootRef);
   const liveCount = m.instances.filter((i) => i.status === 'turn' || i.displayStatus === 'running').length;
 
   const go = (fn: () => void) => () => { closeSidebarOnMobile(); fn(); };
@@ -95,8 +99,8 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
   return (
     <aside
       ref={rootRef}
-      className={cn('relative flex h-full flex-col bg-sidebar text-sidebar-foreground', !mobile && 'border-r border-sidebar-border')}
-      style={mobile ? undefined : { width: live ?? width }}
+      className={cn('relative flex h-full flex-col bg-sidebar text-sidebar-foreground', page && 'w-full', !mobile && !page && 'border-r border-sidebar-border')}
+      style={mobile || page ? undefined : { width: live ?? width }}
       data-sidebar
     >
       <div className="flex items-center gap-1 px-3 pt-[max(env(safe-area-inset-top,0px),1rem)] pb-3">
@@ -114,7 +118,7 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
           )}
         />
         <NotifyToggle />
-        {!viewOnly && (
+        {!viewOnly && hostViews && (
           <HeaderButton label={route.view === 'settings' ? 'Close settings' : 'Settings'} onClick={toggleSettings}>
             <SettingsIcon />
           </HeaderButton>
@@ -141,24 +145,27 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
       <Strip m={m} />
 
       <div className="mt-3 flex items-center gap-1.5 px-3">
-        <Tabs value={lens} onValueChange={(v) => setLens(v as 'conductors' | 'projects')} className="flex-1">
-          <TabsList className="w-full">
-            <TabsTrigger value="conductors">Conductors</TabsTrigger>
-            <TabsTrigger value="projects">Projects</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        {lensTabs ? (
+          <Tabs value={lens} onValueChange={(v) => setLens(v as 'conductors' | 'projects')} className="min-w-0 flex-1">
+            <TabsList className="w-full">
+              {/* Below 360px (a host's narrow panel) the tabs give up padding so both labels fit beside the ≡ button. */}
+              <TabsTrigger value="conductors" className="max-[360px]:px-1">Conductors</TabsTrigger>
+              <TabsTrigger value="projects" className="max-[360px]:px-1">Projects</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        ) : <div className="flex-1" />}
         <DropdownMenu modal={false}>
           <Hint label="Project actions">
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label="Project actions" className="text-muted-foreground"><MenuIcon /></Button>
             </DropdownMenuTrigger>
           </Hint>
-          <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={(e) => e.preventDefault()}>
+          <DropdownMenuContent align="end" className="w-56 max-w-(--radix-dropdown-menu-content-available-width)" onCloseAutoFocus={(e) => e.preventDefault()}>
             <DropdownMenuItem onSelect={go(openNewProjectDialog)}><FolderPlusIcon /> New project</DropdownMenuItem>
             <DropdownMenuItem onSelect={go(openAdoptProjectDialog)}><FolderInputIcon /> Add existing directory</DropdownMenuItem>
             <DropdownMenuItem onSelect={go(() => openWorkspaceDialog(null))}><LayersIcon /> New workspace</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={go(openCosts)}><BarChart3Icon /> Costs</DropdownMenuItem>
+            {hostViews && <DropdownMenuSeparator />}
+            {hostViews && <DropdownMenuItem onSelect={go(openCosts)}><BarChart3Icon /> Costs</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -173,7 +180,7 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
 
       <Footer mobile={mobile} />
 
-      {!mobile && (
+      {!mobile && !page && (
         <div
           {...handleProps}
           className={cn('absolute inset-y-0 -right-1 z-10', RESIZE_HANDLE_CLASS)}
@@ -194,6 +201,8 @@ function ThemeButton() {
 }
 
 function Footer({ mobile }: { mobile: boolean }) {
+  const page = useSidebarPage();
+  const themeShown = useThemeToggleShown();
   const status = useStore(appStore, (s) => s.sidebarStatus);
   const connection = useStore(appStore, (s) => s.connection);
   const everDropped = useStore(appStore, (s) => s.everDropped);
@@ -218,8 +227,8 @@ function Footer({ mobile }: { mobile: boolean }) {
           <><LoaderCircleIcon className="size-3.5 animate-spin" /> Connecting…</>
         )}
       </div>
-      {!mobile && <SessionWidthControl />}
-      <ThemeButton />
+      {!mobile && !page && <SessionWidthControl />}
+      {themeShown && <ThemeButton />}
       <PowerMenu />
     </div>
   );

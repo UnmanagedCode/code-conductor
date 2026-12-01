@@ -130,20 +130,21 @@ function SpawnBody({ project, worktreeIntent }: { project: string; worktreeInten
 
   return (
     <form
-      className="grid gap-5"
+      className="grid grid-cols-[minmax(0,1fr)] gap-5"
       onSubmit={(e) => { e.preventDefault(); void spawn(); }}
     >
       <DialogHeader>
         <DialogTitle>New session</DialogTitle>
         <DialogDescription className="flex items-center gap-1.5">
-          in <span className="font-medium text-foreground">{project}</span>
-          {worktreeIntent && <span className="flex items-center gap-1 font-mono text-xs"><GitBranchIcon className="size-3" />{worktreeIntent}</span>}
+          <span className="shrink-0">in</span>
+          <span className="min-w-0 truncate font-medium text-foreground" title={project}>{project}</span>
+          {worktreeIntent && <span className="flex min-w-0 items-center gap-1 font-mono text-xs"><GitBranchIcon className="size-3 shrink-0" /><span className="truncate" title={worktreeIntent}>{worktreeIntent}</span></span>}
         </DialogDescription>
       </DialogHeader>
 
       <div className="grid gap-2">
         <Label>Model</Label>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Capability tier">
+        <div className="grid grid-cols-2 gap-2 max-[360px]:grid-cols-1 sm:grid-cols-4" role="radiogroup" aria-label="Capability tier">
           {tiers.map((t) => (
             <button
               key={t}
@@ -166,7 +167,7 @@ function SpawnBody({ project, worktreeIntent }: { project: string; worktreeInten
 
       <div className="grid gap-2">
         <Label>Mode</Label>
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Spawn mode">
+        <div className="grid grid-cols-2 gap-2 max-[360px]:grid-cols-1" role="radiogroup" aria-label="Spawn mode">
           {([
             ['plan', 'Plan & approve', 'Proposes a plan you approve first'],
             ['bypassPermissions', 'Code', 'Writes code and runs commands right away'],

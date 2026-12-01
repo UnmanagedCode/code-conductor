@@ -3,11 +3,17 @@
 // a section lead's block in it, Inactive) and switches a filter that hides it — once per selection, so a
 // group the user collapses afterwards stays collapsed. A selection whose
 // instance isn't listed yet (a resume in flight) is revealed when it appears.
+import { ApiError, apiFetch } from '@shared/http';
 import { appStore } from '@/state/app';
+import { lensAllowed } from '@/state/embed';
 import { on } from '@/app/events';
-import { deriveConductors } from '@shared/conductors';
-import { revealTarget } from './derive';
-import { setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
+import { deriveConductors, isLiveStatus } from '@shared/conductors';
+import type { Instance } from '@/state/types';
+import { placeKeyOf, revealTarget } from './derive';
+import { sessionLabel } from '@shared/promptPreview';
+import { clearQuery, textFilterStore } from './textFilterState';
+import { matchesAll, tokensOf, workspaceOf } from './textFilter';
+import { ensureSessions, sessionsCache, setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
 
 let lastActive: string | null = null;
 let pending: string | null = null;
@@ -29,16 +35,9 @@ function scheduleScroll() {
   });
 }
 
-function tryReveal() {
-  const { activeId, instances, projects, conductSessions } = appStore.get();
-  if (activeId !== lastActive) {
-    lastActive = activeId;
-    pending = activeId;
-  }
-  if (!pending) return;
-  const inst = instances.find((i) => i.id === pending);
-  if (!inst) return;
-  pending = null;
+/** Opens, in both lenses, what holds `inst`, and scrolls its rows into view. */
+function revealInstance(inst: Instance) {
+  const { instances, projects, conductSessions } = appStore.get();
   const conductors = deriveConductors({ conductRows: conductSessions, instances });
   const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter });
   if (t.workspace) setWorkspaceOpen(t.workspace, true);
@@ -51,7 +50,109 @@ function tryReveal() {
   scheduleScroll();
 }
 
+function tryReveal() {
+  const { activeId, instances } = appStore.get();
+  if (activeId !== lastActive) {
+    lastActive = activeId;
+    pending = activeId;
+  }
+  if (!pending) return;
+  const inst = instances.find((i) => i.id === pending);
+  if (!inst) return;
+  pending = null;
+  revealInstance(inst);
+}
+
 appStore.subscribe(tryReveal);
+
+let pendingSid: string | null = null;
+
+function tryRevealSession() {
+  if (!pendingSid) return;
+  const { instances, conductSessions } = appStore.get();
+  const carrying = instances.filter((i) => i.sessionId === pendingSid);
+  const inst = carrying.find((i) => isLiveStatus(i.status)) ?? carrying[0];
+  if (inst) {
+    pendingSid = null;
+    revealInstance(inst);
+    return;
+  }
+  // No instance carries it: an inactive conductor known only from its disk row sits in the Inactive group.
+  if (deriveConductors({ conductRows: conductSessions, instances }).inactive.some((c) => c.sessionId === pendingSid)) {
+    pendingSid = null;
+    sidebarStore.set({ inactiveOpen: true });
+    scheduleScroll();
+    return;
+  }
+  // A session on disk only (an exited worker) has a row only in the Projects lens, inside its project's groups.
+  if (!lensAllowed('projects')) {
+    pendingSid = null;
+    return;
+  }
+  if (diskTarget?.sid !== pendingSid) {
+    void locateOnDisk(pendingSid);
+    return;
+  }
+  const { sid, project, worktree } = diskTarget;
+  // On a cold sidebar the project list has not landed: stay pending, the list's arrival retries.
+  const listed = appStore.get().projects.find((p) => p.name === project);
+  if (!listed) return;
+  pendingSid = null;
+  diskTarget = null;
+  if (typeof listed.workspace === 'string' && listed.workspace.trim()) setWorkspaceOpen(listed.workspace.trim(), true);
+  if (worktree) setWorktreesOpen(project, true);
+  setSessionsOpen(placeKeyOf(project, worktree), true);
+  // An owner filter hides the row's project, so it gives way, as it does for a live session.
+  if (sidebarStore.get().filter !== '') setFilter('');
+  void ensureSessions(project, worktree).then(() => {
+    // A text query gives way only when it hides this row: the tree matches a row on its workspace, project, worktree,
+    // branch and label together (searchTree), so a query that still matches leaves the user's search alone.
+    const tokens = tokensOf(textFilterStore.get().query);
+    const row = sessionsCache.get(placeKeyOf(project, worktree))?.find((r) => r.sessionId === sid);
+    if (tokens.length > 0 && row) {
+      const wt = worktree ? listed.worktrees.find((w) => w.worktreeName === worktree) : null;
+      if (!matchesAll(tokens, [workspaceOf(listed), project, worktree, wt?.branch, sessionLabel(row)])) clearQuery();
+    }
+    scheduleScroll();
+  });
+}
+
+/** The place the pending session's disk row sits in, once looked up. */
+let diskTarget: { sid: string; project: string; worktree: string | null } | null = null;
+/** The pending session id already asked about, so a list change does not ask again. */
+let located: string | null = null;
+
+/** Looks up where the on-disk session `sid` lives. Not found (it may be listed later) keeps it pending; a failed read or a newer message drops this attempt, so the next message for it asks again. */
+async function locateOnDisk(sid: string) {
+  if (located === sid) return;
+  located = sid;
+  try {
+    const hit = await apiFetch<{ project: string; worktreeName: string | null } | null>(`/api/sessions/${encodeURIComponent(sid)}/locate`);
+    if (pendingSid !== sid) { located = null; return; }
+    if (!hit?.project) return;
+    diskTarget = { sid, project: hit.project, worktree: hit.worktreeName };
+    tryRevealSession();
+  } catch (e) {
+    located = null;
+    if (e instanceof ApiError && e.status === 404) { located = sid; return; }
+    if (pendingSid === sid) pendingSid = null;
+    if (!(e instanceof ApiError)) console.warn('reveal: locating the session failed:', e);
+  }
+}
+
+appStore.subscribe(tryRevealSession);
+
+/**
+ * Reveals session `sessionId` by id, whatever selection says (the sidebar page's host names the shown session): a live
+ * instance carrying it is preferred, else any listed one, else an inactive conductor row. A session no list carries yet
+ * is revealed when it appears, and a repeat for the same session opens what holds it again; `null` drops a pending one.
+ */
+export function revealSession(sessionId: string | null) {
+  pendingSid = sessionId;
+  located = null;
+  diskTarget = null;
+  tryRevealSession();
+}
 
 // A selection reveals even when it names the selected session: a click on the
 // selected row or its strip entry re-opens what the user collapsed on its path.

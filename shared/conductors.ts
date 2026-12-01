@@ -153,6 +153,11 @@ export function sessionFromInstance<I extends InstanceFields>(inst: I): Instance
   };
 }
 
+/** The top-level session of a spawn tree: a conducted session's recorded root (null when its lineage is broken), else the session itself. */
+export function rootSessionOf(s: { conducted?: boolean | null; rootSessionId?: string | null; sessionId?: string | null }): string | null {
+  return s.conducted ? s.rootSessionId ?? null : s.sessionId ?? null;
+}
+
 /** A conductor of its own: a conductor-project session no conductor spawned. A section lead (conducted, in `.conduct`) is a worker. */
 export function isTopLevelConductor(s: { project: string; conducted?: boolean | null }): boolean {
   return s.project === CONDUCT_PROJECT && !s.conducted;

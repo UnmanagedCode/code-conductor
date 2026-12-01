@@ -1,0 +1,219 @@
+// @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+// Pins A7: `activeSession` from the host highlights every row carrying that session id with the active-row style, opens its
+// conductor (and section lead, and the Inactive group for an inactive conductor) and scrolls the row into view; a session
+// listed later is highlighted once listed; `null` clears; and it selects nothing — activeId stays null, no viewed mark.
+import '@/test/browserHash';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/react';
+
+vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: vi.fn(), send: vi.fn() }));
+vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
+
+import { send } from '@shared/ws';
+import { appStore } from '@/state/app';
+import { proj, wt, conductor, el, rowOf, sectionLeadFleet, stripEntryOf, worker, type Fleet } from '@/test/sidebarFleet';
+import { settle } from '@/test/settle';
+import { endPage, mountPage, type Page } from './test/sidebarPage';
+import { sidebarStore } from './state';
+import { setQuery, textFilterStore } from './textFilterState';
+
+const scrolled = vi.fn();
+beforeEach(() => {
+  scrolled.mockReset();
+  // happy-dom has no layout and no scrollIntoView: record which element the page scrolls.
+  (HTMLElement.prototype as any).scrollIntoView = function (this: HTMLElement) { scrolled(this); };
+});
+afterEach(() => { delete (HTMLElement.prototype as any).scrollIntoView; endPage(); });
+
+const fleet = (): Fleet => {
+  const f = sectionLeadFleet();
+  f.instances.push(conductor('D', { status: 'exited', title: 'Dead conductor' }), conductor('N', { title: 'Needs you', awaitingUser: 'question', awaitingUserSource: 'tool' }));
+  f.conductSessions.push({ sessionId: 'D', firstPrompt: 'dead conductor', lastActivity: 20 });
+  return f;
+};
+const activeSession = async (page: Page, sessionId: string | null) => {
+  page.host.deliver({ cc: 1, type: 'activeSession', sessionId });
+  await act(async () => {});
+  await settle();
+};
+const isActive = (sid: string) => rowOf(sid)?.getAttribute('data-active') === 'true';
+const conductorActive = (sid: string) => document.querySelector(`[data-conductor="${sid}"] > [data-row]`)?.getAttribute('data-active') === 'true';
+
+describe('activeSession (A7)', () => {
+  it('highlights a worker, opens its conductor and scrolls its row into view', async () => {
+    const page = await mountPage('?view=sidebar', { f: fleet() });
+    expect(el('[data-conductor="L"] [data-conductor-tree]'), 'precondition: the conductor is collapsed').toBeNull();
+    await activeSession(page, 'LW');
+    expect(isActive('LW')).toBe(true);
+    expect(sidebarStore.get().expandedConductors).toContain('L');
+    expect(scrolled.mock.calls.map(([e]) => e)).toContain(rowOf('LW'));
+  });
+
+  it('opens a section lead\'s block for a worker it owns', async () => {
+    const page = await mountPage('?view=sidebar', { f: fleet() });
+    await activeSession(page, 'SW');
+    expect(isActive('SW')).toBe(true);
+    expect(sidebarStore.get().expandedConductors).toEqual(expect.arrayContaining(['L', 'SL']));
+  });
+
+  it('highlights a conductor row, and a Strip entry that carries the session', async () => {
+    const page = await mountPage('?view=sidebar', { f: fleet() });
+    await activeSession(page, 'N');
+    expect(conductorActive('N')).toBe(true);
+    expect(stripEntryOf('N').getAttribute('data-active')).toBe('true');
+    expect(conductorActive('L')).toBe(false);
+  });
+
+  it('opens the Inactive group for an inactive conductor', async () => {
+    const page = await mountPage('?view=sidebar', { f: fleet() });
+    expect(sidebarStore.get().inactiveOpen).toBe(false);
+    await activeSession(page, 'D');
+    expect(sidebarStore.get().inactiveOpen).toBe(true);
+    expect(conductorActive('D')).toBe(true);
+  });
+
+  it('highlights the row in the Projects lens too', async () => {
+    const page = await mountPage('?view=sidebar', { f: fleet(), lens: 'projects' });
+    await activeSession(page, 'HS');
+    expect(isActive('HS')).toBe(true);
+  });
+
+  it('a session listed later is highlighted and revealed once listed', async () => {
+    const f = fleet();
+    const late = worker('LATE', 'L', 'alpha');
+    const page = await mountPage('?view=sidebar', { f });
+    await activeSession(page, 'LATE');
+    expect(rowOf('LATE'), 'not listed yet').toBeNull();
+    await act(async () => { appStore.set({ instances: [...appStore.get().instances, { ...late, lastResponseAt: 1 }] }); });
+    await settle();
+    expect(isActive('LATE')).toBe(true);
+    expect(sidebarStore.get().expandedConductors).toContain('L');
+  });
+
+  it('null clears the highlight', async () => {
+    const page = await mountPage('?view=sidebar', { f: fleet() });
+    await activeSession(page, 'LW');
+    expect(isActive('LW')).toBe(true);
+    await activeSession(page, null);
+    expect(document.querySelector('[data-active="true"]')).toBeNull();
+  });
+
+  it('selects nothing and, with the viewed marker running over an unviewed turn, subscribes to nothing and marks nothing viewed', async () => {
+    // LW has a turn end nobody has seen: had the message selected it, the visible session pane would mark it viewed.
+    const f = fleet();
+    f.instances = f.instances.map((i) => (i.sessionId === 'LW' ? { ...i, turnEndSeq: 1, viewedSeq: 0 } : i));
+    expect(document.visibilityState, 'precondition: the tab is visible').toBe('visible');
+    const page = await mountPage('?view=sidebar', { f });
+    await activeSession(page, 'LW');
+    expect(appStore.get().activeId).toBeNull();
+    expect(send).not.toHaveBeenCalledWith('subscribe', expect.anything());
+    expect(page.calls.filter((c) => c.method === 'POST')).toEqual([]);
+    expect(location.hash).toBe('');
+  });
+
+  it('ignores a message that is not the parent\'s', async () => {
+    const page = await mountPage('?view=sidebar', { f: fleet() });
+    page.host.deliver({ cc: 1, type: 'activeSession', sessionId: 'LW' }, { origin: 'https://evil.example' });
+    await settle();
+    expect(document.querySelector('[data-active="true"]')).toBeNull();
+  });
+});
+
+describe('a disk-only project session (C1)', () => {
+  const diskFleet = (): Fleet => ({
+    projects: [proj('solo', { workspace: 'Acme', isGitRepo: true, worktrees: [wt('solo-a', { sessions: { count: 1, lastActivity: 1 } })] })],
+    workspaces: ['Acme'], instances: [], conductSessions: [], conductorSpawns: {},
+  });
+  const routes = {
+    'GET /api/sessions/DISK1/locate': () => ({ json: { project: 'solo', worktreeName: 'solo-a', archived: false } }),
+    'GET /api/projects/solo/worktrees/solo-a/sessions': () => ({ json: [{ sessionId: 'DISK1', firstPrompt: 'exited worker', lastActivity: 1 }] }),
+    'GET /api/projects/solo/sessions': () => ({ json: [] }),
+  };
+
+  it('is revealed in the Projects lens: its workspace, worktrees and sessions groups open, and the row is highlighted and scrolled to', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    expect(rowOf('DISK1'), 'precondition: the row sits in a collapsed group').toBeNull();
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+    expect(scrolled.mock.calls.map(([e]) => e)).toContain(rowOf('DISK1'));
+  });
+
+  it('a Conductors-only page has no row for it: nothing is highlighted, nothing is fetched, nothing throws', async () => {
+    // A sid no other test used, so only the lens gate can keep the lookup away.
+    const page = await mountPage('?view=sidebar&lenses=conductors', { f: diskFleet(), routes: { ...routes, 'GET /api/sessions/DISK2/locate': () => ({ json: { project: 'solo', worktreeName: 'solo-a', archived: false } }) } });
+    await activeSession(page, 'DISK2');
+    await settle();
+    expect(document.querySelector('[data-active="true"]')).toBeNull();
+    expect(page.calls.filter((c) => c.url.endsWith('/locate'))).toEqual([]);
+  });
+
+  it('an unknown session leaves the page as it was', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes: { 'GET /api/sessions/NOPE/locate': () => ({ status: 404, json: {} }) } });
+    await activeSession(page, 'NOPE');
+    await settle();
+    expect(document.querySelector('[data-active="true"]')).toBeNull();
+  });
+
+  it('a failed lookup is retried by the next message for the same session (CR3)', async () => {
+    let calls = 0;
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes: { ...routes, 'GET /api/sessions/DISK1/locate': () => (++calls === 1 ? { status: 500, json: { error: 'boom' } } : { json: { project: 'solo', worktreeName: 'solo-a', archived: false } }) } });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(rowOf('DISK1'), 'the first lookup failed').toBeNull();
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('a repeat for the same session re-opens the groups the user collapsed (CR3)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+    await act(async () => { sidebarStore.set({ expandedWorktrees: [], collapsedSessions: ['solo:solo-a'] }); });
+    await settle();
+    expect(rowOf('DISK1'), 'precondition: collapsed').toBeNull();
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('clears a filter that hides the session\'s project (CR4)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', ui: { filter: 'hand' }, routes });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(sidebarStore.get().filter).toBe('');
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('keeps a text query that does not hide the session (CR4)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    await act(async () => { setQuery('exited'); });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(textFilterStore.get().query).toBe('exited');
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('clears a text query that hides the session (CR4)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    await act(async () => { setQuery('zzz-no-match'); });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(textFilterStore.get().query).toBe('');
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('a message that arrives before the projects land reveals and scrolls once they do (CR5)', async () => {
+    const f = diskFleet();
+    const page = await mountPage('?view=sidebar', { f: { ...f, projects: [] }, lens: 'projects', routes });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(scrolled).not.toHaveBeenCalled();
+    await act(async () => { appStore.set({ projects: f.projects }); });
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+    expect(scrolled.mock.calls.map(([e]) => e)).toContain(rowOf('DISK1'));
+  });
+});

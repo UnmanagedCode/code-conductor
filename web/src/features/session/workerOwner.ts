@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { useStore } from '@/state/createStore';
 import { appStore } from '@/state/app';
 import type { Instance } from '@/state/types';
-import { CONDUCT_PROJECT, deriveConductors, directOwnerOf, isLiveStatus, ownerLabel } from '@shared/conductors';
+import { CONDUCT_PROJECT, deriveConductors, directOwnerOf, isLiveStatus, ownerLabel, rootSessionOf } from '@shared/conductors';
 import { selectInstance } from '@/app/controller';
 import { resumeSession } from '@/app/sessionActions';
 import { promptSendable } from '@/features/composer/send';
@@ -23,7 +23,7 @@ function deadWorkerRoot(inst: Instance, instances: readonly Instance[]): string 
   if (isLiveStatus(inst.status) || !inst.callerInstanceId) return null;
   const spawner = instances.find((i) => i.id === inst.callerInstanceId);
   if (!spawner?.sessionId) return null;
-  return (spawner.conducted ? spawner.rootSessionId : spawner.sessionId) ?? null;
+  return rootSessionOf(spawner);
 }
 
 export function workerOwnerOf(inst: Instance, { instances, conductRows }: { instances: readonly Instance[]; conductRows: readonly any[] }): WorkerOwner {

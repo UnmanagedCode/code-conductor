@@ -1,6 +1,7 @@
 // UI-only state that is not part of the server's data: the mobile drawer,
 // the sidebar lens, and per-session view toggles.
 import { createStore } from '@/state/createStore';
+import { lensAllowed, sidebarPage } from '@/state/embed';
 
 const LENS_KEY = 'code-conductor:sidebar-lens';
 
@@ -30,8 +31,11 @@ export function setCallUsageShown(sid: string | null | undefined, on: boolean) {
   uiStore.set({ callUsageShown: next });
 }
 
+/** Switches the sidebar lens; the stored choice is written outside the sidebar page only, which offers fewer lenses and keeps the choice in memory. */
 export function setLens(lens: 'conductors' | 'projects') {
+  if (!lensAllowed(lens)) return;
   uiStore.set({ lens });
+  if (sidebarPage()) return;
   try { localStorage.setItem(LENS_KEY, lens); } catch { /* storage unavailable */ }
 }
 

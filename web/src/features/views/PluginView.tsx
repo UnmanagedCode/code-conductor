@@ -9,16 +9,16 @@ import * as React from 'react';
 import { LoaderCircleIcon, Maximize2Icon, MenuIcon, PanelRightCloseIcon, PanelRightIcon, PanelRightOpenIcon, PlugIcon, RotateCwIcon, XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useSignal, useStore } from '@/state/createStore';
+import { useStore } from '@/state/createStore';
 import { useRoute } from '@/state/route';
 import { useFocusMode } from '@/state/focus';
 import { closeSidebarOnMobile, uiStore } from '@/app/ui';
-import { pluginsChangedSignal, pluginsChangeStore } from '@/features/settings/pluginsSignal';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { RESIZE_HANDLE_CLASS, useResizableWidth } from '@/lib/useResizableWidth';
 import { leaveView, useEscapeToClose } from './ViewShell';
 import { AppSwitcher, exitToConductor } from './AppSwitcher';
-import { appLabel, catalogStore, hashMirror, overlayStore, pluginFrames, refreshCatalog } from './plugins';
+import { appLabel, catalogStore, hashMirror, overlayStore, pluginFrames } from './plugins';
+import { useCatalogRead } from './useCatalogRead';
 import { DOCK_PANEL_DEFAULT_WIDTH, DOCK_PANEL_MIN_WIDTH, DOCK_RAIL_WIDTH, dockLayout, maxPanel } from './dockLayout';
 import { collapseFullView, DOCK_WIDTH_STORAGE_KEY, dockBesideStore, dockCollapsedStore, dockFullView, dockModeStore, dockMirror, dockStore, expandDock, followFrameLink, setDockCollapsed } from './dock';
 import { cn } from '@/lib/utils';
@@ -56,7 +56,6 @@ export function PluginView() {
   const desktop = useMediaQuery(WIDE_QUERY);
   const focus = useFocusMode();
   const available = useAvailableWidth(columnRef);
-  const pluginsRev = useSignal(pluginsChangedSignal);
 
   // Before the first measurement the window bounds the handle (the layout still treats null as fitting).
   const room = available ?? window.innerWidth;
@@ -103,12 +102,8 @@ export function PluginView() {
     if (routeFull) closeSidebarOnMobile();
   }, [shownId, subpath, routeFull]);
 
-  // The column owns the switcher's catalog read: it is mounted in every shell, sidebar or none. It reads on mount and
-  // on each Settings → Plugins action, which also evicts stale resident frames.
-  React.useEffect(() => {
-    void refreshCatalog();
-    if (pluginsRev !== 0) void pluginFrames.reconcile(pluginsChangeStore.get().lastChange);
-  }, [pluginsRev]);
+  // The column owns the switcher's catalog read: it is mounted in every shell, sidebar or none.
+  useCatalogRead();
 
   // A keyboard activation hands focus to the control that replaces the pressed one; otherwise it would sit in the inert section.
   const focusAfter = React.useRef<'rail' | 'bar' | null>(null);

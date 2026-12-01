@@ -12,7 +12,9 @@ import { ConfirmHost, ToastHost } from '@/ui/feedback';
 import { ErrorBoundary, RegionFallback } from '@/ui/ErrorBoundary';
 import { TOAST_EDGE_GAP } from '@/ui/toastLayout';
 import { useSidebarless } from '@/state/focus';
+import { useSidebarPage } from '@/state/embed';
 import { AppSidebar } from '@/features/sidebar/AppSidebar';
+import { SidebarPage } from '@/features/sidebar/SidebarPage';
 import { keepFilterEscape } from '@/features/sidebar/FilterBar';
 import { SessionView } from '@/features/session/SessionView';
 import { PluginView } from '@/features/views/PluginView';
@@ -90,38 +92,43 @@ function AppShell() {
   const theme = useStore(themeStore, (s) => s.resolved);
   const columnFull = useStore(dockModeStore, (s) => s.mode === 'full');
   const sidebarless = useSidebarless();
+  const sidebarPage = useSidebarPage();
   return (
     <TooltipProvider delayDuration={400}>
       {/* Positioned: the backstop clip for an absolutely positioned box that no positioned pane or wrapper captures, so none can lengthen the page. */}
       <div className={`relative flex ${SHELL_BOX} overflow-hidden bg-background`}>
-        {/* Focus mode (a headless run, a `--replay`, or a `?focus=<sid>` page): one session, no sidebar to pick another. */}
-        {!sidebarless && (
+        {sidebarPage ? <SidebarPage /> : (
           <>
-            <div className="hidden shrink-0 md:flex">
-              <ErrorBoundary fallback={sidebarFallback('w-72 flex-none border-r border-sidebar-border bg-sidebar')}>
-                <AppSidebar />
-              </ErrorBoundary>
+            {/* Focus mode (a headless run, a `--replay`, or a `?focus=<sid>` page): one session, no sidebar to pick another. */}
+            {!sidebarless && (
+              <>
+                <div className="hidden shrink-0 md:flex">
+                  <ErrorBoundary fallback={sidebarFallback('w-72 flex-none border-r border-sidebar-border bg-sidebar')}>
+                    <AppSidebar />
+                  </ErrorBoundary>
+                </div>
+                <Sheet open={sidebarOpen} onOpenChange={(o) => uiStore.set({ sidebarOpen: o })}>
+                  <SheetContent side="left" className="w-[88%] max-w-sm gap-0 p-0 md:hidden" onOpenAutoFocus={focusContent} onEscapeKeyDown={keepFilterEscape}>
+                    <SheetTitle className="sr-only">Navigation</SheetTitle>
+                    <ErrorBoundary fallback={sidebarFallback()}>
+                      <AppSidebar mobile />
+                    </ErrorBoundary>
+                  </SheetContent>
+                </Sheet>
+              </>
+            )}
+            <div className="flex min-w-0 flex-1 flex-col">
+              <ResumeBanner />
+              <div className="flex min-h-0 min-w-0 flex-1">
+                {/* Hidden, still mounted, while the plugin column fills the row (a split too narrow to fit shows over the session). */}
+                <div className="contents" hidden={columnFull}>
+                  <MainPane />
+                </div>
+                <PluginView />
+              </div>
             </div>
-            <Sheet open={sidebarOpen} onOpenChange={(o) => uiStore.set({ sidebarOpen: o })}>
-              <SheetContent side="left" className="w-[88%] max-w-sm gap-0 p-0 md:hidden" onOpenAutoFocus={focusContent} onEscapeKeyDown={keepFilterEscape}>
-                <SheetTitle className="sr-only">Navigation</SheetTitle>
-                <ErrorBoundary fallback={sidebarFallback()}>
-                  <AppSidebar mobile />
-                </ErrorBoundary>
-              </SheetContent>
-            </Sheet>
           </>
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <ResumeBanner />
-          <div className="flex min-h-0 min-w-0 flex-1">
-            {/* Hidden, still mounted, while the plugin column fills the row (a split too narrow to fit shows over the session). */}
-            <div className="contents" hidden={columnFull}>
-              <MainPane />
-            </div>
-            <PluginView />
-          </div>
-        </div>
       </div>
       <LazyDialogsHost />
       <ConfirmHost />

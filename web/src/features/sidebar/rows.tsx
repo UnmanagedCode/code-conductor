@@ -16,6 +16,8 @@ import { selectInstance } from '@/app/controller';
 import { closeSidebarOnMobile } from '@/app/ui';
 import { openProjectRemoteDialog } from '@/features/dialogs/api';
 import { openCommits } from '@/features/views/api';
+import { useHostViews } from '@/state/embed';
+import { useHostActiveSid } from './hostActive';
 import { dotState, type SessionItem } from './derive';
 import { useAgoTick } from './state';
 import { Highlight } from './Highlight';
@@ -156,7 +158,8 @@ export function SessionRow({ session, projectName, worktreeName, activeId, unrea
   const label = sessionLabel(session);
   const status = session.instanceDisplayStatus ?? session.instanceStatus ?? 'offline';
   const live = !!session.instanceId;
-  const active = live && session.instanceId === activeId;
+  const hostSid = useHostActiveSid();
+  const active = (live && session.instanceId === activeId) || (hostSid !== null && session.sessionId === hostSid);
   const title = (session.title ?? '').trim();
   const preview = promptPreview(session.firstPrompt);
   const tooltip = [session.sessionId, title && preview ? preview : null, owner ? `conductor: ${ownerTitle?.(owner) ?? owner}` : null].filter(Boolean).join('\n');
@@ -256,12 +259,13 @@ export function ProjectRow({ project: p, liveCount = 0, meta, menu, highlight }:
   const unreachable = (p.systemUnreachable as string | null) || null;
   const ms = p.mergeStatus;
   const systemClickable = remote && !unreachable;
+  const hostViews = useHostViews();
   const where = p.remoteId ? `remote '${p.remoteId}' of system '${p.system}'` : `system '${p.system}'`;
   const systemTitle = unreachable
     ?? `This project's tree, git repo and commands live on ${where} at ${p.path}. A worker session runs the claude CLI here and redirects its shell and file tools there.${systemClickable ? ' Click to change which target it is on.' : ''}`;
   return (
     <div className="group/row flex min-h-8 items-center gap-1 rounded-md pr-1 hover:bg-sidebar-accent" data-project-row={p.name}>
-      {p.isGitRepo === true ? (
+      {p.isGitRepo === true && hostViews ? (
         <IconAction label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(p.name); }}>
           <FolderGit2Icon className="size-4" />
         </IconAction>
@@ -307,6 +311,7 @@ export function WorktreeHead({ project, wt, owner = null, ownerTitle, dim = fals
   project: string; wt: Worktree; owner?: string | null; ownerTitle?: (sid: string) => string; dim?: boolean; chevron?: React.ReactNode; menu?: React.ReactNode; highlight?: string[];
 }) {
   const ms = wt.mergeStatus;
+  const hostViews = useHostViews();
   return (
     <div
       className={cn('group/row flex min-h-8 items-center gap-1 rounded-md pr-1 hover:bg-sidebar-accent', owner && OWNER_BAR, dim && 'opacity-70')}
@@ -315,9 +320,11 @@ export function WorktreeHead({ project, wt, owner = null, ownerTitle, dim = fals
       data-worktree-row={wt.worktreeName}
     >
       {chevron}
-      <IconAction label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(project, wt.worktreeName); }}>
-        <GitBranchIcon className="size-3.5" />
-      </IconAction>
+      {hostViews ? (
+        <IconAction label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(project, wt.worktreeName); }}>
+          <GitBranchIcon className="size-3.5" />
+        </IconAction>
+      ) : null}
       <span className="min-w-0 truncate font-mono text-xs" title={`${wt.branch ?? ''}\nfrom ${wt.baseBranch} @ ${wt.baseSha?.slice(0, 12) ?? '?'}`}>
         <Highlight text={wt.worktreeName} tokens={highlight} />
       </span>

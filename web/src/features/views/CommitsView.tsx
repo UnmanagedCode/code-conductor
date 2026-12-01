@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useStore } from '@/state/createStore';
+import { useRoute } from '@/state/route';
 import { themeStore } from '@/app/theme';
 import { mergeWorktree, setWorktreeLock, syncWorktree, type WorktreeTarget } from '@/app/sessionActions';
 import { cn } from '@/lib/utils';
@@ -133,7 +134,9 @@ export function CommitList({ data, apiBase, onOpen }: {
 
 /** A project's (or a worktree checkout's) commit history, with Review / Sync / Merge / Lock for a worktree. */
 export function CommitsView() {
-  const params = useStore(viewStore, (s) => s.commits);
+  // A `#commits/<project>[/<worktree>]` route names its history itself; plain `#commits` reads what openCommits stored.
+  const stored = useStore(viewStore, (s) => s.commits);
+  const params = useRoute().commits ?? stored;
   const project = params?.project ?? null;
   const worktree = params?.worktree ?? null;
   const apiBase = project ? commitsApiBase(project, worktree) : '';

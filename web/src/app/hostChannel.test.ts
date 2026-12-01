@@ -1,0 +1,189 @@
+// Pins A10 (an unframed page, or one framed in neither mode, adds no listener and posts nothing) and A11 (the trust
+// rules: explicit targetOrigin never '*', an unknown origin posts nothing with one warning, an incoming message is
+// acted on only from the parent's origin with the cc:1 envelope, an accepted type and well-formed fields).
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { frameAs, unframe, HOST_ORIGIN } from '@/test/embedHost';
+import { postToHost, onHostMessage, parseHostMessage, resolveParentOrigin, readPageEmbed, startHostChannel } from './hostChannel';
+
+afterEach(() => unframe());
+
+describe('resolveParentOrigin (A11)', () => {
+  it('takes ancestorOrigins[0] when the browser reports one', () => {
+    expect(resolveParentOrigin({ ancestorOrigins: ['https://a.example', 'https://b.example'], readParentOrigin: () => 'https://other.example' })).toBe('https://a.example');
+  });
+  it('reads a same-origin parent when the browser has no ancestorOrigins', () => {
+    expect(resolveParentOrigin({ ancestorOrigins: undefined, readParentOrigin: () => 'https://p.example' })).toBe('https://p.example');
+  });
+  it('fails closed on an opaque report, even when the parent happens to be readable', () => {
+    expect(resolveParentOrigin({ ancestorOrigins: ['null'], readParentOrigin: () => { throw new Error('SecurityError'); } })).toBeNull();
+    expect(resolveParentOrigin({ ancestorOrigins: ['null'], readParentOrigin: () => 'https://p.example' })).toBeNull();
+  });
+  it('reads the parent only when the browser reports no ancestors', () => {
+    expect(resolveParentOrigin({ ancestorOrigins: [], readParentOrigin: () => 'https://p.example' })).toBe('https://p.example');
+  });
+  it('is null for an unreadable parent', () => {
+    expect(resolveParentOrigin({ ancestorOrigins: undefined, readParentOrigin: () => { throw new Error('SecurityError'); } })).toBeNull();
+    expect(resolveParentOrigin({ ancestorOrigins: [], readParentOrigin: () => 'null' })).toBeNull();
+  });
+});
+
+describe('outgoing (A11)', () => {
+  it('posts to the parent with its origin as the explicit target, never *', () => {
+    const host = frameAs('?view=sidebar');
+    postToHost('openSession', { sessionId: 's1', rootSessionId: 's1' });
+    expect(host.posted).toEqual([{ msg: { cc: 1, type: 'openSession', sessionId: 's1', rootSessionId: 's1' }, origin: HOST_ORIGIN }]);
+  });
+
+  it('posts nothing and warns once when the parent origin is unknown', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const host = frameAs('?view=sidebar', { ancestorOrigin: null });
+    // The stand-in parent's location is unreadable, as a cross-origin parent's is.
+    postToHost('openSession', { sessionId: 's1', rootSessionId: 's1' });
+    postToHost('openSession', { sessionId: 's2', rootSessionId: 's2' });
+    expect(host.posted).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('incoming (A11)', () => {
+  const good = { cc: 1, type: 'activeSession', sessionId: 's1' };
+
+  it('delivers a well-formed message from the parent once', () => {
+    const host = frameAs('?view=sidebar');
+    const seen: unknown[] = [];
+    const off = onHostMessage('activeSession', (m) => seen.push(m));
+    host.deliver(good);
+    off();
+    expect(seen).toEqual([{ type: 'activeSession', sessionId: 's1' }]);
+  });
+
+  it('accepts a null sessionId for activeSession', () => {
+    const host = frameAs('?view=sidebar');
+    const seen: unknown[] = [];
+    const off = onHostMessage('activeSession', (m) => seen.push(m));
+    host.deliver({ cc: 1, type: 'activeSession', sessionId: null });
+    off();
+    expect(seen).toEqual([{ type: 'activeSession', sessionId: null }]);
+  });
+
+  it('ignores an untrusted event even with the parent as source and the host\'s origin (a same-origin script can forge both)', () => {
+    const host = frameAs('?view=sidebar');
+    const seen: unknown[] = [];
+    const off = onHostMessage('activeSession', (m) => seen.push(m));
+    host.deliver(good, { trusted: false });
+    off();
+    expect(seen).toEqual([]);
+  });
+
+  it.each([
+    ['a wrong source', good, { source: { postMessage() {} } }],
+    ['a null source', good, { source: null }],
+    ['a wrong origin', good, { origin: 'https://evil.example' }],
+    ['a missing envelope', { type: 'activeSession', sessionId: 's1' }, {}],
+    ['a wrong envelope version', { cc: 2, type: 'activeSession', sessionId: 's1' }, {}],
+    ['an unknown type', { cc: 1, type: 'nope', sessionId: 's1' }, {}],
+    ['the other page\'s type', { cc: 1, type: 'showSession', sessionId: 's1' }, {}],
+    ['a non-string sessionId', { cc: 1, type: 'activeSession', sessionId: 5 }, {}],
+    ['an empty sessionId', { cc: 1, type: 'activeSession', sessionId: '' }, {}],
+    ['a traversal sessionId', { cc: 1, type: 'activeSession', sessionId: '../x' }, {}],
+    ['a missing sessionId', { cc: 1, type: 'activeSession' }, {}],
+    ['a non-object', 'activeSession', {}],
+  ])('ignores %s', (_name, data, over) => {
+    const host = frameAs('?view=sidebar');
+    const seen: unknown[] = [];
+    const shown: unknown[] = [];
+    // Both handlers are registered: a sidebar page dispatches `showSession` to nobody, even to a handler that is there.
+    const off = onHostMessage('activeSession', (m) => seen.push(m));
+    const offShown = onHostMessage('showSession', (m) => shown.push(m));
+    host.deliver(data, over);
+    off();
+    offShown();
+    expect(seen).toEqual([]);
+    expect(shown).toEqual([]);
+  });
+
+  it('a focus page accepts showSession, not activeSession, and a null id is malformed there', () => {
+    const host = frameAs('?focus=root-1');
+    const shown: unknown[] = [];
+    const active: unknown[] = [];
+    const a = onHostMessage('showSession', (m) => shown.push(m));
+    const b = onHostMessage('activeSession', (m) => active.push(m));
+    host.deliver({ cc: 1, type: 'activeSession', sessionId: 's1' });
+    host.deliver({ cc: 1, type: 'showSession', sessionId: null });
+    host.deliver({ cc: 1, type: 'showSession', sessionId: 's2' });
+    a(); b();
+    expect(active).toEqual([]);
+    expect(shown).toEqual([{ type: 'showSession', sessionId: 's2' }]);
+  });
+
+  it('a message arriving when the origin cannot be resolved is ignored', () => {
+    const host = frameAs('?view=sidebar', { ancestorOrigin: null });
+    const seen: unknown[] = [];
+    const off = onHostMessage('activeSession', (m) => seen.push(m));
+    host.deliver(good, { origin: HOST_ORIGIN });
+    off();
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('outgoing types belong to the current page (C3)', () => {
+  it('a sidebar page posts openSession and openView, never sessionShown', () => {
+    const host = frameAs('?view=sidebar');
+    postToHost('sessionShown', { sessionId: 's1', rootSessionId: 's1' });
+    postToHost('openView', { route: '#costs' });
+    expect(host.posted.map((p) => p.msg.type)).toEqual(['openView']);
+  });
+
+  it('a focus page posts sessionShown, never openSession or openView', () => {
+    const host = frameAs('?focus=root-1');
+    postToHost('openSession', { sessionId: 's1', rootSessionId: 's1' });
+    postToHost('openView', { route: '#costs' });
+    postToHost('sessionShown', { sessionId: 's1', rootSessionId: 's1' });
+    expect(host.posted.map((p) => p.msg.type)).toEqual(['sessionShown']);
+  });
+});
+
+describe('parseHostMessage', () => {
+  it('returns the typed message, or null', () => {
+    expect(parseHostMessage({ cc: 1, type: 'showSession', sessionId: 'a-1', extra: true }, ['showSession'])).toEqual({ type: 'showSession', sessionId: 'a-1' });
+    expect(parseHostMessage({ cc: 1, type: 'showSession', sessionId: 'a-1' }, ['activeSession'])).toBeNull();
+    expect(parseHostMessage(null, ['showSession'])).toBeNull();
+  });
+});
+
+describe('neither mode (A10)', () => {
+  it('an unframed page adds no message listener and posts nothing', () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const post = vi.spyOn(window, 'postMessage');
+    history.replaceState(null, '', '/?view=sidebar');
+    // Not framed: window.parent is the window itself.
+    readPageEmbed();
+    const stop = startHostChannel();
+    postToHost('openSession', { sessionId: 's1', rootSessionId: 's1' });
+    stop();
+    expect(add.mock.calls.filter(([t]) => t === 'message')).toEqual([]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('a framed page in neither mode (no ?view=sidebar, no focus) adds no message listener', () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const host = frameAs('?other=1');
+    expect(add.mock.calls.filter(([t]) => t === 'message')).toEqual([]);
+    postToHost('openSession', { sessionId: 's1', rootSessionId: 's1' });
+    expect(host.posted).toEqual([]);
+  });
+
+  it('a framed page whose server turns out to be in focus starts listening then', async () => {
+    const { setFocus } = await import('@shared/focus');
+    const host = frameAs('?other=1');
+    const shown: unknown[] = [];
+    const off = onHostMessage('showSession', (m) => shown.push(m));
+    host.deliver({ cc: 1, type: 'showSession', sessionId: 's2' });
+    expect(shown).toEqual([]);
+    setFocus({ sessionId: 'root-1' });
+    host.deliver({ cc: 1, type: 'showSession', sessionId: 's2' });
+    off();
+    setFocus(null);
+    expect(shown).toEqual([{ type: 'showSession', sessionId: 's2' }]);
+  });
+});

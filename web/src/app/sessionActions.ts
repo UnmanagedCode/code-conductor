@@ -7,10 +7,12 @@ import { readSessionAnchor, writeSessionAnchor } from '@shared/anchor';
 import { sessionViewOnly } from '@shared/viewOnly';
 import { appStore, activeInstance } from '@/state/app';
 import { syncRoute } from '@/state/route';
+import { sidebarPage } from '@/state/embed';
 import type { Instance, PostWorktreeHook, Project } from '@/state/types';
 import { confirmDialog, toast } from '@/ui/feedback';
 import { ensureSubscribed, openEndedSession, refreshInstances, refreshProjects, selectInstance } from './controller';
 import { emit } from './events';
+import { handOffSession } from './sessionHandoff';
 import { hookOutputTail, hookResultLabel } from './hookResult';
 import { hookFailed } from '@shared/worktreeHook';
 import { beginGesture, gestureOvertaken } from './gestures';
@@ -56,6 +58,8 @@ export function loadSessions(projectName: string, worktreeName?: string | null) 
 export async function resumeSession({
   projectName, worktreeName, sessionId, silent = false, gesture,
 }: { projectName: string; worktreeName?: string | null; sessionId: string; silent?: boolean; gesture?: number }) {
+  // The sidebar page resumes nothing: the host opens the session, before any POST or status line.
+  if (sidebarPage()) { void handOffSession(sessionId); return; }
   // A read-only session (shared/viewOnly.ts sessionViewOnly) opens in the Ended pane, never spawns.
   if (sessionViewOnly(sessionId)) { void openEndedSession({ sessionId, project: projectName, worktreeName: worktreeName ?? null }); return; }
   // Every resume is a user's (`gesture`: the token of the click that started it, else its own) and

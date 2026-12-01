@@ -6,6 +6,7 @@
 // The collapse flag (split shown as a rail) is its own per-browser key.
 import { createStore } from '@/state/createStore';
 import { parseHash, routeStore } from '@/state/route';
+import { sidebarPage } from '@/state/embed';
 import { on } from '@/app/events';
 import { openPlugin } from './api';
 import { leaveView, showActiveSession } from './ViewShell';
@@ -84,6 +85,7 @@ export const dockBesideStore = createStore<{ id: string | null }>({ id: null });
 
 /** Shows a plugin link's hash (already checked by `viewLinkHash`) in the dock and returns true; false when no dock shows or the switcher does not list its plugin, so the caller opens the full view. A rail expands. No route change, no history entry. */
 export function showLinkInDock(hash: string): boolean {
+  if (sidebarPage()) return false; // the sidebar page has no dock, and a persisted one must not capture the link
   if (dockBesideStore.get().id === null) return false;
   const { view, pluginId, pluginPath } = parseHash(hash);
   if (view !== 'plugin' || !pluginId || !catalogStore.get().apps.some((a) => a.id === pluginId)) return false;
@@ -110,6 +112,7 @@ export const dockMirror: RouteMirror = (id, path) => {
 
 /** The switcher's pick: the full view below md, from a plugin view, or with full remembered while no plugin shows expanded beside the session (a rail does not count); else split beside the session, closing a view that covers it. */
 export function selectApp(id: string, desktop: boolean) {
+  if (sidebarPage()) { openPlugin(id); return; } // handed to the host; never docked here
   const { view } = routeStore.get().route;
   if (!desktop || view === 'plugin' || (dockStore.get().mode === 'full' && (dockBesideStore.get().id === null || dockCollapsedStore.get().collapsed))) {
     openPlugin(id);

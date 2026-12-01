@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut } from '@/components/ui/dropdown-menu';
 import { useStore } from '@/state/createStore';
+import { useHostViews } from '@/state/embed';
 import { appLabel, catalogStore, type PluginMenuItem, type PluginRow } from './plugins';
 import { menuSections, openPluginForRow, pluginShortName, type RowScope } from './pluginMenu';
 import { PluginIcon } from './PluginIcon';
@@ -8,6 +9,9 @@ import { PluginIcon } from './PluginIcon';
 /** The plugin entries of a row ⋮: plugins with one item in this scope are flat entries (icon, trailing plugin tag) behind one separator; plugins with more keep a separator-led, labelled group each, after them. */
 export function PluginMenuItems({ scope, project, worktree }: { scope: PluginMenuItem['scope']; project: string; worktree: string | null }) {
   const apps = useStore(catalogStore, (s) => s.apps);
+  const hostViews = useHostViews();
+  // An entry only opens a plugin's page, a full-page destination the sidebar page shows only with host views.
+  if (!hostViews) return null;
   const { singles, groups } = menuSections(apps, scope);
   const row = { project, worktree };
   return (
@@ -40,7 +44,7 @@ function PluginEntry({ app, item, row, tag }: { app: PluginRow; item: PluginMenu
   return (
     <DropdownMenuItem textValue={item.label} aria-describedby={tag ? tagId : undefined} onSelect={() => openPluginForRow(app.id, item.path, row)}>
       <PluginIcon icon={app.icon} />
-      <span className="min-w-0 truncate">{item.label}</span>
+      <span className="min-w-0 truncate max-[360px]:overflow-visible max-[360px]:break-words max-[360px]:whitespace-normal">{item.label}</span>
       {tag && <DropdownMenuShortcut id={tagId} aria-hidden className="max-w-24 shrink-0 truncate pl-3 tracking-normal">{tag}</DropdownMenuShortcut>}
     </DropdownMenuItem>
   );
