@@ -18,7 +18,7 @@ import {
 } from './projects.ts';
 import { withLock } from './storeLock.ts';
 import { markProjectsChanged } from './projectsChanged.ts';
-import { LOCAL_SYSTEM_ID, isSystemRefusal, projectPlacement, resolveSystem } from './systems/registry.ts';
+import { LOCAL_SYSTEM_ID, isSystemRefusal, localSystem, projectPlacement, resolveSystem } from './systems/registry.ts';
 import { recordWorktreeLanding, worktreeLandingRecorded, forgetWorktreeLanding } from './worktreeLandings.ts';
 import { getSystem } from './appSettings.ts';
 import {
@@ -1675,6 +1675,7 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   try { placement = await projectPlacement(projectName); }
   catch { placement = 'unreadable'; }
   if (placement === 'unreadable' || (placement && placement.system !== LOCAL_SYSTEM_ID)) {
+    await hookSweptCheckouts(projectName, new Set());
     for (const key of await registeredWorktreeNames(projectName)) {
       await dropWorktreeStoreEntry(projectName, key);
     }
@@ -1686,6 +1687,9 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   // project delete used to throw away a worktree's uncommitted work without
   // measuring it. Here every guard runs and its 409 reaches the caller.
   const system = await resolveSystem(projectName);
+  // Registrations git no longer lists are not in `known`, but deleteProject's
+  // sweep still removes their directories: hook them before anything goes.
+  await hookSweptCheckouts(projectName, new Set(known.map(w => w.worktreeName)));
   for (const wt of known) {
     // Dependents first, and for EVERY row including one with nothing left on
     // disk: a child whose base disappears is genuinely broken.
@@ -1725,6 +1729,28 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
       console.warn(`removeAllWorktreesForProject: '${wt.worktreeName}' of '${projectName}' `
         + `was removed, but a later step failed: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+}
+
+// THE DELETE HOOK FOR CHECKOUTS deleteProject's SWEEP WOULD REMOVE UNHOOKED.
+// deleteProject `fs.rm`s `<localWorktreesRoot>/<project>` whatever cc's records
+// say, so every REGISTERED worktree whose checkout sits there gets
+// requirePreDeleteHook first — read from the store, not from the git-filtered
+// listing, because a registration git no longer lists, or a project whose
+// record cannot be read, still has its directory swept. `except` names the
+// registrations the caller hooks itself (removeWorktree, or the
+// checkoutIsProtectable branch). A failing hook throws and aborts the cascade
+// before anything is dropped. The checkout is cc's own, on this machine, so the
+// hook runs on `localSystem()` whatever the project's record says or fails to.
+async function hookSweptCheckouts(projectName: string, except: Set<string>): Promise<void> {
+  const root = path.join(localWorktreesRoot(), projectName);
+  for (const key of await registeredWorktreeNames(projectName)) {
+    if (except.has(key)) continue;
+    const meta = await readMeta(projectName, key).catch(() => null);
+    if (!meta?.worktreePath) continue;
+    const rel = path.relative(root, meta.worktreePath);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    await requirePreDeleteHook(localSystem(), meta);
   }
 }
 

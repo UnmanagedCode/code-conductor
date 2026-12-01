@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, freshProjectsRoot, rmrf, registerLocalProject } from './helpers.mjs';
 import {
-  createWorktree, getWorktree, registeredWorktreeNames, removeWorktree, requirePreDeleteHook, runWorktreeHook,
+  createWorktree, getWorktree, listWorktrees, registeredWorktreeNames, removeWorktree, requirePreDeleteHook, runWorktreeHook,
 } from '../src/worktrees.ts';
 import { projectStoreDir } from '../src/projects.ts';
 import { hookFailed } from '../shared/worktreeHook.ts';
@@ -324,6 +324,56 @@ test('cascade: a checkout whose parent is no longer a repo gets the hook before 
   const ok = await api(baseUrl, 'DELETE', '/api/projects/demo');
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.deepEqual(await logLines(), ['present', 'present'], 'it ran both times, with the checkout still on disk');
+});
+
+// PINS: a project whose record cannot be read takes the cascade's
+// registrations-only branch, yet deleteProject still sweeps its local worktree
+// directories — so the hook runs there too, read from the worktree's own store
+// record. A failing hook refuses the delete with the record, the registration
+// and the checkout all kept; a passing one runs and the delete proceeds.
+test('cascade: a malformed project record still runs the hook on its local checkouts; a failing one refuses with everything kept', async () => {
+  const repo = await makeRealRepo();
+  const wt = await createWorktree('demo');
+  const record = path.join(projectStoreDir('demo'), 'project.json');
+  await fs.writeFile(record, '{ not json');
+  await installHook(repo, `echo "$CC_WORKTREE_PATH" >> ${JSON.stringify(log)}\nexit 1\n`);
+
+  const refused = await api(baseUrl, 'DELETE', '/api/projects/demo');
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, 'PRE_DELETE_HOOK_FAILED');
+  assert.equal(await fs.readFile(record, 'utf8'), '{ not json', 'the record is kept');
+  assert.ok((await registeredWorktreeNames('demo')).includes(wt.worktreeName), 'the registration is kept');
+  assert.equal(await exists(wt.worktreePath), true, 'the checkout is kept');
+
+  await installHook(repo, `echo "$CC_WORKTREE_PATH" >> ${JSON.stringify(log)}\n`);
+  const ok = await api(baseUrl, 'DELETE', '/api/projects/demo');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual(await logLines(), [wt.worktreePath, wt.worktreePath]);
+  assert.equal(await exists(wt.worktreePath), false, 'and the sweep removed it after the hook');
+});
+
+// PINS: a registered worktree git no longer lists (its admin dir is gone, the
+// checkout is not) is missing from the git-filtered listing the cascade walks,
+// but deleteProject's sweep removes its directory — so it gets the hook first,
+// and a failing hook refuses the delete with the registration kept.
+test('cascade: a registered checkout git no longer lists gets the hook before the sweep; a failing one refuses', async () => {
+  const repo = await makeRealRepo();
+  const wt = await createWorktree('demo');
+  const adminDir = (await fs.readFile(path.join(wt.worktreePath, '.git'), 'utf8')).replace(/^gitdir: /, '').trim();
+  await fs.rm(adminDir, { recursive: true });
+  assert.deepEqual((await listWorktrees('demo')).map((w) => w.worktreeName), [], 'premise: git no longer lists it');
+  await installHook(repo, `echo "$CC_WORKTREE_PATH" >> ${JSON.stringify(log)}\nexit 1\n`);
+
+  const refused = await api(baseUrl, 'DELETE', '/api/projects/demo');
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, 'PRE_DELETE_HOOK_FAILED');
+  assert.ok((await registeredWorktreeNames('demo')).includes(wt.worktreeName), 'the registration is kept');
+  assert.equal(await exists(wt.worktreePath), true);
+
+  await installHook(repo, `echo "$CC_WORKTREE_PATH" >> ${JSON.stringify(log)}\n`);
+  const ok = await api(baseUrl, 'DELETE', '/api/projects/demo');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual(await logLines(), [wt.worktreePath, wt.worktreePath]);
 });
 
 // ── Lookup fails closed ────────────────────────────────────────────────────
