@@ -2,7 +2,7 @@
 // worktree-hooks/SKILL.md) teaches agents where to put a worktree hook and
 // gives runnable recipes. Every ```bash <label> sample in it is run here,
 // unchanged: the placement samples install a hook the way the skill says, and
-// cc's real create / merge paths then run the recipe samples as hooks.
+// cc's real create / merge / delete paths then run the recipe samples as hooks.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, promises as fs } from 'node:fs';
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bootServer, freshProjectsRoot, rmrf, registerLocalProject } from './helpers.mjs';
-import { createWorktree, mergeWorktreeIntoParent, runWorktreeHook } from '../src/worktrees.ts';
+import { createWorktree, mergeWorktreeIntoParent, removeWorktree, runWorktreeHook } from '../src/worktrees.ts';
 import { projectStoreDir } from '../src/projects.ts';
 import { LocalSystem } from '../src/systems/localSystem.ts';
 
@@ -19,6 +19,7 @@ const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-instance.json');
 const SKILL = path.join(__dirname, '..', 'claude-plugin', 'skills', 'worktree-hooks', 'SKILL.md');
 const CREATE = 'post-worktree-create.sh';
 const MERGE = 'post-worktree-merge.sh';
+const DELETE = 'pre-worktree-delete.sh';
 
 function samples() {
   const out = {};
@@ -98,7 +99,7 @@ async function assertLinked(wt) {
 
 test('SKILL.md carries exactly the labelled samples this file runs', () => {
   assert.deepEqual(Object.keys(S).sort(), [
-    'create-link-from-parent', 'merge-install-deps', 'place-store', 'place-tracked', 'place-untracked',
+    'create-link-from-parent', 'delete-unlink-links', 'merge-install-deps', 'place-store', 'place-tracked', 'place-untracked',
   ]);
 });
 
@@ -208,6 +209,76 @@ test('B (untracked): a derived worktree runs no in-tree hook; a store copy then 
   const task2 = await createWorktree('demo', { name: 'task2', baseWorktree: feature.worktreeName });
   assert.equal(task2.postWorktreeCreate.source, 'store', JSON.stringify(task2.postWorktreeCreate));
   assert.equal(task2.postWorktreeCreate.exitCode, 0);
+});
+
+// PINS: on Git Bash (uname MINGW*/MSYS*/CYGWIN*) the create recipe never uses
+// `ln` — it would silently copy — and links a parent DIRECTORY as a junction
+// (`cmd //c mklink //J <name> <windows path>`) and a FILE as a hard link
+// (`mklink //H`), the target path converted by `cygpath -w`. Stub `uname`, `cmd`,
+// `cygpath` and `ln` first on PATH exercise that branch on Linux; `cmd` logs its
+// argv one arg per line, `ln` logs and fails.
+test('create-link-from-parent on Windows: a directory becomes a junction, a file a hard link, never ln', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+  const bin = path.join(home, 'winbin');
+  const cmdLog = path.join(home, 'cmd.log');
+  const lnLog = path.join(home, 'ln.log');
+  await fs.mkdir(bin, { recursive: true });
+  const stub = (name, body) => fs.writeFile(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  await stub('uname', 'echo MINGW64_NT-10.0');
+  await stub('cygpath', '[ "$1" = -w ] && echo "WIN:$2"');
+  await stub('cmd', `for a in "$@"; do echo "$a" >> ${JSON.stringify(cmdLog)}; done; echo --- >> ${JSON.stringify(cmdLog)}`);
+  await stub('ln', `echo "ln $*" >> ${JSON.stringify(lnLog)}; exit 1`);
+  const prev = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${prev}`;
+  let wt;
+  try { wt = await createWorktree('demo'); } finally { process.env.PATH = prev; }
+  assert.equal(wt.postWorktreeCreate.exitCode, 0, JSON.stringify(wt.postWorktreeCreate));
+  const calls = (await fs.readFile(cmdLog, 'utf8')).split('---\n').filter(Boolean).map((c) => c.trimEnd().split('\n'));
+  assert.deepEqual(calls, [
+    ['//c', 'mklink', '//J', 'node_modules', `WIN:${wt.parentPath}/node_modules`],
+    ['//c', 'mklink', '//H', '.env', `WIN:${wt.parentPath}/.env`],
+  ]);
+  assert.equal(await fs.readFile(lnLog, 'utf8').catch(() => ''), '', 'ln is never called on Windows');
+});
+
+// ── Delete recipe ──────────────────────────────────────────────────────────
+
+// PINS: recipe 5 as the real delete hook, paired with recipe 2 as the create
+// hook: it removes both links recipe 2 made before cc removes the worktree, the
+// delete goes ahead, and the parent's linked content survives.
+test('create-link-from-parent + delete-unlink-links: the delete hook removes both links, the parent keeps its content', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
+  await place('place-tracked', repo, { SRC: await sampleFile('delete-unlink-links'), HOOK: DELETE });
+  const wt = await createWorktree('demo');
+  await assertLinked(wt);
+  const r = await removeWorktree('demo', wt.worktreeName);
+  const h = r.preWorktreeDelete;
+  assert.equal(h.source, 'in-tree', JSON.stringify(h));
+  assert.equal(h.exitCode, 0, JSON.stringify(h));
+  assert.match(h.output, /node_modules: link removed/);
+  assert.match(h.output, /\.env: link removed/);
+  await assert.rejects(fs.lstat(wt.worktreePath), { code: 'ENOENT' });
+  await fs.access(path.join(repo, 'node_modules', 'pkg', 'index.js'));
+  assert.equal(await fs.readFile(path.join(repo, '.env'), 'utf8'), 'SECRET=1\n');
+});
+
+// PINS: recipe 5 removes only links — a real directory under a LINKS name is
+// left for the delete, untouched — and it is idempotent: a re-run exits 0.
+test('delete-unlink-links leaves a real directory alone, removes a link, and re-runs cleanly', async () => {
+  const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('delete-unlink-links'), HOOK: DELETE });
+  const wt = await createWorktree('demo');
+  await fs.mkdir(path.join(wt.worktreePath, 'node_modules', 'own'), { recursive: true });
+  await fs.writeFile(path.join(wt.worktreePath, 'node_modules', 'own', 'f'), 'x\n');
+  await fs.symlink(path.join(repo, '.env'), path.join(wt.worktreePath, '.env'));
+  const sys = new LocalSystem();
+  const h = await runWorktreeHook(sys, 'delete', wt, { cwd: wt.worktreePath });
+  assert.equal(h.exitCode, 0, JSON.stringify(h));
+  assert.equal(await fs.readFile(path.join(wt.worktreePath, 'node_modules', 'own', 'f'), 'utf8'), 'x\n');
+  await assert.rejects(fs.lstat(path.join(wt.worktreePath, '.env')), { code: 'ENOENT' });
+  assert.equal((await runWorktreeHook(sys, 'delete', wt, { cwd: wt.worktreePath })).exitCode, 0);
 });
 
 // ── Merge recipe ───────────────────────────────────────────────────────────

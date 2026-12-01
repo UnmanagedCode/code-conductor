@@ -411,10 +411,12 @@ function recordingPlatform(commandFor = (spec) => posixPlatform.commandFor(spec)
   };
 }
 
+const SCRIPTS = { create: 'post-worktree-create.sh', merge: HOOK, delete: 'pre-worktree-delete.sh' };
+
 async function hookFixture() {
   const parent = path.join(home, 'parent');
   await fs.mkdir(path.join(parent, '.code-conductor'), { recursive: true });
-  for (const name of ['post-worktree-create.sh', HOOK]) {
+  for (const name of Object.values(SCRIPTS)) {
     await fs.writeFile(path.join(parent, '.code-conductor', name), '#!/bin/sh\necho ran\n', { mode: 0o755 });
   }
   const meta = {
@@ -426,14 +428,14 @@ async function hookFixture() {
 
 const MERGE_VARS = { CC_PRE_MERGE_SHA: 'b'.repeat(40), CC_POST_MERGE_SHA: 'c'.repeat(40) };
 
-for (const event of ['create', 'merge']) {
+for (const event of Object.keys(SCRIPTS)) {
   test(`${event} hook: one argv spec, env CC_*=… bash <script>, no shell; win32 maps env and bash into Git and keeps every CC_* arg`, async () => {
     const { parent, meta } = await hookFixture();
     const rec = recordingPlatform();
     const vars = event === 'merge' ? MERGE_VARS : {};
     const h = await runWorktreeHook(new LocalSystem(rec.platform), event, meta, { cwd: parent, vars });
     assert.equal(h.exitCode, 0, JSON.stringify(h));
-    const script = path.join(parent, '.code-conductor', event === 'merge' ? HOOK : 'post-worktree-create.sh');
+    const script = path.join(parent, '.code-conductor', SCRIPTS[event]);
     const hookSpecs = rec.specs.filter((s) => s.argv?.includes(script));
     assert.equal(hookSpecs.length, 1, JSON.stringify(rec.specs));
     const [spec] = hookSpecs;
