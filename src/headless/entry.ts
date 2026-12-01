@@ -8,6 +8,7 @@
 // normal cc death leaves it.
 
 import os from 'node:os';
+import { readJsonSchema, type StructuredOutput } from './structured.ts';
 import { readHeadlessPrompt, ENTRY_SYNOPSIS, type EntryArgs } from './args.ts';
 import { runHeadless, type RunFacts, type RunHandle } from './runner.ts';
 import { EXIT_CODES, bareResult, renderResult, signalExitCode, type HeadlessResult } from './result.ts';
@@ -144,6 +145,14 @@ export async function headlessMain(args: Exclude<EntryArgs, { kind: 'server' | '
     if (written) return;
     if (prompt.kind === 'usage') { usage(prompt.message); return; }
 
+    let structured: StructuredOutput | undefined;
+    if (args.jsonSchema) {
+      const s = await readJsonSchema(args.jsonSchema.source);
+      if (written) return;
+      if (s.kind === 'usage') { usage(s.message); return; }
+      structured = { schema: s.schema, retries: args.jsonSchema.retries };
+    }
+
     let boot: HeadlessBoot;
     try {
       boot = await start();
@@ -177,7 +186,7 @@ export async function headlessMain(args: Exclude<EntryArgs, { kind: 'server' | '
       });
     }
     finish(await runHeadless({
-      instances: boot.instances, prompt: prompt.text, mode: args.mode,
+      instances: boot.instances, prompt: prompt.text, mode: args.mode, structured,
       expose: (h) => { run = h; },
       onRoot: (root) => {
         stream?.setRoot(root);

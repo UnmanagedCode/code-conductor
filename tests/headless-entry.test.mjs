@@ -72,6 +72,10 @@ const USAGE = [
   ['an unknown --ui', ['--prompt', 'x', '--ui', 'bogus']],
   ['--replay with an empty --ui', ['--replay', '--ui']],
   ['--session with --ui but no --replay', ['--session', 's', '--ui', 'view']],
+  ['a --json-schema that is not JSON', ['--prompt', 'a', '--json-schema', '{nope']],
+  ['a --json-schema outside the supported subset', ['--prompt', 'a', '--json-schema', '{"type":"string","minLength":1}']],
+  ['a --json-schema file that is missing', ['--prompt', 'a', '--json-schema', '@missing.json']],
+  ['--json-schema-retries without --json-schema', ['--prompt', 'a', '--json-schema-retries', '1']],
 ];
 for (const [name, args] of USAGE) {
   test(`usage error, ${name}: exit 2, one usage_error object, nothing booted`, async (t) => {
@@ -80,7 +84,7 @@ for (const [name, args] of USAGE) {
     assert.equal(r.code, 2, r.stderr);
     assert.deepEqual(onlyJson(r.stdout), {
       reason: 'usage_error', exitCode: 2, sessionId: null, text: null, costUsd: null, durationMs: null,
-      error: onlyJson(r.stdout).error,
+      error: onlyJson(r.stdout).error, structured: null,
     });
     assert.equal(typeof onlyJson(r.stdout).error, 'string');
     assert.match(r.stderr, /usage: node server\.ts/);

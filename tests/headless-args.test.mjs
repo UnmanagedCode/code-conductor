@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { parseEntryArgs, readHeadlessPrompt } from '../src/headless/args.ts';
+import { parseEntryArgs, readHeadlessPrompt, DEFAULT_JSON_SCHEMA_RETRIES } from '../src/headless/args.ts';
 
 // Invariant: an argv with no headless flag is an ordinary `full` server, and
 // its unknown arguments are ignored.
@@ -118,6 +118,39 @@ for (const [argv, message] of NEW_USAGE) {
   });
 }
 
+// Invariant: --json-schema parses in both value forms into jsonSchema {source, retries};
+// the retries default is DEFAULT_JSON_SCHEMA_RETRIES; a run without the flag has no jsonSchema key.
+test('--json-schema takes both value forms; --json-schema-retries defaults to DEFAULT_JSON_SCHEMA_RETRIES', () => {
+  const base = { kind: 'headless', source: { prompt: 'a' }, mode: 'code', format: 'json', includeWorkers: false, ui: 'view' };
+  assert.equal(DEFAULT_JSON_SCHEMA_RETRIES, 2);
+  assert.deepEqual(parseEntryArgs(['--prompt', 'a', '--json-schema', '{"type":"string"}']),
+    { ...base, jsonSchema: { source: '{"type":"string"}', retries: DEFAULT_JSON_SCHEMA_RETRIES } });
+  assert.deepEqual(parseEntryArgs(['--prompt', 'a', '--json-schema=@s.json']),
+    { ...base, jsonSchema: { source: '@s.json', retries: 2 } });
+  assert.deepEqual(parseEntryArgs(['--prompt', 'a', '--json-schema', 'S', '--json-schema-retries', '0']),
+    { ...base, jsonSchema: { source: 'S', retries: 0 } });
+  assert.deepEqual(parseEntryArgs(['--json-schema-retries=3', '--prompt', 'a', '--json-schema=S']),
+    { ...base, jsonSchema: { source: 'S', retries: 3 } });
+  assert.equal('jsonSchema' in parseEntryArgs(['--prompt', 'a']), false);
+});
+
+// Invariant: each misuse of the --json-schema flags is a usage error naming its cause.
+const JSON_SCHEMA_USAGE = [
+  [['--prompt', 'a', '--json-schema-retries', '1'], '--json-schema-retries needs --json-schema'],
+  ...['x', '-1', '1.5', '99999999999999999999'].map((v) => [['--prompt', 'a', '--json-schema', '{}', '--json-schema-retries', v], `--json-schema-retries must be a non-negative integer, got '${v}'`]),
+  [['--prompt', 'a', '--json-schema'], '--json-schema needs a value'],
+  [['--prompt', 'a', '--json-schema', '{}', '--json-schema', '{}'], '--json-schema given more than once'],
+  [['--json-schema', '{}'], 'a headless run needs --prompt or --prompt-file'],
+  [['--json-schema-retries', '1'], 'a headless run needs --prompt or --prompt-file'],
+];
+for (const [argv, message] of JSON_SCHEMA_USAGE) {
+  test(`usage error, json-schema flags: ${JSON.stringify(argv)}`, () => {
+    const r = parseEntryArgs(argv);
+    assert.equal(r.kind, 'usage', JSON.stringify(r));
+    assert.equal(r.message, message);
+  });
+}
+
 // Invariant: early failures are reported in the requested format — the parsed
 // --output-format when valid, else json.
 test('a usage result carries the requested format when it is valid, else json', () => {
@@ -196,6 +229,8 @@ for (const argv of [
   ['--replay', '--mode', 'plan'],
   ['--replay', '--output-format', 'json'],
   ['--replay', '--include-workers'],
+  ['--replay', '--json-schema', '{}'],
+  ['--replay', '--json-schema-retries', '1'],
 ]) {
   test(`--replay cannot be combined with ${argv[1]}`, () => {
     assert.deepEqual(parseEntryArgs(argv), { kind: 'usage', message: `--replay cannot be combined with ${argv[1]}`, format: 'json' });

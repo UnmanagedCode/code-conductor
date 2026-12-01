@@ -22,7 +22,7 @@ const SETTLE_MS = 50;
 
 const { bootServer, api, waitFor, waitForIdleOrExit, instForSession, freshProjectsRoot, rmrf, userStdinLines } = await import('./helpers.mjs');
 const { runHeadless } = await import('../src/headless/runner.ts');
-const { HEADLESS_FRAGMENT, HEADLESS_QUESTION_ANSWER } = await import('../src/headless/fragment.ts');
+const { HEADLESS_FRAGMENT, HEADLESS_QUESTION_ANSWER, structuredOutputFragment, schemaRetryPrompt } = await import('../src/headless/fragment.ts');
 const { newConductorSpawnBody } = await import('../shared/newConductor.ts');
 const { buildApprovePrompt } = await import('../shared/planApproval.ts');
 const { CONDUCT_PROJECT_NAME } = await import('../src/conduct.ts');
@@ -134,7 +134,7 @@ test('the result carries the root session, its last text, its rolled cost and th
   const result = await r.run;
   assert.deepEqual(
     { ...result, costUsd: typeof result.costUsd },
-    { reason: 'completed', exitCode: 0, sessionId: r.root.sessionId, text: 'Hello, world!', costUsd: 'number', durationMs: 750, error: null },
+    { reason: 'completed', exitCode: 0, sessionId: r.root.sessionId, text: 'Hello, world!', costUsd: 'number', durationMs: 750, error: null, structured: null },
   );
   assert.ok(result.costUsd > 0, `costUsd ${result.costUsd}`);
 });
@@ -320,14 +320,21 @@ test('a second signal in the same tick as the first reports costUsd null', async
 
 // The runner against a fake manager whose state the test drives directly:
 // status events at will, and a quiescence the test flips without an event.
-function fakeRun() {
+function fakeRun({ structured, lastTurnError = false, reject } = {}) {
   const instances = new EventEmitter();
   const sent = [];
   let quiet = false;
+  let text = null;
+  let n = 0;
   const root = {
     id: 'fake-root', sessionId: 'fake-root-s', status: 'idle', mode: 'bypassPermissions',
-    ringSnapshot: () => [], summary: () => ({ id: 'fake-root', status: 'idle', lastTurnError: false }),
-    promptOrQueueSteer: async (text) => { sent.push(text); },
+    ringSnapshot: () => (text === null ? [] : [{ kind: 'text_delta', msgId: `m${n}`, blockIdx: 0, text, _seq: n }]),
+    summary: () => ({ id: 'fake-root', status: 'idle', lastTurnError }),
+    // `reject`: the 0-based call that rejects instead of sending.
+    promptOrQueueSteer: async (t) => {
+      if (sent.length === reject) { sent.push(t); throw new Error('send refused'); }
+      sent.push(t);
+    },
     interrupt: async () => {},
   };
   Object.assign(instances, {
@@ -336,13 +343,19 @@ function fakeRun() {
     exitCauseFor: () => null,
   });
   let settled = false;
-  const run = runHeadless({ instances, prompt: 'p', mode: 'code', signals: new EventEmitter() });
+  const signals = new EventEmitter();
+  const run = runHeadless({ instances, prompt: 'p', mode: 'code', signals, ...(structured ? { structured } : {}) });
   run.then(() => { settled = true; });
-  return {
-    instances, root, sent, run, settled: () => settled,
+  const f = {
+    instances, root, sent, run, signals, settled: () => settled,
     setQuiet: (v) => { quiet = v; },
     status: (over = {}) => instances.emit('status', { id: root.id, status: 'turn', ...over }),
+    // The root says `t` and goes idle with a quiet tree.
+    answer: (t) => { text = t; n += 1; quiet = true; instances.emit('status', { id: root.id, status: 'idle' }); },
+    // A turn begins: the tree goes busy.
+    busy: () => { quiet = false; instances.emit('status', { id: root.id, status: 'turn' }); },
   };
+  return f;
 }
 const canned = (sent) => sent.filter((t) => t === HEADLESS_QUESTION_ANSWER).length;
 
@@ -473,4 +486,133 @@ test('--include-workers streams the root\'s worker and a removed lead\'s grandch
   }
   r.signals.emit('SIGINT', 'SIGINT');
   await r.run;
+});
+
+// --json-schema: the retry loop, on the fake manager.
+const SCHEMA = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false };
+const GOOD = '{"answer":"42"}';
+const WRONG = '{"answer":42}';
+const WRONG_ERROR = '$.answer: expected string, got integer';
+
+// Invariant: with a schema the first prompt is the fragment, the prompt, then the structured-output fragment.
+test('with a schema, the first prompt is the fragment, the prompt, then the structured-output fragment', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  assert.equal(f.sent[0], `${HEADLESS_FRAGMENT}\n\np\n\n${structuredOutputFragment(SCHEMA)}`);
+  assert.ok(f.sent[0].includes(JSON.stringify(SCHEMA, null, 2)));
+  f.answer(GOOD);
+  await f.run;
+});
+
+// Invariant: a matching first answer completes with structured set and no re-prompt.
+test('a first answer that matches completes with structured set and no re-prompt', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer(GOOD);
+  const result = await f.run;
+  assert.equal(result.reason, 'completed');
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(result.structured, { answer: '42' });
+  assert.equal(f.sent.length, 1);
+});
+
+// Invariant: a mismatch re-prompts once with the capped errors; a matching reply completes.
+test('a mismatch re-prompts the root once with the capped errors; a matching reply completes', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer(WRONG);
+  await waitFor(() => f.sent.length === 2, { timeout: 2_000 });
+  assert.equal(f.sent[1], schemaRetryPrompt([WRONG_ERROR], 1, 2, SCHEMA));
+  assert.ok(f.sent[1].includes(WRONG_ERROR));
+  f.busy();
+  f.answer(`\`\`\`json\n${GOOD}\n\`\`\``);
+  const result = await f.run;
+  assert.equal(f.sent.length, 2);
+  assert.equal(result.reason, 'completed');
+  assert.deepEqual(result.structured, { answer: '42' });
+  assert.equal(result.text, `\`\`\`json\n${GOOD}\n\`\`\``);
+});
+
+// Invariant: when the retries run out the run ends schema_mismatch (exit 5) with the last text and the errors.
+test('retries used up: schema_mismatch, exit 5, structured null, the last text and the errors', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 1 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer(WRONG);
+  await waitFor(() => f.sent.length === 2, { timeout: 2_000 });
+  f.busy();
+  f.answer('{"answer":43}');
+  const result = await f.run;
+  assert.equal(f.sent.length, 2, 'exactly one re-prompt');
+  assert.equal(result.reason, 'schema_mismatch');
+  assert.equal(result.exitCode, 5);
+  assert.equal(result.structured, null);
+  assert.equal(result.text, '{"answer":43}');
+  assert.match(result.error, /after 1 retry: .*expected string/);
+});
+
+// Invariant: zero retries means a mismatch ends the run with no re-prompt.
+test('--json-schema-retries 0: a mismatch ends the run without a re-prompt', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 0 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer(WRONG);
+  const result = await f.run;
+  assert.equal(f.sent.length, 1);
+  assert.equal(result.reason, 'schema_mismatch');
+  assert.match(result.error, /after 0 retries/);
+});
+
+// Invariant: after a re-prompt, a settle before the tree has been busy again judges nothing
+// (the old text is not re-judged, no retry is burned).
+test('a settle before the re-prompt\'s turn begins judges nothing', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer(WRONG);
+  await waitFor(() => f.sent.length === 2, { timeout: 2_000 });
+  f.instances.emit('subscription_changed', { targetId: 'x' });
+  await sleep(SETTLE_MS * 4);
+  assert.equal(f.settled(), false);
+  assert.equal(f.sent.length, 2, 'no second retry on the old text');
+  f.busy();
+  f.answer(GOOD);
+  const result = await f.run;
+  assert.equal(result.reason, 'completed');
+  assert.equal(f.sent.length, 2);
+});
+
+// Invariant: an errored last turn is a conductor_error, never a schema retry.
+test('a last turn that ended in an error is a conductor_error, never a schema retry', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 }, lastTurnError: true });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer('Partial prose.');
+  const result = await f.run;
+  assert.equal(result.reason, 'conductor_error');
+  assert.equal(result.exitCode, 3);
+  assert.equal(f.sent.length, 1);
+  assert.equal(result.structured, null);
+});
+
+// Invariant: a signal during a retry ends the run as a signal with no structured value.
+test('a signal during a schema retry ends the run as signal, structured null', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer(WRONG);
+  await waitFor(() => f.sent.length === 2, { timeout: 2_000 });
+  f.busy();
+  f.signals.emit('SIGINT', 'SIGINT');
+  const result = await f.run;
+  assert.equal(result.reason, 'signal');
+  assert.equal(result.exitCode, 130);
+  assert.equal(result.structured, null);
+  assert.equal(f.sent.length, 2, 'no third prompt');
+});
+
+// Invariant: a re-prompt the root refuses ends the run as a conductor_error.
+test('a re-prompt the root refuses ends the run as a conductor_error', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 }, reject: 1 });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  f.answer(WRONG);
+  const result = await f.run;
+  assert.equal(result.reason, 'conductor_error');
+  assert.match(result.error, /re-prompting the root conductor failed/);
+  assert.equal(result.structured, null);
 });
