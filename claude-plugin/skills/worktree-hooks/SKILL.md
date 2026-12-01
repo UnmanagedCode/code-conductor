@@ -116,6 +116,7 @@ For `.env`, local config, or an out-of-tree directory. The sample handles the ex
 - An `@`-import inside a symlinked memory file (`CLAUDE.local.md`) resolves next to the link's target, and a headless session drops an import resolving outside the worktree: link the memory file straight to the content it imports.
 - An unignored link makes the worktree dirty: `merge_worktree` refuses `WORKTREE_DIRTY` (override `allowDirty`), and so does `delete_worktree` (override `force`).
 - On Windows (Git Bash) `ln -s` silently copies without Developer Mode, so the sample makes a directory a junction (`mklink /J`) and a file a hard link (`mklink /H`). An editor that saves by replacing a hard-linked file breaks the link.
+- Each link it creates is recorded, one path per line, in `$(git rev-parse --git-dir)/cc-linked-paths`: private to the worktree, never tracked, gone with it. Recipe 5 reads that record.
 - **On Windows a worktree delete follows a junction and wipes the parent's copy: whenever this recipe runs on Windows, recipe 5 is required as the delete hook.**
 
 ```bash create-link-from-parent
@@ -124,6 +125,8 @@ set -e
 PARENT="${CC_PARENT_PATH:?}"
 LINKS="node_modules .env"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;; *) WINDOWS= ;; esac
+RECORD="$(git rev-parse --git-dir)/cc-linked-paths"
+record() { grep -qxF -- "$1" "$RECORD" 2>/dev/null || echo "$1" >> "$RECORD"; }
 EXCLUDE="$(git rev-parse --git-path info/exclude)"
 mkdir -p "$(dirname "$EXCLUDE")"
 for name in $LINKS; do
@@ -137,12 +140,15 @@ for name in $LINKS; do
     echo "[post-worktree-create] WARNING: $PARENT/$name not found, not linked" >&2
   elif [ -n "$WINDOWS" ] && [ -d "$PARENT/$name" ]; then
     cmd //c mklink //J "$name" "$(cygpath -w "$PARENT/$name")" > /dev/null
+    record "$name"
     echo "[post-worktree-create] $name: junction to $PARENT"
   elif [ -n "$WINDOWS" ]; then
     cmd //c mklink //H "$name" "$(cygpath -w "$PARENT/$name")" > /dev/null
+    record "$name"
     echo "[post-worktree-create] $name: hard-linked from $PARENT"
   else
     ln -s "$PARENT/$name" "$name"
+    record "$name"
     echo "[post-worktree-create] $name: linked from $PARENT"
   fi
 done
@@ -185,19 +191,23 @@ echo "[post-worktree-merge] deps: reinstalled"
 ### 5. Delete: detach links before removal
 
 - **Required on Windows when recipe 2 made junctions:** a worktree delete follows a junction and wipes the parent's copy. Elsewhere it is optional: `git worktree remove` deletes a symlink without following it.
-- Removes each `LINKS` entry only if it is a link; anything else is left for the delete. A hard-linked file needs nothing: deleting it leaves the parent's copy.
-- `LINKS` must match recipe 2's.
+- Detaches exactly the paths recipe 2 recorded, so the two cannot drift: it has no list of its own.
+- Removes a recorded path only if it is still a link; one that is now a real file or directory is left for the delete. A hard-linked file needs nothing: deleting it leaves the parent's copy.
+- If git no longer knows the worktree, its git dir and the record are gone: the hook exits 1 and the delete is refused, so detach the links by hand.
 
 ```bash delete-unlink-links
-# pre-worktree-delete.sh: remove the links the create hook made.
+# pre-worktree-delete.sh: remove the links the create hook recorded.
 set -e
-LINKS="node_modules .env"
-for name in $LINKS; do
+GITDIR="$(git rev-parse --git-dir)" || { echo "[pre-worktree-delete] no git dir, so no record of links: detach them by hand" >&2; exit 1; }
+RECORD="$GITDIR/cc-linked-paths"
+if [ ! -f "$RECORD" ]; then echo "[pre-worktree-delete] no links recorded"; exit 0; fi
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
   if [ -L "$name" ]; then
     rm -- "$name"
     echo "[pre-worktree-delete] $name: link removed"
   else
     echo "[pre-worktree-delete] $name: not a link, left alone"
   fi
-done
+done < "$RECORD"
 ```

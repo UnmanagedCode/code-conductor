@@ -86,6 +86,13 @@ async function excludeLines(repo) {
   return (await fs.readFile(file, 'utf8')).split('\n');
 }
 
+// The paths recipe 2 recorded in the worktree's private git dir.
+async function recorded(wt) {
+  const gitDir = (await git(wt.worktreePath, 'rev-parse', '--git-dir')).trim();
+  const file = path.resolve(wt.worktreePath, gitDir, 'cc-linked-paths');
+  return (await fs.readFile(file, 'utf8')).split('\n').filter(Boolean);
+}
+
 // Each name is a symlink to the same name in the worktree's parent checkout.
 async function assertLinked(wt) {
   for (const name of ['node_modules', '.env']) {
@@ -130,6 +137,7 @@ test('create-link-from-parent re-run on the same worktree: exit 0, no duplicate 
   const lines = await excludeLines(repo);
   for (const e of ['/node_modules', '/.env']) assert.equal(lines.filter((l) => l === e).length, 1, e);
   assert.equal(await porcelain(wt.worktreePath), '');
+  assert.deepEqual(await recorded(wt), ['node_modules', '.env'], 'each link recorded once, across the re-run');
 });
 
 test('create-link-from-parent with a source missing in the parent: warns, links the rest, exit 0', async () => {
@@ -240,6 +248,7 @@ test('create-link-from-parent on Windows: a directory becomes a junction, a file
     ['//c', 'mklink', '//H', '.env', `WIN:${wt.parentPath}/.env`],
   ]);
   assert.equal(await fs.readFile(lnLog, 'utf8').catch(() => ''), '', 'ln is never called on Windows');
+  assert.deepEqual(await recorded(wt), ['node_modules', '.env'], 'both links are recorded for recipe 5');
 });
 
 // ── Delete recipe ──────────────────────────────────────────────────────────
@@ -264,21 +273,45 @@ test('create-link-from-parent + delete-unlink-links: the delete hook removes bot
   assert.equal(await fs.readFile(path.join(repo, '.env'), 'utf8'), 'SECRET=1\n');
 });
 
-// PINS: recipe 5 removes only links — a real directory under a LINKS name is
-// left for the delete, untouched — and it is idempotent: a re-run exits 0.
-test('delete-unlink-links leaves a real directory alone, removes a link, and re-runs cleanly', async () => {
+// PINS: recipe 5 acts on recipe 2's RECORD, and only on links — a recorded
+// path that is now a real directory is left for the delete, untouched, while
+// the still-linked one is removed — and it is idempotent: a re-run exits 0.
+test('delete-unlink-links leaves a recorded path that is now a real directory alone, removes the link, re-runs cleanly', async () => {
   const repo = await makeRepo();
+  await place('place-tracked', repo, { SRC: await sampleFile('create-link-from-parent'), HOOK: CREATE });
   await place('place-tracked', repo, { SRC: await sampleFile('delete-unlink-links'), HOOK: DELETE });
   const wt = await createWorktree('demo');
-  await fs.mkdir(path.join(wt.worktreePath, 'node_modules', 'own'), { recursive: true });
-  await fs.writeFile(path.join(wt.worktreePath, 'node_modules', 'own', 'f'), 'x\n');
-  await fs.symlink(path.join(repo, '.env'), path.join(wt.worktreePath, '.env'));
+  assert.deepEqual(await recorded(wt), ['node_modules', '.env'], 'premise: both recorded');
+  const nm = path.join(wt.worktreePath, 'node_modules');
+  await fs.rm(nm);
+  await fs.mkdir(path.join(nm, 'own'), { recursive: true });
+  await fs.writeFile(path.join(nm, 'own', 'f'), 'x\n');
   const sys = new LocalSystem();
   const h = await runWorktreeHook(sys, 'delete', wt, { cwd: wt.worktreePath });
   assert.equal(h.exitCode, 0, JSON.stringify(h));
-  assert.equal(await fs.readFile(path.join(wt.worktreePath, 'node_modules', 'own', 'f'), 'utf8'), 'x\n');
+  assert.equal(await fs.readFile(path.join(nm, 'own', 'f'), 'utf8'), 'x\n');
   await assert.rejects(fs.lstat(path.join(wt.worktreePath, '.env')), { code: 'ENOENT' });
   assert.equal((await runWorktreeHook(sys, 'delete', wt, { cwd: wt.worktreePath })).exitCode, 0);
+});
+
+// PINS: the two recipes cannot drift. Recipe 5 carries no list of its own, so
+// a recipe 2 whose LINKS gains an entry has that link detached by recipe 5
+// unchanged.
+test('delete-unlink-links has no LINKS of its own: an entry added only to recipe 2 is still detached', async () => {
+  assert.doesNotMatch(S['delete-unlink-links'], /LINKS/);
+  const repo = await makeRepo();
+  await fs.mkdir(path.join(repo, 'shared-dir'));
+  const create = S['create-link-from-parent'].replace('LINKS="node_modules .env"', 'LINKS="node_modules .env shared-dir"');
+  assert.notEqual(create, S['create-link-from-parent'], 'premise: the LINKS line was edited');
+  const src = path.join(home, 'edited-create.sh');
+  await fs.writeFile(src, create + '\n');
+  await place('place-tracked', repo, { SRC: src, HOOK: CREATE });
+  await place('place-tracked', repo, { SRC: await sampleFile('delete-unlink-links'), HOOK: DELETE });
+  const wt = await createWorktree('demo');
+  assert.ok((await fs.lstat(path.join(wt.worktreePath, 'shared-dir'))).isSymbolicLink(), 'premise: linked');
+  const r = await removeWorktree('demo', wt.worktreeName);
+  assert.equal(r.preWorktreeDelete.exitCode, 0, JSON.stringify(r.preWorktreeDelete));
+  assert.match(r.preWorktreeDelete.output, /shared-dir: link removed/);
 });
 
 // ── Merge recipe ───────────────────────────────────────────────────────────
