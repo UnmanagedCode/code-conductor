@@ -15,6 +15,7 @@ import { proj, wt, conductor, el, rowOf, sectionLeadFleet, stripEntryOf, worker,
 import { settle } from '@/test/settle';
 import { endPage, mountPage, type Page } from './test/sidebarPage';
 import { sidebarStore } from './state';
+import { setQuery, textFilterStore } from './textFilterState';
 
 const scrolled = vi.fn();
 beforeEach(() => {
@@ -183,6 +184,24 @@ describe('a disk-only project session (C1)', () => {
     await activeSession(page, 'DISK1');
     await settle();
     expect(sidebarStore.get().filter).toBe('');
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('keeps a text query that does not hide the session (CR4)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    await act(async () => { setQuery('exited'); });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(textFilterStore.get().query).toBe('exited');
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('clears a text query that hides the session (CR4)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    await act(async () => { setQuery('zzz-no-match'); });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(textFilterStore.get().query).toBe('');
     expect(isActive('DISK1')).toBe(true);
   });
 

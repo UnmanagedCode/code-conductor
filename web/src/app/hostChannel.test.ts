@@ -91,10 +91,15 @@ describe('incoming (A11)', () => {
   ])('ignores %s', (_name, data, over) => {
     const host = frameAs('?view=sidebar');
     const seen: unknown[] = [];
+    const shown: unknown[] = [];
+    // Both handlers are registered: a sidebar page dispatches `showSession` to nobody, even to a handler that is there.
     const off = onHostMessage('activeSession', (m) => seen.push(m));
+    const offShown = onHostMessage('showSession', (m) => shown.push(m));
     host.deliver(data, over);
     off();
+    offShown();
     expect(seen).toEqual([]);
+    expect(shown).toEqual([]);
   });
 
   it('a focus page accepts showSession, not activeSession, and a null id is malformed there', () => {

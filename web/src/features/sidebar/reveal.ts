@@ -10,8 +10,10 @@ import { on } from '@/app/events';
 import { deriveConductors, isLiveStatus } from '@shared/conductors';
 import type { Instance } from '@/state/types';
 import { placeKeyOf, revealTarget } from './derive';
-import { clearQuery } from './textFilterState';
-import { ensureSessions, setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
+import { sessionLabel } from '@shared/promptPreview';
+import { clearQuery, textFilterStore } from './textFilterState';
+import { matchesAll, tokensOf, workspaceOf } from './textFilter';
+import { ensureSessions, sessionsCache, setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
 
 let lastActive: string | null = null;
 let pending: string | null = null;
@@ -91,7 +93,7 @@ function tryRevealSession() {
     void locateOnDisk(pendingSid);
     return;
   }
-  const { project, worktree } = diskTarget;
+  const { sid, project, worktree } = diskTarget;
   // On a cold sidebar the project list has not landed: stay pending, the list's arrival retries.
   const listed = appStore.get().projects.find((p) => p.name === project);
   if (!listed) return;
@@ -100,10 +102,19 @@ function tryRevealSession() {
   if (typeof listed.workspace === 'string' && listed.workspace.trim()) setWorkspaceOpen(listed.workspace.trim(), true);
   if (worktree) setWorktreesOpen(project, true);
   setSessionsOpen(placeKeyOf(project, worktree), true);
-  // A filter that hides the row gives way, as it does for a live session.
+  // An owner filter hides the row's project, so it gives way, as it does for a live session.
   if (sidebarStore.get().filter !== '') setFilter('');
-  clearQuery();
-  void ensureSessions(project, worktree).then(scheduleScroll);
+  void ensureSessions(project, worktree).then(() => {
+    // A text query gives way only when it hides this row: the tree matches a row on its workspace, project, worktree,
+    // branch and label together (searchTree), so a query that still matches leaves the user's search alone.
+    const tokens = tokensOf(textFilterStore.get().query);
+    const row = sessionsCache.get(placeKeyOf(project, worktree))?.find((r) => r.sessionId === sid);
+    if (tokens.length > 0 && row) {
+      const wt = worktree ? listed.worktrees.find((w) => w.worktreeName === worktree) : null;
+      if (!matchesAll(tokens, [workspaceOf(listed), project, worktree, wt?.branch, sessionLabel(row)])) clearQuery();
+    }
+    scheduleScroll();
+  });
 }
 
 /** The place the pending session's disk row sits in, once looked up. */
