@@ -440,3 +440,13 @@ test('sectionLeadRow overlays the instance on the section lead\'s conducted disk
   assert.equal(M.sectionLeadRow({ ...sl, title: null }, disk).title, 'Disk title', 'the disk title stands when the instance has none');
   assert.equal(M.sectionLeadRow({ ...sl, status: 'exited' }, disk).live, false);
 });
+
+// A1/A5 (embedding): the top-level session of a tree is the topmost non-conducted ancestor.
+test('rootSessionOf: a conducted session reports its recorded root, a top-level one itself', () => {
+  assert.equal(M.rootSessionOf({ conducted: true, rootSessionId: 'root-1', sessionId: 'w-1' }), 'root-1');
+  assert.equal(M.rootSessionOf({ conducted: true, rootSessionId: null, sessionId: 'w-1' }), null, 'a broken lineage has no root');
+  assert.equal(M.rootSessionOf({ conducted: true, sessionId: 'w-1' }), null, 'an absent root is null');
+  assert.equal(M.rootSessionOf({ conducted: false, rootSessionId: 'other', sessionId: 'top-1' }), 'top-1');
+  assert.equal(M.rootSessionOf({ sessionId: 'top-2' }), 'top-2');
+  assert.equal(M.rootSessionOf({ conducted: false, sessionId: null }), null);
+});

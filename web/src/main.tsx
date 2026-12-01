@@ -18,9 +18,13 @@ import { startViewportFollow } from '@/app/viewport';
 import { startViewOnlyNotice } from '@/app/viewOnlyNotice';
 import { loadCapabilities } from '@shared/capabilities';
 import { readPageFocus } from '@/app/focus';
+import { readPageEmbed, startHostChannel } from '@/app/hostChannel';
+import { startSidebarHost } from '@/features/sidebar/hostActive';
 
 // Before the first render, so a page marked `?focus=<sid>` never paints a sidebar.
 readPageFocus();
+// The sidebar page a host frames (`?view=sidebar`): decided here too, so the first paint is already the right page.
+readPageEmbed();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -42,3 +46,5 @@ startPluginLinkHost();
 startResumeNotices();
 startContextChips();
 startViewportFollow();
+startHostChannel();
+startSidebarHost();

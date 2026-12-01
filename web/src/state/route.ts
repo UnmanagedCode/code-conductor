@@ -17,15 +17,21 @@ export type Route = {
   section: string | null;
   pluginId: string | null;
   pluginPath: string;
+  /** The commit history a `#commits/<project>[/<worktree>]` route names; null for plain `#commits` (its params ride in viewStore). */
+  commits: { project: string; worktree: string | null } | null;
   hash: string;
 };
 
 export function parseHash(hash: string): Route {
   const h = hash.startsWith('#') ? hash.slice(1) : hash;
-  const base: Route = { view: 'session', sessionId: null, section: null, pluginId: null, pluginPath: '', hash };
+  const base: Route = { view: 'session', sessionId: null, section: null, pluginId: null, pluginPath: '', commits: null, hash };
   if (h === 'settings' || h.startsWith('settings/')) return { ...base, view: 'settings', section: h.slice('settings/'.length) || null };
   if (h === 'costs') return { ...base, view: 'costs' };
   if (h === 'commits') return { ...base, view: 'commits' };
+  if (h.startsWith('commits/')) {
+    const [project, worktree] = h.slice('commits/'.length).split('/');
+    if (project) return { ...base, view: 'commits', commits: { project: decodeURIComponent(project), worktree: worktree ? decodeURIComponent(worktree) : null } };
+  }
   if (h === 'review') return { ...base, view: 'review' };
   if (h.startsWith('plugin/')) {
     const rest = h.slice('plugin/'.length);

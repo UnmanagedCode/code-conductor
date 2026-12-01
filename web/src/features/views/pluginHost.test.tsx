@@ -55,7 +55,8 @@ describe('the plugin view and its hash space', () => {
     expect(parseHash('#costs').view).toBe('costs');
     expect(parseHash('#costs2').view).toBe('session');
     expect(parseHash('#commits').view).toBe('commits');
-    expect(parseHash('#commits/x').view).toBe('session');
+    expect(parseHash('#commitsx').view).toBe('session');
+    expect(parseHash('#commits/x').view, 'a commit history route names its project').toBe('commits');
     expect(parseHash('#review').view).toBe('review');
     expect(parseHash('#reviews').view).toBe('session');
     expect(parseHash('#plugin/a/deeper/path')).toMatchObject({ view: 'plugin', pluginId: 'a', pluginPath: 'deeper/path' });

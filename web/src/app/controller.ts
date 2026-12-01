@@ -23,6 +23,8 @@ import { beginGesture, gestureOvertaken, gestureSelected } from './gestures';
 import { startPristineWatch } from './pristine';
 import { openFocusedSession } from './focus';
 import { focusState, pageFocus } from '@shared/focus';
+import { sidebarPage } from '@/state/embed';
+import { handOffInstance, handOffSession } from './sessionHandoff';
 import { startAgoTick } from './agoTick';
 import { startAccountUsagePolling } from './accountUsage';
 import { isLiveStatus } from '@shared/conductors';
@@ -275,6 +277,11 @@ export function ensureSubscribed(id: string) {
 }
 
 export function selectInstance(id: string | null, opts: SelectOptions = {}) {
+  // The sidebar page shows no session: a user's pick goes to the host, anything else (a restore, a refresh) does nothing.
+  if (sidebarPage()) {
+    if (opts.userGesture) void handOffInstance(id);
+    return;
+  }
   if (opts.userGesture) gestureSelected(opts.gesture);
   const prev = appStore.get().activeId;
   if (prev && prev !== id) send('unsubscribe', { id: prev });
@@ -298,6 +305,10 @@ export function selectInstance(id: string | null, opts: SelectOptions = {}) {
  * pick: it overtakes pending gestures, and the dock collapses where `select` says so.
  */
 export function openEndedSession({ sessionId, project, worktreeName, title = null, push = false, userGesture = false }: { sessionId: string; project: string; worktreeName: string | null; title?: string | null; push?: boolean; userGesture?: boolean }) {
+  if (sidebarPage()) {
+    if (userGesture) void handOffSession(sessionId);
+    return Promise.resolve();
+  }
   if (userGesture) gestureSelected();
   const prev = appStore.get().activeId;
   if (prev) send('unsubscribe', { id: prev });
@@ -337,6 +348,10 @@ async function adoptEndedSpawner(ended: Instance): Promise<void> {
  * after it, never to the restore.
  */
 export async function resumeSessionByAnchor(anchor: string, { clearAnchorOnMiss = true, userGesture = false } = {}): Promise<boolean> {
+  if (sidebarPage()) {
+    if (userGesture) void handOffSession(anchor);
+    return true;
+  }
   const live = appStore.get().instances.find((i) => i.sessionId === anchor);
   if (live) {
     selectInstance(live.id, { userGesture });

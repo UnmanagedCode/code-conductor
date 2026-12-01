@@ -20,14 +20,8 @@ export function isSlug(value: unknown): value is string {
   return typeof value === 'string' && SLUG_RE.test(value) && value.length <= SLUG_MAX;
 }
 
-// Session ids reach the server as user-supplied path params and are used to
-// build filesystem paths (`<encoded-cwd>/<sid>.jsonl`), so this allow-list is
-// the path-traversal guard, not merely a format check: no `.`, `/` or `\`.
-const SESSION_ID_RE = /^[A-Za-z0-9_-]+$/;
-
-export function isSessionId(value: unknown): value is string {
-  return typeof value === 'string' && SESSION_ID_RE.test(value);
-}
+// The session-id allow-list is the path-traversal guard (shared/sessionId.ts).
+export { isSessionId } from '../shared/sessionId.ts';
 
 // The two forms mintPublicId (src/sessionLineage.ts) produces: 8 hex chars, or
 // its `xxxxxxxx-xxxx` extension. A full UUID, a base-case id and every existing

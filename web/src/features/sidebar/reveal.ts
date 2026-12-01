@@ -5,7 +5,8 @@
 // instance isn't listed yet (a resume in flight) is revealed when it appears.
 import { appStore } from '@/state/app';
 import { on } from '@/app/events';
-import { deriveConductors } from '@shared/conductors';
+import { deriveConductors, isLiveStatus } from '@shared/conductors';
+import type { Instance } from '@/state/types';
 import { revealTarget } from './derive';
 import { setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
 
@@ -29,16 +30,9 @@ function scheduleScroll() {
   });
 }
 
-function tryReveal() {
-  const { activeId, instances, projects, conductSessions } = appStore.get();
-  if (activeId !== lastActive) {
-    lastActive = activeId;
-    pending = activeId;
-  }
-  if (!pending) return;
-  const inst = instances.find((i) => i.id === pending);
-  if (!inst) return;
-  pending = null;
+/** Opens, in both lenses, what holds `inst`, and scrolls its rows into view. */
+function revealInstance(inst: Instance) {
+  const { instances, projects, conductSessions } = appStore.get();
   const conductors = deriveConductors({ conductRows: conductSessions, instances });
   const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter });
   if (t.workspace) setWorkspaceOpen(t.workspace, true);
@@ -51,7 +45,52 @@ function tryReveal() {
   scheduleScroll();
 }
 
+function tryReveal() {
+  const { activeId, instances } = appStore.get();
+  if (activeId !== lastActive) {
+    lastActive = activeId;
+    pending = activeId;
+  }
+  if (!pending) return;
+  const inst = instances.find((i) => i.id === pending);
+  if (!inst) return;
+  pending = null;
+  revealInstance(inst);
+}
+
 appStore.subscribe(tryReveal);
+
+let pendingSid: string | null = null;
+
+function tryRevealSession() {
+  if (!pendingSid) return;
+  const { instances, conductSessions } = appStore.get();
+  const carrying = instances.filter((i) => i.sessionId === pendingSid);
+  const inst = carrying.find((i) => isLiveStatus(i.status)) ?? carrying[0];
+  if (inst) {
+    pendingSid = null;
+    revealInstance(inst);
+    return;
+  }
+  // No instance carries it: an inactive conductor known only from its disk row sits in the Inactive group.
+  if (deriveConductors({ conductRows: conductSessions, instances }).inactive.some((c) => c.sessionId === pendingSid)) {
+    pendingSid = null;
+    sidebarStore.set({ inactiveOpen: true });
+    scheduleScroll();
+  }
+}
+
+appStore.subscribe(tryRevealSession);
+
+/**
+ * Reveals session `sessionId` by id, whatever selection says (the sidebar page's host names the shown session): a live
+ * instance carrying it is preferred, else any listed one, else an inactive conductor row. A session no list carries yet
+ * is revealed when it appears; `null` drops a pending one.
+ */
+export function revealSession(sessionId: string | null) {
+  pendingSid = sessionId;
+  tryRevealSession();
+}
 
 // A selection reveals even when it names the selected session: a click on the
 // selected row or its strip entry re-opens what the user collapsed on its path.

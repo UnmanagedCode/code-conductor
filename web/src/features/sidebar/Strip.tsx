@@ -5,6 +5,7 @@ import { ChevronRightIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { selectInstance } from '@/app/controller';
 import { CloseButton, Dot, OWNER_BAR, ownerStyle } from './rows';
+import { useHostActiveSid } from './hostActive';
 import type { SidebarModel } from './useSidebarModel';
 
 const HEADS = { waiting: 'Waiting on you', running: 'Running', finished: 'Finished' } as const;
@@ -27,6 +28,7 @@ function readFolded(): Group[] {
  *  A group header folds its group (remembered per browser), for long Finished lists. */
 export function Strip({ m }: { m: SidebarModel }) {
   const g = deriveStrip({ conductors: m.conductors.live, instances: m.instances });
+  const hostSid = useHostActiveSid();
   const [folded, setFolded] = React.useState<Group[]>(readFolded);
   const toggle = (name: Group) => setFolded((f) => {
     const next = f.includes(name) ? f.filter((x) => x !== name) : [...f, name];
@@ -56,7 +58,7 @@ export function Strip({ m }: { m: SidebarModel }) {
                 const unread = unreadOf(e, name);
                 const reason = entryReason(e, name, unread);
                 const badge = autoResumeBadge(e, { compact: true });
-                const active = e.instanceId === m.activeId;
+                const active = e.instanceId === m.activeId || (hostSid !== null && e.sessionId === hostSid);
                 return (
                   <li key={e.sessionId} className="group/row relative" data-strip-entry={e.sessionId}>
                     <button

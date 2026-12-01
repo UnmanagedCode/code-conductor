@@ -11,6 +11,7 @@ import { setConductorOpen, sidebarStore, useSidebarUi } from './state';
 import { Ago, CloseButton, Dot, dotTitle, ProjectRow, PersistButton, rowName, SessionRow, UnreadPill, WorktreeHead } from './rows';
 import { ProjectMenu } from './ProjectMenu';
 import { WorktreeMenu } from './WorktreeMenu';
+import { useHostActiveSid } from './hostActive';
 import type { SidebarModel } from './useSidebarModel';
 
 function WorkerList({ m, workers, projectName, worktreeName }: { m: SidebarModel; workers: Instance[]; projectName: string; worktreeName: string | null }) {
@@ -103,7 +104,8 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
   const { text, untitled } = conductorTitle(c);
   const chips = chipsOf(sid, m.instances, m.spawns, m.registered);
   const unread = m.unread.get(sid) ?? 0;
-  const active = !!c.instanceId && c.instanceId === m.activeId;
+  const hostSid = useHostActiveSid();
+  const active = (!!c.instanceId && c.instanceId === m.activeId) || (hostSid !== null && sid === hostSid);
   const dot = {
     status: c.instanceDisplayStatus ?? c.instanceStatus ?? 'offline',
     awaitingWake: c.instanceAwaitingWake,

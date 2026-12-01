@@ -1,0 +1,122 @@
+// The cc ⇄ host message channel (docs/embedding.md): a framed page talks to its parent with `{ cc: 1, type, … }`
+// objects. Outgoing posts name the parent's origin explicitly; an incoming message is acted on only from the parent's
+// own window and origin with an accepted type and well-formed fields. Imports no controller: handlers register here.
+import { focusState, subscribeFocus } from '@shared/focus';
+import { isSessionId } from '@shared/sessionId';
+import { parseEmbedOptions, setPageEmbed, sidebarPage } from '@/state/embed';
+import { uiStore } from '@/app/ui';
+
+/** The messages a host sends cc; the page that accepts each is in `acceptedNow`. */
+export type HostMessage =
+  | { type: 'activeSession'; sessionId: string | null }
+  | { type: 'showSession'; sessionId: string };
+export type HostMessageType = HostMessage['type'];
+
+/** What cc sends a host, by type. */
+export interface OutgoingMessages {
+  openSession: { sessionId: string; rootSessionId: string };
+  openView: { route: string };
+  sessionShown: { sessionId: string; rootSessionId: string };
+}
+
+/** Whether this page sits in a frame. */
+export const isFramed = (): boolean => window.parent !== window;
+
+/** Reads the page's embed options and framing; main.tsx calls it before the first render, next to readPageFocus. A single-lens sidebar page opens on that lens, in memory only. */
+export function readPageEmbed(): void {
+  const options = parseEmbedOptions(location.search);
+  setPageEmbed(options, isFramed());
+  const only = options && options.lenses.length === 1 ? options.lenses[0] : null;
+  if (only && sidebarPage()) uiStore.set({ lens: only });
+}
+
+/** The parent's origin: what the browser reports, else the parent's own when it is readable (same-origin), else null. An opaque `null` origin is unknown. */
+export function resolveParentOrigin({ ancestorOrigins, readParentOrigin }: {
+  ancestorOrigins: ArrayLike<string> | null | undefined;
+  readParentOrigin: () => string;
+}): string | null {
+  const reported = ancestorOrigins?.[0];
+  if (reported && reported !== 'null') return reported;
+  try {
+    const own = readParentOrigin();
+    return own && own !== 'null' ? own : null;
+  } catch { return null; }
+}
+
+const parentOrigin = (): string | null => resolveParentOrigin({
+  ancestorOrigins: (location as Location & { ancestorOrigins?: ArrayLike<string> }).ancestorOrigins,
+  readParentOrigin: () => window.parent.location.origin,
+});
+
+let warnedUnknownOrigin = false;
+
+/** Posts `{ cc: 1, type, …fields }` to the parent, named by its origin. Nothing is sent when the page is unframed, in neither mode, or the origin is unknown (one warning). */
+export function postToHost<T extends keyof OutgoingMessages>(type: T, fields: OutgoingMessages[T]): void {
+  if (!isFramed() || acceptedNow().length === 0) return;
+  const origin = parentOrigin();
+  if (!origin) {
+    if (!warnedUnknownOrigin) {
+      warnedUnknownOrigin = true;
+      console.warn('embedding: the parent frame\'s origin is unknown (opaque, or the browser does not report it); nothing is sent to it');
+    }
+    return;
+  }
+  window.parent.postMessage({ cc: 1, type, ...fields }, origin);
+}
+
+/** The typed message in `data` when it is the cc:1 envelope of one of `accepted` with well-formed fields, else null. */
+export function parseHostMessage(data: unknown, accepted: readonly HostMessageType[]): HostMessage | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const d = data as { cc?: unknown; type?: unknown; sessionId?: unknown };
+  if (d.cc !== 1 || !accepted.includes(d.type as HostMessageType)) return null;
+  if (d.type === 'activeSession') return d.sessionId === null || isSessionId(d.sessionId) ? { type: 'activeSession', sessionId: d.sessionId } : null;
+  if (d.type === 'showSession') return isSessionId(d.sessionId) ? { type: 'showSession', sessionId: d.sessionId } : null;
+  return null;
+}
+
+type Handler<T extends HostMessageType> = (msg: Extract<HostMessage, { type: T }>) => void;
+const handlers: { [T in HostMessageType]: Set<Handler<T>> } = { activeSession: new Set(), showSession: new Set() };
+
+/** Registers `fn` for a host message type; returns the unregister. */
+export function onHostMessage<T extends HostMessageType>(type: T, fn: Handler<T>): () => void {
+  (handlers[type] as Set<Handler<T>>).add(fn);
+  return () => { (handlers[type] as Set<Handler<T>>).delete(fn); };
+}
+
+/** The types the page in its current mode accepts: the sidebar page's, a focus page's, none otherwise. */
+function acceptedNow(): readonly HostMessageType[] {
+  if (sidebarPage()) return ['activeSession'];
+  return focusState() !== null ? ['showSession'] : [];
+}
+
+function onMessage(e: MessageEvent): void {
+  if (e.source !== window.parent) return;
+  const origin = parentOrigin();
+  if (!origin || e.origin !== origin) return;
+  const msg = parseHostMessage(e.data, acceptedNow());
+  if (!msg) return;
+  for (const fn of [...handlers[msg.type]] as Handler<typeof msg.type>[]) fn(msg as never);
+}
+
+/**
+ * Starts listening to the host while the page is the sidebar page or in focus mode. An unframed page does nothing, not
+ * even a subscription; a framed page in neither mode only watches for a focus the server names later. Returns the stop.
+ */
+export function startHostChannel(): () => void {
+  if (!isFramed()) return () => {};
+  let listening = false;
+  const sync = () => {
+    const want = acceptedNow().length > 0;
+    if (want === listening) return;
+    listening = want;
+    if (want) window.addEventListener('message', onMessage);
+    else window.removeEventListener('message', onMessage);
+  };
+  sync();
+  const unsubscribe = subscribeFocus(sync);
+  return () => {
+    unsubscribe();
+    if (listening) window.removeEventListener('message', onMessage);
+    listening = false;
+  };
+}

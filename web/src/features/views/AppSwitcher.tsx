@@ -16,6 +16,7 @@ import { LogoSmall } from '@/components/logo/Logo';
 import { useSignal, useStore } from '@/state/createStore';
 import { useRoute } from '@/state/route';
 import { useSidebarless } from '@/state/focus';
+import { useSidebarPage } from '@/state/embed';
 import { closeSidebarOnMobile } from '@/app/ui';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { cn } from '@/lib/utils';
@@ -43,7 +44,10 @@ function useSwitcher(slot: SwitcherSlot): Switcher | null {
   const mode = useStore(dockModeStore, (s) => s.mode);
   const desktop = useMediaQuery(WIDE_QUERY);
   const sidebarless = useSidebarless();
+  const page = useSidebarPage();
   useSignal(residentSignal);
+  // The sidebar page lists the plugins' entries only when it hands full-page destinations to the host; nothing is shown or docked in it, so no entry is checked.
+  if (page) return apps.length && page.hostViews && slot === 'sidebar' ? { apps, current: null, currentId: null, live: new Set(), desktop } : null;
   if (!apps.length || switcherSlot(mode, desktop, sidebarless) !== slot) return null;
   const currentId = shownApp({ desktop, view: route.view, routePluginId: route.pluginId, catalogIds: apps.map((p) => p.id), dockId });
   return { apps, current: apps.find((p) => p.id === currentId) ?? null, currentId, live: new Set(pluginFrames.residentIds()), desktop };

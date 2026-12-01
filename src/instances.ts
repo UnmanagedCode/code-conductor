@@ -118,6 +118,7 @@ import { pruneSessionToNewId, INPUT_MODES, contextReading } from './sessionPrune
 import { CallUsageTracker } from './callUsage.ts';
 import { CacheEstimator } from './cacheEstimate.ts';
 import { saveAttachment, isImageType } from './attachments.ts';
+import { rootSessionOf as sharedRootSessionOf } from '../shared/conductors.ts';
 import { buildApprovePrompt } from '../shared/planApproval.ts';
 import { firstPromptHead, sessionLabel } from '../shared/promptPreview.ts';
 import { parseRenewSeed } from '../shared/renewSeed.ts';
@@ -372,8 +373,7 @@ const SYSTEM_ACTOR: Actor = Object.freeze({ type: 'system' });
 // exited and left byId. By induction the result is a non-conducted session's id,
 // or null.
 function rootSessionOf(caller: Instance | undefined): string | null {
-  if (!caller) return null;
-  return caller.conducted ? caller.rootSessionId : caller.sessionId;
+  return caller ? sharedRootSessionOf(caller) : null;
 }
 
 // Does `inst` carry `root`'s durable run attribution (rootSessionOf, above)?
