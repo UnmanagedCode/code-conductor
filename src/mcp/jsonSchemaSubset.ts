@@ -3,6 +3,7 @@
 // (boolean | schema), items, enum, const, anyOf, description. A plugin tool's
 // manifest `outputSchema` is held to the same subset (src/plugins/manifest.ts),
 // and the bridge validates each typed reply against it (src/plugins/mcpBridge.ts).
+// A headless run's `--json-schema` is held to it too (src/headless/structured.ts).
 //
 // STRICT in two ways, so a schema can never lean on a keyword this validator
 // would silently ignore:

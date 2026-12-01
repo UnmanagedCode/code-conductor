@@ -1,6 +1,7 @@
 // The entry argv contract, for every boot `node server.ts` makes:
 //   node server.ts (--prompt <text> | --prompt-file <path|->) [--mode code|plan]
-//     [--output-format text|json|stream-json] [--include-workers] [--ui <mode>]
+//     [--output-format text|json|stream-json] [--include-workers]
+//     [--json-schema <json|@file> [--json-schema-retries <n>]] [--ui <mode>]
 //   node server.ts --replay [--session <id>] [--ui <mode>]   (src/headless/replay.ts)
 //   node server.ts [--ui full|view]                           (an ordinary server)
 // Pure — the entry (src/headless/entry.ts) reads the prompt and boots.
@@ -22,7 +23,7 @@ export type EntryArgs =
   | { kind: 'server'; ui: 'full' | 'view' }
   // An ordinary server's refused `--ui`: printed with ENTRY_SYNOPSIS, exit 2, before boot.
   | { kind: 'server_usage'; message: string }
-  | { kind: 'headless'; source: HeadlessSource; mode: HeadlessMode; format: OutputFormat; includeWorkers: boolean; ui: UiMode }
+  | { kind: 'headless'; source: HeadlessSource; mode: HeadlessMode; format: OutputFormat; includeWorkers: boolean; ui: UiMode; jsonSchema?: { source: string; retries: number } }
   // `--replay`: serve a finished run's session; `session` is `--session`, or null for the last run's.
   | { kind: 'replay'; session: string | null; ui: UiMode }
   // `format`: the requested --output-format when it is valid, else `json` — the
@@ -30,7 +31,7 @@ export type EntryArgs =
   | { kind: 'usage'; message: string; format: OutputFormat };
 
 export const ENTRY_SYNOPSIS = [
-  'usage: node server.ts (--prompt <text> | --prompt-file <path|->) [--mode code|plan] [--output-format text|json|stream-json] [--include-workers] [--ui full|view|interact]',
+  'usage: node server.ts (--prompt <text> | --prompt-file <path|->) [--mode code|plan] [--output-format text|json|stream-json] [--include-workers] [--json-schema <json|@file> [--json-schema-retries <n>]] [--ui full|view|interact]',
   '       node server.ts --replay [--session <id>] [--ui full|view|interact]',
   '       node server.ts [--ui full|view]',
 ].join('\n');
@@ -39,14 +40,16 @@ export const ENTRY_SYNOPSIS = [
 const HEADLESS_DEFAULT_UI: UiMode = 'view';
 
 const UI = '--ui';
-const VALUE_FLAGS = ['--prompt', '--prompt-file', '--mode', '--output-format', '--session'] as const;
+const VALUE_FLAGS = ['--prompt', '--prompt-file', '--mode', '--output-format', '--session', '--json-schema', '--json-schema-retries'] as const;
+// `--json-schema-retries` when it is not given.
+export const DEFAULT_JSON_SCHEMA_RETRIES = 2;
 const INCLUDE_WORKERS = '--include-workers';
 const REPLAY = '--replay';
 // Bare flags: no value.
 const SWITCHES = [INCLUDE_WORKERS, REPLAY] as const;
 const FLAGS = [...VALUE_FLAGS, ...SWITCHES] as const;
 // What a replay refuses beside it: every flag of a run.
-const RUN_FLAGS = ['--prompt', '--prompt-file', '--mode', '--output-format', INCLUDE_WORKERS] as const;
+const RUN_FLAGS = ['--prompt', '--prompt-file', '--mode', '--output-format', INCLUDE_WORKERS, '--json-schema', '--json-schema-retries'] as const;
 type ValueFlag = typeof VALUE_FLAGS[number];
 type Flag = typeof FLAGS[number];
 const MODES: readonly HeadlessMode[] = ['code', 'plan'];
@@ -129,13 +132,19 @@ export function parseEntryArgs(argv: string[]): EntryArgs {
   if (prompt !== undefined && file !== undefined) return usage('give --prompt or --prompt-file, not both');
   if (prompt === undefined && file === undefined) {
     // Only a lone --mode reached here before the output flags existed; its text stays.
-    const newTrigger = requested !== undefined || includeWorkers;
+    const newTrigger = requested !== undefined || includeWorkers || values.has('--json-schema') || values.has('--json-schema-retries');
     return usage(newTrigger ? 'a headless run needs --prompt or --prompt-file' : '--mode needs --prompt or --prompt-file');
   }
   const runMode = values.get('--mode') ?? 'code';
   if (!(MODES as readonly string[]).includes(runMode)) return usage(`--mode must be one of ${MODES.join(' | ')}, got '${runMode}'`);
   if (requested !== undefined && !isFormat(requested)) return usage(`--output-format must be one of ${OUTPUT_FORMATS.join(' | ')}, got '${requested}'`);
   if (includeWorkers && format !== 'stream-json') return usage('--include-workers needs --output-format stream-json');
+  const schemaSource = values.get('--json-schema');
+  const rawRetries = values.get('--json-schema-retries');
+  if (rawRetries !== undefined && schemaSource === undefined) return usage('--json-schema-retries needs --json-schema');
+  if (rawRetries !== undefined && !(/^\d+$/.test(rawRetries) && Number.isSafeInteger(Number(rawRetries)))) {
+    return usage(`--json-schema-retries must be a non-negative integer, got '${rawRetries}'`);
+  }
   return {
     kind: 'headless',
     source: prompt !== undefined ? { prompt } : { file: file as string },
@@ -143,6 +152,7 @@ export function parseEntryArgs(argv: string[]): EntryArgs {
     format,
     includeWorkers,
     ui: mode,
+    ...(schemaSource !== undefined ? { jsonSchema: { source: schemaSource, retries: rawRetries === undefined ? DEFAULT_JSON_SCHEMA_RETRIES : Number(rawRetries) } } : {}),
   };
 }
 

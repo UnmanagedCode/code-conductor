@@ -158,7 +158,39 @@ test('--output-format json prints the default\'s object, same key order', async 
     keys.push(Object.keys(res));
   }
   assert.deepEqual(keys[1], keys[0]);
-  assert.deepEqual(keys[0], ['reason', 'exitCode', 'sessionId', 'text', 'costUsd', 'durationMs', 'error']);
+  assert.deepEqual(keys[0], ['reason', 'exitCode', 'sessionId', 'text', 'costUsd', 'durationMs', 'error', 'structured']);
+});
+
+const ANSWER_SCHEMA = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}';
+
+// Invariant: a prose first answer is re-prompted once with the errors; the fenced
+// reply then matches, and the run completes with the parsed value.
+test('--json-schema: a prose answer is re-prompted once, then the run completes with structured set', async (t) => {
+  const home = await freshHome(t);
+  const run = headless(t, home, fx('scenario-headless-root-json-retry.json'), ['--prompt', 'answer', '--json-schema', ANSWER_SCHEMA]);
+  const { code } = await run.closed;
+  assert.equal(code, 0, run.out.stderr);
+  const res = onlyJson(run.out.stdout);
+  assert.equal(res.reason, 'completed');
+  assert.deepEqual(res.structured, { answer: '42' });
+  assert.equal(res.text, '```json\n{"answer": "42"}\n```');
+  const lines = fs.readFileSync(path.join(home, 'root-stdin.jsonl'), 'utf8').split('\n').filter(Boolean);
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].includes('[Structured output]'));
+  assert.ok(lines[1].includes('retry 1 of 2'));
+});
+
+// Invariant: with no retries a non-matching answer ends the run schema_mismatch, exit 5.
+test('--json-schema-retries 0 with a non-matching answer: exit 5, schema_mismatch', async (t) => {
+  const home = await freshHome(t);
+  const run = headless(t, home, fx('scenario-basic.json'), ['--prompt', 'say hi', '--json-schema', ANSWER_SCHEMA, '--json-schema-retries', '0']);
+  const { code } = await run.closed;
+  assert.equal(code, 5, run.out.stderr);
+  const res = onlyJson(run.out.stdout);
+  assert.equal(res.reason, 'schema_mismatch');
+  assert.equal(res.structured, null);
+  assert.equal(res.text, 'Hello, world!');
+  assert.match(res.error, /not valid JSON/);
 });
 
 // Invariant (spec 3 framing, final-line ordering): stream-json is the root

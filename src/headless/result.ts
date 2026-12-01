@@ -9,7 +9,7 @@ import { ROOT_LOCK_HELD_EXIT } from '../rootLock.ts';
 export const OUTPUT_FORMATS = ['text', 'json', 'stream-json'] as const;
 export type OutputFormat = typeof OUTPUT_FORMATS[number];
 
-export type HeadlessReason = 'completed' | 'conductor_error' | 'signal' | 'usage_error' | 'root_held' | 'boot_failed' | 'stopped' | 'no_session';
+export type HeadlessReason = 'completed' | 'conductor_error' | 'signal' | 'usage_error' | 'root_held' | 'boot_failed' | 'schema_mismatch' | 'stopped' | 'no_session';
 
 // Every reason but `signal`, whose code is 128 + the signal number (signalExitCode).
 export const EXIT_CODES = {
@@ -18,6 +18,8 @@ export const EXIT_CODES = {
   usage_error: 2,
   conductor_error: 3,
   root_held: ROOT_LOCK_HELD_EXIT,
+  // A `--json-schema` run whose retries ran out.
+  schema_mismatch: 5,
   // `--replay` only (src/headless/replay.ts): the replay's normal end, and a root with no session to show.
   stopped: 0,
   no_session: 4,
@@ -35,18 +37,20 @@ export interface HeadlessResult {
   costUsd: number | null;
   durationMs: number | null;
   error: string | null;
+  // The parsed final message when `reason` is `completed` under `--json-schema`, else null.
+  structured: unknown;
 }
 
 // A result carrying no session facts: a run that never spawned its root (usage,
 // boot, a signal during boot), or the entry's catch-all.
 export function bareResult(reason: Exclude<HeadlessReason, 'completed'>, error: string, exitCode: number): HeadlessResult {
-  return { reason, exitCode, sessionId: null, text: null, costUsd: null, durationMs: null, error };
+  return { reason, exitCode, sessionId: null, text: null, costUsd: null, durationMs: null, error, structured: null };
 }
 
 // One line, the fields in their documented order.
 export function formatResult(r: HeadlessResult): string {
-  const { reason, exitCode, sessionId, text, costUsd, durationMs, error } = r;
-  return `${JSON.stringify({ reason, exitCode, sessionId, text, costUsd, durationMs, error })}\n`;
+  const { reason, exitCode, sessionId, text, costUsd, durationMs, error, structured } = r;
+  return `${JSON.stringify({ reason, exitCode, sessionId, text, costUsd, durationMs, error, structured })}\n`;
 }
 
 // The result as `format` prints it: stdout's bytes, plus a stderr line where the
@@ -55,11 +59,11 @@ export function formatResult(r: HeadlessResult): string {
 export function renderResult(r: HeadlessResult, format: OutputFormat): { stdout: string; stderr: string | null } {
   if (format === 'json') return { stdout: formatResult(r), stderr: null };
   if (format === 'stream-json') {
-    const { reason, exitCode, sessionId, text, costUsd, durationMs, error } = r;
-    return { stdout: `${JSON.stringify({ type: 'cc_result', reason, exitCode, sessionId, text, costUsd, durationMs, error })}\n`, stderr: null };
+    const { reason, exitCode, sessionId, text, costUsd, durationMs, error, structured } = r;
+    return { stdout: `${JSON.stringify({ type: 'cc_result', reason, exitCode, sessionId, text, costUsd, durationMs, error, structured })}\n`, stderr: null };
   }
   return {
-    stdout: r.text === null ? '' : `${r.text}\n`,
+    stdout: r.structured !== null ? `${JSON.stringify(r.structured)}\n` : r.text === null ? '' : `${r.text}\n`,
     stderr: r.error === null ? null : `headless: ${r.reason}: ${r.error}\n`,
   };
 }

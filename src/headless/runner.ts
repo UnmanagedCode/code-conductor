@@ -10,7 +10,8 @@ import { spawnFromBody } from '../spawnRequest.ts';
 import { IDLE_DRAIN_SETTLE_MS } from '../idleSubscriptions.ts';
 import { flushCostWrites, getSessionStats } from '../costTracking.ts';
 import { reconstructMessages } from '../mcp/messageReconstruction.ts';
-import { HEADLESS_FRAGMENT } from './fragment.ts';
+import { HEADLESS_FRAGMENT, schemaRetryPrompt, structuredOutputFragment } from './fragment.ts';
+import { capSchemaErrors, checkStructuredOutput, type StructuredOutput } from './structured.ts';
 import { forceInterrupt, rootAskAnswerer } from './rootPolicy.ts';
 import { EXIT_CODES, signalExitCode, type HeadlessReason, type HeadlessResult } from './result.ts';
 import type { HeadlessMode } from './args.ts';
@@ -34,6 +35,8 @@ export interface RunHeadlessInput {
   expose?: (handle: RunHandle) => void;
   // Handed the root synchronously once it is spawned, before its first prompt.
   onRoot?: (root: InstanceLike) => void;
+  // `--json-schema`: the root's final message is checked against it before the run completes.
+  structured?: StructuredOutput;
 }
 
 // The root's session facts so far: null until the root is spawned.
@@ -62,7 +65,7 @@ function lastText(root: InstanceLike): string | null {
   return msgs.at(-1)?.text ?? null;
 }
 
-export function runHeadless({ instances, prompt, mode, clock = Date, signals = process, expose, onRoot }: RunHeadlessInput): Promise<HeadlessResult> {
+export function runHeadless({ instances, prompt, mode, clock = Date, signals = process, expose, onRoot, structured }: RunHeadlessInput): Promise<HeadlessResult> {
   const t0 = clock.now();
   // The root plus its spawned tree, from costs.jsonl (claude-backend turns
   // only). Best-effort: a failed read costs the result its costUsd, nothing
@@ -86,6 +89,10 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
   // The root's asks, answered with no person present (src/headless/rootPolicy.ts); set when it spawns.
   let answerAsk: ((s: InstanceSummary) => void) | null = null;
+  // Schema re-prompts sent so far; `awaitingRetryTurn` holds from a re-prompt's send until the tree is next seen busy.
+  let retriesUsed = 0;
+  let awaitingRetryTurn = false;
+  let structuredValue: unknown = null;
   let signalled: NodeJS.Signals | null = null;
   // The cost as read when the first signal arrived, once that read finished — what a second signal reports.
   let firstSignalCost: number | null = null;
@@ -101,6 +108,7 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
     costUsd,
     durationMs: root ? clock.now() - t0 : null,
     error,
+    structured: reason === 'completed' ? structuredValue : null,
   });
 
   const clearSettle = () => { if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; } };
@@ -138,17 +146,40 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
 
   function evaluate(): void {
     if (!root || ending) return;
-    if (!instances.isTreeQuiescent(root.id)) { clearSettle(); return; }
+    if (!instances.isTreeQuiescent(root.id)) { clearSettle(); awaitingRetryTurn = false; return; }
     settleTimer ??= setTimeout(onSettle, IDLE_DRAIN_SETTLE_MS);
   }
 
   function onSettle(): void {
     settleTimer = null;
     if (!root || ending || !instances.isTreeQuiescent(root.id)) return;
-    const done = root.summary().lastTurnError === true
-      ? end('conductor_error', "the root conductor's last turn ended in an error")
-      : end('completed', null);
-    done.catch(failRun);
+    // A re-prompt was sent but its turn has not begun: nothing new to judge.
+    if (awaitingRetryTurn) return;
+    if (root.summary().lastTurnError === true) {
+      end('conductor_error', "the root conductor's last turn ended in an error").catch(failRun);
+      return;
+    }
+    if (structured) {
+      const check = checkStructuredOutput(structured.schema, lastText(root));
+      if (!check.ok) {
+        const errors = capSchemaErrors(check.errors);
+        if (retriesUsed < structured.retries) { retrySchema(root, structured, errors); return; }
+        end('schema_mismatch', `the root conductor's last message did not match --json-schema after ${structured.retries} ${structured.retries === 1 ? 'retry' : 'retries'}: ${errors.join('; ')}`).catch(failRun);
+        return;
+      }
+      structuredValue = check.value;
+    }
+    end('completed', null).catch(failRun);
+  }
+
+  // Sends the schema re-prompt. The flag is set before the send: the send's own
+  // status event may re-arm the settle timer.
+  function retrySchema(r: InstanceLike, s: StructuredOutput, errors: string[]): void {
+    retriesUsed += 1;
+    awaitingRetryTurn = true;
+    r.promptOrQueueSteer(schemaRetryPrompt(errors, retriesUsed, s.retries, s.schema), [], { author: 'human' })
+      .catch((e: unknown) => end('conductor_error', `re-prompting the root conductor failed: ${errMsg(e)}`))
+      .catch(failRun);
   }
 
   function rootDied(status: string): void {
@@ -209,7 +240,7 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
     instances.on('subscription_changed', evaluate);
     if (spawned.status === 'exited' || spawned.status === 'crashed') { rootDied(spawned.status); return; }
     try {
-      await spawned.promptOrQueueSteer(`${HEADLESS_FRAGMENT}\n\n${prompt}`, [], { author: 'human' });
+      await spawned.promptOrQueueSteer(`${HEADLESS_FRAGMENT}\n\n${prompt}${structured ? `\n\n${structuredOutputFragment(structured.schema)}` : ''}`, [], { author: 'human' });
     } catch (e) {
       await end('conductor_error', `prompting the root conductor failed: ${errMsg(e)}`);
       return;

@@ -4,15 +4,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatResult, renderResult } from '../src/headless/result.ts';
+import { ROOT_LOCK_HELD_EXIT } from '../src/rootLock.ts';
+import { EXIT_CODES, formatResult, renderResult } from '../src/headless/result.ts';
 
-const RESULT = { reason: 'completed', exitCode: 0, sessionId: 's-1', text: 'hi', costUsd: 0.25, durationMs: 1200, error: null };
-const FAILED = { reason: 'conductor_error', exitCode: 3, sessionId: null, text: null, costUsd: null, durationMs: null, error: 'it broke' };
+const RESULT = { reason: 'completed', exitCode: 0, sessionId: 's-1', text: 'hi', costUsd: 0.25, durationMs: 1200, error: null, structured: null };
+const FAILED = { reason: 'conductor_error', exitCode: 3, sessionId: null, text: null, costUsd: null, durationMs: null, error: 'it broke', structured: null };
 
 // Invariant: the default output's bytes are unchanged.
 test('json renders today\'s one object, byte for byte, with no stderr', () => {
   const o = renderResult(RESULT, 'json');
-  assert.equal(o.stdout, '{"reason":"completed","exitCode":0,"sessionId":"s-1","text":"hi","costUsd":0.25,"durationMs":1200,"error":null}\n');
+  assert.equal(o.stdout, '{"reason":"completed","exitCode":0,"sessionId":"s-1","text":"hi","costUsd":0.25,"durationMs":1200,"error":null,"structured":null}\n');
   assert.equal(o.stdout, formatResult(RESULT));
   assert.equal(o.stderr, null);
 });
@@ -26,7 +27,7 @@ test('stream-json renders one cc_result line: type first, then today\'s keys in 
     assert.ok(o.stdout.endsWith('\n'));
     assert.equal(o.stdout.indexOf('\n'), o.stdout.length - 1, 'exactly one line');
     const parsed = JSON.parse(o.stdout);
-    assert.deepEqual(Object.keys(parsed), ['type', 'reason', 'exitCode', 'sessionId', 'text', 'costUsd', 'durationMs', 'error']);
+    assert.deepEqual(Object.keys(parsed), ['type', 'reason', 'exitCode', 'sessionId', 'text', 'costUsd', 'durationMs', 'error', 'structured']);
     assert.deepEqual(parsed, { type: 'cc_result', ...r });
   }
 });
@@ -41,4 +42,30 @@ test('text renders the result text alone, and an error line on stderr only when 
   const partial = renderResult({ ...FAILED, text: 'partial' }, 'text');
   assert.equal(partial.stdout, 'partial\n');
   assert.match(partial.stderr, /conductor_error: it broke/);
+});
+
+// Invariant: a structured value is the last key of both JSON formats and round-trips.
+test('json and stream-json carry a structured value as the last key', () => {
+  const r = { ...RESULT, text: '```json\n{"answer":"42"}\n```', structured: { answer: '42' } };
+  for (const format of ['json', 'stream-json']) {
+    const parsed = JSON.parse(renderResult(r, format).stdout);
+    assert.deepEqual(parsed.structured, { answer: '42' });
+    assert.equal(Object.keys(parsed).at(-1), 'structured');
+  }
+});
+
+// Invariant: text prints the structured value as one JSON line when present, else the text.
+test('text prints the structured value as one JSON line when present, else the text', () => {
+  assert.deepEqual(renderResult({ ...RESULT, text: '```json\n{"a":1}\n```', structured: { a: 1 } }, 'text'), { stdout: '{"a":1}\n', stderr: null });
+  const mismatch = renderResult({ ...RESULT, reason: 'schema_mismatch', exitCode: 5, text: 'prose', error: 'no match', structured: null }, 'text');
+  assert.equal(mismatch.stdout, 'prose\n');
+  assert.equal(mismatch.stderr, 'headless: schema_mismatch: no match\n');
+});
+
+// Invariant: schema_mismatch's exit code is one no other outcome uses.
+test('schema_mismatch exits 5, a code no other outcome uses', () => {
+  assert.equal(EXIT_CODES.schema_mismatch, 5);
+  for (const [reason, code] of Object.entries(EXIT_CODES)) if (reason !== 'schema_mismatch') assert.notEqual(code, 5, reason);
+  assert.notEqual(ROOT_LOCK_HELD_EXIT, 5);
+  assert.ok(EXIT_CODES.schema_mismatch < 128, 'below the signal range');
 });
