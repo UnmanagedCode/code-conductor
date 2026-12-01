@@ -602,10 +602,23 @@ async function statCheckout(system: System, meta: WorktreeMeta): Promise<SystemS
 // touched; `force` does not override it, because the hook protects ANOTHER
 // checkout, not this worktree's own work. A checkout that is already gone has
 // nothing to detach: the hook is skipped (`NO_CHECKOUT`) rather than spawned in
-// a missing cwd, which would leave the worktree undeletable. A `stat` fault is
+// a missing cwd, which would leave the worktree undeletable. Something else at
+// that path refuses 409 CHECKOUT_NOT_A_DIRECTORY. A `stat` fault is
 // a system refusal (statCheckout): "could not ask" is not "absent".
 export async function requirePreDeleteHook(system: System, meta: WorktreeMeta): Promise<WorktreeHookResult> {
-  if ((await statCheckout(system, meta))?.kind !== 'dir') return { ran: false, skipped: 'NO_CHECKOUT' };
+  const st = await statCheckout(system, meta);
+  if (st === null) return { ran: false, skipped: 'NO_CHECKOUT' };
+  // SOMETHING IS THERE, BUT NOT A CHECKOUT: not "already gone", and nothing cc
+  // created, so the delete refuses rather than remove it or skip the hook.
+  if (st.kind !== 'dir') {
+    throw httpError(
+      409,
+      `worktree '${meta.worktreeName}' was not deleted: its checkout path ${meta.worktreePath} on system `
+      + `'${system.id}' is a ${st.kind === 'other' ? 'special file' : st.kind}, not a directory, so its pre-delete `
+      + `hook cannot run there. Inspect it, remove it by hand, and retry.`,
+      { code: 'CHECKOUT_NOT_A_DIRECTORY' },
+    );
+  }
   const r = await runWorktreeHook(system, 'delete', meta, { cwd: meta.worktreePath });
   if (!hookFailed(r)) return r;
   const status = r.skipped === 'STORE_HOOK_LOCAL_ONLY'

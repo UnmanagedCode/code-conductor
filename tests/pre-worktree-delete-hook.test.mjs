@@ -284,6 +284,25 @@ test('a checkout already gone stays deletable: hook not run, skipped NO_CHECKOUT
   assert.equal((await registeredWorktreeNames('demo')).includes(wt.worktreeName), false);
 });
 
+// PINS: only an ABSENT checkout reads as NO_CHECKOUT. A file where the
+// checkout should be is not "already gone": the delete refuses 409
+// CHECKOUT_NOT_A_DIRECTORY naming what is there, force or not, without running
+// the hook, and the file and the registration both remain.
+test('a file at the checkout path refuses CHECKOUT_NOT_A_DIRECTORY naming it, runs no hook, keeps everything', async () => {
+  const repo = await makeRealRepo();
+  await installHook(repo, logging('ran'));
+  const wt = await createWorktree('demo');
+  await fs.rm(wt.worktreePath, { recursive: true, force: true });
+  await fs.writeFile(wt.worktreePath, 'not a checkout\n');
+  const r = await restDelete(wt.worktreeName, true);
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'CHECKOUT_NOT_A_DIRECTORY');
+  assert.match(r.body.error, /is a file, not a directory/);
+  assert.equal(await fs.readFile(wt.worktreePath, 'utf8'), 'not a checkout\n');
+  assert.ok((await registeredWorktreeNames('demo')).includes(wt.worktreeName), 'the registration remains');
+  assert.deepEqual(await logLines(), []);
+});
+
 // ── The project-delete cascade ─────────────────────────────────────────────
 
 test('project DELETE: a passing hook runs once per worktree; a failing one refuses 409 with everything kept', async () => {
