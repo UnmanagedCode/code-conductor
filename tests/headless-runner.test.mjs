@@ -524,6 +524,10 @@ test('a mismatch re-prompts the root once with the capped errors; a matching rep
   await waitFor(() => f.sent.length === 2, { timeout: 2_000 });
   assert.equal(f.sent[1], schemaRetryPrompt([WRONG_ERROR], 1, 2, SCHEMA));
   assert.ok(f.sent[1].includes(WRONG_ERROR));
+  // The retry text, pinned without going through schemaRetryPrompt.
+  assert.ok(f.sent[1].includes(`JSON Schema:\n${JSON.stringify(SCHEMA, null, 2)}`), 'the schema is repeated');
+  assert.ok(f.sent[1].split('\n').includes(`- ${WRONG_ERROR}`), 'the error is a bullet line');
+  assert.ok(f.sent[1].includes('Reply with only the corrected JSON value'));
   f.busy();
   f.answer(`\`\`\`json\n${GOOD}\n\`\`\``);
   const result = await f.run;
@@ -614,5 +618,24 @@ test('a re-prompt the root refuses ends the run as a conductor_error', async () 
   const result = await f.run;
   assert.equal(result.reason, 'conductor_error');
   assert.match(result.error, /re-prompting the root conductor failed/);
+  assert.equal(result.structured, null);
+});
+
+// Invariant: structured is reported only for a `completed` result. A signal that lands while the
+// completed result's cost read is in flight (the settle check passed and recorded the value) ends
+// the run as `signal` with structured null. The read's first step is root.sessionId, so the signal
+// is raised from that getter: it arrives after the value was recorded and before the result is built.
+test('a signal while a matching run\'s cost read is in flight reports signal with structured null', async () => {
+  const f = fakeRun({ structured: { schema: SCHEMA, retries: 2 } });
+  await waitFor(() => f.sent.length === 1, { timeout: 2_000 });
+  let fired = 0;
+  Object.defineProperty(f.root, 'sessionId', {
+    get() { if (fired++ === 0) f.signals.emit('SIGINT', 'SIGINT'); return 'fake-root-s'; },
+  });
+  f.answer(GOOD);
+  const result = await f.run;
+  assert.equal(fired > 0, true, 'the cost read began');
+  assert.equal(result.reason, 'signal');
+  assert.equal(result.exitCode, 130);
   assert.equal(result.structured, null);
 });
