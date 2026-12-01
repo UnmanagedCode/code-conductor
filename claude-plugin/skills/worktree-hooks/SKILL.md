@@ -11,7 +11,7 @@ description: "Use when writing, debugging or placing a cc worktree hook (a `.cod
 |---|---|---|---|---|
 | create | `post-worktree-create.sh` | after cc creates a worktree (spawn with a worktree, `create_worktree`), before any session starts in it | the new worktree | — |
 | merge | `post-worktree-merge.sh` | after a merge into the parent has landed; never for a refused merge | the merge target: the project root, or the feature checkout when a task merges into its base | `CC_PRE_MERGE_SHA`, `CC_POST_MERGE_SHA`; on cc's machine also `CC_SERVER_NODE`; when the target is the running cc server's own checkout, `CC_SERVER_BOOT_SHA` (the commit it booted from) or else `CC_SERVER_BOOT_UNKNOWN` (why it can't vouch for one) |
-| delete | `pre-worktree-delete.sh` | before cc removes a worktree's directory (web/REST delete, `delete_worktree`, project-delete cascade), after every other refusal has passed; never for a refused delete | the worktree being deleted | — |
+| delete | `pre-worktree-delete.sh` | before cc removes a worktree's directory (web/REST delete, `delete_worktree`, project-delete cascade), after every other refusal has passed; never for a refused worktree delete (project delete: see Reading the result) | the worktree being deleted | — |
 
 - One script per event (`WORKTREE_HOOKS`): to combine recipes, put them in that one file.
 - The merge hook is read from the target **after** the merge, so a branch that edits the in-tree hook runs its own version on landing.
@@ -46,7 +46,7 @@ Reported as `postWorktreeCreate` (spawn and `create_worktree` results), `postWor
 | `truncated: true` | `output` is the tail only (`HOOK_OUTPUT_CAP`, 16 KB) |
 
 - A create or merge hook never fails its operation: the worktree stays created and the merge stays landed (`ok: true`) whatever the hook reports.
-- A delete hook that fails (non-zero exit, timeout, could not start or be looked up, a store hook on a remote-system project) refuses the delete `PRE_DELETE_HOOK_FAILED` with the worktree, branch and registration untouched; `force` does not skip it. The only way past is to fix or remove the script where cc reads it (Placement). It re-runs on every retry, and a delete that fails after it leaves its work done, so make it idempotent.
+- A delete hook that fails (non-zero exit, timeout, could not start or be looked up, a store hook on a remote-system project) refuses the delete `PRE_DELETE_HOOK_FAILED` with the worktree, branch and registration untouched; `force` does not skip it. The only way past is to fix or remove the script where cc reads it (Placement). It re-runs on every retry, a refused project delete may already have run it for some worktrees, and a delete that fails after it leaves its work done, so make it idempotent.
 - Read the create result in the response that created the worktree: `create_worktree`'s `postWorktreeCreate`, or `spawn_instance({createWorktree:true})`'s `worktree.postWorktreeCreate`. `list_sessions` / `describe_session` don't show it. It is `null` on a spawn into an existing worktree and on a resume.
 - The merge result is only returned to the caller, never stored.
 - The web UI's spawn dialog (`SpawnDialog.tsx`) shows a create result whenever a hook was found (it ran, was skipped, or errored), with `output` expandable and expanded on failure; it stays silent only when no hook exists. The merge toast's failure warning quotes only the last lines of `output`. **Print the line that matters last.**
