@@ -193,7 +193,7 @@ echo "[post-worktree-merge] deps: reinstalled"
 - **Required on Windows when recipe 2 made junctions:** a worktree delete follows a junction and wipes the parent's copy. Elsewhere it is optional: `git worktree remove` deletes a symlink without following it.
 - Detaches exactly the paths recipe 2 recorded, so the two cannot drift: it has no list of its own.
 - Removes a recorded path only if it is still a link; one that is now a real file or directory is left for the delete. A hard-linked file needs nothing: deleting it leaves the parent's copy.
-- If git no longer knows the worktree, its git dir and the record are gone: the hook exits 1 and the delete is refused, so detach the links by hand.
+- With no record (recipe 2 never linked anything) it exits 0. If `git rev-parse --git-dir` fails, the record cannot be found even if it and the links still exist: the hook exits 1 and the delete is refused, so detach the links by hand.
 
 ```bash delete-unlink-links
 # pre-worktree-delete.sh: remove the links the create hook recorded.
