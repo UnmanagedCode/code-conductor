@@ -1702,8 +1702,9 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   // A record cc cannot READ has no location to act on, and deleting the project
   // is the repair for exactly that state — so the registrations go with no
   // dirty or dependents guard run. Same rule as the remote branch below. The
-  // one refusal left is a failing delete hook on a checkout deleteProject's
-  // sweep would remove (hookSweptCheckouts).
+  // refusals left come from hookSweptCheckouts, for a checkout deleteProject's
+  // sweep would remove: a failing delete hook, or a fault statting that checkout
+  // (PRE_DELETE_STAT_FAILED / PRE_DELETE_STAT_TIMED_OUT).
   let placement: Awaited<ReturnType<typeof projectPlacement>> | 'unreadable';
   try { placement = await projectPlacement(projectName); }
   catch { placement = 'unreadable'; }
@@ -1740,9 +1741,10 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
     //
     // A checkout that EXISTS under a parent that is no longer a repo still gets
     // the delete hook before its registration drops: deleteProject sweeps its
-    // directory afterwards. requirePreDeleteHook skips a vanished checkout and
-    // throws on a failing hook, which aborts the cascade with the registration
-    // still in place.
+    // directory afterwards. cascadePreDeleteHook skips a vanished checkout and a
+    // non-directory at the checkout path (no checkout, no links; the sweep
+    // removes it), and throws on a failing hook, which aborts the cascade with
+    // the registration still in place.
     if (!(await checkoutIsProtectable(system, wt))) {
       await cascadePreDeleteHook(system, wt);
       await dropWorktreeStoreEntry(projectName, wt.worktreeName);
