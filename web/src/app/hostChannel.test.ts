@@ -14,9 +14,12 @@ describe('resolveParentOrigin (A11)', () => {
   it('reads a same-origin parent when the browser has no ancestorOrigins', () => {
     expect(resolveParentOrigin({ ancestorOrigins: undefined, readParentOrigin: () => 'https://p.example' })).toBe('https://p.example');
   });
-  it('treats an opaque report as unknown unless the parent is readable', () => {
+  it('fails closed on an opaque report, even when the parent happens to be readable', () => {
     expect(resolveParentOrigin({ ancestorOrigins: ['null'], readParentOrigin: () => { throw new Error('SecurityError'); } })).toBeNull();
-    expect(resolveParentOrigin({ ancestorOrigins: ['null'], readParentOrigin: () => 'https://p.example' })).toBe('https://p.example');
+    expect(resolveParentOrigin({ ancestorOrigins: ['null'], readParentOrigin: () => 'https://p.example' })).toBeNull();
+  });
+  it('reads the parent only when the browser reports no ancestors', () => {
+    expect(resolveParentOrigin({ ancestorOrigins: [], readParentOrigin: () => 'https://p.example' })).toBe('https://p.example');
   });
   it('is null for an unreadable parent', () => {
     expect(resolveParentOrigin({ ancestorOrigins: undefined, readParentOrigin: () => { throw new Error('SecurityError'); } })).toBeNull();
@@ -63,6 +66,15 @@ describe('incoming (A11)', () => {
     expect(seen).toEqual([{ type: 'activeSession', sessionId: null }]);
   });
 
+  it('ignores an untrusted event even with the parent as source and the host\'s origin (a same-origin script can forge both)', () => {
+    const host = frameAs('?view=sidebar');
+    const seen: unknown[] = [];
+    const off = onHostMessage('activeSession', (m) => seen.push(m));
+    host.deliver(good, { trusted: false });
+    off();
+    expect(seen).toEqual([]);
+  });
+
   it.each([
     ['a wrong source', good, { source: { postMessage() {} } }],
     ['a null source', good, { source: null }],
@@ -106,6 +118,23 @@ describe('incoming (A11)', () => {
     host.deliver(good, { origin: HOST_ORIGIN });
     off();
     expect(seen).toEqual([]);
+  });
+});
+
+describe('outgoing types belong to the current page (C3)', () => {
+  it('a sidebar page posts openSession and openView, never sessionShown', () => {
+    const host = frameAs('?view=sidebar');
+    postToHost('sessionShown', { sessionId: 's1', rootSessionId: 's1' });
+    postToHost('openView', { route: '#costs' });
+    expect(host.posted.map((p) => p.msg.type)).toEqual(['openView']);
+  });
+
+  it('a focus page posts sessionShown, never openSession or openView', () => {
+    const host = frameAs('?focus=root-1');
+    postToHost('openSession', { sessionId: 's1', rootSessionId: 's1' });
+    postToHost('openView', { route: '#costs' });
+    postToHost('sessionShown', { sessionId: 's1', rootSessionId: 's1' });
+    expect(host.posted.map((p) => p.msg.type)).toEqual(['sessionShown']);
   });
 });
 

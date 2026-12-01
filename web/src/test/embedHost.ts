@@ -4,7 +4,7 @@
 // web/e2e/embed-messages.spec.ts.
 import { act } from '@testing-library/react';
 import { vi } from 'vitest';
-import { setPageFocus } from '@shared/focus';
+import { setFocus, setPageFocus } from '@shared/focus';
 import { setPageEmbed } from '@/state/embed';
 import { readPageFocus } from '@/app/focus';
 import { readPageEmbed, startHostChannel } from '@/app/hostChannel';
@@ -16,8 +16,8 @@ export interface HostStub {
   posted: { msg: any; origin: unknown }[];
   /** The posts of one type. */
   of(type: string): any[];
-  /** Delivers `data` as the host does (source = the parent, origin = the host's), unless overridden. */
-  deliver(data: unknown, over?: { source?: unknown; origin?: string }): void;
+  /** Delivers `data` as the host does (trusted, source = the parent, origin = the host's), unless overridden. */
+  deliver(data: unknown, over?: { source?: unknown; origin?: string; trusted?: boolean }): void;
   stop(): void;
 }
 
@@ -37,9 +37,10 @@ export function frameAs(search: string, { ancestorOrigin = HOST_ORIGIN }: { ance
     posted,
     of: (type) => posted.filter((p) => p.msg?.type === type).map((p) => p.msg),
     deliver(data, over = {}) {
-      act(() => {
-        window.dispatchEvent(new MessageEvent('message', { data, origin: over.origin ?? ancestorOrigin ?? HOST_ORIGIN, source: ('source' in over ? over.source : parent) as Window }));
-      });
+      const event = new MessageEvent('message', { data, origin: over.origin ?? ancestorOrigin ?? HOST_ORIGIN, source: ('source' in over ? over.source : parent) as Window });
+      // A message the browser delivers is trusted; a script's dispatchEvent is not (the default here is the browser's).
+      Object.defineProperty(event, 'isTrusted', { value: over.trusted ?? true });
+      act(() => { window.dispatchEvent(event); });
     },
     stop: stopChannel,
   };
@@ -53,6 +54,7 @@ export function unframe(): void {
   live = null;
   setPageEmbed(null, false);
   setPageFocus(null);
+  setFocus(null);
   Reflect.deleteProperty(location, 'ancestorOrigins');
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');

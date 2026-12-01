@@ -13,8 +13,12 @@ import { fleet, seedFleet, type Fleet } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
 import { sidebarStore, invalidateSessions } from '../state';
 import { hostActiveStore, startSidebarHost } from '../hostActive';
+import { startPristineWatch } from '@/app/pristine';
+import { startViewedMarker } from '@/app/viewedMarker';
 
 let stopHost: (() => void) | null = null;
+let watch: AbortController | null = null;
+let viewedStarted = false;
 
 export interface Page { host: HostStub; calls: RoutedCall[] }
 
@@ -38,6 +42,10 @@ export async function mountPage(search: string, { f = fleet(), activeId = null, 
   syncRoute();
   hostActiveStore.set({ sessionId: null });
   stopHost = startSidebarHost();
+  // The two observers that would tell the server a session is shown: started, so "nothing was sent" can actually fail.
+  watch = new AbortController();
+  startPristineWatch(watch.signal);
+  if (!viewedStarted) { viewedStarted = true; startViewedMarker(); }
   render(<App />);
   await settle();
   return { host, calls };
@@ -48,6 +56,8 @@ export function endPage(): void {
   cleanup();
   stopHost?.();
   stopHost = null;
+  watch?.abort();
+  watch = null;
   unframe();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

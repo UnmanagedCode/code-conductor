@@ -28,7 +28,7 @@ const alphaFleet = (): Fleet => ({
 });
 
 describe('Conduct (A6)', () => {
-  it('hands over a pristine conductor no list carries, selecting nothing and viewing nothing', async () => {
+  it('hands over a pristine conductor no list carries, selecting nothing; with the pristine watch running, no pristine_view frame goes out', async () => {
     const { host, calls } = await mountPage('?view=sidebar', {
       f: alphaFleet(),
       routes: { 'POST /api/instances': () => ({ json: PRISTINE }), 'GET /api/instances': () => ({ json: [] }) },

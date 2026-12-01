@@ -1,7 +1,8 @@
 // Embedding, as a real cross-origin host sees it (docs/embedding.md): cc is framed by a page on another origin — the host —
 // through a proxy that admits that origin. Pins the message round trips on both pages and the trust rules a stand-in window
-// cannot prove: cc's posts reach the host with the frame's own origin as the target, and a message from the right origin
-// but the wrong window is ignored. Desktop only: nothing here depends on the viewport.
+// cannot prove: a post from cc's frame reaches a host on another origin and arrives with the frame's own origin as
+// `event.origin`, and a message from the right origin but the wrong window is ignored. (That cc names an explicit
+// `targetOrigin`, never '*', is pinned by `hostChannel.test.ts`: `event.origin` is the sender's, so it cannot show it.) Desktop only: nothing here depends on the viewport.
 import { api, createProject } from './harness/api.ts';
 import { startEmbedHost } from './harness/embedHost.ts';
 import { expect, test, type Cc } from './flows/test.ts';
@@ -50,12 +51,14 @@ test('sidebar page: openSession out, activeSession in, a stranger ignored', asyn
     expect(made.rootSessionId).toBe(made.sessionId);
     expect((await api(cc, 'GET', `/api/sessions/${made.sessionId}/pristine`)).status, 'a pristine conductor').toBe(200);
 
-    // The stranger first, then the host: messages are handled in order, so the host's effect proves the stranger's had none.
-    await host.postFromSibling(page, { cc: 1, type: 'activeSession', sessionId: f.conductor.sessionId });
-    await host.post(page, { cc: 1, type: 'activeSession', sessionId: f.worker.sessionId });
+    // The stranger alone first (the same message the host sends next): after a bounded wait nothing is marked. The host's
+    // post is then the positive control that the same message does work from the parent.
     const workerRow = frame.locator(`[data-session-row="${f.worker.sessionId}"] > [data-row]`);
+    await host.postFromSibling(page, { cc: 1, type: 'activeSession', sessionId: f.worker.sessionId });
+    await page.waitForTimeout(500);
+    await expect(frame.locator('[data-active="true"]')).toHaveCount(0);
+    await host.post(page, { cc: 1, type: 'activeSession', sessionId: f.worker.sessionId });
     await expect(workerRow).toHaveAttribute('data-active', 'true');
-    await expect(frame.locator(`[data-conductor="${f.conductor.sessionId}"] > [data-row]`)).not.toHaveAttribute('data-active', 'true');
     // Nothing was selected, and nothing else was sent.
     expect((await host.messages(page, 'openSession')).length).toBe(3);
   } finally {

@@ -10,7 +10,8 @@ import { expect, test } from './flows/test.ts';
 
 test.use({ ccOptions: { server: 'embed-sidebar' } });
 
-const PROJECT = 'embed-geo';
+// Long enough to overflow a 220px frame's text column: layouts must truncate or wrap it, never break it mid-word.
+const PROJECT = 'embed-geo-long-project-name-0123';
 const WORKTREE_SESSION = { worktree: true, persistent: true };
 
 test.beforeAll(async ({ cc }) => {
@@ -30,13 +31,35 @@ async function openSidebar(page: Page, host: EmbedHost, search: string, width: n
   return ccFrame(page, host);
 }
 
-for (const width of [220, 300, 560]) {
-  // Invariant: the sidebar is exactly as wide as its frame, nothing overflows horizontally, and there is no resize handle,
-  // session-width control, drawer button or Navigation sheet.
-  test(`the sidebar fills a ${width}px frame with no horizontal overflow and none of the full UI's chrome`, async ({ page, cc }) => {
+const PAGES = [
+  { name: 'both lenses', search: '?view=sidebar', tablist: true },
+  { name: 'the conductors lens only', search: '?view=sidebar&lenses=conductors', tablist: false },
+  { name: 'the projects lens only', search: '?view=sidebar&lenses=projects', tablist: false },
+  { name: 'host views on', search: '?view=sidebar&hostViews=1', tablist: true },
+];
+
+/** A catalog with one plugin whose ⋮ items have long labels, answered for every request of the page's frame. */
+async function stubPluginCatalog(page: Page) {
+  await page.route('**/api/plugins', (route) => route.fulfill({
+    json: { rows: [{
+      id: 'fake-plugin', name: 'Fake Plugin', navLabel: 'Fake', enabled: true, hasFrontend: true,
+      menuItems: [
+        { label: 'A deliberately long project menu item label', scope: 'project', path: '/p' },
+        { label: 'A deliberately long worktree menu item label', scope: 'worktree', path: '/w' },
+      ],
+    }] },
+  }));
+}
+
+for (const width of [220, 300, 560]) for (const variant of PAGES) {
+  // Invariant: the sidebar is exactly as wide as its frame, nothing overflows horizontally and no control is cut or covered,
+  // the lens tabs are there only with two lenses, and there is no resize handle, session-width control, drawer button or
+  // Navigation sheet.
+  test(`the sidebar fills a ${width}px frame with ${variant.name} with no horizontal overflow and none of the full UI's chrome`, async ({ page, cc }) => {
     const host = await startEmbedHost(cc);
     try {
-      const frame = await openSidebar(page, host, '?view=sidebar', width);
+      if (variant.search.includes('hostViews')) await stubPluginCatalog(page);
+      const frame = await openSidebar(page, host, variant.search, width);
       const m = await frame.evaluate(() => {
         const aside = document.querySelector('[data-sidebar]') as HTMLElement;
         const wide = [...document.querySelectorAll('[data-sidebar] *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => `${e.tagName.toLowerCase()}[${e.getAttribute('aria-label') ?? e.textContent?.slice(0, 20)}]`);
@@ -57,6 +80,11 @@ for (const width of [220, 300, 560]) {
       await expect(f.getByRole('button', { name: 'Open sidebar' })).toHaveCount(0);
       await expect(f.locator('[data-resize-handle]')).toHaveCount(0);
       await expect(f.locator('[data-session-header]')).toHaveCount(0);
+      await expect(f.getByRole('tablist')).toHaveCount(variant.tablist ? 1 : 0);
+      if (width === 220) {
+        const bad = await violations(frame, '[data-sidebar]');
+        expect(bad, bad.join('\n')).toEqual([]);
+      }
     } finally {
       await host.close();
     }
@@ -67,15 +95,15 @@ for (const width of [220, 300, 560]) {
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
-/** Every geometry violation of the open menus, selects and dialogs in `frame`, as text. */
-async function violations(frame: Frame): Promise<string[]> {
+/** Every geometry violation of the open menus, selects and dialogs in `frame` (or of the elements `scope` selects), as text. */
+async function violations(frame: Frame, scope = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]'): Promise<string[]> {
   // Measured at rest: an opening surface is scaled and a closing one is still in the page.
   await frame.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
-  return frame.evaluate(() => {
+  return frame.evaluate((scopeSelector) => {
     const vis = (el: Element) => el.getClientRects().length > 0 && !el.closest('.sr-only, [data-state="closed"]');
     const rect = (el: Element): Rect => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
     const bad: string[] = [];
-    const surfaces = [...document.querySelectorAll('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')].filter(vis);
+    const surfaces = [...document.querySelectorAll(scopeSelector)].filter(vis);
     if (surfaces.length === 0) return ['no open surface to measure'];
     const name = (el: Element) => (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) || el.tagName.toLowerCase();
     for (const s of surfaces) {
@@ -83,6 +111,18 @@ async function violations(frame: Frame): Promise<string[]> {
       const label = `${s.getAttribute('role')}[${name(s)}]`;
       if (sr.left < -0.5 || sr.right > innerWidth + 0.5) bad.push(`${label} runs off the sides: ${JSON.stringify(sr)}`);
       if (s.scrollWidth > s.clientWidth + 1) bad.push(`${label} overflows horizontally: ${s.scrollWidth} > ${s.clientWidth}`);
+      // No word is broken across lines: a word's client rects all sit on one line.
+      const walker = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (!n.parentElement || n.parentElement.closest('.sr-only') || !vis(n.parentElement)) continue;
+        for (const m of (n.textContent ?? '').matchAll(/\S+/g)) {
+          const range = document.createRange();
+          range.setStart(n, m.index!);
+          range.setEnd(n, m.index! + m[0].length);
+          const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+          if (lines.size > 1) bad.push(`${label}: "${m[0]}" is broken across lines`);
+        }
+      }
       const controls = [...s.querySelectorAll('button, a[href], input, select, textarea, [role^="menuitem"], [role="option"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"]')].filter(vis);
       for (const c of controls) {
         c.scrollIntoView({ block: 'nearest' });
@@ -102,10 +142,10 @@ async function violations(frame: Frame): Promise<string[]> {
       }
     }
     return bad;
-  });
+  }, scope);
 }
 
-type Surface = { name: string; search?: string; open: (page: Page, frame: ReturnType<EmbedHost['frame']>) => Promise<void> };
+type Surface = { name: string; search?: string; plugins?: boolean; open: (page: Page, frame: ReturnType<EmbedHost['frame']>) => Promise<void> };
 
 const SEARCH = '?view=sidebar&hostViews=1';
 const projectRow = (f: ReturnType<EmbedHost['frame']>) => f.locator(`[data-project-row="${PROJECT}"]`);
@@ -126,6 +166,9 @@ const SURFACES: Surface[] = [
   { name: 'the Project actions menu', open: async (_p, f) => { await actionsMenu(f); } },
   { name: 'the project ⋮ menu', open: async (_p, f) => { await projectMenu(f); } },
   { name: 'the worktree ⋮ menu', open: async (_p, f) => { await worktreeMenu(f); } },
+  { name: 'the Project actions menu with host views (Costs)', search: SEARCH, open: async (_p, f) => { await actionsMenu(f); } },
+  { name: 'the project ⋮ menu with plugin items', search: SEARCH, plugins: true, open: async (_p, f) => { await projectMenu(f); } },
+  { name: 'the worktree ⋮ menu with plugin items', search: SEARCH, plugins: true, open: async (_p, f) => { await worktreeMenu(f); } },
   { name: 'the Power menu', open: async (_p, f) => { await f.getByRole('button', { name: 'Power' }).click(); } },
   { name: 'the filter scope select', open: async (_p, f) => { await toProjects(f); await f.getByRole('combobox', { name: 'Filter by conductor' }).click(); } },
   { name: 'the app switcher', search: SEARCH, open: async (_p, f) => { await f.locator('[data-app-switcher]').click(); } },
@@ -149,6 +192,7 @@ for (const s of SURFACES) {
   test(`at 220px ${s.name} fits the frame`, async ({ page, cc }) => {
     const host = await startEmbedHost(cc);
     try {
+      if (s.plugins) await stubPluginCatalog(page);
       await openSidebar(page, host, s.search ?? '?view=sidebar', 220);
       await s.open(page, host.frame(page));
       const bad = await violations(ccFrame(page, host));

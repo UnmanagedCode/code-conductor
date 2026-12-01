@@ -21,6 +21,11 @@ describe('parseHash', () => {
     expect(parseHash('#commits/my%20proj')).toMatchObject({ view: 'commits', commits: { project: 'my proj', worktree: null } });
     expect(parseHash('#commits/p/wt%2F1')).toMatchObject({ view: 'commits', commits: { project: 'p', worktree: 'wt/1' } });
   });
+  it('a malformed escape is not a view and never throws', () => {
+    expect(parseHash('#commits/%')).toMatchObject({ view: 'session', commits: null });
+    expect(parseHash('#commits/p/%E0%A4%A')).toMatchObject({ view: 'session', commits: null });
+    expect(parseHash('#plugin/%')).toMatchObject({ view: 'session', pluginId: null });
+  });
   it('plain #commits carries no params', () => {
     expect(parseHash('#commits')).toMatchObject({ view: 'commits', commits: null });
   });

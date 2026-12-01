@@ -324,9 +324,7 @@ export function WorktreeHead({ project, wt, owner = null, ownerTitle, dim = fals
         <IconAction label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(project, wt.worktreeName); }}>
           <GitBranchIcon className="size-3.5" />
         </IconAction>
-      ) : (
-        <span className="flex size-6 shrink-0 items-center justify-center text-muted-foreground"><GitBranchIcon className="size-3.5" /></span>
-      )}
+      ) : null}
       <span className="min-w-0 truncate font-mono text-xs" title={`${wt.branch ?? ''}\nfrom ${wt.baseBranch} @ ${wt.baseSha?.slice(0, 12) ?? '?'}`}>
         <Highlight text={wt.worktreeName} tokens={highlight} />
       </span>

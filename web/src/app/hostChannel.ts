@@ -30,13 +30,13 @@ export function readPageEmbed(): void {
   if (only && sidebarPage()) uiStore.set({ lens: only });
 }
 
-/** The parent's origin: what the browser reports, else the parent's own when it is readable (same-origin), else null. An opaque `null` origin is unknown. */
+/** The parent's origin: what the browser reports (an opaque `null` is unknown, never a reason to look further), else, only where the browser reports no ancestors, the parent's own when it is readable (same-origin), else null. */
 export function resolveParentOrigin({ ancestorOrigins, readParentOrigin }: {
   ancestorOrigins: ArrayLike<string> | null | undefined;
   readParentOrigin: () => string;
 }): string | null {
   const reported = ancestorOrigins?.[0];
-  if (reported && reported !== 'null') return reported;
+  if (reported) return reported === 'null' ? null : reported;
   try {
     const own = readParentOrigin();
     return own && own !== 'null' ? own : null;
@@ -52,7 +52,8 @@ let warnedUnknownOrigin = false;
 
 /** Posts `{ cc: 1, type, …fields }` to the parent, named by its origin. Nothing is sent when the page is unframed, in neither mode, or the origin is unknown (one warning). */
 export function postToHost<T extends keyof OutgoingMessages>(type: T, fields: OutgoingMessages[T]): void {
-  if (!isFramed() || acceptedNow().length === 0) return;
+  // Async callers post after a lookup: the type is re-checked against the page's mode as it is now.
+  if (!isFramed() || !outgoingNow().includes(type)) return;
   const origin = parentOrigin();
   if (!origin) {
     if (!warnedUnknownOrigin) {
@@ -83,6 +84,12 @@ export function onHostMessage<T extends HostMessageType>(type: T, fn: Handler<T>
   return () => { (handlers[type] as Set<Handler<T>>).delete(fn); };
 }
 
+/** The types the page in its current mode sends: the sidebar page's, a focus page's, none otherwise. */
+function outgoingNow(): readonly (keyof OutgoingMessages)[] {
+  if (sidebarPage()) return ['openSession', 'openView'];
+  return focusState() !== null ? ['sessionShown'] : [];
+}
+
 /** The types the page in its current mode accepts: the sidebar page's, a focus page's, none otherwise. */
 function acceptedNow(): readonly HostMessageType[] {
   if (sidebarPage()) return ['activeSession'];
@@ -90,6 +97,8 @@ function acceptedNow(): readonly HostMessageType[] {
 }
 
 function onMessage(e: MessageEvent): void {
+  // A same-origin script can dispatch a message event with any source and origin; only the browser's own delivery is trusted.
+  if (!e.isTrusted) return;
   if (e.source !== window.parent) return;
   const origin = parentOrigin();
   if (!origin || e.origin !== origin) return;

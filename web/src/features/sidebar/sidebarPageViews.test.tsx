@@ -40,6 +40,8 @@ describe('without hostViews (A3 off)', () => {
     expect(screen.queryByRole('button', { name: /^(Close )?[Ss]ettings$/ })).toBeNull();
     expect(screen.queryAllByRole('button', { name: 'Commit history' })).toHaveLength(0);
     expect(projectRowOf('solo'), 'control: the project row shows').not.toBeNull();
+    expect(headOf('solo-a'), 'control: the worktree head shows').not.toBeNull();
+    expect(headOf('solo-a').querySelector('.lucide-git-branch'), 'no dead history glyph on the worktree head').toBeNull();
     expect(document.querySelector('[data-app-switcher]')).toBeNull();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Code Conductor');
     const menu = await projectsActions();

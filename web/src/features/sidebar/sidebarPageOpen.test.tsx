@@ -10,6 +10,7 @@ vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: vi.fn(), send: v
 vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
 
 import { send } from '@shared/ws';
+import { setFocus } from '@shared/focus';
 import { appStore } from '@/state/app';
 import { handleNotificationClick } from '@/app/controller';
 import { toast } from '@/ui/feedback';
@@ -157,6 +158,22 @@ describe('hand-off ordering and notifications (A5)', () => {
     slow.release({ json: { conducted: true, parentSessionId: 'L', rootSessionId: 'L' } });
     await settle();
     expect(opened(page)).toEqual([{ sessionId: 'HS', rootSessionId: 'HS' }]);
+  });
+
+  it('a lookup that resolves after the page became a focus page posts nothing (C3)', async () => {
+    const slow = held<{ json: unknown }>();
+    const page = await open('?view=sidebar', {
+      lens: 'projects',
+      routes: {
+        'GET /api/projects/alpha/sessions': () => ({ json: [{ sessionId: 'DW', firstPrompt: 'disk worker', lastActivity: 1, conducted: true }] }),
+        'GET /api/sessions/DW/spawner': () => slow.answer,
+      },
+    });
+    await click(openOf('DW'));
+    await act(async () => { setFocus({ sessionId: 'L' }); });
+    slow.release({ json: { conducted: true, parentSessionId: 'L', rootSessionId: 'L' } });
+    await settle();
+    expect(page.host.posted).toEqual([]);
   });
 
   it('a notification click on a live session hands it over', async () => {

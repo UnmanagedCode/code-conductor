@@ -3,12 +3,14 @@
 // a section lead's block in it, Inactive) and switches a filter that hides it — once per selection, so a
 // group the user collapses afterwards stays collapsed. A selection whose
 // instance isn't listed yet (a resume in flight) is revealed when it appears.
+import { ApiError, apiFetch } from '@shared/http';
 import { appStore } from '@/state/app';
+import { lensAllowed } from '@/state/embed';
 import { on } from '@/app/events';
 import { deriveConductors, isLiveStatus } from '@shared/conductors';
 import type { Instance } from '@/state/types';
-import { revealTarget } from './derive';
-import { setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
+import { placeKeyOf, revealTarget } from './derive';
+import { ensureSessions, setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
 
 let lastActive: string | null = null;
 let pending: string | null = null;
@@ -77,6 +79,31 @@ function tryRevealSession() {
     pendingSid = null;
     sidebarStore.set({ inactiveOpen: true });
     scheduleScroll();
+    return;
+  }
+  // A session on disk only (an exited worker) has a row only in the Projects lens, inside its project's groups.
+  if (lensAllowed('projects')) void revealFromDisk(pendingSid);
+}
+
+/** The session id last looked up on disk, so a list change does not ask again for the same one. */
+let located: string | null = null;
+
+/** Opens the project, worktree and Sessions groups holding the on-disk session `sid`, then scrolls to its row once the list has loaded. */
+async function revealFromDisk(sid: string) {
+  if (located === sid) return;
+  located = sid;
+  try {
+    const hit = await apiFetch<{ project: string; worktreeName: string | null } | null>(`/api/sessions/${encodeURIComponent(sid)}/locate`);
+    if (!hit?.project || pendingSid !== sid) return;
+    pendingSid = null;
+    const workspace = appStore.get().projects.find((p) => p.name === hit.project)?.workspace;
+    if (typeof workspace === 'string' && workspace.trim()) setWorkspaceOpen(workspace.trim(), true);
+    if (hit.worktreeName) setWorktreesOpen(hit.project, true);
+    setSessionsOpen(placeKeyOf(hit.project, hit.worktreeName), true);
+    await ensureSessions(hit.project, hit.worktreeName);
+    scheduleScroll();
+  } catch (e) {
+    if (!(e instanceof ApiError)) console.warn('reveal: locating the session failed:', e);
   }
 }
 

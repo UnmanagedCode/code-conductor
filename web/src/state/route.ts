@@ -22,6 +22,12 @@ export type Route = {
   hash: string;
 };
 
+/** `decodeURIComponent`, or null for a malformed escape. */
+function decode(segment: string): string | null {
+  try { return decodeURIComponent(segment); } catch { return null; }
+}
+
+/** The route a hash names; a hash with a malformed escape names no view, so it reads as the session view. */
 export function parseHash(hash: string): Route {
   const h = hash.startsWith('#') ? hash.slice(1) : hash;
   const base: Route = { view: 'session', sessionId: null, section: null, pluginId: null, pluginPath: '', commits: null, hash };
@@ -30,14 +36,16 @@ export function parseHash(hash: string): Route {
   if (h === 'commits') return { ...base, view: 'commits' };
   if (h.startsWith('commits/')) {
     const [project, worktree] = h.slice('commits/'.length).split('/');
-    if (project) return { ...base, view: 'commits', commits: { project: decodeURIComponent(project), worktree: worktree ? decodeURIComponent(worktree) : null } };
+    const p = project ? decode(project) : null;
+    const w = worktree ? decode(worktree) : null;
+    if (p && (!worktree || w)) return { ...base, view: 'commits', commits: { project: p, worktree: w } };
   }
   if (h === 'review') return { ...base, view: 'review' };
   if (h.startsWith('plugin/')) {
     const rest = h.slice('plugin/'.length);
     const slash = rest.indexOf('/');
-    const id = decodeURIComponent(slash < 0 ? rest : rest.slice(0, slash));
-    return { ...base, view: 'plugin', pluginId: id, pluginPath: slash < 0 ? '' : rest.slice(slash + 1) };
+    const id = decode(slash < 0 ? rest : rest.slice(0, slash));
+    if (id !== null) return { ...base, view: 'plugin', pluginId: id, pluginPath: slash < 0 ? '' : rest.slice(slash + 1) };
   }
   return { ...base, sessionId: readSessionAnchor() };
 }
