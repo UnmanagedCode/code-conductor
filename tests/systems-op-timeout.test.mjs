@@ -256,9 +256,10 @@ describe('a provider that accepts every operation and answers none', () => {
     assert.equal(await findSessionLocation(randomUUID()), null);
   });
 
-  // PINS: a FORCED delete skips the dirty check, so its first operation on the
-  // system is the pre-delete hook's checkout stat. Against a provider that
-  // never answers, that is a 504 system refusal naming the step
+  // PINS: a FORCED delete skips the dirty check, so the first system call whose
+  // failure is not swallowed is the pre-delete hook's checkout stat (the
+  // worktree lookup's git probes run earlier, and listWorktrees swallows them).
+  // Against a provider that never answers, that is a 504 system refusal naming the step
   // (PRE_DELETE_STAT_TIMED_OUT) — the GIT_TIMED_OUT family, never a bare 500 —
   // and nothing was removed: the registration and the checkout both remain.
   test('a forced worktree DELETE fails 504 PRE_DELETE_STAT_TIMED_OUT at the pre-delete stat, removing nothing', async () => {
