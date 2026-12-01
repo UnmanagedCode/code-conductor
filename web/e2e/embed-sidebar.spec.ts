@@ -6,7 +6,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { api, createProject, installFakePlugin, spawnSession } from './harness/api.ts';
 import { startEmbedHost, type EmbedHost } from './harness/embedHost.ts';
-import { expect, test, type Cc } from './flows/test.ts';
+import { expect, test } from './flows/test.ts';
 
 test.use({ ccOptions: { server: 'embed-sidebar' } });
 
@@ -129,14 +129,14 @@ const SURFACES: Surface[] = [
   { name: 'the Power menu', open: async (_p, f) => { await f.getByRole('button', { name: 'Power' }).click(); } },
   { name: 'the filter scope select', open: async (_p, f) => { await toProjects(f); await f.getByRole('combobox', { name: 'Filter by conductor' }).click(); } },
   { name: 'the app switcher', search: SEARCH, open: async (_p, f) => { await f.locator('[data-app-switcher]').click(); } },
-  { name: 'the New project dialog', open: async (p, f) => { await actionsMenu(f); await pick(f, /New project/); await expect(f.getByRole('dialog')).toBeVisible(); } },
-  { name: 'the Add existing directory dialog', open: async (p, f) => { await actionsMenu(f); await pick(f, /Add existing directory/); await expect(f.getByRole('dialog')).toBeVisible(); } },
-  { name: 'the New workspace dialog', open: async (p, f) => { await actionsMenu(f); await pick(f, /New workspace/); await expect(f.getByRole('dialog')).toBeVisible(); } },
-  { name: 'the New session dialog', open: async (p, f) => { await projectMenu(f); await pick(f, /New session/); await expect(f.getByRole('dialog')).toBeVisible(); } },
-  { name: 'the New session in worktree dialog', open: async (p, f) => { await worktreeMenu(f); await pick(f, /New session in this worktree/); await expect(f.getByRole('dialog')).toBeVisible(); } },
-  { name: 'the Edit conventions dialog', open: async (p, f) => { await projectMenu(f); await pick(f, /Edit conventions/); await expect(f.getByRole('dialog')).toBeVisible(); } },
-  { name: 'the Delete project dialog', open: async (p, f) => { await projectMenu(f); await pick(f, /Delete…/); await expect(f.getByRole('dialog')).toBeVisible(); } },
-  { name: 'the Remove worktree dialog', open: async (p, f) => { await worktreeMenu(f); await pick(f, /Remove worktree/); await expect(f.getByRole('alertdialog').or(f.getByRole('dialog'))).toBeVisible(); } },
+  { name: 'the New project dialog', open: async (_p, f) => { await actionsMenu(f); await pick(f, /New project/); await expect(f.getByRole('dialog')).toBeVisible(); } },
+  { name: 'the Add existing directory dialog', open: async (_p, f) => { await actionsMenu(f); await pick(f, /Add existing directory/); await expect(f.getByRole('dialog')).toBeVisible(); } },
+  { name: 'the New workspace dialog', open: async (_p, f) => { await actionsMenu(f); await pick(f, /New workspace/); await expect(f.getByRole('dialog')).toBeVisible(); } },
+  { name: 'the New session dialog', open: async (_p, f) => { await projectMenu(f); await pick(f, /New session/); await expect(f.getByRole('dialog')).toBeVisible(); } },
+  { name: 'the New session in worktree dialog', open: async (_p, f) => { await worktreeMenu(f); await pick(f, /New session in this worktree/); await expect(f.getByRole('dialog')).toBeVisible(); } },
+  { name: 'the Edit conventions dialog', open: async (_p, f) => { await projectMenu(f); await pick(f, /Edit conventions/); await expect(f.getByRole('dialog')).toBeVisible(); } },
+  { name: 'the Delete project dialog', open: async (_p, f) => { await projectMenu(f); await pick(f, /Delete…/); await expect(f.getByRole('dialog')).toBeVisible(); } },
+  { name: 'the Remove worktree dialog', open: async (_p, f) => { await worktreeMenu(f); await pick(f, /Remove worktree/); await expect(f.getByRole('alertdialog').or(f.getByRole('dialog'))).toBeVisible(); } },
   { name: 'the archive confirmation', open: async (_p, f) => {
     await toProjects(f);
     await f.locator(`[data-project-sessions="${PROJECT}"] [data-session-row]`).first().getByRole('button', { name: /Archive session/ }).click({ force: true });
