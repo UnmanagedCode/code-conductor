@@ -1,7 +1,7 @@
 // The landing renewal nudge: a conductor's MCP delete_worktree of a worktree
 // whose work landed queues LANDING_RENEW_NUDGE under the call's toolUseId when
 // the setting is on (the default); the caller's PostToolUse hook for that id
-// takes it as additionalContext. The result is always exactly {project, worktree}. "Landed" = the in-memory landing record (set by a successful
+// takes it as additionalContext. The result is always exactly {project, worktree, preWorktreeDelete}. "Landed" = the in-memory landing record (set by a successful
 // merge) AND no commits left ahead of the base, measured before removal.
 //
 // One top-level test per row: the root afterEach shuts instances down around
@@ -107,7 +107,8 @@ async function fixture({ commits = 1, merge = false } = {}) {
   }
   return { repoPath, wt };
 }
-const expected = (wt) => ({ project: 'demo', worktree: wt.worktreeName });
+// No fixture here installs a delete hook, so its report is always { ran: false }.
+const expected = (wt) => ({ project: 'demo', worktree: wt.worktreeName, preWorktreeDelete: { ran: false } });
 
 let nextToolUseId = 1;
 // The PostToolUse hook answer the CLI would get for `toolUseId` on `caller`'s
@@ -134,7 +135,7 @@ async function delHook(wt, caller) {
   const nudge = caller && instForSession(instances, caller) ? await hookNudge(caller, id) : null;
   return { result, nudge };
 }
-// A successful delete: the result is exactly {project, worktree}, and the
+// A successful delete: the result is exactly {project, worktree, preWorktreeDelete}, and the
 // caller's hook takes `nudge` (LANDING_RENEW_NUDGE or null).
 async function assertDel(wt, caller, nudge) {
   const r = await delHook(wt, caller);
@@ -170,7 +171,7 @@ test('a refused merge on a dirty parent records no landing', async () => {
 });
 
 // INVARIANT: setting on + conductor caller + landed worktree → the caller's hook
-// takes LANDING_RENEW_NUDGE for that call; the result is exactly {project, worktree}.
+// takes LANDING_RENEW_NUDGE for that call; the result is exactly {project, worktree, preWorktreeDelete}.
 test('on, conductor caller, landed: the hook takes the renewal nudge', async () => {
   await setNudge(true);
   const caller = await conductor();
@@ -185,8 +186,8 @@ test('default (nothing saved), conductor caller, landed: the hook takes the rene
   await assertDel(wt, caller, LANDING_RENEW_NUDGE);
 });
 
-// INVARIANT: with the setting off nothing is queued and the result is exactly {project, worktree}.
-test('off, same fixture: no nudge, the result is exactly {project, worktree}', async () => {
+// INVARIANT: with the setting off nothing is queued and the result is exactly {project, worktree, preWorktreeDelete}.
+test('off, same fixture: no nudge, the result is exactly {project, worktree, preWorktreeDelete}', async () => {
   await setNudge(false);
   const caller = await conductor();
   const { wt } = await fixture({ merge: true });

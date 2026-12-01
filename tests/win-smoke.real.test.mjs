@@ -329,6 +329,54 @@ d('Windows smoke (real claude, Git for Windows)', () => {
     } finally { fs.rmSync(marker, { force: true }); fs.rmSync(mergeMarker, { force: true }); }
   });
 
+  // The motivating bug, end to end: the worktree-hooks skill's recipe 2
+  // (`create-link-from-parent`) as the create hook makes a JUNCTION for
+  // node_modules and a hard link for .env, and its `/<name>` exclude keeps the
+  // worktree clean; recipe 5 (`delete-unlink-links`) as the delete hook sees the
+  // junction as a link (`[ -L ]` under Git Bash) and removes it, so deleting
+  // the worktree leaves the parent's node_modules content in place. Both
+  // samples are read from SKILL.md unchanged.
+  test('skill recipes 2 + 5: a junction made on create is detached on delete, and the parent keeps its content', { timeout: 120_000 }, async () => {
+    assert.ok(state.project, 'needs the create-project step');
+    const skill = fs.readFileSync(path.join(repoDir, 'claude-plugin', 'skills', 'worktree-hooks', 'SKILL.md'), 'utf8');
+    const sample = (label) => {
+      const m = skill.match(new RegExp('^```bash ' + label + '\\n([\\s\\S]*?)\\n```$', 'm'));
+      assert.ok(m, `SKILL.md has no ${label} sample`);
+      return m[1] + '\n';
+    };
+    const storeDir = path.join(projects, '.code-conductor', 'projects', 'demo');
+    fs.mkdirSync(storeDir, { recursive: true });
+    const createHook = path.join(storeDir, 'post-worktree-create.sh');
+    const deleteHook = path.join(storeDir, 'pre-worktree-delete.sh');
+    const prevCreate = fs.existsSync(createHook) ? fs.readFileSync(createHook) : null;
+    const parentMarker = path.join(demoDir(), 'node_modules', 'pkg', 'marker.txt');
+    fs.mkdirSync(path.dirname(parentMarker), { recursive: true });
+    fs.writeFileSync(parentMarker, 'parent\n');
+    fs.writeFileSync(path.join(demoDir(), '.env'), 'SECRET=1\n');
+    fs.writeFileSync(createHook, sample('create-link-from-parent'));
+    fs.writeFileSync(deleteHook, sample('delete-unlink-links'));
+    try {
+      const c = await mcpCall(base, 'create_worktree', { project: 'demo' });
+      const wt = JSON.parse(c.result.content[0].text);
+      assert.equal(wt.postWorktreeCreate?.exitCode, 0, `create hook: ${JSON.stringify(wt.postWorktreeCreate)}`);
+      assert.ok(fs.lstatSync(path.join(wt.worktreePath, 'node_modules')).isSymbolicLink(), 'node_modules is a junction');
+      assert.equal(await git(wt.worktreePath, 'status', '--porcelain'), '', 'the /<name> exclude entries hide the junction and the hard link');
+
+      const r = await api(base, 'DELETE', `/api/projects/demo/worktrees/${wt.worktree}`);
+      assert.equal(r.status, 200, fail(`delete: ${r.status} ${JSON.stringify(r.body)}`));
+      assert.equal(r.body.preWorktreeDelete?.exitCode, 0, `delete hook: ${JSON.stringify(r.body.preWorktreeDelete)}`);
+      assert.match(r.body.preWorktreeDelete.output, /node_modules: link removed/, 'Git Bash [ -L ] sees the junction');
+      assert.equal(fs.existsSync(wt.worktreePath), false, 'the worktree is gone');
+      assert.equal(fs.readFileSync(parentMarker, 'utf8'), 'parent\n', "the parent's node_modules survived the delete");
+      assert.equal(fs.readFileSync(path.join(demoDir(), '.env'), 'utf8'), 'SECRET=1\n');
+    } finally {
+      fs.rmSync(deleteHook, { force: true });
+      if (prevCreate) fs.writeFileSync(createHook, prevCreate); else fs.rmSync(createHook, { force: true });
+      fs.rmSync(path.join(demoDir(), 'node_modules'), { recursive: true, force: true });
+      fs.rmSync(path.join(demoDir(), '.env'), { force: true });
+    }
+  });
+
   test('project_bash runs under Git Bash via /mcp', { timeout: 60_000 }, async () => {
     assert.ok(state.project, 'needs the create-project step');
     const r = await mcpCall(base, 'project_bash', { project: 'demo', command: 'echo hi && git status -s', description: 'Echo and show status' });

@@ -257,7 +257,7 @@ test('MCP delete_worktree refuses a locked worktree, force or not, and touches n
     const { repoPath, worktreeName, branch } = await lockedWithWorker();
     await unlock(worktreeName);
     const r = unwrap(await callTool('delete_worktree', { project: 'demo', worktree: worktreeName, force: true }));
-    assert.deepEqual(r, { project: 'demo', worktree: worktreeName });
+    assert.deepEqual(r, { project: 'demo', worktree: worktreeName, preWorktreeDelete: { ran: false } });
     assert.equal(await getWorktree('demo', worktreeName), null);
     assert.equal(await branchExists(repoPath, branch), false);
   });

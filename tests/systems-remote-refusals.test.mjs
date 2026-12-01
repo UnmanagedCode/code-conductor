@@ -27,7 +27,7 @@ import path from 'node:path';
 import { bootServer, api, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { bindRemoteSystem, seedRepo, git, referenceLaunch } from './remoteSystem.mjs';
 import { adoptProject, listProjects, orchStoreRoot, projectsRoot, projectStoreDir } from '../src/projects.ts';
-import { createWorktree, mergeWorktreeIntoParent, setMergeHookVarsProvider } from '../src/worktrees.ts';
+import { createWorktree, mergeWorktreeIntoParent, removeWorktree, getWorktree, setMergeHookVarsProvider } from '../src/worktrees.ts';
 import { addSystem, updateSystem } from '../src/appSettings.ts';
 import { OUTPUT_SCHEMAS } from '../src/mcp/outputSchemas.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
@@ -367,6 +367,48 @@ describe('a remote project refuses what it cannot do, by name', () => {
       assert.equal(r.ok, true, JSON.stringify(r));
       assert.equal(r.postWorktreeMerge.output, 'NODE=unset SHA=unset');
     } finally { setMergeHookVarsProvider(null); }
+  });
+
+  // ── Bucket 3: the store-sourced pre-worktree-DELETE hook ─────────────
+
+  // PINS: a store-sourced delete hook on a remote project cannot run, and for
+  // the delete event that is a FAILURE — the delete is refused
+  // PRE_DELETE_HOOK_FAILED with the worktree directory, branch and
+  // registration all intact, and the marker proves the script never executed.
+  test('a store-sourced pre-worktree-delete hook on a remote project refuses the delete, tree intact', async () => {
+    const tree = await adoptRemote();
+    const marker = path.join(home, 'store-delete-hook-ran');
+    await fs.mkdir(projectStoreDir('app'), { recursive: true });
+    await fs.writeFile(path.join(projectStoreDir('app'), 'pre-worktree-delete.sh'),
+      `#!/bin/bash\ntouch ${JSON.stringify(marker)}\n`);
+    const wt = await createWorktree('app', { name: 'feature' });
+
+    await assert.rejects(removeWorktree('app', wt.worktreeName, { force: true }), (e) => {
+      assert.equal(e.code, 'PRE_DELETE_HOOK_FAILED', e.message);
+      assert.deepEqual(e.preWorktreeDelete, { ran: false, source: 'store', skipped: 'STORE_HOOK_LOCAL_ONLY' });
+      return true;
+    });
+    assert.equal(await exists(marker), false, 'the script really did not execute anywhere');
+    assert.equal(await exists(wt.worktreePath), true, 'the worktree directory is intact');
+    await git(tree, 'rev-parse', '--verify', '--quiet', wt.branch);
+    assert.ok(await getWorktree('app', wt.worktreeName), 'the registration is intact');
+  });
+
+  // PINS: an IN-TREE delete hook runs on a remote project, before removal, with
+  // cwd in the worktree being deleted at its path on the system.
+  test('an in-tree pre-worktree-delete hook runs on a remote project, before removal, in the worktree', async () => {
+    const tree = await adoptRemote();
+    await fs.mkdir(path.join(tree, '.code-conductor'), { recursive: true });
+    await fs.writeFile(path.join(tree, '.code-conductor', 'pre-worktree-delete.sh'),
+      '#!/bin/bash\n[ -d "$CC_WORKTREE_PATH" ] && echo present\npwd -P\n');
+    const wt = await createWorktree('app', { name: 'feature' });
+    const cwd = await fs.realpath(wt.worktreePath);
+
+    const r = await removeWorktree('app', wt.worktreeName, { force: true });
+    assert.equal(r.preWorktreeDelete.source, 'in-tree', JSON.stringify(r.preWorktreeDelete));
+    assert.equal(r.preWorktreeDelete.exitCode, 0);
+    assert.deepEqual(r.preWorktreeDelete.output.split('\n'), ['present', cwd]);
+    assert.equal(await exists(wt.worktreePath), false, 'and the delete went ahead');
   });
 
   // PINS: a store-sourced merge hook on a LOCAL project still runs.

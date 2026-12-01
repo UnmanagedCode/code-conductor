@@ -18,17 +18,18 @@ import {
 } from './projects.ts';
 import { withLock } from './storeLock.ts';
 import { markProjectsChanged } from './projectsChanged.ts';
-import { LOCAL_SYSTEM_ID, isSystemRefusal, projectPlacement, resolveSystem } from './systems/registry.ts';
+import { LOCAL_SYSTEM_ID, isSystemRefusal, localSystem, projectPlacement, resolveSystem } from './systems/registry.ts';
 import { recordWorktreeLanding, worktreeLandingRecorded, forgetWorktreeLanding } from './worktreeLandings.ts';
 import { getSystem } from './appSettings.ts';
 import {
   transcriptCollisionReason, transcriptCwdCollision,
 } from './systems/transcriptKey.ts';
 import { classifySpawnError, type FsErrorCode } from './systems/protocol.ts';
-import type { System } from './systems/system.ts';
+import type { System, SystemStat } from './systems/system.ts';
 import { createKeyedQueue } from './keyedQueue.ts';
 import { REBASE_PROMPT_LEAD } from '../shared/injectedTurns.ts';
 import { errCode } from '../shared/basics.ts';
+import { hookFailed } from '../shared/worktreeHook.ts';
 import type { WorktreeHookResult, WorktreeMeta, MergeStatus, UpstreamStatus } from '../shared/wireRows.ts';
 
 const WORKTREE_META_FILENAME = 'worktree.json';
@@ -379,18 +380,14 @@ async function fileExists(p: string): Promise<boolean> {
   catch { return false; }
 }
 
-// The in-tree half of the same question, asked of the system the tree lives on.
-async function systemFileExists(system: System, p: string): Promise<boolean> {
-  try { return (await system.stat(p)) !== null; }
-  catch { return false; }
-}
-
-export type WorktreeHookEvent = 'create' | 'merge';
+export type WorktreeHookEvent = 'create' | 'merge' | 'delete';
 
 // Per event: the script name, its kill-switch and its timeout variable. Each
 // event has its own pair so turning off a slow build-on-merge never turns off
-// the worktree setup workers depend on.
-const WORKTREE_HOOKS: Record<WorktreeHookEvent, { script: string; disableVar: string; timeoutVar: string }> = {
+// the worktree setup workers depend on. The delete hook has NO kill switch: it
+// guards the main checkout's data, so the only way past a failing one is to fix
+// or remove the script.
+const WORKTREE_HOOKS: Record<WorktreeHookEvent, { script: string; disableVar: string | null; timeoutVar: string }> = {
   create: {
     script: 'post-worktree-create.sh',
     disableVar: 'ORCH_DISABLE_POST_WORKTREE_HOOK',
@@ -401,12 +398,19 @@ const WORKTREE_HOOKS: Record<WorktreeHookEvent, { script: string; disableVar: st
     disableVar: 'ORCH_DISABLE_POST_WORKTREE_MERGE_HOOK',
     timeoutVar: 'ORCH_POST_WORKTREE_MERGE_TIMEOUT_MS',
   },
+  delete: {
+    script: 'pre-worktree-delete.sh',
+    disableVar: null,
+    timeoutVar: 'ORCH_PRE_WORKTREE_DELETE_TIMEOUT_MS',
+  },
 };
 const WORKTREE_HOOK_TIMEOUT_MS = 120_000;
 
 // Where a project's `event` hook lives, in priority order: in-tree (read from
 // the project's own system) then the store (cc's own disk, keyed by project
 // name, whatever system the project is on). Null when neither holds one.
+// A `stat` FAULT on the in-tree path THROWS: "could not ask" is not "no hook",
+// and reading it as absent would silently skip the delete hook's guard.
 export async function findWorktreeHook(
   system: System,
   event: WorktreeHookEvent,
@@ -414,14 +418,15 @@ export async function findWorktreeHook(
 ): Promise<{ path: string; source: 'in-tree' | 'store' } | null> {
   const script = WORKTREE_HOOKS[event].script;
   const inTree = path.join(parentPath, '.code-conductor', script);
-  if (await systemFileExists(system, inTree)) return { path: inTree, source: 'in-tree' };
+  if ((await system.stat(inTree)) !== null) return { path: inTree, source: 'in-tree' };
   const inStore = path.join(projectStoreDir(parentProject), script);
   if (await fileExists(inStore)) return { path: inStore, source: 'store' };
   return null;
 }
 
-// Run a worktree lifecycle hook: `post-worktree-create.sh` with cwd in the new
-// worktree, or `post-worktree-merge.sh` with cwd in the merge target. Resolved
+// Run a worktree lifecycle hook (one per WORKTREE_HOOKS entry) with the cwd its
+// caller passes: the new worktree on create, the merge target on merge, the
+// worktree being deleted on delete. Resolved
 // from two locations, in priority order:
 //   1. in-tree: `<parentPath>/.code-conductor/<script>` (read from the parent
 //      checkout at run time — need not be committed);
@@ -437,11 +442,18 @@ export async function runWorktreeHook(
   { cwd, vars = {} }: { cwd: string; vars?: Record<string, string> },
 ): Promise<WorktreeHookResult> {
   const hook = WORKTREE_HOOKS[event];
-  if (process.env[hook.disableVar] === '1') {
+  if (hook.disableVar !== null && process.env[hook.disableVar] === '1') {
     return { ran: false, skipped: 'disabled' };
   }
 
-  const found = await findWorktreeHook(system, event, { parentPath: meta.parentPath, parentProject: meta.parentProject });
+  // A lookup that FAULTED is reported as an errored hook on every event, never
+  // as "none" — see findWorktreeHook.
+  let found: Awaited<ReturnType<typeof findWorktreeHook>>;
+  try {
+    found = await findWorktreeHook(system, event, { parentPath: meta.parentPath, parentProject: meta.parentProject });
+  } catch (e) {
+    return { ran: false, error: true, output: `could not look up ${hook.script}: ${e instanceof Error ? e.message : String(e)}` };
+  }
   const scriptPath = found?.path ?? null;
   const source = found?.source ?? null;
   if (!scriptPath) return { ran: false };
@@ -562,6 +574,69 @@ async function runMergeHook(system: System, meta: WorktreeMeta, preSha: string, 
   } catch (e) {
     return { ran: false, error: true, output: e instanceof Error ? e.message : String(e) };
   }
+}
+
+// The pre-delete stat of a worktree's checkout. A FAULT is a system refusal in
+// runGit's vocabulary — 504 when the answer never arrived, 502 otherwise, with
+// `systemRefusal` — under a code naming this step, so a delete against a system
+// that does not answer fails the way its git steps would, not as a bare 500.
+async function statCheckout(system: System, meta: WorktreeMeta): Promise<SystemStat | null> {
+  try { return await system.stat(meta.worktreePath); }
+  catch (e) {
+    const timedOut = errCode(e) === 'ETIMEDOUT';
+    throw httpError(
+      timedOut ? 504 : 502,
+      `could not check worktree '${meta.worktreeName}'s checkout ${meta.worktreePath} on system '${system.id}' `
+      + `before its pre-delete hook${timedOut ? ': the system did not answer before the operation deadline' : `: ${e instanceof Error ? e.message : String(e)}`}`
+      + ` — nothing was deleted`,
+      { code: timedOut ? 'PRE_DELETE_STAT_TIMED_OUT' : 'PRE_DELETE_STAT_FAILED', systemRefusal: true },
+    );
+  }
+}
+
+// The delete event's hook, run before cc removes a worktree's directory — so a
+// project can detach links (a Windows junction is followed by the delete) that
+// point into its main checkout. Called only once every refusal has passed.
+//
+// A FAILING HOOK REFUSES THE DELETE, 409 PRE_DELETE_HOOK_FAILED, with nothing
+// touched; `force` does not override it, because the hook protects ANOTHER
+// checkout, not this worktree's own work. A checkout that is already gone has
+// nothing to detach: the hook is skipped (`NO_CHECKOUT`) rather than spawned in
+// a missing cwd, which would leave the worktree undeletable. Something else at
+// that path refuses 409 CHECKOUT_NOT_A_DIRECTORY. A `stat` fault is
+// a system refusal (statCheckout): "could not ask" is not "absent".
+export async function requirePreDeleteHook(system: System, meta: WorktreeMeta): Promise<WorktreeHookResult> {
+  const st = await statCheckout(system, meta);
+  if (st === null) return { ran: false, skipped: 'NO_CHECKOUT' };
+  // SOMETHING IS THERE, BUT NOT A CHECKOUT: not "already gone", and nothing cc
+  // created, so the delete refuses rather than remove it or skip the hook.
+  if (st.kind !== 'dir') {
+    throw httpError(
+      409,
+      `worktree '${meta.worktreeName}' was not deleted: its checkout path ${meta.worktreePath} on system `
+      + `'${system.id}' is a ${st.kind === 'other' ? 'special file' : st.kind}, not a directory, so its pre-delete `
+      + `hook cannot run there. Inspect it, remove it by hand, and retry.`,
+      { code: 'CHECKOUT_NOT_A_DIRECTORY' },
+    );
+  }
+  const r = await runWorktreeHook(system, 'delete', meta, { cwd: meta.worktreePath });
+  if (!hookFailed(r)) return r;
+  const status = r.skipped === 'STORE_HOOK_LOCAL_ONLY'
+    ? `is a store hook, which cannot run on system '${system.id}'`
+    : r.timedOut ? 'timed out'
+    : !r.ran ? `could not be looked up (${r.output ?? 'unknown error'})`
+    : r.error ? `could not start (${r.output ?? 'unknown error'})`
+    : `exited ${r.exitCode}`;
+  const script = WORKTREE_HOOKS.delete.script;
+  const where = r.source === 'store'
+    ? `${path.join(projectStoreDir(meta.parentProject), script)} (cc's project store)`
+    : path.join(meta.parentPath, '.code-conductor', script);
+  throw httpError(
+    409,
+    `worktree '${meta.worktreeName}' was not deleted: its pre-delete hook ${status}. `
+    + `force does not skip this hook — fix or remove ${where}, where cc reads it at delete time, and retry.`,
+    { code: 'PRE_DELETE_HOOK_FAILED', preWorktreeDelete: r },
+  );
 }
 
 interface CreateWorktreeResult extends WorktreeMeta {
@@ -1017,18 +1092,20 @@ export function dependentsRefusal(
   };
 }
 
-// Remove a worktree: deregister it via git and drop the directory, drop the
-// central-store entry, then delete the branch. We refuse if the working
-// tree has uncommitted changes so the user can't silently throw away
-// in-progress agent work, or if another worktree is based on this one —
-// the branch delete below would take that child's base out from under it.
-// Both refusals precede every removal, so a refused delete leaves the
-// directory, the branch, and the store entry intact.
+// Remove a worktree: run the project's pre-worktree-delete hook, deregister it
+// via git and drop the directory, drop the central-store entry, then delete the
+// branch. We refuse if the working tree has uncommitted changes so the user
+// can't silently throw away in-progress agent work, if another worktree is
+// based on this one — the branch delete below would take that child's base out
+// from under it — or if the delete hook fails (requirePreDeleteHook). Every
+// refusal precedes every removal, and the hook runs after the others, so a
+// refused delete leaves the directory, the branch, and the store entry intact
+// and a refused-for-another-reason delete never runs the hook.
 export async function removeWorktree(
   projectName: string,
   worktreeName: string,
   { force = false }: { force?: boolean } = {},
-): Promise<WorktreeMeta> {
+): Promise<WorktreeMeta & { preWorktreeDelete: WorktreeHookResult }> {
   const meta = await requireWorktree(projectName, worktreeName);
   const system = await resolveSystem(projectName);
   const parentPath = meta.parentPath;
@@ -1060,6 +1137,9 @@ export async function removeWorktree(
       );
     }
   }
+
+  // After every other refusal, before anything is removed; `force` runs it too.
+  const preWorktreeDelete = await requirePreDeleteHook(system, meta);
 
   // Pass --force to `git worktree remove`. We already validated the
   // tree is clean above (or the caller opted into force); the flag
@@ -1119,7 +1199,7 @@ export async function removeWorktree(
       { code: refusal.code, systemRefusal: true },
     );
   }
-  return meta;
+  return { ...meta, preWorktreeDelete };
 }
 
 // Read `git rev-list --left-right --count <left>...<right>` from `cwd` and
@@ -1620,12 +1700,16 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   // So here the registrations go and the directories and branches stay, for the
   // same reason the project's own tree does.
   // A record cc cannot READ has no location to act on, and deleting the project
-  // is the repair for exactly that state — so the registrations go and nothing
-  // is refused. Same rule as the remote branch below.
+  // is the repair for exactly that state — so the registrations go with no
+  // dirty or dependents guard run. Same rule as the remote branch below. The
+  // refusals left come from hookSweptCheckouts, for a checkout deleteProject's
+  // sweep would remove: a failing delete hook, or a fault statting that checkout
+  // (PRE_DELETE_STAT_FAILED / PRE_DELETE_STAT_TIMED_OUT).
   let placement: Awaited<ReturnType<typeof projectPlacement>> | 'unreadable';
   try { placement = await projectPlacement(projectName); }
   catch { placement = 'unreadable'; }
   if (placement === 'unreadable' || (placement && placement.system !== LOCAL_SYSTEM_ID)) {
+    await hookSweptCheckouts(projectName, new Set());
     for (const key of await registeredWorktreeNames(projectName)) {
       await dropWorktreeStoreEntry(projectName, key);
     }
@@ -1637,6 +1721,9 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   // project delete used to throw away a worktree's uncommitted work without
   // measuring it. Here every guard runs and its 409 reaches the caller.
   const system = await resolveSystem(projectName);
+  // Registrations git no longer lists are not in `known`, but deleteProject's
+  // sweep still removes their directories: hook them before anything goes.
+  await hookSweptCheckouts(projectName, new Set(known.map(w => w.worktreeName)));
   for (const wt of known) {
     // Dependents first, and for EVERY row including one with nothing left on
     // disk: a child whose base disappears is genuinely broken.
@@ -1651,7 +1738,15 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
     // (git cannot filter), every dirty check fails as dirty-unknown, and every
     // delete 409s. Only a MEASURED dirty state, or a failed check on a checkout
     // that DOES exist, refuses.
+    //
+    // A checkout that EXISTS under a parent that is no longer a repo still gets
+    // the delete hook before its registration drops: deleteProject sweeps its
+    // directory afterwards. cascadePreDeleteHook skips a vanished checkout and a
+    // non-directory at the checkout path (no checkout, no links; the sweep
+    // removes it), and throws on a failing hook, which aborts the cascade with
+    // the registration still in place.
     if (!(await checkoutIsProtectable(system, wt))) {
+      await cascadePreDeleteHook(system, wt);
       await dropWorktreeStoreEntry(projectName, wt.worktreeName);
       continue;
     }
@@ -1670,6 +1765,40 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
         + `was removed, but a later step failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+}
+
+// THE DELETE HOOK FOR CHECKOUTS deleteProject's SWEEP WOULD REMOVE UNHOOKED.
+// deleteProject `fs.rm`s `<localWorktreesRoot>/<project>` whatever cc's records
+// say, so every REGISTERED worktree whose checkout sits there gets
+// cascadePreDeleteHook first — read from the store, not from the git-filtered
+// listing, because a registration git no longer lists, or a project whose
+// record cannot be read, still has its directory swept. `except` names the
+// registrations the caller hooks itself (removeWorktree, or the
+// checkoutIsProtectable branch). A failing hook throws and aborts the cascade
+// before anything is dropped — though not before the hooks of earlier
+// registrations have run, which a retry repeats (hooks must be idempotent). The
+// checkout is cc's own, on this machine, so the hook runs on `localSystem()`
+// whatever the project's record says or fails to.
+async function hookSweptCheckouts(projectName: string, except: Set<string>): Promise<void> {
+  const root = path.join(localWorktreesRoot(), projectName);
+  for (const key of await registeredWorktreeNames(projectName)) {
+    if (except.has(key)) continue;
+    const meta = await readMeta(projectName, key).catch(() => null);
+    if (!meta?.worktreePath) continue;
+    const rel = path.relative(root, meta.worktreePath);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    await cascadePreDeleteHook(localSystem(), meta);
+  }
+}
+
+// The cascade's delete hook: requirePreDeleteHook, except that a non-directory
+// at the checkout path is skipped rather than refused CHECKOUT_NOT_A_DIRECTORY.
+// It has no checkout and no links, and deleteProject's `fs.rm` removes it
+// safely, so a stray file never makes a project undeletable. An explicit
+// single-worktree delete keeps the refusal.
+async function cascadePreDeleteHook(system: System, meta: WorktreeMeta): Promise<void> {
+  if ((await statCheckout(system, meta))?.kind !== 'dir') return;
+  await requirePreDeleteHook(system, meta);
 }
 
 // Is there anything here a dirty check could be about? Both halves are needed:
