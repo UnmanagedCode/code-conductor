@@ -19,6 +19,7 @@ import { startViewOnlyNotice } from '@/app/viewOnlyNotice';
 import { loadCapabilities } from '@shared/capabilities';
 import { readPageFocus } from '@/app/focus';
 import { readPageEmbed, startHostChannel } from '@/app/hostChannel';
+import { startFocusHost } from '@/app/focusHost';
 import { startSidebarHost } from '@/features/sidebar/hostActive';
 
 // Before the first render, so a page marked `?focus=<sid>` never paints a sidebar.
@@ -47,4 +48,5 @@ startResumeNotices();
 startContextChips();
 startViewportFollow();
 startHostChannel();
+startFocusHost();
 startSidebarHost();
