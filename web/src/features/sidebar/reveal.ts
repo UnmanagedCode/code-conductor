@@ -10,6 +10,7 @@ import { on } from '@/app/events';
 import { deriveConductors, isLiveStatus } from '@shared/conductors';
 import type { Instance } from '@/state/types';
 import { placeKeyOf, revealTarget } from './derive';
+import { clearQuery } from './textFilterState';
 import { ensureSessions, setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
 
 let lastActive: string | null = null;
@@ -82,27 +83,48 @@ function tryRevealSession() {
     return;
   }
   // A session on disk only (an exited worker) has a row only in the Projects lens, inside its project's groups.
-  if (lensAllowed('projects')) void revealFromDisk(pendingSid);
+  if (!lensAllowed('projects')) {
+    pendingSid = null;
+    return;
+  }
+  if (diskTarget?.sid !== pendingSid) {
+    void locateOnDisk(pendingSid);
+    return;
+  }
+  const { project, worktree } = diskTarget;
+  // On a cold sidebar the project list has not landed: stay pending, the list's arrival retries.
+  const listed = appStore.get().projects.find((p) => p.name === project);
+  if (!listed) return;
+  pendingSid = null;
+  diskTarget = null;
+  if (typeof listed.workspace === 'string' && listed.workspace.trim()) setWorkspaceOpen(listed.workspace.trim(), true);
+  if (worktree) setWorktreesOpen(project, true);
+  setSessionsOpen(placeKeyOf(project, worktree), true);
+  // A filter that hides the row gives way, as it does for a live session.
+  if (sidebarStore.get().filter !== '') setFilter('');
+  clearQuery();
+  void ensureSessions(project, worktree).then(scheduleScroll);
 }
 
-/** The session id last looked up on disk, so a list change does not ask again for the same one. */
+/** The place the pending session's disk row sits in, once looked up. */
+let diskTarget: { sid: string; project: string; worktree: string | null } | null = null;
+/** The pending session id already asked about, so a list change does not ask again. */
 let located: string | null = null;
 
-/** Opens the project, worktree and Sessions groups holding the on-disk session `sid`, then scrolls to its row once the list has loaded. */
-async function revealFromDisk(sid: string) {
+/** Looks up where the on-disk session `sid` lives. Not found (it may be listed later) keeps it pending; a failed read or a newer message drops this attempt, so the next message for it asks again. */
+async function locateOnDisk(sid: string) {
   if (located === sid) return;
   located = sid;
   try {
     const hit = await apiFetch<{ project: string; worktreeName: string | null } | null>(`/api/sessions/${encodeURIComponent(sid)}/locate`);
-    if (!hit?.project || pendingSid !== sid) return;
-    pendingSid = null;
-    const workspace = appStore.get().projects.find((p) => p.name === hit.project)?.workspace;
-    if (typeof workspace === 'string' && workspace.trim()) setWorkspaceOpen(workspace.trim(), true);
-    if (hit.worktreeName) setWorktreesOpen(hit.project, true);
-    setSessionsOpen(placeKeyOf(hit.project, hit.worktreeName), true);
-    await ensureSessions(hit.project, hit.worktreeName);
-    scheduleScroll();
+    if (pendingSid !== sid) { located = null; return; }
+    if (!hit?.project) return;
+    diskTarget = { sid, project: hit.project, worktree: hit.worktreeName };
+    tryRevealSession();
   } catch (e) {
+    located = null;
+    if (e instanceof ApiError && e.status === 404) { located = sid; return; }
+    if (pendingSid === sid) pendingSid = null;
     if (!(e instanceof ApiError)) console.warn('reveal: locating the session failed:', e);
   }
 }
@@ -112,10 +134,12 @@ appStore.subscribe(tryRevealSession);
 /**
  * Reveals session `sessionId` by id, whatever selection says (the sidebar page's host names the shown session): a live
  * instance carrying it is preferred, else any listed one, else an inactive conductor row. A session no list carries yet
- * is revealed when it appears; `null` drops a pending one.
+ * is revealed when it appears, and a repeat for the same session opens what holds it again; `null` drops a pending one.
  */
 export function revealSession(sessionId: string | null) {
   pendingSid = sessionId;
+  located = null;
+  diskTarget = null;
   tryRevealSession();
 }
 

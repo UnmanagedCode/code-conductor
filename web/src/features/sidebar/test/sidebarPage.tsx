@@ -13,6 +13,7 @@ import { fleet, seedFleet, type Fleet } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
 import { sidebarStore, invalidateSessions } from '../state';
 import { hostActiveStore, startSidebarHost } from '../hostActive';
+import { revealSession } from '../reveal';
 import { startPristineWatch } from '@/app/pristine';
 import { startViewedMarker } from '@/app/viewedMarker';
 
@@ -41,6 +42,7 @@ export async function mountPage(search: string, { f = fleet(), activeId = null, 
   else { history.replaceState(null, '', `/${search}`); host = { posted: [], of: () => [], deliver() {}, stop() {} }; }
   syncRoute();
   hostActiveStore.set({ sessionId: null });
+  revealSession(null); // a reveal still pending from the last test is dropped
   stopHost = startSidebarHost();
   // The two observers that would tell the server a session is shown: started, so "nothing was sent" can actually fail.
   watch = new AbortController();
@@ -56,6 +58,7 @@ export function endPage(): void {
   cleanup();
   stopHost?.();
   stopHost = null;
+  revealSession(null);
   watch?.abort();
   watch = null;
   unframe();

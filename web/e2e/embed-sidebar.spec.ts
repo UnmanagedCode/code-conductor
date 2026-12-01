@@ -103,6 +103,8 @@ async function violations(frame: Frame, allowEllipsis: boolean, scope = '[role="
     const vis = (el: Element) => el.getClientRects().length > 0 && !el.closest('.sr-only, [data-state="closed"]');
     const rect = (el: Element): Rect => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
     const bad: string[] = [];
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+    const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
     const surfaces = [...document.querySelectorAll(scopeSelector)].filter(vis);
     if (surfaces.length === 0) return ['no open surface to measure'];
     const name = (el: Element) => (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) || el.tagName.toLowerCase();
@@ -118,21 +120,27 @@ async function violations(frame: Frame, allowEllipsis: boolean, scope = '[role="
       const walker = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         if (!n.parentElement || n.parentElement.closest('.sr-only') || !vis(n.parentElement)) continue;
-        // A filesystem path is set to break anywhere (`break-all`): it is an identifier, not a word.
-        if (getComputedStyle(n.parentElement).wordBreak === 'break-all') continue;
-        // A word is split when two neighbouring letters or digits sit on different lines; a line ending after a hyphen or slash is fine.
+        // A word is split when its own characters sit on different lines. Words come from the script-aware segmenter, so a
+        // line ending after a hyphen or slash is no split, and CJK (which wraps between any two characters) is not judged.
+        // Text set to break anywhere (`break-all`) is exempt only for its path-like tokens: its other words are judged too.
         const text = n.textContent ?? '';
-        let prevTop: number | null = null;
-        for (let i = 0; i < text.length; i++) {
-          if (/\s/.test(text[i]!)) { prevTop = null; continue; }
-          const range = document.createRange();
-          range.setStart(n, i);
-          range.setEnd(n, i + 1);
-          const box = [...range.getClientRects()].find((r) => r.width > 0);
-          if (!box) continue;
-          const top = Math.round(box.top);
-          if (prevTop !== null && top !== prevTop && /[\p{L}\p{N}]/u.test(text[i]!) && /[\p{L}\p{N}]/u.test(text[i - 1]!)) bad.push(`${label}: "${text.slice(Math.max(0, i - 6), i + 6)}" is split inside a word`);
-          prevTop = top;
+        const breakAll = getComputedStyle(n.parentElement).wordBreak === 'break-all';
+        for (const { segment, index, isWordLike } of segmenter.segment(text)) {
+          if (!isWordLike || cjk.test(segment)) continue;
+          if (breakAll) {
+            const start = text.lastIndexOf(' ', index) + 1;
+            const end = text.indexOf(' ', index);
+            if (/[/\\]/.test(text.slice(start, end < 0 ? text.length : end))) continue;
+          }
+          const lines = new Set<number>();
+          for (let i = index; i < index + segment.length; i++) {
+            const range = document.createRange();
+            range.setStart(n, i);
+            range.setEnd(n, i + 1);
+            const box = [...range.getClientRects()].find((r) => r.width > 0);
+            if (box) lines.add(Math.round(box.top));
+          }
+          if (lines.size > 1) bad.push(`${label}: "${segment}" is split inside a word`);
         }
       }
       const controls = [...s.querySelectorAll('button, a[href], input, select, textarea, [role^="menuitem"], [role="option"], [role="combobox"], [role="checkbox"], [role="radio"], [role="switch"]')].filter(vis);
@@ -215,3 +223,30 @@ for (const s of SURFACES) {
     }
   });
 }
+
+// Invariant: the New session dialog of a long-named project at a wider frame (560px) is as sound as at 220: the name is
+// ellipsized, no control is clipped or covered, nothing overflows the dialog.
+test('at 560px the New session dialog of a long-named project fits the frame and ellipsizes the name', async ({ page, cc }) => {
+  const host = await startEmbedHost(cc);
+  try {
+    const longName = 'long-project-name-that-cannot-fit-in-the-dialogs-column-'.repeat(2) + '0123456789';
+    await api(cc, 'POST', '/api/projects', { name: longName });
+    await openSidebar(page, host, '?view=sidebar', 560);
+    const f = host.frame(page);
+    await f.getByRole('tab', { name: 'Projects' }).click();
+    await f.locator(`[data-project-row="${longName}"]`).getByRole('button', { name: 'Project menu' }).press('ArrowDown');
+    await pick(f, /New session/);
+    await expect(f.getByRole('dialog')).toBeVisible();
+    const frame = ccFrame(page, host);
+    const bad = await violations(frame, false);
+    expect(bad, bad.join('\n')).toEqual([]);
+    const name = await frame.evaluate(() => {
+      const n = document.querySelector('[role="dialog"] p span[title]') as HTMLElement;
+      return { cut: n.scrollWidth > n.clientWidth, ellipsis: getComputedStyle(n).textOverflow };
+    });
+    expect(name.ellipsis).toBe('ellipsis');
+    expect(name.cut, 'the name is longer than its room').toBe(true);
+  } finally {
+    await host.close();
+  }
+});

@@ -97,8 +97,12 @@ describe('activeSession (A7)', () => {
     expect(document.querySelector('[data-active="true"]')).toBeNull();
   });
 
-  it('selects nothing and, with the viewed marker running, subscribes to nothing and marks nothing viewed', async () => {
-    const page = await mountPage('?view=sidebar', { f: fleet() });
+  it('selects nothing and, with the viewed marker running over an unviewed turn, subscribes to nothing and marks nothing viewed', async () => {
+    // LW has a turn end nobody has seen: had the message selected it, the visible session pane would mark it viewed.
+    const f = fleet();
+    f.instances = f.instances.map((i) => (i.sessionId === 'LW' ? { ...i, turnEndSeq: 1, viewedSeq: 0 } : i));
+    expect(document.visibilityState, 'precondition: the tab is visible').toBe('visible');
+    const page = await mountPage('?view=sidebar', { f });
     await activeSession(page, 'LW');
     expect(appStore.get().activeId).toBeNull();
     expect(send).not.toHaveBeenCalledWith('subscribe', expect.anything());
@@ -135,8 +139,9 @@ describe('a disk-only project session (C1)', () => {
   });
 
   it('a Conductors-only page has no row for it: nothing is highlighted, nothing is fetched, nothing throws', async () => {
-    const page = await mountPage('?view=sidebar&lenses=conductors', { f: diskFleet(), routes });
-    await activeSession(page, 'DISK1');
+    // A sid no other test used, so only the lens gate can keep the lookup away.
+    const page = await mountPage('?view=sidebar&lenses=conductors', { f: diskFleet(), routes: { ...routes, 'GET /api/sessions/DISK2/locate': () => ({ json: { project: 'solo', worktreeName: 'solo-a', archived: false } }) } });
+    await activeSession(page, 'DISK2');
     await settle();
     expect(document.querySelector('[data-active="true"]')).toBeNull();
     expect(page.calls.filter((c) => c.url.endsWith('/locate'))).toEqual([]);
@@ -147,5 +152,49 @@ describe('a disk-only project session (C1)', () => {
     await activeSession(page, 'NOPE');
     await settle();
     expect(document.querySelector('[data-active="true"]')).toBeNull();
+  });
+
+  it('a failed lookup is retried by the next message for the same session (CR3)', async () => {
+    let calls = 0;
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes: { ...routes, 'GET /api/sessions/DISK1/locate': () => (++calls === 1 ? { status: 500, json: { error: 'boom' } } : { json: { project: 'solo', worktreeName: 'solo-a', archived: false } }) } });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(rowOf('DISK1'), 'the first lookup failed').toBeNull();
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('a repeat for the same session re-opens the groups the user collapsed (CR3)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+    await act(async () => { sidebarStore.set({ expandedWorktrees: [], collapsedSessions: ['solo:solo-a'] }); });
+    await settle();
+    expect(rowOf('DISK1'), 'precondition: collapsed').toBeNull();
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('clears a filter that hides the session\'s project (CR4)', async () => {
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', ui: { filter: 'hand' }, routes });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(sidebarStore.get().filter).toBe('');
+    expect(isActive('DISK1')).toBe(true);
+  });
+
+  it('a message that arrives before the projects land reveals and scrolls once they do (CR5)', async () => {
+    const f = diskFleet();
+    const page = await mountPage('?view=sidebar', { f: { ...f, projects: [] }, lens: 'projects', routes });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(scrolled).not.toHaveBeenCalled();
+    await act(async () => { appStore.set({ projects: f.projects }); });
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+    expect(scrolled.mock.calls.map(([e]) => e)).toContain(rowOf('DISK1'));
   });
 });
