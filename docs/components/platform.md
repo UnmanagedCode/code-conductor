@@ -160,6 +160,10 @@ leaf module holding the fixed leads of every server-authored text that reaches a
 
 who wrote a user turn, from in-band text shape plus the event flags (no author field exists on any event, frame or record). `isInjectedUserTurn(ev)` is the text/flag rule set `classifyUserTurn` (`src/awaitingUser.ts`) delegates to; `promptOrigin(ev)` → `typed` / `template` / `synthetic` (set by `ConversationModel.renderUserEcho` and rendered as `data-prompt-origin` on every outer user bubble by `web/src/conversation/items.tsx`); `isPinEligible(origin, {conducted})` is the pin rule. The signal table and the stated degradations are in [features/conversation.md](../features/conversation.md) → Sticky prompt header.
 
+## `shared/worktreeHook.ts`
+
+`hookFailed(h)`: the one "did this worktree hook fail?" predicate over a `WorktreeHookResult` (`shared/wireRows.ts`). The server's `requirePreDeleteHook` (`src/worktrees.ts`) refuses a delete on it, and the web UI's hook warnings (`web/src/app/sessionActions.ts`, `SpawnDialog.tsx`) read it, so a refusal and its warning cannot disagree. The labels and output tail stay in `web/src/app/hookResult.ts`.
+
 ## `web/src/features/session/SessionWidthHandles.tsx`
 
 the session column's pointer-only edge handles: an `aria-hidden` overlay (`[data-session-handles]`) mounted last inside `SessionView`'s `[data-session-body]`, with a frame carrying the column's `maxWidth` so the strips sit on the column's edges. The drag's room is read once at `pointerdown` from the transcript scroller's `clientWidth` (the basis every box's `100%` resolves against); the live width goes through `sessionWidthDragStore`, and `setSessionWidth` runs once on release. It renders nothing under Full, a drawer viewport or a sidebar-less shell (`useEffectiveSessionWidth`). Behaviour: [features/projects.md](../features/projects.md) → Session width.

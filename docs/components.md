@@ -108,6 +108,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`shared/injectedTurns.ts`](components/platform.md#sharedinjectedturnsts)
 - [`shared/planApproval.ts`](components/platform.md#sharedplanapprovalts)
 - [`shared/promptOrigin.ts`](components/platform.md#sharedpromptorigints)
+- [`shared/worktreeHook.ts`](components/platform.md#sharedworktreehookts)
 - [`web/src/features/session/SessionWidthHandles.tsx`](components/platform.md#websrcfeaturessessionsessionwidthhandlestsx)
 - [`web/src/features/session/promptFocus.ts`](components/platform.md#websrcfeaturessessionpromptfocusts)
 - [`web/src/app/viewport.ts`](components/platform.md#websrcappviewportts)
