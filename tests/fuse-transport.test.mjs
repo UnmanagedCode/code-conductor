@@ -655,6 +655,41 @@ describe('per-open revalidate — the mirror is not re-downloaded for nothing', 
       assert.equal((await wire()) - at2, 2, 'control: a create of an absent path costs the parent and self stats');
     });
   });
+
+  // PINS: a CLAIMED path whose mirror entry exists is answered from the mirror
+  // with no source call, so it is READY through a source outage; a claimed
+  // path with NO mirror entry and every unclaimed path still ask the source
+  // and refuse EIO (errno 5) when it cannot answer.
+  // DIES UNDER: asking the source first again (the 0-frame row and the
+  // outage-READY row go red); short-circuiting the absent-mirror case too
+  // (the last row goes red).
+  test('T10d — a claimed STAT reaches no source call; an outage refuses only what the mirror cannot answer', async () => {
+    let down = false;
+    const wrapSource = (inner) => ({
+      ...inner,
+      stat: async (...a) => down ? { error: 'ETRANSPORT: injected' } : inner.stat(...a),
+    });
+    await rig(async ({ src, mirror, call, wire }) => {
+      const p = path.join(src, 'held.txt');
+      const q = path.join(src, 'other.txt');
+      await fs.writeFile(p, 'HELD');
+      await fs.writeFile(q, 'OTHER');
+      assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
+      const at = await wire();
+      assert.equal((await call(CCU_OP.STAT, 0, p)).status, CCU_STATUS.READY);
+      assert.equal(await wire(), at, 'a claimed STAT with a mirror entry sent a frame to the source');
+
+      down = true;
+      assert.equal((await call(CCU_OP.STAT, 0, p)).status, CCU_STATUS.READY, 'claimed + present must be READY in an outage');
+      const unclaimed = await call(CCU_OP.STAT, 0, q);
+      assert.equal(unclaimed.status, CCU_STATUS.REFUSED);
+      assert.equal(unclaimed.err, 5, 'control: an unclaimed path still refuses EIO');
+      await fs.rm(path.join(mirror, p));
+      const gone = await call(CCU_OP.STAT, 0, p);
+      assert.equal(gone.status, CCU_STATUS.REFUSED, 'claimed + no mirror entry must still ask the source');
+      assert.equal(gone.err, 5);
+    }, { wrapSource });
+  });
 });
 
 // ── THE LAUNCH PROBE ────────────────────────────────────────────────────────
