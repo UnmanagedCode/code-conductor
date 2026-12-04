@@ -27,7 +27,9 @@
     "timeoutMs": 30000,         // per-call cap, clamped to `MCP_TIMEOUT_CAP` (`src/plugins/manifest.ts`)
     "tools": [{ "name": "...", "description": "...", "inputSchema": { "type": "object", ... },
                 "outputSchema": { "type": "object", ... },  // outputSchema OPTIONAL — required for the tool to
-                                //   exist in JSON format; see "Typed plugin tools (both formats)"
+                                //   exist in JSON format, so also to be callable from a run_code program
+                                //   as cc.<ns>.<tool>(args) with no runCode block; see "Typed plugin
+                                //   tools (both formats)" in docs/plugins/tools.md
                 "audience": "conductor" }]  // OPTIONAL: "all" (default) | "conductor" | "worker" — see "Tool audience"
   },
   "conventions": [              // OPTIONAL, NO backend required — project conventions
@@ -112,6 +114,7 @@ Additive, no migration: an existing manifest without `roles` stays valid.
 
 **`runCode` (active pluginApi:1 capability, no backend).** OPTIONAL `{module, members}` — named members of the plugin's own namespace that a `run_code` program calls as `cc.<ns>.<name>(args)`, for results an MCP tool cannot return (a connected page, a client). One ES module backs all of them. To a script author a member is indistinguishable from a plugin tool: the same `cc.<ns>.<name>(args)` and `cc.call('<id>__<name>', args)` spellings, the same `describe_tools` entry, the same `ARGS_INVALID` / `TOOL_UNKNOWN` refusals.
 
+- **Not needed for an ordinary tool.** An `mcp.tools[]` entry is callable from a program as `cc.<ns>.<tool>(args)` with no `runCode` block once it declares an `outputSchema` ([tools.md → Typed plugin tools](tools.md#typed-plugin-tools-both-formats), JSON visibility). Declare a member only for a result a tool cannot return.
 - **Member entry** — exactly `name`, `description`, `inputSchema`, `outputSchema`. `description` and `inputSchema` are required; `outputSchema` is optional, as for an mcp tool, and obeys the same rules (the strict output subset, root `type: "object"`). `description` is where a plugin whose members return interactive objects names its skill and gives an example. Arguments are one object, as for a tool: a plugin that wants an `import` member declares `import` taking `{name}`. cc reserves no namespace member name.
 - **Manifest errors** (each makes the plugin `invalid`): `'runCode' must be an object`; `unknown key 'runCode.<k>'` / `'runCode.members[i].<k>'` (a manifest carrying `runCodeModule` is `unknown key 'runCodeModule'`); `'runCode.module' is required (relative path)`, `… must be a non-empty relative path`, `… must be a relative path with no '..' segment`, `… must end with '.mjs' or '.js'`; `runCode.module '<rel>' not found` (existence is checked at load, so point it at a tracked source file, not a build output); `'runCode.members' is required (non-empty array)`; `'runCode.members[i].name' is required and must match ^[A-Za-z_][A-Za-z0-9_]*$ (not 'then' or an Object.prototype property name)`; `duplicate runCode member '<n>'`; `'runCode.members[i].name' '<n>' is also an mcp tool of this plugin`; `'runCode.members[i].description' is required (non-empty string)`; `'runCode.members[i].inputSchema' is required (object)` plus each `checkSchemaSubset` error; each `checkOutputSchema` error under `'runCode.members[i].outputSchema'`.
 - **A collision is refused, never shadowed**, so `<id>__<name>` has one meaning and the module reaches every tool of its own plugin through `ctx.cc.<ns>.<tool>` (or `ctx.cc.call('<id>__<tool>', args)`, the only spelling for a plugin whose id is a reserved `cc` method such as `call`, which reaches its members through `cc.call` too).
