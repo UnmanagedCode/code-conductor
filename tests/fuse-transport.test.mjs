@@ -33,19 +33,25 @@ import { REFERENCE_PROVIDER } from './referenceProviderHarness.mjs';
 import { systemSource } from '../src/systems/fuse/systemSource.ts';
 import { isSourceError, localDirSource } from '../src/systems/fuse/remoteSource.ts';
 import { bootServer, api, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { waitFor } from './poll.mjs';
 import { seedRepo } from './remoteSystem.mjs';
 import { adoptProject } from '../src/projects.ts';
 import { addSystem } from '../src/appSettings.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
 
-// One line per LIVENESS PROBE the fixture received — see its `--probe-log`.
-const probeCount = async (log) =>
-  (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(l => l !== '').length;
+// The argv of every `exec` the fixture received that `pred` accepts — see its
+// `--exec-log`.
+const execs = async (log, pred = () => true) =>
+  (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(l => l !== '')
+    .map(l => JSON.parse(l)).filter(pred);
+// The `find <root> -maxdepth 0` derivation `lstat(root)` runs.
+const isRootLstat = (root) => (argv) => argv.includes(root) && argv.includes('-maxdepth') && argv[argv.indexOf('-maxdepth') + 1] === '0';
+const isTrue = (argv) => argv.length === 1 && argv[0] === 'true';
 import { fuseRunRoot } from '../src/systems/fuse/plan.ts';
-import { assertRemoteLive } from '../src/systems/registry.ts';
+import * as registry from '../src/systems/registry.ts';
 import net from 'node:net';
 import { execFileSync } from 'node:child_process';
-import { ControlServer, encodeRequest, CCU_OP, CCU_STATUS, CCU_FLAG_FOR_WRITE,
+import { ControlServer, encodeRequest, CCU_OP, CCU_STATUS, CCU_FLAG_FOR_WRITE, CCU_FLAG_FOR_CREATE,
   CCU_FLAG_RELEASE_ONLY, CCU_FLAG_MODE_SET } from '../src/systems/fuse/control.ts';
 import { buildTierTable } from '../src/systems/fuse/tierTable.ts';
 import { tierFixtureInput } from './tierFixture.mjs';
@@ -495,16 +501,33 @@ async function rig(fn, { wrapSource = (s) => s } = {}) {
     sock = await new Promise((res, rej) => {
       const c = net.connect(server.socketPath, () => res(c)); c.once('error', rej);
     });
-    const reads = async () => (await frames(log))['c2p:readFile'] ?? 0;
-    const writes = async () => (await frames(log))['c2p:writeFile'] ?? 0;
+    // A QUIESCENT LOG, BEFORE ANY COUNT IS READ. Every request-style op
+    // (`readFile`, `writeFile`, `describeRemote`, `listRemotes`) ends by
+    // SENDING a `close` frame and only then resolving, so a control reply can
+    // reach the test while that `close` is still on its way into the recorder,
+    // which logs a frame when IT reads it. A baseline taken in that gap misses
+    // the `close`, and the next delta picks it up as a frame the step under
+    // test never sent (measured: T10c `3 !== 2`, T10d, under CPU load). The
+    // barrier is the balance itself — one `close` per request-style frame —
+    // not a delay.
+    const settled = async () => {
+      await waitFor(async () => {
+        const f = await frames(log);
+        const opened = (f['c2p:readFile'] ?? 0) + (f['c2p:writeFile'] ?? 0)
+          + (f['c2p:describeRemote'] ?? 0) + (f['c2p:listRemotes'] ?? 0);
+        return (f['c2p:close'] ?? 0) >= opened;
+      }, { label: 'every request-style frame has had its close logged' });
+    };
+    const reads = async () => { await settled(); return (await frames(log))['c2p:readFile'] ?? 0; };
+    const writes = async () => { await settled(); return (await frames(log))['c2p:writeFile'] ?? 0; };
     // EVERY cc→provider FRAME, whatever its type. A refusal that claims to
     // have touched the source at all cannot be caught by a per-type count:
     // the derivations ride `exec:argv`, the transfers ride
     // `readFile`/`writeFile`, and "no round trip happened" is a claim about
     // the sum.
-    const wire = async () => Object.entries(await frames(log))
+    const wire = async () => { await settled(); return Object.entries(await frames(log))
       .filter(([k]) => k.startsWith('c2p:'))
-      .reduce((n, [, v]) => n + v, 0);
+      .reduce((n, [, v]) => n + v, 0); };
     return await fn({ src, mirror, sock, server,
       call: (op, flags, p) => call(sock, op, flags, p), reads, writes, wire,
       divergedRecord, recoveredDir });
@@ -632,6 +655,63 @@ describe('per-open revalidate — the mirror is not re-downloaded for nothing', 
       assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
       assert.equal(await reads(), held, 'a claimed path was re-materialised over the worker\'s bytes');
     });
+  });
+
+  // PINS: one source stat per path per create. A create over an EXISTING path
+  // costs two source stats (the parent and the path itself) and no transfer
+  // when the mirror is fresh; the self-stat doubles as the one the shape step
+  // reads. The absent-path arm is the control: it also costs two, so the
+  // count is not vacuous.
+  // DIES UNDER: restoring the second `source.stat` of the same path.
+  test('T10c — a create over an existing path stats it once', async () => {
+    await rig(async ({ src, call, wire }) => {
+      const p = path.join(src, 'again.txt');
+      await fs.writeFile(p, 'EXISTING');
+      assert.equal((await call(CCU_OP.FETCH, 0, p)).status, CCU_STATUS.READY);
+      const at = await wire();
+      assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_CREATE | CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
+      assert.equal((await wire()) - at, 2, 'a create over an existing path must cost the parent stat and one self stat');
+
+      const fresh = path.join(src, 'brand-new.txt');
+      const at2 = await wire();
+      assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_CREATE | CCU_FLAG_FOR_WRITE, fresh)).status, CCU_STATUS.READY);
+      assert.equal((await wire()) - at2, 2, 'control: a create of an absent path costs the parent and self stats');
+    });
+  });
+
+  // PINS: a CLAIMED path whose mirror entry exists is answered from the mirror
+  // with no source call, so it is READY through a source outage; a claimed
+  // path with NO mirror entry and every unclaimed path still ask the source
+  // and refuse EIO (errno 5) when it cannot answer.
+  // DIES UNDER: asking the source first again (the 0-frame row and the
+  // outage-READY row go red); short-circuiting the absent-mirror case too
+  // (the last row goes red).
+  test('T10d — a claimed STAT reaches no source call; an outage refuses only what the mirror cannot answer', async () => {
+    let down = false;
+    const wrapSource = (inner) => ({
+      ...inner,
+      stat: async (...a) => down ? { error: 'ETRANSPORT: injected' } : inner.stat(...a),
+    });
+    await rig(async ({ src, mirror, call, wire }) => {
+      const p = path.join(src, 'held.txt');
+      const q = path.join(src, 'other.txt');
+      await fs.writeFile(p, 'HELD');
+      await fs.writeFile(q, 'OTHER');
+      assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
+      const at = await wire();
+      assert.equal((await call(CCU_OP.STAT, 0, p)).status, CCU_STATUS.READY);
+      assert.equal(await wire(), at, 'a claimed STAT with a mirror entry sent a frame to the source');
+
+      down = true;
+      assert.equal((await call(CCU_OP.STAT, 0, p)).status, CCU_STATUS.READY, 'claimed + present must be READY in an outage');
+      const unclaimed = await call(CCU_OP.STAT, 0, q);
+      assert.equal(unclaimed.status, CCU_STATUS.REFUSED);
+      assert.equal(unclaimed.err, 5, 'control: an unclaimed path still refuses EIO');
+      await fs.rm(path.join(mirror, p));
+      const gone = await call(CCU_OP.STAT, 0, p);
+      assert.equal(gone.status, CCU_STATUS.REFUSED, 'claimed + no mirror entry must still ask the source');
+      assert.equal(gone.err, 5);
+    }, { wrapSource });
   });
 });
 
@@ -1347,29 +1427,25 @@ describe('the launch probe — is the box still there, asked now', () => {
     const projPath = path.join(root, 'app');
     await seedRepo(projPath);
     const deadFile = path.join(box, '.dead');
-    const probeLog = path.join(box, 'probes.log');
+    const execLog = path.join(box, 'execs.log');
     await addSystem({
       id, label: id,
-      launch: ['node', FIXTURE, '--dead-file', deadFile, '--probe-log', probeLog,
+      launch: ['node', FIXTURE, '--dead-file', deadFile, '--exec-log', execLog,
         // A BOUND handle needs the provider to serve that target, or cc refuses
         // on its own side at the handshake and the probe is never reached.
         ...(remote === null ? [] : ['--remote', `${remote}=/`]),
         ...(mirrorSub === null ? [] : ['--advertise-mirror', root])],
     });
     assert.equal((await adoptProject(project, projPath, { system: id, remoteId: remote })).ok, true);
-    return { id, project, box, root, projPath, deadFile, probeLog, remote };
+    return { id, project, box, root, projPath, deadFile, execLog, remote };
   }
 
   const spawn = (project) => api(baseUrl, 'POST', '/api/instances', { project, mode: 'bypassPermissions' });
-  // THE PROBE'S OWN FRAME AND NOTHING ELSE. `assertRemoteLive` runs
-  // `env LC_ALL=C true` (registry.ts) — no other operation in a spawn does —
-  // so counting it is counting the probe. Counting `error` frames instead
-  // counted the mirror-root `lstat` beside it, which the dead file also
-  // answers, and the assertion passed on traffic the probe never made.
-  //
-  // The fixture logs what the provider WROTE, so the probe is counted by the
-  // answer it drew: the `exit` frame for a `true` that ran, or the `error`
-  // frame for one the dead file refused. Either way, exactly one per probe.
+  // THE LAUNCH PROBE IS ONE EXEC, and it is the mirror-root `lstat`:
+  // `probeMirrorRoot` (registry.ts) asks the far side nothing else. The fixture's
+  // `--exec-log` records every exec's argv, so the probe is counted by the
+  // derivation it runs (`find <root> -maxdepth 0`) and a stray `true` by its
+  // own shape.
 
   const runDirs = async () => new Set(await fs.readdir(fuseRunRoot()).catch(() => []));
 
@@ -1380,14 +1456,9 @@ describe('the launch probe — is the box still there, asked now', () => {
   // run-directory assertion, which the status code alone would not catch; and
   // any change to the clauses asserted below.
   //
-  // IT DOES *NOT* DIE UNDER dropping the live probe, and the earlier comment
-  // claiming so was wrong — measured. `_assertRemoteMountable` makes a second
-  // call the dead box also refuses (the mirror-root `lstat`), which
-  // re-produces this refusal identically: same wording, same 502, same absent
-  // run directory. The real killers of the two probe mutants are **T17**,
-  // which counts the probe's own frame, and **T16b**, which asserts the clause
-  // only the ENOREMOTE branch writes. A stated mechanism that does not hold is
-  // what a future editor preserves, so it is named here rather than left.
+  // With a single probe (the mirror-root `lstat`), dropping it removes the
+  // refusal, so this case dies under that too. The ENOREMOTE arm's own sentence
+  // is pinned by **T16b**, and the one-exec count by **T18**.
   test('T16 — a box that stopped refuses the spawn 502 FUSE_REMOTE_UNREACHABLE, creating nothing', async () => {
     const f = await fixture();
     // The machine goes away AFTER cc has connected and adopted — the exact
@@ -1425,59 +1496,86 @@ describe('the launch probe — is the box still there, asked now', () => {
   // mount-free. Reaching a successful probe through `POST /api/instances`
   // requires `_fuse` to be attached, which means a real mount, `sudo -n` and
   // `/dev/fuse` — in a file whose header promises none of them, and in the
-  // default suite, which is the real-mount contention shape. The
-  // invariant is about `assertRemoteLive` and is asserted on it.
+  // default suite, which is the real-mount contention shape. The invariant is
+  // about `probeMirrorRoot` and is asserted on it.
   //
   // DIES UNDER: memoising the answer on the handshake, the way the three
   // memoised probes beside it do.
   test('T17 — a probe that SUCCEEDED does not satisfy the next call', async () => {
     const box = await fs.realpath(await mkdtemp('cc-probe-'));
     const deadFile = path.join(box, '.dead');
-    const probeLog = path.join(box, 'probes.log');
+    const execLog = path.join(box, 'execs.log');
     const sys = new ProviderSystem({ id: 'probe-unit', launch: { argv:
-      ['node', FIXTURE, '--dead-file', deadFile, '--probe-log', probeLog] } });
+      ['node', FIXTURE, '--dead-file', deadFile, '--exec-log', execLog] } });
     try {
       // 1. A SUCCESSFUL probe, so any memo a mutant would keep is populated by
       //    the path that actually writes one.
-      await assertRemoteLive(sys, "project 'p'");
-      const after = await probeCount(probeLog);
+      assert.notEqual(await registry.probeMirrorRoot(sys, "project 'p'", box), null);
+      const after = (await execs(execLog, isRootLstat(box))).length;
       assert.equal(after, 1, 'the first call made no probe at all — the case cannot fail');
 
       // 2. The box goes away on the SAME connection generation: the handshake
       //    object is untouched, which is exactly what the memo is keyed on.
       const generation = sys.handshake;
       await fs.writeFile(deadFile, '');
-      await assert.rejects(() => assertRemoteLive(sys, "project 'p'"), /does not serve it|live check|could not run/);
+      await assert.rejects(() => registry.probeMirrorRoot(sys, "project 'p'", box), /does not serve it|live check|could not lstat/);
       assert.equal(sys.handshake, generation, 'the connection restarted — this no longer tests the memo');
-      assert.ok(await probeCount(probeLog) > after,
+      assert.ok((await execs(execLog, isRootLstat(box))).length > after,
         'the second call answered from the memo a successful probe left behind: nothing crossed the wire');
     } finally { sys.dispose(); }
   });
 
   // THE NON-VACUITY CONTROL for T16/T18, at the same level and for the same
-  // reason: a live, correctly-advertised box passes BOTH probes. Without it
+  // reason: a live, correctly-advertised box passes the probe. Without it
   // every refusal above would still pass against a probe that refuses
   // unconditionally.
-  test('T16-T18 control — a live box passes both probes', async () => {
+  test('T16-T18 control — a live box passes the probe', async () => {
     const box = await fs.realpath(await mkdtemp('cc-probe-'));
     const sys = new ProviderSystem({ id: 'probe-live', launch: { argv:
       ['node', FIXTURE, '--dead-file', path.join(box, '.never')] } });
     try {
-      await assertRemoteLive(sys, "project 'p'");        // resolves, or throws and fails the case
-      assert.notEqual(await sys.lstat(box), null, 'the mirror-root probe found nothing at a path that exists');
-      assert.equal(await sys.lstat(path.join(box, 'nope')), null, 'and it can still tell absence');
+      assert.notEqual(await registry.probeMirrorRoot(sys, "project 'p'", box), null,
+        'the mirror-root probe found nothing at a path that exists');
+      assert.equal(await registry.probeMirrorRoot(sys, "project 'p'", path.join(box, 'nope')), null, 'and it can still tell absence');
     } finally { sys.dispose(); }
+  });
+
+  // PINS: `probeMirrorRoot`'s MAPPING TABLE BY CODE. `_assertRemoteMountable`
+  // re-wraps every throw as FUSE_REMOTE_UNREACHABLE, so a spawn-level case can
+  // only see the message; the code is asserted here, on the probe itself:
+  // a BOUND handle the far side does not serve is REMOTE_NOT_FOUND; the same
+  // refusal on an UNBOUND handle (no remote to name) and a dead transport are
+  // SYSTEM_UNREACHABLE.
+  // DIES UNDER: swapping any of those codes with the message left alone.
+  test('T16c — probeMirrorRoot maps each failure to its own code', async () => {
+    const box = await fs.realpath(await mkdtemp('cc-probe-'));
+    const deadFile = path.join(box, '.dead');
+    const unbound = new ProviderSystem({ id: 'probe-code', launch: { argv:
+      ['node', FIXTURE, '--dead-file', deadFile, '--remote', 'ctr-c=/'] } });
+    const bound = unbound.bindRemote('ctr-c');
+    const gone = new ProviderSystem({ id: 'probe-gone', launch: { argv:
+      ['node', '-e', 'process.exit(1)'] } });
+    try {
+      assert.notEqual(await bound.lstat(box), null, 'the bound handle must be live before the box dies');
+      await fs.writeFile(deadFile, '');
+      await assert.rejects(() => registry.probeMirrorRoot(bound, "project 'p'", box),
+        (e) => e.code === 'REMOTE_NOT_FOUND' && e.statusCode === 502 && /does not serve it/.test(e.message));
+      await assert.rejects(() => registry.probeMirrorRoot(unbound, "project 'p'", box),
+        (e) => e.code === 'SYSTEM_UNREACHABLE' && !/remote '/.test(e.message));
+      await assert.rejects(() => registry.probeMirrorRoot(gone, "project 'p'", box),
+        (e) => e.code === 'SYSTEM_UNREACHABLE');
+    } finally { bound.dispose(); unbound.dispose(); gone.dispose(); }
   });
 
   // PINS: THE BOUND SPELLING OF BOTH REFUSALS. `_assertRemoteMountable` picks
   // `remote '<id>' of system '<id>'` when the handle names a target, and
-  // `assertRemoteLive` has a dedicated ENOREMOTE branch for the same case — and
+  // `probeMirrorRoot` has a dedicated ENOREMOTE branch for the same case — and
   // every other case in this file adopts UNBOUND, so a mutant deleting the
   // bound branch, or flattening it to the unbound wording, survived them all.
   // The remote is the thing an operator restarts, so a refusal that named only
   // the system would point at the wrong repair.
   // DIES UNDER: dropping the `remoteId !== null` arm in either place; deleting
-  // `assertRemoteLive`'s ENOREMOTE branch (caught by the inner reason, not by
+  // `probeMirrorRoot`'s ENOREMOTE branch (caught by the inner reason, not by
   // the wording — see below).
   test('T16b/T18b — a BOUND handle names its remote in both refusals', async () => {
     const dead = await fixture({ remote: 'ctr-a' });
@@ -1489,7 +1587,7 @@ describe('the launch probe — is the box still there, asked now', () => {
     assert.match(r.body.error, /live check/);
     // THE INNER REASON, which is what actually dies with the branch. The
     // wording above is re-interpolated by `_assertRemoteMountable`'s own
-    // `target`, so deleting `assertRemoteLive`'s ENOREMOTE arm lets the failure
+    // `target`, so deleting `probeMirrorRoot`'s ENOREMOTE arm lets the failure
     // fall through to the generic `spawnError` arm and STILL produce
     // `remote 'ctr-a' of system '…'` and `/live check/` — every assertion above
     // passes while a dedicated refusal and its sentence vanish. This is the one
@@ -1506,29 +1604,32 @@ describe('the launch probe — is the box still there, asked now', () => {
     assert.match(m.body.error, /Fix the remote's mirror record/);
   });
 
-  // PINS: a box that is UP with nothing at the advertised mirror root is a
+  // PINS: ONE liveness exec per spawn (the mirror-root `lstat`, no `true`), and a box that is UP with nothing at the advertised mirror root is a
   // DIFFERENT refusal, 501 and not 502, because it is a different repair — fix
   // the configuration, not the machine.
   // DIES UNDER: collapsing the two codes into one — 501 vs 502 is what carries
   // the distinction over HTTP, since the shared error handler sends the message
   // alone.
   //
-  // NOT claiming to catch a probe of the PROJECT path instead of the mirror
-  // root: the fixture nests the project INSIDE the advertised root, so removing
-  // the root removes the project with it and both probes answer the same. The
-  // nesting is a design invariant — an advertised root that does not contain
-  // the project is already refused MIRROR_ROOT_EXCLUDES_PROJECT at create — so
-  // the clause is dropped rather than the fixture restructured to fake a
-  // geometry the product forbids.
+  // The 501/502 OUTCOME cannot tell a probe of the PROJECT path from a probe of
+  // the mirror root: the fixture nests the project INSIDE the advertised root,
+  // so removing the root removes the project too and both answer the same. The
+  // exact-root `isRootLstat` frame assertion below is what pins the probe
+  // TARGET — a probe of the project path logs a different argv.
   test('T18 — an advertised mirror root that is not on the box refuses 501 FUSE_MIRROR_ROOT_ABSENT', async () => {
     const f = await fixture({ mirrorSub: 'geometry' });
     // The advertised root goes, the box stays up. cc's pinned scope still names
     // it, which is the configuration error this code is for.
     await rmrf(f.root);
+    const trueBefore = (await execs(f.execLog, isTrue)).length;
+    const lstatBefore = (await execs(f.execLog, isRootLstat(f.root))).length;
     const r = await spawn(f.project);
     assert.equal(r.status, 501, JSON.stringify(r.body));
     assert.ok(r.body.error.includes(f.root), r.body.error);
     assert.match(r.body.error, /outside the mirror root/);
+    // ONE LIVENESS EXEC, and it is the root `lstat`: no separate `true`.
+    assert.equal((await execs(f.execLog, isTrue)).length - trueBefore, 0, 'the spawn still ran a separate `true` liveness exec');
+    assert.equal((await execs(f.execLog, isRootLstat(f.root))).length - lstatBefore, 1, 'the spawn must ask the far side for the mirror root exactly once');
   });
 
 });

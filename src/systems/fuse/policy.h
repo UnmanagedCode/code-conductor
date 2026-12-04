@@ -20,6 +20,9 @@
  *   policy_host_fd  an O_PATH fd on the host root, injected so the
  *                 host-absence probe below is driven against a tree the
  *                 fixture built rather than against the box's own filesystem.
+ *   policy_mirror_fd  an O_PATH fd on the mirror root, injected so the
+ *                 LIST-priming reader below is driven against a tree the
+ *                 fixture built.
  *
  * WHAT IS DELIBERATELY NOT PROVABLE HERE, stated so the boundary of the unit
  * proof is known rather than argued about:
@@ -51,6 +54,7 @@
 #ifndef CC_UNION_POLICY_H
 #define CC_UNION_POLICY_H
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -1139,26 +1143,70 @@ static inline int cache_get(pid_t tgid, uint8_t op, const char *path, int *err)
 	return found;
 }
 
-static inline void cache_put(pid_t tgid, uint8_t op, const char *path, int err)
+/*
+ * EXPIRED SLOTS ARE REUSED. No slot is ever emptied, so a put that skipped
+ * every foreign occupied slot would leave the table full of dead entries once
+ * 1024 distinct keys had passed through, and cache nothing new thereafter. The
+ * target is chosen from the WHOLE probe run, up to the first empty slot or the
+ * probe limit, in this order:
+ *   1. a slot already holding THIS key, live or expired — overwritten, so a key
+ *      never holds two slots (an earlier expired slot taking the put while a
+ *      live one for the same key sat further along would surface the stale
+ *      answer once the earlier slot was reclaimed);
+ *   2. else the first EXPIRED foreign slot (`expires <= now`, the same test
+ *      `cache_get` applies) — its path is replaced;
+ *   3. else the first empty slot.
+ * `cache_get` stops at the first live match and treats an expired match as a
+ * miss, and a slot is only ever re-keyed, never emptied, so probe runs stay
+ * contiguous. A live foreign entry is never displaced.
+ *
+ * `expires` is explicit so a LIST's children can expire WITH the LIST entry.
+ */
+static inline void cache_put_until(pid_t tgid, uint8_t op, const char *path, int err,
+                                   long long expires)
 {
 	size_t slot = cache_slot(tgid, path), i;
+	struct centry *same = NULL, *dead = NULL, *empty = NULL;
+	struct centry *e;
+	long long now;
+	char *dup;
 
 	pthread_mutex_lock(&cache_mu);
+	now = policy_clock();
 	for (i = 0; i < 64; i++) {
-		struct centry *e = &cache[(slot + i) % CACHE_SLOTS];
-		if (e->path && (e->tgid != tgid || e->op != op || strcmp(e->path, path) != 0))
-			continue;
+		e = &cache[(slot + i) % CACHE_SLOTS];
 		if (!e->path) {
-			if (!(e->path = strdup(path)))
-				break;
+			empty = e;
+			break;
+		}
+		if (e->tgid == tgid && e->op == op && strcmp(e->path, path) == 0) {
+			same = e;
+			break;
+		}
+		if (!dead && e->expires <= now)
+			dead = e;
+	}
+	e = same ? same : dead ? dead : empty;
+	if (e) {
+		if (!same) {
+			if (!(dup = strdup(path))) {
+				pthread_mutex_unlock(&cache_mu);
+				return;
+			}
+			free(e->path);
+			e->path = dup;
 			e->tgid = tgid;
 			e->op = op;
 		}
 		e->err = err;
-		e->expires = policy_clock() + CACHE_TTL_MS;
-		break;
+		e->expires = expires;
 	}
 	pthread_mutex_unlock(&cache_mu);
+}
+
+static inline void cache_put(pid_t tgid, uint8_t op, const char *path, int err)
+{
+	cache_put_until(tgid, op, path, err, policy_clock() + CACHE_TTL_MS);
 }
 
 /*
@@ -1662,6 +1710,15 @@ static inline void policy_abandon_claim(const char *path, enum tier tier)
  */
 static int policy_host_fd = -1;
 
+/*
+ * THE MIRROR ROOT, AS AN O_PATH fd — one variable for one fd, for the same
+ * reason as the host fd above: `union.c`'s T_PROJECT arm, its statfs arm and
+ * the LIST-priming reader below must open the SAME descriptor, and the unit
+ * fixture drives it the way it drives `policy_host_fd`. NEGATIVE UNTIL `main()`
+ * opens it; the priming reader is a no-op on a negative fd.
+ */
+static int policy_mirror_fd = -1;
+
 /* A UNION PATH RELATIVE TO THE HOST ROOT. Absolute paths arrive from libfuse
  * with a leading `/`; `openat`/`fstatat` want them relative to the fd, and the
  * root itself has to become `.` rather than the empty string. */
@@ -1670,6 +1727,56 @@ static inline const char *policy_rel(const char *path)
 	if (path[0] == '/' && path[1] == '\0')
 		return ".";
 	return path + 1;
+}
+
+/*
+ * A FRESH LIST PRIMES ITS CHILDREN'S STAT ENTRIES. After cc answers a LIST
+ * READY, the mirror directory holds exactly the children cc shaped plus any
+ * claimed child whose mirror entry exists, and the kernel's LOOKUP of each
+ * child would send a STAT that asks cc the same question again. Priming writes
+ * a STAT entry with errno 0 for each name the mirror directory holds that
+ * resolves `project` for the CLI, expiring at `until` — the LIST entry's own
+ * expiry, so no child outlives the listing that vouched for it.
+ *
+ * SAFE BECAUSE A HIT NEVER INVENTS AN ENTRY: a cached 0 means "the mirror may
+ * serve it", and `pt_getattr` still `fstatat`s the mirror, so a name the mirror
+ * lacks answers ENOENT whatever the entry says. A CLAIMED child is primed too
+ * and that is equivalent: cc answers a STAT of a claimed path whose mirror
+ * entry exists READY from the mirror, which is what the primed 0 yields. An
+ * unservable child is unmirrored, an absent one removed, and a pinned one never
+ * in the mirror, so none is primed.
+ *
+ * AN OPTIMISATION, so every failure is silent: the child's STAT then just
+ * sends its frame. A no-op while `policy_mirror_fd` is negative.
+ */
+static inline void policy_prime_list(pid_t tgid, const char *dir, long long until)
+{
+	DIR *d;
+	struct dirent *de;
+	char child[PATH_MAX];
+	int fd, n;
+
+	if (policy_mirror_fd < 0)
+		return;
+	fd = openat(policy_mirror_fd, policy_rel(dir),
+	            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	if (!(d = fdopendir(fd))) {
+		close(fd);
+		return;
+	}
+	while ((de = readdir(d)) != NULL) {
+		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+			continue;
+		n = snprintf(child, sizeof(child), "%s/%s",
+		             strcmp(dir, "/") == 0 ? "" : dir, de->d_name);
+		if (n < 0 || (size_t)n >= sizeof(child))
+			continue;
+		if (resolve_class(child, VIEW_CLI) == T_PROJECT)
+			cache_put_until(tgid, CCU_STAT, child, 0, until);
+	}
+	closedir(d);
 }
 
 /*
@@ -2179,8 +2286,14 @@ static inline int policy_project_route(const char *op, const char *path, pid_t t
 		 * path.
 		 */
 		cache_invalidate(path);
-	else if (fop)
-		cache_put(tgid, fop, path, rc);
+	else if (fop) {
+		/* ONE expiry for the entry and everything it primes. */
+		long long until = policy_clock() + CACHE_TTL_MS;
+		cache_put_until(tgid, fop, path, rc, until);
+		/* Only a LIST that REACHED cc: a cache hit jumped to `out` above. */
+		if (fop == (uint8_t)CCU_LIST && rc == 0)
+			policy_prime_list(tgid, path, until);
+	}
 	/* Three distinct reasons, because the event log is what the pin list is
 	 * DERIVED from and "the remote does not have it" is a different finding
 	 * from "cc would not carry it" and from "cc could not be reached". */

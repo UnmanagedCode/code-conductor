@@ -552,7 +552,18 @@ export class ControlServer {
   // MIRROR THE METADATA WITHOUT MOVING THE BYTES: an empty file `truncate`d to
   // the source's size is sparse, so a `stat` answers truthfully and a directory
   // listing costs no transfer. The bytes arrive on FETCH.
+  //
+  // A CLAIMED PATH WITH A MIRROR ENTRY IS ANSWERED FROM THE MIRROR, before any
+  // source call: every non-error source answer for a claimed path ends in that
+  // same `exists(dest)` reply, so asking only adds a round trip — and a source
+  // outage would refuse a path the worker is holding. It is therefore READY
+  // through an outage, like a claimed FETCH. A claimed path with NO mirror entry
+  // is NOT short-circuited: it still asks the source, because an absent source
+  // entry is what lets `#createdHereHolds` drop a stale create claim, and that
+  // drop is safe only after the source has been asked. An unclaimed path always
+  // asks, and refuses EIO when the source cannot answer.
   async #stat(p: string, dest: string): Promise<Buffer> {
+    if (this.#claimHeld(p) && await this.#exists(dest)) return encodeReply(CCU_STATUS.READY, 0);
     const st = await this.#opts.source.stat(p);
     // THE SOURCE COULD NOT BE ASKED. Refusing here is what keeps a transient
     // EMFILE from unmirroring a live entry — and, once a writable handle is
@@ -674,6 +685,7 @@ export class ControlServer {
     // this frame's own claim is recorded — which `#fetch` above has already
     // checked, before taking one.
     if (forWrite) this.#claimed.set(p, { createdHere: false });
+    let st: Awaited<ReturnType<RemoteSource['stat']>>;
     if (forCreate) {
       const parent = await this.#opts.source.stat(path.posix.dirname(p));
       if (isSourceError(parent)) return this.#sourceFailed('FETCH', p, parent.error);
@@ -685,8 +697,12 @@ export class ControlServer {
       const self = await this.#opts.source.stat(p);
       if (isSourceError(self)) return this.#sourceFailed('FETCH', p, self.error);
       if (self === null) { this.#claimed.set(p, { createdHere: true }); return encodeReply(CCU_STATUS.READY, 0); }
+      // A create over an EXISTING path reuses this stat as the one below: one
+      // source stat per path per frame.
+      st = self;
+    } else {
+      st = await this.#opts.source.stat(p);
     }
-    const st = await this.#opts.source.stat(p);
     if (isSourceError(st)) return this.#sourceFailed('FETCH', p, st.error);
     if (st === null) {
       if (await this.#createdHereHolds(p, dest)) return encodeReply(CCU_STATUS.READY, 0);
