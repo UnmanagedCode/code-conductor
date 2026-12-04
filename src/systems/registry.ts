@@ -18,7 +18,7 @@ import { LocalSystem, LOCAL_SYSTEM_ID } from './localSystem.ts';
 import { hostPlatform } from '../platform/index.ts';
 import { ProviderSystem } from './providerSystem.ts';
 import type { Handshake } from './providerConnection.ts';
-import type { System } from './system.ts';
+import type { System, SystemLstat } from './system.ts';
 
 export { LOCAL_SYSTEM_ID };
 
@@ -313,27 +313,33 @@ export async function systemById(id: string, remoteId: string | null, subject: s
 // is mounted onto a system that is not there and discovers it inside its own
 // chroot, with every project path answering -EIO and nothing to say why.
 //
-// So this deliberately omits the `#probedAgainst === hs` short-circuit
-// `assertRemoteKnown` has. It is one `true` per spawn, which is the cheapest
-// question there is, against a mount that is about to make thousands.
-export async function assertRemoteLive(sys: System, subject: string): Promise<void> {
-  const r = await sys.exec({ argv: ['true'] }, { cwd: '/', stdin: 'ignore' });
-  // `exec` never rejects, so every failure arrives as a field on the result and
-  // the three are three different sentences.
-  if (r.transportFailure) {
+// So this is one `lstat` of the mirror root per spawn, live and unmemoised
+// (`lstat` is a derivation, so it has no `#probedAgainst === hs` short-circuit
+// to omit), and it is the transport's own first act — the mount is about to
+// make it anyway, so it is also the liveness check. A refusal keeps its three
+// sentences because they are three repairs: the far side does not serve the
+// target, it did not answer, or it answered something else.
+//
+// Returns `null` when the root is absent, which is a configuration fault the
+// caller names; a thrown refusal is a liveness fault.
+export async function probeMirrorRoot(sys: System, subject: string, mirrorRoot: string): Promise<SystemLstat | null> {
+  try {
+    return await sys.lstat(mirrorRoot);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    const code = e instanceof SystemError ? e.code : undefined;
+    // Only for a BOUND handle: an unbound one has no remote to name, and a
+    // refusal reading "remote 'null'" points at nothing.
+    if (code === 'ENOREMOTE' && sys.remoteId !== null) {
+      throw systemRefusal(502, 'REMOTE_NOT_FOUND',
+        `${subject} is on remote '${sys.remoteId}' of system '${sys.id}', which does not serve it: ${why}`);
+    }
+    if (code === 'ETRANSPORT' || code === 'ETIMEDOUT') {
+      throw systemRefusal(502, 'SYSTEM_UNREACHABLE',
+        `${subject} is on system '${sys.id}', which did not answer a live check: ${why}`);
+    }
     throw systemRefusal(502, 'SYSTEM_UNREACHABLE',
-      `${subject} is on system '${sys.id}', which did not answer a live check: ${r.spawnError}`);
-  }
-  // Only for a BOUND handle: an unbound one has no remote to name, and a
-  // refusal reading "remote 'null'" points at nothing.
-  if (r.spawnErrorCode === 'ENOREMOTE' && sys.remoteId !== null) {
-    throw systemRefusal(502, 'REMOTE_NOT_FOUND',
-      `${subject} is on remote '${sys.remoteId}' of system '${sys.id}', which does not serve it: ${r.spawnError}`);
-  }
-  if (r.spawnError !== null || r.code !== 0) {
-    throw systemRefusal(502, 'SYSTEM_UNREACHABLE',
-      `${subject} is on system '${sys.id}', which could not run \`true\`: `
-      + `${r.spawnError ?? (r.stderr.trim() || `exit ${r.code}`)}`);
+      `${subject} is on system '${sys.id}', which could not lstat its mirror root '${mirrorRoot}': ${why}`);
   }
 }
 

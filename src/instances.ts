@@ -62,7 +62,7 @@ import {
   retireSegment, trackLineageWrite, loadLineage, type Lineage,
 } from './sessionLineage.ts';
 import { createWorktree, requireWorktree, debugBaseDir, attachmentsDir } from './worktrees.ts';
-import { LOCAL_SYSTEM_ID, assertRemoteLive, resolveSystem } from './systems/registry.ts';
+import { LOCAL_SYSTEM_ID, probeMirrorRoot, resolveSystem } from './systems/registry.ts';
 import { conventionSkillsDir, writeConventionSkills, removeConventionSkills } from './conventionSkills.ts';
 import { projectSessionConventionSkills } from './projectClaudeMd.ts';
 import { BOOT_ID } from './bootId.ts';
@@ -2375,15 +2375,13 @@ export class Instance extends EventEmitter implements InstanceLike {
       { statusCode: 502, code: 'FUSE_REMOTE_UNREACHABLE', systemRefusal: true },
     );
 
-    try { await assertRemoteLive(placement.system, `project '${placement.project}'`); }
-    catch (e) { throw unreachable(e instanceof Error ? e.message : String(e)); }
-
-    // ONE `lstat`, and it is the transport's own first act — the mount is about
-    // to make it anyway. Its FAILURE is a liveness fault; its ANSWERING
+    // ONE `lstat` of the mirror root, and it is the transport's own first act —
+    // the mount is about to make it anyway — so it is also the liveness check
+    // (`probeMirrorRoot`). Its FAILURE is a liveness fault; its ANSWERING
     // "nothing here" is a configuration one, which is why the two part here.
     let st;
-    try { st = await placement.system.lstat(mirrorRoot); }
-    catch (e) { throw unreachable(`mirror root '${mirrorRoot}': ${e instanceof Error ? e.message : String(e)}`); }
+    try { st = await probeMirrorRoot(placement.system, `project '${placement.project}'`, mirrorRoot); }
+    catch (e) { throw unreachable(e instanceof Error ? e.message : String(e)); }
     if (st === null) {
       throw Object.assign(
         new Error(`cc will not start a worker for project '${placement.project}': ${target} advertises mirror `
