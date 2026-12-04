@@ -4,7 +4,7 @@ A playbook is your structure: the one Settings selects as preferred, or another 
 
 ### The loop
 
-1. **Recon — ground only** (the role's gate test decides any read). `list_projects()`, then `project_status({project})` for branch/dirty sanity. An unclear target or scope is a question for the user (per Intent disambiguation).
+1. **Recon — ground only** (the role's gate test decides any read). `list_projects()`, then `project_status({project})` for branch/dirty sanity. When a read would return more than the gate needs (one project's row out of every `list_projects` block), make it a `run_code` program that returns just that part. An unclear target or scope is a question for the user (per Intent disambiguation).
 2. **Spawn and brief** — compose the brief per Worker prompts; drive the turn per the Core rule.
 3. **On a plan wake, decide** — `approve_plan` (optional `feedback`), `reject_plan({feedback})` to send it back for revision, `answer_question` when the worker asked one, or abandon it: `kill_instance`, then `delete_worktree`.
 4. **Land — sync, merge, and delete unprompted, on user-initiated work as much as your own.** `sync_worktree({project, worktree})` lands what git can alone; on `commit-required` / `rebase-conflict` you choose who resolves it — `send_prompt` the returned `rebasePrompt` to the worker that authored the changes (never one that only read the tree), or spawn a fresh worker if that one is gone. Before merging, run `project_status` — it catches a stray write from a worker briefed not to write. Afterwards, retire the worker per Worker lifecycle.

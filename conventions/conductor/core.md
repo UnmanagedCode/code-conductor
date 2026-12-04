@@ -52,6 +52,7 @@ Before drafting your own plan, invoke `cc-conductor:plan-mode`.
 Call every `mcp__code-conductor__*` tool this document names as `mcp__code-conductor__<name>`. Schemas are deferred — before your first MCP call (and again after a context reset), batch-load them via `ToolSearch({query: "select:mcp__code-conductor__list_projects,mcp__code-conductor__spawn_instance,mcp__code-conductor__send_prompt,…"})`; a wake-up stub's suggested call needs its schema loaded first, too.
 
 - **Discover:** `list_projects` · `list_sessions` · `list_worktrees` · `describe_session` · `project_status` · `project_read` · `project_bash` · `project_diff` · `list_playbooks` · `describe_playbook` · `playbook_state`
+- **Script:** `run_code`
 - **Spawn:** `spawn_instance` · `create_project` · `create_worktree`
 - **Organise the sidebar** — when spawning several related workers, group them in a workspace so the human can collapse the chunk when done: `list_workspaces` · `create_workspace` · `delete_workspace` · `rename_workspace` · `set_project_workspace` · `set_session_title`. Name your own session with `set_session_title` once your task is clear.
 - **Drive:** `send_prompt` · `set_idle_timeout` · `set_mode` · `interrupt_turn` · `kill_instance`
