@@ -105,7 +105,7 @@ test('exclude without trailing newline: entry lands on its own line', async () =
   await fs.writeFile(exclude, 'foo');
   const r = await runHook(wt, main);
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(await fs.readFile(exclude, 'utf8'), 'foo\n/.wiki\n');
+  assert.equal(await fs.readFile(exclude, 'utf8'), 'foo\n/.wiki\n/.atlas\n');
 });
 
 test('near-miss /.wiki/ entry: hook still appends its own /.wiki line', async () => {
@@ -118,4 +118,17 @@ test('near-miss /.wiki/ entry: hook still appends its own /.wiki line', async ()
   const lines = (await fs.readFile(exclude, 'utf8')).split('\n');
   assert.equal(lines.filter((l) => l === '/.wiki').length, 1);
   assert.deepEqual(await wikiLines(wt), []);
+});
+
+test('main checkout with .atlas: worktree links it and neither checkout shows it in status', async () => {
+  const { main, wt } = await makeRepo();
+  await fs.mkdir(path.join(main, '.atlas'));
+  await fs.writeFile(path.join(main, '.atlas', 'view.json'), '{}\n');
+  const r = await runHook(wt, main);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(await fs.realpath(path.join(wt, '.atlas')), await fs.realpath(path.join(main, '.atlas')));
+  for (const cwd of [wt, main]) {
+    const out = await git(cwd, 'status', '--porcelain', '--untracked-files=all');
+    assert.deepEqual(out.split('\n').filter((l) => /\.atlas/.test(l)), []);
+  }
 });
