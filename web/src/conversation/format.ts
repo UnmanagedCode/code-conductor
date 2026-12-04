@@ -217,6 +217,14 @@ export function callUsageText({ promptTokens, growthTokens, outputTokens, thinki
 
 export const CALL_USAGE_TITLE = "Prompt size of this API call (exact). Growth = this call's prompt minus the previous call's: that call's output plus everything appended since (tool results, user message, injected context, hook output), not per-tool attribution.";
 
+/** A wall-clock time as the transcript shows it (locale hour:minute); null when `ms` is not a usable time. */
+export function clockTime(ms: number | null | undefined): string | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null; // beyond Date's range
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
 export type TurnEndParts = { ok: boolean; stopReason: string | null; duration: string | null; cost: string | null; context: string | null; tokens: string | null };
 
 export function turnEndParts({ durationMs, cost, costDelta, usage, isError, stopReason, contextTokens, contextWindowTokens, contextGrowthTokens }: UiEventOf<'turn_end'>): TurnEndParts {

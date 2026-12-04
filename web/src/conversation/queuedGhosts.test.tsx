@@ -10,6 +10,7 @@ import { fireEvent } from '@testing-library/react';
 import { ConversationModel } from './model';
 import { flush, renderModel } from './renderModel';
 import { text, turnEnd } from './testkit';
+import { clockTime } from './format';
 
 const queued = (body: string, attachmentCount = 0): UiEvent =>
   ({ kind: 'overage_message_queued', data: { text: body, attachmentCount, ts: Date.UTC(2026, 0, 5, 9, 30), queuedCount: 1 } });
@@ -40,6 +41,8 @@ describe('queued ghosts', () => {
     const { root } = renderModel(m);
     await flush();
     expect(ghostTexts(root), 'precondition: both queued messages show as ghosts').toEqual([expect.stringContaining('QUEUED-ONE'), expect.stringContaining('QUEUED-TWO')]);
+    // Invariant: the queued ghost keeps its clock after the move to the shared helper.
+    expect(ghosts(root)[0].textContent).toContain(clockTime(Date.UTC(2026, 0, 5, 9, 30))!);
     expect(delivered(root), 'precondition: neither is delivered yet').toEqual([false, false]);
 
     await live(m, reset(2));

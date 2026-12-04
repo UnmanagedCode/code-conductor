@@ -3172,6 +3172,7 @@ export class Instance extends EventEmitter implements InstanceLike {
         // cache_miss / first_req_cache_read / first_req_cache_creation /
         // first_req_evicted).
         ev.cacheMiss = this._turnMissDetected;
+        ev.endedAt = this._now();
         ev.firstReqCacheRead = this._turnFirstReqCacheRead ?? 0;
         ev.firstReqCacheCreation = this._turnFirstReqCacheCreation ?? 0;
         ev.firstReqEvicted = this._turnEvicted ?? 0;

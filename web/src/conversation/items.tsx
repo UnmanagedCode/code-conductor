@@ -19,7 +19,7 @@ import { ConversationModel, type AssistantNode, type CompactionNode, type Divide
 import { ActionGroup, CallUsageLine, type RenderCtx } from './tools';
 import { fieldText, PlanCard, QuestionCard } from './cards';
 import { ActionRow, Folded, FoldedBody, HookContextFold, MD_TEXT, ViewToggle } from './folds';
-import { compactionLabel, systemLine, taskNotificationHeadline, turnEndParts } from './format';
+import { clockTime, compactionLabel, systemLine, taskNotificationHeadline, turnEndParts } from './format';
 import { ImageZoom } from './ImageZoom';
 import { SPEAK_INLINE, SPEAK_REVEAL } from './speakSlot';
 
@@ -462,6 +462,7 @@ function SystemLineView({ node, model }: { node: SystemNode; model: Conversation
 
 function TurnEndView({ node, carries, model }: { node: TurnEndNode; carries: AssistantNode | null; model: ConversationModel }) {
   const p = turnEndParts(node.ev);
+  const ended = clockTime(node.ev.endedAt);
   return (
     <div className="group/asst -mt-4 flex items-center gap-x-3 text-xs text-muted-foreground tabular-nums" data-item="turn-end">
       <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -472,6 +473,11 @@ function TurnEndView({ node, carries, model }: { node: TurnEndNode; carries: Ass
           <span className={p.ok ? 'text-success' : 'text-destructive'}>
             {p.ok ? 'Done' : 'Turn failed'}{p.stopReason && p.stopReason !== 'end_turn' && ` · ${p.stopReason}`}
           </span>
+          {ended && (
+            <span data-turn-time title={new Date(node.ev.endedAt!).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}>
+              <time dateTime={new Date(node.ev.endedAt!).toISOString()}>{ended}</time>
+            </span>
+          )}
           {p.duration && <span>{p.duration}</span>}
           {p.cost && <span>{p.cost}</span>}
           {p.context && <span>{p.context}</span>}
@@ -503,8 +509,7 @@ function QueuedView({ node }: { node: QueuedNode }) {
   // A queued composer send carries its chip block in the text (the model must still get it on delivery); show it as the sent bubble does.
   const chip = parseLeadingChip(d.text ?? '');
   const [chipOpen, setChipOpen] = React.useState(false);
-  let clock = '';
-  try { if (d.ts) clock = new Date(d.ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch { /* bad ts */ }
+  const clock = clockTime(d.ts);
   // Delivered, the ghost stays where it was queued, dimmed, above the turn that delivered it.
   return (
     <div className={node.delivered ? 'opacity-40' : undefined} data-item="queued" data-delivered={node.delivered || undefined}>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callUsageText, describeToolInput, splitResultBlocks, splitResultContent, systemLine, taskNotificationHeadline, turnEndParts } from './format';
+import { callUsageText, clockTime, describeToolInput, splitResultBlocks, splitResultContent, systemLine, taskNotificationHeadline, turnEndParts } from './format';
 import { shouldRenderSystem } from './model';
 import type { UiEvent, UiEventOf } from '@shared/uiEvent';
 
@@ -272,5 +272,14 @@ describe('system lines', () => {
     expect(systemLine({ kind: 'system', subtype: 'soft_interrupted', data: { text: 'user interrupt' } }).text).toBe('Turn interrupted: user interrupt');
     expect(systemLine({ kind: 'system', subtype: 'auto_stop_overage', data: { resume: false } }).text).toMatch(/auto-stop is on/);
     expect(systemLine({ kind: 'system', subtype: 'auto_stop_overage', data: { resume: true, resetsAt: 2_000_000_000 } }).text).toMatch(/Auto-resuming at/);
+  });
+});
+
+describe('clockTime', () => {
+  it('is null for an unusable timestamp and a non-empty string for a real one', () => {
+    // Invariant: unusable timestamps produce no clock and never throw.
+    for (const bad of [undefined, null, NaN, Infinity, 0, -5, 8.64e15 + 1]) expect(clockTime(bad)).toBeNull();
+    expect(clockTime(Date.UTC(2026, 0, 5, 9, 30))).toEqual(expect.any(String));
+    expect(clockTime(Date.UTC(2026, 0, 5, 9, 30))).not.toBe('');
   });
 });
