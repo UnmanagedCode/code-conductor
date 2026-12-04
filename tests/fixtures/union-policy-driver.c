@@ -3735,6 +3735,222 @@ static void b54_list_is_its_own_cache_class(void)
 	CHECK(n == 1, "and one just past it asks again (%d frames)", n);
 }
 
+
+/* ── B55: a fresh LIST primes its children's STAT entries ───────────────── */
+/*
+ * A LIST that reached cc and came back READY has just shaped the directory's
+ * children into the mirror, so the STAT the kernel's LOOKUP sends for each one
+ * would only ask cc the same thing again. `policy_project_route` primes a STAT
+ * entry (errno 0) for every mirror child that resolves `project` for the CLI,
+ * expiring WITH the LIST entry. Observed only through the route's frame count.
+ *
+ * A CLAIMED CHILD IS PRIMED TOO, and that is equivalent: cc answers a STAT of a
+ * claimed path whose mirror entry exists READY from the mirror, which is what a
+ * primed 0 yields — and a hit still `fstatat`s the mirror, so a primed 0 never
+ * invents an entry.
+ */
+static char b55_box[PATH_MAX];
+
+static void b55_setup(void)
+{
+	char sub[PATH_MAX];
+
+	snprintf(b55_box, sizeof(b55_box), "/tmp/ccu-b55-XXXXXX");
+	host_box(b55_box);
+	hmkdir(b55_box, "/srv");
+	hmkdir(b55_box, "/srv/app");
+	hfile(b55_box, "/srv/app/a");
+	hfile(b55_box, "/srv/app/b");
+	hfile(b55_box, "/srv/app/excl");
+	(void)sub;
+	pin("project\t/srv/app");
+	pin("fail\t/srv/app/excl");
+	anc_build();
+	proc_set(1000, 1000, 11);
+	proc_set(2000, 2000, 22);
+	policy_mark_tid(1000);
+	policy_mark_tid(2000);
+	canned_reply(CCU_READY, 0);
+	if ((policy_mirror_fd = open(b55_box, O_PATH | O_DIRECTORY)) == -1) {
+		printf("FAIL %s: open the mirror box\n", case_name);
+		exit(1);
+	}
+}
+
+static void b55_list_primes_child_stat(void)
+{
+	int n;
+	long long t0;
+
+	b55_setup();
+	t0 = fake_now;
+
+	/* ── 1. a cold LIST is one frame; the children it shaped then cost none ── */
+	CHECK(b54_frames("opendir", "/srv/app", 1000, CCU_LIST, 0) == 1, "a cold LIST sends a frame");
+	n = b54_frames("getattr", "/srv/app/a", 1000, CCU_STAT, 0);
+	CHECK(n == 0, "the STAT of a listed child /srv/app/a is primed (%d frames)", n);
+	n = b54_frames("getattr", "/srv/app/b", 1000, CCU_STAT, 0);
+	CHECK(n == 0, "and so is /srv/app/b (%d frames)", n);
+
+	/* ── 2. a child that is not project-tier is not primed ── */
+	n = b54_frames("getattr", "/srv/app/excl", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "a non-project child in the mirror is not primed (%d frames)", n);
+
+	/* ── 3. a name the mirror does not hold is not primed ── */
+	n = b54_frames("getattr", "/srv/app/missing", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "a name absent from the mirror is not primed (%d frames)", n);
+
+	/* ── 4. the key carries the tgid ── */
+	n = b54_frames("getattr", "/srv/app/a", 2000, CCU_STAT, 0);
+	CHECK(n == 1, "another tgid's STAT of a primed child asks (%d frames)", n);
+
+	/* ── 5. the child expires WITH the LIST entry ── */
+	fake_now = t0 + 5000;
+	CHECK(b54_frames("opendir", "/srv/app", 1000, CCU_LIST, 0) == 1, "a LIST after expiry sends a frame");
+	t0 = fake_now;
+	fake_now = t0 + CACHE_TTL_MS - 1;
+	n = b54_frames("getattr", "/srv/app/a", 1000, CCU_STAT, 0);
+	CHECK(n == 0, "a primed child just before the TTL is still cached (%d frames)", n);
+	fake_now = t0 + CACHE_TTL_MS;
+	n = b54_frames("getattr", "/srv/app/b", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "and one AT the LIST's expiry asks again (%d frames)", n);
+
+	/* ── 6. a LIST answered from the cache primes nothing ── */
+	fake_now = t0 + 5000;
+	t0 = fake_now;
+	CHECK(b54_frames("opendir", "/srv/app", 1000, CCU_LIST, 0) == 1, "a fresh LIST at t0 sends a frame");
+	fake_now = t0 + 900;
+	n = b54_frames("opendir", "/srv/app", 1000, CCU_LIST, 0);
+	CHECK(n == 0, "a LIST inside the TTL is a cache hit (%d frames)", n);
+	fake_now = t0 + CACHE_TTL_MS;
+	n = b54_frames("getattr", "/srv/app/b", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "and that hit did not re-prime: the child expired with the first LIST (%d frames)", n);
+
+	/* ── 7. a LIST that is not READY primes nothing ── */
+	fake_now = t0 + 10000;
+	canned_reply(CCU_ABSENT, 0);
+	(void)policy_project_route("opendir", "/srv/app", 1000, CCU_LIST, 0);
+	canned_reply(CCU_READY, 0);
+	n = b54_frames("getattr", "/srv/app/a", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "after an ABSENT LIST the child STAT asks (%d frames)", n);
+	fake_now += 5000;
+	canned_reply(CCU_REFUSED, EIO);
+	(void)policy_project_route("opendir", "/srv/app", 1000, CCU_LIST, 0);
+	canned_reply(CCU_READY, 0);
+	n = b54_frames("getattr", "/srv/app/b", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "after a REFUSED LIST the child STAT asks (%d frames)", n);
+	fake_now += 5000;
+	xport_fail = 1;
+	(void)policy_project_route("opendir", "/srv/app", 1000, CCU_LIST, 0);
+	xport_fail = 0;
+	n = b54_frames("getattr", "/srv/app/a", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "after a dead-channel LIST the child STAT asks (%d frames)", n);
+
+	/* ── 8. a FETCH at a primed child clears it ── */
+	fake_now += 5000;
+	(void)b54_frames("opendir", "/srv/app", 1000, CCU_LIST, 0);
+	CHECK(b54_frames("chmod", "/srv/app/a", 1000, CCU_FETCH, 0) == 1, "a FETCH at /srv/app/a sends a frame");
+	n = b54_frames("getattr", "/srv/app/a", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "and the next STAT of it asks again (%d frames)", n);
+
+	/* ── 9. with no mirror fd nothing is primed ── */
+	fake_now += 5000;
+	close(policy_mirror_fd);
+	policy_mirror_fd = -1;
+	(void)b54_frames("opendir", "/srv/app", 1000, CCU_LIST, 0);
+	n = b54_frames("getattr", "/srv/app/b", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "with no mirror fd the child STAT asks (%d frames)", n);
+}
+
+/* ── B56: the cache reuses an expired slot ──────────────────────────────── */
+/*
+ * A slot is never emptied, so without reuse the 1024-slot table fills once and
+ * then caches nothing new for the life of the daemon. `cache_put_until` reuses
+ * an EXPIRED foreign slot — but never at the cost of a second slot for a key
+ * that already has one, which a later reclaim would expose as a stale answer.
+ */
+#define B56_PROBE 64
+
+static int b56_run_full(pid_t tgid, const char *path)
+{
+	size_t slot = cache_slot(tgid, path), i;
+	for (i = 0; i < B56_PROBE; i++)
+		if (!cache[(slot + i) % CACHE_SLOTS].path)
+			return 0;
+	return 1;
+}
+
+static int b56_slots_holding(pid_t tgid, uint8_t op, const char *path)
+{
+	int n = 0;
+	size_t i;
+	for (i = 0; i < CACHE_SLOTS; i++)
+		if (cache[i].path && cache[i].tgid == tgid && cache[i].op == op
+		    && strcmp(cache[i].path, path) == 0)
+			n++;
+	return n;
+}
+
+static void b56_cache_reclaims_expired_slot(void)
+{
+	char path[PATH_MAX], other[PATH_MAX], k[PATH_MAX];
+	int n, found = 0, err = 0;
+	size_t home;
+	int i;
+
+	pin("project\t/srv/app");
+	anc_build();
+	proc_set(1000, 1000, 11);
+	policy_mark_tid(1000);
+	canned_reply(CCU_READY, 0);
+
+	/* ── no duplicate key, on a CLEAN table: U (expired) sits ahead of K (live)
+	 * in one probe run, then K is put again. Taking the first expired foreign
+	 * slot without scanning for K would leave K in two slots. ── */
+	snprintf(k, sizeof(k), "/srv/app/dupK");
+	home = cache_slot(1000, k);
+	other[0] = '\0';
+	for (i = 0; i < 1000000; i++) {
+		snprintf(path, sizeof(path), "/srv/app/dupU%d", i);
+		if (cache_slot(1000, path) == home) { snprintf(other, sizeof(other), "%s", path); break; }
+	}
+	CHECK(other[0] != '\0', "the fixture found an unrelated key with K's home slot");
+	cache_put_until(1000, CCU_STAT, other, 7, fake_now + 100);
+	cache_put_until(1000, CCU_STAT, k, 1, fake_now + 100000);
+	CHECK(b56_slots_holding(1000, CCU_STAT, k) == 1, "K is held once after its first put");
+	fake_now += 200;
+	cache_put_until(1000, CCU_STAT, k, 2, fake_now + 100000);
+	n = b56_slots_holding(1000, CCU_STAT, k);
+	CHECK(n == 1, "a re-put of a key never holds two slots (%d)", n);
+	CHECK(cache_get(1000, CCU_STAT, k, &err) == 1 && err == 2,
+	      "and the lookup returns the newest errno (%d)", err);
+
+	/* Saturate the table with 1100 distinct STAT paths, all live. */
+	for (i = 0; i < 1100; i++) {
+		snprintf(path, sizeof(path), "/srv/app/p%d", i);
+		(void)policy_project_route("getattr", path, 1000, CCU_STAT, 0);
+	}
+
+	/* ── control: inside the TTL a live entry is never displaced ── */
+	n = b54_frames("getattr", "/srv/app/p0", 1000, CCU_STAT, 0);
+	CHECK(n == 0, "a live early entry is still cached (%d frames)", n);
+	n = b54_frames("getattr", "/srv/app/p1", 1000, CCU_STAT, 0);
+	CHECK(n == 0, "and so is the next (%d frames)", n);
+
+	/* ── every entry expires; a new path whose whole probe run is occupied ── */
+	fake_now += CACHE_TTL_MS + 1;
+	for (i = 0; i < 100000 && !found; i++) {
+		snprintf(path, sizeof(path), "/srv/app/new%d", i);
+		found = b56_run_full(1000, path);
+	}
+	CHECK(found, "the fixture found a path whose probe run is full of expired entries");
+	if (found) {
+		(void)b54_frames("getattr", path, 1000, CCU_STAT, 0);
+		n = b54_frames("getattr", path, 1000, CCU_STAT, 0);
+		CHECK(n == 0, "a new path is cached once expired slots are reusable (%d frames)", n);
+	}
+}
+
 static void print_vec(const char *label, const char *b, size_t n)
 {
 	size_t i;
@@ -3867,6 +4083,8 @@ int main(int argc, char **argv)
 	else if (!strcmp(c, "b52-pin-ancestor-never-reaches-the-remote")) b52_pin_ancestor_never_reaches_the_remote();
 	else if (!strcmp(c, "b53-name-exists-on-a-fixed-node")) b53_name_exists_on_a_fixed_node();
 	else if (!strcmp(c, "b54-list-is-its-own-cache-class")) b54_list_is_its_own_cache_class();
+	else if (!strcmp(c, "b55-list-primes-child-stat")) b55_list_primes_child_stat();
+	else if (!strcmp(c, "b56-cache-reclaims-expired-slot")) b56_cache_reclaims_expired_slot();
 	else if (!strcmp(c, "frame-vectors")) frame_vectors();
 	else if (!strcmp(c, "field-vectors")) field_vectors(argc, argv);
 	else { fprintf(stderr, "union-policy-driver: unknown case '%s'\n", c); return 2; }

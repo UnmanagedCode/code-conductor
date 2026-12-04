@@ -168,7 +168,6 @@
 
 #include "policy.h"
 
-static int   remote_fd = -1;
 static char  host_root[PATH_MAX]   = "/";
 static char  remote_root[PATH_MAX] = "";
 static pid_t self_tgid = 0;
@@ -788,7 +787,7 @@ static int route(const char *op, const char *path, uint8_t cflags, uint8_t fop,
 		}
 		if (rc)
 			return rc;
-		r->fd = remote_fd;      /* no fallback, by design */
+		r->fd = policy_mirror_fd;      /* no fallback, by design */
 		return 0;
 	}
 
@@ -1744,7 +1743,7 @@ static int pt_statfs(const char *path, struct statvfs *stbuf)
 	 *
 	 * AN UNMARKED CALLER IS ANSWERED FROM THE HOST, ALWAYS. An unmarked route
 	 * is never T_PROJECT — an overlay node at the cwd is a T_SYNTH route — so
-	 * an `fstatvfs(remote_fd)` on its behalf would reach into the mirror for a
+	 * an `fstatvfs(policy_mirror_fd)` on its behalf would reach into the mirror for a
 	 * caller whose whole invariant is that it cannot.
 	 *
 	 * NO BYTES CROSS EITHER WAY, and that conclusion is unconditional: statvfs
@@ -1760,10 +1759,10 @@ static int pt_statfs(const char *path, struct statvfs *stbuf)
 	 *
 	 * The first reason stands on its own: "an unmarked caller never reads the
 	 * mirror" is a STRUCTURAL claim this file makes in its own header, and an
-	 * op that reaches for `remote_fd` on its behalf falsifies it whatever the
+	 * op that reaches for `policy_mirror_fd` on its behalf falsifies it whatever the
 	 * numbers say. */
 	int fd = (r.tier == T_HOST || route_view(&r) == VIEW_HOST)
-		? policy_host_fd : remote_fd;
+		? policy_host_fd : policy_mirror_fd;
 	return fstatvfs(fd, stbuf) == -1 ? -errno : 0;
 }
 
@@ -1896,7 +1895,7 @@ static off_t pt_lseek(const char *path, off_t off, int whence,
  * metadata queries and change the file; `getxattr` and `listxattr` do not. */
 static void abspath(const struct route *r, const char *path, char *out, size_t n)
 {
-	const char *root = (r->fd == remote_fd) ? remote_root : host_root;
+	const char *root = (r->fd == policy_mirror_fd) ? remote_root : host_root;
 	snprintf(out, n, "%s%s", strcmp(root, "/") == 0 ? "" : root, path);
 }
 
@@ -2126,7 +2125,7 @@ int main(int argc, char *argv[])
 			host_root, strerror(errno));
 		return 1;
 	}
-	if ((remote_fd = open(remote_root, O_PATH | O_DIRECTORY)) == -1) {
+	if ((policy_mirror_fd = open(remote_root, O_PATH | O_DIRECTORY)) == -1) {
 		fprintf(stderr, "cc-union: mirror %s: %s\n",
 			remote_root, strerror(errno));
 		return 1;
