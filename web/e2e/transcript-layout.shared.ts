@@ -9,7 +9,7 @@ import { createProject } from './harness/api.ts';
 import { next } from './flows/ui.ts';
 
 export async function layoutFlow({ page, cc }: { page: Page; cc: Cc }): Promise<void> {
-  // Invariant: on desktop, phone and android the user bubble, the first action card, the assistant body and the footer icon start at one non-zero left edge, the first prose paragraph starts at the user text's left edge and ends a bubble padding inside the bubble's right edge, the card and body end where the user bubble ends, the avatar is gone, the bubble is named Code Conductor, and the footer controls end at the body's right edge without overlapping a figure.
+  // Invariant: on desktop, phone and android the user bubble, the first action card, the assistant body and the footer icon start at one non-zero left edge, the first prose paragraph starts at the user text's left edge and ends a bubble padding inside the bubble's right edge, the card and body end where the user bubble ends, the avatar is gone, the bubble is named Code Conductor, and the footer controls end at the body's right edge without overlapping a figure, and the footer's finish time sits among the figures, clear of the controls.
   const name = test.info().project.name;
   const project = `tl-${name}`;
   await createProject(cc, project);
@@ -67,6 +67,7 @@ export async function layoutFlow({ page, cc }: { page: Page; cc: Cc }): Promise<
     }
     return spans;
   };
+  await expect(row.locator('[data-turn-time]')).toBeVisible();
   await checkControls();
   if (name !== 'desktop') {
     const tops = async (spans: Locator) => new Set(await spans.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top))));

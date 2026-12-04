@@ -230,6 +230,9 @@ interface TurnEndEvent extends UiEventBase {
   isError: boolean;
   // Stamped by Instance on the live path.
   cacheMiss?: boolean;
+  // Epoch ms when cc processed the turn's `result` (the frame carries no time);
+  // stamped by Instance on the live path, so ring and live feed only.
+  endedAt?: number;
   firstReqCacheRead?: number;
   firstReqCacheCreation?: number;
   firstReqEvicted?: number;
