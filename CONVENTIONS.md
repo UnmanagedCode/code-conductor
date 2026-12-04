@@ -1,4 +1,4 @@
-<!-- cc:conventions design-guidelines,testing-guidelines,documentation-guidelines,migration-guidelines,code-wiki/project-wiki -->
+<!-- cc:conventions design-guidelines,testing-guidelines,documentation-guidelines,migration-guidelines,code-wiki/project-wiki,code-atlas/atlas -->
 
 # Workspace conventions
 
@@ -103,3 +103,11 @@ This project keeps a `.wiki/` of durable codebase knowledge a reader can't quick
   - **A real directory** (not a link) — edit the pages in the same diff as the change that taught you, not a separate commit. If `git check-ignore -q .wiki` succeeds (an out-of-tree main checkout), leave them uncommitted.
   - **Missing** — don't create it unless your brief is setting the wiki up; list what you would have recorded in your hand-off.
 - **Before writing a page, invoke the `cc-project-code-wiki:project-wiki` skill.**
+
+# Code atlas
+
+This project describes its architecture in a code atlas (`.atlas/`): elements anchored to code, and views of them. Read and write it only through the `code-atlas__*` tools, never by editing its files.
+
+- **When your change adds, removes or alters a component** (a part a system diagram would show, not a helper) **or a functional flow** (a request, job or user journey across components), create or update the elements and views it affects in the same turn.
+- **Before hand-off of any source change, run `code-atlas__check`.** Any view it reports as `changed`, `missing`, `ambiguous` or `invalid` because of your change is yours to resolve.
+- **Before writing to the atlas or stamping a view, invoke the `cc-project-code-atlas:atlas` skill.**
