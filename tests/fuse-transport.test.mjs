@@ -33,6 +33,7 @@ import { REFERENCE_PROVIDER } from './referenceProviderHarness.mjs';
 import { systemSource } from '../src/systems/fuse/systemSource.ts';
 import { isSourceError, localDirSource } from '../src/systems/fuse/remoteSource.ts';
 import { bootServer, api, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { waitFor } from './poll.mjs';
 import { seedRepo } from './remoteSystem.mjs';
 import { adoptProject } from '../src/projects.ts';
 import { addSystem } from '../src/appSettings.ts';
@@ -500,16 +501,33 @@ async function rig(fn, { wrapSource = (s) => s } = {}) {
     sock = await new Promise((res, rej) => {
       const c = net.connect(server.socketPath, () => res(c)); c.once('error', rej);
     });
-    const reads = async () => (await frames(log))['c2p:readFile'] ?? 0;
-    const writes = async () => (await frames(log))['c2p:writeFile'] ?? 0;
+    // A QUIESCENT LOG, BEFORE ANY COUNT IS READ. Every request-style op
+    // (`readFile`, `writeFile`, `describeRemote`, `listRemotes`) ends by
+    // SENDING a `close` frame and only then resolving, so a control reply can
+    // reach the test while that `close` is still on its way into the recorder,
+    // which logs a frame when IT reads it. A baseline taken in that gap misses
+    // the `close`, and the next delta picks it up as a frame the step under
+    // test never sent (measured: T10c `3 !== 2`, T10d, under CPU load). The
+    // barrier is the balance itself — one `close` per request-style frame —
+    // not a delay.
+    const settled = async () => {
+      await waitFor(async () => {
+        const f = await frames(log);
+        const opened = (f['c2p:readFile'] ?? 0) + (f['c2p:writeFile'] ?? 0)
+          + (f['c2p:describeRemote'] ?? 0) + (f['c2p:listRemotes'] ?? 0);
+        return (f['c2p:close'] ?? 0) >= opened;
+      }, { label: 'every request-style frame has had its close logged' });
+    };
+    const reads = async () => { await settled(); return (await frames(log))['c2p:readFile'] ?? 0; };
+    const writes = async () => { await settled(); return (await frames(log))['c2p:writeFile'] ?? 0; };
     // EVERY cc→provider FRAME, whatever its type. A refusal that claims to
     // have touched the source at all cannot be caught by a per-type count:
     // the derivations ride `exec:argv`, the transfers ride
     // `readFile`/`writeFile`, and "no round trip happened" is a claim about
     // the sum.
-    const wire = async () => Object.entries(await frames(log))
+    const wire = async () => { await settled(); return Object.entries(await frames(log))
       .filter(([k]) => k.startsWith('c2p:'))
-      .reduce((n, [, v]) => n + v, 0);
+      .reduce((n, [, v]) => n + v, 0); };
     return await fn({ src, mirror, sock, server,
       call: (op, flags, p) => call(sock, op, flags, p), reads, writes, wire,
       divergedRecord, recoveredDir });
