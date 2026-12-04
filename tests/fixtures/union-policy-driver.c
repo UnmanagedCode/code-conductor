@@ -3753,8 +3753,6 @@ static char b55_box[PATH_MAX];
 
 static void b55_setup(void)
 {
-	char sub[PATH_MAX];
-
 	snprintf(b55_box, sizeof(b55_box), "/tmp/ccu-b55-XXXXXX");
 	host_box(b55_box);
 	hmkdir(b55_box, "/srv");
@@ -3762,7 +3760,6 @@ static void b55_setup(void)
 	hfile(b55_box, "/srv/app/a");
 	hfile(b55_box, "/srv/app/b");
 	hfile(b55_box, "/srv/app/excl");
-	(void)sub;
 	pin("project\t/srv/app");
 	pin("fail\t/srv/app/excl");
 	anc_build();

@@ -1522,6 +1522,33 @@ describe('the launch probe — is the box still there, asked now', () => {
     } finally { sys.dispose(); }
   });
 
+  // PINS: `probeMirrorRoot`'s MAPPING TABLE BY CODE. `_assertRemoteMountable`
+  // re-wraps every throw as FUSE_REMOTE_UNREACHABLE, so a spawn-level case can
+  // only see the message; the code is asserted here, on the probe itself:
+  // a BOUND handle the far side does not serve is REMOTE_NOT_FOUND; the same
+  // refusal on an UNBOUND handle (no remote to name) and a dead transport are
+  // SYSTEM_UNREACHABLE.
+  // DIES UNDER: swapping any of those codes with the message left alone.
+  test('T16c — probeMirrorRoot maps each failure to its own code', async () => {
+    const box = await fs.realpath(await mkdtemp('cc-probe-'));
+    const deadFile = path.join(box, '.dead');
+    const unbound = new ProviderSystem({ id: 'probe-code', launch: { argv:
+      ['node', FIXTURE, '--dead-file', deadFile, '--remote', 'ctr-c=/'] } });
+    const bound = unbound.bindRemote('ctr-c');
+    const gone = new ProviderSystem({ id: 'probe-gone', launch: { argv:
+      ['node', '-e', 'process.exit(1)'] } });
+    try {
+      assert.notEqual(await bound.lstat(box), null, 'the bound handle must be live before the box dies');
+      await fs.writeFile(deadFile, '');
+      await assert.rejects(() => registry.probeMirrorRoot(bound, "project 'p'", box),
+        (e) => e.code === 'REMOTE_NOT_FOUND' && e.statusCode === 502 && /does not serve it/.test(e.message));
+      await assert.rejects(() => registry.probeMirrorRoot(unbound, "project 'p'", box),
+        (e) => e.code === 'SYSTEM_UNREACHABLE' && !/remote '/.test(e.message));
+      await assert.rejects(() => registry.probeMirrorRoot(gone, "project 'p'", box),
+        (e) => e.code === 'SYSTEM_UNREACHABLE');
+    } finally { bound.dispose(); unbound.dispose(); gone.dispose(); }
+  });
+
   // PINS: THE BOUND SPELLING OF BOTH REFUSALS. `_assertRemoteMountable` picks
   // `remote '<id>' of system '<id>'` when the handle names a target, and
   // `probeMirrorRoot` has a dedicated ENOREMOTE branch for the same case — and
@@ -1566,13 +1593,11 @@ describe('the launch probe — is the box still there, asked now', () => {
   // the distinction over HTTP, since the shared error handler sends the message
   // alone.
   //
-  // NOT claiming to catch a probe of the PROJECT path instead of the mirror
-  // root: the fixture nests the project INSIDE the advertised root, so removing
-  // the root removes the project with it and both probes answer the same. The
-  // nesting is a design invariant — an advertised root that does not contain
-  // the project is already refused MIRROR_ROOT_EXCLUDES_PROJECT at create — so
-  // the clause is dropped rather than the fixture restructured to fake a
-  // geometry the product forbids.
+  // The 501/502 OUTCOME cannot tell a probe of the PROJECT path from a probe of
+  // the mirror root: the fixture nests the project INSIDE the advertised root,
+  // so removing the root removes the project too and both answer the same. The
+  // exact-root `isRootLstat` frame assertion below is what pins the probe
+  // TARGET — a probe of the project path logs a different argv.
   test('T18 — an advertised mirror root that is not on the box refuses 501 FUSE_MIRROR_ROOT_ABSENT', async () => {
     const f = await fixture({ mirrorSub: 'geometry' });
     // The advertised root goes, the box stays up. cc's pinned scope still names
