@@ -99,7 +99,7 @@ This project keeps a `.wiki/` of durable codebase knowledge a reader can't quick
 
 - **Before planning:** read `.wiki/index.md`, then the category index it routes you to, if any, then the 1–3 pages relevant to your task.
 - **When you learn something durable, record it.** Where depends on what `.wiki` is in your checkout:
-  - **A symlink** — the main checkout's live copy, shared by every worktree: your edits land immediately and never appear in your diff, so list the pages you changed in your hand-off.
-  - **A real directory** (not a symlink) — edit the pages in the same diff as the change that taught you, not a separate commit. If `git check-ignore -q .wiki` succeeds (an out-of-tree main checkout), leave them uncommitted.
+  - **A link** (a symlink, or a junction on Windows) — the main checkout's live copy, shared by every worktree: your edits land immediately and never appear in your diff, so list the pages you changed in your hand-off.
+  - **A real directory** (not a link) — edit the pages in the same diff as the change that taught you, not a separate commit. If `git check-ignore -q .wiki` succeeds (an out-of-tree main checkout), leave them uncommitted.
   - **Missing** — don't create it unless your brief is setting the wiki up; list what you would have recorded in your hand-off.
 - **Before writing a page, invoke the `cc-project-code-wiki:project-wiki` skill.**
