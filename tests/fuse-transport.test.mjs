@@ -45,7 +45,7 @@ import { fuseRunRoot } from '../src/systems/fuse/plan.ts';
 import { assertRemoteLive } from '../src/systems/registry.ts';
 import net from 'node:net';
 import { execFileSync } from 'node:child_process';
-import { ControlServer, encodeRequest, CCU_OP, CCU_STATUS, CCU_FLAG_FOR_WRITE,
+import { ControlServer, encodeRequest, CCU_OP, CCU_STATUS, CCU_FLAG_FOR_WRITE, CCU_FLAG_FOR_CREATE,
   CCU_FLAG_RELEASE_ONLY, CCU_FLAG_MODE_SET } from '../src/systems/fuse/control.ts';
 import { buildTierTable } from '../src/systems/fuse/tierTable.ts';
 import { tierFixtureInput } from './tierFixture.mjs';
@@ -631,6 +631,28 @@ describe('per-open revalidate — the mirror is not re-downloaded for nothing', 
       assert.equal((await call(CCU_OP.FETCH, 0, p)).status, CCU_STATUS.READY);
       assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
       assert.equal(await reads(), held, 'a claimed path was re-materialised over the worker\'s bytes');
+    });
+  });
+
+  // PINS: one source stat per path per create. A create over an EXISTING path
+  // costs two source stats (the parent and the path itself) and no transfer
+  // when the mirror is fresh; the self-stat doubles as the one the shape step
+  // reads. The absent-path arm is the control: it also costs two, so the
+  // count is not vacuous.
+  // DIES UNDER: restoring the second `source.stat` of the same path.
+  test('T10c — a create over an existing path stats it once', async () => {
+    await rig(async ({ src, call, wire }) => {
+      const p = path.join(src, 'again.txt');
+      await fs.writeFile(p, 'EXISTING');
+      assert.equal((await call(CCU_OP.FETCH, 0, p)).status, CCU_STATUS.READY);
+      const at = await wire();
+      assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_CREATE | CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
+      assert.equal((await wire()) - at, 2, 'a create over an existing path must cost the parent stat and one self stat');
+
+      const fresh = path.join(src, 'brand-new.txt');
+      const at2 = await wire();
+      assert.equal((await call(CCU_OP.FETCH, CCU_FLAG_FOR_CREATE | CCU_FLAG_FOR_WRITE, fresh)).status, CCU_STATUS.READY);
+      assert.equal((await wire()) - at2, 2, 'control: a create of an absent path costs the parent and self stats');
     });
   });
 });

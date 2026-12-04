@@ -674,6 +674,7 @@ export class ControlServer {
     // this frame's own claim is recorded — which `#fetch` above has already
     // checked, before taking one.
     if (forWrite) this.#claimed.set(p, { createdHere: false });
+    let st: Awaited<ReturnType<RemoteSource['stat']>>;
     if (forCreate) {
       const parent = await this.#opts.source.stat(path.posix.dirname(p));
       if (isSourceError(parent)) return this.#sourceFailed('FETCH', p, parent.error);
@@ -685,8 +686,12 @@ export class ControlServer {
       const self = await this.#opts.source.stat(p);
       if (isSourceError(self)) return this.#sourceFailed('FETCH', p, self.error);
       if (self === null) { this.#claimed.set(p, { createdHere: true }); return encodeReply(CCU_STATUS.READY, 0); }
+      // A create over an EXISTING path reuses this stat as the one below: one
+      // source stat per path per frame.
+      st = self;
+    } else {
+      st = await this.#opts.source.stat(p);
     }
-    const st = await this.#opts.source.stat(p);
     if (isSourceError(st)) return this.#sourceFailed('FETCH', p, st.error);
     if (st === null) {
       if (await this.#createdHereHolds(p, dest)) return encodeReply(CCU_STATUS.READY, 0);
