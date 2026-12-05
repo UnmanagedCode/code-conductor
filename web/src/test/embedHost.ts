@@ -52,7 +52,7 @@ export function frameAs(search: string, { ancestorOrigin = HOST_ORIGIN }: { ance
 export function unframe(): void {
   live?.stop();
   live = null;
-  setPageEmbed(null, false);
+  setPageEmbed(null, false, []);
   setPageFocus(null);
   setFocus(null);
   Reflect.deleteProperty(location, 'ancestorOrigins');

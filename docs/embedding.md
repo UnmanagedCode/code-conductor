@@ -25,6 +25,12 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | `hostViews` | `1` | off | **On:** shows the full-page destinations (Settings, Costs, commit history, the app switcher's plugin entries, plugins' ⋮ menu items), and activating one sends `openView`. **Off:** they are hidden and the header shows the plain cc title. |
 | `themeToggle` | `0` | on | `0` hides cc's light/dark toggle. |
 
+**Page options (both pages)** (other values fall back to the default):
+
+| Param | Values | Default | Effect |
+|---|---|---|---|
+| `hostOpens` | comma list of link kinds (the keys of `LINK_KINDS`, `shared/linkKinds.ts`) | off | The host opens `#open/<kind>/` links of the named kinds itself: cc asks it first ([Link opening](#link-opening)). Unknown tokens are ignored; absent, empty or only unknown tokens is off. Takes effect only while the page is framed **and** is the sidebar page or a focus page; anywhere else it is ignored. |
+
 **Envelope.** Every message is a plain object `{ cc: 1, type: '<name>', ...fields }`, the same envelope as cc's plugin bridge. cc ignores fields it doesn't know. A host should ignore types and fields it doesn't know.
 
 **Messages.**
@@ -35,6 +41,8 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | `openView` | cc → host | sidebar with `hostViews=1` | `route: string`, a cc URL fragment: `#settings`, `#settings/<section>`, `#costs`, `#commits/<project>`, `#commits/<project>/<worktree>` (both segments `encodeURIComponent`-encoded), or `#plugin/<id>/<subpath>`. Appending it to a cc page URL opens that view. | The user activates a full-page destination. |
 | `activeSession` | host → cc | sidebar | `sessionId: string \| null` | Tells cc which session the host's focused tab shows. cc highlights every row that the lens(es) the page shows list for that session id, with the normal active-row style. In the Conductors lens that is the conductor row and the rows of its section leads and workers; in the Projects lens it is the session's row in its project or worktree group; a Strip entry carrying the session is highlighted in either. Once such a row is listed, cc also expands what holds it (the conductor, the section lead, the Inactive group for an inactive conductor; or, for a session known only from disk, its workspace, its Worktrees group when it ran in a worktree, and its Sessions group, clearing an owner filter or a typed Projects-lens query that hides it) and scrolls it into view; a host message that arrives before the project list has loaded takes effect when the list arrives. A session no shown lens lists (for example an exited worker on a Conductors-only page) has nothing to highlight, and nothing happens. `null` clears the highlight. Nothing else happens: no select, no "viewed" mark. |
 | `sessionShown` | cc → host | focus (framed) | `sessionId: string`, `rootSessionId: string` | Sent once the page shows its first session, then whenever the shown session changes: topbar Back to … / Alt+↑, the Workers panel, browser Back, or `showSession`. It is not repeated for the same session, except as the answer to `showSession`. |
+| `linkOpen` | cc → host | either, only with `hostOpens` naming the link's kind | `reqId: string` (`^[A-Za-z0-9_-]+$`, unique per page load), `verb: 'open'`, `kind: string` (a kind `hostOpens` named), `label: string` (what cc's toast would show), `target`: the resolved link, a `FileTarget` (`shared/linkKinds.ts`) for `file`: `project`, `worktree`, `system`, `remoteId`, `root`, `path` (relative to `root` when `project` is set, else absolute), `absPath`, `line`, `endLine`, `col`, `endCol` | A link of that kind is followed anywhere in the page: a transcript link, a plugin pane or the dock (`openLink`), or an `#open/` hash the page loaded at. Sent after cc resolves the link (`POST /api/links/resolve`). See [Link opening](#link-opening). |
+| `linkOpenResult` | host → cc | either, only with `hostOpens` | `reqId: string` (the `linkOpen` it answers), `result: 'handled' \| 'declined'` | `handled` ends the dispatch: cc stays where it is, with no picker and no toast. `declined` sends the link on to cc's plugins at once. An answer whose `reqId` is unknown or already settled is ignored. |
 | `showSession` | host → cc | focus (framed) | `sessionId: string` | Switches the page in place and keeps it in focus mode. A live session is selected with a new history entry, as the topbar does. A session that is not live opens read-only with its Resume button, as a focus page's load does; it is never resumed by this message. Always followed by `sessionShown`, which is re-sent when that session is already shown. For an unknown session nothing changes and no `sessionShown` is sent. |
 
 - **`rootSessionId`** is the top-level session of the tree, meaning the topmost ancestor that is not `conducted`. It equals `sessionId` for a top-level session. If a conducted session's recorded lineage is broken (an ancestor's record was removed), cc reports the session itself.
@@ -52,10 +60,11 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
   - `event.source === window.parent`;
   - `event.origin` equals that same resolved parent origin;
   - `data.cc === 1`;
-  - `data.type` is one the current page accepts (sidebar: `activeSession`; focus: `showSession`);
-  - every field is well-formed: `sessionId` is a session-id string (or `null` for `activeSession`).
+  - `data.type` is one the current page accepts (sidebar: `activeSession`; focus: `showSession`; either, only with `hostOpens`: `linkOpenResult`);
+  - every field is well-formed: `sessionId` is a session-id string (or `null` for `activeSession`); `reqId` matches `^[A-Za-z0-9_-]+$` and `result` is `handled` or `declined`.
 - **Framing is the gate.** cc's own responses allow only same-origin framing (`Content-Security-Policy: frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`), and cc does not widen that. A same-origin host page works as is. A cross-origin host must reach cc through a proxy it controls that admits its origin in `frame-ancestors`.
-- **What messages can do.** They carry only ids and route fragments: no transcript text, no tokens. An incoming message can only highlight a row or switch which session is shown. It can never spawn, resume, prompt or change settings.
+- **What messages can do.** They carry only ids and route fragments: no transcript text, no tokens. The one exception is `linkOpen`, which carries a resolved link target (absolute paths, project, worktree and System names, a line range), and only to a host whose page URL opted in with `hostOpens`. An incoming message can only highlight a row, switch which session is shown, or end or continue a pending link dispatch (`linkOpenResult`). It can never open, spawn, resume, prompt, navigate or change settings.
+- **`linkOpen` from a plugin.** A plugin page served on cc's own origin can script cc's page and so make it send `linkOpen` for a link of its choosing. That is no more than its supported `openLink` bridge message already does; the host should treat every `linkOpen` as a request to open that file, nothing more.
 - **What a host should do:** accept only `event.source === iframe.contentWindow && event.origin === <cc's origin>`, and post with `targetOrigin = <cc's origin>`.
 
 **Timing.**
@@ -65,6 +74,19 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 - A conductor fresh from Conduct is *pristine*: it is unlisted until its first prompt, and the server reaps it after a grace period if no page views it. Open a focus page for it promptly; that page counts as a viewer.
 - Suggested routing: one focus page per `rootSessionId`. Send an `openSession` for a tree that already has a page to that page as `showSession`.
 
+### Link opening
+
+A host that opens files itself (an editor framing cc) declares it with `hostOpens=<kinds>` on the page URL. Then, on that page, every `#open/<kind>/` link of a declared kind reaches the host before any plugin:
+
+1. cc validates the link and resolves it (`POST /api/links/resolve`), then posts `linkOpen`.
+2. The host answers `linkOpenResult` within `LINK_HOST_TIMEOUT_MS` (`web/src/features/links/hostSlot.ts`), counted from the post.
+   - `handled`: done. The host wins outright: cc asks no plugin, even when plugins are willing, and shows no picker.
+   - `declined`, no answer by the deadline, or an answer cc ignores (Trust rules above): cc runs its own plugin flow ([plugin-ui.md → Open links](plugin-ui.md#open-links-openkind), What happens on a click), exactly as for a page that declared nothing. An answer arriving after the deadline is ignored, `handled` included.
+
+- **Answer `handled` only once you are committed to opening the link, and before the deadline.** A late `handled` cannot stop the plugin flow cc has already started, so the link would open twice. Decide quickly (a bounded check), answer, then open.
+- A newer link supersedes an older one still pending: the older one's answer, whatever it is, changes nothing about the newer one.
+- A page without `hostOpens` (or unframed, or in neither mode) sends no `linkOpen` and makes no resolve call.
+
 ---
 
 ## Where it lives
@@ -73,7 +95,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 |---|---|
 | `shared/sessionId.ts` | `isSessionId`: the session-id rule, shared by the server's path guard and the message validator |
 | `shared/conductors.ts` | `rootSessionOf`: the top-level session of a tree |
-| `web/src/state/embed.ts` | `parseEmbedOptions`, `sidebarPage()` (framed, `view=sidebar`, no focus), `lensAllowed`, `hostViewsShown` and their hooks |
+| `web/src/state/embed.ts` | `parseEmbedOptions`, `sidebarPage()` (framed, `view=sidebar`, no focus), `lensAllowed`, `hostViewsShown` and their hooks; `parseHostOpens` and `hostOpensKinds()` (the declared kinds while framed in either mode, else none); `subscribeEmbed` |
 | `web/src/app/hostChannel.ts` | `readPageEmbed`, `resolveParentOrigin`, `postToHost`, `parseHostMessage`, `onHostMessage`, `startHostChannel`; imports no controller |
 | `web/src/app/sessionRoot.ts` | `resolveRootSessionId`: a listed instance's root, else `GET /api/sessions/:sid/spawner` |
 | `web/src/app/sessionHandoff.ts` | `handOffInstance` / `handOffSession`: the `openSession` post, a later hand-off overtaking an earlier one |
@@ -81,6 +103,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | `web/src/app/focusHost.ts` | `startFocusHost`: the `sessionShown` publisher and the `showSession` handler |
 | `web/src/features/sidebar/SidebarPage.tsx` | the page body; `App.tsx` mounts it instead of the shell |
 | `web/src/features/sidebar/hostActive.ts`, `reveal.ts` | the `activeSession` highlight (its own store, never `appStore.activeId`) and `revealSession` |
+| `web/src/features/links/embedLinkHost.ts` | `startEmbedLinkHost`: fills the link host slot (`hostSlot.ts`) while `hostOpensKinds()` is non-empty and empties it otherwise; posts `linkOpen` and settles each request by its `reqId` from `linkOpenResult`, or as a decline at `LINK_HOST_TIMEOUT_MS`. `main.tsx` starts it before `consumeOpenHash`, so a link in the page's starting URL reaches the host |
 | `web/src/features/views/api.ts` | in the sidebar page every opener posts `openView` (with `hostViews=1`) instead of navigating |
 | `web/src/state/route.ts` | `#commits/<project>[/<worktree>]`, the addressable commit history `openView` carries |
 
@@ -91,8 +114,9 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 
 | Test | Covers |
 |---|---|
-| `web/src/state/embed.test.ts` | the URL options and when the sidebar page is active |
-| `web/src/app/hostChannel.test.ts` | the trust rules: origin resolution, explicit `targetOrigin`, incoming filters, no listener outside the two modes |
+| `web/src/state/embed.test.ts` | the URL options, `hostOpens` included, and when the sidebar page is active and `hostOpens` takes effect |
+| `web/src/app/hostChannel.test.ts` | the trust rules: origin resolution, explicit `targetOrigin`, incoming filters, no listener outside the two modes; `linkOpen` / `linkOpenResult` only with `hostOpens`, and `linkOpenResult`'s field rules |
+| `web/src/features/links/embedLinkHost.test.ts` | link opening: the `linkOpen` post, `handled` / `declined` / no answer, each ignored answer, a superseded request, both pages, and dispatch unchanged without the declaration |
 | `web/src/app/sessionRoot.test.ts` | the root resolver |
 | `web/src/features/sidebar/sidebarPage.test.tsx`, `sidebarPageLens.test.tsx`, `sidebarPageViews.test.tsx` | the page's layout, the `lenses` option, `hostViews` / `themeToggle` |
 | `web/src/features/sidebar/sidebarPageOpen.test.tsx`, `sidebarPageSpawn.test.tsx` | `openSession` per row kind, ordering, Conduct and the New session dialogs |
@@ -101,6 +125,6 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | `web/src/features/views/commitsRoute.test.tsx` | the commit-history route |
 | `tests/conductors-derive.test.mjs`, `tests/session-id.test.mjs` | `rootSessionOf`, `isSessionId` |
 | `web/e2e/embed-sidebar.spec.ts` | geometry at 220 / 300 / 560 px and every menu and dialog at 220 px |
-| `web/e2e/embed-messages.spec.ts` | message round trips across origins, and a message from the right origin but the wrong window |
+| `web/e2e/embed-messages.spec.ts` | message round trips across origins, and a message from the right origin but the wrong window; `linkOpen` from a boot hash answered `handled` by the host, and by a stranger |
 
 Vitest tests stand in for the parent with `web/src/test/embedHost.ts`; `ancestorOrigins` resolution and real cross-origin delivery are measured only by `embed-messages.spec.ts` (host helper: `web/e2e/harness/embedHost.ts`).

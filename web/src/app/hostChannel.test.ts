@@ -187,3 +187,60 @@ describe('neither mode (A10)', () => {
     expect(shown).toEqual([{ type: 'showSession', sessionId: 's2' }]);
   });
 });
+
+describe('link opening is opt-in (hostOpens)', () => {
+  const TARGET = { project: null, worktree: null, system: 'local', remoteId: null, root: null, path: '/a', absPath: '/a', line: null, endLine: null, col: null, endCol: null };
+  const link = { reqId: 'link-1', verb: 'open', kind: 'file', label: '/a', target: TARGET } as const;
+
+  // Pins: `linkOpen` is posted only by a page whose URL declares hostOpens (focus and sidebar alike).
+  it('linkOpen is posted only while declared', () => {
+    const plain = frameAs('?focus=root-1');
+    postToHost('linkOpen', link);
+    expect(plain.posted).toEqual([]);
+    unframe();
+    const focus = frameAs('?focus=root-1&hostOpens=file');
+    postToHost('linkOpen', link);
+    expect(focus.posted).toEqual([{ msg: { cc: 1, type: 'linkOpen', ...link }, origin: HOST_ORIGIN }]);
+    unframe();
+    const sidebar = frameAs('?view=sidebar&hostOpens=file');
+    postToHost('linkOpen', link);
+    expect(sidebar.of('linkOpen')).toHaveLength(1);
+  });
+
+  // Pins: `linkOpenResult` reaches its handlers only on a page that declared hostOpens.
+  it.each([
+    ['a focus page without hostOpens', '?focus=root-1', 0],
+    ['a sidebar page without hostOpens', '?view=sidebar', 0],
+    ['a focus page with hostOpens=file', '?focus=root-1&hostOpens=file', 1],
+    ['a sidebar page with hostOpens=file', '?view=sidebar&hostOpens=file', 1],
+  ])('%s accepts linkOpenResult %i time(s)', (_name, search, n) => {
+    const host = frameAs(search);
+    const seen: unknown[] = [];
+    const off = onHostMessage('linkOpenResult', (m) => seen.push(m));
+    host.deliver({ cc: 1, type: 'linkOpenResult', reqId: 'link-1', result: 'handled' });
+    off();
+    expect(seen).toHaveLength(n);
+  });
+});
+
+describe('parseHostMessage: linkOpenResult', () => {
+  const accepted = ['linkOpenResult'] as const;
+
+  // Pins: a well-formed answer is typed with its reqId and result; extra fields are dropped.
+  it.each(['handled', 'declined'])('accepts result %s', (result) => {
+    expect(parseHostMessage({ cc: 1, type: 'linkOpenResult', reqId: 'link-1', result, extra: 1 }, accepted)).toEqual({ type: 'linkOpenResult', reqId: 'link-1', result });
+  });
+
+  // Pins: a reqId outside the id rule, or a result outside handled/declined, is malformed.
+  it.each([
+    ['an empty reqId', { reqId: '', result: 'handled' }],
+    ['a traversal reqId', { reqId: '../x', result: 'handled' }],
+    ['a numeric reqId', { reqId: 1, result: 'handled' }],
+    ['a missing reqId', { result: 'handled' }],
+    ['an unknown result', { reqId: 'link-1', result: 'yes' }],
+    ['a boolean result', { reqId: 'link-1', result: true }],
+    ['a missing result', { reqId: 'link-1' }],
+  ])('rejects %s', (_name, fields) => {
+    expect(parseHostMessage({ cc: 1, type: 'linkOpenResult', ...fields }, accepted)).toBeNull();
+  });
+});
