@@ -41,7 +41,7 @@ test('the largest run_code result, in text format, fits the MCP result budget', 
       durationMs: 123456789.123, spawnError: null,
     },
     {
-      result: 'r'.repeat(RUN_RESULT_CAP + 80), resultChars: 99999999, truncated: true,
+      result: 'r'.repeat(RUN_RESULT_CAP + 80), resultKind: 'text', resultChars: 99999999, truncated: true,
       error: { name: 'ConductorError', message: 'm'.repeat(RUN_ERROR_MESSAGE_CAP), code: 'SOME_LONG_ERROR_CODE_HERE', status: 200 },
     },
     false,

@@ -94,7 +94,7 @@ async function runAs(sid, code) {
   return res.json();
 }
 const run = (code) => runAs('local1', code);
-const value = (body) => { assert.equal(body.error, undefined, JSON.stringify(body)); return JSON.parse(body.result); };
+const value = (body) => { assert.equal(body.error, undefined, JSON.stringify(body)); return body.resultKind === 'text' ? body.result : JSON.parse(body.result); };
 const read = (f) => fs.readFile(f, 'utf8').catch(() => '');
 const refusals = [];
 

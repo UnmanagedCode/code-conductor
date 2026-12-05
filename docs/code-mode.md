@@ -14,18 +14,19 @@ Code: `src/codeMode/` (`runCode.ts` the tool, `runtime.ts` + `runtimeApi.ts` the
 
 | Output field | Meaning |
 |---|---|
-| `result` | the return value as JSON text; `null` when nothing was returned or the run errored |
+| `result` | the result text: a returned string as is, any other value its JSON text; `null` when nothing was returned (`undefined`, a function, a symbol) or the run errored |
+| `resultKind` | `text` (a string was returned) or `json`; present only when `result` is non-null, so an empty-string return (`text`, empty `result`) differs from none |
 | `logs` | the program's stdout and stderr, interleaved |
 | `exitCode` | the process's; `null` on timeout, cancel or spawn error |
 | `timedOut` | the process group was killed at the limit |
 | `truncated` | `result` was cut at `RUN_RESULT_CAP`; it then ends `… [result cut at N of M chars — return less]` |
-| `resultChars` | present only when `truncated`: the full length |
+| `resultChars` | present only when `truncated`: the full length of the result text (the raw string's for `text`, the JSON's for `json`) |
 | `logsTruncated` | present only when `logs` may be incomplete: cut at `RUN_LOGS_CAP`, or a background process the program started held the output open after the program exited (`ExecResult.outputMayBeIncomplete`; the process is stopped on POSIX unless it detached) so output it wrote later was not read |
 | `durationMs` | wall time |
 | `error` | `{name, message, code?, status?}`: what the program threw or why the run ended; `message` is cut at `RUN_ERROR_MESSAGE_CAP` |
 
 - **JSON format:** all of the above are fields of `structuredContent`. **Text format:** content block 0 is the compact-JSON metadata (every field except `result` and `logs`), block 1 is `result` raw (empty when `null`), block 2 is `logs` raw.
-- An uncaught throw is **not** a failed call: the call answers normally and `error` carries the throw. `error.name` is `ConductorError` for a refused or faulted `cc` call, `SyntaxError` for a program that does not parse, `TypeError` for a return value that is not JSON-serializable, `NoResult` when the process ended before the function returned (including a program whose event loop emptied while it awaited something that can never settle), `SpawnError` when the child could not start, `Cancelled` (`code: RUN_CANCELLED`) when the caller went away.
+- An uncaught throw is **not** a failed call: the call answers normally and `error` carries the throw. `error.name` is `ConductorError` for a refused or faulted `cc` call, `SyntaxError` for a program that does not parse, `TypeError` for a non-string return value that is not JSON-serializable, `NoResult` when the process ended before the function returned (including a program whose event loop emptied while it awaited something that can never settle), `SpawnError` when the child could not start, `Cancelled` (`code: RUN_CANCELLED`) when the caller went away.
 - The schema is `OUTPUT_SCHEMAS.run_code` (`src/mcp/outputSchemas.ts`). Its description states the limits as built from `limits.ts`, and ends with the core method names the host serves (`capableTools`, `src/mcp/tools.ts`).
 - A run is not read-only: `run_code` carries no `readOnlyHint`.
 
@@ -154,7 +155,7 @@ Between the child and cc; not an application API.
 | Code in | the program is written to the child's stdin |
 | Token | minted per run (`RunRegistry.open`), revoked when the process settles (`close`); a grandchild that outlives the run cannot call afterwards |
 | `x-cc-run-token` (`RUN_TOKEN_HEADER`) | on every call and on the result delivery. A token that is unknown, spent, or belongs to another session is `403` `RUN_TOKEN_INVALID`. A valid one sets `ctx.run` (so `run_code` refuses `SCRIPT_NESTED`) and composes `describe_tools` in |
-| `POST /mcp/<sid>/run-result` | body `{result: string \| null, resultChars: integer, truncated: boolean, error?: {name, message, code?, status?}}`; `204` accepted; `403` `RUN_TOKEN_INVALID`; `400` `ARGS_INVALID` for another shape; `409` `RUN_RESULT_DELIVERED` — the first delivery wins |
+| `POST /mcp/<sid>/run-result` | body `{result: string \| null, resultKind?: 'text' \| 'json', resultChars: integer, truncated: boolean, error?: {name, message, code?, status?}}`, where `resultKind` is required iff `result` is non-null; `204` accepted; `403` `RUN_TOKEN_INVALID`; `400` `ARGS_INVALID` for another shape, a `resultKind` without a result or a result without one; `409` `RUN_RESULT_DELIVERED` — the first delivery wins |
 | `CC_RUN_MEMBERS` | `{"<plugin id>": ["<name>", …]}` as JSON: the plugin-provided names this run's pre-check saw, so the child routes them synchronously. Names only; absent = none; malformed = child exits 2 |
 | `GET /mcp/<sid>/run-modules/<id>` | the child's lookup for a namespace, once per run on its first call into it; requires the token (`403` `RUN_TOKEN_INVALID` without a live one for this session). `200` `{id, path, baseUrl, caller: {sessionId, project}, members: [{name, inputSchema}]}`; `404` `TOOL_UNKNOWN` (plugin provides none now); `409` `TOOL_UNAVAILABLE`. `path` is absolute, in the plugin's active checkout |
 

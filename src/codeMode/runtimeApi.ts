@@ -173,8 +173,12 @@ export function createCc(opts: CcOptions): unknown {
   return cc;
 }
 
+// How `result` is encoded: a returned string is its own text, anything else its JSON.
+export type ResultKind = 'text' | 'json';
+
 export interface SerializedOutcome {
   result: string | null;
+  resultKind?: ResultKind;
   resultChars: number;
   truncated: boolean;
   error?: { name: string; message: string; code?: string; status?: number };
@@ -191,18 +195,24 @@ function serializeError(e: unknown): NonNullable<SerializedOutcome['error']> {
   return err;
 }
 
-// The function's return value (or what it threw) as the run-result body. A
-// value that is not JSON-serializable is the run's error, not a crash.
+// The function's return value (or what it threw) as the run-result body: a
+// string is its own text, anything else its JSON. A value that is not
+// JSON-serializable is the run's error, not a crash.
 export function serializeOutcome(o: { value: unknown } | { thrown: unknown }): SerializedOutcome {
   if ('thrown' in o) return { result: null, resultChars: 0, truncated: false, error: serializeError(o.thrown) };
   let text: string | undefined;
-  try { text = JSON.stringify(o.value); } catch (e) {
-    return { result: null, resultChars: 0, truncated: false, error: serializeError(e) };
+  let kind: ResultKind;
+  if (typeof o.value === 'string') { text = o.value; kind = 'text'; } else {
+    kind = 'json';
+    try { text = JSON.stringify(o.value); } catch (e) {
+      return { result: null, resultChars: 0, truncated: false, error: serializeError(e) };
+    }
   }
   if (text === undefined) return { result: null, resultChars: 0, truncated: false };
-  if (text.length <= RUN_RESULT_CAP) return { result: text, resultChars: text.length, truncated: false };
+  if (text.length <= RUN_RESULT_CAP) return { result: text, resultKind: kind, resultChars: text.length, truncated: false };
   return {
     result: cutResult(text, text.length),
+    resultKind: kind,
     resultChars: text.length,
     truncated: true,
   };

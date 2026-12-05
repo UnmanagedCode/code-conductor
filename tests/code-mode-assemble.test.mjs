@@ -55,11 +55,12 @@ test('a delivered error wins over the process facts', () => {
 test('a hostile delivery is re-capped: result, and the error name, message and code on their escaped width', () => {
   const ctl = (n) => '\u0001'.repeat(n);
   const r = assembleResult(exec({ output: 'l'.repeat(RUN_LOGS_CAP * 2), truncated: true, code: 1 }), {
-    result: 'r'.repeat(500_000), resultChars: 1, truncated: false,
+    result: 'r'.repeat(500_000), resultKind: 'text', resultChars: 1, truncated: false,
     error: { name: ctl(60_000), message: ctl(60_000), code: ctl(60_000), status: 200 },
   }, false);
   assert.equal(r.json.truncated, true, 'an oversize result is flagged cut');
   assert.equal(r.json.resultChars, 500_000, 'with its real length');
+  assert.equal(r.json.resultKind, 'text', 'capOutcome keeps the kind');
   assert.ok(r.json.result.length <= RUN_RESULT_MAX_CHARS);
   assert.match(r.json.result, /… \[result cut at \d+ of 500000 chars — return less\]$/);
   const width = (s) => JSON.stringify(s).length - 2;
@@ -74,10 +75,47 @@ test('the caps, at their boundary widths, sum inside the budget with the headroo
 });
 
 test('a well-formed delivery passes through unchanged', () => {
-  const r = assembleResult(exec(), { result: '{"a":1}', resultChars: 7, truncated: false }, false);
+  const r = assembleResult(exec(), { result: '{"a":1}', resultKind: 'json', resultChars: 7, truncated: false }, false);
   assert.equal(r.json.result, '{"a":1}');
+  assert.equal(r.json.resultKind, 'json');
   assert.equal(r.json.truncated, false);
   assert.equal(r.json.resultChars, undefined);
+});
+
+// Pins: assembly passes the kind through and leaves the text unchanged.
+test('resultKind rides in the metadata block and the JSON view when a value was returned', async (t) => {
+  const rows = [
+    ['text', 'a "b"\nc', 7],
+    ['json', '{"a":1}', 7],
+  ];
+  for (const [kind, result, resultChars] of rows) {
+    await t.test(kind, () => {
+      const r = assembleResult(exec(), { result, resultKind: kind, resultChars, truncated: false }, false);
+      assert.equal(r.json.resultKind, kind);
+      assert.equal(r.text().meta.resultKind, kind);
+      assert.equal(r.text().bodies[0], result);
+      assert.equal(r.json.result, result);
+    });
+  }
+});
+
+// Pins: an empty-string return and no return differ only in content[0].
+test('an empty-string return keeps resultKind text; no return has none', async (t) => {
+  await t.test('empty string', () => {
+    const r = assembleResult(exec(), { result: '', resultKind: 'text', resultChars: 0, truncated: false }, false);
+    assert.equal(r.text().meta.resultKind, 'text');
+    assert.equal(r.text().bodies[0], '');
+  });
+  await t.test('null result', () => {
+    const r = assembleResult(exec(), { result: null, resultChars: 0, truncated: false }, false);
+    assert.ok(!('resultKind' in r.text().meta));
+    assert.equal(r.text().bodies[0], '');
+  });
+  await t.test('timeout, nothing delivered', () => {
+    const r = assembleResult(exec({ code: 124, timedOut: true }), undefined, false);
+    assert.ok(!('resultKind' in r.text().meta));
+    assert.equal(r.text().bodies[0], '');
+  });
 });
 
 test('logsTruncated covers both causes: a cap cut, and output a background process held open', () => {

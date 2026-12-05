@@ -238,7 +238,11 @@ test('run_code: a program\'s return value is `result`, its console output `logs`
   const r = await ok('run_code', { code: "console.log('hi'); return (await cc.list_projects()).projects.length" }, { caller: callerSid });
   assert.equal(r.exitCode, 0);
   assert.match(r.result, /^\d+$/);
+  assert.equal(r.resultKind, 'json');
   assert.equal(r.logs, 'hi\n');
+  const s = await ok('run_code', { code: "return 'hi'" }, { caller: callerSid });
+  assert.equal(s.result, 'hi');
+  assert.equal(s.resultKind, 'text');
 });
 
 test('systems', { skip: !REMOTE && 'no remoteSystems capability on this host' }, async () => {
