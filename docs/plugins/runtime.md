@@ -19,7 +19,7 @@ Plugin frontends include `<script src="../../pluginBridge.js"></script>` as a bl
 | child → parent | `route` | `{path}` | child-relative path (incl. search+hash), which **must begin with `/`** — the parent ignores a `route` whose path does not; parent mirrors it into `#plugin/<id><path>` via `replaceState` |
 | parent → child | `navigate` | `{path}` | external navigation; bridge `replaceState`s `<prefix><path>` and dispatches a synthetic `popstate` |
 | parent → child | `session` | `{session: {sessionId, project, worktree} \| null}` | the active session. `worktree` is the instance's `worktree.worktreeName` (the `worktreeName` key of `GET /api/projects/:name/worktrees`), `null` for the main checkout; for the read-only ended pane, the worktree its session ran in |
-| child → parent | `openLink` | `{href}` | a plain click on a link whose http(s) host is cc's link host (`cc.internal`), whatever its `target`, or on a `target="_top"` / `_parent` link to cc's own path + search with a `#plugin/` hash; the bridge prevents it and reports the resolved `href`; the parent shows it in the dock or follows it as a fragment navigation |
+| child → parent | `openLink` | `{href}` | a plain click on a link whose http(s) host is cc's link host (`cc.internal`), whatever its `target`, or on a `target="_top"` / `_parent` link to cc's own path + search with a `#plugin/` hash; the bridge prevents it and reports the resolved `href`; the parent shows a view link in the dock or follows it as a fragment navigation, and dispatches an `#open/` link |
 | child → parent | `openSession` | `{id, sessionId}` | make the session the selection: a live one as a sidebar pick does, an ended one in cc's read-only ended pane; never resumes |
 | child → parent | `sendPrompt` | `{id, sessionId, text}` | deliver `text` to a live session as its composer's Send does, without selecting it |
 | child → parent | `setChip` | `{id, sessionId, title, data}` | put the session's context chip (`PUT /api/sessions/:sid/chip`) |
@@ -33,9 +33,9 @@ Plugin frontends include `<script src="../../pluginBridge.js"></script>` as a bl
 **`openLink` rules:**
 - Sent by the bridge itself, not part of `ccBridge`.
 - Honoured only from the **shown** frame (same origin and `ev.source` as every message, and the frame is the current plugin's); a hidden resident frame's is ignored.
-- `href` must pass `viewLinkHash` (`web/src/state/route.ts`), the check a transcript link gets; anything else (a message without a string `href` included) is ignored. The bridge prevents every plain click on a `cc.internal` link, so one cc rejects goes nowhere.
+- `href` must pass `viewLinkHash` (`web/src/state/route.ts`), the check a transcript link gets, **or** be an `#open/` link (`ccLinkIntent`, same file), which goes to the link dispatcher (`dispatchLink`, `web/src/features/links/dispatch.ts`; [plugin-ui.md → Open links](../plugin-ui.md#open-links-openkind)). Anything else (a message without a string `href` included) is ignored. The bridge prevents every plain click on a `cc.internal` link, so one cc rejects goes nowhere.
 - The bridge reads the link host from `data-cc-link-host` on cc's `<html>` (below). Under an unreadable parent it catches no link.
-- Outcome: `showLinkInDock` when the dock shows a plugin beside the session and the switcher lists the target; otherwise `location.hash = <the hash viewLinkHash returned>`, the navigation a `_top` link to cc's page makes.
+- Outcome (`followFrameCcLink`, `web/src/features/views/dock.ts`): a view link → `showLinkInDock` when the dock shows a plugin beside the session and the switcher lists the target; otherwise `location.hash = <the hash viewLinkHash returned>`, the navigation a `_top` link to cc's page makes. An `#open/` link → dispatched; a hash its handler routes to follows that same rule. The picker and toasts render in cc's document, over the frame.
 
 **`openSession` / `sendPrompt` rules:**
 - `id` must be a string; a call without one is ignored (nowhere to reply). Exactly one `result` per received call.

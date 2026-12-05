@@ -73,19 +73,26 @@ export function isCcLinkHost(href: string): boolean {
 const LINKABLE: ReadonlySet<MainView> = new Set(['plugin', 'settings', 'costs']);
 
 /**
- * The hash a link to cc opens in-app, or null. A link to cc is `http(s)://cc.internal/#<view>` (exact host, path `/`,
- * no search) or a URL on cc's own page (same origin, path and search; a bare `#…` resolves there); neither may carry
- * userinfo. The result is the link's normalized fragment. A plugin link must name an id, and its frame URL
- * (`/plugins/<id>/<subpath>`, built as PluginView/PluginFrames build it) must stay under `/plugins/<id>/` on this
- * origin. That rejects dot segments (also `%2e%2e` and `\`) and an id that is not one plain path segment.
+ * The fragment of a link to cc, or null. A link to cc is `http(s)://cc.internal/#…` (exact host, path `/`, no search)
+ * or a URL on cc's own page (same origin, path and search; a bare `#…` resolves there); neither may carry userinfo.
  */
-export function viewLinkHash(href: string): string | null {
+function ccLinkFragment(href: string): string | null {
   const u = resolveLink(href);
   if (!u || u.username || u.password) return null;
   const internal = onLinkHost(u) && u.pathname === '/' && u.search === '';
   const ownPage = u.origin === location.origin && u.pathname === location.pathname && u.search === location.search;
-  if (!internal && !ownPage) return null;
-  const hash = u.hash;
+  return internal || ownPage ? u.hash : null;
+}
+
+/**
+ * The hash a link to cc (ccLinkFragment) opens in-app, or null. The result is the link's normalized fragment. A plugin
+ * link must name an id, and its frame URL (`/plugins/<id>/<subpath>`, built as PluginView/PluginFrames build it) must
+ * stay under `/plugins/<id>/` on this origin. That rejects dot segments (also `%2e%2e` and `\`) and an id that is not
+ * one plain path segment.
+ */
+export function viewLinkHash(href: string): string | null {
+  const hash = ccLinkFragment(href);
+  if (hash === null) return null;
   let route: Route;
   try { route = parseHash(hash); } catch { return null; }
   if (!LINKABLE.has(route.view)) return null;
@@ -96,6 +103,27 @@ export function viewLinkHash(href: string): string | null {
     const frame = new URL(base + route.pluginPath, location.origin);
     return frame.origin === location.origin && frame.pathname.startsWith(base) ? hash : null;
   } catch { return null; }
+}
+
+/** An `#open/<kind>/?<query>` link: what it names, or why it is malformed and its fragment as written. Never a route (docs/plugin-ui.md → Open links). */
+export type LinkIntent = { verb: 'open'; kind: string; query: string } | { verb: 'open'; error: string; hash: string };
+
+const OPEN_PREFIX = '#open/';
+
+/**
+ * The intent of a link to cc (ccLinkFragment) whose fragment starts `#open/`, else null. The grammar is `#open/` +
+ * `<kind>` (up to the next `/`) + `/` + an optional `?<query>`; anything else after the kind is malformed.
+ */
+export function ccLinkIntent(href: string): LinkIntent | null {
+  const hash = ccLinkFragment(href);
+  if (hash === null || !hash.startsWith(OPEN_PREFIX)) return null;
+  const rest = hash.slice(OPEN_PREFIX.length);
+  const slash = rest.indexOf('/');
+  const kind = rest.slice(0, slash);
+  if (slash <= 0 || /[?#]/.test(kind)) return { verb: 'open', error: "malformed link: expected '#open/<kind>/?<query>'", hash };
+  const after = rest.slice(slash + 1);
+  if (after !== '' && !after.startsWith('?')) return { verb: 'open', error: `malformed link: unexpected '${after}' after '#open/${kind}/'`, hash };
+  return { verb: 'open', kind, query: after.slice(1) };
 }
 
 export const routeStore = createStore<{ route: Route }>({ route: parseHash(location.hash) });

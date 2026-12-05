@@ -32,6 +32,7 @@ import { mountTranscribe, mountTts } from './routes/voice.ts';
 import { mountSystems } from './routes/systems.ts';
 import { mountWorkspaceConventions, mountProjectConventions, mountConductorConventions } from './routes/conventions.ts';
 import { mountAccount } from './routes/account.ts';
+import { mountLinks, type LinksHostLike } from './routes/links.ts';
 import { mountErrorHandler } from './routes/errors.ts';
 import type { RelaunchOptions } from './routes/admin.ts';
 import type { ServerCtx } from './routes/shared.ts';
@@ -51,7 +52,7 @@ export function buildRoutes({ instances, serverCtx, relaunch = { flags: { buildW
     recorder?: RunningRecorder | null;
     // The resume banner's notices (/resume-notices).
     pending?: PendingContinue | null;
-    pluginHost?: PluginHostApiLike | null;
+    pluginHost?: (PluginHostApiLike & LinksHostLike) | null;
     pluginLibrary?: PluginLibraryApiLike | null;
     playbookGate?: PlaybookGate | null;
     capabilities?: PlatformCapabilities;
@@ -102,6 +103,7 @@ export function buildRoutes({ instances, serverCtx, relaunch = { flags: { buildW
   mountProjectConventions(r);
   mountConductorConventions(r);
   mountAccount(r, { claudeLogin, claudeAuthStatus });
+  mountLinks(r, { pluginHost });
   mountErrorHandler(r);
 
   return r;

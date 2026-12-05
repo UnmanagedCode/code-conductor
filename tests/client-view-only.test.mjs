@@ -55,6 +55,7 @@ test('refused REST never reaches fetch and throws ViewOnlyError', async () => {
     ['POST', '/api/admin/restart'], ['POST', '/api/sessions/s/summary'], ['POST', '/api/sessions/s/ask'],
     ['POST', '/api/plugins/x/stop'], ['post', '/api/instances'], ['POST', '/api/plugins/library/x/start'],
     ['POST', '/api/sessions/s/viewed/extra'], ['POST', '/api/tts-other'],
+    ['POST', '/api/links/invoke'], ['POST', '/api/links/open/x'], ['POST', '/api/links'], ['PUT', '/api/links/open'], ['DELETE', '/api/links/query'],
   ];
   for (const [method, url] of refused) {
     await assert.rejects(() => apiFetch(url, { method }), (e) => e instanceof vo.ViewOnlyError && e.code === 'VIEW_ONLY', `${method} ${url}`);
@@ -74,6 +75,16 @@ test('allowlisted REST passes', async () => {
   await apiFetch('/api/tts', { method: 'POST' });
   await apiFetch('/api/plugins/x/start', { method: 'POST' });
   assert.equal(calls.length, 7);
+});
+
+// Invariant: an `#open` link's three dispatch calls pass under `view` and `interact` (no focus needed); neighbours stay refused above.
+test('the #open link dispatch calls pass under view and interact', async () => {
+  for (const mode of ['view', 'interact']) {
+    vo.setUiMode(mode);
+    const calls = stubFetch();
+    for (const route of ['resolve', 'query', 'open']) await apiFetch(`/api/links/${route}`, { method: 'POST', body: '{}' });
+    assert.equal(calls.length, 3, mode);
+  }
 });
 
 // Invariant: under `view` a refused frame is never written; an ack send rejects

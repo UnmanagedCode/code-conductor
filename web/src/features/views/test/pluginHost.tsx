@@ -38,12 +38,23 @@ export const net = {
   refuseStart: false,
   /** A plugin's next status read answers with its entry here, once (see holdStatus). */
   heldStatus: {} as Record<string, Promise<Response>>,
+  /** POST /api/links/<route> answers `{status?, json}` from here (route: resolve / query / open); unset answers 404. */
+  links: {} as Record<string, (body: any) => { status?: number; json: unknown }>,
+  /** Each /api/links call's parsed body, as `[route, body]`. */
+  linkCalls: [] as [string, any][],
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-async function answer(url: string, method: string): Promise<Response> {
+async function answer(url: string, method: string, body?: string): Promise<Response> {
   net.calls.push(`${method} ${url}`);
+  const link = /^\/api\/links\/([a-z]+)$/.exec(url);
+  if (link) {
+    const parsed = body ? JSON.parse(body) : null;
+    net.linkCalls.push([link[1], parsed]);
+    const a = net.links[link[1]]?.(parsed) ?? { status: 404, json: { error: 'no such route' } };
+    return json(a.json, a.status ?? 200);
+  }
   if (url === '/api/plugins') return json({ rows: net.catalog });
   if (url === '/api/health') return json({ capabilities: { remoteSystems: true, fuseUnion: true, voice: true }, uiMode: 'full' });
   const m = /^\/api\/plugins\/([^/]+)\/(status|start)$/.exec(url);
@@ -70,7 +81,9 @@ export function resetHost(url = '/') {
   net.heldStart = null;
   net.refuseStart = false;
   net.heldStatus = {};
-  vi.stubGlobal('fetch', vi.fn((url: string, opts: RequestInit = {}) => answer(url, opts.method ?? 'GET')));
+  net.links = {};
+  net.linkCalls = [];
+  vi.stubGlobal('fetch', vi.fn((url: string, opts: RequestInit = {}) => answer(url, opts.method ?? 'GET', opts.body as string | undefined)));
   history.replaceState(null, '', url);
   syncRoute();
   uiStore.set({ sidebarOpen: false });

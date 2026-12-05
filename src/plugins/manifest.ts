@@ -7,6 +7,7 @@ import { TOOL_AUDIENCES, type ToolAudience } from '../mcp/toolAudience.ts';
 import type { System } from '../systems/system.ts';
 import { splitSkillPart } from '../../shared/skillPart.ts';
 import { PLUGIN_ICONS, type PluginIconName } from '../../shared/pluginIcons.ts';
+import { LINK_KINDS, linkKind, type LinkKind } from '../../shared/linkKinds.ts';
 import type { RunCodeMember } from '../codeMode/ctx.ts';
 
 // Plugin manifest: `conductor.plugin.json` at the plugin project root.
@@ -37,8 +38,9 @@ const quotedScopes = SUPPORTED_CONVENTION_SCOPES.map(s => `"${s}"`).join(', ');
 // that require no backend, so a contributions-only plugin is valid. `menuItems`
 // needs a frontend: its buttons open that frontend. `claudePlugin` and
 // `runCode` (members a run_code program calls as `cc.<ns>.<name>()`, served by one
-// module) are likewise backend-free.
-const KNOWN_TOP_KEYS = new Set(['id', 'name', 'version', 'pluginApi', 'backend', 'frontend', 'mcp', 'conventions', 'roles', 'playbooks', 'claudePlugin', 'runCode', 'menuItems']);
+// module) are likewise backend-free. `handles` (the `#open/<kind>/` link kinds
+// the plugin offers to open) needs a backend: cc asks it over HTTP.
+const KNOWN_TOP_KEYS = new Set(['id', 'name', 'version', 'pluginApi', 'backend', 'frontend', 'mcp', 'conventions', 'roles', 'playbooks', 'claudePlugin', 'runCode', 'menuItems', 'handles']);
 
 export const MENU_ITEMS_MAX = 8;
 export const MENU_LABEL_MAX = 40;
@@ -47,6 +49,14 @@ const MENU_ITEM_SCOPES = ['project', 'worktree'] as const;
 // RFC 3986 path characters only: no '%', '?', '#', '\', whitespace or control
 // characters. A flat class, never a nested repeat (which can backtrack).
 const MENU_PATH_RE = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@\/]*$/;
+const PATH_RULE = `no '//', '.' or '..' segment, '?', '#', '%', '\\' or whitespace; max ${MENU_PATH_MAX} chars`;
+
+// The path rule `menuItems[].path` and `handles[].endpoint` share: '/'-led, RFC
+// 3986 path characters only, no '//' and no '.'/'..' segment.
+function isPluginPath(p: unknown): p is string {
+  return typeof p === 'string' && p.length <= MENU_PATH_MAX && MENU_PATH_RE.test(p)
+    && !p.includes('//') && !p.split('/').some(seg => seg === '.' || seg === '..');
+}
 
 
 // ── Normalized manifest shapes ─────────────────────────────────────────────
@@ -112,6 +122,11 @@ export interface PluginMenuItem {
   path: string;
 }
 
+export interface PluginHandle {
+  kind: LinkKind;
+  endpoint: string;
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -126,6 +141,7 @@ export interface PluginManifest {
   claudePlugin?: string;
   runCode?: { module: string; members: RunCodeMember[] };
   menuItems?: PluginMenuItem[];
+  handles?: PluginHandle[];
 }
 
 // Which checkout of a plugin's project a manifest is read from — the main
@@ -263,6 +279,7 @@ export function validateManifest(json: unknown): ReadManifestResult {
   const claudePlugin = validateClaudePlugin(raw.claudePlugin, errors);
   const runCode = validateRunCode(raw.runCode, mcp, errors);
   const menuItems = validateMenuItems(raw.menuItems, frontend, errors);
+  const handles = validateHandles(raw.handles, backend, errors);
 
   if (errors.length > 0) return { errors, id: displayId(raw) };
   return {
@@ -280,6 +297,7 @@ export function validateManifest(json: unknown): ReadManifestResult {
       ...(claudePlugin !== undefined ? { claudePlugin } : {}),
       ...(runCode ? { runCode } : {}),
       ...(menuItems ? { menuItems } : {}),
+      ...(handles ? { handles } : {}),
     },
   };
 }
@@ -627,12 +645,47 @@ function validateMenuItems(value: unknown, frontend: PluginFrontend | null, erro
     const scope = MENU_ITEM_SCOPES.find(s => s === e.scope);
     if (!scope) errors.push(`'${label}.scope' must be one of: ${MENU_ITEM_SCOPES.join(', ')}`);
     const p = e.path;
-    const pathOk = typeof p === 'string' && p.length <= MENU_PATH_MAX && MENU_PATH_RE.test(p)
-      && !p.includes('//') && !p.split('/').some(seg => seg === '.' || seg === '..');
-    if (!pathOk) {
-      errors.push(`'${label}.path' must be a '/'-led path inside the plugin's frontend (no '//', '.' or '..' segment, '?', '#', '%', '\\' or whitespace; max ${MENU_PATH_MAX} chars)`);
-    }
+    const pathOk = isPluginPath(p);
+    if (!pathOk) errors.push(`'${label}.path' must be a '/'-led path inside the plugin's frontend (${PATH_RULE})`);
     if (text !== '' && scope && pathOk) out.push({ label: text, scope, path: p });
+  });
+  return out;
+}
+
+// handles: [{ kind, endpoint }] — the `#open/<kind>/` link kinds this plugin
+// offers to open, each asked at `endpoint` on its backend (both the query and
+// the open phase; src/links/handlers.ts). Requires a backend. `kind` must be in
+// cc's registry (shared/linkKinds.ts LINK_KINDS) and appear once. Returns a
+// normalized array or null. docs/plugins/manifest.md → `handles` is the contract.
+function validateHandles(value: unknown, backend: PluginBackend | null, errors: string[]): PluginHandle[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length === 0) {
+    errors.push("'handles' must be a non-empty array");
+    return null;
+  }
+  if (!backend) {
+    errors.push("'handles' requires 'backend'");
+    return null;
+  }
+  const out: PluginHandle[] = [];
+  const seen = new Set<string>();
+  value.forEach((entry, i) => {
+    const label = `handles[${i}]`;
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      errors.push(`'${label}' must be an object`);
+      return;
+    }
+    const e = entry as Record<string, unknown>;
+    for (const k of Object.keys(e)) {
+      if (!['kind', 'endpoint'].includes(k)) errors.push(`unknown key '${label}.${k}'`);
+    }
+    const kind = typeof e.kind === 'string' && linkKind(e.kind) ? e.kind as LinkKind : null;
+    if (!kind) errors.push(`'${label}.kind' must be one of: ${Object.keys(LINK_KINDS).join(', ')}`);
+    else if (seen.has(kind)) errors.push(`duplicate handles kind '${kind}'`);
+    else seen.add(kind);
+    const endpoint = e.endpoint;
+    if (!isPluginPath(endpoint)) errors.push(`'${label}.endpoint' must be a '/'-led path on the backend (${PATH_RULE})`);
+    else if (kind) out.push({ kind, endpoint });
   });
   return out;
 }

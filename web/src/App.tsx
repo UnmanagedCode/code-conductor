@@ -9,6 +9,7 @@ import { useViewOnly } from '@/state/viewOnly';
 import { uiStore } from '@/app/ui';
 import { themeStore } from '@/app/theme';
 import { ConfirmHost, ToastHost } from '@/ui/feedback';
+import { OpenWithHost } from '@/features/links/OpenWithHost';
 import { ErrorBoundary, RegionFallback } from '@/ui/ErrorBoundary';
 import { TOAST_EDGE_GAP } from '@/ui/toastLayout';
 import { useSidebarless } from '@/state/focus';
@@ -132,6 +133,7 @@ function AppShell() {
       </div>
       <LazyDialogsHost />
       <ConfirmHost />
+      <OpenWithHost />
       <ToastHost theme={theme} position="top-right" offset={TOAST_OFFSET_DESKTOP} mobileOffset={TOAST_OFFSET} richColors closeButton />
     </TooltipProvider>
   );

@@ -35,6 +35,7 @@ export const VIEW_ONLY_REST_ALLOW: readonly { method: string; pattern: RegExp; w
   { method: 'POST', pattern: /^\/api\/sessions\/[^/]+\/viewed$/, why: 'the unread marker' },
   { method: 'POST', pattern: /^\/api\/tts$/, why: 'read-aloud; persists nothing' },
   { method: 'POST', pattern: /^\/api\/plugins\/[^/]+\/start$/, why: 'a plugin view lazily starts its backend' },
+  { method: 'POST', pattern: /^\/api\/links\/(resolve|query|open)$/, why: '`#open` links are view-only by contract' },
 ];
 
 /** The WebSocket frame types every non-`full` client may still send (read-only subscriptions and presence). */

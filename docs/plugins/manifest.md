@@ -71,6 +71,10 @@
     { "label": "Board",         // REQUIRED: non-empty after trim, ≤ MENU_LABEL_MAX chars
       "scope": "project",       // REQUIRED: "project" | "worktree" (MENU_ITEM_SCOPES)
       "path": "/board" }        // REQUIRED: '/'-led path inside the frontend, ≤ MENU_PATH_MAX chars
+  ],
+  "handles": [                  // OPTIONAL, REQUIRES `backend` — the `#open/<kind>/` link kinds this plugin offers to open
+    { "kind": "file",           // REQUIRED: one of LINK_KINDS (shared/linkKinds.ts); unique in this array
+      "endpoint": "/api/cc-open" }  // REQUIRED: '/'-led path on the backend, the menuItems path rule
   ]
 }
 ```
@@ -181,6 +185,53 @@ const q = new URLSearchParams(location.search);
 const project = q.get('ccProject');
 const worktree = q.get('ccWorktree'); // null for a project item
 ```
+
+**`handles` (open links, needs `backend`).** A plugin can offer to open `#open/<kind>/` links ([plugin-ui.md → Open links](../plugin-ui.md#open-links-openkind) is the link form and what a click does). cc resolves the link, asks every handler of its kind whether it will open it, and opens the single willing one or lets the user pick.
+- **Shape:** `handles: [{kind, endpoint}]` and nothing else per entry; a non-empty array; requires `backend`. Normalized by `validateHandles` (`src/plugins/manifest.ts`) onto `PluginManifest.handles`.
+
+| Field | Rule |
+|---|---|
+| `kind` | one of the keys of `LINK_KINDS` (`shared/linkKinds.ts`); each kind once. A new kind is a change to that registry, never a manifest's |
+| `endpoint` | the `menuItems[].path` rule: at most `MENU_PATH_MAX` characters, `/`-led, RFC 3986 path characters only, no `//`, `.` or `..` segment |
+
+- **Errors** (each marks the plugin `invalid`): `'handles' must be a non-empty array`; `'handles' requires 'backend'`; `'handles[i]' must be an object`; `unknown key 'handles[i].x'`; `'handles[i].kind' must be one of: <LINK_KINDS keys joined by ", ">`; `duplicate handles kind '<kind>'`; `'handles[i].endpoint' must be a '/'-led path on the backend (…)`.
+- **No `pluginApi` bump:** additive, like `runCode`. **A cc that predates `handles` rejects the manifest** with `unknown key 'handles'` and marks the whole plugin `invalid`, so a plugin adopting it needs a cc that knows it.
+- **Who is asked:** enabled + `ok` plugins declaring the kind (`linkHandlers(kind)` on the plugin host, catalog order). A query **lazy-starts** a stopped backend (`ensureStarted`, as the proxy does). Plugin backends are local-only, so a plugin on a remote system always answers "can't".
+- **No row field:** `GET /api/plugins` rows do not carry `handles`.
+
+**The wire contract.** One `POST <endpoint>` per phase on the backend (`http://127.0.0.1:<port>`), `content-type: application/json`; `src/links/handlers.ts` is cc's side.
+
+```jsonc
+// cc → plugin, phase "query": MUST have no side effects; the plugin may decline by any metric
+{ "phase": "query", "verb": "open", "kind": "file", "target": { /* FileTarget */ } }
+// plugin → cc, HTTP 200
+{ "willing": true }   |   { "willing": false }          // anything else = can't
+
+// cc → plugin, phase "open" (only to the chosen handler, after a willing query)
+{ "phase": "open", "verb": "open", "kind": "file", "target": { /* FileTarget */ } }
+// plugin → cc, HTTP 200
+{ "result": "route", "route": "/edit?file=src%2Fa.ts&line=3" }   // cc shows #plugin/<id><route>
+{ "result": "handled" }                                            // the plugin did it itself; cc stays put
+{ "error": "…" }                                                    // a failure; the message reaches the user's toast
+```
+
+- **Query:** every handler is asked in parallel. An error, a timeout, a refused start, a non-200, non-JSON or a body without `willing: true` counts as "can't" and logs one `links:` warning naming the plugin and cause; a clean `willing: false` is silent. A connection error also reports the backend as possibly dead (`reportUpstreamFailure`).
+- **Open outcomes:** `route` → cc follows `#plugin/<id><route>` (in the dock while it shows, else the full view); `route` must be a string starting with `/`, at most `LINK_ROUTE_MAX` chars, with no control character, and the client also requires `viewLinkHash` to accept the hash (no dot segment out of `/plugins/<id>/`). `handled` → nothing. Any other reply is a toast (REST codes in [protocol/rest.md → Links](../protocol/rest.md#links)).
+- **Timeouts** (exported from `src/links/handlers.ts`), for the HTTP exchange once the backend is ready: `LINK_QUERY_TIMEOUT_MS` per handler, `LINK_OPEN_TIMEOUT_MS` for the open.
+- **`verb`** is always `open` today; a future verb will need its own manifest opt-in, so an open-only handler is never asked anything else.
+
+**`FileTarget`** (`shared/linkKinds.ts`), the `target` of a `file` link, resolved by cc (never the raw link):
+
+| Field | Meaning |
+|---|---|
+| `project` | the project name, or `null` when no local project contains an absolute path |
+| `worktree` | the worktree's canonical `worktreeName`, or `null` for the main checkout |
+| `system` | the System id the tree lives on (`local` for cc's own machine) |
+| `remoteId` | the System target, or `null` |
+| `root` | absolute dir on `system`: the worktree checkout or the project's main checkout; `null` with no project |
+| `path` | `/`-separated, relative to `root` when `project` is set (`.` for the root itself); absolute when not |
+| `absPath` | absolute on `system` |
+| `line`, `endLine`, `col`, `endCol` | the link's selection, `null` when absent |
 
 **Frontend icon (`frontend.icon`).** OPTIONAL; one of `PLUGIN_ICONS` (`shared/pluginIcons.ts`, lucide kebab names; the web maps them in `web/src/features/views/PluginIcon.tsx`). Any other value (an unlisted name, a non-string, `""`) pushes `'frontend.icon' must be one of: <PLUGIN_ICONS joined by ", ">` and marks the plugin `invalid`. It rides the row as **`icon`** (`null` unless the entry is `ok` and declares one, as for `menuItems`) and is shown on the plugin's app-switcher entry and its row ⋮ entries; absent ⇒ `PlugIcon`.
 

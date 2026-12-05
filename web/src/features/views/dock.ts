@@ -10,7 +10,8 @@ import { sidebarPage } from '@/state/embed';
 import { on } from '@/app/events';
 import { openPlugin } from './api';
 import { leaveView, showActiveSession } from './ViewShell';
-import { catalogStore, type RouteMirror } from './plugins';
+import { catalogStore, type FrameCcLink, type RouteMirror } from './plugins';
+import { dispatchLink } from '@/features/links/dispatch';
 import { canCollapseFullView, type DockMode } from './dockLayout';
 import { WIDE_QUERY } from '@/lib/useMediaQuery';
 
@@ -97,6 +98,12 @@ export function showLinkInDock(hash: string): boolean {
 /** A link a plugin page's bridge caught (`openLink`, its href already checked by `viewLinkHash`): the dock when one shows; else the fragment navigation a `_top` link to cc's page makes. */
 export function followFrameLink(hash: string) {
   if (!showLinkInDock(hash)) location.hash = hash;
+}
+
+/** Any link to cc a plugin page's bridge caught: a view follows `followFrameLink`; an `#open/` link is dispatched, a hash its handler routes to following the same way. */
+export function followFrameCcLink(link: FrameCcLink) {
+  if (link.kind === 'view') followFrameLink(link.hash);
+  else void dispatchLink(link.intent, { follow: followFrameLink });
 }
 
 /** A user's session pick collapses a split shown full-screen in a window too narrow for it (a rail always fits); a pick out of the full view is the route leave above. Only a user's pick: the first-connect restore keeps what a reload restored. */

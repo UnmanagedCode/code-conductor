@@ -8,6 +8,8 @@ import type { System } from '../systems/system.ts';
 import { splitSkillPart, type SkillPart } from '../../shared/skillPart.ts';
 import type { RunCodeMember } from '../codeMode/ctx.ts';
 import { errMsg } from '../../shared/basics.ts';
+import type { LinkKind } from '../../shared/linkKinds.ts';
+import type { LinkHandlerEntry } from '../links/handlers.ts';
 
 // What enabled plugins contribute to the conductor beyond an HTTP backend:
 // convention fragments, role bindings, playbook graphs and Claude Code plugin
@@ -584,5 +586,20 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
     };
   }
 
-  return { conventions, roles, playbooks, claudePluginDirs, runCodeModule, runCodeMembers, invalidate, noteRegistryChange };
+  // The plugins that declared they open `kind` links (manifest `handles`), in
+  // catalog order, with what the "Open with…" picker shows. Sync, like roles():
+  // the declaration is inline in the manifest. A plugin on another system is
+  // listed too; its backend cannot start there, so its query answers "can't".
+  function linkHandlers(kind: LinkKind): LinkHandlerEntry[] {
+    const out: LinkHandlerEntry[] = [];
+    for (const entry of contributingEntries()) {
+      const h = entry.manifest.handles?.find(x => x.kind === kind);
+      if (!h) continue;
+      const fe = entry.manifest.frontend;
+      out.push({ id: entry.id, name: entry.manifest.name, navLabel: fe?.navLabel ?? null, icon: fe?.icon ?? null, endpoint: h.endpoint });
+    }
+    return out;
+  }
+
+  return { conventions, roles, playbooks, claudePluginDirs, runCodeModule, runCodeMembers, linkHandlers, invalidate, noteRegistryChange };
 }

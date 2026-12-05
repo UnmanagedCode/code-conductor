@@ -73,7 +73,7 @@ The lists, all in `shared/viewOnly.ts`, all **fail closed** (a route or frame no
 | List | Admitted | Mode |
 |---|---|---|
 | GET / HEAD | every read | `view`, `interact` |
-| `VIEW_ONLY_REST_ALLOW` | the unread marker, read-aloud (`/api/tts`), a plugin view's lazy start | `view`, `interact` |
+| `VIEW_ONLY_REST_ALLOW` | the unread marker, read-aloud (`/api/tts`), a plugin view's lazy start, the `#open` link dispatch (`/api/links/resolve`, `/query`, `/open`) | `view`, `interact` |
 | `VIEW_ONLY_FRAMES_ALLOW` | subscriptions and pristine presence | `view`, `interact` |
 | `INTERACT_FRAMES_ALLOW` | `prompt`, `interrupt`, `mode`, only when the payload's `id` is the interactive session's instance | `interact` |
 | `INTERACT_REST_ALLOW` | `POST /api/instances` whose JSON body's `resume` is the interactive session (a fresh spawn or a non-JSON body is refused); `POST /api/instances/:id/respawn` of its instance; `POST …/sessions/:sid/restore` (both URL shapes) of it; `PUT` / `DELETE /api/sessions/:sid/chip` of it (the composer's context-chip × and a plugin page's `setChip` / `clearChip`) | `interact` |
