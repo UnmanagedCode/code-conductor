@@ -27,6 +27,8 @@ import {
 } from '../src/projects.ts';
 import * as projects from '../src/projects.ts';
 import { ensureRemoteConfigDir } from '../src/claudeConfigFarm.ts';
+import { addBackend, addCustomModel } from '../src/appSettings.ts';
+import { WebSocket } from 'ws';
 
 const SCENARIO = new URL('./fixtures/scenario-instance.json', import.meta.url).pathname;
 
@@ -494,7 +496,7 @@ describe('T3: ensureRemoteConfigDir builds and refreshes the symlink farm', () =
 // perfectly and change nothing unless the worker's CLI is actually launched
 // against it.
 describe('T2: the spawn env', () => {
-  let home, baseUrl, instances, close, remote, tree, savedName;
+  let home, baseUrl, wsUrl, instances, close, remote, tree, savedName;
 
   beforeEach(async () => {
     // A HOST-SET VALUE, PLANTED FIRST. `spawnEnv = {...process.env}` copies the
@@ -506,7 +508,7 @@ describe('T2: the spawn env', () => {
     savedName = process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
     process.env.CLAUDE_CODE_PROJECT_DIR_NAME = 'host_planted_key';
     ({ home } = await freshProjectsRoot());
-    ({ baseUrl, instances, close } = await bootServer({ scenarioPath: SCENARIO }));
+    ({ baseUrl, wsUrl, instances, close } = await bootServer({ scenarioPath: SCENARIO }));
     remote = await bindRemoteSystem();
     tree = await seedRepo(path.join(remote.root, 'app'));
     assert.equal((await adoptProject('app', tree, { system: remote.id })).ok, true);
@@ -644,6 +646,145 @@ describe('T2: the spawn env', () => {
     assert.equal(inst._spawnEnv.CLAUDE_SECURESTORAGE_CONFIG_DIR, elsewhere);
     // And the config dir is still the remote's own, not the host's.
     assert.notEqual(inst._spawnEnv.CLAUDE_CONFIG_DIR, elsewhere);
+  });
+
+  // ── CLAUDE_CODE_CONFIG_WATCH_EVENTS: the CLI's git-state watcher mode ──
+  //
+  // On Linux the CLI polls `.git/HEAD`, `config` and the branch refs with a
+  // 1 s `fs.watchFile` unless this is truthy. Under the zero-timeout union every
+  // poll re-resolves each ancestor on the remote, so every remote-backed launch
+  // carries `1` — unless the operator set the name, which then wins. The host
+  // value is DELETED before every row: an operator's own export would otherwise
+  // satisfy "carries 1" through cliEnvBase's copy of process.env.
+  describe('CLAUDE_CODE_CONFIG_WATCH_EVENTS', () => {
+    const NAME = 'CLAUDE_CODE_CONFIG_WATCH_EVENTS';
+    let savedWatch;
+    beforeEach(() => { savedWatch = process.env[NAME]; delete process.env[NAME]; });
+    afterEach(() => { if (savedWatch === undefined) delete process.env[NAME]; else process.env[NAME] = savedWatch; });
+
+    async function spawnWith(body) {
+      const r = await api(baseUrl, 'POST', '/api/instances', { mode: 'bypassPermissions', ...body });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const inst = instances.get(r.body.id);
+      await waitFor(() => inst.status === 'idle' && inst._spawnEnv && Object.keys(inst._spawnEnv).length > 0);
+      return inst;
+    }
+    // A RELAUNCH, not the create's env read twice: `spawn()` assigns a fresh
+    // object every launch, so identity is the proof a new one was built.
+    async function relaunched(inst, before) {
+      await waitFor(() => inst._spawnEnv !== before && inst.status === 'idle');
+      return inst._spawnEnv;
+    }
+    // Two user turns, uuid'd as the CLI writes them: enough for a rewind to
+    // index 1 and a prune cut at turn 1.
+    const TWO_TURNS = [
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: 'first' } },
+      { type: 'assistant', uuid: 'a1', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'first reply' }] } },
+      { type: 'user', uuid: 'u2', message: { role: 'user', content: 'second' } },
+      { type: 'assistant', uuid: 'a2', message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: 'second reply' }] } },
+    ];
+    async function resumeRemote(sid, records = TWO_TURNS, extra = {}) {
+      await seedSessionJsonl(await projectRootPlace('app', tree), sid, records);
+      return spawnWith({ project: 'app', resume: sid, ...extra });
+    }
+
+    // W1. PINS: cc adds the switch to a remote-backed launch the operator left unset.
+    test('a remote spawn carries 1 when the host leaves it unset', async () => {
+      assert.equal(process.env[NAME], undefined, 'the fixture deletes the host value');
+      assert.equal((await spawnWith({ project: 'app' }))._spawnEnv[NAME], '1');
+    });
+
+    // W2. PINS: a local launch gets nothing new from cc.
+    test('a LOCAL spawn is given nothing when the host leaves it unset', async () => {
+      assert.equal((await spawnWith({ project: 'localproj' }))._spawnEnv[NAME], undefined);
+    });
+
+    // W3. PINS: an explicit operator value wins on a remote launch, and a
+    // local launch passes it through untouched.
+    test("an operator's 0 is kept, remote and local", async () => {
+      process.env[NAME] = '0';
+      assert.equal((await spawnWith({ project: 'app' }))._spawnEnv[NAME], '0');
+      assert.equal((await spawnWith({ project: 'localproj' }))._spawnEnv[NAME], '0');
+    });
+
+    // W4. PINS: "set" means PRESENT, not truthy — the CLI reads '' as off, so
+    // an empty value is an operator's off switch and must not become 1.
+    test("an operator's empty value is kept on a remote spawn", async () => {
+      process.env[NAME] = '';
+      assert.equal((await spawnWith({ project: 'app' }))._spawnEnv[NAME], '');
+    });
+
+    // W5. PINS: a backend env pair (Settings → Backends) is an operator choice
+    // and beats cc's default on a remote launch.
+    test('a backend env pair beats the default on a remote spawn', async () => {
+      await addBackend({ id: 'watch-proxy', label: 'Watch Proxy', template: 'proxyctl exec claude --model {model} --', env: [{ key: NAME, value: '0' }] });
+      await addCustomModel({ label: 'Watch', model: 'watch:v1', backend: 'watch-proxy', contextWindow: 200_000 });
+      const inst = await spawnWith({ project: 'app', model: 'watch:v1', backend: 'watch-proxy' });
+      assert.equal(inst.backend, 'watch-proxy', 'the session really runs on the backend that carries the pair');
+      assert.equal(inst._spawnEnv[NAME], '0');
+    });
+
+    // W6. PINS: the switch is set per launch in spawn(), so a respawn carries it.
+    test('a respawn of a remote session carries 1', async () => {
+      const inst = await spawnWith({ project: 'app', persistent: true });
+      const before = inst._spawnEnv;
+      await inst.kill({ graceMs: 50 });
+      await waitFor(() => !inst.proc && ['exited', 'crashed'].includes(inst.status));
+      const r = await api(baseUrl, 'POST', `/api/instances/${inst.id}/respawn`);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal((await relaunched(inst, before))[NAME], '1');
+    });
+
+    // W7. PINS: the resume / restore route carries it.
+    test('a resume of a remote session carries 1', async () => {
+      const sid = 'cccccccc-1111-4111-8111-cccccccccccc';
+      const inst = await resumeRemote(sid);
+      assert.ok((inst._spawnArgv ?? []).includes('--resume'), 'resumed, not a fresh launch');
+      assert.equal(inst._spawnEnv[NAME], '1');
+    });
+
+    // W8a. PINS: a rewind's relaunch carries it.
+    test('a rewind of a remote session carries 1', async () => {
+      const inst = await resumeRemote('dddddddd-1111-4111-8111-dddddddddddd');
+      const before = inst._spawnEnv;
+      const r = await api(baseUrl, 'POST', `/api/instances/${inst.id}/rewind`, { userMessageIndex: 1, text: 'second' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal((await relaunched(inst, before))[NAME], '1');
+    });
+
+    // W8b. PINS: a prune's relaunch carries it.
+    test('a prune of a remote session carries 1', async () => {
+      const inst = await resumeRemote('eeeeeeee-1111-4111-8111-eeeeeeeeeeee');
+      const before = inst._spawnEnv;
+      const r = await api(baseUrl, 'POST', `/api/instances/${inst.id}/prune`, { cutTurnIndex: 1, pruneThinking: true, inputMode: 'truncate' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal((await relaunched(inst, before))[NAME], '1');
+    });
+
+    // W8c. PINS: a model switch's relaunch carries it.
+    test('a model switch of a remote session carries 1', async () => {
+      await addCustomModel({ label: 'Alpha', model: 'alpha:cloud', backend: 'ollama', contextWindow: 100_000 });
+      await addCustomModel({ label: 'Beta', model: 'beta:cloud', backend: 'ollama', contextWindow: 300_000 });
+      const inst = await spawnWith({ project: 'app', model: 'alpha:cloud', backend: 'ollama', persistent: true });
+      inst._relaunchGraceMs = 30;
+      await seedSessionJsonl(inst.transcriptPlace, inst.backingSessionId, TWO_TURNS.slice(0, 2));
+      const before = inst._spawnEnv;
+      const ws = new WebSocket(wsUrl);
+      const acks = [];
+      ws.on('message', (raw) => { try { const m = JSON.parse(raw.toString()); if (m.t === 'ack') acks.push(m); } catch { /* not ours */ } });
+      await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+      try {
+        ws.send(JSON.stringify({ t: 'model', id: inst.id, model: 'beta:cloud', backend: 'ollama', reqId: 'w8c' }));
+        const ack = await waitFor(() => acks.find(m => m.reqId === 'w8c'));
+        assert.equal(ack.ok, true, ack.error);
+        await waitFor(() => inst._modelSwitchRun !== null);
+        await inst._modelSwitchRun;
+        assert.equal(inst.model, 'beta:cloud', 'the switch landed');
+        assert.equal((await relaunched(inst, before))[NAME], '1');
+      } finally {
+        await new Promise((r) => { ws.once('close', r); ws.close(); });
+      }
+    });
   });
 });
 

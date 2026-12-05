@@ -2737,6 +2737,18 @@ export class Instance extends EventEmitter implements InstanceLike {
       spawnEnv.CLAUDE_CONFIG_DIR = remoteConfigDir(this.transcriptPlace);
       spawnEnv.CLAUDE_SECURESTORAGE_CONFIG_DIR =
         claudeConfigDir() === path.join(os.homedir(), '.claude') ? '' : claudeConfigDir();
+      // THE CLI'S GIT-STATE WATCHER, switched to stat-on-read. On Linux it
+      // otherwise arms a 1 s `fs.watchFile` on `.git/HEAD`, `config`,
+      // `refs/remotes/origin/HEAD` and the branch ref. The union mounts with
+      // zero attr/entry/negative timeouts (`MOUNT_OPTS`), so every tick of every
+      // live worker re-resolves each ancestor on the remote — idle or not — and
+      // the daemon's per-tgid STAT cache does not absorb a 1 s poll. Launch env
+      // only: a project `.claude/settings.json` `env` is applied after the
+      // watcher arms. The CLI parses the value as a boolean, so an operator's
+      // `0` or empty value is a real off switch and is kept (as is a backend
+      // pair, assigned below). It must stay out of `STRIPPED` (`cliEnv.ts`).
+      // Read against Claude Code 2.1.337.
+      if (spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS === undefined) spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS = '1';
     }
     // The backend's user-configured env pairs (Settings → Backends). Applied
     // BEFORE the cc-managed context vars below so those always win — they are
