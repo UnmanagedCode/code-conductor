@@ -800,9 +800,10 @@ function parseRunOutcome(v: unknown): RunOutcome | null {
   if (typeof v.resultChars !== 'number' || !Number.isInteger(v.resultChars) || v.resultChars < 0) return null;
   if (typeof v.truncated !== 'boolean') return null;
   // A kind names how a returned value is encoded, so it rides with a result and only then.
-  if (v.result === null ? v.resultKind !== undefined : !(v.resultKind === 'text' || v.resultKind === 'json')) return null;
+  const kind = v.resultKind;
+  if (v.result === null ? kind !== undefined : !(kind === 'text' || kind === 'json')) return null;
   const outcome: RunOutcome = { result: v.result, resultChars: v.resultChars, truncated: v.truncated };
-  if (v.resultKind !== undefined) outcome.resultKind = v.resultKind;
+  if (kind === 'text' || kind === 'json') outcome.resultKind = kind;
   if (v.error !== undefined) {
     const e = v.error;
     if (!isRecord(e) || typeof e.name !== 'string' || typeof e.message !== 'string') return null;
