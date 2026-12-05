@@ -63,7 +63,7 @@ afterEach(() => {
 describe('an invalid link', () => {
   // Pins: a malformed link, an unknown kind or a bad param is a toast + clipboard copy with the reason, and nothing is fetched.
   it.each([
-    ['#open/file', '#open/', /malformed/],
+    ['#open/file', '#open/file', /malformed/],
     ['#open/folder/?path=/x', '/x', /no plugin opens folder links/],
     ['#open/file/?path=/x&lines=3', '/x', /unknown parameter 'lines'/],
     ['#open/file/?project=p&path=../x', '../x', /escapes the project root/],
@@ -78,6 +78,17 @@ describe('an invalid link', () => {
     expect(warnings()[0][1]).toMatch(reason);
     expect(warnings()[0][1]).toMatch(/copied$/);
     expect(follow).not.toHaveBeenCalled();
+  });
+
+  // Pins: a malformed link's toast and clipboard carry the link that failed, as written, not a generic stand-in.
+  it('a malformed link toasts and copies its own fragment', async () => {
+    const calls = routeFetch({});
+    await dispatchLink(intent('http://cc.internal/#open/file/src/a.ts?line=3'), { follow: vi.fn() });
+    expect(calls).toEqual([]);
+    expect(writes).toEqual(['#open/file/src/a.ts?line=3']);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0][0]).toBe('#open/file/src/a.ts?line=3');
+    expect(warnings()[0][1]).toMatch(/malformed link/);
   });
 
   // Pins: a failed copy is said so in the toast.

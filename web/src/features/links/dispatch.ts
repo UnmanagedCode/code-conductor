@@ -32,9 +32,9 @@ async function pending<T>(label: string, step: Promise<T>): Promise<T> {
 const post = <T>(route: string, body: unknown) =>
   apiFetch<T>(`/api/links/${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-/** The raw `path` of a link that never got a target, else its whole fragment. */
+/** The raw `path` of a link that never got a target, else its whole fragment (a malformed link's as written). */
 function rawLabel(intent: LinkIntent): string {
-  if ('error' in intent) return '#open/';
+  if ('error' in intent) return intent.hash;
   return new URLSearchParams(intent.query).get('path') || `#open/${intent.kind}/?${intent.query}`;
 }
 

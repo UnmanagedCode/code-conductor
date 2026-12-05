@@ -7,6 +7,9 @@ import path from 'node:path';
 import express from 'express';
 import { buildRoutes } from '../src/routes.ts';
 import { freshProjectsRoot, rmrf, registerLocalProject } from './helpers.mjs';
+import { addSystem } from '../src/appSettings.ts';
+import { registerProject } from '../src/projects.ts';
+import { disposeSystemHandles } from '../src/systems/registry.ts';
 
 let server, base, home, projectsRoot;
 const backends = [];
@@ -30,6 +33,7 @@ after(() => new Promise((r) => server.close(r)));
 beforeEach(async () => { ({ home, projectsRoot } = await freshProjectsRoot()); handlers = []; });
 afterEach(async () => {
   for (const s of backends.splice(0)) { s.closeAllConnections(); await new Promise((r) => s.close(r)); }
+  disposeSystemHandles();
   await rmrf(home);
 });
 
@@ -85,6 +89,16 @@ test('the refusal table, per route', async () => {
       assert.deepEqual([r.status, r.body.code], [status, code], `${route} ${JSON.stringify(body)}`);
       assert.equal(typeof r.body.error, 'string');
     }
+  }
+});
+
+// PINS: a System refusal while resolving the project (a coded 5xx) reaches the client with its status and code unchanged.
+test('a System 5xx from project resolution passes through, per route', async () => {
+  await addSystem({ id: 'bare', label: 'bare' }); // registered, no provider: resolution refuses 501 SYSTEM_NO_PROVIDER
+  await registerProject('far', { kind: 'remote', system: 'bare', remoteId: null, path: '/srv/far' });
+  for (const route of ['resolve', 'query', 'open']) {
+    const r = await quiet(() => post(route, link({ project: 'far', path: 'a.ts' }, { pluginId: 'x' })));
+    assert.deepEqual([r.status, r.body.code], [501, 'SYSTEM_NO_PROVIDER'], `${route}: ${JSON.stringify(r.body)}`);
   }
 });
 

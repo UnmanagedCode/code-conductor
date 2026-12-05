@@ -44,6 +44,17 @@ test('explicit project: root is the main checkout, path normalised', async () =>
   });
 });
 
+// PINS: one spelling per target — a trailing '/' is stripped and a path normalising to the root is '.'.
+test('explicit project: trailing-slash and root-only paths arrive canonical', async () => {
+  const dir = await makeRepo('demo');
+  for (const [raw, canon] of [['./', '.'], ['a/../', '.'], ['src/', 'src'], ['src/./lib//', 'src/lib']]) {
+    const t = await resolveFileTarget(params({ project: 'demo', path: raw }));
+    assert.deepEqual(t, await resolveFileTarget(params({ project: 'demo', path: canon })), raw);
+    assert.equal(t.path, canon, raw);
+  }
+  assert.equal((await resolveFileTarget(params({ project: 'demo', path: './' }))).absPath, dir);
+});
+
 // PINS: an explicit worktree link resolves to that checkout and reports the worktree's canonical name.
 test('explicit worktree: root is the worktree checkout', async () => {
   await makeRepo('demo');

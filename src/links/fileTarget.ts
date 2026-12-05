@@ -41,7 +41,9 @@ function within(dir: string, abs: string): string | null {
 async function resolveInProject(params: FileLinkParams & { project: string }): Promise<FileTarget> {
   const { cwd, worktreeMeta, system } = await resolveProjectCwd(params.project, params.worktree);
   const flavour = system.id === LOCAL_SYSTEM_ID ? path : path.posix;
-  const rel = path.posix.normalize(params.path);
+  // One spelling per target: no trailing '/', and the root itself is '.' (normalize keeps `./` and `src/`).
+  const norm = path.posix.normalize(params.path);
+  const rel = norm.length > 1 && norm.endsWith('/') ? norm.slice(0, -1) : norm;
   return {
     project: params.project,
     worktree: worktreeMeta?.worktreeName ?? null,

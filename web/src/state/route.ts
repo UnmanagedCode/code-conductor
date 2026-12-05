@@ -105,8 +105,8 @@ export function viewLinkHash(href: string): string | null {
   } catch { return null; }
 }
 
-/** An `#open/<kind>/?<query>` link: what it names, or why it is malformed. Never a route (docs/plugin-ui.md → Open links). */
-export type LinkIntent = { verb: 'open'; kind: string; query: string } | { verb: 'open'; error: string };
+/** An `#open/<kind>/?<query>` link: what it names, or why it is malformed and its fragment as written. Never a route (docs/plugin-ui.md → Open links). */
+export type LinkIntent = { verb: 'open'; kind: string; query: string } | { verb: 'open'; error: string; hash: string };
 
 const OPEN_PREFIX = '#open/';
 
@@ -120,9 +120,9 @@ export function ccLinkIntent(href: string): LinkIntent | null {
   const rest = hash.slice(OPEN_PREFIX.length);
   const slash = rest.indexOf('/');
   const kind = rest.slice(0, slash);
-  if (slash <= 0 || /[?#]/.test(kind)) return { verb: 'open', error: "malformed link: expected '#open/<kind>/?<query>'" };
+  if (slash <= 0 || /[?#]/.test(kind)) return { verb: 'open', error: "malformed link: expected '#open/<kind>/?<query>'", hash };
   const after = rest.slice(slash + 1);
-  if (after !== '' && !after.startsWith('?')) return { verb: 'open', error: `malformed link: unexpected '${after}' after '#open/${kind}/'` };
+  if (after !== '' && !after.startsWith('?')) return { verb: 'open', error: `malformed link: unexpected '${after}' after '#open/${kind}/'`, hash };
   return { verb: 'open', kind, query: after.slice(1) };
 }
 

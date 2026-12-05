@@ -36,12 +36,13 @@ describe('ccLinkIntent', () => {
     expect(ccLinkIntent(href)).toBeNull();
   });
 
-  // Pins: a malformed fragment (no kind, no trailing slash, an extra path segment, a `?` in the kind) is an error, not a guess.
+  // Pins: a malformed fragment (no kind, no trailing slash, an extra path segment, a `?` in the kind) is an error, not a guess, and carries the fragment as written.
   it.each(['#open/', '#open/file', '#open/file?path=/a', '#open//?path=/a', '#open/file/x?path=/a', '#open/file/x', '#open/fi?le/'])('%s is malformed', (href) => {
     const intent = ccLinkIntent(href);
     expect(intent).not.toBeNull();
     expect(intent).toHaveProperty('error');
     expect(intent).not.toHaveProperty('kind');
+    expect(intent).toHaveProperty('hash', href);
   });
 
   // Pins: an `#open` hash never becomes a route or a view link (no history entry is ever pushed for it).
