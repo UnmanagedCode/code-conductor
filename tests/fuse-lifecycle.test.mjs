@@ -1105,6 +1105,20 @@ describe('wrapLaunch — the pure argv/env/cwd transform', () => {
     assert.equal(PLAN_KEYS.includes('CC_FUSE_TRACE'), false);
   });
 
+  // PINS: the FUSE channel delivers the git-state watcher switch cc sets for a
+  // remote-backed worker to the CLI — the worker file bootstrap.sh sources
+  // before `exec`, and not the plan file the daemon reads.
+  // DIES UNDER: adding the name to PLAN_KEYS, or any strip in the worker-file
+  // render that swallows it.
+  test('CLAUDE_CODE_CONFIG_WATCH_EVENTS rides the worker env file, not the plan file', () => {
+    const w = wrapLaunch(
+      { command: 'claude', args: [], cwd: '/x', env: { CLAUDE_CODE_CONFIG_WATCH_EVENTS: '1', PATH: '/opt/bin' } },
+      { plan, unionBinary: '/store/bin/union-abc', ccBootId: 'boot-9', spawnedAt: 5 },
+    );
+    assert.match(fileText(w, plan.workerEnvPath), /^export CLAUDE_CODE_CONFIG_WATCH_EVENTS='1'$/m);
+    assert.equal(has(fileText(w, plan.planEnvPath), 'CLAUDE_CODE_CONFIG_WATCH_EVENTS'), false);
+  });
+
   // PINS: the things the daemon REFUSES TO MOUNT without, carried by name.
   // `bootstrap.sh` renames each into the daemon's own CC_UNION_* prefix, and a
   // missing one is a launch that dies in the mount-wait loop rather than at a
