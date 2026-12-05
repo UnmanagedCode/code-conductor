@@ -119,6 +119,20 @@ test('inside a worktree → the worktree wins', async () => {
   assert.deepEqual(t, await resolveFileTarget(params({ project: 'demo', worktree: 'feature', path: 'x/y.ts' })));
 });
 
+// PINS: the deepest containing root wins even when a shallower one is considered first. Local worktrees live under
+// <projectsRoot>/.worktrees and localRoots lists a project's main checkout before its worktrees, so a project
+// checked out AT projectsRoot is a container guaranteed to precede its own worktree — no readdir order involved.
+test('a containing root considered first still loses to the deeper worktree', async () => {
+  await makeRepo('demo', projectsRoot);
+  const wt = await createWorktree('demo', { name: 'feature' });
+  assert.ok(wt.worktreePath.startsWith(projectsRoot + path.sep), 'fixture: the main checkout contains the worktree');
+  const t = await resolveFileTarget(params({ path: path.join(wt.worktreePath, 'x', 'y.ts') }));
+  assert.deepEqual([t.project, t.worktree, t.root, t.path], ['demo', wt.worktreeName, wt.worktreePath, 'x/y.ts']);
+  // The container still owns a path outside the worktree.
+  const m = await resolveFileTarget(params({ path: path.join(projectsRoot, 'src', 'a.ts') }));
+  assert.deepEqual([m.project, m.worktree, m.path], ['demo', null, 'src/a.ts']);
+});
+
 // PINS: a project nested inside another project wins for paths inside it; the container keeps the rest.
 test('a nested project → the deepest wins', async () => {
   const outer = await makeRepo('outer');
@@ -140,6 +154,18 @@ test('outside every project → project null, absolute path', async () => {
     project: null, worktree: null, system: 'local', remoteId: null, root: null,
     path: norm, absPath: norm, line: 1, endLine: null, col: null, endCol: null,
   });
+});
+
+// PINS: a literal unnormalised absolute path (built by concatenation, so nothing normalises it before the resolver)
+// arrives normalised when outside every project, and is inferred to the project it normalises into.
+test('an unnormalised absolute path is normalised before matching and in the target', { skip: process.platform === 'win32' }, async () => {
+  const dir = await makeRepo('demo');
+  const norm = path.join(home, 'loose', 'f.txt');
+  const t = await resolveFileTarget(params({ path: `${home}/elsewhere/../loose/./f.txt` }));
+  assert.deepEqual([t.project, t.path, t.absPath], [null, norm, norm]);
+  const into = await resolveFileTarget(params({ path: `${projectsRoot}/elsewhere/../demo//src/./a.ts`, line: 2 }));
+  assert.deepEqual(into, await resolveFileTarget(params({ project: 'demo', path: 'src/a.ts', line: 2 })));
+  assert.equal(into.absPath, path.join(dir, 'src', 'a.ts'));
 });
 
 // PINS: a sibling whose name only shares a prefix with a project is not inside it.

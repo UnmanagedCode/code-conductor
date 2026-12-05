@@ -92,6 +92,24 @@ test('the refusal table, per route', async () => {
   }
 });
 
+// PINS: a non-string param is refused before URLSearchParams coercion, even one that would coerce to a valid link
+// (['src/a.ts'] → 'src/a.ts', ['a','b'] → 'a,b').
+test('a non-string param is refused 400 LINK_INVALID, per route', async () => {
+  await registerLocalProject('demo', path.join(projectsRoot, 'demo'));
+  const bodies = [
+    link({ project: 'demo', path: ['src/a.ts'] }),
+    link({ project: 'demo', path: ['a', 'b'] }),
+    link({ project: ['demo'], path: 'src/a.ts' }),
+  ];
+  for (const route of ['resolve', 'query', 'open']) {
+    for (const body of bodies) {
+      const r = await quiet(() => post(route, { ...body, pluginId: 'x' }));
+      assert.deepEqual([r.status, r.body.code], [400, 'LINK_INVALID'], `${route} ${JSON.stringify(body)}`);
+      assert.match(r.body.error, /object of strings/, `${route} ${JSON.stringify(body)}`);
+    }
+  }
+});
+
 // PINS: a System refusal while resolving the project (a coded 5xx) reaches the client with its status and code unchanged.
 test('a System 5xx from project resolution passes through, per route', async () => {
   await addSystem({ id: 'bare', label: 'bare' }); // registered, no provider: resolution refuses 501 SYSTEM_NO_PROVIDER
