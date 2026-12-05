@@ -3,20 +3,30 @@
 // own window and origin with an accepted type and well-formed fields. Imports no controller: handlers register here.
 import { focusState, subscribeFocus } from '@shared/focus';
 import { isSessionId } from '@shared/sessionId';
-import { parseEmbedOptions, setPageEmbed, sidebarPage } from '@/state/embed';
+import type { FileTarget, LinkKind, LinkVerb } from '@shared/linkKinds';
+import { hostOpensKinds, parseEmbedOptions, parseHostOpens, setPageEmbed, sidebarPage } from '@/state/embed';
 import { uiStore } from '@/app/ui';
 
 /** The messages a host sends cc; the page that accepts each is in `acceptedNow`. */
 export type HostMessage =
   | { type: 'activeSession'; sessionId: string | null }
-  | { type: 'showSession'; sessionId: string };
+  | { type: 'showSession'; sessionId: string }
+  | { type: 'linkOpenResult'; reqId: string; result: LinkOpenResult };
 export type HostMessageType = HostMessage['type'];
+
+/** A host's answer to `linkOpen`. */
+export type LinkOpenResult = 'handled' | 'declined';
+const LINK_OPEN_RESULTS: readonly unknown[] = ['handled', 'declined'] satisfies LinkOpenResult[];
+
+/** The `reqId` rule of `linkOpen` / `linkOpenResult`. */
+const isLinkReqId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]+$/.test(v);
 
 /** What cc sends a host, by type. */
 export interface OutgoingMessages {
   openSession: { sessionId: string; rootSessionId: string };
   openView: { route: string };
   sessionShown: { sessionId: string; rootSessionId: string };
+  linkOpen: { reqId: string; verb: LinkVerb; kind: LinkKind; label: string; target: FileTarget };
 }
 
 /** Whether this page sits in a frame. */
@@ -25,7 +35,7 @@ export const isFramed = (): boolean => window.parent !== window;
 /** Reads the page's embed options and framing; main.tsx calls it before the first render, next to readPageFocus. A single-lens sidebar page opens on that lens, in memory only. */
 export function readPageEmbed(): void {
   const options = parseEmbedOptions(location.search);
-  setPageEmbed(options, isFramed());
+  setPageEmbed(options, isFramed(), parseHostOpens(location.search));
   const only = options && options.lenses.length === 1 ? options.lenses[0] : null;
   if (only && sidebarPage()) uiStore.set({ lens: only });
 }
@@ -68,15 +78,18 @@ export function postToHost<T extends keyof OutgoingMessages>(type: T, fields: Ou
 /** The typed message in `data` when it is the cc:1 envelope of one of `accepted` with well-formed fields, else null. */
 export function parseHostMessage(data: unknown, accepted: readonly HostMessageType[]): HostMessage | null {
   if (typeof data !== 'object' || data === null) return null;
-  const d = data as { cc?: unknown; type?: unknown; sessionId?: unknown };
+  const d = data as { cc?: unknown; type?: unknown; sessionId?: unknown; reqId?: unknown; result?: unknown };
   if (d.cc !== 1 || !accepted.includes(d.type as HostMessageType)) return null;
   if (d.type === 'activeSession') return d.sessionId === null || isSessionId(d.sessionId) ? { type: 'activeSession', sessionId: d.sessionId } : null;
   if (d.type === 'showSession') return isSessionId(d.sessionId) ? { type: 'showSession', sessionId: d.sessionId } : null;
+  if (d.type === 'linkOpenResult') {
+    return isLinkReqId(d.reqId) && LINK_OPEN_RESULTS.includes(d.result) ? { type: 'linkOpenResult', reqId: d.reqId, result: d.result as LinkOpenResult } : null;
+  }
   return null;
 }
 
 type Handler<T extends HostMessageType> = (msg: Extract<HostMessage, { type: T }>) => void;
-const handlers: { [T in HostMessageType]: Set<Handler<T>> } = { activeSession: new Set(), showSession: new Set() };
+const handlers: { [T in HostMessageType]: Set<Handler<T>> } = { activeSession: new Set(), showSession: new Set(), linkOpenResult: new Set() };
 
 /** Registers `fn` for a host message type; returns the unregister. */
 export function onHostMessage<T extends HostMessageType>(type: T, fn: Handler<T>): () => void {
@@ -84,16 +97,18 @@ export function onHostMessage<T extends HostMessageType>(type: T, fn: Handler<T>
   return () => { (handlers[type] as Set<Handler<T>>).delete(fn); };
 }
 
-/** The types the page in its current mode sends: the sidebar page's, a focus page's, none otherwise. */
+/** The types the page in its current mode sends: the sidebar page's, a focus page's, none otherwise; plus `linkOpen` while the page declares `hostOpens`. */
 function outgoingNow(): readonly (keyof OutgoingMessages)[] {
-  if (sidebarPage()) return ['openSession', 'openView'];
-  return focusState() !== null ? ['sessionShown'] : [];
+  const links: (keyof OutgoingMessages)[] = hostOpensKinds().length > 0 ? ['linkOpen'] : [];
+  if (sidebarPage()) return ['openSession', 'openView', ...links];
+  return focusState() !== null ? ['sessionShown', ...links] : [];
 }
 
-/** The types the page in its current mode accepts: the sidebar page's, a focus page's, none otherwise. */
+/** The types the page in its current mode accepts: the sidebar page's, a focus page's, none otherwise; plus `linkOpenResult` while the page declares `hostOpens`. */
 function acceptedNow(): readonly HostMessageType[] {
-  if (sidebarPage()) return ['activeSession'];
-  return focusState() !== null ? ['showSession'] : [];
+  const links: HostMessageType[] = hostOpensKinds().length > 0 ? ['linkOpenResult'] : [];
+  if (sidebarPage()) return ['activeSession', ...links];
+  return focusState() !== null ? ['showSession', ...links] : [];
 }
 
 function onMessage(e: MessageEvent): void {

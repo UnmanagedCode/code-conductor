@@ -1,7 +1,9 @@
-// Embedding state (docs/embedding.md): whether this page is the sidebar page a host frames, and the options its URL
-// carries. DOM-free reads only: framing is decided by the caller (app/hostChannel.ts readPageEmbed).
+// Embedding state (docs/embedding.md): whether this page is the sidebar page a host frames, the options its URL
+// carries, and the link kinds its host opens. DOM-free reads only: framing is decided by the caller
+// (app/hostChannel.ts readPageEmbed).
 import { useSyncExternalStore } from 'react';
 import { focusState, subscribeFocus } from '@shared/focus';
+import { LINK_KINDS, type LinkKind } from '@shared/linkKinds';
 import { createStore } from './createStore';
 
 export type EmbedLens = 'conductors' | 'projects';
@@ -32,11 +34,17 @@ export function parseEmbedOptions(search: string): SidebarOptions | null {
   };
 }
 
-const embedStore = createStore<{ options: SidebarOptions | null; framed: boolean }>({ options: null, framed: false });
+/** The link kinds a `location.search`'s `hostOpens` names (either embed page), in LINK_KINDS order; unknown tokens are ignored. */
+export function parseHostOpens(search: string): readonly LinkKind[] {
+  const named = new Set((new URLSearchParams(search).get('hostOpens') ?? '').split(',').map((t) => t.trim()));
+  return (Object.keys(LINK_KINDS) as LinkKind[]).filter((k) => named.has(k));
+}
 
-/** Records the page's embed options and whether it is framed; main.tsx calls it (through readPageEmbed) before the first render. */
-export function setPageEmbed(options: SidebarOptions | null, framed: boolean): void {
-  embedStore.set({ options, framed });
+const embedStore = createStore<{ options: SidebarOptions | null; framed: boolean; hostOpens: readonly LinkKind[] }>({ options: null, framed: false, hostOpens: [] });
+
+/** Records the page's embed options, whether it is framed, and its `hostOpens` kinds; main.tsx calls it (through readPageEmbed) before the first render. */
+export function setPageEmbed(options: SidebarOptions | null, framed: boolean, hostOpens: readonly LinkKind[]): void {
+  embedStore.set({ options, framed, hostOpens });
 }
 
 /** The options when this page is the sidebar page: framed, `?view=sidebar`, and no focus in effect (a focus wins). Null otherwise. */
@@ -57,15 +65,22 @@ export function hostViewsShown(): boolean {
   return !o || o.hostViews;
 }
 
-function subscribe(fn: () => void): () => void {
+/** The link kinds the host opens itself: the page's `hostOpens` while it is framed and the sidebar page or a focus page, else none. */
+export function hostOpensKinds(): readonly LinkKind[] {
+  const { options, framed, hostOpens } = embedStore.get();
+  return framed && (options !== null || focusState() !== null) ? hostOpens : [];
+}
+
+/** Calls `fn` on any change to the page's embed state or its focus. */
+export function subscribeEmbed(fn: () => void): () => void {
   const a = embedStore.subscribe(fn);
   const b = subscribeFocus(fn);
   return () => { a(); b(); };
 }
 
-export const useSidebarPage = (): SidebarOptions | null => useSyncExternalStore(subscribe, sidebarPage, sidebarPage);
-export const useHostViews = (): boolean => useSyncExternalStore(subscribe, hostViewsShown, hostViewsShown);
+export const useSidebarPage = (): SidebarOptions | null => useSyncExternalStore(subscribeEmbed, sidebarPage, sidebarPage);
+export const useHostViews = (): boolean => useSyncExternalStore(subscribeEmbed, hostViewsShown, hostViewsShown);
 export const useThemeToggleShown = (): boolean => {
   const shown = () => sidebarPage()?.themeToggle ?? true;
-  return useSyncExternalStore(subscribe, shown, shown);
+  return useSyncExternalStore(subscribeEmbed, shown, shown);
 };

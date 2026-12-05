@@ -116,6 +116,7 @@ An open link names **the thing**, not the plugin that shows it. cc resolves it, 
   - an absolute path without `project`: matched to the deepest local project or registered worktree containing it (a worktree beats its parent, a nested project its container), then resolved exactly as the explicit spelling would be;
   - an absolute path inside no project: opened with no project. Containment is lexical: symlinks are not followed and the file need not exist.
 - **What happens on a click** (a plain click in the transcript or in a plugin page; the picker and toasts always render over cc, never inside the iframe):
+  - cc framed by a host that declared `hostOpens` for the kind: the host is asked first, and when it handles the link nothing below happens ([embedding.md → Link opening](embedding.md#link-opening));
   - no plugin declares the kind, or none is willing: a toast, and the link's label (`<path>:<line>[-<endLine>]`) is copied to the clipboard. The current view is untouched;
   - one willing plugin: opened directly, with no UI;
   - two or more: an **Open file with…** picker listing exactly the willing ones, every time (no remembered choice);

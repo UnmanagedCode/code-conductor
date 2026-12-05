@@ -2,7 +2,8 @@
 // name: the host page at `http://localhost:<P>/__embed/host` frames `http://127.0.0.1:<P>/…`, which this server proxies to
 // cc with the framing policy widened to admit the host's origin — so the embedding is cross-origin with one server, as a
 // real host behind its own proxy is. The host page logs every message it receives and can post to cc's frame, and a
-// same-origin sibling frame posts to cc's frame as a stranger would.
+// same-origin sibling frame posts to cc's frame as a stranger would. A host opened with `linkAnswer` answers every
+// `linkOpen` the moment it arrives, from its own window or from the sibling's.
 import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -12,13 +13,16 @@ import type { Cc } from './fixtures.ts';
 
 export type HostMessage = { origin: string; data: any; fromCc: boolean };
 
+/** How the host page answers cc's `linkOpen`: its `result`, posted by the host itself or by the stranger sibling frame. */
+export type LinkAnswer = { result: 'handled' | 'declined'; from: 'host' | 'sibling' };
+
 export type EmbedHost = {
   /** The origin cc's frame has (what `event.origin` of cc's posts must be). */
   frameOrigin: string;
   /** The host page's own origin. */
   hostOrigin: string;
-  /** Opens the host page framing cc at `ccSearch` (a query string, `?view=sidebar&…`), the frame `width` px wide. */
-  open(page: Page, ccSearch: string, width?: number): Promise<void>;
+  /** Opens the host page framing cc at `ccSearch` (a query string, `?view=sidebar&…`, and an optional hash), the frame `width` px wide. */
+  open(page: Page, ccSearch: string, width?: number, linkAnswer?: LinkAnswer): Promise<void>;
   /** The frame's document. */
   frame(page: Page): FrameLocator;
   /** Everything the host page received, in order, optionally of one `type`. */
@@ -30,12 +34,19 @@ export type EmbedHost = {
   close(): Promise<void>;
 };
 
-const HOST_PAGE = (src: string, width: number) => `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">
+const HOST_PAGE = (src: string, width: number, linkAnswer: LinkAnswer | null) => `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">
 <body style="margin:0">
 <script>
   window.__msgs = [];
+  const linkAnswer = ${JSON.stringify(linkAnswer)};
   addEventListener('message', (e) => {
-    window.__msgs.push({ origin: e.origin, data: e.data, fromCc: e.source === document.getElementById('cc').contentWindow });
+    const fromCc = e.source === document.getElementById('cc').contentWindow;
+    window.__msgs.push({ origin: e.origin, data: e.data, fromCc });
+    if (linkAnswer && fromCc && e.data && e.data.type === 'linkOpen') {
+      const reply = { cc: 1, type: 'linkOpenResult', reqId: e.data.reqId, result: linkAnswer.result };
+      if (linkAnswer.from === 'sibling') document.getElementById('sibling').contentWindow.__send(reply);
+      else e.source.postMessage(reply, e.origin);
+    }
   });
   window.__post = (data, origin) => document.getElementById('cc').contentWindow.postMessage(data, origin);
 </script>
@@ -52,7 +63,8 @@ export async function startEmbedHost(cc: Cc): Promise<EmbedHost> {
     const url = new URL(req.url ?? '/', 'http://h');
     if (url.pathname === '/__embed/host') {
       res.setHeader('content-type', 'text/html');
-      res.end(HOST_PAGE(url.searchParams.get('src') ?? '/', Number(url.searchParams.get('w') ?? 600)));
+      const answer = url.searchParams.get('answer');
+      res.end(HOST_PAGE(url.searchParams.get('src') ?? '/', Number(url.searchParams.get('w') ?? 600), answer ? JSON.parse(answer) as LinkAnswer : null));
       return;
     }
     if (url.pathname === '/__embed/sibling') {
@@ -97,9 +109,10 @@ export async function startEmbedHost(cc: Cc): Promise<EmbedHost> {
   return {
     frameOrigin,
     hostOrigin,
-    async open(page, ccSearch, width = 600) {
+    async open(page, ccSearch, width = 600, linkAnswer) {
       const src = `${frameOrigin}/${ccSearch}`;
-      await page.goto(`${hostOrigin}/__embed/host?src=${encodeURIComponent(src)}&w=${width}`);
+      const answer = linkAnswer ? `&answer=${encodeURIComponent(JSON.stringify(linkAnswer))}` : '';
+      await page.goto(`${hostOrigin}/__embed/host?src=${encodeURIComponent(src)}&w=${width}${answer}`);
     },
     frame: (page) => page.frameLocator('#cc'),
     async messages(page, type) {

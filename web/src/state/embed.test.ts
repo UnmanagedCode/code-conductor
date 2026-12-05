@@ -2,9 +2,9 @@
 // the page is the sidebar page: framed, ?view=sidebar and no focus (A10 unframed → ordinary UI; a page or server focus wins).
 import { afterEach, describe, expect, it } from 'vitest';
 import { setFocus, setPageFocus } from '@shared/focus';
-import { hostViewsShown, lensAllowed, parseEmbedOptions, setPageEmbed, sidebarPage } from './embed';
+import { hostOpensKinds, hostViewsShown, lensAllowed, parseEmbedOptions, parseHostOpens, setPageEmbed, sidebarPage } from './embed';
 
-afterEach(() => { setPageEmbed(null, false); setFocus(null); setPageFocus(null); });
+afterEach(() => { setPageEmbed(null, false, []); setFocus(null); setPageFocus(null); });
 
 describe('parseEmbedOptions', () => {
   it('is null unless view=sidebar', () => {
@@ -46,19 +46,19 @@ describe('sidebarPage', () => {
   const options = parseEmbedOptions('?view=sidebar&lenses=projects&hostViews=1');
 
   it('is the options when framed', () => {
-    setPageEmbed(options, true);
+    setPageEmbed(options, true, []);
     expect(sidebarPage()).toEqual(options);
   });
 
   it('is null when unframed: the ordinary UI (A10)', () => {
-    setPageEmbed(options, false);
+    setPageEmbed(options, false, []);
     expect(sidebarPage()).toBeNull();
     expect(lensAllowed('conductors')).toBe(true);
     expect(hostViewsShown()).toBe(true);
   });
 
   it('is null under a page focus or a server focus: the focus wins', () => {
-    setPageEmbed(options, true);
+    setPageEmbed(options, true, []);
     setPageFocus({ sessionId: 's1' });
     expect(sidebarPage()).toBeNull();
     setPageFocus(null);
@@ -68,11 +68,57 @@ describe('sidebarPage', () => {
   });
 
   it('gates lenses and host views by the options', () => {
-    setPageEmbed(options, true);
+    setPageEmbed(options, true, []);
     expect(lensAllowed('projects')).toBe(true);
     expect(lensAllowed('conductors')).toBe(false);
     expect(hostViewsShown()).toBe(true);
-    setPageEmbed(parseEmbedOptions('?view=sidebar'), true);
+    setPageEmbed(parseEmbedOptions('?view=sidebar'), true, []);
     expect(hostViewsShown()).toBe(false);
+  });
+});
+
+describe('parseHostOpens', () => {
+  // Pins: the hostOpens tokens that name a link kind, trimmed and deduplicated; anything else declares nothing.
+  it.each([
+    ['', []],
+    ['?view=sidebar', []],
+    ['?hostOpens=file', ['file']],
+    ['?focus=s1&hostOpens=file', ['file']],
+    ['?hostOpens=%20file%20', ['file']],
+    ['?hostOpens=file,file', ['file']],
+    ['?hostOpens=bogus,file', ['file']],
+    ['?hostOpens=bogus', []],
+    ['?hostOpens=', []],
+    ['?hostOpens=__proto__,constructor', []],
+    ['?hostOpens=FILE', []],
+  ])('%j → %j', (search, kinds) => {
+    expect(parseHostOpens(search)).toEqual(kinds);
+  });
+});
+
+describe('hostOpensKinds', () => {
+  const sidebar = parseEmbedOptions('?view=sidebar');
+
+  // Pins: the declared kinds hold on a framed sidebar page and a framed focus page (a page or a server focus).
+  it('is the declared kinds when framed in either mode', () => {
+    setPageEmbed(sidebar, true, ['file']);
+    expect(hostOpensKinds()).toEqual(['file']);
+    setPageEmbed(null, true, ['file']);
+    setPageFocus({ sessionId: 's1' });
+    expect(hostOpensKinds()).toEqual(['file']);
+    setPageFocus(null);
+    setFocus({ sessionId: 's1' });
+    expect(hostOpensKinds()).toEqual(['file']);
+  });
+
+  // Pins: an unframed page, or a framed page in neither mode, declares nothing whatever its URL says.
+  it('is empty unframed or in neither mode', () => {
+    setPageEmbed(sidebar, false, ['file']);
+    expect(hostOpensKinds()).toEqual([]);
+    setPageFocus({ sessionId: 's1' });
+    expect(hostOpensKinds()).toEqual([]);
+    setPageFocus(null);
+    setPageEmbed(null, true, ['file']);
+    expect(hostOpensKinds()).toEqual([]);
   });
 });
