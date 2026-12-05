@@ -1370,7 +1370,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'instead of guessing names or result fields: `return await cc.describe_tools({query, namespace, names, ' +
         'detail})` — detail `names`, `summary` (default) or `full`, which adds a TypeScript signature with the ' +
         'result type. A literal call to an unknown tool refuses the whole program before any of it runs. ' +
-        `The \`return\` value is the result, as JSON capped at ${RUN_RESULT_CAP} chars — when it is cut, return ` +
+        `The \`return\` value is the result, a string as is and any other value as JSON, capped at ${RUN_RESULT_CAP} chars — when it is cut, return ` +
         `less; console output comes back separately as logs, capped at ${RUN_LOGS_CAP} bytes. An uncaught throw ` +
         'is reported in `error` (name, message, code), not as a failed call. Node built-ins load by dynamic ' +
         'import of a `node:` specifier; the working directory is your checkout, and in plan mode the program can ' +
@@ -1380,9 +1380,9 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         `${describeDuration(RUN_CODE_MAX_TIMEOUT_MS)}; on timeout the whole process group is killed and timedOut ` +
         'is true. ' +
         fmt('OUTPUT: a compact-JSON metadata block (content[0]) {exitCode, timedOut, truncated, durationMs, ' +
-          'resultChars?, logsTruncated?, error?} PLUS two raw, un-escaped text blocks: content[1] the result\'s JSON ' +
-          'text (empty when nothing was returned), content[2] the logs.',
-        '`result` is the return value\'s JSON text (null when nothing was returned) and `logs` the console output.'),
+          'resultKind?, resultChars?, logsTruncated?, error?} PLUS two raw, un-escaped text blocks: content[1] the result ' +
+          '(empty when nothing was returned), content[2] the logs.',
+        '`result` is the result text (null when nothing was returned) and `logs` the console output.'),
       inputSchema: {
         type: 'object',
         properties: {

@@ -3,6 +3,7 @@
 // it is minted when the run starts and revoked when the process settles.
 
 import { randomBytes } from 'node:crypto';
+import type { ResultKind } from './runtimeApi.ts';
 import {
   RUN_RESULT_MAX_CHARS, RUN_ERROR_MESSAGE_CAP, RUN_ERROR_FIELD_CAP, cutEscaped, cutResult,
 } from './limits.ts';
@@ -10,6 +11,7 @@ import {
 // What the child posts to /run-result: the function's outcome, already capped.
 export interface RunOutcome {
   result: string | null;
+  resultKind?: ResultKind;
   resultChars: number;
   truncated: boolean;
   error?: { name: string; message: string; code?: string; status?: number };
@@ -25,6 +27,7 @@ export function capOutcome(o: RunOutcome): RunOutcome {
     truncated = true;
   }
   const out: RunOutcome = { result, resultChars, truncated };
+  if (o.resultKind !== undefined) out.resultKind = o.resultKind;
   if (o.error) {
     out.error = { name: cutEscaped(o.error.name, RUN_ERROR_FIELD_CAP), message: cutEscaped(o.error.message, RUN_ERROR_MESSAGE_CAP) };
     if (o.error.code !== undefined) out.error.code = cutEscaped(o.error.code, RUN_ERROR_FIELD_CAP);

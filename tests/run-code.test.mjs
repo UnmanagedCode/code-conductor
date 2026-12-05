@@ -31,7 +31,7 @@ test('a program returns the same count a direct call does, in one call', async (
 
 test('the working directory is the session\'s, and logs stay apart from the result', async () => {
   const { body } = await run("console.log('hello'); console.error('oops'); return process.cwd()");
-  assert.equal(JSON.parse(body.result), await fs.realpath(inst.cwd));
+  assert.equal(body.result, await fs.realpath(inst.cwd));
   assert.match(body.logs, /hello/);
   assert.match(body.logs, /oops/);
   assert.doesNotMatch(body.result, /hello/);
@@ -120,7 +120,7 @@ test('a rejection while the returned value is being sent does not cut the send o
     return 'kept';
   `);
   assert.equal(body.error, undefined, JSON.stringify(body));
-  assert.equal(body.result, '"kept"');
+  assert.equal(body.result, 'kept');
   assert.equal(body.exitCode, 0, 'the exit code follows the delivered value');
   assert.equal((body.logs.match(/held/g) ?? []).length, 1, 'exactly one send, and it went through the hold');
 });
@@ -128,7 +128,7 @@ test('a rejection while the returned value is being sent does not cut the send o
 test('an oversize return is cut with a marker, truncated, and its full length', async () => {
   const { body } = await run(`return 'x'.repeat(${RUN_RESULT_CAP * 2})`);
   assert.equal(body.truncated, true);
-  assert.equal(body.resultChars, RUN_RESULT_CAP * 2 + 2);
+  assert.equal(body.resultChars, RUN_RESULT_CAP * 2);
   assert.match(body.result, /… \[result cut at \d+ of \d+ chars — return less\]$/);
   assert.equal(body.exitCode, 0);
 });
@@ -137,7 +137,7 @@ test('oversize logs are head-capped and flagged, and the result survives them', 
   const { body } = await run(`console.log('y'.repeat(${RUN_LOGS_CAP * 3})); return 'kept'`);
   assert.equal(body.logsTruncated, true);
   assert.ok(Buffer.byteLength(body.logs) <= RUN_LOGS_CAP);
-  assert.equal(body.result, '"kept"');
+  assert.equal(body.result, 'kept');
 });
 
 test('the text view is a metadata block, then the result raw, then the logs raw', async () => {
@@ -146,10 +146,49 @@ test('the text view is a metadata block, then the result raw, then the logs raw'
   const m = JSON.parse(meta);
   assert.equal(m.exitCode, 0);
   assert.equal(m.timedOut, false);
+  assert.equal(m.resultKind, 'json');
   assert.equal(m.result, undefined);
   assert.equal(m.logs, undefined);
   assert.equal(res, '{"a":"b"}');
   assert.equal(logs.trim(), 'L');
+});
+
+// Pins: the agent view and the JSON view both carry the raw string.
+test('a returned string is content[1] verbatim, and resultKind says text', async () => {
+  const s = 'a "b"\nc\\d — é 😀';
+  const code = `return ${JSON.stringify(s)}`;
+  const result = await runCodeText(srv, sid, code);
+  const [meta, res] = result.content.map(c => c.text);
+  const m = JSON.parse(meta);
+  assert.equal(res, s);
+  assert.equal(m.resultKind, 'text');
+  assert.equal(m.resultChars, undefined);
+  const { body } = await run(code);
+  assert.equal(body.result, s);
+  assert.equal(body.resultKind, 'text');
+});
+
+// Pins: an empty-string return and no return differ only in resultKind.
+test('an empty-string return differs from no return only in resultKind', async () => {
+  const empty = await runCodeText(srv, sid, "return ''");
+  assert.equal(empty.content[1].text, '');
+  assert.equal(JSON.parse(empty.content[0].text).resultKind, 'text');
+  const none = await runCodeText(srv, sid, 'await cc.list_projects();');
+  assert.equal(none.content[1].text, '');
+  assert.ok(!('resultKind' in JSON.parse(none.content[0].text)));
+});
+
+// Pins: the cap and resultChars measure the raw text shown.
+test('a raw-text result over the cap is cut on its raw length', async () => {
+  const result = await runCodeText(srv, sid, `return 'é'.repeat(${RUN_RESULT_CAP * 2})`);
+  const [meta, res] = result.content.map(c => c.text);
+  const m = JSON.parse(meta);
+  assert.equal(m.truncated, true);
+  assert.equal(m.resultChars, RUN_RESULT_CAP * 2);
+  assert.equal(m.resultKind, 'text');
+  assert.ok(res.startsWith('éé'));
+  assert.ok(res.length <= RUN_RESULT_CAP + 120);
+  assert.match(res, /… \[result cut at \d+ of \d+ chars — return less\]$/);
 });
 
 test('an unknown literal tool refuses the whole program and nothing ran', async () => {
@@ -225,7 +264,7 @@ test('a run result delivered twice is refused, and one without a token is refuse
   const { body } = await run(`
     const post = () => fetch(process.env.CC_RUN_URL + '/run-result', { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-cc-run-token': process.env.CC_RUN_TOKEN },
-      body: JSON.stringify({ result: '"early"', resultChars: 7, truncated: false }) });
+      body: JSON.stringify({ result: 'early', resultKind: 'text', resultChars: 5, truncated: false }) });
     const first = await post();
     const second = await post();
     const anon = await fetch(process.env.CC_RUN_URL + '/run-result', { method: 'POST',
@@ -235,17 +274,27 @@ test('a run result delivered twice is refused, and one without a token is refuse
   `);
   assert.equal(body.exitCode, 0, JSON.stringify(body));
   assert.deepEqual(JSON.parse(body.logs.trim().split('\n')[0]), [204, 409, 'RUN_RESULT_DELIVERED', 403]);
-  assert.equal(body.result, '"early"', 'the first delivery is the result, not the later return');
+  assert.equal(body.result, 'early', 'the first delivery is the result, not the later return');
 });
 
 test('a run-result body that is not the outcome shape is refused 400', async () => {
   const { body } = await run(`
-    const res = await fetch(process.env.CC_RUN_URL + '/run-result', { method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-cc-run-token': process.env.CC_RUN_TOKEN },
-      body: JSON.stringify({ result: 5 }) });
-    return res.status;
+    const bodies = [
+      { result: 5 },
+      { result: 'x', resultChars: 1, truncated: false },
+      { result: null, resultKind: 'text', resultChars: 0, truncated: false },
+      { result: 'x', resultKind: 'raw', resultChars: 1, truncated: false },
+    ];
+    const statuses = [];
+    for (const b of bodies) {
+      const res = await fetch(process.env.CC_RUN_URL + '/run-result', { method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-cc-run-token': process.env.CC_RUN_TOKEN },
+        body: JSON.stringify(b) });
+      statuses.push(res.status);
+    }
+    return statuses;
   `);
-  assert.equal(body.result, '400');
+  assert.deepEqual(JSON.parse(body.result), [400, 400, 400, 400]);
 });
 
 test('an anonymous caller is refused: run_code runs as a session', async () => {
@@ -291,7 +340,7 @@ test('a program\'s own oversize outcome posted with the token is re-capped at cc
   const { body } = await run(`
     await fetch(process.env.CC_RUN_URL + '/run-result', { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-cc-run-token': process.env.CC_RUN_TOKEN },
-      body: JSON.stringify({ result: 'x'.repeat(100000), resultChars: 1, truncated: false,
+      body: JSON.stringify({ result: 'x'.repeat(100000), resultKind: 'text', resultChars: 1, truncated: false,
         error: { name: 'N'.repeat(5000), message: 'm', code: 'C'.repeat(5000) } }) });
   `);
   assert.equal(body.truncated, true);
@@ -303,12 +352,12 @@ test('a run-result body past what the caps allow is refused 413 before it is par
   const { body } = await run(`
     const res = await fetch(process.env.CC_RUN_URL + '/run-result', { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-cc-run-token': process.env.CC_RUN_TOKEN },
-      body: JSON.stringify({ result: 'x'.repeat(2_000_000), resultChars: 1, truncated: false }) });
+      body: JSON.stringify({ result: 'x'.repeat(2_000_000), resultKind: 'text', resultChars: 1, truncated: false }) });
     console.log(res.status);
     return 'fallback';
   `);
   assert.equal(body.logs.trim().split('\n')[0], '413');
-  assert.equal(body.result, '"fallback"', 'the refused body delivered nothing, so the later one is the result');
+  assert.equal(body.result, 'fallback', 'the refused body delivered nothing, so the later one is the result');
 });
 
 test('a detached grandchild holding the pipes does not hold the call or its token past the run', async (t) => {
@@ -322,7 +371,7 @@ test('a detached grandchild holding the pipes does not hold the call or its toke
   const info = JSON.parse(body.logs.trim().split('\n')[0]);
   t.after(() => { try { process.kill(info.child, 'SIGKILL'); } catch { /* gone */ } });
   assert.ok(Date.now() - t0 < 10_000, 'returned long before the grandchild ended');
-  assert.equal(body.result, '"done"');
+  assert.equal(body.result, 'done');
   const res = await fetch(`${info.url}/tools/list_projects`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-cc-run-token': info.token }, body: '{}' });
   assert.equal(res.status, 403, 'the token was revoked with the run');
 });

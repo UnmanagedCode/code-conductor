@@ -52,6 +52,7 @@ export function assembleResult(r: ExecResult, deliveredRaw: RunOutcome | undefin
     truncated: delivered?.truncated ?? false,
     durationMs: r.durationMs,
   };
+  if (delivered && delivered.result !== null && delivered.resultKind) meta.resultKind = delivered.resultKind;
   if (delivered?.truncated) meta.resultChars = delivered.resultChars;
   if (logsTruncated) meta.logsTruncated = true;
   if (delivered?.error) meta.error = delivered.error;

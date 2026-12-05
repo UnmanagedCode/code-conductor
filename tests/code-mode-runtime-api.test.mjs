@@ -75,25 +75,68 @@ test('awaiting cc or a member never treats it as a thenable; symbol keys are und
   assert.equal(await cc, cc);
 });
 
-test('serializeOutcome: a value is its JSON text with its length', () => {
-  assert.deepEqual(serializeOutcome({ value: { a: [1] } }), { result: '{"a":[1]}', resultChars: 9, truncated: false });
+// Pins: a string crosses with no quotes or escapes, and resultChars counts the raw length.
+test('serializeOutcome: a string is its own text, verbatim', () => {
+  const s = 'a "b"\nc\\d — é 😀';
+  assert.deepEqual(serializeOutcome({ value: s }), { result: s, resultKind: 'text', resultChars: s.length, truncated: false });
 });
 
-test('serializeOutcome: no return value is a null result', () => {
-  assert.deepEqual(serializeOutcome({ value: undefined }), { result: null, resultChars: 0, truncated: false });
+// Pins: non-strings keep their encoding exactly; only a primitive string is text.
+test('serializeOutcome: any other value is its JSON text, kind json', async (t) => {
+  const rows = [
+    [{ a: [1] }, '{"a":[1]}'],
+    [[1, 'x'], '[1,"x"]'],
+    [42, '42'],
+    [true, 'true'],
+    [null, 'null'],
+    [new String('x'), '"x"'],
+  ];
+  for (const [value, text] of rows) {
+    await t.test(text, () => {
+      assert.deepEqual(serializeOutcome({ value }), { result: text, resultKind: 'json', resultChars: text.length, truncated: false });
+    });
+  }
 });
 
-test('serializeOutcome: a result over the cap is cut with a marker, truncated, and its full length', () => {
-  const o = serializeOutcome({ value: 'x'.repeat(RUN_RESULT_CAP + 500) });
-  const full = RUN_RESULT_CAP + 502;
-  assert.equal(o.truncated, true);
-  assert.equal(o.resultChars, full);
-  assert.ok(o.result.startsWith('"xxx'));
-  assert.ok(o.result.endsWith(`… [result cut at ${RUN_RESULT_CAP} of ${full} chars — return less]`));
+// Pins: '' is kept as a returned value.
+test('serializeOutcome: an empty string is an empty text result, not no result', () => {
+  assert.deepEqual(serializeOutcome({ value: '' }), { result: '', resultKind: 'text', resultChars: 0, truncated: false });
 });
 
+// Pins: no resultKind key when nothing was returned.
+test('serializeOutcome: no return value is a null result', async (t) => {
+  const rows = [['undefined', undefined], ['a function', () => 1], ['a symbol', Symbol('s')]];
+  for (const [name, value] of rows) {
+    await t.test(name, () => {
+      assert.deepEqual(serializeOutcome({ value }), { result: null, resultChars: 0, truncated: false });
+    });
+  }
+});
+
+// Pins: the cap and resultChars measure the text shown, per kind.
+test('serializeOutcome: a result over the cap is cut with a marker, truncated, and its full length', async (t) => {
+  await t.test('text', () => {
+    const o = serializeOutcome({ value: 'x'.repeat(RUN_RESULT_CAP + 500) });
+    const full = RUN_RESULT_CAP + 500;
+    assert.equal(o.truncated, true);
+    assert.equal(o.resultChars, full);
+    assert.equal(o.resultKind, 'text');
+    assert.ok(o.result.startsWith('xxx'));
+    assert.ok(o.result.endsWith(`… [result cut at ${RUN_RESULT_CAP} of ${full} chars — return less]`));
+  });
+  await t.test('json', () => {
+    const o = serializeOutcome({ value: ['x'.repeat(RUN_RESULT_CAP)] });
+    assert.equal(o.truncated, true);
+    assert.equal(o.resultChars, RUN_RESULT_CAP + 4);
+    assert.equal(o.resultKind, 'json');
+    assert.ok(o.result.startsWith('["xxx'));
+  });
+});
+
+// Pins: the raw cut is surrogate-safe. The 'a' prefix puts the cut inside a pair.
 test('serializeOutcome: a cut never splits a surrogate pair', () => {
-  const o = serializeOutcome({ value: '😀'.repeat(RUN_RESULT_CAP) });
+  const o = serializeOutcome({ value: 'a' + '😀'.repeat(RUN_RESULT_CAP) });
+  assert.equal(o.truncated, true);
   assert.doesNotMatch(o.result, /[\ud800-\udbff](?![\udc00-\udfff])/);
 });
 

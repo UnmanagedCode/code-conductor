@@ -799,7 +799,10 @@ function parseRunOutcome(v: unknown): RunOutcome | null {
   if (!(v.result === null || typeof v.result === 'string')) return null;
   if (typeof v.resultChars !== 'number' || !Number.isInteger(v.resultChars) || v.resultChars < 0) return null;
   if (typeof v.truncated !== 'boolean') return null;
+  // A kind names how a returned value is encoded, so it rides with a result and only then.
+  if (v.result === null ? v.resultKind !== undefined : !(v.resultKind === 'text' || v.resultKind === 'json')) return null;
   const outcome: RunOutcome = { result: v.result, resultChars: v.resultChars, truncated: v.truncated };
+  if (v.resultKind !== undefined) outcome.resultKind = v.resultKind;
   if (v.error !== undefined) {
     const e = v.error;
     if (!isRecord(e) || typeof e.name !== 'string' || typeof e.message !== 'string') return null;
@@ -1031,7 +1034,7 @@ export function buildMcpRouter(
     if (!pre) return;
     if (pre.token === null) { restFault(res, 403, 'RUN_TOKEN_INVALID', `a run result needs the ${RUN_TOKEN_HEADER} header`); return; }
     const outcome = parseRunOutcome(req.body);
-    if (!outcome) { restFault(res, 400, 'ARGS_INVALID', 'the run result body is not {result, resultChars, truncated, error?}'); return; }
+    if (!outcome) { restFault(res, 400, 'ARGS_INVALID', 'the run result body is not {result, resultKind?, resultChars, truncated, error?}'); return; }
     const status = runs.deliver(pre.token, outcome);
     if (status === 'delivered') { restFault(res, 409, 'RUN_RESULT_DELIVERED', 'this run already delivered its result'); return; }
     if (status === 'unknown') { restFault(res, 403, 'RUN_TOKEN_INVALID', 'the run token is unknown or spent'); return; }

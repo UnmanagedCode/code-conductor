@@ -261,7 +261,7 @@ test('a spawn inside run_code queues no nudge; a direct spawn by the same caller
   }, { caller, toolUseId: 'toolu_run_code_R' });
   assert.equal(r.exitCode, 0, JSON.stringify(r));
   assert.equal(r.error, undefined, JSON.stringify(r));
-  const workerSid = JSON.parse(r.result);
+  const workerSid = r.result;
   assert.ok(instForSession(instances, workerSid), 'the in-script spawn really started a worker');
 
   assert.deepEqual(await postHook(instId, 'toolu_run_code_R', 'mcp__code-conductor__run_code'), {});
