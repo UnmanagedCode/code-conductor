@@ -84,8 +84,46 @@ Load both in the page's `<head>`:
 
   When the dock shows, it opens there; otherwise cc sets the hash as the browser would have. The page sees the result as `navigate`/`popstate` or a reload, as before. Any other link (another target, host, path, search or hash, one the page already handled) is left to the browser. **Limitation:** a modified or middle click on a `cc.internal` link inside a plugin page stays the browser's and reaches the dead host.
 - **The id needs no encoding** (a slug). The subpath is used verbatim, so percent-encode query values as the page's own parser expects.
-- **Rejected `cc.internal` links render as literal text** (`viewLinkHash`, `web/src/state/route.ts`): one naming no linkable view, a plugin link whose frame URL would leave `/plugins/<id>/` (dot segments), a non-root path, a search, or userinfo — however spelled, protocol-relative `//cc.internal/…` included. An explicit link reads `[label](href)`, an autolink its bare URL. A lookalike host (`cc.internal.evil.com`, `cc.internal@evil.com`, `cc.internal.`, `cc.internal:8080`) is an ordinary new-tab link.
+- **Rejected `cc.internal` links render as literal text** (`viewLinkHash`, `web/src/state/route.ts`): one naming no linkable view and no `#open/` link (next section), a plugin link whose frame URL would leave `/plugins/<id>/` (dot segments), a non-root path, a search, or userinfo — however spelled, protocol-relative `//cc.internal/…` included. An explicit link reads `[label](href)`, an autolink its bare URL. A lookalike host (`cc.internal.evil.com`, `cc.internal@evil.com`, `cc.internal.`, `cc.internal:8080`) is an ordinary new-tab link.
 - `http://cc.internal/#settings[/<section>]` and `http://cc.internal/#costs` also open in-app. `#session=`, `#review` and `#commits` are not link targets.
+
+### Open links (`#open/<kind>/`)
+
+An open link names **the thing**, not the plugin that shows it. cc resolves it, asks every plugin that declared the kind (`handles`, [plugins/manifest.md](plugins/manifest.md) → `handles`) whether it will open it, and then opens the one willing handler, shows a picker, or shows a toast. **Prefer `#open/file/` over a plugin link to name a file**: it works whichever editor plugin the user has, and without one it degrades to a toast instead of the plugin error overlay. Old `#plugin/…` links (`#plugin/code-editor/?ccPath=…`) keep working unchanged.
+
+- **Form:** `http://cc.internal/#open/<kind>/?<query>`; also the bare `#open/<kind>/?…` and cc's own page URL + that hash. The host rules are the deep-link rules above (exact host, path `/`, no search, no userinfo). The `?` belongs to the hash.
+- **Grammar:** `#open/` + `<kind>` (up to the next `/`) + `/` + an optional `?<query>`. A missing trailing `/`, a `?` inside the kind or any extra path segment is malformed (a toast says so). Parsed by `ccLinkIntent` (`web/src/state/route.ts`).
+- **Kinds** are cc's registry, `LINK_KINDS` in `shared/linkKinds.ts`; `file` is the only one. A plugin cannot invent a kind.
+- **Encoding:** the query is form-urlencoded (`URLSearchParams`). Build it with `URLSearchParams` or `encodeURIComponent`; a literal `+` must be `%2B` (a bare `+` reads as a space).
+- **Strict:** an unknown param, or one given twice, makes the link invalid, and the toast names it.
+
+**`file` params** (`fileKind` in `shared/linkKinds.ts`):
+
+| Param | Rule |
+|---|---|
+| `project` | optional; a project name |
+| `worktree` | optional; requires `project`; a worktree name (the dir name or the bare slug) |
+| `path` | required, non-empty, no NUL. With `project`: relative (no leading `/`, no drive letter), `/`-separated, and it must not climb above the root (`..` read lexically). Without `project`: absolute on cc's host |
+| `line` | optional; integer ≥ 1 |
+| `endLine` | optional; requires `line`; integer ≥ `line` |
+| `col` | optional; requires `line`; integer ≥ 1 |
+| `endCol` | optional; requires `col`; integer ≥ 1, and ≥ `col` when the range is one line (`endLine` absent or equal to `line`) |
+
+- Examples: `http://cc.internal/#open/file/?project=demo&worktree=feature&path=src%2Fa.ts&line=12&endLine=20`, `http://cc.internal/#open/file/?path=%2Fhome%2Fme%2Fnotes.md`.
+- **Selection** is a line range; `col`/`endCol` are carried to the handler, which may ignore them.
+- **Resolution** (server-side, `resolveFileTarget` in `src/links/fileTarget.ts`):
+  - with `project` (and `worktree`): that checkout; an unknown project or worktree is a toast (`PROJECT_UNKNOWN` / `WORKTREE_UNKNOWN`), never the overlay;
+  - an absolute path without `project`: matched to the deepest local project or registered worktree containing it (a worktree beats its parent, a nested project its container), then resolved exactly as the explicit spelling would be;
+  - an absolute path inside no project: opened with no project. Containment is lexical: symlinks are not followed and the file need not exist.
+- **What happens on a click** (a plain click in the transcript or in a plugin page; the picker and toasts always render over cc, never inside the iframe):
+  - no plugin declares the kind, or none is willing: a toast, and the link's label (`<path>:<line>[-<endLine>]`) is copied to the clipboard. The current view is untouched;
+  - one willing plugin: opened directly, with no UI;
+  - two or more: an **Open file with…** picker listing exactly the willing ones, every time (no remembered choice);
+  - the handler's answer either routes to its own page (shown like a plugin link: in the dock while it shows, else the full view) or handles the link itself.
+  - A step still running after `LINK_PENDING_TOAST_MS` (a cold-starting backend) shows an "Opening …" toast.
+- **Limitations:**
+  - an `#open/` hash is consumed only when a page first loads (a Ctrl- or middle-click on a transcript link opens a new tab there); one typed into the address bar of a tab already open does nothing;
+  - a modified or middle click on a `cc.internal` link inside a plugin page still reaches the dead host (as for deep links above).
 
 ## Session awareness (optional)
 

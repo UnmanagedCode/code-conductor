@@ -18,9 +18,10 @@
 
 - [WebSocket event payloads](protocol/ws-events.md#websocket-event-payloads)
 
-## [rest.md](protocol/rest.md) — error bodies, caching, and the project and session endpoints
+## [rest.md](protocol/rest.md) — error bodies, caching, the project and session endpoints, and the link dispatch
 
 - [REST endpoints](protocol/rest.md#rest-endpoints)
+- [Links](protocol/rest.md#links) — `/api/links/*`, the `#open/<kind>/` link dispatch
 
 ## [rest-instances.md](protocol/rest-instances.md) — instance, worktree, commit and admin endpoints, event paging and lineage
 
