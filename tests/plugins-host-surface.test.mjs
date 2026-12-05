@@ -23,6 +23,7 @@ const PUBLIC_MEMBERS = [
   'enable',
   'ensureStarted',
   'init',
+  'linkHandlers',
   'list',
   'notices',
   'playbooks',

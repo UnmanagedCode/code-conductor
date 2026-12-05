@@ -1062,6 +1062,7 @@ export function createPluginHost(opts: {
     claudePluginDirs: contributions.claudePluginDirs,
     runCodeModule: contributions.runCodeModule,
     runCodeMembers: contributions.runCodeMembers,
+    linkHandlers: contributions.linkHandlers,
     reportUpstreamFailure, setServerPort, stopAll, backendLog,
     notices: store.notices,
   };

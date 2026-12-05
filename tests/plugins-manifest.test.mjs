@@ -701,6 +701,56 @@ test('menuItems: one bad entry invalidates the whole manifest', () => {
   assertRefused(r, /menuItems\[2\]\.path/);
 });
 
+// ── handles ────────────────────────────────────────────────────────────────
+
+const be = { backend: { start: 'x' } };
+const handle = (over = {}) => ({ kind: 'file', endpoint: '/api/cc-open', ...over });
+const handlesErrs = (handles, extra = be) => validateManifest(base({ ...extra, handles })).errors ?? [];
+
+// PINS: a valid `handles` survives normalization as exactly [{kind, endpoint}].
+test('handles: a valid declaration survives on the manifest', () => {
+  const r = validateManifest(base({ ...be, handles: [handle()] }));
+  assert.equal(r.errors, undefined);
+  assert.deepEqual(r.manifest.handles, [{ kind: 'file', endpoint: '/api/cc-open' }]);
+});
+
+// PINS: absent `handles` leaves the key off the normalized manifest.
+test('handles: absent → key omitted', () => {
+  assert.equal('handles' in validateManifest(base(be)).manifest, false);
+});
+
+// PINS: a kind cc's registry does not list makes the plugin invalid — a plugin cannot invent a kind.
+test('handles: an unknown kind is refused, naming the registry', () => {
+  for (const kind of ['folder', 'File', '', 5, undefined, 'hasOwnProperty']) {
+    const r = validateManifest(base({ ...be, handles: [handle({ kind })] }));
+    assert.equal(r.manifest, undefined, String(kind));
+    assert.ok(r.errors.includes("'handles[0].kind' must be one of: file"), JSON.stringify(r.errors));
+  }
+});
+
+// PINS: each documented refusal, one row per error.
+test('handles: bad shapes are refused with their documented errors', () => {
+  for (const v of ['x', null, {}, []]) assert.ok(handlesErrs(v).includes("'handles' must be a non-empty array"), JSON.stringify(v));
+  assert.ok(handlesErrs([handle()], {}).includes("'handles' requires 'backend'"));
+  for (const v of ['x', null, []]) assert.ok(handlesErrs([handle(), v]).includes("'handles[1]' must be an object"), JSON.stringify(v));
+  assert.ok(handlesErrs([handle({ label: 'x' })]).includes("unknown key 'handles[0].label'"));
+  assert.ok(handlesErrs([handle(), handle({ endpoint: '/other' })]).includes("duplicate handles kind 'file'"));
+  assert.ok(!handlesErrs([handle()]).some(e => e.startsWith('duplicate')));
+});
+
+// PINS: the endpoint follows the menuItems path rule, under its own label.
+test('handles: endpoint must be a safe /-led backend path', async (t) => {
+  for (const endpoint of ['api', '', '//evil.com/x', '/a//b', '/..', '/a/./b', '/a?x=1', '/a#x', '/a%2Fb', '/a b', 'https://x', 5, undefined, '/' + 'a'.repeat(MENU_PATH_MAX)]) {
+    await t.test(JSON.stringify(endpoint)?.slice(0, 40) ?? 'undefined', () => {
+      const errs = handlesErrs([handle({ endpoint })]);
+      assert.ok(errs.some(e => e.startsWith("'handles[0].endpoint' must be a '/'-led path on the backend")), JSON.stringify(errs));
+    });
+  }
+  for (const endpoint of ['/', '/api/cc-open', '/' + 'a'.repeat(MENU_PATH_MAX - 1)]) {
+    assert.deepEqual(handlesErrs([handle({ endpoint })]), [], endpoint);
+  }
+});
+
 const member = (over = {}) => ({
   name: 'connect', description: 'Connect to a thing.',
   inputSchema: { type: 'object', properties: { name: { type: 'string' } } },

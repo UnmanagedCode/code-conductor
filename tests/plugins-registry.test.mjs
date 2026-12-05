@@ -1358,3 +1358,34 @@ test('a throwing platform.commandFor is that plugin\'s 502 start failure, not a 
     await env.restore();
   }
 });
+
+// PINS: linkHandlers(kind) lists exactly the enabled + `ok` plugins declaring that kind, in catalog order, with the
+// picker's fields — a disabled, invalid, conflict-losing or non-declaring plugin is never asked.
+test('linkHandlers(kind): enabled + ok declarers only, in catalog order', async () => {
+  const env = await makePluginRoot();
+  try {
+    const fixture = await readFixtureManifest();
+    const { mcp: _mcp, ...plain } = fixture;
+    const handles = [{ kind: 'file', endpoint: '/api/cc-open' }];
+    await env.addPluginProject('aopen', { manifest: { ...plain, id: 'link-a', name: 'Link A', handles } });
+    await env.addPluginProject('bdup', { manifest: { ...plain, id: 'link-a', name: 'Dup', handles: [{ kind: 'file', endpoint: '/dup' }] } });
+    await env.addPluginProject('cdisabled', { manifest: { ...plain, id: 'link-c', handles } });
+    await env.addPluginProject('dinvalid', { manifest: { ...plain, id: 'link-d', handles: [{ kind: 'folder', endpoint: '/x' }] } });
+    await env.addPluginProject('eother', { manifest: { ...plain, id: 'link-e' } });
+    await env.addPluginProject('fopen', { manifest: { ...plain, id: 'link-f', name: 'Link F', frontend: { path: '/', navLabel: 'F', icon: 'package' }, handles: [{ kind: 'file', endpoint: '/f' }] } });
+    const host = createPluginHost();
+    const rows = await host.list();
+    assert.equal(rows.find(r => r.project === 'bdup').state, 'conflict');
+    assert.equal(rows.find(r => r.project === 'dinvalid').state, 'invalid');
+    for (const id of ['link-a', 'link-e', 'link-f']) await host.enable(id);
+    assert.deepEqual(host.linkHandlers('file'), [
+      { id: 'link-a', name: 'Link A', navLabel: 'Fake', icon: null, endpoint: '/api/cc-open' },
+      { id: 'link-f', name: 'Link F', navLabel: 'F', icon: 'package', endpoint: '/f' },
+    ]);
+    await host.disable('link-a');
+    assert.deepEqual(host.linkHandlers('file').map(h => h.id), ['link-f']);
+    assert.deepEqual(host.linkHandlers('folder'), []);
+  } finally {
+    await env.restore();
+  }
+});
