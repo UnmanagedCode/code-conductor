@@ -20,7 +20,7 @@ import { AppSwitcher, exitToConductor } from './AppSwitcher';
 import { appLabel, catalogStore, hashMirror, overlayStore, pluginFrames } from './plugins';
 import { useCatalogRead } from './useCatalogRead';
 import { DOCK_PANEL_DEFAULT_WIDTH, DOCK_PANEL_MIN_WIDTH, DOCK_RAIL_WIDTH, dockLayout, maxPanel } from './dockLayout';
-import { collapseFullView, DOCK_WIDTH_STORAGE_KEY, dockBesideStore, dockCollapsedStore, dockFullView, dockModeStore, dockMirror, dockStore, expandDock, followFrameLink, setDockCollapsed } from './dock';
+import { collapseFullView, DOCK_WIDTH_STORAGE_KEY, dockBesideStore, dockCollapsedStore, dockFullView, dockModeStore, dockMirror, dockStore, expandDock, followFrameCcLink, setDockCollapsed } from './dock';
 import { cn } from '@/lib/utils';
 
 /** The main row's content width, from its ResizeObserver; null until the first measurement. */
@@ -88,7 +88,7 @@ export function PluginView() {
 
   React.useLayoutEffect(() => {
     pluginFrames.attach(hostRef.current);
-    pluginFrames.setLinkHandler(followFrameLink);
+    pluginFrames.setLinkHandler(followFrameCcLink);
     return () => { pluginFrames.attach(null); pluginFrames.setLinkHandler(null); };
   }, []);
 

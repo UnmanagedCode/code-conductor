@@ -25,19 +25,21 @@
 // dock's saved subpath in split — so whatever names the frame's place always
 // reads where the frame is, and an outside change back to an earlier subpath
 // still reads as a change; an outside subpath change is forwarded as `navigate`.
-// `openLink` (a link to cc the page's bridge caught; its `href` judged by `viewLinkHash`) goes to the link handler
-// (dock.ts `followFrameLink`).
+// `openLink` (a link to cc the page's bridge caught; its `href` a view by `viewLinkHash` or an `#open/` link by
+// `ccLinkIntent`) goes to the link handler (dock.ts `followFrameCcLink`).
 // `ready` and the id-carrying session calls (`openSession` / `sendPrompt` / `setChip` / `clearChip`) from
 // any known frame go to the BridgeHandler (pluginSession.ts); `broadcast` posts
 // to every frame, hidden resident ones included.
 import { appUrl } from '@shared/appUrl';
 import { ApiError, apiFetch, apiResponse, readApiBody } from '@shared/http';
 import { createSignal, createStore } from '@/state/createStore';
-import { replaceHash, viewLinkHash } from '@/state/route';
+import { ccLinkIntent, replaceHash, viewLinkHash, type LinkIntent } from '@/state/route';
 
 export type PluginTarget = { id: string; subpath: string };
 /** Where the shown frame's own navigation is recorded. */
 export type RouteMirror = (id: string, path: string) => void;
+/** A link to cc a plugin page's bridge caught: a view hash, or an `#open/` link to dispatch. */
+export type FrameCcLink = { kind: 'view'; hash: string } | { kind: 'open'; intent: LinkIntent };
 
 /** The full view's mirror: the frame's route is the hash. */
 export const hashMirror: RouteMirror = (id, path) => {
@@ -76,7 +78,7 @@ class PluginFrames {
   private token = 0;
   private mirror: RouteMirror = hashMirror;
   private handler: BridgeHandler | null = null;
-  private linkHandler: ((hash: string) => void) | null = null;
+  private linkHandler: ((link: FrameCcLink) => void) | null = null;
   readonly resident = new Map<string, Record_>();
 
   constructor() {
@@ -91,7 +93,7 @@ class PluginFrames {
     this.handler = h;
   }
 
-  setLinkHandler(h: ((hash: string) => void) | null) {
+  setLinkHandler(h: ((link: FrameCcLink) => void) | null) {
     this.linkHandler = h;
   }
 
@@ -293,8 +295,11 @@ class PluginFrames {
     }
     // A link the page's bridge caught: honoured only from the shown frame, and only an href a transcript link may open.
     if (d.type === 'openLink') {
-      const hash = active && typeof d.href === 'string' ? viewLinkHash(d.href) : null;
-      if (hash) this.linkHandler?.(hash);
+      if (!active || typeof d.href !== 'string') return;
+      const hash = viewLinkHash(d.href);
+      const intent = hash ? null : ccLinkIntent(d.href);
+      if (hash) this.linkHandler?.({ kind: 'view', hash });
+      else if (intent) this.linkHandler?.({ kind: 'open', intent });
       return;
     }
     const reply = (m: unknown) => (ev.source as Window).postMessage(m, location.origin);

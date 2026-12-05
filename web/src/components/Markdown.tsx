@@ -37,7 +37,7 @@ function components(text: string): Components {
     a: ({ node, href, children }) => {
       if (href == null) return literal(node, children);
       const link = classifyLink(href);
-      if (link.kind === 'view') return <a href={link.hash}>{children}</a>;
+      if (link.kind === 'view' || link.kind === 'open') return <a href={link.hash}>{children}</a>;
       if (link.kind === 'literal') return literal(node, children);
       return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
     },
@@ -57,9 +57,9 @@ function RawSource({ text }: { text: string }) {
  * Markdown (CommonMark + GFM) through react-markdown: raw HTML shows as its literal source, links and images pass the
  * scheme allow-lists in markdown/safeUrl.ts, and a code block at any depth carries a Copy button. Styled by the `.md`
  * rules in index.css. Links to cc (`http://cc.internal/#…`, cc's own page) follow the app's policy (viewLinks.ts): a cc
- * view opens in the same tab, any other renders as literal text. `inlineEnd` adds a slot at the inline end of the last
- * line of prose holding the nearest MarkdownInlineEnd value. Never throws: a failed render shows the raw source, as does
- * a document past MAX_SIZE or MAX_NESTING (markdown/guard.ts), which is never parsed.
+ * view or an `#open/` link opens in the same tab, any other renders as literal text. `inlineEnd` adds a slot at the
+ * inline end of the last line of prose holding the nearest MarkdownInlineEnd value. Never throws: a failed render shows
+ * the raw source, as does a document past MAX_SIZE or MAX_NESTING (markdown/guard.ts), which is never parsed.
  */
 export const Markdown = React.memo(function Markdown({
   text, className, inlineEnd = false,

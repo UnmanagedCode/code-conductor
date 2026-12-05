@@ -2,13 +2,14 @@
 // naming a cc view opens it in the same tab with one history entry; any other link cc owns renders as literal text;
 // every other link is unchanged.
 import '@/test/browserHash';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { Markdown } from './Markdown';
 import { classifyLink } from './viewLinks';
 import { routeStore, syncRoute } from '@/state/route';
 import { clickLink } from '@/test/linkClick';
 import { settle } from '@/test/settle';
+import { routeFetch } from '@/test/routeFetch';
 
 const ANCHOR = '#session=sess-1';
 
@@ -211,5 +212,56 @@ describe('links on cc\'s own origin that are not its page', () => {
     expect(a.getAttribute('rel')).toBe('noopener noreferrer');
     expect(clickLink(a)).toBe(false);
     expect(view().view).toBe('session');
+  });
+});
+
+describe('#open links in markdown', () => {
+  const OPEN = '#open/file/?project=p&path=src%2Fa.ts&line=3';
+  const answers = () => routeFetch({
+    'POST /api/links/query': () => ({ json: { target: {}, label: 'src/a.ts:3', asked: 1, handlers: [{ id: 'a', name: 'A', navLabel: null, icon: null }] } }),
+    'POST /api/links/open': () => ({ json: { result: 'handled' } }),
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  // Pins: an `#open/` link (bare or cc.internal) renders as a same-tab link to its in-app hash, so a middle-click opens cc there.
+  it.each([OPEN, `http://cc.internal/${OPEN}`])('%s renders as an in-app link', (source) => {
+    render(<Markdown text={`[Open](${source})`} />);
+    const a = screen.getByRole('link', { name: 'Open' });
+    expect(a.getAttribute('href')).toBe(OPEN);
+    expect(a.hasAttribute('target')).toBe(false);
+  });
+
+  // Pins: a plain click dispatches the link (the server is asked with its params) with no route change and no history entry.
+  it('a plain click dispatches, with no route or history change', async () => {
+    const calls = answers();
+    render(<Markdown text={`[Open](${OPEN})`} />);
+    const before = history.length;
+    expect(clickLink(screen.getByRole('link', { name: 'Open' })), 'handled in-app').toBe(true);
+    await settle();
+    expect(calls.map((c) => c.url)).toEqual(['/api/links/query', '/api/links/open']);
+    expect(calls[0].body).toEqual({ verb: 'open', kind: 'file', params: { project: 'p', path: 'src/a.ts', line: '3' } });
+    expect(history.length).toBe(before);
+    expect(location.hash).toBe(ANCHOR);
+    expect(view().view).toBe('session');
+  });
+
+  // Pins: a modified or non-primary click on an `#open/` link is the browser's: not prevented, nothing dispatched.
+  it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])('a click with %j is left to the browser', async (init) => {
+    const calls = answers();
+    render(<Markdown text={`[Open](${OPEN})`} />);
+    expect(clickLink(screen.getByRole('link', { name: 'Open' }), init)).toBe(false);
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  // Pins: the old hardwired code-editor link still opens the plugin view exactly as before.
+  it('#plugin/code-editor/?ccPath=… still opens the plugin view', () => {
+    render(<Markdown text="[Open](http://cc.internal/#plugin/code-editor/?ccPath=a&ccLine=3)" />);
+    const a = screen.getByRole('link', { name: 'Open' });
+    expect(a.getAttribute('href')).toBe('#plugin/code-editor/?ccPath=a&ccLine=3');
+    const before = history.length;
+    expect(clickLink(a)).toBe(true);
+    expect(view()).toMatchObject({ view: 'plugin', pluginId: 'code-editor', pluginPath: '?ccPath=a&ccLine=3' });
+    expect(history.length).toBe(before + 1);
   });
 });

@@ -78,6 +78,9 @@ export const toast = {
     sonnerToast.error(title, { description, duration: 8000 });
   },
   info: (title: string, description?: string) => sonnerToast(title, { description }),
+  /** A spinner toast that stays until `dismiss(id)`. */
+  loading: (title: string): string | number => sonnerToast.loading(title),
+  dismiss: (id: string | number) => { sonnerToast.dismiss(id); },
   warning: (title: string, description?: string, opts?: { id?: string }) => {
     if (description === VIEW_ONLY_MESSAGE && !opts?.id) return;
     sonnerToast.warning(title, { description, duration: 8000, ...opts });

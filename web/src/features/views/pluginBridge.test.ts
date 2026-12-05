@@ -451,6 +451,14 @@ describe('plugin links', () => {
       expect(opened(b.posted)).toEqual([[{ cc: 1, type: 'openLink', href: posted }, 'http://h']]);
     });
 
+    // Pins: an `#open/` link on cc.internal is claimed like any cc link, whatever its target, and posted with its full href.
+    it.each(['_blank', null, '_self', '_top', '_parent'])('an #open/file link with target %j is claimed and posted as openLink', (target) => {
+      const b = hosted();
+      const href = 'http://cc.internal/#open/file/?project=p&path=src%2Fa.ts&line=3';
+      expect(b.click(anchor(href, target)).prevented).toBe(true);
+      expect(opened(b.posted)).toEqual([[{ cc: 1, type: 'openLink', href }, 'http://h']]);
+    });
+
     // Pins: a cc.internal link never navigates to the dead host, even one cc will reject.
     it('a cc.internal link cc will reject is still prevented and posted', () => {
       const b = hosted();

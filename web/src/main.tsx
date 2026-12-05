@@ -21,6 +21,7 @@ import { readPageFocus } from '@/app/focus';
 import { readPageEmbed, startHostChannel } from '@/app/hostChannel';
 import { startFocusHost } from '@/app/focusHost';
 import { startSidebarHost } from '@/features/sidebar/hostActive';
+import { consumeOpenHash } from '@/features/links/bootHash';
 
 // Before the first render, so a page marked `?focus=<sid>` never paints a sidebar.
 readPageFocus();
@@ -34,6 +35,8 @@ createRoot(document.getElementById('root')!).render(
 );
 
 startViewOnlyNotice();
+// Before the controller can write a session anchor over an `#open/` hash a new tab was opened at.
+consumeOpenHash();
 void loadCapabilities();
 startController();
 void loadModels();
