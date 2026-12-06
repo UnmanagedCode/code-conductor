@@ -12,7 +12,7 @@ import { LogoTile, Wordmark } from '@/components/logo/Logo';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
 import { closeView, useRoute } from '@/state/route';
-import { useHostViews, useSidebarPage, useThemeToggleShown } from '@/state/embed';
+import { useHostViews, useSidebarPage, useThemeToggleShown, type EmbedLens } from '@/state/embed';
 import { useViewOnly } from '@/state/viewOnly';
 import { closeSidebarOnMobile, setLens, uiStore } from '@/app/ui';
 import { themeStore, toggleTheme } from '@/app/theme';
@@ -42,6 +42,9 @@ import './reveal';
 import './filterFallback';
 // Side-effect import: the session-list loader the text filter drives.
 import './sessionSearch';
+
+/** The lens names: the switcher's tabs and, on a single-lens page, the label standing in for them. */
+const LENS_LABELS: Record<EmbedLens, string> = { conductors: 'Conductors', projects: 'Projects' };
 
 function HeaderButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -149,11 +152,15 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
           <Tabs value={lens} onValueChange={(v) => setLens(v as 'conductors' | 'projects')} className="min-w-0 flex-1">
             <TabsList className="w-full">
               {/* Below 360px (a host's narrow panel) the tabs give up padding so both labels fit beside the ≡ button. */}
-              <TabsTrigger value="conductors" className="max-[360px]:px-1">Conductors</TabsTrigger>
-              <TabsTrigger value="projects" className="max-[360px]:px-1">Projects</TabsTrigger>
+              <TabsTrigger value="conductors" className="max-[360px]:px-1">{LENS_LABELS.conductors}</TabsTrigger>
+              <TabsTrigger value="projects" className="max-[360px]:px-1">{LENS_LABELS.projects}</TabsTrigger>
             </TabsList>
           </Tabs>
-        ) : <div className="flex-1" />}
+        ) : (
+          <div className="min-w-0 flex-1 truncate text-[10px] font-semibold tracking-wide text-muted-foreground uppercase" data-lens-label>
+            {LENS_LABELS[lens]}
+          </div>
+        )}
         <DropdownMenu modal={false}>
           <Hint label="Project actions">
             <DropdownMenuTrigger asChild>
