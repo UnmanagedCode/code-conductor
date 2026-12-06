@@ -56,9 +56,11 @@ test('a topic deleted while create() runs leaves the conductor in Other and the 
 });
 
 test('a topics store that cannot be written during the spawn leaves the conductor in Other, the spawn succeeds and the warning carries the error',
-  { skip: process.getuid?.() === 0 && 'root ignores directory permissions' }, async () => {
+  { skip: (process.platform === 'win32' && 'chmod 0o555 on a directory does not stop file creation on Windows')
+      || (process.getuid?.() === 0 && 'root ignores directory permissions') }, async () => {
   const t = await createTopic({ name: 'A', color: 'orange' });
   const store = orchStoreRoot();
+  const mode = (await fs.stat(store)).mode & 0o7777;
   const spawned = { id: 'i-rofs', sessionId: 'dddddddd-0000-4000-8000-000000000004' };
   // The store dir turns read-only once the pre-check has passed: the membership write fails EACCES.
   const manager = { create: async () => { await fs.chmod(store, 0o555); return spawned; } };
@@ -67,7 +69,7 @@ test('a topics store that cannot be written during the spawn leaves the conducto
   console.warn = (...a) => { warns.push(a.map(x => x instanceof Error ? `${x.code} ${x.message}` : String(x)).join(' ')); };
   let inst;
   try { inst = await spawnFromBody(manager, newConductorSpawnBody('code', t.id)); }
-  finally { console.warn = origWarn; await fs.chmod(store, 0o755); }
+  finally { console.warn = origWarn; await fs.chmod(store, mode).catch(() => {}); }
   assert.equal(inst, spawned);
   _resetTopicsCacheForTest();
   assert.deepEqual(readTopics().members, {});
