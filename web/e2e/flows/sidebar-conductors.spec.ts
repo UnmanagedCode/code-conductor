@@ -80,8 +80,8 @@ test("conductor rows: titled and untitled labels, live and idle chips, block bar
   });
 });
 
-test("a conductor row's ⋮ shows on hover, and each row label stays readable and truncates while the ago label, ↑, × and ⋮ stay inside the row", async ({ page, cc, ui, uniq }) => {
-  // Invariant: an inactive conductor row's Conductor menu trigger is hidden until hover on a pointer device and shown on hover; the conductor title, a tree worker's label column and a session row's label keep a non-zero width and text height and truncate when long; ago, ↑, × and the ⋮ stay inside the row, even beside an overflowing label.
+test("a conductor row's ⋮ shows on hover, and each row label stays readable and truncates while the time and ⋮ stay inside the row", async ({ page, cc, ui, uniq }) => {
+  // Invariant: an inactive conductor row's Conductor menu trigger is hidden until hover on a pointer device and shown on hover; the conductor title, a tree worker's label and a session row's label keep a non-zero width and text height and truncate when long; each row has exactly one time and one ⋮, inside the row, even beside an overflowing label.
   test.setTimeout(180_000);
   const P = uniq('rows');
   await createProject(cc, P);
@@ -108,7 +108,8 @@ test("a conductor row's ⋮ shows on hover, and each row label stays readable an
     await expect(ui.sessionClose(row), 'the close lives in the menu, not on the row').toHaveCount(0);
     const menu = ui.conductorMenu(row);
     await expect(menu).toHaveCount(1);
-    const op = () => menu.evaluate((e) => getComputedStyle(e).opacity);
+    // Overlay mode fades the ⋮'s column wrapper, not the button.
+    const op = () => menu.evaluate((e) => getComputedStyle(e.closest('[data-kebab-mode]')!).opacity);
     if (desktop()) {
       await page.mouse.move(1, 1);
       await expect.poll(op).toBe('0');
@@ -132,12 +133,7 @@ test("a conductor row's ⋮ shows on hover, and each row label stays readable an
     expect(cL.label.truncated, 'fixture: the conductor title overflows').toBe(true);
     expect(hL.label.truncated, 'fixture: the session label overflows').toBe(true);
     const byPart = (l: typeof cL) => l.fixed.map((f) => ({ part: f.part, inside: f.inside })).sort((x, y) => x.part.localeCompare(y.part));
-    expect(byPart(cL)).toEqual([{ part: 'ago', inside: true }, { part: 'menu', inside: true }]);
-    expect(byPart(wL)).toEqual([{ part: 'ago', inside: true }, { part: 'persist', inside: true }]);
-    expect(byPart(hL)).toEqual([
-      { part: 'ago', inside: true },
-      { part: 'close', inside: true },
-      { part: 'persist', inside: true },
-    ]);
+    // One time and one ⋮ per row, conductor, tree worker and session alike: every row action lives in its ⋮.
+    for (const l of [cL, wL, hL]) expect(byPart(l)).toEqual([{ part: 'ago', inside: true }, { part: 'menu', inside: true }]);
   });
 });

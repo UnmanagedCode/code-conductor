@@ -46,9 +46,9 @@ async function confirmShown(page: Page, title: RegExp, what: string) {
   await expect(dialog).toBeHidden();
 }
 
-// Invariant: Enter and Space on a button beside a row's open target run that button — its confirm opens, its caret toggles,
-// its stop lands — and never open the row's session; Enter and Space on the row's own button open it; no sidebar control
-// sits inside another (a nested control is presentational inside an ARIA button).
+// Invariant: Enter and Space on a control beside a row's open target run that control — its ⋮ opens and the item it picks
+// runs (its confirm opens, its stop lands), its caret toggles — and never open the row's session; Enter and Space on the
+// row's own button open it; no sidebar control sits inside another (a nested control is presentational inside an ARIA button).
 export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
   test.setTimeout(180_000);
   const P = label('rows');
@@ -67,27 +67,36 @@ export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
   await next.open(page);
   const sb = nextSidebar(page);
 
-  await test.step('Projects lens: ↑ and × on a live normal row confirm, Stop on a live row stops it, and none opens its session', async () => {
+  /** Opens `r`'s `menu` ⋮ with `key`, checks it opened nothing, then runs `item` with `key`. */
+  const viaMenu = async (r: Locator, menu: string, sid: string, item: string, key: Key, what: string) => {
+    await press(page, r.getByRole('button', { name: menu }), key);
+    const entry = page.getByRole('menuitem', { name: item });
+    await expect(entry, `${what}: the menu opens`).toBeVisible();
+    await notOpened(page, r, sid, `${what} (menu open)`);
+    await press(page, entry, key);
+  };
+
+  await test.step("Projects lens: the session ⋮'s Make persistent and Archive confirm, its Stop stops a live row, and none opens its session", async () => {
     const row = await next.sessionRow(page, P, normal.sessionId);
     await expect.poll(async () => next.sessionRowLive(row), { message: 'fixture: the normal row is live' }).toBe(true);
     for (const key of KEYS) {
-      const what = `${keyName(key)} on Make persistent`;
-      await press(page, row.getByRole('button', { name: 'Make persistent' }), key);
+      const what = `${keyName(key)} on the session ⋮ → Make persistent`;
+      await viaMenu(row, 'Session menu', normal.sessionId, 'Make persistent', key, what);
       await confirmShown(page, /^Keep this session in /, what);
       await notOpened(page, row, normal.sessionId, what);
     }
     for (const key of KEYS) {
-      const what = `${keyName(key)} on Archive`;
-      await press(page, row.getByRole('button', { name: 'Archive session (keeps history)' }), key);
+      const what = `${keyName(key)} on the session ⋮ → Archive`;
+      await viaMenu(row, 'Session menu', normal.sessionId, 'Archive session (keeps history)', key, what);
       await confirmShown(page, /^Archive session /, what);
       await notOpened(page, row, normal.sessionId, what);
     }
     for (const [i, key] of KEYS.entries()) {
       const s = stops[i];
-      const what = `${keyName(key)} on Stop`;
+      const what = `${keyName(key)} on the session ⋮ → Stop`;
       const stopRow = await next.sessionRow(page, P, s.sessionId);
       await expect.poll(async () => next.sessionRowLive(stopRow), { message: `fixture: ${s.sessionId} is live` }).toBe(true);
-      await press(page, stopRow.getByRole('button', { name: 'Stop session' }), key);
+      await viaMenu(stopRow, 'Session menu', s.sessionId, 'Stop session', key, what);
       await gone(cc, s.id);
       expect(await hash(page), `${what}: the session is not opened`).not.toContain(s.sessionId);
     }
@@ -103,17 +112,9 @@ export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
       await expect(caret, `${what}: the caret toggles`).toHaveAttribute('aria-expanded', was === 'true' ? 'false' : 'true');
       await notOpened(page, row, conductor.sessionId, what);
     }
-    /** Opens `r`'s Conductor menu with `key`, checks it opened nothing, then runs `item` with `key`. */
-    const viaMenu = async (r: Locator, sid: string, item: string, key: Key, what: string) => {
-      await press(page, r.getByRole('button', { name: 'Conductor menu' }), key);
-      const entry = page.getByRole('menuitem', { name: item });
-      await expect(entry, `${what}: the menu opens`).toBeVisible();
-      await notOpened(page, r, sid, `${what} (menu open)`);
-      await press(page, entry, key);
-    };
     for (const key of KEYS) {
       const what = `${keyName(key)} on a conductor's Conductor menu → Make persistent`;
-      await viaMenu(row, conductor.sessionId, 'Make persistent', key, what);
+      await viaMenu(row, 'Conductor menu', conductor.sessionId, 'Make persistent', key, what);
       await confirmShown(page, /^Make this conductor persistent\?$/, what);
       await notOpened(page, row, conductor.sessionId, what);
     }
@@ -121,7 +122,7 @@ export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
     const old = await next.conductorRow(page, inactive.sessionId);
     for (const key of KEYS) {
       const what = `${keyName(key)} on an inactive conductor's Conductor menu → Archive`;
-      await viaMenu(old, inactive.sessionId, 'Archive session (keeps history)', key, what);
+      await viaMenu(old, 'Conductor menu', inactive.sessionId, 'Archive session (keeps history)', key, what);
       await confirmShown(page, /^Archive session /, what);
       await notOpened(page, old, inactive.sessionId, what);
     }
@@ -284,11 +285,13 @@ async function rowMenuItem(page: Page, act: Act, project: string, item: string, 
   return { dialog, returnsTo: trigger };
 }
 
-async function rowButton(page: Page, act: Act, row: string, name: string, dialog: Locator): Promise<Opened> {
+/** An item of a session row's ⋮ menu; focus comes back to the ⋮. */
+async function sessionMenuItem(page: Page, act: Act, sid: string, item: string, dialog: Locator): Promise<Opened> {
   const sb = await sidebarBy(page, act);
-  const button = sb.locator(row).getByRole('button', { name, exact: true });
-  await act(page, button);
-  return { dialog, returnsTo: button };
+  const trigger = sb.locator(`[data-session-row="${sid}"] > [data-row]`).getByRole('button', { name: 'Session menu', exact: true });
+  await act(page, trigger);
+  await act(page, page.getByRole('menuitem', { name: item, exact: true }));
+  return { dialog, returnsTo: trigger };
 }
 
 /** Every dialog the web UI opens, by the control a person opens it from. */
@@ -310,7 +313,7 @@ export const RETURNS: { name: string; open: (c: ReturnCtx, act: Act) => Promise<
   { name: 'Delete project', open: ({ page, project }, act) => rowMenuItem(page, act, project, 'Delete…', page.locator('[role="dialog"][data-dialog="delete-project"]')) },
   {
     name: 'a row action confirm',
-    open: ({ page, session }, act) => rowButton(page, act, `[data-session-row="${session.sessionId}"] > [data-row]`, 'Archive session (keeps history)', page.getByRole('dialog', { name: /^Archive session / })),
+    open: ({ page, session }, act) => sessionMenuItem(page, act, session.sessionId, 'Archive session (keeps history)', page.getByRole('dialog', { name: /^Archive session / })),
   },
   { name: 'New project', open: ({ page }, act) => projectMenuItem(page, act, 'New project', page.locator('[role="dialog"][data-dialog="new-project"]')) },
   { name: 'Add existing directory', open: ({ page }, act) => projectMenuItem(page, act, 'Add existing directory', page.locator('[role="dialog"][data-dialog="adopt-project"]')) },

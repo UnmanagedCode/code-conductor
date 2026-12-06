@@ -78,7 +78,7 @@ test('a later landing in the same page load does not replay the assembly', async
   await expect(next.sessionHeader(page), 'fixture check: the session opened').toBeVisible();
   await expect(page.locator('[data-empty-state]')).toHaveCount(0);
   // Selecting a session pushes no history entry (Back would leave the app), so the session's close action returns to the landing.
-  await next.sessionClose(await next.sessionRow(page, project, sessionId)).click();
+  await next.closeSessionRow(page, await next.sessionRow(page, project, sessionId));
   await expect(page.locator('[data-empty-state]')).toBeVisible();
   expect((await assembly(page)).appeared).toBe(1);
 });

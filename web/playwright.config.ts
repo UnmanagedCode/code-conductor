@@ -41,7 +41,6 @@ export const ANDROID_SPECS = [
   'sidebar-machine-label.spec.ts',
   'sidebar-scroll.spec.ts',
   'sidebar-strip.spec.ts',
-  'sidebar-tiers-flat.spec.ts',
   'sidebar-tiers.spec.ts',
   'speaker-last-line.spec.ts',
   'sw-upgrade.spec.ts',

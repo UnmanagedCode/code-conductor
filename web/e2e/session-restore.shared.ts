@@ -75,7 +75,7 @@ export async function closeThenReloadFlow({ page, cc }: Args): Promise<void> {
   await expect(page).toHaveURL(anchored);
   const entries = await page.evaluate(() => history.length);
 
-  await next.sessionClose(await next.sessionRow(page, project, closed.sessionId)).click();
+  await next.closeSessionRow(page, await next.sessionRow(page, project, closed.sessionId));
   // Invariant: the close drops the anchor naming the closed session, replacing the entry rather than adding one.
   await expect(page).toHaveURL(new RegExp(`^${escapeRe(cc.url)}/$`));
   expect(await page.evaluate(() => history.length)).toBe(entries);

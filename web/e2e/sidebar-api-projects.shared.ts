@@ -62,21 +62,20 @@ export async function regroupFlow({ page, cc }: Ctx): Promise<void> {
   await next.lens(page, 'projects');
   const sb = nextSidebar(page);
   await expect(sb.locator(`[data-project-row="${project}"]`)).toHaveCount(1);
-  const group = sb.locator(`[data-worktrees="${project}"]`);
-  await expect(group).toHaveCount(0);
+  const worktreeRows = sb.locator(`[data-project="${project}"] [data-worktree-row]`);
+  await expect(worktreeRows).toHaveCount(0);
 
   const wt = await tool<{ worktree: string }>(cc, 'create_worktree', { project });
-  await expect(group).toHaveCount(1);
-  await next.openWorktrees(page, project);
+  await expect(worktreeRows).toHaveCount(1);
   await expect(sb.locator(`[data-project="${project}"] [data-worktree-row="${wt.worktree}"]`)).toHaveCount(1);
   await tool(cc, 'delete_worktree', { project, worktree: wt.worktree });
-  await expect(group).toHaveCount(0);
+  await expect(worktreeRows).toHaveCount(0);
 
   await tool(cc, 'set_project_workspace', { project, workspace: ws });
   const section = (w: string) => sb.locator(`section[data-workspace="${w}"]`);
   await expect(section(ws)).toHaveCount(1);
   await expect(section('').locator(`[data-project-row="${project}"]`)).toHaveCount(0);
-  await section(ws).locator('button[aria-expanded]').click();
+  await section(ws).locator(':scope > [data-workspace-band] > button[aria-expanded]').click();
   await expect(section(ws).locator(`[data-project-row="${project}"]`)).toHaveCount(1);
 
   await tool(cc, 'rename_workspace', { oldName: ws, newName: renamed });

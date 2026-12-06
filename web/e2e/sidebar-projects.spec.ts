@@ -94,7 +94,7 @@ test('a workspace caret stays visible while a long workspace name overflows', as
   const p = P();
   const section = wsSection(sb, long(p));
   const caret = section.locator('button[aria-expanded] svg').first();
-  const label = section.locator('button[aria-expanded] span').first();
+  const label = section.locator('button[aria-expanded] span.truncate').first();
   expect(await label.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   expect((await caret.boundingBox())!.width).toBeGreaterThan(0);
 });
