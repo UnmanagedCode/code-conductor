@@ -3,6 +3,9 @@ import { useSignal, useStore } from '@/state/createStore';
 import { appStore } from '@/state/app';
 import { deriveConductors, liveDirectOwnerOf, ownersByPlace, ownerLabel } from '@shared/conductors';
 import { unreadBySession } from '@shared/unreadMarks';
+import { groupConductors, resolveScope } from '@shared/topics';
+import { stripCounts } from '@shared/needsYou';
+import { scopeStore, topicsStore } from '@/features/topics/store';
 import { filterOptions, partitionInstances, type SessionItem } from './derive';
 import { sessionsCache, sessionsSignal } from './state';
 
@@ -15,6 +18,8 @@ export function useSidebarModel() {
   const spawns = useStore(appStore, (s) => s.conductorSpawns);
   const activeId = useStore(appStore, (s) => s.activeId);
   const cacheVersion = useSignal(sessionsSignal);
+  const topics = useStore(topicsStore, (s) => s.doc);
+  const rawScope = useStore(scopeStore, (s) => s.scope);
 
   return React.useMemo(() => {
     const conductors = deriveConductors({ conductRows, instances });
@@ -35,11 +40,16 @@ export function useSidebarModel() {
     const { directByProject, byWorktree } = partitionInstances(instances);
     const options = filterOptions({ conductors, instances, spawns, registered });
     const ownerTitle = (sid: string) => ownerLabel(sid, { conductors, instances });
+    // The topic scope as it applies to the document: a stale topic id reads as All.
+    const scope = resolveScope(topics, rawScope);
+    const groups = groupConductors(conductors, topics, scope);
+    const counts = stripCounts({ conductors: conductors.live, instances, topics });
     return {
       projects, workspaces, instances, conductRows, spawns, activeId,
       conductors, registered, unread, owners, barOwners, rowOwner, directByProject, byWorktree, options, ownerTitle, cacheVersion,
+      topics, scope, groups, counts,
     };
-  }, [projects, workspaces, instances, conductRows, spawns, activeId, cacheVersion]);
+  }, [projects, workspaces, instances, conductRows, spawns, activeId, cacheVersion, topics, rawScope]);
 }
 
 export type SidebarModel = ReturnType<typeof useSidebarModel>;

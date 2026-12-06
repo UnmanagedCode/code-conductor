@@ -1,0 +1,39 @@
+// The shared topics document (GET /api/topics) and this browser's active scope.
+// The scope persists per browser under SCOPE_KEY; a scope naming a topic the
+// document no longer lists falls back to All.
+import { createStore } from '@/state/createStore';
+import { ALL_SCOPE, OTHER_SCOPE, isTopicId, resolveScope, type Scope } from '@shared/topics';
+import type { TopicsDoc } from '@shared/wireRows';
+
+const SCOPE_KEY = 'code-conductor:topic-scope';
+
+export const topicsStore = createStore<{ doc: TopicsDoc; loaded: boolean }>({ doc: { topics: [], members: {} }, loaded: false });
+
+function readScope(): Scope {
+  try {
+    const v = localStorage.getItem(SCOPE_KEY);
+    return v === ALL_SCOPE || v === OTHER_SCOPE || isTopicId(v) ? v : ALL_SCOPE;
+  } catch {
+    return ALL_SCOPE;
+  }
+}
+
+export const scopeStore = createStore<{ scope: Scope }>({ scope: readScope() });
+
+export function setScope(scope: Scope): void {
+  scopeStore.set({ scope });
+  try { localStorage.setItem(SCOPE_KEY, scope); } catch { /* storage unavailable */ }
+}
+
+/** Takes a fetched document; a scope it no longer lists resets to All. */
+export function setTopicsDoc(doc: TopicsDoc): void {
+  topicsStore.set({ doc, loaded: true });
+  const scope = scopeStore.get().scope;
+  if (resolveScope(doc, scope) !== scope) setScope(ALL_SCOPE);
+}
+
+/** The topic a Conduct spawn files its conductor under: the active topic, none on All or Other. */
+export function scopeForSpawn(): string | undefined {
+  const scope = resolveScope(topicsStore.get().doc, scopeStore.get().scope);
+  return isTopicId(scope) ? scope : undefined;
+}

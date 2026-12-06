@@ -14,8 +14,11 @@ import { adoptInstance, refreshProjects, selectInstance } from '@/app/controller
 import { toast } from '@/ui/feedback';
 import { routeFetch } from '@/test/routeFetch';
 import { newConductorSpawnBody } from '@shared/newConductor';
+import { scopeStore, setScope, setTopicsDoc } from '@/features/topics/store';
 
 afterEach(() => {
+  setTopicsDoc({ topics: [], members: {} });
+  scopeStore.set({ scope: 'all' });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -49,5 +52,27 @@ describe('Conduct', () => {
     await vi.waitFor(() => expect(warn).toHaveBeenCalledExactlyOnceWith('refreshProjects after Conduct failed:', expect.objectContaining({ message: 'projects down' })));
     expect(toast.error).not.toHaveBeenCalled();
     expect(selectInstance).toHaveBeenCalledWith('i9', { userGesture: true, gesture: expect.any(Number) });
+  });
+
+  describe('under a topic scope', () => {
+    const T = { id: 't_aaaa', name: 'Alpha', color: 'orange' };
+    const bodyFor = async (scope: string) => {
+      setTopicsDoc({ topics: [T], members: {} });
+      setScope(scope);
+      const calls = routeFetch({ 'POST /api/instances': () => ({ json: { id: 'i9', sessionId: 's9' } }) });
+      await startConducting();
+      return calls.find((c) => c.method === 'POST')!.body;
+    };
+
+    it('Conduct files the new conductor under the active topic', async () => {
+      // Invariant: a Conduct spawn under a topic scope names that topic in the spawn body, so the server files it in the same request.
+      expect(await bodyFor(T.id)).toEqual(newConductorSpawnBody('code', T.id));
+    });
+
+    it('on All or Other the body carries no topic', async () => {
+      // Invariant: only a topic scope adds `topic`; All and Other spawn into Other with the unchanged body.
+      expect(await bodyFor('all')).toEqual(newConductorSpawnBody('code'));
+      expect(await bodyFor('other')).toEqual(newConductorSpawnBody('code'));
+    });
   });
 });
