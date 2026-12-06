@@ -13,7 +13,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 
 - If `?view=sidebar` and a focus are both present, the focus wins and the page is a focus page.
 - **Sidebar page layout:** only cc's sidebar, filling the frame's width (designed for 220–560px). There is no main pane, no drawer or hamburger, no resize handle and no session-width control.
-- **Inside the sidebar page:** rows, expand/collapse, the Inactive group, status/unread/ago, the conductor ⋯ menu (Move to topic, Park, Make persistent, Archive), the topic switcher, its popover and the topic dialogs, topic section menus, the Strip, ⋮ menus and their dialogs, Conduct, notifications, the power menu and the connection status all work in place. Activating a session never opens it inside the sidebar page: cc hands it to the host (`openSession`).
+- **Inside the sidebar page:** rows, expand/collapse, the Inactive section, status/unread/ago, the conductor ⋮ menu (Move to topic, Park, Make persistent, Archive), the topic switcher, its popover and the topic dialogs, topic section menus, the Strip, ⋮ menus and their dialogs, Conduct, notifications, the power menu and the connection status all work in place. Activating a session never opens it inside the sidebar page: cc hands it to the host (`openSession`).
 - **Touch rule in a frame:** the topic switcher picks popover or bottom sheet by the device's primary input (`TOUCH_PRIMARY_QUERY`, [features/topics.md](features/topics.md)), not the frame width, so a 220–560 px frame on a desktop gets the popover, clamped to the frame's available width.
 - **Focus page:** shows one session with cc's topbar. The user moves around the session tree there: **Back to …** / Alt+↑ goes up, the Workers panel goes down, and browser Back works.
 
@@ -23,7 +23,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 |---|---|---|---|
 | `view` | `sidebar` | — | selects the sidebar page |
 | `lenses` | comma list of `conductors`, `projects` | `conductors,projects` | Unknown tokens are ignored; if no valid token remains, the default applies. **One lens:** no lens tabs (the lens's name stands in their place as a plain label beside `≡`), and `/` cannot switch lens. **Projects included:** the filter bar and `/` (focus the filter) work as usual. **Both:** the page opens on the user's stored lens choice, and switching lenses is not saved. |
-| `hostViews` | `1` | off | **On:** shows the full-page destinations (Settings, Costs, commit history, the app switcher's plugin entries, plugins' ⋮ menu items), and activating one sends `openView`. **Off:** they are hidden and the header shows the plain cc title. |
+| `hostViews` | `1` | off | **On:** shows the full-page destinations (Settings, Costs, commit history, the app switcher's plugin entries, plugins' ⋮ menu items), and activating one sends `openView`. **Off:** they are hidden and the header shows the plain cc title; a project or worktree row's commit-history slot keeps its width, so row text does not move. |
 | `themeToggle` | `0` | on | `0` hides cc's light/dark toggle. |
 
 **Page options (both pages)** (other values fall back to the default):

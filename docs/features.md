@@ -16,6 +16,14 @@
 
 - [Sessions & instances](features/sessions.md#sessions--instances)
 
+## [sidebar-tree.md](features/sidebar-tree.md) — the sidebar's indent grid, row parts, the session ⋮, folding, one list per place
+
+- [The grid](features/sidebar-tree.md#the-grid)
+- [Row parts](features/sidebar-tree.md#row-parts)
+- [Session ⋮](features/sidebar-tree.md#session-)
+- [Folding](features/sidebar-tree.md#folding)
+- [Lists](features/sidebar-tree.md#lists)
+
 ## [topics.md](features/topics.md) — conductor topics, the header scope switcher, Parked, the Conductor menu
 
 - [Conductor topics](features/topics.md#conductor-topics)
