@@ -1,4 +1,4 @@
-// The Conductors lens: the expanded tree's actions and stage lines, the Inactive group, ↑ / × and the lens
+// The Conductors lens: the expanded tree's actions and stage lines, the Inactive group, ↑ and the Conductor menu, and the lens
 // geometry, end to end on a real server. The bodies are shared by the per-project spec files.
 import type { Locator, Page } from '@playwright/test';
 import { api, createProject, mcpCall } from './harness/api.ts';

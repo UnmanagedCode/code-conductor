@@ -39,12 +39,12 @@ export function ConductorMenu({ m, c, label, nested }: { m: SidebarModel; c: Con
             <DropdownMenuRadioGroup value={conductorScope(m.topics, sid)} onValueChange={(key) => void moveToTopic(sid, topicForScope(key))}>
               {m.topics.topics.map((t) => (
                 <DropdownMenuRadioItem key={t.id} value={t.id}>
-                  <TopicBadge topic={t} className="size-4 text-[7px]" />
-                  <span className="truncate">{t.name}</span>
+                  <TopicBadge topic={t} className="size-4 shrink-0 text-[7px]" />
+                  <span className="min-w-0 break-words">{t.name}</span>
                 </DropdownMenuRadioItem>
               ))}
               <DropdownMenuRadioItem value={OTHER_SCOPE}>
-                <TopicBadge topic="other" className="size-4 text-[7px]" />Other
+                <TopicBadge topic="other" className="size-4 shrink-0 text-[7px]" />Other
               </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>

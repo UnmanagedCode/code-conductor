@@ -6,6 +6,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { api, createProject, installFakePlugin, spawnSession } from './harness/api.ts';
 import { startEmbedHost, type EmbedHost } from './harness/embedHost.ts';
+import { spawnConductor } from './flows/fleet.ts';
 import { expect, test } from './flows/test.ts';
 
 test.use({ ccOptions: { server: 'embed-sidebar' } });
@@ -13,6 +14,7 @@ test.use({ ccOptions: { server: 'embed-sidebar' } });
 // Long enough to overflow a 220px frame's text column: layouts must truncate or wrap it, never break it mid-word.
 const PROJECT = 'embed-geo-long-project-name-0123';
 const WORKTREE_SESSION = { worktree: true, persistent: true };
+const TOPIC = 'A long topic name for a narrow frame 01';
 
 test.beforeAll(async ({ cc }) => {
   await installFakePlugin(cc, 'embed-fake-plugin');
@@ -20,6 +22,12 @@ test.beforeAll(async ({ cc }) => {
   await api(cc, 'POST', `/api/projects/${PROJECT}/git/init`).catch(() => undefined);
   await spawnSession(cc, PROJECT, WORKTREE_SESSION);
   await spawnSession(cc, PROJECT);
+  // A topic (its name near the length cap) and a conductor filed under it: the switcher and the Conductor menu have rows.
+  await api(cc, 'POST', '/api/projects/.conduct/ensure');
+  const topic = await api(cc, 'POST', '/api/topics', { name: TOPIC, color: 'orange' });
+  expect(topic.status, `POST /api/topics: ${JSON.stringify(topic.body)}`).toBe(201);
+  const c = await spawnConductor(cc, true);
+  await api(cc, 'PUT', `/api/topics/members/${c.sessionId}`, { topic: topic.body.topic.id });
 });
 
 const ccFrame = (page: Page, host: EmbedHost): Frame => page.frames().find((f) => f.url().startsWith(host.frameOrigin))!;
@@ -192,6 +200,16 @@ const pick = (f: ReturnType<EmbedHost['frame']>, name: string | RegExp) => f.get
 const projectMenu = async (f: ReturnType<EmbedHost['frame']>) => { await toProjects(f); await projectRow(f).getByRole('button', { name: 'Project menu' }).press('ArrowDown'); };
 const worktreeMenu = async (f: ReturnType<EmbedHost['frame']>) => { await openWorktrees(f); await worktreeHead(f).getByRole('button', { name: 'Worktree menu' }).press('ArrowDown'); };
 const actionsMenu = (f: ReturnType<EmbedHost['frame']>) => f.getByRole('button', { name: 'Project actions' }).click();
+const topicSwitcher = async (f: ReturnType<EmbedHost['frame']>) => {
+  await f.getByRole('button', { name: 'Switch topic' }).click();
+  await expect(f.getByRole('menu', { name: 'Topics' })).toBeVisible();
+};
+const conductorMenu = async (f: ReturnType<EmbedHost['frame']>) => {
+  const tab = f.getByRole('tab', { name: 'Conductors' });
+  if (await tab.count()) await tab.click();
+  await f.locator('[data-conductor] > [data-row]').first().getByRole('button', { name: 'Conductor menu' }).press('ArrowDown');
+  await expect(f.getByRole('menuitem', { name: 'Move to topic' })).toBeVisible();
+};
 
 const SURFACES: Surface[] = [
   { name: 'the Project actions menu', open: async (_p, f) => { await actionsMenu(f); } },
@@ -203,6 +221,18 @@ const SURFACES: Surface[] = [
   { name: 'the Power menu', open: async (_p, f) => { await f.getByRole('button', { name: 'Power' }).click(); } },
   { name: 'the filter scope select', open: async (_p, f) => { await toProjects(f); await f.getByRole('combobox', { name: 'Filter by conductor' }).click(); } },
   { name: 'the app switcher', search: SEARCH, open: async (_p, f) => { await f.locator('[data-app-switcher]').click(); } },
+  { name: 'the topic switcher', open: async (_p, f) => { await topicSwitcher(f); } },
+  { name: 'the Conductor menu', open: async (_p, f) => { await conductorMenu(f); } },
+  { name: "the Conductor menu's Move to topic submenu", open: async (_p, f) => {
+    await conductorMenu(f);
+    await pick(f, 'Move to topic');
+    await expect(f.getByRole('menuitemradio', { name: new RegExp(TOPIC) })).toBeVisible();
+  } },
+  { name: 'the New topic dialog', open: async (_p, f) => {
+    await topicSwitcher(f);
+    await f.getByRole('menuitem', { name: 'New topic' }).click();
+    await expect(f.getByRole('dialog', { name: 'New topic' })).toBeVisible();
+  } },
   { name: 'the New project dialog', open: async (_p, f) => { await actionsMenu(f); await pick(f, /New project/); await expect(f.getByRole('dialog')).toBeVisible(); } },
   { name: 'the Add existing directory dialog', open: async (_p, f) => { await actionsMenu(f); await pick(f, /Add existing directory/); await expect(f.getByRole('dialog')).toBeVisible(); } },
   { name: 'the New workspace dialog', open: async (_p, f) => { await actionsMenu(f); await pick(f, /New workspace/); await expect(f.getByRole('dialog')).toBeVisible(); } },

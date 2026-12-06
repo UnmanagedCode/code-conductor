@@ -1,4 +1,8 @@
-import { ChevronRightIcon } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { openTopicDialog } from '@/features/dialogs/api';
+import { deleteTopicConfirmed, moveTopic } from '@/features/topics';
+import { RowMenu } from './RowMenu';
 import { conductorTitle, hasSessionId, sectionLeadRow, sessionFromInstance, stageText, workersOf, type ConductorChip, type ConductorRow } from '@shared/conductors';
 import { ALL_SCOPE, topicColor, type TopicSection as Section } from '@shared/topics';
 import { conductorColor } from '@shared/conductorColor';
@@ -189,8 +193,31 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
   );
 }
 
-/** A topic section's header: its caret, colour bar, name, conductor count and waiting · running roll-up. */
+/** A topic section header's ⋮: Edit topic…, Move up / Move down (not past either end), Delete topic…. */
+function TopicMenu({ m, section }: { m: SidebarModel; section: Section }) {
+  const list = m.topics.topics;
+  const i = list.findIndex((t) => t.id === section.key);
+  const topic = list[i];
+  return (
+    <RowMenu label="Topic menu">
+      <DropdownMenuItem onSelect={() => openTopicDialog(topic.id)}><PencilIcon />Edit topic…</DropdownMenuItem>
+      {i > 0 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, -1)}><ArrowUpIcon />Move up</DropdownMenuItem>}
+      {i < list.length - 1 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, 1)}><ArrowDownIcon />Move down</DropdownMenuItem>}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem variant="destructive" onSelect={() => void deleteTopicConfirmed(topic, section.live.length + section.parked.length + countInactive(m, topic.id))}>
+        <Trash2Icon />Delete topic…
+      </DropdownMenuItem>
+    </RowMenu>
+  );
+}
+
+/** The unparked inactive conductors filed under `topicId`: the Inactive group lists them, not the section. */
+const countInactive = (m: SidebarModel, topicId: string) =>
+  m.conductors.inactive.filter((c) => m.topics.members[c.sessionId]?.topic === topicId && !m.topics.members[c.sessionId]?.parked).length;
+
+/** A topic section's header: its caret, colour bar, name, conductor count and waiting · running roll-up, and a topic's ⋮. */
 function TopicSectionHeader({ m, section, open }: { m: SidebarModel; section: Section; open: boolean }) {
+  const viewOnly = useViewOnly();
   const topic = m.topics.topics.find((t) => t.id === section.key);
   const name = topic?.name ?? 'Other';
   const counts = m.counts[section.key] ?? { waiting: 0, running: 0 };
@@ -213,6 +240,7 @@ function TopicSectionHeader({ m, section, open }: { m: SidebarModel; section: Se
           </span>
         )}
       </button>
+      {topic && !viewOnly && <TopicMenu m={m} section={section} />}
     </div>
   );
 }

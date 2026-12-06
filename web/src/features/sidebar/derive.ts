@@ -3,6 +3,8 @@
 // reveal-on-select target. No React, no DOM.
 import { conductorChips, hasSessionId, isTopLevelConductor, liveDirectOwnerOf, ownerLabel, sessionFromInstance, workersOf, isLiveStatus } from '@shared/conductors';
 import type { ConductorsSplit, SpawnedProject } from '@shared/conductors';
+import { ALL_SCOPE, OTHER_SCOPE, conductorScope, isParked, resolveScope, type Scope } from '@shared/topics';
+import type { TopicsDoc } from '@shared/wireRows';
 import type { Instance, Project, Worktree } from '@/state/types';
 
 /** A row of a Sessions subnode: a disk row with any live instance overlaid. */
@@ -240,19 +242,42 @@ export type RevealTarget = {
   sectionLead: string | null;
   inactive: boolean;
   filter: Filter | null;
+  /** The topic scope to switch to when the current one hides the holder: its conductor's scope, or Other for a hand session. */
+  scope: Scope | null;
+  /** The topic section holding the conductor, to open if collapsed. */
+  topicSection: Scope | null;
+  /** The topic section whose Parked group holds the conductor. */
+  parked: Scope | null;
 };
 
-/** What a selection opens in both lenses, and the filter it switches to when the current one hides it. */
-export function revealTarget({ inst, instances, projects, conductors, filter }: {
-  inst: Instance; instances: Instance[]; projects: Project[]; conductors: ConductorsSplit; filter: Filter;
+/** Where a top-level conductor sits under topics: the scope to switch to when `scope` hides it, its section, and its Parked group. */
+export function topicReveal(conductorSid: string, topics: TopicsDoc, scope: Scope): Pick<RevealTarget, 'scope' | 'topicSection' | 'parked'> {
+  const own = conductorScope(topics, conductorSid);
+  const current = resolveScope(topics, scope);
+  return {
+    scope: current !== ALL_SCOPE && current !== own ? own : null,
+    topicSection: own,
+    parked: isParked(topics, conductorSid) ? own : null,
+  };
+}
+
+/** What a selection opens in both lenses, and the filter and topic scope it switches to when the current ones hide it. */
+export function revealTarget({ inst, instances, projects, conductors, filter, topics, scope }: {
+  inst: Instance; instances: Instance[]; projects: Project[]; conductors: ConductorsSplit; filter: Filter; topics: TopicsDoc; scope: Scope;
 }): RevealTarget {
-  const t: RevealTarget = { workspace: null, worktreesOf: null, sessionsKey: null, conductor: null, sectionLead: null, inactive: false, filter: null };
+  const t: RevealTarget = { workspace: null, worktreesOf: null, sessionsKey: null, conductor: null, sectionLead: null, inactive: false, scope: null, topicSection: null, parked: null, filter: null };
   const isConductor = isTopLevelConductor(inst);
   const conductorSid = isConductor ? inst.sessionId : inst.rootSessionId;
   const inInactive = conductors.inactive.some((c) => c.sessionId === conductorSid);
   if (conductorSid && (inInactive || conductors.live.some((c) => c.sessionId === conductorSid))) {
     if (!isConductor) t.conductor = conductorSid;
-    if (inInactive) t.inactive = true;
+    Object.assign(t, topicReveal(conductorSid, topics, scope));
+    // A parked conductor sits in its section's Parked group, never under Inactive.
+    if (inInactive && !t.parked) t.inactive = true;
+  } else if (!inst.conducted) {
+    // A hand-spawned session is Other: a topic scope hides its strip entry.
+    const current = resolveScope(topics, scope);
+    if (current !== ALL_SCOPE && current !== OTHER_SCOPE) t.scope = OTHER_SCOPE;
   }
   if (!isConductor) {
     const direct = liveDirectOwnerOf(inst, instances);

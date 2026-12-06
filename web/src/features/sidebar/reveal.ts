@@ -1,6 +1,7 @@
 // Reveal on select: every selection opens the groups that hold the session in
 // both lenses (workspace, Worktrees, Sessions subnode, conductor bubble and
-// a section lead's block in it, Inactive) and switches a filter that hides it — once per selection, so a
+// a section lead's block in it, Inactive, its topic section and Parked group) and switches a filter or a
+// topic scope that hides it — once per selection, so a
 // group the user collapses afterwards stays collapsed. A selection whose
 // instance isn't listed yet (a resume in flight) is revealed when it appears.
 import { ApiError, apiFetch } from '@shared/http';
@@ -9,11 +10,12 @@ import { lensAllowed } from '@/state/embed';
 import { on } from '@/app/events';
 import { deriveConductors, isLiveStatus } from '@shared/conductors';
 import type { Instance } from '@/state/types';
-import { placeKeyOf, revealTarget } from './derive';
+import { placeKeyOf, revealTarget, topicReveal, type RevealTarget } from './derive';
+import { scopeStore, setScope, topicsStore } from '@/features/topics/store';
 import { sessionLabel } from '@shared/promptPreview';
 import { clearQuery, textFilterStore } from './textFilterState';
 import { matchesAll, tokensOf, workspaceOf } from './textFilter';
-import { ensureSessions, sessionsCache, setConductorOpen, setFilter, setSessionsOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
+import { ensureSessions, sessionsCache, setConductorOpen, setFilter, setParkedOpen, setSessionsOpen, setTopicOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
 
 let lastActive: string | null = null;
 let pending: string | null = null;
@@ -35,11 +37,19 @@ function scheduleScroll() {
   });
 }
 
+/** Switches a topic scope that hides the holder, and opens its topic section and Parked group. */
+function applyTopicReveal(t: Pick<RevealTarget, 'scope' | 'topicSection' | 'parked'>) {
+  if (t.scope) setScope(t.scope);
+  if (t.topicSection) setTopicOpen(t.topicSection, true);
+  if (t.parked) setParkedOpen(t.parked, true);
+}
+
 /** Opens, in both lenses, what holds `inst`, and scrolls its rows into view. */
 function revealInstance(inst: Instance) {
   const { instances, projects, conductSessions } = appStore.get();
   const conductors = deriveConductors({ conductRows: conductSessions, instances });
-  const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter });
+  const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter, topics: topicsStore.get().doc, scope: scopeStore.get().scope });
+  applyTopicReveal(t);
   if (t.workspace) setWorkspaceOpen(t.workspace, true);
   if (t.worktreesOf) setWorktreesOpen(t.worktreesOf, true);
   if (t.sessionsKey) setSessionsOpen(t.sessionsKey, true);
@@ -77,10 +87,13 @@ function tryRevealSession() {
     revealInstance(inst);
     return;
   }
-  // No instance carries it: an inactive conductor known only from its disk row sits in the Inactive group.
+  // No instance carries it: an inactive conductor known only from its disk row sits in the Inactive group, or in its
+  // topic section's Parked group when parked.
   if (deriveConductors({ conductRows: conductSessions, instances }).inactive.some((c) => c.sessionId === pendingSid)) {
+    const t = topicReveal(pendingSid, topicsStore.get().doc, scopeStore.get().scope);
     pendingSid = null;
-    sidebarStore.set({ inactiveOpen: true });
+    applyTopicReveal(t);
+    if (!t.parked) sidebarStore.set({ inactiveOpen: true });
     scheduleScroll();
     return;
   }

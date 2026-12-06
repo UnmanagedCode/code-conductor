@@ -15,6 +15,8 @@ import {
   type Fleet,
 } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
+import { scopeStore, setScope, setTopicsDoc } from '@/features/topics/store';
+import type { TopicsDoc } from '@shared/wireRows';
 
 const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
@@ -40,6 +42,7 @@ vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => nu
 
 const { AppSidebar } = await import('./AppSidebar');
 const { sidebarStore, invalidateSessions, setSessionsOpen, setWorktreesOpen, resetLensScroll } = await import('./state');
+const { revealSession } = await import('./reveal');
 
 const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 const WS_KEY = 'code-conductor:workspaces-expanded';
@@ -113,7 +116,9 @@ beforeEach(() => {
   loadSessions.mockReset().mockImplementation((...a: any[]) => Promise.resolve(DISK[a[1] ? `${a[0]}:${a[1]}` : a[0]] ?? []));
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
+  setTopicsDoc({ topics: [], members: {} });
+  scopeStore.set({ scope: 'all' });
   // An empty selection first: the reveal's module memory starts from "nothing selected".
   seed();
 });
@@ -253,6 +258,96 @@ describe('Conductors lens', () => {
     fireEvent.click(caretOf(A));
     act(() => appStore.set({ instances: [...appStore.get().instances] }));
     expect(sidebarStore.get().expandedConductors).toEqual([]);
+  });
+});
+
+describe('topic scope and sections', () => {
+  beforeEach(() => { uiStore.set({ lens: 'conductors' }); });
+  const T1 = { id: 't_alpha', name: 'Alpha topic', color: 'orange' };
+  const T2 = { id: 't_beta', name: 'Beta topic', color: 'teal' };
+  /** A filed under T1 (parked when asked), B under T2. */
+  const filed = (aParked = false): TopicsDoc => ({ topics: [T1, T2], members: { [A]: { topic: T1.id, parked: aParked }, [B]: { topic: T2.id, parked: false } } });
+
+  it('selecting a conductor filed under another topic switches the scope to it and highlights its row', async () => {
+    // Invariant: a scope never hides the selection — it switches to the conductor's topic.
+    setTopicsDoc(filed());
+    seedFleet(fleet());
+    renderSidebar();
+    await settle();
+    act(() => setScope(T2.id));
+    expect(document.querySelector(`[data-conductor="${A}"]`)).toBeNull();
+    select(`i-${A}`);
+    expect(scopeStore.get().scope).toBe(T1.id);
+    expect(conductorRowOf(A).getAttribute('data-active')).toBe('true');
+  });
+
+  it("a worker reveals under its root conductor's topic and opens that bubble", async () => {
+    // Invariant: a worker's scope is its owning conductor's, and the usual bubble reveal follows the switch.
+    setTopicsDoc(filed());
+    const f = fleet();
+    f.instances.push(worker('wa-nested', A, 'solo', 'solo-a', { callerInstanceId: 'i-wa-solo1' }));
+    seedFleet(f);
+    renderSidebar();
+    await settle();
+    act(() => setScope('other'));
+    select('i-wa-nested');
+    expect(scopeStore.get().scope).toBe(T1.id);
+    expect(sidebarStore.get().expandedConductors).toEqual([A]);
+    expect(treeRowOf(A, 'wa-nested')?.getAttribute('data-active')).toBe('true');
+  });
+
+  it('a hand-spawned session under a topic scope switches to Other', async () => {
+    // Invariant: a session no conductor owns belongs to Other, so a topic scope gives way to Other.
+    setTopicsDoc(filed());
+    seedFleet(fleet());
+    renderSidebar();
+    await settle();
+    act(() => setScope(T1.id));
+    select('i-h-hand');
+    expect(scopeStore.get().scope).toBe('other');
+  });
+
+  it("a parked conductor opens its section's Parked group, live or known only from disk, and leaves Inactive closed", async () => {
+    // Invariant: a parked conductor lives in its section's Parked group, so that group opens — not Inactive.
+    setTopicsDoc({ ...filed(true), members: { ...filed(true).members, D: { topic: T2.id, parked: true } } });
+    const f = fleet();
+    seedFleet(f);
+    act(() => appStore.set({ conductSessions: [{ sessionId: 'D', lastActivity: 1 } as any] }));
+    renderSidebar();
+    await settle();
+    select(`i-${A}`);
+    expect(sidebarStore.get().openParked).toEqual([T1.id]);
+    expect(conductorRowOf(A).getAttribute('data-active')).toBe('true');
+    act(() => revealSession('D'));
+    expect(sidebarStore.get().openParked).toEqual([T1.id, T2.id]);
+    expect(sidebarStore.get().inactiveOpen).toBe(false);
+  });
+
+  it("a collapsed topic section holding the selection opens", async () => {
+    // Invariant: the reveal opens the topic section on the selection's path, and only that one.
+    setTopicsDoc(filed());
+    sidebarStore.set({ collapsedTopics: [T1.id, T2.id] });
+    seedFleet(fleet());
+    renderSidebar();
+    await settle();
+    select('i-wa-solo1');
+    expect(sidebarStore.get().collapsedTopics).toEqual([T2.id]);
+    expect(treeRowOf(A, 'wa-solo1')?.getAttribute('data-active')).toBe('true');
+  });
+
+  it('a conductor already shown changes neither the scope nor any group', async () => {
+    // Invariant: the reveal switches nothing that already shows the selection — All, or the conductor's own topic.
+    setTopicsDoc(filed());
+    seedFleet(fleet());
+    renderSidebar();
+    await settle();
+    const before = { ...sidebarStore.get() };
+    select(`i-${A}`);
+    expect(scopeStore.get().scope).toBe('all');
+    act(() => setScope(T1.id));
+    select(`i-${A}`);
+    expect(scopeStore.get().scope).toBe(T1.id);
+    expect(sidebarStore.get()).toEqual(before);
   });
 });
 
