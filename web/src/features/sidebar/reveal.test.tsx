@@ -11,7 +11,7 @@ import { uiStore } from '@/app/ui';
 import { emit } from '@/app/events';
 import { chooseOption } from '@/test/radixSelect';
 import {
-  A, ALPHA, B, FLEET_UI, blockOf, conductorRowOf, disk, el, fleet, projectRowOf, rowOf, sectionLeadFleet, seed, seedFleet, treeOf, worker, wt,
+  A, ALPHA, B, FLEET_UI, blockOf, conductorRowOf, disk, el, fleet, projectRowOf, rowOf, sectionLead, sectionLeadFleet, seed, seedFleet, treeOf, worker, wt,
   type Fleet,
 } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
@@ -41,7 +41,7 @@ vi.mock('@/features/views/AppSwitcher', () => ({ AppSwitcher: () => null }));
 vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
 
 const { AppSidebar } = await import('./AppSidebar');
-const { sidebarStore, invalidateSessions, setSessionsOpen, setWorktreesOpen, resetLensScroll } = await import('./state');
+const { sidebarStore, invalidateSessions, setProjectOpen, setWorktreeOpen, setTreeRowOpen, resetLensScroll } = await import('./state');
 const { revealSession } = await import('./reveal');
 
 const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvider>);
@@ -67,11 +67,13 @@ const treeRowOf = (conductor: string, sid: string) =>
 const treeRows = (conductor: string) => blockOf(conductor).querySelectorAll('[data-session-row]').length;
 /** The workspace's open/close toggle (`[aria-expanded]`: the header row also holds the Edit-workspace pencil button). */
 const workspaceToggle = (name: string) => el(`section[data-workspace="${name}"] > div > button[aria-expanded]`);
-const worktreesToggle = (project: string) => el(`[data-worktrees="${project}"] > button`);
-/** The Sessions chevron on a worktree head, given that row's selector. */
-const sessionsChevron = (row: string) => el(`${row} > button[aria-label="Sessions"]`);
-/** The toggle of a project's main-checkout Sessions group. */
-const projectSessionsToggle = (project: string) => el(`[data-project-sessions="${project}"] > button`);
+/** A Projects-lens worktree row's chevron, by place key. */
+const worktreeChevron = (key: string) => el(`[data-worktree="${key}"] > [data-worktree-row] > [data-chevron]`);
+/** A Projects-lens project row's chevron. */
+const projectChevron = (project: string) => el(`[data-project-list] [data-project-row="${project}"] > [data-chevron]`);
+/** A Conductors-lens project row's chevron inside `conductor`'s tree. */
+const treeProjectChevron = (conductor: string, project: string) =>
+  blockOf(conductor).querySelector(`[data-project-row="${project}"] > [data-chevron]`) as HTMLElement;
 const body = () => el('[data-sidebar-body]');
 /** Scrolls the sidebar body as a user does: the offset, then the event. */
 const scrollBody = (top: number) => {
@@ -116,7 +118,7 @@ beforeEach(() => {
   loadSessions.mockReset().mockImplementation((...a: any[]) => Promise.resolve(DISK[a[1] ? `${a[0]}:${a[1]}` : a[0]] ?? []));
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
   setTopicsDoc({ topics: [], members: {} });
   scopeStore.set({ scope: 'all' });
   // An empty selection first: the reveal's module memory starts from "nothing selected".
@@ -202,17 +204,26 @@ describe('Conductors lens', () => {
     await settle();
     select('i-wa-solo1');
     expect(sidebarStore.get().expandedConductors).toEqual([A]);
+    expect(treeProjectChevron(A, 'solo').getAttribute('aria-expanded'), 'a tree project row starts open').toBe('true');
+    act(() => setTreeRowOpen(`${A}|solo`, false));
+    act(() => setTreeRowOpen(`${A}|solo:solo-a`, false));
+    act(() => setTreeRowOpen(`${A}|mixed`, false));
+    expect(treeProjectChevron(A, 'solo').getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(caretOf(A));
-    act(() => setWorktreesOpen('solo', false));
-    act(() => setWorktreesOpen('mixed', false));
-    act(() => setSessionsOpen('solo:solo-a', false));
+    act(() => setProjectOpen('solo', false));
+    act(() => setProjectOpen('mixed', false));
+    act(() => setWorktreeOpen('solo:solo-a', false));
+    act(() => setWorktreeOpen('mixed:mix', false));
     expect(sidebarStore.get().expandedConductors).toEqual([]);
     expect(sidebarStore.get().expandedWorktrees).toEqual([]);
     select('i-wa-solo1');
     expect(sidebarStore.get().expandedConductors).toEqual([A]);
     expect(caretOf(A).getAttribute('aria-expanded')).toBe('true');
-    expect(sidebarStore.get().expandedWorktrees).toEqual(['solo']);
-    expect(sidebarStore.get().collapsedSessions).toEqual([]);
+    expect(sidebarStore.get().collapsedTreeRows).toEqual([`${A}|mixed`]);
+    expect(treeProjectChevron(A, 'solo').getAttribute('aria-expanded')).toBe('true');
+    expect(treeRowOf(A, 'wa-solo1')).not.toBeNull();
+    expect(sidebarStore.get().collapsedProjects).toEqual(['mixed']);
+    expect(sidebarStore.get().expandedWorktrees).toEqual(['solo:solo-a']);
   });
 
   it('a hand-spawned session opens no bubble, and a null selection changes nothing', async () => {
@@ -242,6 +253,30 @@ describe('Conductors lens', () => {
     expect(sidebarStore.get().expandedConductors).toEqual(expect.arrayContaining(['L', 'SL']));
     expect(sidebarStore.get().expandedConductors).not.toContain('H');
     const row = treeOf('SL')!.querySelector('[data-session-row="SW"] > [data-row]') as HTMLElement;
+    expect(row.getAttribute('data-active')).toBe('true');
+  });
+
+  it('selecting a worker three leads deep expands every lead on its chain and renders its row', async () => {
+    // Invariant: reveal re-opens every fold on the path: the root conductor and each nested section lead between it and the worker, so the worker's row renders, selected.
+    const f = sectionLeadFleet();
+    seedFleet({
+      ...f,
+      instances: [
+        ...f.instances,
+        sectionLead('L1', 'L'),
+        sectionLead('L2', 'L', { callerInstanceId: 'i-L1' }),
+        sectionLead('L3', 'L', { callerInstanceId: 'i-L2' }),
+        worker('W3', 'L', 'alpha', null, { callerInstanceId: 'i-L3' }),
+      ],
+      conductSessions: [...f.conductSessions, ...['L1', 'L2', 'L3'].map((sid, n) => ({ sessionId: sid, firstPrompt: `lead ${sid}`, lastActivity: 200 - n, conducted: true }))],
+    });
+    renderSidebar();
+    await settle();
+    expect(document.querySelector('[data-session-row="W3"]'), 'fixture check: hidden before the reveal').toBeNull();
+    select('i-W3');
+    await settle();
+    expect(sidebarStore.get().expandedConductors).toEqual(expect.arrayContaining(['L', 'L1', 'L2', 'L3']));
+    const row = treeOf('L3')!.querySelector('[data-session-row="W3"] > [data-row]') as HTMLElement;
     expect(row.getAttribute('data-active')).toBe('true');
   });
 
@@ -354,9 +389,9 @@ describe('topic scope and sections', () => {
 describe('Projects lens', () => {
   beforeEach(() => { uiStore.set({ lens: 'projects' }); });
 
-  it('every collapsed group on the path opens (workspace, Worktrees group, Sessions group) and its list loads, and only that path', async () => {
-    // Invariant: a selection opens exactly its workspace, its project's Worktrees group and its place's Sessions group, and the place's disk list loads; siblings at each level stay closed.
-    sidebarStore.set({ expandedWorkspaces: [], expandedWorktrees: [], collapsedSessions: ['solo:solo-a', 'solo:solo-b', 'mixed:mix'] });
+  it('every closed row on the path opens (workspace, project row, worktree row) and its list loads, and only that path', async () => {
+    // Invariant: a selection opens exactly its workspace, its project row and its worktree row, and the place's disk list loads; siblings at each level stay closed.
+    sidebarStore.set({ expandedWorkspaces: [], expandedWorktrees: [], collapsedProjects: ['solo', 'mixed'] });
     seedFleet(pathWorld());
     renderSidebar();
     await settle();
@@ -371,39 +406,39 @@ describe('Projects lens', () => {
     expect(JSON.parse(localStorage.getItem(WS_KEY) ?? 'null')).toEqual(['Acme']);
     expect(workspaceToggle('Acme').getAttribute('aria-expanded')).toBe('true');
     expect(workspaceToggle('Ops').getAttribute('aria-expanded')).toBe('false');
-    expect(sidebarStore.get().expandedWorktrees).toEqual(['solo']);
-    expect(worktreesToggle('solo').getAttribute('aria-expanded')).toBe('true');
-    expect(worktreesToggle('mixed').getAttribute('aria-expanded')).toBe('false');
-    expect(sidebarStore.get().collapsedSessions).toEqual(['solo:solo-b', 'mixed:mix']);
-    expect(sessionsChevron('[data-worktree-row="solo-a"]').getAttribute('aria-expanded')).toBe('true');
-    expect(sessionsChevron('[data-worktree-row="solo-b"]').getAttribute('aria-expanded')).toBe('false');
+    expect(sidebarStore.get().collapsedProjects).toEqual(['mixed']);
+    expect(projectChevron('solo').getAttribute('aria-expanded')).toBe('true');
+    expect(projectChevron('mixed').getAttribute('aria-expanded')).toBe('false');
+    expect(sidebarStore.get().expandedWorktrees).toEqual(['solo:solo-a']);
+    expect(worktreeChevron('solo:solo-a').getAttribute('aria-expanded')).toBe('true');
+    expect(worktreeChevron('solo:solo-b').getAttribute('aria-expanded')).toBe('false');
     expect(rowOf('wa-solo1').getAttribute('data-active')).toBe('true');
     expect(rowOf('d-solo')).not.toBeNull();
     expect(loadSessions.mock.calls).toEqual([['solo', 'solo-a']]);
   });
 
-  it('a collapsed main-checkout Sessions group re-opens on the same project row and its list loads, and another collapsed group stays', async () => {
-    // Invariant: the reveal re-opens the group in place (same row and toggle nodes), loads only its list, and leaves another collapsed group collapsed.
-    sidebarStore.set({ expandedWorkspaces: ['Acme', 'Ops'], collapsedSessions: ['main', 'hand'] });
+  it('a closed project row re-opens in place and its main-checkout list loads, and another closed project stays closed', async () => {
+    // Invariant: the reveal re-opens the project row in place (same row and chevron nodes), loads only its list, and leaves another closed project closed.
+    sidebarStore.set({ expandedWorkspaces: ['Acme', 'Ops'], collapsedProjects: ['main', 'hand'] });
     seedFleet(pathWorld());
     renderSidebar();
     await settle();
     const row = projectRowOf('main');
-    const chevron = projectSessionsToggle('main');
+    const chevron = projectChevron('main');
     expect(chevron.getAttribute('aria-expanded')).toBe('false');
-    expect(document.querySelector('[data-sessions="main"]')).toBeNull();
+    expect(document.querySelector('[data-place="main"]')).toBeNull();
     expect(loadSessions.mock.calls.filter(([p]) => p === 'main')).toEqual([]);
     loadSessions.mockClear();
     select('i-wa-main1');
     await settle();
     expect(projectRowOf('main') === row).toBe(true);
-    expect(projectSessionsToggle('main') === chevron).toBe(true);
+    expect(projectChevron('main') === chevron).toBe(true);
     expect(chevron.getAttribute('aria-expanded')).toBe('true');
     expect(loadSessions.mock.calls).toEqual([['main', null]]);
     expect(rowOf('wa-main1').getAttribute('data-active')).toBe('true');
     expect(rowOf('d-main')).not.toBeNull();
-    expect(projectSessionsToggle('hand').getAttribute('aria-expanded')).toBe('false');
-    expect(sidebarStore.get().collapsedSessions).toEqual(['hand']);
+    expect(projectChevron('hand').getAttribute('aria-expanded')).toBe('false');
+    expect(sidebarStore.get().collapsedProjects).toEqual(['hand']);
   });
 
   it('the reveal persists the workspace itself, even when it is already open', async () => {
@@ -419,22 +454,22 @@ describe('Projects lens', () => {
     expect(workspaceToggle('Ops').getAttribute('aria-expanded')).toBe('false');
   });
 
-  it("a Worktrees group revealed under an owner filter stays open once the filter clears, and only that project's", async () => {
-    // Invariant: the reveal records the Worktrees group the filter only force-opened, so it outlives the filter; a group only forced returns to closed.
+  it('a worktree row revealed under an owner filter stays open once the filter clears, and only that one', async () => {
+    // Invariant: the reveal records the worktree row the filter only force-opened, so it outlives the filter; a row only forced returns to closed.
     sidebarStore.set({ expandedWorktrees: [] });
     seedFleet(fleet());
     renderSidebar();
     await settle();
-    expect(worktreesToggle('solo').getAttribute('aria-expanded')).toBe('false');
+    expect(worktreeChevron('solo:solo-a').getAttribute('aria-expanded')).toBe('false');
     await pick(ALPHA);
-    expect(worktreesToggle('solo').getAttribute('aria-expanded')).toBe('true');
-    expect(worktreesToggle('mixed').getAttribute('aria-expanded')).toBe('true');
+    expect(worktreeChevron('solo:solo-a').getAttribute('aria-expanded')).toBe('true');
+    expect(worktreeChevron('mixed:mix').getAttribute('aria-expanded')).toBe('true');
     expect(sidebarStore.get().expandedWorktrees).toEqual([]);
     select('i-wa-solo1');
-    expect(sidebarStore.get().expandedWorktrees).toEqual(['solo']);
+    expect(sidebarStore.get().expandedWorktrees).toEqual(['solo:solo-a']);
     await pick('All sessions');
-    expect(worktreesToggle('solo').getAttribute('aria-expanded')).toBe('true');
-    expect(worktreesToggle('mixed').getAttribute('aria-expanded')).toBe('false');
+    expect(worktreeChevron('solo:solo-a').getAttribute('aria-expanded')).toBe('true');
+    expect(worktreeChevron('mixed:mix').getAttribute('aria-expanded')).toBe('false');
   });
 });
 
@@ -443,7 +478,7 @@ describe('Projects-lens filter', () => {
 
   it('selecting a conductor leaves the filter, every Projects group and the stored expansion unchanged', async () => {
     // Invariant: a conductor has no Projects row, so its selection switches no filter and opens no group, even one the filter hides.
-    sidebarStore.set({ collapsedSessions: ['main'] });
+    sidebarStore.set({ collapsedProjects: ['main'] });
     seedFleet(fleet());
     renderSidebar();
     await settle();
@@ -479,7 +514,7 @@ describe('the phone drawer', () => {
     renderSidebar();
     await settle();
     expect(workspaceToggle('Acme').getAttribute('aria-expanded')).toBe('true');
-    expect(worktreesToggle('solo').getAttribute('aria-expanded')).toBe('true');
+    expect(worktreeChevron('solo:solo-a').getAttribute('aria-expanded')).toBe('true');
     expect(rowOf('wa-solo1').getAttribute('data-active')).toBe('true');
     act(() => uiStore.set({ lens: 'conductors' }));
     expect(caretOf(A).getAttribute('aria-expanded')).toBe('true');
@@ -487,7 +522,7 @@ describe('the phone drawer', () => {
 
   it('the reveal scrolls the selected row into view on the next frame, once the groups it opened have rendered', async () => {
     // Invariant: the scroll waits a frame, so it lands on the row the reveal itself had to open, and on that row only.
-    sidebarStore.set({ collapsedSessions: ['main'] });
+    sidebarStore.set({ collapsedProjects: ['main'] });
     seedFleet(fleet());
     renderSidebar();
     await settle();

@@ -29,10 +29,12 @@ function saveList(key: string, list: string[]) {
 }
 
 export type SidebarUi = {
-  /** Places whose Sessions subnode the user collapsed (open by default). */
-  collapsedSessions: string[];
-  /** Projects whose Worktrees group is open (closed by default). */
+  /** Projects-lens project rows the user closed (open by default). */
+  collapsedProjects: string[];
+  /** Projects-lens worktree rows open, by place key (closed by default). */
   expandedWorktrees: string[];
+  /** Conductors-lens project and worktree rows the user closed, keyed `<holder sid>|<place key>` (open by default). */
+  collapsedTreeRows: string[];
   /** Workspaces open (closed by default; persisted). */
   expandedWorkspaces: string[];
   /** Conductor blocks expanded into their tree. */
@@ -46,8 +48,9 @@ export type SidebarUi = {
 };
 
 export const sidebarStore = createStore<SidebarUi>({
-  collapsedSessions: [],
+  collapsedProjects: [],
   expandedWorktrees: [],
+  collapsedTreeRows: [],
   expandedWorkspaces: loadList(WORKSPACES_EXPANDED_KEY),
   expandedConductors: [],
   inactiveOpen: false,
@@ -59,11 +62,16 @@ export const sidebarStore = createStore<SidebarUi>({
 const toggleIn = (list: string[], key: string, on: boolean) =>
   on ? (list.includes(key) ? list : [...list, key]) : list.filter((k) => k !== key);
 
-export function setSessionsOpen(key: string, open: boolean) {
-  sidebarStore.set((s) => ({ collapsedSessions: toggleIn(s.collapsedSessions, key, !open) }));
+export function setProjectOpen(project: string, open: boolean) {
+  sidebarStore.set((s) => ({ collapsedProjects: toggleIn(s.collapsedProjects, project, !open) }));
 }
-export function setWorktreesOpen(project: string, open: boolean) {
-  sidebarStore.set((s) => ({ expandedWorktrees: toggleIn(s.expandedWorktrees, project, open) }));
+/** Opens or closes a worktree row, by its place key. */
+export function setWorktreeOpen(placeKey: string, open: boolean) {
+  sidebarStore.set((s) => ({ expandedWorktrees: toggleIn(s.expandedWorktrees, placeKey, open) }));
+}
+/** Opens or closes a Conductors-lens project or worktree row, by its `treeRowKeyOf` key. */
+export function setTreeRowOpen(key: string, open: boolean) {
+  sidebarStore.set((s) => ({ collapsedTreeRows: toggleIn(s.collapsedTreeRows, key, !open) }));
 }
 export function setWorkspaceOpen(name: string, open: boolean) {
   const next = toggleIn(sidebarStore.get().expandedWorkspaces, name, open);

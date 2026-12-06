@@ -36,7 +36,7 @@ test('sidebar page: openSession out, activeSession in, a stranger ignored', asyn
   try {
     await host.open(page, '?view=sidebar', 400);
     const frame = host.frame(page);
-    await frame.locator(`[data-conductor="${f.conductor.sessionId}"] > [data-row] > [data-row-open]`).click();
+    await frame.locator(`[data-conductor="${f.conductor.sessionId}"] > [data-row] [data-row-open]`).click();
     await expect.poll(async () => (await host.messages(page, 'openSession')).length).toBe(1);
     const [first] = await host.messages(page, 'openSession');
     expect(first).toEqual({ origin: host.frameOrigin, fromCc: true, data: { cc: 1, type: 'openSession', sessionId: f.conductor.sessionId, rootSessionId: f.conductor.sessionId } });

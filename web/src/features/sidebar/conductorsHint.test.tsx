@@ -55,7 +55,7 @@ const hint = (t: string) => act(async () => { bus.dispatchEvent(new CustomEvent(
 
 const conductors = () => [...document.querySelectorAll('[data-conductor]')].map((e) => e.getAttribute('data-conductor')).sort();
 const blockOf = (sid: string) => document.querySelector(`[data-conductor="${sid}"]`) as HTMLElement;
-const inactiveToggle = () => document.querySelector('[data-conductors-inactive] > button') as HTMLElement | null;
+const inactiveToggle = () => document.querySelector('[data-conductors-inactive] > [data-tree-row] [data-section-toggle]') as HTMLElement | null;
 
 beforeEach(() => {
   localStorage.clear();
@@ -67,7 +67,7 @@ beforeEach(() => {
     projects: server.projects.map(proj) as any, workspaces: [], conductSessions: [], conductorSpawns: {}, instances: [],
   });
   uiStore.set({ lens: 'conductors' });
-  sidebarStore.set({ collapsedSessions: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: true, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: true, filter: '' });
   startController();
   render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 });

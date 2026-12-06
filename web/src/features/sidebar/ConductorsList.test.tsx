@@ -47,7 +47,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
   uiStore.set({ lens: 'conductors' });
   seed();
 });
@@ -93,6 +93,20 @@ describe('Conductors-lens conductor rows', () => {
     expect(blockOf(B).style.getPropertyValue('--owner-color')).toBe(COLOUR.B);
     expect(blockOf('cd').style.getPropertyValue('--owner-color')).toBe(conductorColor('cd'));
     expect(new Set([COLOUR.A, COLOUR.B, conductorColor('cd')]).size).toBe(3);
+  });
+
+  it("an Inactive conductor's colour bar is faded with its block, and a live conductor's is not", async () => {
+    // Invariant: the bar the list draws for a block (TreeKids) follows the block's own fade: dimmed exactly for a conductor that is not live (docs/features/sessions.md → Conductor colour).
+    sidebarStore.set({ inactiveOpen: true });
+    seed({
+      instances: [conductor(A, { title: ALPHA })],
+      conductSessions: [{ sessionId: 'cd', title: 'Disk D', lastActivity: 1 }],
+    });
+    renderSidebar();
+    await settle();
+    const barFor = (sid: string) => blockOf(sid).parentElement!.querySelector(':scope > [data-tree-bar]') as HTMLElement;
+    expect(barFor('cd').hasAttribute('data-dim')).toBe(true);
+    expect(barFor(A).hasAttribute('data-dim'), 'positive control: a live conductor').toBe(false);
   });
 
   it('worker rows in an expanded conductor tree carry no owner bar, though the same worker carries one in the Projects lens', async () => {

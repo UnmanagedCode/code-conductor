@@ -4,7 +4,7 @@ import * as React from 'react';
 import { ChevronRightIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { selectInstance } from '@/app/controller';
-import { CloseButton, Dot, OWNER_BAR, ownerStyle } from './rows';
+import { CloseButton, Dot, ownerStyle } from './rows';
 import { useHostActiveSid } from './hostActive';
 import type { SidebarModel } from './useSidebarModel';
 
@@ -70,13 +70,15 @@ export function Strip({ m }: { m: SidebarModel }) {
                       data-active={active || undefined}
                       data-unread={unread || undefined}
                       className={cn(
-                        'flex h-7 w-full items-center gap-2 rounded-md pr-7 pl-2 text-left text-[13px] transition-colors hover:bg-sidebar-accent md:h-6',
-                        e.conductor && OWNER_BAR,
+                        'relative flex h-7 w-full items-center gap-2 rounded-md pr-7 pl-2 text-left text-[13px] transition-colors hover:bg-sidebar-accent md:h-6',
+                        e.conductor && 'pl-2.5',
                         active && 'bg-sidebar-accent ring-1 ring-border',
                         // Selection is the fill and ring above; weight marks unread only (docs/features/sessions.md → Selected session).
                         unread && 'font-semibold',
                       )}
                     >
+                      {/* A straight bar, not an inset shadow: the shadow follows the button's rounded corners. */}
+                      {e.conductor && <span aria-hidden className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-(--owner-color)" />}
                       <Dot
                         status={e.status}
                         awaitingWake={e.awaitingWake}

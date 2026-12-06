@@ -81,7 +81,8 @@ test('owner bars on a seeded fleet: single, mixed and main checkout, the filter 
   const row = (sid: string) => ui.sessionRow(page, f.P, sid);
 
   await test.step('bars', async () => {
-    await ui.openWorktrees(page, f.P);
+    await ui.openWorktree(page, f.P, 'solo-a');
+    await ui.openWorktree(page, f.P, 'mixed');
     await expect.poll(async () => ui.ownerBar(await ui.worktreeHead(page, f.P, 'solo-a'))).toBe(f.colA);
     await expect(await row(f.aSolo.sessionId)).toHaveCount(1);
     await expect.poll(async () => ui.ownerBar(await row(f.aSolo.sessionId))).toBeNull();
@@ -102,13 +103,13 @@ test('owner bars on a seeded fleet: single, mixed and main checkout, the filter 
   });
 
   await test.step('filter to A', async () => {
-    // Closed first, so an open group after filtering can only be the filter's force-open.
-    await ui.closeWorktrees(page, f.P);
-    expect(await ui.worktreesOpen(page, f.P)).toBe(false);
+    // Closed first, so an open worktree row after filtering can only be the filter's force-open.
+    for (const w of ['solo-a', 'mixed']) await ui.closeWorktree(page, f.P, w);
     await ui.filterTo(page, f.aSid, f.aLabel);
     await expect.poll(() => ui.projectNames(page)).toContain(f.P);
     await expect.poll(() => ui.projectNames(page)).not.toContain(f.O);
-    expect(await ui.worktreesOpen(page, f.P)).toBe(true);
+    expect(await ui.worktreeOpen(page, f.P, 'solo-a')).toBe(true);
+    expect(await ui.worktreeOpen(page, f.P, 'mixed')).toBe(true);
     await expect.poll(async () => ui.ownerBar(await ui.worktreeHead(page, f.P, 'mixed'))).toBeNull();
     await expect.poll(async () => ui.ownerBar(await row(f.aMixed.sessionId))).toBe(f.colA);
     await expect(await row(f.bMixed.sessionId)).toHaveCount(0);
@@ -119,6 +120,8 @@ test('owner bars on a seeded fleet: single, mixed and main checkout, the filter 
   });
 
   await test.step('killed workers', async () => {
+    // All restored the user's folds, closed: open both again so a missing row can only mean a gone session.
+    for (const w of ['solo-a', 'mixed']) await ui.openWorktree(page, f.P, w);
     await expect.poll(async () => ui.ownerBar(await row(f.bMain.sessionId))).toBe(f.colB);
     await api(cc, 'DELETE', `/api/instances/${f.bMain.id}`);
     await archived(cc, f.P, f.bMain.sessionId);
@@ -199,8 +202,8 @@ async function seedFilterFleet(cc: Cc, page: Page, ui: Ui, uniq: (s: string) => 
   return { ...f, bSid: f.b.sessionId, bLabel };
 }
 
-test("the conductor filter in a browser: a conductor narrows the tree, force-opens Worktrees and colours the root, survives the drawer, Hand-spawned only keeps hand rows, and All restores the user's expansion", async ({ page, cc, ui, uniq }) => {
-  // Invariant: an owner filter narrows to its projects, worktrees and rows, force-opens Worktrees unrecorded and colours its root, and survives the drawer; Hand-spawned only keeps hand places and rows, uncoloured and unforced; All restores the tree.
+test("the conductor filter in a browser: a conductor narrows the tree, force-opens its worktree rows and colours the root, survives the drawer, Hand-spawned only keeps hand rows, and All restores the user's folds", async ({ page, cc, ui, uniq }) => {
+  // Invariant: an owner filter narrows to its projects, worktrees and rows, force-opens worktree rows unrecorded and colours its root, and survives the drawer; Hand-spawned only keeps hand places and rows, uncoloured and unforced; All restores the tree.
   test.setTimeout(300_000);
   const E = uniq('fleet-empty');
   await createProject(cc, E);
@@ -208,18 +211,19 @@ test("the conductor filter in a browser: a conductor narrows the tree, force-ope
   const row = (sid: string) => ui.sessionRow(page, f.P, sid);
 
   await test.step('All', async () => {
-    await ui.openWorktrees(page, f.P);
-    await expect.poll(() => ui.conductedSeparator(page, f.P, 'mixed')).toBe(true);
-    await expect(await ui.sessionsSummary(page, f.P, null)).toHaveCount(1);
+    await ui.openWorktree(page, f.P, 'mixed');
+    // One list: conducted and hand rows side by side in the worktree.
+    for (const sid of [f.aMixed.sessionId, f.bMixed.sessionId, f.hand.sessionId]) await expect(await row(sid)).toHaveCount(1);
+    expect(await ui.projectParts(page, f.P)).toMatchObject({ sessions: true });
     await expect.poll(() => ui.projectNames(page)).toEqual(expect.arrayContaining([f.P, f.O, E]));
-    await ui.closeWorktrees(page, f.P);
+    await ui.closeWorktree(page, f.P, 'mixed');
   });
 
   await test.step('filter to B', async () => {
     await ui.filterTo(page, f.bSid, f.bLabel);
     await expect.poll(() => ui.projectNames(page)).not.toContain(E);
     expect(await ui.projectNames(page)).toEqual(expect.arrayContaining([f.P, f.O]));
-    expect(await ui.worktreesOpen(page, f.P)).toBe(true);
+    expect(await ui.worktreeOpen(page, f.P, 'mixed')).toBe(true);
     await expect(await ui.worktreeHead(page, f.P, 'mixed')).toHaveCount(1);
     await expect.poll(async () => ui.ownerBar(await ui.worktreeHead(page, f.P, 'mixed'))).toBeNull();
     await expect(await ui.worktreeHead(page, f.P, 'solo-a')).toHaveCount(0);
@@ -234,10 +238,10 @@ test("the conductor filter in a browser: a conductor narrows the tree, force-ope
     await expect.poll(() => ui.filterBar(page)).toBe(f.colB);
   });
 
-  await test.step('All restores the closed Worktrees group', async () => {
+  await test.step('All restores the closed worktree row', async () => {
     await ui.filterTo(page, '', 'All sessions');
     await expect.poll(() => ui.projectNames(page)).toContain(E);
-    expect(await ui.worktreesOpen(page, f.P)).toBe(false);
+    expect(await ui.worktreeOpen(page, f.P, 'mixed')).toBe(false);
     expect(await ui.filterBar(page)).toBeNull();
   });
 
@@ -247,21 +251,20 @@ test("the conductor filter in a browser: a conductor narrows the tree, force-ope
     expect(await ui.projectNames(page)).toContain(f.P);
     expect(await ui.projectNames(page)).not.toContain(E);
     expect(await ui.filterBar(page)).toBeNull();
-    expect(await ui.worktreesOpen(page, f.P)).toBe(false);
-    await expect(await ui.sessionsSummary(page, f.P, null)).toHaveCount(0);
-    await ui.openWorktrees(page, f.P);
+    expect(await ui.worktreeOpen(page, f.P, 'mixed')).toBe(false);
+    expect(await ui.projectParts(page, f.P)).toMatchObject({ sessions: false });
+    await ui.openWorktree(page, f.P, 'mixed');
     await expect(await ui.worktreeHead(page, f.P, 'mixed')).toHaveCount(1);
     await expect(await ui.worktreeHead(page, f.P, 'solo-a')).toHaveCount(0);
     await expect(await row(f.hand.sessionId)).toHaveCount(1);
     await expect(await row(f.aMixed.sessionId)).toHaveCount(0);
     await expect(await row(f.bMixed.sessionId)).toHaveCount(0);
-    await expect.poll(() => ui.conductedSeparator(page, f.P, 'mixed')).toBe(false);
   });
 
   await test.step('back to All', async () => {
     await ui.filterTo(page, '', 'All sessions');
     await expect.poll(() => ui.projectNames(page)).toEqual(expect.arrayContaining([f.O, E]));
-    await expect.poll(() => ui.conductedSeparator(page, f.P, 'mixed')).toBe(true);
+    await expect(await row(f.aMixed.sessionId)).toHaveCount(1);
   });
 });
 
@@ -350,8 +353,8 @@ async function seedRevealFleet(cc: Cc, page: Page, ui: Ui, u: (s: string) => str
 /** The session header names `sid`: the selection landed. */
 const landed = (page: Page, ui: Ui, sid: string) => expect(ui.sessionHeader(page).locator(`[title="session ${sid}"]`)).toBeVisible();
 
-test("reveal on select in a browser: a Conductors-lens pick opens its workspace and Worktrees group and nothing off its path, a Projects-lens pick opens its owner's bubble only, a group revealed under an owner filter stays open after All, and a conductor pick changes nothing", async ({ page, cc, ui, uniq }) => {
-  // Invariant: a worker's selection opens exactly its own path in each lens (its workspace, Worktrees group and owner bubble) and records it; a conductor's selection opens nothing and keeps the filter.
+test("reveal on select in a browser: a Conductors-lens pick opens its workspace and worktree row and nothing off its path, a Projects-lens pick opens its owner's bubble only, a row revealed under an owner filter stays open after All, and a conductor pick changes nothing", async ({ page, cc, ui, uniq }) => {
+  // Invariant: a worker's selection opens exactly its own path in each lens (its workspace, worktree row and owner bubble) and records it; a conductor's selection opens nothing and keeps the filter.
   test.setTimeout(300_000);
   const u = tagged(uniq, 'reveal');
   const f = await seedRevealFleet(cc, page, ui, u);
@@ -373,7 +376,8 @@ test("reveal on select in a browser: a Conductors-lens pick opens its workspace 
       await (await ui.treeWorkerRow(page, f.aSid, f.aSolo.sessionId)).click();
       await landed(page, ui, f.aSolo.sessionId);
       await expect.poll(() => ui.workspaceOpen(page, W)).toBe(true);
-      expect(await ui.worktreesOpen(page, f.P)).toBe(true);
+      expect(await ui.worktreeOpen(page, f.P, 'solo-a')).toBe(true);
+      expect(await ui.worktreeOpen(page, f.P, 'mixed')).toBe(false);
       expect(await ui.sessionRowActive(await ui.sessionRow(page, f.P, f.aSolo.sessionId))).toBe(true);
       expect(await ui.workspaceOpen(page, W2)).toBe(false);
       expect(await ui.conductorOpen(page, bSid)).toBe(false);
@@ -381,6 +385,7 @@ test("reveal on select in a browser: a Conductors-lens pick opens its workspace 
 
     await test.step("a Projects-lens pick opens its owner's bubble only", async () => {
       await ui.closeConductor(page, f.aSid);
+      await ui.openWorktree(page, f.P, 'mixed');
       await (await ui.sessionRow(page, f.P, f.bMixed.sessionId)).click();
       await landed(page, ui, f.bMixed.sessionId);
       await expect.poll(() => ui.conductorOpen(page, bSid)).toBe(true);
@@ -388,14 +393,15 @@ test("reveal on select in a browser: a Conductors-lens pick opens its workspace 
       expect(await ui.sessionRowActive(await ui.treeWorkerRow(page, bSid, f.bMixed.sessionId))).toBe(true);
     });
 
-    await test.step('a group revealed under an owner filter stays open after All', async () => {
-      await ui.closeWorktrees(page, f.P);
+    await test.step('a row revealed under an owner filter stays open after All', async () => {
+      for (const w of ['solo-a', 'mixed']) await ui.closeWorktree(page, f.P, w);
       await ui.filterTo(page, f.aSid, f.aLabel);
-      expect(await ui.worktreesOpen(page, f.P)).toBe(true);
+      expect(await ui.worktreeOpen(page, f.P, 'mixed')).toBe(true);
       await (await ui.sessionRow(page, f.P, f.aMixed.sessionId)).click();
       await landed(page, ui, f.aMixed.sessionId);
       await ui.filterTo(page, '', 'All sessions');
-      await expect.poll(() => ui.worktreesOpen(page, f.P)).toBe(true);
+      await expect.poll(() => ui.worktreeOpen(page, f.P, 'mixed')).toBe(true);
+      expect(await ui.worktreeOpen(page, f.P, 'solo-a'), 'only forced: back to closed').toBe(false);
       expect(await ui.workspaceOpen(page, W2)).toBe(false);
     });
 
@@ -418,12 +424,12 @@ test("reveal on select in a browser: a Conductors-lens pick opens its workspace 
 });
 
 test('a re-selection of the selected session re-opens the groups the user collapsed on its path, in both lenses', async ({ page, cc, ui, uniq }) => {
-  // Invariant: every selection reveals, the selected session's included, so a click on the selected row re-opens its owner bubble and its Worktrees group.
+  // Invariant: every selection reveals, the selected session's included, so a click on the selected row re-opens its owner bubble and its worktree row.
   test.setTimeout(300_000);
   const f = await seedRevealFleet(cc, page, ui, tagged(uniq, 'reselect'));
 
   await test.step('the first selection reveals', async () => {
-    await ui.openWorktrees(page, f.P);
+    await ui.openWorktree(page, f.P, 'mixed');
     await (await ui.sessionRow(page, f.P, f.aMixed.sessionId)).click();
     await landed(page, ui, f.aMixed.sessionId);
     await expect.poll(() => ui.conductorOpen(page, f.aSid)).toBe(true);
@@ -436,10 +442,10 @@ test('a re-selection of the selected session re-opens the groups the user collap
     await expect.poll(() => ui.conductorOpen(page, f.aSid)).toBe(true);
   });
 
-  await test.step('re-selecting from the Conductors lens re-opens the Worktrees group', async () => {
-    await ui.closeWorktrees(page, f.P);
+  await test.step('re-selecting from the Conductors lens re-opens the worktree row', async () => {
+    await ui.closeWorktree(page, f.P, 'mixed');
     await (await ui.treeWorkerRow(page, f.aSid, f.aMixed.sessionId)).click();
-    await expect.poll(() => ui.worktreesOpen(page, f.P)).toBe(true);
+    await expect.poll(() => ui.worktreeOpen(page, f.P, 'mixed')).toBe(true);
   });
 });
 

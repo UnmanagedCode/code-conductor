@@ -40,13 +40,13 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
 
 - **No topic yet** — the list is flat, exactly as without topics.
 - **On All** — one section per topic in display order, an empty one included, then **Other** when it holds a conductor. Under a topic or Other, only that section; a scope with no conductor at all shows `No conductors in this topic · tap Conduct` under its header.
-- **Header** (`data-topic-head`) — caret (`aria-expanded`), the topic's colour bar, name, conductor count (live + parked), and the `<n> waiting · <n> running` roll-up while either is non-zero. Collapsing hides the section's conductors; the collapsed set persists per browser under `code-conductor:topics-collapsed`.
-- **Parked (n)** — a disclosure at the end of a section, closed by default (per page, not persisted), holding the section's parked conductors, live or not, newest activity first.
-- **Inactive** — still one group at the bottom, holding the unparked non-live conductors in scope; a parked one is in Parked instead.
+- **Header** (`data-topic-head`, a `SectionHeader`, [sidebar-tree.md → Lists](sidebar-tree.md#lists)) — one toggle (`data-section-toggle`, `aria-expanded`) spanning the caret, the topic's colour bar, the name and the conductor count (live + parked); then the `<n> waiting · <n> running` roll-up (`data-topic-rollup`), each part only while non-zero and nothing while both are zero, on the rows' right gutter. Other's header is built the same way. Collapsing hides the section's conductors; the collapsed set persists per browser under `code-conductor:topics-collapsed`.
+- **Parked (n)** — a section header at the end of a section (one `data-section-toggle`), closed by default (per page, not persisted), holding the section's parked conductors, live or not, newest activity first.
+- **Inactive (n)** — still one section at the bottom, under its own section header, holding the unparked non-live conductors in scope; a parked one is in Parked instead.
 
 ### Menus
 
-- **Conductor menu** (⋯ on a conductor row, `aria-label="Conductor menu"`, `ConductorMenu.tsx`) — an item only where it applies; no menu when none does:
+- **Conductor menu** (⋮ on a conductor row, overlay mode: hover-revealed over the time and taking no text width, [sidebar-tree.md → Row parts](sidebar-tree.md#row-parts); `aria-label="Conductor menu"`, `ConductorMenu.tsx`) — an item only where it applies; no menu when none does:
 
   | Item | Shown when | Does |
   |---|---|---|
@@ -56,7 +56,7 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
   | **Archive session (keeps history)** | a conductor that is not live | the archive of [sessions.md → Close](sessions.md) |
 
   No pick opens the conductor.
-- **Topic menu** (⋯ on a topic section header, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming the conductors in the Inactive group that the header count leaves out, appears only when there are any).
+- **Topic menu** (⋮ on a topic section header, overlay mode over the roll-up, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming the conductors in the Inactive group that the header count leaves out, appears only when there are any).
 - **Topic dialog** — **New topic** (from the switcher) or **Edit topic <name>**: a name field and a colour swatch group; a new topic starts on the first colour no topic uses. Edit sends only the changed fields, and nothing when none changed. A refusal (`TOPIC_NAME_TAKEN`, …) shows in the form. Creating a topic makes it the active scope.
 
 ### Drag

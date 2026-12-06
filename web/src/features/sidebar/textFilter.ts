@@ -40,8 +40,8 @@ export type TreeMatch = {
   workspaces: Set<string>;
   /** Shown projects; absent means hidden. */
   projects: Map<string, ProjectMatch>;
-  /** Groups the filter opens: workspace names, projects whose Worktrees group opens, Sessions keys (`placeKeyOf`). */
-  forced: { workspaces: Set<string>; worktreeGroups: Set<string>; sessions: Set<string> };
+  /** Rows the filter opens: workspace names, project rows by name, worktree rows by place key (`placeKeyOf`). */
+  forced: { workspaces: Set<string>; projects: Set<string>; worktrees: Set<string> };
 };
 
 export type SearchInput = {
@@ -61,7 +61,7 @@ export const workspaceOf = (p: Project) => (typeof p.workspace === 'string' ? p.
 
 export function searchTree(input: SearchInput): TreeMatch {
   const { tokens, projects, showsProject, mainShown, worktreesOf, rowsOf } = input;
-  const out: TreeMatch = { workspaces: new Set(), projects: new Map(), forced: { workspaces: new Set(), worktreeGroups: new Set(), sessions: new Set() } };
+  const out: TreeMatch = { workspaces: new Set(), projects: new Map(), forced: { workspaces: new Set(), projects: new Set(), worktrees: new Set() } };
   for (const w of input.workspaces) if (matchesAll(tokens, [w])) out.workspaces.add(w);
   for (const p of projects) {
     const ws = workspaceOf(p);
@@ -77,19 +77,19 @@ export function searchTree(input: SearchInput): TreeMatch {
       const path = [ws, p.name, wt.worktreeName, wt.branch];
       if (matchesAll(tokens, path)) {
         worktrees.set(wt.worktreeName, { kind: 'whole' });
-        out.forced.worktreeGroups.add(p.name);
+        out.forced.projects.add(p.name);
         continue;
       }
       const hits = new Set(rowsOf(p.name, wt.worktreeName).filter((r) => matchesAll(tokens, [...path, sessionLabel(r)])).map((r) => r.sessionId));
       if (hits.size === 0) continue;
       worktrees.set(wt.worktreeName, { kind: 'narrowed', sessions: hits });
-      out.forced.worktreeGroups.add(p.name);
-      out.forced.sessions.add(placeKeyOf(p.name, wt.worktreeName));
+      out.forced.projects.add(p.name);
+      out.forced.worktrees.add(placeKeyOf(p.name, wt.worktreeName));
     }
     let main: Set<string> | null = null;
     if (mainShown(p)) {
       const hits = new Set(rowsOf(p.name, null).filter((r) => matchesAll(tokens, [ws, p.name, sessionLabel(r)])).map((r) => r.sessionId));
-      if (hits.size > 0) { main = hits; out.forced.sessions.add(p.name); }
+      if (hits.size > 0) { main = hits; out.forced.projects.add(p.name); }
     }
     if (!main && worktrees.size === 0) continue;
     out.projects.set(p.name, { kind: 'narrowed', main, worktrees });

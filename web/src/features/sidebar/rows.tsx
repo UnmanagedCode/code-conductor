@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  ArrowUpIcon, FolderGit2Icon, FolderIcon, GitBranchIcon, LockIcon, ServerIcon,
+  FolderGit2Icon, FolderIcon, GitBranchIcon, LockIcon, ServerIcon,
   ServerOffIcon, ArchiveIcon, SquareIcon,
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -8,33 +8,31 @@ import { conductorColor } from '@shared/conductorColor';
 import { closeActionOf, CLOSE_TITLES } from '@shared/closeAction';
 import { needsYouTitle, runLabel } from '@shared/needsYou';
 import { promptPreview, sessionLabel } from '@shared/promptPreview';
-import { formatAgo } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import type { Project, Worktree } from '@/state/types';
-import { closeSession, persistSession, resumeSession, type CloseArgs } from '@/app/sessionActions';
+import { closeSession, resumeSession, type CloseArgs } from '@/app/sessionActions';
 import { selectInstance } from '@/app/controller';
 import { closeSidebarOnMobile } from '@/app/ui';
 import { openProjectRemoteDialog } from '@/features/dialogs/api';
 import { openCommits } from '@/features/views/api';
 import { useHostViews } from '@/state/embed';
 import { useHostActiveSid } from './hostActive';
-import { dotState, type SessionItem } from './derive';
-import { useAgoTick } from './state';
+import { dotState, isRunningDot, placeKeyOf, type SessionItem } from './derive';
 import { Highlight } from './Highlight';
+import { SessionMenu } from './SessionMenu';
+import { SlotButton, TimeBadge, TreeRow } from './tree';
 
 /** The owner bar: a 3px left bar in the conductor's colour. */
 export function ownerStyle(owner: string | null | undefined): React.CSSProperties | undefined {
   return owner ? ({ '--owner-color': conductorColor(owner) } as React.CSSProperties) : undefined;
 }
 export const OWNER_BAR = 'shadow-[inset_3px_0_0_var(--owner-color)]';
-/** The rail a nested group hangs on, in both lenses; its line sits under the parent row's icon. */
-export const RAIL = 'ml-3 border-l border-sidebar-border pl-0.5';
 
-export function Hint({ label, children }: { label: React.ReactNode; children: React.ReactElement }) {
+export function Hint({ label, side, children }: { label: React.ReactNode; side?: 'top' | 'right' | 'bottom' | 'left'; children: React.ReactElement }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent className="max-w-72 whitespace-pre-line">{label}</TooltipContent>
+      <TooltipContent side={side} className="max-w-72 whitespace-pre-line">{label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -61,7 +59,7 @@ export function Dot({ status, awaitingWake, waitingOnJob, awaitingUser = null, a
 }) {
   const d = dotState({ status, awaitingWake, waitingOnJob, awaitingUser });
   const s = d.status;
-  const running = s === 'turn' || s === 'running';
+  const running = isRunningDot(s);
   const fill = running ? 'bg-success'
     : s === 'spawning' ? 'bg-warning'
     : s === 'crashed' ? 'bg-destructive'
@@ -88,10 +86,6 @@ export function Dot({ status, awaitingWake, waitingOnJob, awaitingUser = null, a
 
 // ── Small parts ──────────────────────────────────────────────────────────
 
-export function Ago({ ms, className }: { ms?: number | null; className?: string }) {
-  useAgoTick();
-  return <span className={cn('shrink-0 text-[11px] text-muted-foreground tabular-nums', className)} data-ago>{formatAgo(ms ?? 0)}</span>;
-}
 
 export function UnreadPill({ n }: { n: number }) {
   if (n <= 0) return null;
@@ -106,13 +100,18 @@ export function UnreadPill({ n }: { n: number }) {
   );
 }
 
-export const ROW_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring';
+/** A quiet control's keyboard focus: a ring round its glyph only, inside the row and clear of the parent's rail. */
+export const FOCUS_GLYPH = 'outline-none focus-visible:text-foreground [&>svg]:rounded-[3px] focus-visible:[&>svg]:[outline:1.5px_solid_var(--ring)] focus-visible:[&>svg]:[outline-offset:2px]';
+/** A quiet row control: a 24px target whose glyph darkens on hover, with no fill, ring or shadow. */
+export const ROW_ACTION = `flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:text-foreground focus-visible:opacity-100 ${FOCUS_GLYPH}`;
 /** Hover-revealed on pointer devices, always shown on touch and on keyboard focus. */
 export const REVEAL = 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100';
 
-export function IconAction({ label, onClick, children, className }: { label: string; onClick: () => void; children: React.ReactNode; className?: string }) {
+export function IconAction({ label, onClick, children, className, side }: {
+  label: string; onClick: () => void; children: React.ReactNode; className?: string; side?: 'top' | 'right' | 'bottom' | 'left';
+}) {
   return (
-    <Hint label={label}>
+    <Hint label={label} side={side}>
       <button
         type="button"
         aria-label={label}
@@ -125,18 +124,11 @@ export function IconAction({ label, onClick, children, className }: { label: str
   );
 }
 
-export function PersistButton({ getArgs }: { getArgs: () => { projectName: string; instanceId: string; preview?: string | null } }) {
-  return (
-    <IconAction label="Make persistent" onClick={() => void persistSession(getArgs())} className="text-primary">
-      <ArrowUpIcon className="size-3.5" />
-    </IconAction>
-  );
-}
-
+/** A strip entry's stop or archive, its tooltip opening leftward so the panel's edge never clips it. */
 export function CloseButton({ args }: { args: CloseArgs }) {
   const action = closeActionOf({ instanceId: args.instanceId ?? null, status: args.status ?? null, persistent: !!args.persistent }) as 'stop' | 'archive';
   return (
-    <IconAction label={CLOSE_TITLES[action]} onClick={() => void closeSession(args)} className={REVEAL}>
+    <IconAction label={CLOSE_TITLES[action]} onClick={() => void closeSession(args)} className={REVEAL} side="left">
       {action === 'stop' ? <SquareIcon className="size-3" /> : <ArchiveIcon className="size-3.5" />}
     </IconAction>
   );
@@ -152,10 +144,10 @@ export function rowName(label: string, status: string, stage: string | null, unr
   return [label, status, stage, unread > 0 ? `${unread} unread` : null].filter(Boolean).join(', ');
 }
 
-export function SessionRow({ session, projectName, worktreeName, activeId, unread, owner = null, showDelete = true, stage = null, ownerTitle, highlight }: {
-  session: SessionItem; projectName: string; worktreeName: string | null; activeId: string | null; unread: number;
-  /** The owner whose colour bar and `conductor:` tooltip the row carries; null for none. */
-  owner?: string | null; showDelete?: boolean; stage?: string | null; ownerTitle?: (sid: string) => string; highlight?: string[];
+export function SessionRow({ session, projectName, worktreeName, depth, activeId, unread, owner = null, stage = null, ownerTitle, highlight }: {
+  session: SessionItem; projectName: string; worktreeName: string | null; depth: number; activeId: string | null; unread: number;
+  /** The owner whose `--owner-color` and `conductor:` tooltip the row carries; null for none. Its bar is the parent's (`TreeKids`). */
+  owner?: string | null; stage?: string | null; ownerTitle?: (sid: string) => string; highlight?: string[];
 }) {
   const label = sessionLabel(session);
   const status = session.instanceDisplayStatus ?? session.instanceStatus ?? 'offline';
@@ -171,50 +163,45 @@ export function SessionRow({ session, projectName, worktreeName, activeId, unrea
     else void resumeSession({ projectName, worktreeName, sessionId: session.sessionId });
   };
   return (
-    <li className="group/row relative" data-session-row={session.sessionId}>
-      {/* The row is a pointer target as a whole; its keyboard and assistive-technology target is the button,
-          with the actions beside it, never inside it (a control inside a button is presentational). */}
-      <div
-        onClick={open}
+    <div data-session-row={session.sessionId} data-place={placeKeyOf(projectName, worktreeName)}>
+      {/* The row is a pointer target as a whole; its keyboard and assistive-technology target is the open button,
+          with the ⋮ beside it, never inside it (a control inside a button is presentational). */}
+      <TreeRow
+        depth={depth}
+        kind="session"
+        active={active}
+        onOpen={open}
+        openTitle={tooltip}
+        openLabel={rowName(label, dotTitle({ status, awaitingWake: session.instanceAwaitingWake, waitingOnJob: session.instanceWaitingOnJob }), stage, unread)}
         style={ownerStyle(owner)}
-        data-row
-        data-active={active || undefined}
         className={cn(
-          'flex min-h-8 cursor-pointer items-center gap-2 rounded-md pr-1 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground has-[>[data-row-open]:focus-visible]:ring-2 has-[>[data-row-open]:focus-visible]:ring-ring',
+          'text-sm text-muted-foreground hover:text-foreground',
           live && 'text-foreground/90',
-          active && 'bg-sidebar-accent text-foreground ring-1 ring-border',
-          // Selection is the fill and ring above; weight marks unread only (docs/features/sessions.md → Selected session).
+          active && 'text-foreground',
+          // Selection is the fill and ring; weight marks unread only (docs/features/sessions.md → Selected session).
           unread > 0 && 'font-semibold text-foreground',
-          owner && OWNER_BAR,
         )}
-      >
-        {/* No handler of its own: Enter and Space click it, and the click bubbles to the row's. */}
-        <button
-          type="button"
-          title={tooltip}
-          aria-label={rowName(label, dotTitle({ status, awaitingWake: session.instanceAwaitingWake, waitingOnJob: session.instanceWaitingOnJob }), stage, unread)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch py-1 pl-2 text-left outline-none"
-          data-row-open
-        >
-          <Dot status={status} awaitingWake={session.instanceAwaitingWake} waitingOnJob={session.instanceWaitingOnJob} />
-          <span className="flex min-w-[2em] flex-1 flex-col">
-            {/* Normal rows read warm, conducted rows cool; a normal conducted row stays warm. */}
-            <span className={cn('truncate', !title && !preview && 'italic', !session.instancePersistent ? 'text-primary' : (session as any).conducted && 'text-info')}><Highlight text={label} tokens={highlight} /></span>
-            {stage && <span className="truncate text-[11px] font-normal text-plan" data-stage>{stage}</span>}
+        lead={<Dot status={status} awaitingWake={session.instanceAwaitingWake} waitingOnJob={session.instanceWaitingOnJob} />}
+        text={
+          // Normal rows read warm, conducted rows cool; a normal conducted row stays warm.
+          <span className={cn('min-w-[2em] truncate', !title && !preview && 'italic', !session.instancePersistent ? 'text-primary' : session.conducted && 'text-info')}>
+            <Highlight text={label} tokens={highlight} />
           </span>
-          <Ago ms={session.lastActivity} />
-          <UnreadPill n={unread} />
-        </button>
-        {showPersist && <PersistButton getArgs={() => ({ projectName, instanceId: session.instanceId!, preview: label })} />}
-        {showDelete && (
-          <CloseButton args={{
-            projectName, worktreeName, sessionId: session.sessionId, instanceId: session.instanceId ?? null,
-            status: session.instanceDisplayStatus ?? session.instanceStatus ?? null, persistent: !!session.instancePersistent,
-            preview: label, synthetic: !!session.synthetic,
-          }} />
-        )}
-      </div>
-    </li>
+        }
+        gutter={<TimeBadge ms={session.lastActivity} unread={unread} />}
+        menu={
+          <SessionMenu
+            persist={showPersist ? { projectName, instanceId: session.instanceId!, preview: label } : null}
+            close={{
+              projectName, worktreeName, sessionId: session.sessionId, instanceId: session.instanceId ?? null,
+              status: session.instanceDisplayStatus ?? session.instanceStatus ?? null, persistent: !!session.instancePersistent,
+              preview: label, synthetic: !!session.synthetic,
+            }}
+          />
+        }
+        sub={stage && <div className="truncate text-[11px] leading-4 font-normal text-plan" data-stage>{stage}</div>}
+      />
+    </div>
   );
 }
 
@@ -253,9 +240,13 @@ function worktreeTitle(ms: { ahead: number | null; behind: number | null }, base
 
 // ── Project row ──────────────────────────────────────────────────────────
 
-/** A project's sidebar row; `menu` is its ⋮, which the lens passes only where the project's full record resolves. */
-export function ProjectRow({ project: p, liveCount = 0, meta, menu, highlight }: {
-  project: Project; liveCount?: number; meta?: React.ReactNode; menu?: React.ReactNode; highlight?: string[];
+/**
+ * A project's tree row: commit history (or a static folder) in its slot, its name and pills, its roll-up, and its ⋮,
+ * which the lens passes only where the project's full record resolves. The name is not a control.
+ */
+export function ProjectRow({ project: p, depth = 0, chevron, rollup, menu, highlight, sticky = false, className }: {
+  project: Project; depth?: number; chevron?: React.ReactNode; rollup?: React.ReactNode; menu?: React.ReactNode; highlight?: string[];
+  sticky?: boolean; className?: string;
 }) {
   const remote = !!p.system && p.system !== 'local';
   const unreachable = (p.systemUnreachable as string | null) || null;
@@ -266,78 +257,94 @@ export function ProjectRow({ project: p, liveCount = 0, meta, menu, highlight }:
   const systemTitle = unreachable
     ?? `This project's tree, git repo and commands live on ${where} at ${p.path}. A worker session runs the claude CLI here and redirects its shell and file tools there.${systemClickable ? ' Click to change which target it is on.' : ''}`;
   return (
-    <div className="group/row flex min-h-8 items-center gap-1 rounded-md pr-1 hover:bg-sidebar-accent" data-project-row={p.name}>
-      {p.isGitRepo === true && hostViews ? (
-        <IconAction label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(p.name); }}>
+    <TreeRow
+      depth={depth}
+      kind="project"
+      sticky={sticky}
+      className={className}
+      rowProps={{ 'data-project-row': p.name }}
+      chevron={chevron}
+      lead={p.isGitRepo === true && hostViews ? (
+        <SlotButton label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(p.name); }}>
           <FolderGit2Icon className="size-4" />
-        </IconAction>
-      ) : (
-        <span className="flex size-6 shrink-0 items-center justify-center text-muted-foreground"><FolderIcon className="size-4" /></span>
-      )}
-      <span className="min-w-0 flex-1 truncate text-sm font-medium" title={p.path}><Highlight text={p.name} tokens={highlight} /></span>
-      {ms && ms.upstream && ((ms.ahead ?? 0) > 0 || (ms.behind ?? 0) > 0) && (
-        <AheadBehind ahead={ms.ahead} behind={ms.behind} title={upstreamTitle(ms as any)} />
-      )}
-      {p.unbornHead && <Pill title="No commits yet — make a first commit to enable worktrees">no commits</Pill>}
-      {p.gitRefusal && <Pill title={p.gitRefusal} className="bg-destructive/12 text-destructive">dubious ownership</Pill>}
-      {(remote || unreachable) && (
-        systemClickable ? (
-          <Hint label={systemTitle}>
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); openProjectRemoteDialog(p); }}
-              className="inline-flex max-w-24 shrink-0 items-center gap-1 rounded-full bg-info/12 px-1.5 font-mono text-[10px] leading-4 text-info hover:bg-info/20"
-              data-system-pill
-            >
-              <ServerIcon className="size-3 shrink-0" /><span className="truncate">{p.remoteId ? `${p.system}/${p.remoteId}` : p.system}</span>
-            </button>
-          </Hint>
-        ) : (
-          <Pill title={systemTitle} className={cn('max-w-24', unreachable ? 'bg-destructive/12 text-destructive' : 'bg-info/12 text-info')}>
-            {unreachable ? <ServerOffIcon className="size-3 shrink-0" /> : <ServerIcon className="size-3 shrink-0" />}
-            <span className="truncate" data-system-pill>{p.remoteId ? `${p.system}/${p.remoteId}` : p.system || 'unknown system'}</span>
-          </Pill>
-        )
-      )}
-      {meta}
-      {liveCount > 0 && <span className="size-1.5 shrink-0 rounded-full bg-success" title={`${liveCount} live`} />}
-      {menu}
-    </div>
+        </SlotButton>
+      ) : <FolderIcon className="size-4 text-muted-foreground" />}
+      text={
+        <>
+          <span className="min-w-0 truncate text-sm font-medium" title={p.path}><Highlight text={p.name} tokens={highlight} /></span>
+          {ms && ms.upstream && ((ms.ahead ?? 0) > 0 || (ms.behind ?? 0) > 0) && (
+            <AheadBehind ahead={ms.ahead} behind={ms.behind} title={upstreamTitle(ms as any)} />
+          )}
+          {p.unbornHead && <Pill title="No commits yet — make a first commit to enable worktrees">no commits</Pill>}
+          {p.gitRefusal && <Pill title={p.gitRefusal} className="bg-destructive/12 text-destructive">dubious ownership</Pill>}
+          {(remote || unreachable) && (
+            systemClickable ? (
+              <Hint label={systemTitle}>
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); openProjectRemoteDialog(p); }}
+                  className="inline-flex max-w-24 shrink-0 items-center gap-1 rounded-full bg-info/12 px-1.5 font-mono text-[10px] leading-4 text-info hover:bg-info/20"
+                  data-system-pill
+                >
+                  <ServerIcon className="size-3 shrink-0" /><span className="truncate">{p.remoteId ? `${p.system}/${p.remoteId}` : p.system}</span>
+                </button>
+              </Hint>
+            ) : (
+              <Pill title={systemTitle} className={cn('max-w-24', unreachable ? 'bg-destructive/12 text-destructive' : 'bg-info/12 text-info')}>
+                {unreachable ? <ServerOffIcon className="size-3 shrink-0" /> : <ServerIcon className="size-3 shrink-0" />}
+                <span className="truncate" data-system-pill>{p.remoteId ? `${p.system}/${p.remoteId}` : p.system || 'unknown system'}</span>
+              </Pill>
+            )
+          )}
+        </>
+      }
+      gutter={rollup}
+      menu={menu}
+    />
   );
 }
 
-// ── Worktree head ────────────────────────────────────────────────────────
+// ── Worktree row ─────────────────────────────────────────────────────────
 
-/** A worktree's sidebar row; `menu` is its ⋮, which the lens passes only where the project lists the worktree. */
-export function WorktreeHead({ project, wt, owner = null, ownerTitle, dim = false, chevron, menu, highlight }: {
-  project: string; wt: Worktree; owner?: string | null; ownerTitle?: (sid: string) => string; dim?: boolean; chevron?: React.ReactNode; menu?: React.ReactNode; highlight?: string[];
+/**
+ * A worktree's tree row: commit history in its slot (an empty slot without host views), its name, ahead/behind, lock and
+ * base, its roll-up, and its ⋮, which the lens passes only where the project lists the worktree.
+ */
+export function WorktreeHead({ project, wt, depth, owner = null, ownerTitle, dim = false, chevron, rollup, menu, highlight }: {
+  project: string; wt: Worktree; depth: number; owner?: string | null; ownerTitle?: (sid: string) => string; dim?: boolean;
+  chevron?: React.ReactNode; rollup?: React.ReactNode; menu?: React.ReactNode; highlight?: string[];
 }) {
   const ms = wt.mergeStatus;
   const hostViews = useHostViews();
   return (
-    <div
-      className={cn('group/row flex min-h-8 items-center gap-1 rounded-md pr-1 hover:bg-sidebar-accent', owner && OWNER_BAR, dim && 'opacity-70')}
+    <TreeRow
+      depth={depth}
+      kind="worktree"
+      dim={dim}
       style={ownerStyle(owner)}
-      title={owner ? `conductor: ${ownerTitle?.(owner) ?? owner}` : undefined}
-      data-worktree-row={wt.worktreeName}
-    >
-      {chevron}
-      {hostViews ? (
-        <IconAction label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(project, wt.worktreeName); }}>
+      rowProps={{ 'data-worktree-row': wt.worktreeName, title: owner ? `conductor: ${ownerTitle?.(owner) ?? owner}` : undefined }}
+      chevron={chevron}
+      lead={hostViews ? (
+        <SlotButton label="Commit history" onClick={() => { closeSidebarOnMobile(); openCommits(project, wt.worktreeName); }}>
           <GitBranchIcon className="size-3.5" />
-        </IconAction>
+        </SlotButton>
       ) : null}
-      <span className="min-w-0 truncate font-mono text-xs" title={`${wt.branch ?? ''}\nfrom ${wt.baseBranch} @ ${wt.baseSha?.slice(0, 12) ?? '?'}`}>
-        <Highlight text={wt.worktreeName} tokens={highlight} />
-      </span>
-      {ms && <AheadBehind ahead={ms.ahead} behind={ms.behind} title={worktreeTitle(ms, wt.baseBranch)} />}
-      {wt.locked === true && (
-        <span title="Locked against merging and against deletion by agents — unlock from its commit history" className="shrink-0 text-warning">
-          <LockIcon className="size-3" />
-        </span>
-      )}
-      <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">← {wt.baseBranch}</span>
-      {menu}
-    </div>
+      text={
+        <>
+          <span className="max-w-[75%] shrink-0 truncate font-mono text-xs" title={`${wt.branch ?? ''}\nfrom ${wt.baseBranch} @ ${wt.baseSha?.slice(0, 12) ?? '?'}`}>
+            <Highlight text={wt.worktreeName} tokens={highlight} />
+          </span>
+          {ms && <AheadBehind ahead={ms.ahead} behind={ms.behind} title={worktreeTitle(ms, wt.baseBranch)} />}
+          {wt.locked === true && (
+            <span title="Locked against merging and against deletion by agents — unlock from its commit history" className="shrink-0 text-warning">
+              <LockIcon className="size-3" />
+            </span>
+          )}
+          <span className="min-w-0 truncate text-[11px] whitespace-nowrap text-muted-foreground">← {wt.baseBranch}</span>
+        </>
+      }
+      gutter={rollup}
+      menu={menu}
+    />
   );
 }

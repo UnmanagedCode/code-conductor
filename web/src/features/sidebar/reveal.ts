@@ -1,6 +1,6 @@
-// Reveal on select: every selection opens the groups that hold the session in
-// both lenses (workspace, Worktrees, Sessions subnode, conductor bubble and
-// a section lead's block in it, Inactive, its topic section and Parked group) and switches a filter or a
+// Reveal on select: every selection opens the rows that hold the session in
+// both lenses (workspace, project and worktree rows, conductor bubble and
+// a section lead's block in it, the project and worktree rows of its tree, Inactive, its topic section and Parked group) and switches a filter or a
 // topic scope that hides it — once per selection, so a
 // group the user collapses afterwards stays collapsed. A selection whose
 // instance isn't listed yet (a resume in flight) is revealed when it appears.
@@ -15,7 +15,7 @@ import { scopeStore, setScope, topicsStore } from '@/features/topics/store';
 import { sessionLabel } from '@shared/promptPreview';
 import { clearQuery, textFilterStore } from './textFilterState';
 import { matchesAll, tokensOf, workspaceOf } from './textFilter';
-import { ensureSessions, sessionsCache, setConductorOpen, setFilter, setParkedOpen, setSessionsOpen, setTopicOpen, setWorkspaceOpen, setWorktreesOpen, sidebarStore } from './state';
+import { ensureSessions, sessionsCache, setConductorOpen, setFilter, setParkedOpen, setProjectOpen, setTopicOpen, setTreeRowOpen, setWorkspaceOpen, setWorktreeOpen, sidebarStore } from './state';
 
 let lastActive: string | null = null;
 let pending: string | null = null;
@@ -51,10 +51,11 @@ function revealInstance(inst: Instance) {
   const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter, topics: topicsStore.get().doc, scope: scopeStore.get().scope });
   applyTopicReveal(t);
   if (t.workspace) setWorkspaceOpen(t.workspace, true);
-  if (t.worktreesOf) setWorktreesOpen(t.worktreesOf, true);
-  if (t.sessionsKey) setSessionsOpen(t.sessionsKey, true);
+  if (t.projectRow) setProjectOpen(t.projectRow, true);
+  if (t.worktreeRow) setWorktreeOpen(t.worktreeRow, true);
+  for (const k of t.treeRows) setTreeRowOpen(k, true);
   if (t.conductor) setConductorOpen(t.conductor, true);
-  if (t.sectionLead) setConductorOpen(t.sectionLead, true);
+  for (const lead of t.leads) setConductorOpen(lead, true);
   if (t.inactive) sidebarStore.set({ inactiveOpen: true });
   if (t.filter != null) setFilter(t.filter);
   scheduleScroll();
@@ -113,8 +114,8 @@ function tryRevealSession() {
   pendingSid = null;
   diskTarget = null;
   if (typeof listed.workspace === 'string' && listed.workspace.trim()) setWorkspaceOpen(listed.workspace.trim(), true);
-  if (worktree) setWorktreesOpen(project, true);
-  setSessionsOpen(placeKeyOf(project, worktree), true);
+  setProjectOpen(project, true);
+  if (worktree) setWorktreeOpen(placeKeyOf(project, worktree), true);
   // An owner filter hides the row's project, so it gives way, as it does for a live session.
   if (sidebarStore.get().filter !== '') setFilter('');
   void ensureSessions(project, worktree).then(() => {

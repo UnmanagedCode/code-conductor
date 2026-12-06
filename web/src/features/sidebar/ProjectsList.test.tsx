@@ -5,6 +5,7 @@ import { appStore } from '@/state/app';
 import { uiStore } from '@/app/ui';
 import { formatAutoResumeTime } from '@shared/usage';
 import { settle } from '@/test/settle';
+import { pickRowMenuItem, rowMenuLabels } from '@/test/rowMenu';
 
 const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
@@ -60,10 +61,26 @@ const el = (sel: string) => document.querySelector(sel) as HTMLElement;
 const rowOf = (sid: string) => el(`[data-session-row="${sid}"] > [data-row]`);
 const labelOf = (sid: string) => rowOf(sid).querySelector('span.truncate') as HTMLElement;
 const dotOf = (sid: string) => rowOf(sid).querySelector('[data-dot]') as HTMLElement;
-const list = (key: string) => el(`[data-sessions="${key}"]`);
-const summaryOf = (key: string) => el(`[data-sessions-summary="${key}"]`);
+/** The place (`placeKeyOf`) a session row lists under. */
+const placeOf = (sid: string) => el(`[data-session-row="${sid}"]`).getAttribute('data-place');
+/** A project row's chevron, and a worktree row's (by place key). */
+const projectChev = (name: string) => el(`[data-project-list] [data-project-row="${name}"] > [data-chevron]`);
+const worktreeChev = (key: string) => el(`[data-worktree="${key}"] > [data-worktree-row] > [data-chevron]`);
+/** A project or worktree row's roll-up. */
+const rollupOf = (row: HTMLElement) => row.querySelector('[data-rollup]') as HTMLElement | null;
 const wsHeader = (name: string) => el(`section[data-workspace="${name}"] button[aria-expanded]`);
-const items = (key: string) => [...list(key).children].map((li) => li.getAttribute('data-session-row') ?? li.textContent);
+/** A session row's ⋮ item names. */
+const sessionMenuOf = (sid: string) => rowMenuLabels(rowOf(sid), 'Session menu');
+const PERSIST = 'Make persistent';
+const STOP = 'Stop session';
+const ARCHIVE = 'Archive session (keeps history)';
+/** A place's session rows, in order. */
+const items = (key: string) => [...document.querySelectorAll(`[data-session-row][data-place="${key}"]`)].map((r) => r.getAttribute('data-session-row'));
+/** A project's children in order: session rows by id, worktree rows by name, notes by text. */
+const kidsOf = (name: string) => [...el(`[data-project="${name}"] > ul`).children].map((li) => {
+  const c = li.lastElementChild as HTMLElement;
+  return c.getAttribute('data-session-row') ?? c.querySelector('[data-worktree-row]')?.getAttribute('data-worktree-row') ?? c.textContent;
+});
 
 beforeEach(() => {
   localStorage.clear();
@@ -74,7 +91,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
   seed();
   closeDialog('workspace');
@@ -85,7 +102,7 @@ beforeEach(() => {
 describe('Projects tree', () => {
   it('a live session row opens its instance with a gesture; a disk-only row resumes in its own place, main checkout or worktree', async () => {
     // Invariant: a live row selects its instance as a user gesture; a disk-only row resumes with its own place's project and worktree.
-    sidebarStore.set({ expandedWorktrees: ['demo'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     byPlace({ '': [disk('sid-live', 'live'), disk('sid-old', 'old')], wt: [disk('wt-old', 'in worktree')] });
     seed({
       projects: [proj('demo', { sessions: { count: 2, archivedCount: 0, handCount: 2, lastActivity: 1 }, worktrees: [wt('wt', { sessions: { count: 1, lastActivity: 1 } })] })],
@@ -107,7 +124,7 @@ describe('Projects tree', () => {
 
   it('a worktree has its own Sessions list, and the main checkout list never shows the worktree sessions', async () => {
     // Invariant: each place lists only its own sessions, live and on disk.
-    sidebarStore.set({ expandedWorktrees: ['demo'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     byPlace({ '': [disk('root-sid', 'at root')], wt: [disk('wt-sid', 'in worktree')] });
     seed({
       projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 }, worktrees: [wt('wt', { sessions: { count: 1, lastActivity: 1 } })] })],
@@ -119,8 +136,8 @@ describe('Projects tree', () => {
     renderSidebar();
     await screen.findByText('in worktree');
     await screen.findByText('at root');
-    expect(list('demo').querySelector('[data-session-row="root-sid"]')).not.toBeNull();
-    expect(list('demo').querySelector('[data-session-row="wt-sid"]')).toBeNull();
+    expect(items('demo')).toEqual(['root-sid']);
+    expect(placeOf('wt-sid')).toBe('demo:wt');
     expect(items('demo:wt')).toEqual(['wt-sid']);
     expect(loadSessions).toHaveBeenCalledWith('demo', null);
     expect(loadSessions).toHaveBeenCalledWith('demo', 'wt');
@@ -186,7 +203,7 @@ describe('Projects tree', () => {
 
   it('a worktree session ending its turn refetches only the worktree list, never the main checkout list', async () => {
     // Invariant: the turn-end refetch is keyed to the instance's own place.
-    sidebarStore.set({ expandedWorktrees: ['demo'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     let wtCalls = 0;
     loadSessions.mockImplementation(async (_project: string, worktree: string | null) => {
       if (worktree === null) return [disk('root-sid', 'root-prompt')];
@@ -250,27 +267,59 @@ describe('Projects tree', () => {
     expect(el('[data-project-list]').querySelector(badge)).toBeNull();
   });
 
-  it('a Sessions list is open by default and stays collapsed across re-renders once collapsed', async () => {
-    // Invariant: a subnode opens by default, and a manual collapse survives re-renders.
-    const sessions = { count: 1, archivedCount: 0, handCount: 1, lastActivity: Date.now() };
-    loadSessions.mockResolvedValue([disk('s', 'one row')]);
-    seed({ projects: [proj('p', { sessions })] });
+  it('a project row starts open and a worktree row closed: no worktree session row renders and no worktree list loads until it is opened', async () => {
+    // Invariant: the fold defaults the user chose (project open, worktree closed), and a worktree's list loads lazily.
+    byPlace({ '': [disk('root', 'at root')], wt: [disk('w1', 'in worktree')] });
+    seed({
+      projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 }, worktrees: [wt('wt', { sessions: { count: 1, lastActivity: 1 } })] })],
+    });
     renderSidebar();
-    await screen.findByText('one row');
-    const chev = el('[data-project-sessions="p"] > button');
-    expect(chev.getAttribute('aria-expanded')).toBe('true');
-    expect(list('p')).not.toBeNull();
-    fireEvent.click(chev);
-    expect(chev.getAttribute('aria-expanded')).toBe('false');
-    expect(el('[data-project-sessions="p"] > button') === chev).toBe(true);
-    expect(document.querySelector('[data-sessions="p"]')).toBeNull();
-    act(() => appStore.set({ projects: [proj('p', { sessions })] }));
-    expect(el('[data-project-sessions="p"] > button').getAttribute('aria-expanded')).toBe('false');
-    expect(document.querySelector('[data-sessions="p"]')).toBeNull();
+    await screen.findByText('at root');
+    expect(projectChev('demo').getAttribute('aria-expanded')).toBe('true');
+    expect(worktreeChev('demo:wt').getAttribute('aria-expanded')).toBe('false');
+    expect(el('[data-worktree-row="wt"]'), 'positive control: the worktree row itself shows').not.toBeNull();
+    expect(items('demo:wt')).toEqual([]);
+    expect(loadSessions.mock.calls.filter(([, w]) => w === 'wt')).toEqual([]);
+    fireEvent.click(worktreeChev('demo:wt'));
+    await screen.findByText('in worktree');
+    expect(worktreeChev('demo:wt').getAttribute('aria-expanded')).toBe('true');
+    expect(items('demo:wt')).toEqual(['w1']);
+    expect(sidebarStore.get().expandedWorktrees).toEqual(['demo:wt']);
   });
 
-  it('no project row carries a caret, with sessions, without, or with worktrees only, in a workspace or not', () => {
-    // Invariant: a project row starts with its folder (the Commit history button or the plain folder span) and holds no expand toggle.
+  it('closing a project hides its direct sessions and its worktrees, in place and across re-renders, and records it', async () => {
+    // Invariant: a project row's chevron folds every child, its own row stays, and the user's close survives re-renders.
+    const sessions = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
+    loadSessions.mockResolvedValue([disk('s', 'one row')]);
+    seed({ projects: [proj('p', { sessions, worktrees: [wt('x')] })] });
+    renderSidebar();
+    await screen.findByText('one row');
+    const chev = projectChev('p');
+    expect(chev.getAttribute('aria-label')).toBe('Sessions and worktrees');
+    expect(kidsOf('p')).toEqual(['s', 'x']);
+    fireEvent.click(chev);
+    expect(chev.getAttribute('aria-expanded')).toBe('false');
+    expect(projectChev('p') === chev).toBe(true);
+    expect(el('[data-session-row="s"]')).toBeNull();
+    expect(el('[data-worktree-row="x"]')).toBeNull();
+    expect(sidebarStore.get().collapsedProjects).toEqual(['p']);
+    act(() => appStore.set({ projects: [proj('p', { sessions, worktrees: [wt('x')] })] }));
+    expect(projectChev('p').getAttribute('aria-expanded')).toBe('false');
+    expect(el('[data-session-row="s"]')).toBeNull();
+  });
+
+  it('a closed project requests no list', async () => {
+    // Invariant: a project closed from the start never loads its main-checkout sessions.
+    sidebarStore.set({ collapsedProjects: ['p'] });
+    seed({ projects: [proj('p', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })] });
+    renderSidebar();
+    await settle();
+    expect(loadSessions.mock.calls.filter(([p]) => p === 'p')).toEqual([]);
+    expect(el('[data-project-row="p"]'), 'positive control: the row itself shows').not.toBeNull();
+  });
+
+  it('every project row carries a chevron and a slot: commit history for a git repo, a static folder otherwise', () => {
+    // Invariant: one row grammar: each project row folds, and its slot holds the commit-history button or a plain folder.
     const sessions = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
     sidebarStore.set({ expandedWorkspaces: ['W'] });
     seed({
@@ -283,70 +332,63 @@ describe('Projects tree', () => {
       ],
     });
     renderSidebar();
-    const rows = [...document.querySelectorAll('[data-project-row]')];
+    const rows = [...document.querySelectorAll('[data-project-row]')] as HTMLElement[];
     expect(rows.length).toBe(4);
     for (const r of rows) {
-      // The ⋮ menu trigger carries aria-expanded too, but it is a menu, not an expand caret.
-      expect(r.querySelector('button[aria-expanded]:not([aria-haspopup])'), r.getAttribute('data-project-row')!).toBeNull();
-      const first = r.firstElementChild as HTMLElement;
-      // A git row leads with the Commit history button, a plain one with the span holding its folder svg: an empty spacer span is neither.
-      if (r.getAttribute('data-project-row') === 'with') expect(first.getAttribute('aria-label')).toBe('Commit history');
-      else expect(first.tagName === 'SPAN' && first.querySelector('svg') !== null).toBe(true);
+      const name = r.getAttribute('data-project-row')!;
+      expect(projectChev(name)?.getAttribute('aria-expanded'), name).toBe('true');
+      const slot = r.querySelector('[data-lead]') as HTMLElement;
+      if (name === 'with') expect(within(slot).getByRole('button', { name: 'Commit history' })).toBeTruthy();
+      else expect(slot.querySelector('button') === null && slot.querySelector('svg') !== null, name).toBe(true);
     }
   });
 
-  it("the main checkout's Sessions group header reads the summary and folds the list", async () => {
-    // Invariant: the group header carries the summary text, its accessible name leaves out the ago part, and a click folds the list in place and records the key.
-    const now = 1_000_000_000_000;
-    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
-    try {
-      loadSessions.mockResolvedValue([disk('a', 'one'), disk('b', 'two')]);
-      seed({
-        projects: [proj('p', { sessions: { count: 2, archivedCount: 0, handCount: 2, lastActivity: now - 120_000 } })],
-        instances: [inst({ sessionId: 'a', project: 'p' })],
-      });
-      renderSidebar();
-      await settle();
-      const toggle = el('[data-project-sessions="p"] > button');
-      expect(summaryOf('p').textContent).toBe('Sessions (2) · 1 live · last 2m ago');
-      expect(toggle.getAttribute('aria-label')).toBe('Sessions (2) · 1 live');
-      expect(toggle.getAttribute('aria-expanded')).toBe('true');
-      fireEvent.click(toggle);
-      expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(list('p')).toBeNull();
-      expect(el('[data-project-sessions="p"] > button') === toggle).toBe(true);
-      expect(sidebarStore.get().collapsedSessions).toContain('p');
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it('a group with sessions on disk and none live names itself Sessions (N) with no live part', async () => {
-    // Invariant: the toggle's accessible name states the live count only when it is above zero.
-    loadSessions.mockResolvedValue([disk('a', 'one'), disk('b', 'two')]);
-    seed({ projects: [proj('p', { sessions: { count: 2, archivedCount: 0, handCount: 2, lastActivity: 0 } })] });
+  it("a project row's roll-up counts its places' sessions and only their running dots, and a worktree row its own place's", async () => {
+    // Invariant: the roll-up reads `N · R running · W waiting` with zero parts left out, R counting running dots, never
+    // live ones; a project's sums its main checkout and its listed worktrees, a worktree's is its own place's.
+    seed({
+      projects: [proj('demo', {
+        sessions: { count: 3, archivedCount: 0, handCount: 3, lastActivity: 1 },
+        // One on disk, plus the live asking session its unloaded list does not know yet.
+        worktrees: [wt('wt', { sessions: { count: 1, lastActivity: 1 } })],
+      })],
+      instances: [
+        inst({ sessionId: 'run', project: 'demo', status: 'turn' }),
+        inst({ sessionId: 'idle', project: 'demo' }),
+        inst({ sessionId: 'ask', project: 'demo', worktree: { worktreeName: 'wt' }, awaitingUser: 'plan' }),
+      ],
+    });
+    loadSessions.mockResolvedValue([disk('run', 'r'), disk('idle', 'i'), disk('old', 'o')]);
     renderSidebar();
     await settle();
-    expect(el('[data-project-sessions="p"] > button').getAttribute('aria-label')).toBe('Sessions (2)');
+    expect(rollupOf(el('[data-project-row="demo"]'))!.textContent).toBe('5 · 1 running · 1 waiting');
+    expect(rollupOf(el('[data-project-row="demo"]'))!.title).toBe('5 sessions: 1 running, 1 waiting, 3 idle');
+    expect(rollupOf(el('[data-worktree-row="wt"]'))!.textContent).toBe('2 · 1 waiting');
   });
 
-  it('a persistent-only group reads Persistent sessions open and Sessions collapsed', async () => {
-    // Invariant: the open header names its only group; the collapsed header, with nothing loaded to name, reads Sessions.
-    seed({ projects: [proj('p')], instances: [inst({ sessionId: 't1', project: 'p', persistent: true })] });
+  it('a project with no session and no running dot has no roll-up', () => {
+    // Invariant: a roll-up whose parts are all zero renders nothing.
+    seed({ projects: [proj('p')] });
     renderSidebar();
-    await settle();
-    expect(summaryOf('p').textContent).toBe('Persistent sessions (1) · 1 live');
-    fireEvent.click(el('[data-project-sessions="p"] > button'));
-    expect(summaryOf('p').textContent).toBe('Sessions (1) · 1 live');
+    expect(el('[data-project-row="p"]'), 'positive control: the row shows').not.toBeNull();
+    expect(rollupOf(el('[data-project-row="p"]'))).toBeNull();
   });
 
-  it('a collapsed Sessions group requests no list', async () => {
-    // Invariant: a project collapsed from the start never loads its main-checkout sessions.
-    sidebarStore.set({ collapsedSessions: ['p'] });
-    seed({ projects: [proj('p', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })] });
+  it("a failed main-checkout load is one note inside its own project's item, its full message on hover", async () => {
+    // Invariant: an error hangs under its own project, as one truncated row, never under the next project.
+    loadSessions.mockImplementation(async (project: string) => {
+      if (project === 'broken') throw new Error('ssh cannot reach host');
+      return [disk('fine', 'a fine row')];
+    });
+    const sessions = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
+    seed({ projects: [proj('broken', { sessions }), proj('next', { sessions })] });
     renderSidebar();
-    await settle();
-    expect(loadSessions.mock.calls.filter(([p]) => p === 'p')).toEqual([]);
+    await screen.findByText('a fine row');
+    const notes = [...document.querySelectorAll('[data-note="error"]')] as HTMLElement[];
+    expect(notes.length).toBe(1);
+    expect(notes[0].closest('[data-project]')!.getAttribute('data-project')).toBe('broken');
+    expect(notes[0].querySelector('[data-text]')!.getAttribute('title')).toBe("Couldn't load sessions: ssh cannot reach host");
+    expect(el('[data-project="next"]').querySelector('[data-note]')).toBeNull();
   });
 
   it('a project with no sessions and no worktrees still shows the empty hint', () => {
@@ -389,100 +431,63 @@ describe('Projects tree', () => {
     expect(wsHeader('Hidden').getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('persistent and conducted sessions sit under their own counted labels after the unlabelled normal rows; a normal conducted session groups as conducted and keeps its Make persistent button', async () => {
-    // Invariant: with two or more groups the order is normal (unlabelled), then a `Persistent · n` label and its rows, then a `Conducted · n` label and its rows, n counting that group's rows, and the summary keeps the noun Sessions; conducted wins the grouping while a live normal row, conducted or not, keeps its Make persistent button and a persistent row never has one.
-    seed({
-      projects: [proj('demo')],
-      instances: [
-        inst({ sessionId: 'sid-normal', project: 'demo', firstPrompt: 'Normal', lastResponseAt: 4000 }),
-        inst({ sessionId: 'sid-pers', project: 'demo', persistent: true, firstPrompt: 'Kept one', lastResponseAt: 3000 }),
-        inst({ sessionId: 'sid-cond', project: 'demo', conducted: true, persistent: true, firstPrompt: 'Cond one', lastResponseAt: 2000 }),
-        inst({ sessionId: 'sid-cn', project: 'demo', conducted: true, firstPrompt: 'Cond normal', lastResponseAt: 1000 }),
-      ],
-    });
-    renderSidebar();
-    await settle();
-    expect(items('demo')).toEqual(['sid-normal', 'Persistent · 1', 'sid-pers', 'Conducted · 2', 'sid-cond', 'sid-cn']);
-    expect([...list('demo').querySelectorAll('[data-session-group]')].map((li) => li.getAttribute('data-session-group'))).toEqual(['persistent', 'conducted']);
-    expect(summaryOf('demo').textContent).toBe('Sessions (4) · 4 live');
-    const persist = (sid: string) => within(rowOf(sid)).queryByRole('button', { name: 'Make persistent' });
-    for (const sid of ['sid-normal', 'sid-cn']) expect(persist(sid)).not.toBeNull();
-    for (const sid of ['sid-cond', 'sid-pers']) expect(persist(sid)).toBeNull();
-  });
-
-  it('a place whose visible sessions are all persistent has no group label and its summary reads Persistent sessions', async () => {
-    // Invariant: one visible group, persistent, draws no label in the main checkout or a worktree, and its summary names it Persistent sessions.
-    sidebarStore.set({ expandedWorktrees: ['demo'] });
+  it('one list per place, newest first: normal, persistent and conducted rows interleave by activity, and no group label or divider shows', async () => {
+    // Invariant: one list per place, newest first; no `Sessions (`, `Worktrees (`, `Conducted sessions` or `Persistent ·`
+    // text and no group label anywhere (rule 7). The title tints still tell the kinds apart.
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     seed({
       projects: [proj('demo', { worktrees: [wt('wt')] })],
       instances: [
-        inst({ sessionId: 'sid-pers', project: 'demo', persistent: true }),
-        inst({ sessionId: 'wt-pers', project: 'demo', persistent: true, worktree: { worktreeName: 'wt' } }),
+        inst({ sessionId: 'sid-cond', project: 'demo', conducted: true, persistent: true, firstPrompt: 'Cond one', lastResponseAt: 4000 }),
+        inst({ sessionId: 'sid-normal', project: 'demo', firstPrompt: 'Normal', lastResponseAt: 3000 }),
+        inst({ sessionId: 'sid-pers', project: 'demo', persistent: true, firstPrompt: 'Kept one', lastResponseAt: 2000 }),
+        inst({ sessionId: 'sid-cn', project: 'demo', conducted: true, firstPrompt: 'Cond normal', lastResponseAt: 1000 }),
+        inst({ sessionId: 'wt-1', project: 'demo', worktree: { worktreeName: 'wt' }, lastResponseAt: 500 }),
       ],
     });
     renderSidebar();
     await settle();
-    expect(items('demo')).toEqual(['sid-pers']);
-    expect(items('demo:wt')).toEqual(['wt-pers']);
-    expect(list('demo').querySelector('[data-session-group]')).toBeNull();
-    expect(list('demo:wt').querySelector('[data-session-group]')).toBeNull();
-    expect(summaryOf('demo').textContent).toBe('Persistent sessions (1) · 1 live');
-    expect(summaryOf('demo:wt').textContent).toBe('Persistent sessions (1) · 1 live');
+    expect(items('demo')).toEqual(['sid-cond', 'sid-normal', 'sid-pers', 'sid-cn']);
+    expect(kidsOf('demo')).toEqual(['sid-cond', 'sid-normal', 'sid-pers', 'sid-cn', 'wt']);
+    expect(items('demo:wt'), 'positive control: the worktree list renders').toEqual(['wt-1']);
+    const list = el('[data-project-list]');
+    for (const t of ['Sessions (', 'Worktrees (', 'Conducted sessions', 'Persistent ·', 'Conducted ·']) expect(list.textContent, t).not.toContain(t);
+    expect(list.querySelector('[data-session-group]')).toBeNull();
+    expect(labelOf('sid-normal').className).toContain('text-primary');
+    expect(labelOf('sid-cond').className).toContain('text-info');
   });
 
-  it('a place whose visible sessions are all conducted has no group label and its summary reads Conducted sessions', async () => {
-    // Invariant: one visible group, conducted, draws no label and its summary names it Conducted sessions.
+  it("a conducted worker's row shows its playbook · stage line and names it, whether it lists from disk or only live, running or exited", async () => {
+    // Invariant: the stage subline shows in the Projects tab as in the Conductors tab, only where there is a stage: the
+    // row's instance's binding, running or exited, overlays a cached disk row (which carries none), and a bare live row
+    // keeps its own.
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
+    byPlace({ '': [disk('sid-disk', 'on disk'), disk('sid-plain', 'plain'), disk('sid-gone', 'gone')], wt: [] });
     seed({
-      projects: [proj('demo')],
+      projects: [proj('demo', { worktrees: [wt('wt')], sessions: { count: 3, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
       instances: [
-        inst({ sessionId: 'sid-c1', project: 'demo', conducted: true, lastResponseAt: 2000 }),
-        inst({ sessionId: 'sid-c2', project: 'demo', conducted: true, lastResponseAt: 1000 }),
+        inst({ sessionId: 'sid-disk', project: 'demo', conducted: true, playbook: 'freeform', stage: 'freeform', firstPrompt: 'on disk' }),
+        inst({ sessionId: 'sid-live', project: 'demo', worktree: { worktreeName: 'wt' }, conducted: true, playbook: 'review', stage: 'checking', firstPrompt: 'live only' }),
+        inst({ sessionId: 'sid-plain', project: 'demo', firstPrompt: 'plain' }),
+        inst({ sessionId: 'sid-gone', project: 'demo', status: 'exited', conducted: true, playbook: 'review', stage: 'done', firstPrompt: 'gone' }),
       ],
     });
     renderSidebar();
     await settle();
-    expect(items('demo')).toEqual(['sid-c1', 'sid-c2']);
-    expect(list('demo').querySelector('[data-session-group]')).toBeNull();
-    expect(summaryOf('demo').textContent).toBe('Conducted sessions (2) · 2 live');
+    const stageOf = (sid: string) => rowOf(sid).parentElement!.querySelector('[data-stage]')?.textContent ?? null;
+    const nameOf = (sid: string) => rowOf(sid).querySelector('[data-row-open]')!.getAttribute('aria-label') ?? '';
+    expect(stageOf('sid-disk')).toBe('freeform');
+    expect(nameOf('sid-disk')).toContain(', freeform');
+    expect(stageOf('sid-live')).toBe('review · checking');
+    expect(nameOf('sid-live')).toContain(', review · checking');
+    expect(stageOf('sid-gone'), 'an exited worker keeps its binding').toBe('review · done');
+    expect(stageOf('sid-plain'), 'no binding, no line').toBeNull();
   });
 
-  it("the project row's count badge tooltip reads Sessions (N) even where the open list names its only group Persistent sessions", async () => {
-    // Invariant: the count badge's tooltip always uses the noun Sessions, whatever group the place's visible rows fall in.
-    seed({ projects: [proj('demo')], instances: [inst({ sessionId: 'sid-pers', project: 'demo', persistent: true })] });
-    renderSidebar();
-    await settle();
-    expect(summaryOf('demo').textContent, 'fixture check: the list names its only group').toBe('Persistent sessions (1) · 1 live');
-    const badge = el('[data-project-row="demo"] [data-sessions-count]');
-    await act(async () => { fireEvent.focus(badge); });
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Sessions (1) · 1 live');
-  });
-
-  it('persistent and conducted without normal rows both keep their counted labels and the summary reads Sessions', async () => {
-    // Invariant: two visible groups label each one, even with no normal rows, and the summary keeps the noun Sessions.
-    seed({
-      projects: [proj('demo')],
-      instances: [
-        inst({ sessionId: 'sid-pers', project: 'demo', persistent: true, lastResponseAt: 2000 }),
-        inst({ sessionId: 'sid-cond', project: 'demo', conducted: true, lastResponseAt: 1000 }),
-      ],
-    });
-    renderSidebar();
-    await settle();
-    expect(items('demo')).toEqual(['Persistent · 1', 'sid-pers', 'Conducted · 1', 'sid-cond']);
-    expect(summaryOf('demo').textContent).toBe('Sessions (2) · 2 live');
-  });
-
-  it('no separator renders when every session is a normal one', async () => {
-    // Invariant: separators appear only for non-empty sections.
-    seed({ projects: [proj('demo')], instances: [inst({ sessionId: 'sid-x', project: 'demo' })] });
-    renderSidebar();
-    await settle();
-    expect(items('demo')).toEqual(['sid-x']);
-  });
-
-  it('only a live normal session offers Make persistent, just left of its ×, and it persists that instance', async () => {
-    // Invariant: the persist button appears exactly on live, not-exited normal rows, sits immediately before ×, and persists that instance.
-    loadSessions.mockResolvedValue([disk('sid-disknormal', 'Disk normal', {})]);
+  it('a row has no inline ↑ or ×: its ⋮ holds Make persistent (a live normal session only), then the close closeActionOf names', async () => {
+    // Invariant: every row action lives in exactly one ⋮: Make persistent exactly on live, not-exited normal rows, first,
+    // then Stop for a live persistent session and Archive otherwise.
+    loadSessions.mockResolvedValue([disk('sid-disk', 'on disk', {})]);
     seed({
       projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
       instances: [
@@ -492,47 +497,36 @@ describe('Projects tree', () => {
       ],
     });
     renderSidebar();
-    await screen.findByText('Disk normal');
-    const persist = within(rowOf('sid-normal')).getByRole('button', { name: 'Make persistent' });
-    expect(persist.nextElementSibling?.getAttribute('aria-label')).toBe('Archive session (keeps history)');
-    fireEvent.click(persist);
-    expect(persistSession).toHaveBeenCalledWith({ projectName: 'demo', instanceId: 'i-sid-normal', preview: 'Normal one' });
-    for (const sid of ['sid-dead', 'sid-pers', 'sid-disknormal']) {
-      expect(within(rowOf(sid)).queryByRole('button', { name: 'Make persistent' })).toBeNull();
+    await screen.findByText('on disk');
+    for (const sid of ['sid-normal', 'sid-dead', 'sid-pers', 'sid-disk']) {
+      for (const name of [PERSIST, STOP, ARCHIVE]) expect(within(rowOf(sid)).queryByRole('button', { name }), `${sid} ${name}`).toBeNull();
     }
+    expect(await sessionMenuOf('sid-normal')).toEqual([PERSIST, ARCHIVE]);
+    expect(await sessionMenuOf('sid-dead')).toEqual([ARCHIVE]);
+    expect(await sessionMenuOf('sid-pers')).toEqual([STOP]);
+    expect(await sessionMenuOf('sid-disk')).toEqual([ARCHIVE]);
   });
 
-  it('a session row × reads Stop for a live persistent session and Archive otherwise, and a click closes with the row facts without selecting', async () => {
-    // Invariant: the × title follows closeActionOf, and the click sends the row's facts without selecting.
+  it('Make persistent persists that instance, and the close item closes with the row facts, neither selecting', async () => {
+    // Invariant: the ⋮'s items act on their own row's instance and place, and a pick never opens the row.
     loadSessions.mockResolvedValue([disk('sid-disk', 'on disk')]);
     seed({
       projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
       instances: [
         inst({ sessionId: 'sid-p', project: 'demo', persistent: true }),
-        inst({ sessionId: 'sid-t', project: 'demo' }),
-        inst({ sessionId: 'sid-x', project: 'demo', status: 'exited' }),
+        inst({ sessionId: 'sid-n', project: 'demo', firstPrompt: 'Normal one' }),
       ],
     });
     renderSidebar();
     await screen.findByText('on disk');
-    const STOP = 'Stop session';
-    const ARCHIVE = 'Archive session (keeps history)';
-    expect(within(rowOf('sid-p')).getByRole('button', { name: STOP })).toBeTruthy();
-    expect(within(rowOf('sid-p')).queryByRole('button', { name: ARCHIVE })).toBeNull();
-    expect(within(rowOf('sid-t')).getByRole('button', { name: ARCHIVE })).toBeTruthy();
-    expect(within(rowOf('sid-t')).queryByRole('button', { name: STOP })).toBeNull();
-    expect(within(rowOf('sid-x')).getByRole('button', { name: ARCHIVE })).toBeTruthy();
-    expect(within(rowOf('sid-x')).queryByRole('button', { name: STOP })).toBeNull();
-    expect(within(rowOf('sid-disk')).getByRole('button', { name: ARCHIVE })).toBeTruthy();
-    expect(within(rowOf('sid-disk')).queryByRole('button', { name: STOP })).toBeNull();
-    fireEvent.click(within(rowOf('sid-p')).getByRole('button', { name: STOP }));
+    await pickRowMenuItem(rowOf('sid-n'), 'Session menu', PERSIST);
+    expect(persistSession).toHaveBeenCalledWith({ projectName: 'demo', instanceId: 'i-sid-n', preview: 'Normal one' });
+    await pickRowMenuItem(rowOf('sid-p'), 'Session menu', STOP);
     expect(closeSession).toHaveBeenCalledTimes(1);
     expect(closeSession).toHaveBeenLastCalledWith(expect.objectContaining({
       projectName: 'demo', worktreeName: null, sessionId: 'sid-p', instanceId: 'i-sid-p', status: 'idle', persistent: true,
     }));
-    expect(selectInstance).not.toHaveBeenCalled();
-    expect(resumeSession).not.toHaveBeenCalled();
-    fireEvent.click(within(rowOf('sid-disk')).getByRole('button', { name: ARCHIVE }));
+    await pickRowMenuItem(rowOf('sid-disk'), 'Session menu', ARCHIVE);
     expect(closeSession).toHaveBeenCalledTimes(2);
     expect(closeSession).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'sid-disk', instanceId: null, status: null, persistent: false }));
     expect(selectInstance).not.toHaveBeenCalled();
@@ -549,11 +543,11 @@ describe('Projects tree', () => {
     renderSidebar();
     await screen.findByText('persisted');
     expect(items('demo')).toEqual(['sid-persisted']);
-    expect(within(rowOf('sid-persisted')).queryByRole('button', { name: 'Make persistent' })).toBeNull();
+    expect(await sessionMenuOf('sid-persisted')).toEqual([STOP]);
   });
 
-  it('the 15s tick re-renders the ago labels without new data: the row and the Sessions summary line', async () => {
-    // Invariant: the ago tick alone recomputes both labels, from their stored timestamps, in place.
+  it('the 15s tick re-renders a row\'s ago label without new data', async () => {
+    // Invariant: the ago tick alone recomputes the label, from its stored timestamp, in place.
     let now = 1_000_000_000_000;
     const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
     try {
@@ -563,14 +557,10 @@ describe('Projects tree', () => {
       await settle();
       const ago = rowOf('sid-x').querySelector('[data-ago]') as HTMLElement;
       expect(ago.textContent).toBe('2s ago');
-      const line = summaryOf('demo');
-      expect(line.textContent).toBe('Sessions (1) · last 2s ago');
       now += 63_000;
       act(() => agoTick.bump());
       expect(ago.textContent).toBe('1m ago');
-      expect(line.textContent).toBe('Sessions (1) · last 1m ago');
       expect(rowOf('sid-x').querySelector('[data-ago]') === ago).toBe(true);
-      expect(summaryOf('demo') === line).toBe(true);
     } finally {
       spy.mockRestore();
     }
@@ -586,7 +576,7 @@ describe('Projects tree', () => {
     renderSidebar();
     await screen.findByText('do the thing');
     expect(items('demo')).toEqual(['a1b2c3d4']);
-    expect(rowOf('a1b2c3d4').querySelector<HTMLElement>(':scope > [data-row-open]')!.title).toBe('a1b2c3d4');
+    expect(rowOf('a1b2c3d4').querySelector<HTMLElement>('[data-row-open]')!.title).toBe('a1b2c3d4');
     expect(labelOf('a1b2c3d4').textContent).toBe('do the thing');
     expect(dotOf('a1b2c3d4').getAttribute('data-dot')).toBe('idle');
   });
@@ -645,7 +635,7 @@ describe('Projects tree', () => {
 
   it('commit history names the project on a project row and the pair on a worktree row', () => {
     // Invariant: a worktree's commit history addresses the (project, worktree) pair; a project's addresses the project alone; the worktree row has no review of its own.
-    sidebarStore.set({ expandedWorktrees: ['demo'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     seed({ projects: [proj('demo', { isGitRepo: true, worktrees: [wt('demo_wt')] })] });
     renderSidebar();
     const wtRow = el('[data-worktree-row="demo_wt"]');
@@ -658,7 +648,7 @@ describe('Projects tree', () => {
 
   it('a locked worktree shows the lock marker, which follows the lock across renders', () => {
     // Invariant: the marker follows wt.locked on every render.
-    sidebarStore.set({ expandedWorktrees: ['demo'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     const at = (over: Record<string, any>) => [proj('demo', { worktrees: [wt('wt-a', over)] })];
     seed({ projects: at({ locked: true }) });
     renderSidebar();
@@ -668,45 +658,6 @@ describe('Projects tree', () => {
     expect(within(row()).queryByTitle(/^Locked against merging/)).toBeNull();
     act(() => appStore.set({ projects: at({ locked: true }) }));
     expect(within(row()).getByTitle(/^Locked against merging/)).toBeTruthy();
-  });
-});
-
-describe('Sessions summary line', () => {
-  it('the open Sessions list of the main checkout and of each worktree starts with Sessions (N) · K live · last <ago>', async () => {
-    // Invariant: every open Sessions list, main checkout and worktree, is headed by its summary; each place counts its own live sessions, and its total includes live sessions not yet on disk.
-    const now = 1_000_000_000_000;
-    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
-    try {
-      sidebarStore.set({ expandedWorktrees: ['demo'] });
-      byPlace({ '': [disk('s1', 'one'), disk('s2', 'two')], wt: [disk('w1', 'in worktree')] });
-      seed({
-        projects: [proj('demo', {
-          sessions: { count: 2, archivedCount: 0, handCount: 2, lastActivity: now - 120_000 },
-          worktrees: [wt('wt', { sessions: { count: 1, lastActivity: now - 30_000 } })],
-        })],
-        instances: [
-          inst({ sessionId: 'sid-new', project: 'demo' }),
-          inst({ sessionId: 'w-live', project: 'demo', worktree: { worktreeName: 'wt' } }),
-        ],
-      });
-      renderSidebar();
-      await settle();
-      expect(summaryOf('demo').textContent).toBe('Sessions (3) · 1 live · last 2m ago');
-      expect(summaryOf('demo').parentElement!.nextElementSibling === list('demo')).toBe(true);
-      expect(summaryOf('demo:wt').textContent).toBe('Sessions (2) · 1 live · last 30s ago');
-      expect(summaryOf('demo:wt').nextElementSibling === list('demo:wt')).toBe(true);
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it('the summary line leaves out · K live with no live session and · last with no recorded activity', async () => {
-    // Invariant: the live and last parts appear only when non-zero.
-    loadSessions.mockResolvedValue([disk('s1', 'one')]);
-    seed({ projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 0 } })] });
-    renderSidebar();
-    await screen.findByText('one');
-    expect(summaryOf('demo').textContent).toBe('Sessions (1)');
   });
 });
 

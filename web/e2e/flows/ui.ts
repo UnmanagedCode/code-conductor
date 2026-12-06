@@ -131,12 +131,16 @@ export interface Ui {
   sessionRow(page: Page, project: string, sessionId: string): Promise<Locator>;
   /** Whether that row is overlaid by a live instance. */
   sessionRowLive(row: Locator): Promise<boolean>;
-  /** Selects the Projects lens and returns the summary heading the Sessions list of `project`'s main checkout (worktree null) or of that worktree, opening its Worktrees group first. */
-  sessionsSummary(page: Page, project: string, worktree: string | null): Promise<Locator>;
+  /** Selects the Projects lens and returns the roll-up (`N · R running · W waiting`) on `project`'s row (worktree null) or on that worktree's row. */
+  rollup(page: Page, project: string, worktree: string | null): Promise<Locator>;
   /** Whether the sidebar drawer is open (always false on desktop, which has no drawer). */
   drawerOpen(page: Page): Promise<boolean>;
-  /** The × of a session row returned by `sessionRow`. */
+  /** The inline × of a needs-you strip entry; a session row has none (its close is in its ⋮, see `closeSessionRow`). */
   sessionClose(row: Locator): Locator;
+  /** The ⋮ (Session menu) trigger of a session row returned by `sessionRow` or `treeWorkerRow`. */
+  sessionMenu(row: Locator): Locator;
+  /** Closes a session row returned by `sessionRow` or `treeWorkerRow` through its ⋮: Stop session or Archive session, whichever it offers. */
+  closeSessionRow(page: Page, row: Locator): Promise<void>;
   /** The ⋮ (Conductor menu) trigger of a conductor row returned by `conductorRow`. */
   conductorMenu(row: Locator): Locator;
 
@@ -170,13 +174,13 @@ export interface Ui {
   systemForm(page: Page): { id: Locator; label: Locator; launch: Locator; save: Locator; cancel: Locator };
 
   // Sidebar B2 (card 2026-0638)
-  /** Selects the Projects lens and opens `project`'s Worktrees group. */
-  openWorktrees(page: Page, project: string): Promise<void>;
-  /** Selects the Projects lens and closes `project`'s Worktrees group. */
-  closeWorktrees(page: Page, project: string): Promise<void>;
-  /** Selects the Projects lens and reads whether `project`'s Worktrees group is open, without touching it. */
-  worktreesOpen(page: Page, project: string): Promise<boolean>;
-  /** Selects the Projects lens, opens `project`'s Worktrees group and returns `worktree`'s head row. */
+  /** Selects the Projects lens and opens `project`'s `worktree` row, showing its sessions. */
+  openWorktree(page: Page, project: string, worktree: string): Promise<void>;
+  /** Selects the Projects lens and closes `project`'s `worktree` row. */
+  closeWorktree(page: Page, project: string, worktree: string): Promise<void>;
+  /** Selects the Projects lens and reads whether `project`'s `worktree` row is open, without touching it. */
+  worktreeOpen(page: Page, project: string, worktree: string): Promise<boolean>;
+  /** Selects the Projects lens and returns `project`'s `worktree` row (none while the project row is closed or the worktree unlisted). */
   worktreeHead(page: Page, project: string, worktree: string): Promise<Locator>;
   /** The owner colour `el` carries (computed), or null when it has none. */
   ownerBar(el: Locator): Promise<string | null>;
@@ -243,7 +247,7 @@ export interface Ui {
   conductorBar(page: Page, sessionId: string): Promise<string | null>;
   /** Selects the Conductors lens, expands `conductor`'s tree and returns the worker row of `sessionId` in it. */
   treeWorkerRow(page: Page, conductor: string, sessionId: string): Promise<Locator>;
-  /** A conductor, tree-worker or session row's label (floor, flex basis and grow, width, text height, truncated) and its ago / ↑ / × / Conductor menu (flex-shrink, inside the row box). */
+  /** A conductor, tree-worker or session row's label (floor, flex basis and grow, width, text height, truncated) and its time / ⋮ (flex-shrink, inside the row box). */
   rowLayout(row: Locator): Promise<RowLayout>;
   /** Opens the sidebar and returns `sessionId`'s needs-you strip entry. */
   stripEntry(page: Page, sessionId: string): Promise<Locator>;
@@ -297,8 +301,6 @@ export interface Ui {
   filterOptions(page: Page): Promise<string[]>;
   /** Selects the Projects lens and reads what `project`'s entry holds below its row. */
   projectParts(page: Page, project: string): Promise<ProjectParts>;
-  /** Selects the Projects lens and reads whether the Sessions list of `project`'s `worktree` shows the `Conducted · n` group label (`data-session-group="conducted"`). */
-  conductedSeparator(page: Page, project: string, worktree: string): Promise<boolean>;
 
   // Settings part 3b (card 2026-0646)
   /** A Plugin Library entry, found by its display name. */
@@ -366,14 +368,14 @@ export interface Ui {
 export type ConductorChip = { project: string; kind: 'live' | 'idle' };
 export type RowLayout = {
   label: { minWidth: number; basis: number; grow: string; width: number; textHeight: number; truncated: boolean };
-  fixed: { part: 'ago' | 'persist' | 'close' | 'menu'; shrink: string; inside: boolean }[];
+  fixed: { part: 'ago' | 'menu'; shrink: string; inside: boolean }[];
 };
 
 // Sidebar B3 (card 2026-0642)
-/** What a project's entry holds below its row: a main-checkout Sessions subnode, a Worktrees group, its session rows, the empty-project hint. */
+/** What a project's entry holds below its row: its main checkout listed (rows or a note), a worktree row, its session rows, the empty-project hint. */
 export type ProjectParts = { sessions: boolean; worktrees: boolean; rows: number; hint: boolean };
-/** Reads `rowLayout` in the page: the label box is the first of `labels` that matches, its text the label's `text` child, and `fixed` the row's ago / ↑ / × / ⋮ by part. */
-const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: Record<'ago' | 'persist' | 'close' | 'menu', string> }) =>
+/** Reads `rowLayout` in the page: the label box is the first of `labels` that matches, its text the label's `text` child, and `fixed` the row's time / ⋮ by part. */
+const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: Record<'ago' | 'menu', string> }) =>
   row.evaluate((e, s): RowLayout => {
     const label = s.labels.map((l) => e.querySelector<HTMLElement>(l)).find((l) => l);
     if (!label) throw new Error(`rowLayout: no label in the row matched any of ${JSON.stringify(s.labels)}`);
@@ -382,7 +384,7 @@ const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: 
     const ls = getComputedStyle(label);
     const r = e.getBoundingClientRect();
     const fixed: RowLayout['fixed'] = [];
-    for (const part of ['ago', 'persist', 'close', 'menu'] as const) {
+    for (const part of ['ago', 'menu'] as const) {
       for (const f of e.querySelectorAll<HTMLElement>(s.fixed[part])) {
         const fr = f.getBoundingClientRect();
         fixed.push({
@@ -405,6 +407,9 @@ const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: 
     };
   }, sel);
 
+/** A Projects-lens worktree row's chevron. */
+const worktreeChevron = (page: Page, project: string, worktree: string) =>
+  sidebar(page).locator(`[data-worktree="${project}:${worktree}"] > [data-worktree-row] > [data-chevron]`);
 /** Pixel 7 projects (phone, android) show the sidebar as a drawer. */
 const drawerViewport = () => test.info().project.name !== 'desktop';
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -550,7 +555,8 @@ export const next: Ui = {
   },
   async openConductor(page, sessionId) {
     await next.lens(page, 'conductors');
-    await sidebar(page).locator(`[data-conductor="${sessionId}"] > [data-row]`).click();
+    // The open button, not the row's centre: the chips under the title swallow their own clicks.
+    await sidebar(page).locator(`[data-conductor="${sessionId}"] > [data-row] [data-row-open]`).click();
   },
   workersPanel: (page) => page.locator('[data-subagent-panel]'),
   async openWorker(page, title) {
@@ -723,13 +729,21 @@ export const next: Ui = {
     return sidebar(page).locator(`[data-project="${project}"] [data-session-row="${sessionId}"] > [data-row]`);
   },
   sessionRowLive: async (row) => (await row.locator('[data-dot]').getAttribute('data-dot')) !== 'offline',
-  async sessionsSummary(page, project, worktree) {
+  async rollup(page, project, worktree) {
     await next.lens(page, 'projects');
-    if (worktree) await next.openWorktrees(page, project);
-    return sidebar(page).locator(`[data-sessions-summary="${worktree ? `${project}:${worktree}` : project}"]`);
+    const row = worktree
+      ? sidebar(page).locator(`[data-worktree="${project}:${worktree}"] > [data-worktree-row]`)
+      : sidebar(page).locator(`li[data-project="${project}"] > [data-project-row]`);
+    return row.locator(':scope > [data-line] [data-rollup]');
   },
   drawerOpen: async (page) => (await page.locator('[data-slot="sheet-content"][data-state="open"]').count()) > 0,
   sessionClose: (row) => row.getByRole('button', { name: /^(Stop session|Archive session \(keeps history\))$/ }),
+  sessionMenu: (row) => row.locator(':scope > [data-line] > [data-col="act"]').getByRole('button', { name: 'Session menu', exact: true }),
+  async closeSessionRow(page, row) {
+    await row.hover();
+    await next.sessionMenu(row).click();
+    await page.getByRole('menuitem', { name: /^(Stop session|Archive session \(keeps history\))$/ }).click();
+  },
   conductorMenu: (row) => row.getByRole('button', { name: 'Conductor menu', exact: true }),
 
   // Conversation part 2 (card 2026-0632)
@@ -770,26 +784,25 @@ export const next: Ui = {
   },
 
   // Sidebar B2 (card 2026-0638)
-  async openWorktrees(page, project) {
+  async openWorktree(page, project, worktree) {
     await next.lens(page, 'projects');
-    const toggle = sidebar(page).locator(`[data-worktrees="${project}"] > button`);
+    const toggle = worktreeChevron(page, project, worktree);
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   },
-  async closeWorktrees(page, project) {
+  async closeWorktree(page, project, worktree) {
     await next.lens(page, 'projects');
-    const toggle = sidebar(page).locator(`[data-worktrees="${project}"] > button`);
+    const toggle = worktreeChevron(page, project, worktree);
     if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   },
-  async worktreesOpen(page, project) {
+  async worktreeOpen(page, project, worktree) {
     await next.lens(page, 'projects');
-    const toggle = sidebar(page).locator(`[data-worktrees="${project}"] > button`);
-    return (await toggle.getAttribute('aria-expanded')) === 'true';
+    return (await worktreeChevron(page, project, worktree).getAttribute('aria-expanded')) === 'true';
   },
   async worktreeHead(page, project, worktree) {
-    await next.openWorktrees(page, project);
-    return sidebar(page).locator(`[data-project="${project}"] [data-worktree-row="${worktree}"]`);
+    await next.lens(page, 'projects');
+    return sidebar(page).locator(`[data-worktree="${project}:${worktree}"] > [data-worktree-row]`);
   },
   // The inline --owner-color is the contract (it is never inherited when read off the style attribute), resolved the way colourOf resolves a conductor's colour.
   ownerBar: (el) => el.evaluate((e) => {
@@ -819,7 +832,7 @@ export const next: Ui = {
   sessionRowActive: async (row) => (await row.getAttribute('data-active')) === 'true',
   sessionRowStyle: async (row) => ({
     active: await next.sessionRowActive(row),
-    fill: await row.evaluate((e) => getComputedStyle(e).backgroundColor),
+    fill: await row.evaluate((e) => getComputedStyle(e.querySelector(':scope > [data-row-bg]')!).backgroundColor),
     colour: await next.ownerBar(row),
   }),
 
@@ -926,7 +939,8 @@ export const next: Ui = {
     if ((await t.getAttribute('aria-expanded')) !== 'true') await t.click();
     await expect(t).toHaveAttribute('aria-expanded', 'true');
   },
-  conductorRowStyle: (row) => row.evaluate((e) => ({ active: e.getAttribute('data-active') === 'true', fill: getComputedStyle(e).backgroundColor })),
+  // A tree row draws its hover and selection fill on its own [data-row-bg] layer, not on the row.
+  conductorRowStyle: (row) => row.evaluate((e) => ({ active: e.getAttribute('data-active') === 'true', fill: getComputedStyle(e.querySelector(':scope > [data-row-bg]')!).backgroundColor })),
   async conductorChips(page, sessionId) {
     await next.lens(page, 'conductors');
     return sidebar(page).locator(`[data-conductor="${sessionId}"] [data-chip]`).evaluateAll((es) => es.map((c) => ({
@@ -947,13 +961,11 @@ export const next: Ui = {
   },
   rowLayout: (row) =>
     measureRow(row, {
-      labels: [':scope > [data-row-open] > span.flex-col'],
-      text: ':scope > span.truncate:not([data-stage])',
+      labels: [':scope > [data-line] [data-text]'],
+      text: ':scope > span.truncate',
       fixed: {
-        ago: ':scope > [data-row-open] > [data-ago]',
-        persist: ':scope > button[aria-label="Make persistent"]',
-        close: ':scope > button[aria-label="Stop session"], :scope > button[aria-label="Archive session (keeps history)"]',
-        menu: ':scope > span > button[aria-label="Conductor menu"]',
+        ago: ':scope > [data-line] [data-col="time"]',
+        menu: ':scope > [data-line] > [data-col="act"]',
       },
     }),
   async stripEntry(page, sessionId) {
@@ -1049,15 +1061,11 @@ export const next: Ui = {
   async projectParts(page, project) {
     await next.lens(page, 'projects');
     return sidebar(page).locator(`li[data-project="${project}"]`).evaluate((e, p) => ({
-      sessions: e.querySelector(`[data-sessions="${p}"]`) !== null,
-      worktrees: e.querySelector(`[data-worktrees="${p}"]`) !== null,
+      sessions: e.querySelector(`[data-place="${p}"], [data-sessions-note="${p}"]`) !== null,
+      worktrees: e.querySelector('[data-worktree-row]') !== null,
       rows: e.querySelectorAll('[data-session-row]').length,
-      hint: (e.textContent ?? '').includes('No sessions yet'),
+      hint: e.querySelector('[data-project-empty]') !== null,
     }), project);
-  },
-  async conductedSeparator(page, project, worktree) {
-    await next.lens(page, 'projects');
-    return (await sidebar(page).locator(`ul[data-sessions="${project}:${worktree}"] > li[data-session-group="conducted"]`).count()) > 0;
   },
 
   // Settings part 3b (card 2026-0646)

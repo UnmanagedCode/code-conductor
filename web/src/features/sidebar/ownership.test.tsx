@@ -47,7 +47,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
   uiStore.set({ lens: 'projects' });
   seed();
 });
@@ -118,7 +118,7 @@ describe('Projects-lens ownership colour', () => {
       worktrees: [wt('old', { sessions: { count: 1, lastActivity: 5 } }), wt('feature'), wt('child', { baseBranch: 'cc/feature' })],
     }));
     f.instances.push(worker('wa-child', A, 'agg', 'child'));
-    sidebarStore.set({ expandedWorktrees: [...FLEET_UI.expandedWorktrees, 'agg'] });
+    sidebarStore.set({ expandedWorktrees: [...FLEET_UI.expandedWorktrees, 'agg:old', 'agg:child'] });
     loadSessions.mockImplementation(async (_p: string, w: string | null) =>
       (w === 'old' ? [disk('disk-old', 'old run', { conducted: true, lastActivity: 5 })] : []));
     seedFleet(f);
@@ -235,7 +235,7 @@ describe('section-lead owner colour', () => {
     f.projects = [proj('alpha'), proj('beta', { isGitRepo: true, worktrees: [wt('wt-b')] })];
     edit(f);
     seed(f);
-    act(() => sidebarStore.set({ expandedWorktrees: ['beta'] }));
+    act(() => sidebarStore.set({ expandedWorktrees: ['beta:wt-b'] }));
     renderSidebar();
     await settle();
   };

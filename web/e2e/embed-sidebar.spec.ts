@@ -190,10 +190,9 @@ const SEARCH = '?view=sidebar&hostViews=1';
 const projectRow = (f: ReturnType<EmbedHost['frame']>) => f.locator(`[data-project-row="${PROJECT}"]`);
 const worktreeHead = (f: ReturnType<EmbedHost['frame']>) => f.locator('[data-worktree-row]').first();
 async function toProjects(f: ReturnType<EmbedHost['frame']>) { await f.getByRole('tab', { name: 'Projects' }).click(); await expect(projectRow(f)).toBeVisible(); }
+/** The Projects tab, where an open project row lists its worktree rows. */
 async function openWorktrees(f: ReturnType<EmbedHost['frame']>) {
   await toProjects(f);
-  const toggle = f.locator(`[data-worktrees="${PROJECT}"] > button`);
-  if (await toggle.count()) await toggle.click();
   await expect(worktreeHead(f)).toBeVisible();
 }
 const pick = (f: ReturnType<EmbedHost['frame']>, name: string | RegExp) => f.getByRole('menuitem', { name }).click();
@@ -243,7 +242,8 @@ const SURFACES: Surface[] = [
   { name: 'the Remove worktree dialog', open: async (_p, f) => { await worktreeMenu(f); await pick(f, /Remove worktree/); await expect(f.getByRole('alertdialog').or(f.getByRole('dialog'))).toBeVisible(); } },
   { name: 'the archive confirmation', open: async (_p, f) => {
     await toProjects(f);
-    await f.locator(`[data-project-sessions="${PROJECT}"] [data-session-row]`).first().getByRole('button', { name: /Archive session/ }).click({ force: true });
+    await f.locator(`[data-session-row][data-place="${PROJECT}"]`).first().getByRole('button', { name: 'Session menu' }).press('ArrowDown');
+    await pick(f, /Archive session/);
     await expect(f.getByRole('alertdialog').or(f.getByRole('dialog'))).toBeVisible();
   } },
 ];

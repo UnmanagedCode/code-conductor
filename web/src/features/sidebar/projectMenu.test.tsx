@@ -10,7 +10,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { closeDialog, dialogStore } from '@/features/dialogs/api';
 import type { Project } from '@/state/types';
 import { closeProjectMenu, openProjectMenu, pickProjectMenuItem, projectMenuItems, projectMenuTrigger } from '@/test/rowMenu';
-import { ProjectRow, REVEAL } from './rows';
+import { ProjectRow } from './rows';
 import { ProjectMenu } from './ProjectMenu';
 
 const project = (over: Partial<Project> = {}) => ({
@@ -28,15 +28,8 @@ const notice = (row: HTMLElement) => {
   const id = projectMenuTrigger(row).getAttribute('aria-describedby');
   return id ? document.getElementById(id)?.textContent ?? null : null;
 };
-/** Whether the trigger carries the hover-reveal classes, i.e. is hidden until the row is hovered or focused. */
-const revealed = (row: HTMLElement) => {
-  const classes = projectMenuTrigger(row).classList;
-  return REVEAL.split(' ').every((c) => classes.contains(c));
-};
-const hasAnyReveal = (row: HTMLElement) => {
-  const classes = projectMenuTrigger(row).classList;
-  return REVEAL.split(' ').some((c) => classes.contains(c));
-};
+/** The ⋮'s mode: `overlay` is hover-revealed over the gutter; `column` is a column of its own, always shown (RowMenu). */
+const kebabMode = (row: HTMLElement) => projectMenuTrigger(row).closest('[data-kebab-mode]')?.getAttribute('data-kebab-mode');
 const item = (menu: HTMLElement, label: string) => projectMenuItems(menu).find((i) => i.textContent === label)!;
 
 afterEach(() => {
@@ -112,12 +105,14 @@ describe('the conventions dot on the ⋮', () => {
     await closeProjectMenu();
   });
 
-  it('with a notice the ⋮ is always visible; without one it is hover-revealed', () => {
-    // Invariant: a project needing attention shows its ⋮ (and dot) without a hover; a healthy one keeps the reveal.
+  it('with a notice the ⋮ is a column of its own, always shown; without one it is the hover-revealed overlay', () => {
+    // Invariant: the notice keeps its column: a project needing attention shows its ⋮ (and dot) without a hover, while
+    // a healthy one's ⋮ overlays the gutter and takes no width.
     const flagged = renderRow(project({ name: 'flagged', conventions: { mode: 'unset', unresolved: [] } }));
     const healthy = renderRow(project({ name: 'healthy' }));
-    expect(hasAnyReveal(flagged)).toBe(false);
-    expect(revealed(healthy)).toBe(true);
+    expect(kebabMode(flagged)).toBe('column');
+    expect(dot(flagged)).not.toBeNull();
+    expect(kebabMode(healthy)).toBe('overlay');
   });
 
   it('does not show for a project that chose no conventions', async () => {
@@ -125,7 +120,7 @@ describe('the conventions dot on the ⋮', () => {
     const row = renderRow(project({ conventions: { mode: 'none', unresolved: [] } }));
     expect(dot(row)).toBeNull();
     expect(notice(row)).toBeNull();
-    expect(revealed(row)).toBe(true);
+    expect(kebabMode(row)).toBe('overlay');
     const menu = await openProjectMenu(row);
     expect(item(menu, 'Edit conventions…').hasAttribute('data-attention')).toBe(false);
     await closeProjectMenu();
