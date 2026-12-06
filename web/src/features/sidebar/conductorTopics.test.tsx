@@ -27,8 +27,8 @@ const sectionOf = (key: string) => el(`[data-topic-section="${key}"]`);
 const sidsIn = (node: Element | null) => [...(node?.querySelectorAll('[data-conductor]') ?? [])].map((b) => b.getAttribute('data-conductor'));
 /** The conductors a section lists outside its Parked group. */
 const liveSidsOf = (key: string) => sidsIn(sectionOf(key)).filter((sid) => !sectionOf(key).querySelector(`[data-parked] [data-conductor="${sid}"]`));
-const parkedToggle = (key: string) => el(`[data-parked="${key}"] > button`);
-const headToggle = (key: string) => el(`[data-topic-head="${key}"] > button`);
+const parkedToggle = (key: string) => el(`[data-parked="${key}"] > [data-tree-row] [data-section-toggle]`);
+const headToggle = (key: string) => el(`[data-topic-head="${key}"] [data-section-toggle]`);
 
 beforeEach(() => {
   localStorage.clear();
@@ -72,6 +72,18 @@ describe('sections', () => {
     await settle();
     expect(el(`[data-topic-head="${A.id}"] [data-topic-rollup]`).textContent).toBe('1 waiting · 1 running');
     expect(el(`[data-topic-head="${A.id}"] [data-topic-count]`).textContent).toBe('2');
+  });
+
+  it("a section header's roll-up omits a zero part, and Other rolls up too but has no ⋮ while a topic's ⋮ takes no width", async () => {
+    // Invariant: zero roll-up parts are omitted (never `0 waiting · 1 running`); Other has no ⋮; a topic's ⋮ is in overlay mode.
+    setTopicsDoc({ topics: [A], members: { r: { topic: A.id, parked: false } } });
+    seed({ instances: [conductor('r', { status: 'turn' }), conductor('o', WAITING)] });
+    renderSidebar();
+    await settle();
+    expect(el(`[data-topic-head="${A.id}"] [data-topic-rollup]`).textContent).toBe('1 running');
+    expect(el('[data-topic-head="other"] [data-topic-rollup]').textContent).toBe('1 waiting');
+    expect(el('[data-topic-head="other"]').querySelector('[data-col="act"]')).toBeNull();
+    expect(el(`[data-topic-head="${A.id}"] [data-col="act"]`).getAttribute('data-kebab-mode')).toBe('overlay');
   });
 
   it('collapsing a section hides its conductors and persists across a reload', async () => {

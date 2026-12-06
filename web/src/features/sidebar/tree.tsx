@@ -184,6 +184,44 @@ export function TreeRow({
   );
 }
 
+/**
+ * A depth-0 header over a list of rows (a topic section, Other, Inactive, Parked): one toggle spanning the caret in the
+ * chevron column, `mark` in the slot and `label` in the text area, `rollup` in the gutter and `menu` in the ⋮ column.
+ */
+export function SectionHeader({ open, onToggle, mark, label, rollup, menu, highlight = false, rowProps }: {
+  open: boolean; onToggle: () => void; mark?: React.ReactNode; label: React.ReactNode; rollup?: React.ReactNode; menu?: React.ReactNode;
+  /** A drop target's highlight, while something is dragged over it. */
+  highlight?: boolean;
+  /** Extra props on the row element: drop handlers, data hooks. */
+  rowProps?: React.HTMLAttributes<HTMLElement> | Record<`data-${string}`, unknown>;
+}) {
+  return (
+    <div {...rowProps} data-tree-row data-depth={0} data-kind="section" className="group/row relative py-1.5 pr-1">
+      <span
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute inset-y-0 right-0 rounded-md transition-colors group-hover/row:bg-sidebar-accent',
+          'group-has-[[data-section-toggle]:focus-visible]/row:ring-2 group-has-[[data-section-toggle]:focus-visible]/row:ring-ring',
+          highlight && 'bg-sidebar-accent ring-2 ring-primary/60',
+        )}
+        style={{ left: railX(-1) + 2 }}
+        data-row-bg
+      />
+      <div className="relative flex h-5 items-center" data-line>
+        <button type="button" aria-expanded={open} onClick={onToggle} className="flex min-w-0 flex-1 items-center text-left outline-none" data-section-toggle>
+          <span className="flex w-4 shrink-0 justify-center" aria-hidden>
+            <ChevronRightIcon className={cn('size-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} />
+          </span>
+          <span className="relative ml-1 flex h-5 w-4 shrink-0 items-center justify-center" data-lead>{mark}</span>
+          <span className="ml-1 flex min-w-0 flex-1 items-center gap-1.5" data-text>{label}</span>
+          {rollup}
+        </button>
+        {menu || <ActSpacer />}
+      </div>
+    </div>
+  );
+}
+
 /** Where a row without a ⋮ keeps the ⋮ column on touch, so its time still lines up. */
 const ActSpacer = () => <span aria-hidden className="hidden w-6 shrink-0 [@media(hover:none)]:block" />;
 

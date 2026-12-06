@@ -38,7 +38,7 @@ const FRESH = sidebarStore.get();
 const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 
 /** The Inactive group's disclosure button. */
-const inactiveToggle = () => inactiveGroup()?.querySelector(':scope > button[aria-expanded]') as HTMLElement | null;
+const inactiveToggle = () => inactiveGroup()?.querySelector(':scope > [data-tree-row] [data-section-toggle]') as HTMLElement | null;
 /** The sids of the conductor blocks under the Inactive group, in order. */
 const inactiveSids = () => [...inactiveGroup()!.querySelectorAll('[data-conductor]')].map((b) => b.getAttribute('data-conductor'));
 const PERSIST = 'Make persistent';

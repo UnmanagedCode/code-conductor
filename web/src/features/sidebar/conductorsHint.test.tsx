@@ -55,7 +55,7 @@ const hint = (t: string) => act(async () => { bus.dispatchEvent(new CustomEvent(
 
 const conductors = () => [...document.querySelectorAll('[data-conductor]')].map((e) => e.getAttribute('data-conductor')).sort();
 const blockOf = (sid: string) => document.querySelector(`[data-conductor="${sid}"]`) as HTMLElement;
-const inactiveToggle = () => document.querySelector('[data-conductors-inactive] > button') as HTMLElement | null;
+const inactiveToggle = () => document.querySelector('[data-conductors-inactive] > [data-tree-row] [data-section-toggle]') as HTMLElement | null;
 
 beforeEach(() => {
   localStorage.clear();

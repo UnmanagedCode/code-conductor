@@ -1,4 +1,4 @@
-import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { openTopicDialog } from '@/features/dialogs/api';
 import { deleteTopicConfirmed, moveTopic } from '@/features/topics';
@@ -11,10 +11,10 @@ import type { Instance, Project, Worktree } from '@/state/types';
 import { resumeSession } from '@/app/sessionActions';
 import { selectInstance } from '@/app/controller';
 import { CONDUCT_PROJECT } from '@shared/conductors';
-import { chipsOf, placeKeyOf, rollupOf, treeRowKeyOf, wtName } from './derive';
+import { chipsOf, placeKeyOf, rollupOf, topicParts, treeRowKeyOf, wtName } from './derive';
 import { setConductorOpen, setParkedOpen, setTopicOpen, setTreeRowOpen, sidebarStore, useSidebarUi } from './state';
 import { Dot, dotTitle, ProjectRow, rowName, SessionRow, WorktreeHead } from './rows';
-import { Chevron, PlaceRollUp, TimeBadge, TreeKids, TreeRow, type TreeKid } from './tree';
+import { Chevron, PlaceRollUp, RollUp, SectionHeader, TimeBadge, TreeKids, TreeRow, type TreeKid } from './tree';
 import { ConductorMenu } from './ConductorMenu';
 import { useViewOnly } from '@/state/viewOnly';
 import { ProjectMenu } from './ProjectMenu';
@@ -252,32 +252,26 @@ function TopicSectionHeader({ m, section, open }: { m: SidebarModel; section: Se
   const n = section.live.length + section.parked.length;
   const drop = useTopicDrop(section.key);
   return (
-    <div
-      {...drop.props}
-      className={cn('group/row flex items-center gap-1 rounded-lg pr-1 hover:bg-sidebar-accent', drop.over && 'bg-sidebar-accent ring-2 ring-primary/60')}
-      data-topic-head={section.key}
-      data-drop-target={drop.over || undefined}
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setTopicOpen(section.key, !open)}
-        className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-        <span aria-hidden className={cn('h-4 w-[3px] shrink-0 rounded-full', !topic && 'bg-muted-foreground/40')} style={topic ? { backgroundColor: topicColor(topic.color) } : undefined} />
-        <span className={cn('min-w-0 truncate font-semibold', !topic && 'text-muted-foreground')}>{name}</span>
-        <span className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] leading-[17px] text-muted-foreground" data-topic-count>{n}</span>
-        {(counts.waiting > 0 || counts.running > 0) && (
-          <span className="ml-auto shrink-0 text-[11px] whitespace-nowrap text-muted-foreground" data-topic-rollup>
-            <span className="text-warning">{counts.waiting} waiting</span> · <span className="text-success">{counts.running} running</span>
-          </span>
-        )}
-      </button>
-      {topic && !viewOnly && <TopicMenu m={m} section={section} />}
-    </div>
+    <SectionHeader
+      open={open}
+      onToggle={() => setTopicOpen(section.key, !open)}
+      highlight={drop.over}
+      rowProps={{ ...drop.props, 'data-topic-head': section.key, 'data-drop-target': drop.over || undefined }}
+      mark={<span aria-hidden className={cn('h-4 w-[3px] rounded-full', !topic && 'bg-muted-foreground/40')} style={topic ? { backgroundColor: topicColor(topic.color) } : undefined} />}
+      label={(
+        <>
+          <span className={cn('min-w-0 truncate text-sm font-semibold', !topic && 'text-muted-foreground')}>{name}</span>
+          <span className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] leading-[17px] text-muted-foreground" data-topic-count>{n}</span>
+        </>
+      )}
+      rollup={<RollUp parts={topicParts(counts)} data-topic-rollup />}
+      menu={topic && !viewOnly && <TopicMenu m={m} section={section} />}
+    />
   );
 }
+
+/** The quiet label of a header over a sub-list: `Inactive (n)`, `Parked (n)`. */
+const SUBLIST_LABEL = 'min-w-0 truncate text-[11px] font-semibold tracking-wider text-muted-foreground uppercase';
 
 /** One topic section: its live conductors, then its Parked group (closed by default). Headerless when no topic exists. */
 function TopicSectionBlock({ m, section, headed, emptyNote }: { m: SidebarModel; section: Section; headed: boolean; emptyNote: boolean }) {
@@ -289,15 +283,11 @@ function TopicSectionBlock({ m, section, headed, emptyNote }: { m: SidebarModel;
       <TreeKids depth={-1} items={rootBlocks(m, section.live, ui.expandedConductors)} />
       {section.parked.length > 0 && (
         <div data-parked={section.key}>
-          <button
-            type="button"
-            aria-expanded={parkedOpen}
-            onClick={() => setParkedOpen(section.key, !parkedOpen)}
-            className="flex h-7 w-full items-center gap-1 rounded-md pr-1.5 pl-4 text-left text-[11px] text-muted-foreground hover:bg-sidebar-accent"
-          >
-            <ChevronRightIcon className={cn('size-3.5 transition-transform', parkedOpen && 'rotate-90')} />
-            Parked ({section.parked.length})
-          </button>
+          <SectionHeader
+            open={parkedOpen}
+            onToggle={() => setParkedOpen(section.key, !parkedOpen)}
+            label={<span className={SUBLIST_LABEL}>Parked ({section.parked.length})</span>}
+          />
           {parkedOpen && <TreeKids depth={-1} items={rootBlocks(m, section.parked, ui.expandedConductors)} />}
         </div>
       )}
@@ -330,15 +320,11 @@ export function ConductorsList({ m }: { m: SidebarModel }) {
       ))}
       {inactive.length > 0 && (
         <div className="mt-2" data-conductors-inactive>
-          <button
-            type="button"
-            aria-expanded={ui.inactiveOpen}
-            onClick={() => sidebarStore.set({ inactiveOpen: !ui.inactiveOpen })}
-            className="flex h-7 w-full items-center gap-1 rounded-md px-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase hover:bg-sidebar-accent"
-          >
-            <ChevronRightIcon className={cn('size-3.5 transition-transform', ui.inactiveOpen && 'rotate-90')} />
-            Inactive ({inactive.length})
-          </button>
+          <SectionHeader
+            open={ui.inactiveOpen}
+            onToggle={() => sidebarStore.set({ inactiveOpen: !ui.inactiveOpen })}
+            label={<span className={SUBLIST_LABEL}>Inactive ({inactive.length})</span>}
+          />
           {ui.inactiveOpen && <TreeKids depth={-1} items={rootBlocks(m, inactive, ui.expandedConductors)} />}
         </div>
       )}
