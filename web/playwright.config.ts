@@ -37,6 +37,7 @@ export const ANDROID_SPECS = [
   'settings-overage.spec.ts',
   'sidebar-api-projects.spec.ts',
   'sidebar-chrome.spec.ts',
+  'sidebar-grid.spec.ts',
   'sidebar-lens.spec.ts',
   'sidebar-machine-label.spec.ts',
   'sidebar-scroll.spec.ts',
