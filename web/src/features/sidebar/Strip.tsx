@@ -24,10 +24,10 @@ function readFolded(): Group[] {
   }
 }
 
-/** Live top-level sessions that want attention: Waiting → Running → Finished.
+/** Live top-level sessions that want attention: Waiting → Running → Finished, in the active topic scope.
  *  A group header folds its group (remembered per browser), for long Finished lists. */
 export function Strip({ m }: { m: SidebarModel }) {
-  const g = deriveStrip({ conductors: m.conductors.live, instances: m.instances });
+  const g = deriveStrip({ conductors: m.conductors.live, instances: m.instances, topics: m.topics, scope: m.scope });
   const hostSid = useHostActiveSid();
   const [folded, setFolded] = React.useState<Group[]>(readFolded);
   const toggle = (name: Group) => setFolded((f) => {

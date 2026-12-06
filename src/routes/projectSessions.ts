@@ -4,6 +4,7 @@ import {
 } from '../projects.ts';
 import { listWorktrees, requireWorktree } from '../worktrees.ts';
 import { setSegmentArchived } from '../sessionStore.ts';
+import { forgetTopicMembers } from '../topics.ts';
 import type { InstanceLike, InstanceManagerLike } from '../instanceTypes.ts';
 import { httpError } from '../httpError.ts';
 import { assertValidSid, sidParam } from './shared.ts';
@@ -67,6 +68,7 @@ export function mountProjectSessions(r: express.Router, { instances }: { instanc
     if (!removed) {
       throw httpError(404, `session ${sessionId} not found`);
     }
+    await forgetTopicMembers([sessionId]);
   }
 
   r.delete('/projects/:name/sessions/:sid', async (req, res, next) => {

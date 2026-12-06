@@ -5,6 +5,9 @@ import {
   sessionSections, sessionsTotal,
 } from './derive';
 import { deriveConductors } from '@shared/conductors';
+
+/** No topics, on All: the topic scope never hides anything. */
+const NO_TOPICS = { topics: { topics: [], members: {} }, scope: 'all' };
 import { sessionLabel } from '@shared/promptPreview';
 
 const inst = (o: Record<string, any>) => ({ id: o.id ?? `i-${o.sessionId}`, status: 'idle', mode: 'plan', ...o }) as any;
@@ -125,7 +128,7 @@ describe('revealTarget', () => {
   it('opens the workspace, the worktree group and the place, and the owning conductor', () => {
     const w = inst({ sessionId: 'w', project: 'api', worktree: { worktreeName: 'wt1' }, rootSessionId: 'cond', conducted: true });
     const conductors = deriveConductors({ conductRows: [], instances: [inst({ sessionId: 'cond', project: '.conduct' }), w] });
-    const t = revealTarget({ inst: w, instances: [w], projects, conductors, filter: '' });
+    const t = revealTarget({ ...NO_TOPICS, inst: w, instances: [w], projects, conductors, filter: '' });
     expect(t).toMatchObject({ workspace: 'Acme', worktreesOf: 'api', sessionsKey: 'api:wt1', conductor: 'cond', sectionLead: null, inactive: false, filter: null });
   });
   it('opens Inactive for a worker of a dead conductor; a selected conductor opens no bubble', () => {
@@ -133,8 +136,8 @@ describe('revealTarget', () => {
     const w = inst({ sessionId: 'w', project: 'api', rootSessionId: 'cond', conducted: true });
     const instances = [c, w];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ inst: w, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'cond', inactive: true });
-    expect(revealTarget({ inst: c, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: null, inactive: true, sessionsKey: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: w, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'cond', inactive: true });
+    expect(revealTarget({ ...NO_TOPICS, inst: c, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: null, inactive: true, sessionsKey: null });
   });
   it('selecting a section lead expands its lead\'s tree; a top-level conductor opens no bubble', () => {
     // Invariant: a conducted .conduct session reveals as a worker of its lead; a non-conducted one is a conductor and reveals nothing.
@@ -143,9 +146,9 @@ describe('revealTarget', () => {
     const SL = inst({ sessionId: 'SL', project: '.conduct', conducted: true, rootSessionId: 'L' });
     const instances = [L, SL, H];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', inactive: false, sessionsKey: null, workspace: null, filter: null });
-    expect(revealTarget({ inst: L, instances, projects, conductors, filter: '' }).conductor).toBeNull();
-    expect(revealTarget({ inst: H, instances, projects, conductors, filter: '' }).conductor).toBeNull();
+    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', inactive: false, sessionsKey: null, workspace: null, filter: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: L, instances, projects, conductors, filter: '' }).conductor).toBeNull();
+    expect(revealTarget({ ...NO_TOPICS, inst: H, instances, projects, conductors, filter: '' }).conductor).toBeNull();
   });
   it('a section lead\'s worker reveals its section lead as well as its lead', () => {
     // Invariant: a worker whose live direct owner differs from its root owner names that owner as sectionLead; the root stays the conductor, and a worker owned directly by its lead (or the section lead itself) names none.
@@ -155,9 +158,9 @@ describe('revealTarget', () => {
     const SW = inst({ sessionId: 'SW', project: 'api', conducted: true, rootSessionId: 'L', callerInstanceId: 'i-SL' });
     const instances = [L, SL, LW, SW];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ inst: SW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: 'SL' });
-    expect(revealTarget({ inst: LW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null });
-    expect(revealTarget({ inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: SW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: 'SL' });
+    expect(revealTarget({ ...NO_TOPICS, inst: LW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null });
   });
   it('switches a filter that hides the row: to the owner, Hand-spawned, or All', () => {
     const conductors = { live: [], inactive: [] };
@@ -165,9 +168,9 @@ describe('revealTarget', () => {
     const hand = inst({ sessionId: 'h', project: 'api' });
     const orphan = inst({ sessionId: 'o', project: 'api', conducted: true });
     const instances = [owned, hand, orphan];
-    expect(revealTarget({ inst: owned, instances, projects, conductors, filter: 'hand' }).filter).toBe('cond');
-    expect(revealTarget({ inst: hand, instances, projects, conductors, filter: 'cond' }).filter).toBe('hand');
-    expect(revealTarget({ inst: orphan, instances, projects, conductors, filter: 'hand' }).filter).toBe('');
-    expect(revealTarget({ inst: hand, instances, projects, conductors, filter: 'hand' }).filter).toBe(null);
+    expect(revealTarget({ ...NO_TOPICS, inst: owned, instances, projects, conductors, filter: 'hand' }).filter).toBe('cond');
+    expect(revealTarget({ ...NO_TOPICS, inst: hand, instances, projects, conductors, filter: 'cond' }).filter).toBe('hand');
+    expect(revealTarget({ ...NO_TOPICS, inst: orphan, instances, projects, conductors, filter: 'hand' }).filter).toBe('');
+    expect(revealTarget({ ...NO_TOPICS, inst: hand, instances, projects, conductors, filter: 'hand' }).filter).toBe(null);
   });
 });

@@ -28,6 +28,7 @@ import { createClaudeAuthStatusReader } from './src/claudeAuthStatus.ts';
 import { invalidateAccountUsage } from './src/accountUsage.ts';
 import { sweepPendingArchive } from './src/pendingArchive.ts';
 import { cleanupSessionsWithoutTranscripts } from './src/sessionCleanup.ts';
+import { pruneUnrecordedTopicMembers } from './src/topics.ts';
 import { ensureConductProject } from './src/conduct.ts';
 import { regenerateAllProjectConventions } from './src/projectClaudeMd.ts';
 import { createRunningRecorder } from './src/runningRecord.ts';
@@ -378,6 +379,10 @@ async function startHolding(rootLock: RootLock, {
   // sessions it must keep (as does pending-continue.json).
   try { await cleanupSessionsWithoutTranscripts({ log: console }); }
   catch (e) { console.warn('session cleanup failed:', e); }
+  // Topic memberships of sessions no longer recorded (a reaped pristine
+  // conductor, a record the cleanup above dropped). A failed load prunes nothing.
+  try { await pruneUnrecordedTopicMembers({ log: console }); }
+  catch (e) { console.warn('topic membership prune failed:', e); }
   // Every headless-family server tells the client which session to focus on; null until a root spawns.
   const focus: HealthFocus | null = headless ? { sessionId: null } : null;
   const { server, instances, wss, pluginHost, runningRecorder, pendingContinue } = createServer({ platform, restartStatus, basePath, uiMode, focus, launchless, relaunch: { flags: { buildWeb, syncDeps }, rootLock, headless, supervised } });

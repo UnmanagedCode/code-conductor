@@ -16,6 +16,7 @@ import { settle } from '@/test/settle';
 import { endPage, mountPage, type Page } from './test/sidebarPage';
 import { sidebarStore } from './state';
 import { setQuery, textFilterStore } from './textFilterState';
+import { scopeStore, setScope, setTopicsDoc } from '@/features/topics/store';
 
 const scrolled = vi.fn();
 beforeEach(() => {
@@ -23,7 +24,12 @@ beforeEach(() => {
   // happy-dom has no layout and no scrollIntoView: record which element the page scrolls.
   (HTMLElement.prototype as any).scrollIntoView = function (this: HTMLElement) { scrolled(this); };
 });
-afterEach(() => { delete (HTMLElement.prototype as any).scrollIntoView; endPage(); });
+afterEach(() => {
+  delete (HTMLElement.prototype as any).scrollIntoView;
+  endPage();
+  setTopicsDoc({ topics: [], members: {} });
+  scopeStore.set({ scope: 'all' });
+});
 
 const fleet = (): Fleet => {
   const f = sectionLeadFleet();
@@ -70,6 +76,19 @@ describe('activeSession (A7)', () => {
     await activeSession(page, 'D');
     expect(sidebarStore.get().inactiveOpen).toBe(true);
     expect(conductorActive('D')).toBe(true);
+  });
+
+  it('switches a topic scope that hides the session, then highlights its row', async () => {
+    // Invariant: the host's activeSession is never hidden by the page's topic scope — it switches to the conductor's topic.
+    const T = { id: 't_host', name: 'Hosted', color: 'blue' };
+    setTopicsDoc({ topics: [T], members: { N: { topic: T.id, parked: false } } });
+    const page = await mountPage('?view=sidebar', { f: fleet() });
+    act(() => setScope('other'));
+    expect(document.querySelector('[data-conductor="N"]'), 'precondition: the scope hides the conductor').toBeNull();
+    await activeSession(page, 'N');
+    expect(scopeStore.get().scope).toBe(T.id);
+    expect(conductorActive('N')).toBe(true);
+    expect(appStore.get().activeId).toBeNull();
   });
 
   it('highlights the row in the Projects lens too', async () => {

@@ -23,6 +23,8 @@ export type DialogState = {
   stats: { sessionId: string } | null;
   prune: { instanceId: string } | null;
   rename: { sessionId: string; current: string } | null;
+  /** null id = create a new topic. */
+  topic: { id: string | null } | null;
 };
 
 export const dialogStore = createStore<DialogState>({
@@ -37,6 +39,7 @@ export const dialogStore = createStore<DialogState>({
   stats: null,
   prune: null,
   rename: null,
+  topic: null,
 });
 
 export const closeDialog = (name: keyof DialogState) => dialogStore.set({ [name]: name === 'newProject' || name === 'adoptProject' ? false : null } as Partial<DialogState>);
@@ -52,3 +55,4 @@ export const openSummaryDialog = (sessionId: string) => dialogStore.set({ summar
 export const openStatsDialog = (sessionId: string) => dialogStore.set({ stats: { sessionId } });
 export const openPruneDialog = (instanceId: string) => dialogStore.set({ prune: { instanceId } });
 export const openRenameDialog = (sessionId: string, current: string) => dialogStore.set({ rename: { sessionId, current } });
+export const openTopicDialog = (id: string | null) => dialogStore.set({ topic: { id } });

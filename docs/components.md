@@ -72,6 +72,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/pristine.ts`](components/store.md#srcpristinets)
 - [`src/sessionCleanup.ts`](components/store.md#srcsessioncleanupts)
 - [`src/conductorSpawns.ts`](components/store.md#srcconductorspawnsts)
+- [`src/topics.ts`](components/store.md#srctopicsts)
 - [`src/conduct.ts`](components/store.md#srcconductts)
 - [`src/conductorConventions.ts`](components/store.md#srcconductorconventionsts)
 - [`src/conventionSelection.ts`](components/store.md#srcconventionselectionts)

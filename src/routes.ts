@@ -23,6 +23,7 @@ import type { ServerRestartState } from '../shared/wireRows.ts';
 import { mountSpawnPrefs, mountModels, mountModelCatalog } from './routes/models.ts';
 import { mountProjects } from './routes/projects.ts';
 import { mountWorkspaces } from './routes/workspaces.ts';
+import { mountTopics } from './routes/topics.ts';
 import { mountProjectSessions } from './routes/projectSessions.ts';
 import { mountWorktrees } from './routes/worktrees.ts';
 import { mountSessions } from './routes/sessions.ts';
@@ -87,6 +88,7 @@ export function buildRoutes({ instances, serverCtx, relaunch = { flags: { buildW
   mountSpawnPrefs(r);
   mountProjects(r, { instances, capabilities });
   mountWorkspaces(r);
+  mountTopics(r, { instances });
   mountProjectSessions(r, { instances });
   mountWorktrees(r, { instances });
   mountSessions(r, { instances, serverCtx });

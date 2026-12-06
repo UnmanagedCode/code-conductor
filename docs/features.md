@@ -16,6 +16,10 @@
 
 - [Sessions & instances](features/sessions.md#sessions--instances)
 
+## [topics.md](features/topics.md) — conductor topics, the header scope switcher, Parked, the Conductor menu
+
+- [Conductor topics](features/topics.md#conductor-topics)
+
 ## [session-actions.md](features/session-actions.md) — summary, rename, model and effort, rewind, prune, recovery, spawn options
 
 - [Session actions and recovery](features/session-actions.md#session-actions-and-recovery)

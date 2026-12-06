@@ -137,6 +137,8 @@ export interface Ui {
   drawerOpen(page: Page): Promise<boolean>;
   /** The × of a session row returned by `sessionRow`. */
   sessionClose(row: Locator): Locator;
+  /** The ⋮ (Conductor menu) trigger of a conductor row returned by `conductorRow`. */
+  conductorMenu(row: Locator): Locator;
 
   // Conversation part 2 (card 2026-0632)
   /** The wake-callback bubble's fold. */
@@ -241,7 +243,7 @@ export interface Ui {
   conductorBar(page: Page, sessionId: string): Promise<string | null>;
   /** Selects the Conductors lens, expands `conductor`'s tree and returns the worker row of `sessionId` in it. */
   treeWorkerRow(page: Page, conductor: string, sessionId: string): Promise<Locator>;
-  /** A conductor, tree-worker or session row's label (floor, flex basis and grow, width, text height, truncated) and its ago / ↑ / × (flex-shrink, inside the row box). */
+  /** A conductor, tree-worker or session row's label (floor, flex basis and grow, width, text height, truncated) and its ago / ↑ / × / Conductor menu (flex-shrink, inside the row box). */
   rowLayout(row: Locator): Promise<RowLayout>;
   /** Opens the sidebar and returns `sessionId`'s needs-you strip entry. */
   stripEntry(page: Page, sessionId: string): Promise<Locator>;
@@ -364,14 +366,14 @@ export interface Ui {
 export type ConductorChip = { project: string; kind: 'live' | 'idle' };
 export type RowLayout = {
   label: { minWidth: number; basis: number; grow: string; width: number; textHeight: number; truncated: boolean };
-  fixed: { part: 'ago' | 'persist' | 'close'; shrink: string; inside: boolean }[];
+  fixed: { part: 'ago' | 'persist' | 'close' | 'menu'; shrink: string; inside: boolean }[];
 };
 
 // Sidebar B3 (card 2026-0642)
 /** What a project's entry holds below its row: a main-checkout Sessions subnode, a Worktrees group, its session rows, the empty-project hint. */
 export type ProjectParts = { sessions: boolean; worktrees: boolean; rows: number; hint: boolean };
-/** Reads `rowLayout` in the page: the label box is the first of `labels` that matches, its text the label's `text` child, and `fixed` the row's ago / ↑ / × by part. */
-const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: Record<'ago' | 'persist' | 'close', string> }) =>
+/** Reads `rowLayout` in the page: the label box is the first of `labels` that matches, its text the label's `text` child, and `fixed` the row's ago / ↑ / × / ⋮ by part. */
+const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: Record<'ago' | 'persist' | 'close' | 'menu', string> }) =>
   row.evaluate((e, s): RowLayout => {
     const label = s.labels.map((l) => e.querySelector<HTMLElement>(l)).find((l) => l);
     if (!label) throw new Error(`rowLayout: no label in the row matched any of ${JSON.stringify(s.labels)}`);
@@ -380,7 +382,7 @@ const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: 
     const ls = getComputedStyle(label);
     const r = e.getBoundingClientRect();
     const fixed: RowLayout['fixed'] = [];
-    for (const part of ['ago', 'persist', 'close'] as const) {
+    for (const part of ['ago', 'persist', 'close', 'menu'] as const) {
       for (const f of e.querySelectorAll<HTMLElement>(s.fixed[part])) {
         const fr = f.getBoundingClientRect();
         fixed.push({
@@ -728,6 +730,7 @@ export const next: Ui = {
   },
   drawerOpen: async (page) => (await page.locator('[data-slot="sheet-content"][data-state="open"]').count()) > 0,
   sessionClose: (row) => row.getByRole('button', { name: /^(Stop session|Archive session \(keeps history\))$/ }),
+  conductorMenu: (row) => row.getByRole('button', { name: 'Conductor menu', exact: true }),
 
   // Conversation part 2 (card 2026-0632)
   wakeFold: (page) => page.locator('[data-item=user][data-variant=wake] [data-fold=wake]'),
@@ -950,6 +953,7 @@ export const next: Ui = {
         ago: ':scope > [data-row-open] > [data-ago]',
         persist: ':scope > button[aria-label="Make persistent"]',
         close: ':scope > button[aria-label="Stop session"], :scope > button[aria-label="Archive session (keeps history)"]',
+        menu: ':scope > span > button[aria-label="Conductor menu"]',
       },
     }),
   async stripEntry(page, sessionId) {

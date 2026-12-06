@@ -179,6 +179,19 @@ the reader of the session store's spawn-time facts (`parent` / `project` / `work
 
 `spawnedChildren(doc, publicId)` lists the direct children (records whose `parent` is it and that carry a `project`, with their `worktree`); `spawnedSessionRows` (`src/projects.ts`) turns them into rows behind `GET /api/sessions/:sid/workers`.
 
+## `src/topics.ts`
+
+The conductor topics store, `<store>/topics.json` (shape in [architecture.md → On-disk state](../architecture.md#on-disk-state)); REST in [rest.md → Topics](../protocol/rest.md#topics), routes in `src/routes/topics.ts` (`mountTopics`), feature in [features/topics.md](../features/topics.md).
+
+- **Reads** — `readTopics()` answers a copy from a cache seeded by one synchronous read, keyed by the file path (a test swapping `PROJECTS_ROOT` reads its own file). A missing file is the empty document.
+- **Corrupt file** — a file that is not a topics document is renamed to `topics.json.corrupt-<ms>` (never deleted), `console.warn`ed, and the store starts empty.
+- **Normalised on read** — a member naming an unlisted topic reads as Other; an Other, unparked member is dropped (absent means Other, unparked).
+- **Writes** — one at a time on an in-process promise chain, each an atomic `writeFileAtomic`; one server per projects root, so no cross-process lock. A mutation that throws writes nothing; one that changes nothing writes nothing and signals nothing.
+- **Signal** — `onTopicsChanged(fn)` listeners fire once per landed write; `src/wsHub.ts` turns that into the `{t:'topics'}` broadcast.
+- **Topic mutations** — `createTopic` (id `t_` + 8 random-uuid characters, appended last), `updateTopic`, `deleteTopic` → `{moved}` (its members move to Other, parked flags kept), `reorderTopics` (a permutation of the current ids). Names go through `normalizeTopicName` (`shared/topics.ts`) and are unique case-insensitively; colours must be in `TOPIC_COLOR_IDS`. Refusal codes: `TOPIC_NAME_INVALID`, `TOPIC_NAME_TAKEN`, `TOPIC_COLOR_UNKNOWN`, `TOPIC_NOT_FOUND`, `TOPIC_ORDER_MISMATCH`.
+- **Membership** — `setTopicMember(sid, {topic?, parked?})` (an omitted field keeps its value; answers the member, or null once Other and unparked). Who may be a member (a top-level conductor) is the route's check, and `POST /api/instances`' `topic` check is `src/spawnRequest.ts`'s.
+- **Lifecycle hooks** — `forgetTopicMembers(sids)` from `deleteSessionAtCwd` (`src/routes/projectSessions.ts`) after a session delete; `pruneUnrecordedTopicMembers({log})` from `server.ts` at boot, after the session cleanup, drops every member whose public id `sessions.json` does not record (a failed read of the records skips the prune and logs it; any other throw is caught and logged by `server.ts`, so boot goes on); `pruneTopicMembers(known)` is its core.
+
 ## `src/conduct.ts`
 
 two entry points.

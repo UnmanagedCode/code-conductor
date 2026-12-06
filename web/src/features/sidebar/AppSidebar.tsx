@@ -8,7 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { LogoTile, Wordmark } from '@/components/logo/Logo';
+import { Wordmark } from '@/components/logo/Logo';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
 import { closeView, useRoute } from '@/state/route';
@@ -21,6 +21,7 @@ import { openAdoptProjectDialog, openNewProjectDialog, openWorkspaceDialog } fro
 import { openCosts, openSettings } from '@/features/views/api';
 import { AppSwitcher } from '@/features/views/AppSwitcher';
 import { NotifyToggle } from '@/features/notifications/NotifyToggle';
+import { TopicSwitcher, scopeHeading } from '@/features/topics/TopicSwitcher';
 import { cn } from '@/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { RESIZE_HANDLE_CLASS, useResizableWidth } from '@/lib/useResizableWidth';
@@ -92,6 +93,10 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
   const lensTabs = !page || page.lenses.length > 1;
   useSlashToFocus(filterActive && (!page || page.lenses.includes('projects')), rootRef);
   const liveCount = m.instances.filter((i) => i.status === 'turn' || i.displayStatus === 'running').length;
+  // A topic or Other scope titles the header with its name and counts; All keeps the wordmark and live summary.
+  const heading = scopeHeading({ topics: m.topics, scope: m.scope, counts: m.counts });
+  const title = heading?.title ?? TITLE;
+  const subtitle = heading?.subtitle ?? liveSummary(liveCount);
 
   const go = (fn: () => void) => () => { closeSidebarOnMobile(); fn(); };
   const toggleSettings = () => {
@@ -107,16 +112,16 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
       data-sidebar
     >
       <div className="flex items-center gap-1 px-3 pt-[max(env(safe-area-inset-top,0px),1rem)] pb-3">
-        <LogoTile className="size-8 shrink-0" />
+        <TopicSwitcher topics={m.topics} scope={m.scope} counts={m.counts} />
         <AppSwitcher
           slot={mobile ? 'drawer' : 'sidebar'}
-          title={TITLE}
-          subtitle={liveSummary(liveCount)}
+          title={title}
+          subtitle={subtitle}
           className="hover:bg-sidebar-accent"
           fallback={(
             <div className="ml-1 min-w-0 flex-1 leading-tight">
-              <h1 className="truncate text-sm font-semibold tracking-tight">{TITLE}</h1>
-              <div className="truncate text-[11px] text-muted-foreground">{liveSummary(liveCount)}</div>
+              <h1 className="truncate text-sm font-semibold tracking-tight">{title}</h1>
+              <div className="truncate text-[11px] text-muted-foreground">{subtitle}</div>
             </div>
           )}
         />

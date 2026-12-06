@@ -1,5 +1,10 @@
-import { ChevronRightIcon } from 'lucide-react';
-import { conductorTitle, hasSessionId, isLiveConductor, sectionLeadRow, sessionFromInstance, stageText, workersOf, type ConductorChip, type ConductorRow } from '@shared/conductors';
+import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { openTopicDialog } from '@/features/dialogs/api';
+import { deleteTopicConfirmed, moveTopic } from '@/features/topics';
+import { RowMenu } from './RowMenu';
+import { conductorTitle, hasSessionId, sectionLeadRow, sessionFromInstance, stageText, workersOf, type ConductorChip, type ConductorRow } from '@shared/conductors';
+import { ALL_SCOPE, topicColor, type TopicSection as Section } from '@shared/topics';
 import { conductorColor } from '@shared/conductorColor';
 import { cn } from '@/lib/utils';
 import type { Instance, Project, Worktree } from '@/state/types';
@@ -7,11 +12,15 @@ import { resumeSession } from '@/app/sessionActions';
 import { selectInstance } from '@/app/controller';
 import { CONDUCT_PROJECT } from '@shared/conductors';
 import { chipsOf, wtName } from './derive';
-import { setConductorOpen, sidebarStore, useSidebarUi } from './state';
-import { Ago, CloseButton, Dot, dotTitle, ProjectRow, PersistButton, RAIL, rowName, SessionRow, UnreadPill, WorktreeHead } from './rows';
+import { setConductorOpen, setParkedOpen, setTopicOpen, sidebarStore, useSidebarUi } from './state';
+import { Ago, Dot, dotTitle, ProjectRow, RAIL, rowName, SessionRow, UnreadPill, WorktreeHead } from './rows';
+import { ConductorMenu } from './ConductorMenu';
+import { useViewOnly } from '@/state/viewOnly';
 import { ProjectMenu } from './ProjectMenu';
 import { WorktreeMenu } from './WorktreeMenu';
 import { useHostActiveSid } from './hostActive';
+import { conductorDragProps, useTopicDrop } from './conductorDrag';
+import { useMediaQuery, TOUCH_PRIMARY_QUERY } from '@/lib/useMediaQuery';
 import type { SidebarModel } from './useSidebarModel';
 
 function WorkerList({ m, workers, projectName, worktreeName }: { m: SidebarModel; workers: Instance[]; projectName: string; worktreeName: string | null }) {
@@ -105,6 +114,9 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
   const chips = chipsOf(sid, m.instances, m.spawns, m.registered);
   const unread = m.unread.get(sid) ?? 0;
   const hostSid = useHostActiveSid();
+  const viewOnly = useViewOnly();
+  const touch = useMediaQuery(TOUCH_PRIMARY_QUERY);
+  const draggable = !nested && m.topics.topics.length > 0 && !touch && !viewOnly;
   const active = (!!c.instanceId && c.instanceId === m.activeId) || (hostSid !== null && sid === hostSid);
   const dot = {
     status: c.instanceDisplayStatus ?? c.instanceStatus ?? 'offline',
@@ -127,6 +139,7 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
       {/* As a session row: the row is the pointer target, the button its keyboard target, the caret and actions beside it. */}
       <div
         onClick={openSession}
+        {...conductorDragProps(sid, draggable)}
         data-row
         data-active={active || undefined}
         className={cn(
@@ -162,15 +175,7 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
           <Ago ms={c.lastActivity} />
           <UnreadPill n={unread} />
         </button>
-        {isLiveConductor(c) && !c.instancePersistent && (
-          <PersistButton getArgs={() => ({ projectName: CONDUCT_PROJECT, instanceId: c.instanceId, preview: text })} />
-        )}
-        {!c.live && (
-          <CloseButton args={{
-            projectName: CONDUCT_PROJECT, worktreeName: null, sessionId: sid, instanceId: c.instanceId,
-            status: c.instanceDisplayStatus ?? c.instanceStatus, persistent: c.instancePersistent, preview: text, synthetic: !c.onDisk,
-          }} />
-        )}
+        {!viewOnly && <ConductorMenu m={m} c={c} label={text} nested={nested} />}
       </div>
       {!nested && <div className="flex flex-wrap gap-1 pt-0.5 pb-1.5 pl-6" data-chips>
         {chips.length === 0
@@ -193,17 +198,122 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
   );
 }
 
+/** A topic section header's ⋮: Edit topic…, Move up / Move down (not past either end), Delete topic…. */
+function TopicMenu({ m, section }: { m: SidebarModel; section: Section }) {
+  const list = m.topics.topics;
+  const i = list.findIndex((t) => t.id === section.key);
+  const topic = list[i];
+  const inactive = countInactive(m, topic.id);
+  return (
+    <RowMenu label="Topic menu">
+      <DropdownMenuItem onSelect={() => openTopicDialog(topic.id)}><PencilIcon />Edit topic…</DropdownMenuItem>
+      {i > 0 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, -1)}><ArrowUpIcon />Move up</DropdownMenuItem>}
+      {i < list.length - 1 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, 1)}><ArrowDownIcon />Move down</DropdownMenuItem>}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem variant="destructive" onSelect={() => void deleteTopicConfirmed(topic, section.live.length + section.parked.length + inactive, inactive)}>
+        <Trash2Icon />Delete topic…
+      </DropdownMenuItem>
+    </RowMenu>
+  );
+}
+
+/** The unparked inactive conductors filed under `topicId`: the Inactive group lists them, not the section. */
+const countInactive = (m: SidebarModel, topicId: string) =>
+  m.conductors.inactive.filter((c) => m.topics.members[c.sessionId]?.topic === topicId && !m.topics.members[c.sessionId]?.parked).length;
+
+/** A topic section's header: its caret, colour bar, name, conductor count and waiting · running roll-up, and a topic's ⋮. */
+function TopicSectionHeader({ m, section, open }: { m: SidebarModel; section: Section; open: boolean }) {
+  const viewOnly = useViewOnly();
+  const topic = m.topics.topics.find((t) => t.id === section.key);
+  const name = topic?.name ?? 'Other';
+  const counts = m.counts[section.key] ?? { waiting: 0, running: 0 };
+  const n = section.live.length + section.parked.length;
+  const drop = useTopicDrop(section.key);
+  return (
+    <div
+      {...drop.props}
+      className={cn('group/row flex items-center gap-1 rounded-lg pr-1 hover:bg-sidebar-accent', drop.over && 'bg-sidebar-accent ring-2 ring-primary/60')}
+      data-topic-head={section.key}
+      data-drop-target={drop.over || undefined}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setTopicOpen(section.key, !open)}
+        className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+        <span aria-hidden className={cn('h-4 w-[3px] shrink-0 rounded-full', !topic && 'bg-muted-foreground/40')} style={topic ? { backgroundColor: topicColor(topic.color) } : undefined} />
+        <span className={cn('min-w-0 truncate font-semibold', !topic && 'text-muted-foreground')}>{name}</span>
+        <span className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] leading-[17px] text-muted-foreground" data-topic-count>{n}</span>
+        {(counts.waiting > 0 || counts.running > 0) && (
+          <span className="ml-auto shrink-0 text-[11px] whitespace-nowrap text-muted-foreground" data-topic-rollup>
+            <span className="text-warning">{counts.waiting} waiting</span> · <span className="text-success">{counts.running} running</span>
+          </span>
+        )}
+      </button>
+      {topic && !viewOnly && <TopicMenu m={m} section={section} />}
+    </div>
+  );
+}
+
+/** One topic section: its live conductors, then its Parked group (closed by default). Headerless when no topic exists. */
+function TopicSectionBlock({ m, section, headed, emptyNote }: { m: SidebarModel; section: Section; headed: boolean; emptyNote: boolean }) {
+  const ui = useSidebarUi();
+  const open = !headed || !ui.collapsedTopics.includes(section.key);
+  const parkedOpen = ui.openParked.includes(section.key);
+  const body = (
+    <>
+      {section.live.length > 0 && (
+        <ul className="space-y-1">
+          {section.live.map((c) => <ConductorBlock key={c.sessionId} m={m} c={c} open={ui.expandedConductors.includes(c.sessionId)} />)}
+        </ul>
+      )}
+      {section.parked.length > 0 && (
+        <div data-parked={section.key}>
+          <button
+            type="button"
+            aria-expanded={parkedOpen}
+            onClick={() => setParkedOpen(section.key, !parkedOpen)}
+            className="flex h-7 w-full items-center gap-1 rounded-md pr-1.5 pl-4 text-left text-[11px] text-muted-foreground hover:bg-sidebar-accent"
+          >
+            <ChevronRightIcon className={cn('size-3.5 transition-transform', parkedOpen && 'rotate-90')} />
+            Parked ({section.parked.length})
+          </button>
+          {parkedOpen && (
+            <ul className="space-y-1">
+              {section.parked.map((c) => <ConductorBlock key={c.sessionId} m={m} c={c} open={ui.expandedConductors.includes(c.sessionId)} />)}
+            </ul>
+          )}
+        </div>
+      )}
+      {emptyNote && <div className="px-3 py-4 text-center text-sm text-muted-foreground" data-conductors-empty>No conductors in this topic · tap Conduct</div>}
+    </>
+  );
+  if (!headed) return body;
+  return (
+    <section className="mt-1" data-topic-section={section.key}>
+      <TopicSectionHeader m={m} section={section} open={open} />
+      {open && body}
+    </section>
+  );
+}
+
 export function ConductorsList({ m }: { m: SidebarModel }) {
   const ui = useSidebarUi();
-  const { live, inactive } = m.conductors;
-  if (live.length === 0 && inactive.length === 0) {
+  const { live, inactive: allInactive } = m.conductors;
+  if (live.length === 0 && allInactive.length === 0) {
     return <div className="px-3 py-6 text-center text-sm text-muted-foreground" data-conductors-empty>No conductors yet · tap Conduct</div>;
   }
+  const { sections, inactive } = m.groups;
+  const headed = m.topics.topics.length > 0;
+  // Scoped to one section with nothing in it or in its Inactive: say so under its header.
+  const scopedEmpty = m.scope !== ALL_SCOPE && inactive.length === 0 && sections.every((s) => s.live.length + s.parked.length === 0);
   return (
     <div data-conductor-list>
-      <ul className="space-y-1">
-        {live.map((c) => <ConductorBlock key={c.sessionId} m={m} c={c} open={ui.expandedConductors.includes(c.sessionId)} />)}
-      </ul>
+      {sections.map((s) => (
+        <TopicSectionBlock key={s.key} m={m} section={s} headed={headed} emptyNote={scopedEmpty} />
+      ))}
       {inactive.length > 0 && (
         <div className="mt-2" data-conductors-inactive>
           <button

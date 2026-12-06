@@ -80,8 +80,8 @@ test("conductor rows: titled and untitled labels, live and idle chips, block bar
   });
 });
 
-test("a conductor row's × shows on hover, and each row label stays readable and truncates while the ago label, ↑ and × stay inside the row", async ({ page, cc, ui, uniq }) => {
-  // Invariant: an inactive conductor row's × is hidden until hover on a pointer device and shown on hover; the conductor title, a tree worker's label column and a session row's label keep a non-zero width and text height and truncate when long; ago, ↑ and × stay inside the row, even beside an overflowing label.
+test("a conductor row's ⋮ shows on hover, and each row label stays readable and truncates while the ago label, ↑, × and ⋮ stay inside the row", async ({ page, cc, ui, uniq }) => {
+  // Invariant: an inactive conductor row's Conductor menu trigger is hidden until hover on a pointer device and shown on hover; the conductor title, a tree worker's label column and a session row's label keep a non-zero width and text height and truncate when long; ago, ↑, × and the ⋮ stay inside the row, even beside an overflowing label.
   test.setTimeout(180_000);
   const P = uniq('rows');
   await createProject(cc, P);
@@ -101,21 +101,22 @@ test("a conductor row's × shows on hover, and each row label stays readable and
   await gone(cc, d.id);
   await ui.open(page);
 
-  await test.step('inactive row ×', async () => {
+  await test.step('inactive row ⋮', async () => {
     await ui.openInactive(page);
     const row = await ui.conductorRow(page, d.sessionId);
     await expect(row).toHaveCount(1);
-    const close = ui.sessionClose(row);
-    await expect(close).toHaveCount(1);
-    const op = () => close.evaluate((e) => getComputedStyle(e).opacity);
+    await expect(ui.sessionClose(row), 'the close lives in the menu, not on the row').toHaveCount(0);
+    const menu = ui.conductorMenu(row);
+    await expect(menu).toHaveCount(1);
+    const op = () => menu.evaluate((e) => getComputedStyle(e).opacity);
     if (desktop()) {
       await page.mouse.move(1, 1);
       await expect.poll(op).toBe('0');
       await row.hover();
       await expect.poll(op).toBe('1');
     } else {
-      // Drawer viewports are touch: (hover: none) shows the × with no hover at all, read before any hover.
-      await expect.poll(op, 'touch: the × shows unhovered').toBe('1');
+      // Drawer viewports are touch: (hover: none) shows the ⋮ with no hover at all, read before any hover.
+      await expect.poll(op, 'touch: the ⋮ shows unhovered').toBe('1');
     }
   });
 
@@ -131,7 +132,7 @@ test("a conductor row's × shows on hover, and each row label stays readable and
     expect(cL.label.truncated, 'fixture: the conductor title overflows').toBe(true);
     expect(hL.label.truncated, 'fixture: the session label overflows').toBe(true);
     const byPart = (l: typeof cL) => l.fixed.map((f) => ({ part: f.part, inside: f.inside })).sort((x, y) => x.part.localeCompare(y.part));
-    expect(byPart(cL)).toEqual([{ part: 'ago', inside: true }, { part: 'persist', inside: true }]);
+    expect(byPart(cL)).toEqual([{ part: 'ago', inside: true }, { part: 'menu', inside: true }]);
     expect(byPart(wL)).toEqual([{ part: 'ago', inside: true }, { part: 'persist', inside: true }]);
     expect(byPart(hL)).toEqual([
       { part: 'ago', inside: true },

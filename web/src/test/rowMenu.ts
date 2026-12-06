@@ -1,4 +1,4 @@
-// Drives a sidebar row's ⋮ menu (a Radix DropdownMenu, project or worktree) under happy-dom.
+// Drives a sidebar row's ⋮ menu (a Radix DropdownMenu: project, worktree, conductor or topic) under happy-dom.
 // It opens on focus + ArrowDown. While it is open Radix hides the rest of the
 // page from role queries, so close it before any getByRole outside it.
 import { act, fireEvent, screen, within } from '@testing-library/react';
@@ -47,3 +47,15 @@ export const pickProjectMenuItem = (row: HTMLElement, label: string) => pickRowM
 export const worktreeMenuTrigger = (row: HTMLElement) => rowMenuTrigger(row, 'Worktree menu');
 export const openWorktreeMenu = (row: HTMLElement) => openRowMenu(row, 'Worktree menu');
 export const pickWorktreeMenuItem = (row: HTMLElement, label: string) => pickRowMenuItem(row, 'Worktree menu', label);
+
+export const conductorMenuTrigger = (row: HTMLElement) => rowMenuTrigger(row, 'Conductor menu');
+export const openConductorMenu = (row: HTMLElement) => openRowMenu(row, 'Conductor menu');
+export const pickConductorMenuItem = (row: HTMLElement, label: string) => pickRowMenuItem(row, 'Conductor menu', label);
+
+/** The accessible names of a row's ⋮ items, opened and closed again; [] when the row has no such menu. */
+export async function rowMenuLabels(row: HTMLElement, name: string): Promise<string[]> {
+  if (!within(row).queryByRole('button', { name })) return [];
+  const labels = rowMenuItems(await openRowMenu(row, name)).map((i) => rowMenuItemLabel(i) ?? '');
+  await closeRowMenu();
+  return labels;
+}

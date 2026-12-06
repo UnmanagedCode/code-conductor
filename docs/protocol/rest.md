@@ -51,6 +51,23 @@
 - `POST` `/api/sessions/:sid/ask` — `{question}` — a free-form question about the session, answered by one Fast-tier call over the session text (prompt shape: [components/store.md](../components/store.md#srcsessiononeshotts) → `src/sessionOneShot.ts`). Returns `{ok, sessionId, answer, costUsd, usage: {cacheReadInputTokens, cacheCreationInputTokens}}`; each counter is `null` when the CLI reports none (a non-Claude backend). **`400 question must be a non-empty string`** for a missing, non-string or whitespace question, before anything is spawned; **`404 session not found`**. **Stores nothing** (no summary record, no broadcast). A client disconnect aborts the call and kills the child.
 - `POST` `/api/sessions/:sid/viewed` — `{seq}` — the browser saw the session's turn end `seq` (`web/src/app/viewedMarker.ts`). Raises the record's `viewedSeq` to `max(viewedSeq, min(seq, turnEndSeq))` — never past the latest turn end, never backwards (`markViewed`, `src/sessionStore.ts`). Returns `{ok, sessionId, turnEndSeq, viewedSeq}`. **`400 seq must be a non-negative integer`**; **`404 session not found`** under the same rule as the title route. Pushes the stored marks to every live instance with this `sessionId` (`applySessionViewed`, `src/sessionViewed.ts`); a change rides their `turn_marks` event → `{t:'instances'}` to every client (no `status`, no `projects` hint). **No MCP equivalent, by design** — no MCP tool, read or forward marks a session viewed.
 
+## Topics
+
+User-named groups of top-level conductors and each conductor's membership: one document, `<store>/topics.json`, owned by `src/topics.ts` ([components/store.md](../components/store.md#srctopicsts)), mounted by `mountTopics` (`src/routes/topics.ts`). Feature: [features/topics.md](../features/topics.md). A write that changes the document broadcasts the `{t:'topics'}` hint ([websocket.md](websocket.md)); a refusal or a no-op write changes and broadcasts nothing.
+
+Shapes (`shared/wireRows.ts`): `Topic {id, name, color}` (`id` matches `isTopicId`, `t_…`; `color` one of `TOPIC_COLOR_IDS`), `TopicMember {topic: string|null, parked: boolean}`, `TopicsDoc {topics: Topic[] (display order), members: {[sessionId]: TopicMember}}`. A conductor with no member entry is in Other, unparked.
+
+| Route | Body | 200 / 201 | Refusals |
+|---|---|---|---|
+| `GET /api/topics` | — | `TopicsDoc` | — |
+| `POST /api/topics` | `{name, color}` | **201** `{topic}` (appended last) | **400** `TOPIC_NAME_INVALID` (not a string, or empty / over `TOPIC_NAME_MAX` after `normalizeTopicName`); **409** `TOPIC_NAME_TAKEN` (case-insensitive); **400** `TOPIC_COLOR_UNKNOWN` |
+| `PATCH /api/topics/:id` | `{name?, color?}` | `{topic}` | as POST (a rename onto its own name is not taken); **404** `TOPIC_NOT_FOUND` |
+| `DELETE /api/topics/:id` | — | `{ok:true, moved}` — `moved` members now in Other, parked flags kept | **404** `TOPIC_NOT_FOUND` |
+| `PUT /api/topics/order` | `{ids}` | `TopicsDoc` | **400** `TOPIC_ORDER_MISMATCH` (not every current id exactly once) |
+| `PUT /api/topics/members/:sid` | `{topic?, parked?}` — an omitted field keeps its value; `topic: null` is Other | `{member}` — `null` once Other and unparked (the entry is dropped) | **400** a non-string-non-null `topic` or non-boolean `parked`; **400** an invalid `:sid`; **400** `NOT_A_CONDUCTOR` (a live instance not in `.conduct` or conducted; a recorded session outside `.conduct` or conducted); **404** `SESSION_NOT_FOUND` (neither live nor recorded); **404** `TOPIC_NOT_FOUND` |
+
+Who else writes membership: `POST /api/instances` with `topic` ([rest-instances.md](rest-instances.md)), a session delete (drops its entry) and the boot prune (drops entries for a sessionId `sessions.json` does not record).
+
 ## Links
 
 The `#open/<kind>/` link dispatch (`src/routes/links.ts`; the link form: [plugin-ui.md → Open links](../plugin-ui.md#open-links-openkind)). Internal client endpoints, called by `dispatchLink` (`web/src/features/links/dispatch.ts`). **Stateless:** every call re-parses and re-resolves its body (`resolveLinkRequest`, `src/links/kinds.ts`). Allowlisted under `--ui view` / `interact` (`VIEW_ONLY_REST_ALLOW`, `shared/viewOnly.ts`).

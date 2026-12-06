@@ -10,20 +10,21 @@ import { loadSessions } from '@/app/sessionActions';
 import { placeKeyOf, wtName, type Filter } from './derive';
 
 const WORKSPACES_EXPANDED_KEY = 'code-conductor:workspaces-expanded';
+const TOPICS_COLLAPSED_KEY = 'code-conductor:topics-collapsed';
 
-function loadExpandedWorkspaces(): string[] {
+function loadList(key: string): string[] {
   try {
-    const arr = JSON.parse(localStorage.getItem(WORKSPACES_EXPANDED_KEY) ?? '[]');
+    const arr = JSON.parse(localStorage.getItem(key) ?? '[]');
     return Array.isArray(arr) ? arr.filter((s) => typeof s === 'string') : [];
   } catch {
     return [];
   }
 }
 
-function saveExpandedWorkspaces(list: string[]) {
+function saveList(key: string, list: string[]) {
   try {
-    if (list.length === 0) localStorage.removeItem(WORKSPACES_EXPANDED_KEY);
-    else localStorage.setItem(WORKSPACES_EXPANDED_KEY, JSON.stringify(list));
+    if (list.length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(list));
   } catch { /* private mode / quota */ }
 }
 
@@ -37,15 +38,21 @@ export type SidebarUi = {
   /** Conductor blocks expanded into their tree. */
   expandedConductors: string[];
   inactiveOpen: boolean;
+  /** Conductors-list topic sections the user collapsed, by scope key (open by default; persisted). */
+  collapsedTopics: string[];
+  /** Topic sections whose Parked group is open, by scope key (closed by default). */
+  openParked: string[];
   filter: Filter;
 };
 
 export const sidebarStore = createStore<SidebarUi>({
   collapsedSessions: [],
   expandedWorktrees: [],
-  expandedWorkspaces: loadExpandedWorkspaces(),
+  expandedWorkspaces: loadList(WORKSPACES_EXPANDED_KEY),
   expandedConductors: [],
   inactiveOpen: false,
+  collapsedTopics: loadList(TOPICS_COLLAPSED_KEY),
+  openParked: [],
   filter: '',
 });
 
@@ -61,7 +68,15 @@ export function setWorktreesOpen(project: string, open: boolean) {
 export function setWorkspaceOpen(name: string, open: boolean) {
   const next = toggleIn(sidebarStore.get().expandedWorkspaces, name, open);
   sidebarStore.set({ expandedWorkspaces: next });
-  saveExpandedWorkspaces(next);
+  saveList(WORKSPACES_EXPANDED_KEY, next);
+}
+export function setTopicOpen(key: string, open: boolean) {
+  const next = toggleIn(sidebarStore.get().collapsedTopics, key, !open);
+  sidebarStore.set({ collapsedTopics: next });
+  saveList(TOPICS_COLLAPSED_KEY, next);
+}
+export function setParkedOpen(key: string, open: boolean) {
+  sidebarStore.set((s) => ({ openParked: toggleIn(s.openParked, key, open) }));
 }
 export function setConductorOpen(sid: string, open: boolean) {
   sidebarStore.set((s) => ({ expandedConductors: toggleIn(s.expandedConductors, sid, open) }));
