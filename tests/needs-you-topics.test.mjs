@@ -47,8 +47,14 @@ test('a parked conductor leaves Running and Finished but stays in Waiting', () =
   assert.deepEqual(g.finished, []);
 });
 
-test('stripCounts counts waiting and running per scope, hand sessions under Other, All as the sum', () => {
-  const c = stripCounts({ conductors, instances: fleet, topics });
+test('stripCounts counts waiting and running per scope, hand sessions under Other, All as the sum; finished entries count nowhere', () => {
+  // A finished (idle, not waiting) conductor in A and a finished hand session in Other.
+  const inst = [...fleet, cond('af', { status: 'idle' }), hand('hf')];
+  const docF = { ...topics, members: { ...topics.members, af: { topic: A.id, parked: false } } };
+  const live = deriveConductors({ instances: inst }).live;
+  assert.deepEqual(deriveStrip({ conductors: live, instances: inst, topics: docF }).finished.map(e => e.sessionId).sort(), ['af', 'hf'],
+    'the fixture really holds finished entries');
+  const c = stripCounts({ conductors: live, instances: inst, topics: docF });
   assert.deepEqual(c[A.id], { waiting: 1, running: 1 });
   assert.deepEqual(c[B.id], { waiting: 1, running: 0 });
   assert.deepEqual(c.other, { waiting: 1, running: 2 });
