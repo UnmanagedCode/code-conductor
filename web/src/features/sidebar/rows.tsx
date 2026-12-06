@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-  ArrowUpIcon, FolderGit2Icon, FolderIcon, GitBranchIcon, LockIcon, ServerIcon,
+  FolderGit2Icon, FolderIcon, GitBranchIcon, LockIcon, ServerIcon,
   ServerOffIcon, ArchiveIcon, SquareIcon,
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -11,7 +11,7 @@ import { promptPreview, sessionLabel } from '@shared/promptPreview';
 import { formatAgo } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import type { Project, Worktree } from '@/state/types';
-import { closeSession, persistSession, resumeSession, type CloseArgs } from '@/app/sessionActions';
+import { closeSession, resumeSession, type CloseArgs } from '@/app/sessionActions';
 import { selectInstance } from '@/app/controller';
 import { closeSidebarOnMobile } from '@/app/ui';
 import { openProjectRemoteDialog } from '@/features/dialogs/api';
@@ -21,6 +21,7 @@ import { useHostActiveSid } from './hostActive';
 import { dotState, isRunningDot, type SessionItem } from './derive';
 import { useAgoTick } from './state';
 import { Highlight } from './Highlight';
+import { SessionMenu } from './SessionMenu';
 
 /** The owner bar: a 3px left bar in the conductor's colour. */
 export function ownerStyle(owner: string | null | undefined): React.CSSProperties | undefined {
@@ -113,9 +114,11 @@ export const ROW_ACTION = `flex size-6 shrink-0 items-center justify-center roun
 /** Hover-revealed on pointer devices, always shown on touch and on keyboard focus. */
 export const REVEAL = 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100';
 
-export function IconAction({ label, onClick, children, className }: { label: string; onClick: () => void; children: React.ReactNode; className?: string }) {
+export function IconAction({ label, onClick, children, className, side }: {
+  label: string; onClick: () => void; children: React.ReactNode; className?: string; side?: 'top' | 'right' | 'bottom' | 'left';
+}) {
   return (
-    <Hint label={label}>
+    <Hint label={label} side={side}>
       <button
         type="button"
         aria-label={label}
@@ -128,18 +131,11 @@ export function IconAction({ label, onClick, children, className }: { label: str
   );
 }
 
-export function PersistButton({ getArgs }: { getArgs: () => { projectName: string; instanceId: string; preview?: string | null } }) {
-  return (
-    <IconAction label="Make persistent" onClick={() => void persistSession(getArgs())} className="text-primary">
-      <ArrowUpIcon className="size-3.5" />
-    </IconAction>
-  );
-}
-
+/** A strip entry's stop or archive, its tooltip opening leftward so the panel's edge never clips it. */
 export function CloseButton({ args }: { args: CloseArgs }) {
   const action = closeActionOf({ instanceId: args.instanceId ?? null, status: args.status ?? null, persistent: !!args.persistent }) as 'stop' | 'archive';
   return (
-    <IconAction label={CLOSE_TITLES[action]} onClick={() => void closeSession(args)} className={REVEAL}>
+    <IconAction label={CLOSE_TITLES[action]} onClick={() => void closeSession(args)} className={REVEAL} side="left">
       {action === 'stop' ? <SquareIcon className="size-3" /> : <ArchiveIcon className="size-3.5" />}
     </IconAction>
   );
@@ -155,10 +151,10 @@ export function rowName(label: string, status: string, stage: string | null, unr
   return [label, status, stage, unread > 0 ? `${unread} unread` : null].filter(Boolean).join(', ');
 }
 
-export function SessionRow({ session, projectName, worktreeName, activeId, unread, owner = null, showDelete = true, stage = null, ownerTitle, highlight }: {
+export function SessionRow({ session, projectName, worktreeName, activeId, unread, owner = null, stage = null, ownerTitle, highlight }: {
   session: SessionItem; projectName: string; worktreeName: string | null; activeId: string | null; unread: number;
   /** The owner whose colour bar and `conductor:` tooltip the row carries; null for none. */
-  owner?: string | null; showDelete?: boolean; stage?: string | null; ownerTitle?: (sid: string) => string; highlight?: string[];
+  owner?: string | null; stage?: string | null; ownerTitle?: (sid: string) => string; highlight?: string[];
 }) {
   const label = sessionLabel(session);
   const status = session.instanceDisplayStatus ?? session.instanceStatus ?? 'offline';
@@ -181,6 +177,7 @@ export function SessionRow({ session, projectName, worktreeName, activeId, unrea
         onClick={open}
         style={ownerStyle(owner)}
         data-row
+        data-tree-row
         data-active={active || undefined}
         className={cn(
           'flex min-h-8 cursor-pointer items-center gap-2 rounded-md pr-1 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground has-[>[data-row-open]:focus-visible]:ring-2 has-[>[data-row-open]:focus-visible]:ring-ring',
@@ -208,14 +205,14 @@ export function SessionRow({ session, projectName, worktreeName, activeId, unrea
           <Ago ms={session.lastActivity} />
           <UnreadPill n={unread} />
         </button>
-        {showPersist && <PersistButton getArgs={() => ({ projectName, instanceId: session.instanceId!, preview: label })} />}
-        {showDelete && (
-          <CloseButton args={{
+        <SessionMenu
+          persist={showPersist ? { projectName, instanceId: session.instanceId!, preview: label } : null}
+          close={{
             projectName, worktreeName, sessionId: session.sessionId, instanceId: session.instanceId ?? null,
             status: session.instanceDisplayStatus ?? session.instanceStatus ?? null, persistent: !!session.instancePersistent,
             preview: label, synthetic: !!session.synthetic,
-          }} />
-        )}
+          }}
+        />
       </div>
     </li>
   );

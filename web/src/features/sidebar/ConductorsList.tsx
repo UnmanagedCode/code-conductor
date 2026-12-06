@@ -36,7 +36,6 @@ function WorkerList({ m, workers, projectName, worktreeName }: { m: SidebarModel
           worktreeName={worktreeName}
           activeId={m.activeId}
           unread={m.unread.get(s.sessionId) ?? 0}
-          showDelete={false}
           stage={stageText(s)}
         />
       ))}

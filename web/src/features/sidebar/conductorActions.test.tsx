@@ -6,7 +6,7 @@ import { uiStore } from '@/app/ui';
 import { CLOSE_TITLES } from '@shared/closeAction';
 import { blockOf, conductor, conductorRowOf, el, inactiveGroup, proj, seed, treeOf, worker, wt } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
-import { conductorMenuTrigger, pickConductorMenuItem, rowMenuLabels } from '@/test/rowMenu';
+import { conductorMenuTrigger, pickConductorMenuItem, pickRowMenuItem, rowMenuLabels } from '@/test/rowMenu';
 
 const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
@@ -215,7 +215,7 @@ describe('archive on an inactive conductor, in its menu', () => {
   });
 });
 
-describe('↑ Make persistent on a worker row', () => {
+describe('the session ⋮ on a worker row', () => {
   /** A's tree: live normal workers in the main checkout and a worktree, and a persistent one. */
   const workers = () => ({
     projects: [proj('proj', { worktrees: [wt('wt1')] })],
@@ -226,23 +226,25 @@ describe('↑ Make persistent on a worker row', () => {
       worker('n', 'A', 'proj', null, { persistent: true, createdAt: 1 }),
     ],
   });
+  const sessionMenuOf = (row: HTMLElement) => rowMenuLabels(row, 'Session menu');
 
-  it('a live normal worker row has one ↑ and no close action, and a persistent worker has neither', async () => {
-    // Invariant: ↑ appears once on each live normal worker row, wherever it runs, and on no other; the tree has no close.
+  it('a live normal worker row\'s ⋮ holds Make persistent then its archive, a persistent worker\'s only Stop, and no row has an inline ↑ or ×', async () => {
+    // Invariant: every worker row action lives in its one ⋮, the same menu as the Projects lens: Make persistent for a
+    // live normal worker wherever it runs, then the close action closeActionOf names.
     seed(workers());
     renderSidebar();
     await settle();
     const tree = expand('A');
     for (const sid of ['t', 'tw']) {
-      expect(persistOf(treeRowOf(tree, sid)!).length, sid).toBe(1);
+      expect(await sessionMenuOf(treeRowOf(tree, sid)!), sid).toEqual([PERSIST, CLOSE_TITLES.archive]);
+      expect(persistOf(treeRowOf(tree, sid)!), sid).toEqual([]);
       expect(closeOf(treeRowOf(tree, sid)!), sid).toEqual([]);
     }
-    expect(persistOf(treeRowOf(tree, 'n')!)).toEqual([]);
-    expect(closeOf(treeRowOf(tree, 'n')!)).toEqual([]);
+    expect(await sessionMenuOf(treeRowOf(tree, 'n')!)).toEqual([CLOSE_TITLES.stop]);
   });
 
-  it('an exited or crashed normal worker keeps its tree row without the ↑', async () => {
-    // Invariant: only a live normal worker can be made persistent; a dead one still lists.
+  it('an exited or crashed normal worker keeps its tree row, its ⋮ holding only the archive', async () => {
+    // Invariant: only a live normal worker can be made persistent; a dead one still lists, and archives.
     seed({
       projects: [proj('proj')],
       instances: [
@@ -255,21 +257,21 @@ describe('↑ Make persistent on a worker row', () => {
     renderSidebar();
     await settle();
     const tree = expand('A');
-    expect(persistOf(treeRowOf(tree, 't')!).length).toBe(1);
+    expect(await sessionMenuOf(treeRowOf(tree, 't')!)).toContain(PERSIST);
     for (const sid of ['xe', 'xc']) {
       expect(treeRowOf(tree, sid), sid).not.toBeNull();
-      expect(persistOf(treeRowOf(tree, sid)!), sid).toEqual([]);
+      expect(await sessionMenuOf(treeRowOf(tree, sid)!), sid).toEqual([CLOSE_TITLES.archive]);
     }
   });
 
-  it("a worker's ↑ persists it through persistSession with its project, instance id and label, in the main checkout and in a worktree, and never selects or resumes", async () => {
-    // Invariant: each ↑ sends its own worker's project, instance and shown label, and the click stops at the button.
+  it("a worker's Make persistent persists it through persistSession with its project, instance id and label, in the main checkout and in a worktree, and never selects or resumes", async () => {
+    // Invariant: each item sends its own worker's project, instance and shown label, and the pick stops at the menu.
     seed(workers());
     renderSidebar();
     await settle();
     const tree = expand('A');
-    fireEvent.click(persistOf(treeRowOf(tree, 'tw')!)[0]);
-    fireEvent.click(persistOf(treeRowOf(tree, 't')!)[0]);
+    await pickRowMenuItem(treeRowOf(tree, 'tw')!, 'Session menu', PERSIST);
+    await pickRowMenuItem(treeRowOf(treeOf('A')!, 't')!, 'Session menu', PERSIST);
     expect(persistSession.mock.calls).toEqual([
       [{ projectName: 'proj', instanceId: 'i-tw', preview: 'do more' }],
       [{ projectName: 'proj', instanceId: 'i-t', preview: 'do the work' }],
@@ -278,42 +280,41 @@ describe('↑ Make persistent on a worker row', () => {
     expect(resumeSession).not.toHaveBeenCalled();
   });
 
-  it("a worker's ↑ reads the freshest instance after a re-render, on the same button", async () => {
-    // Invariant: the ↑ survives a re-render and persists the instance the worker has at click time.
+  it("a worker's close item closes it with its row facts, and never selects or resumes", async () => {
+    // Invariant: the worker ⋮'s close routes through closeSession with the worker's own place and instance.
+    seed(workers());
+    renderSidebar();
+    await settle();
+    await pickRowMenuItem(treeRowOf(expand('A'), 'tw')!, 'Session menu', CLOSE_TITLES.archive);
+    expect(closeSession.mock.calls.map(([a]) => [a.projectName, a.worktreeName, a.sessionId, a.instanceId])).toEqual([['proj', 'wt1', 'tw', 'i-tw']]);
+    expect(selectInstance).not.toHaveBeenCalled();
+    expect(resumeSession).not.toHaveBeenCalled();
+  });
+
+  it("a worker's Make persistent reads the freshest instance after a re-render", async () => {
+    // Invariant: the menu persists the instance the worker has at pick time.
     seed({ projects: [proj('proj')], instances: [conductor('A', { persistent: true }), worker('t', 'A', 'proj')] });
     renderSidebar();
     await settle();
-    const tree = expand('A');
-    const before = persistOf(treeRowOf(tree, 't')!)[0];
+    expand('A');
     act(() => appStore.set({ instances: [conductor('A', { persistent: true }), worker('t', 'A', 'proj', null, { id: 'i-t2' })] }));
-    const after = persistOf(treeRowOf(treeOf('A')!, 't')!)[0];
-    expect(after === before).toBe(true);
-    fireEvent.click(after);
+    await pickRowMenuItem(treeRowOf(treeOf('A')!, 't')!, 'Session menu', PERSIST);
     expect(persistSession.mock.calls.map(([a]) => a.instanceId)).toEqual(['i-t2']);
   });
 
-  it('making a worker persistent drops its ↑ in place, and the worker stays in the tree', async () => {
-    // Invariant: the live persistent flag alone decides the ↑; the row survives the flip.
+  it('making a worker persistent or its dying drops Make persistent in place, and the worker stays in the tree', async () => {
+    // Invariant: the live persistent flag and liveness alone decide the item; the row survives either flip.
     seed({ projects: [proj('proj')], instances: [conductor('A', { persistent: true }), worker('t', 'A', 'proj')] });
     renderSidebar();
     await settle();
     const row = treeRowOf(expand('A'), 't')!;
-    expect(persistOf(row).length).toBe(1);
+    expect(await sessionMenuOf(row)).toContain(PERSIST);
     act(() => appStore.set({ instances: [conductor('A', { persistent: true }), worker('t', 'A', 'proj', null, { persistent: true })] }));
     expect(treeRowOf(treeOf('A')!, 't') === row).toBe(true);
-    expect(persistOf(row)).toEqual([]);
-  });
-
-  it('a worker dying drops its ↑ in place', async () => {
-    // Invariant: the row survives its worker's exit and loses the ↑.
-    seed({ projects: [proj('proj')], instances: [conductor('A', { persistent: true }), worker('t', 'A', 'proj')] });
-    renderSidebar();
-    await settle();
-    const row = treeRowOf(expand('A'), 't')!;
-    expect(persistOf(row).length).toBe(1);
+    expect(await sessionMenuOf(row)).toEqual([CLOSE_TITLES.stop]);
     act(() => appStore.set({ instances: [conductor('A', { persistent: true }), worker('t', 'A', 'proj', null, { status: 'exited' })] }));
     expect(treeRowOf(treeOf('A')!, 't') === row).toBe(true);
-    expect(persistOf(row)).toEqual([]);
+    expect(await sessionMenuOf(row)).toEqual([CLOSE_TITLES.archive]);
   });
 });
 

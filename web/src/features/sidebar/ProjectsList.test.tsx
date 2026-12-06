@@ -5,6 +5,7 @@ import { appStore } from '@/state/app';
 import { uiStore } from '@/app/ui';
 import { formatAutoResumeTime } from '@shared/usage';
 import { settle } from '@/test/settle';
+import { pickRowMenuItem, rowMenuLabels } from '@/test/rowMenu';
 
 const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
@@ -63,6 +64,11 @@ const dotOf = (sid: string) => rowOf(sid).querySelector('[data-dot]') as HTMLEle
 const list = (key: string) => el(`[data-sessions="${key}"]`);
 const summaryOf = (key: string) => el(`[data-sessions-summary="${key}"]`);
 const wsHeader = (name: string) => el(`section[data-workspace="${name}"] button[aria-expanded]`);
+/** A session row's ⋮ item names. */
+const sessionMenuOf = (sid: string) => rowMenuLabels(rowOf(sid), 'Session menu');
+const PERSIST = 'Make persistent';
+const STOP = 'Stop session';
+const ARCHIVE = 'Archive session (keeps history)';
 const items = (key: string) => [...list(key).children].map((li) => li.getAttribute('data-session-row') ?? li.textContent);
 
 beforeEach(() => {
@@ -405,9 +411,8 @@ describe('Projects tree', () => {
     expect(items('demo')).toEqual(['sid-normal', 'Persistent · 1', 'sid-pers', 'Conducted · 2', 'sid-cond', 'sid-cn']);
     expect([...list('demo').querySelectorAll('[data-session-group]')].map((li) => li.getAttribute('data-session-group'))).toEqual(['persistent', 'conducted']);
     expect(summaryOf('demo').textContent).toBe('Sessions (4) · 4 live');
-    const persist = (sid: string) => within(rowOf(sid)).queryByRole('button', { name: 'Make persistent' });
-    for (const sid of ['sid-normal', 'sid-cn']) expect(persist(sid)).not.toBeNull();
-    for (const sid of ['sid-cond', 'sid-pers']) expect(persist(sid)).toBeNull();
+    for (const sid of ['sid-normal', 'sid-cn']) expect(await sessionMenuOf(sid)).toContain(PERSIST);
+    for (const sid of ['sid-cond', 'sid-pers']) expect(await sessionMenuOf(sid)).not.toContain(PERSIST);
   });
 
   it('a place whose visible sessions are all persistent has no group label and its summary reads Persistent sessions', async () => {
@@ -480,9 +485,10 @@ describe('Projects tree', () => {
     expect(items('demo')).toEqual(['sid-x']);
   });
 
-  it('only a live normal session offers Make persistent, just left of its ×, and it persists that instance', async () => {
-    // Invariant: the persist button appears exactly on live, not-exited normal rows, sits immediately before ×, and persists that instance.
-    loadSessions.mockResolvedValue([disk('sid-disknormal', 'Disk normal', {})]);
+  it('a row has no inline ↑ or ×: its ⋮ holds Make persistent (a live normal session only), then the close closeActionOf names', async () => {
+    // Invariant: every row action lives in exactly one ⋮: Make persistent exactly on live, not-exited normal rows, first,
+    // then Stop for a live persistent session and Archive otherwise.
+    loadSessions.mockResolvedValue([disk('sid-disk', 'on disk', {})]);
     seed({
       projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
       instances: [
@@ -492,47 +498,36 @@ describe('Projects tree', () => {
       ],
     });
     renderSidebar();
-    await screen.findByText('Disk normal');
-    const persist = within(rowOf('sid-normal')).getByRole('button', { name: 'Make persistent' });
-    expect(persist.nextElementSibling?.getAttribute('aria-label')).toBe('Archive session (keeps history)');
-    fireEvent.click(persist);
-    expect(persistSession).toHaveBeenCalledWith({ projectName: 'demo', instanceId: 'i-sid-normal', preview: 'Normal one' });
-    for (const sid of ['sid-dead', 'sid-pers', 'sid-disknormal']) {
-      expect(within(rowOf(sid)).queryByRole('button', { name: 'Make persistent' })).toBeNull();
+    await screen.findByText('on disk');
+    for (const sid of ['sid-normal', 'sid-dead', 'sid-pers', 'sid-disk']) {
+      for (const name of [PERSIST, STOP, ARCHIVE]) expect(within(rowOf(sid)).queryByRole('button', { name }), `${sid} ${name}`).toBeNull();
     }
+    expect(await sessionMenuOf('sid-normal')).toEqual([PERSIST, ARCHIVE]);
+    expect(await sessionMenuOf('sid-dead')).toEqual([ARCHIVE]);
+    expect(await sessionMenuOf('sid-pers')).toEqual([STOP]);
+    expect(await sessionMenuOf('sid-disk')).toEqual([ARCHIVE]);
   });
 
-  it('a session row × reads Stop for a live persistent session and Archive otherwise, and a click closes with the row facts without selecting', async () => {
-    // Invariant: the × title follows closeActionOf, and the click sends the row's facts without selecting.
+  it('Make persistent persists that instance, and the close item closes with the row facts, neither selecting', async () => {
+    // Invariant: the ⋮'s items act on their own row's instance and place, and a pick never opens the row.
     loadSessions.mockResolvedValue([disk('sid-disk', 'on disk')]);
     seed({
       projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
       instances: [
         inst({ sessionId: 'sid-p', project: 'demo', persistent: true }),
-        inst({ sessionId: 'sid-t', project: 'demo' }),
-        inst({ sessionId: 'sid-x', project: 'demo', status: 'exited' }),
+        inst({ sessionId: 'sid-n', project: 'demo', firstPrompt: 'Normal one' }),
       ],
     });
     renderSidebar();
     await screen.findByText('on disk');
-    const STOP = 'Stop session';
-    const ARCHIVE = 'Archive session (keeps history)';
-    expect(within(rowOf('sid-p')).getByRole('button', { name: STOP })).toBeTruthy();
-    expect(within(rowOf('sid-p')).queryByRole('button', { name: ARCHIVE })).toBeNull();
-    expect(within(rowOf('sid-t')).getByRole('button', { name: ARCHIVE })).toBeTruthy();
-    expect(within(rowOf('sid-t')).queryByRole('button', { name: STOP })).toBeNull();
-    expect(within(rowOf('sid-x')).getByRole('button', { name: ARCHIVE })).toBeTruthy();
-    expect(within(rowOf('sid-x')).queryByRole('button', { name: STOP })).toBeNull();
-    expect(within(rowOf('sid-disk')).getByRole('button', { name: ARCHIVE })).toBeTruthy();
-    expect(within(rowOf('sid-disk')).queryByRole('button', { name: STOP })).toBeNull();
-    fireEvent.click(within(rowOf('sid-p')).getByRole('button', { name: STOP }));
+    await pickRowMenuItem(rowOf('sid-n'), 'Session menu', PERSIST);
+    expect(persistSession).toHaveBeenCalledWith({ projectName: 'demo', instanceId: 'i-sid-n', preview: 'Normal one' });
+    await pickRowMenuItem(rowOf('sid-p'), 'Session menu', STOP);
     expect(closeSession).toHaveBeenCalledTimes(1);
     expect(closeSession).toHaveBeenLastCalledWith(expect.objectContaining({
       projectName: 'demo', worktreeName: null, sessionId: 'sid-p', instanceId: 'i-sid-p', status: 'idle', persistent: true,
     }));
-    expect(selectInstance).not.toHaveBeenCalled();
-    expect(resumeSession).not.toHaveBeenCalled();
-    fireEvent.click(within(rowOf('sid-disk')).getByRole('button', { name: ARCHIVE }));
+    await pickRowMenuItem(rowOf('sid-disk'), 'Session menu', ARCHIVE);
     expect(closeSession).toHaveBeenCalledTimes(2);
     expect(closeSession).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'sid-disk', instanceId: null, status: null, persistent: false }));
     expect(selectInstance).not.toHaveBeenCalled();
@@ -549,7 +544,7 @@ describe('Projects tree', () => {
     renderSidebar();
     await screen.findByText('persisted');
     expect(items('demo')).toEqual(['sid-persisted']);
-    expect(within(rowOf('sid-persisted')).queryByRole('button', { name: 'Make persistent' })).toBeNull();
+    expect(await sessionMenuOf('sid-persisted')).toEqual([STOP]);
   });
 
   it('the 15s tick re-renders the ago labels without new data: the row and the Sessions summary line', async () => {

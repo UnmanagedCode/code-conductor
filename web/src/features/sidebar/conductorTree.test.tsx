@@ -63,7 +63,7 @@ const projectItem = (tree: HTMLElement, name: string) => (tree.querySelector(`[d
 const worktreeItem = (tree: HTMLElement, name: string) => (tree.querySelector(`[data-worktree-row="${name}"]`) as HTMLElement | null)?.parentElement ?? null;
 const workerRows = (root: HTMLElement) => [...root.querySelectorAll('[data-session-row]')].map((e) => e.getAttribute('data-session-row'));
 const labels = (root: HTMLElement) => new Set([...root.querySelectorAll('button[aria-label]')].map((b) => b.getAttribute('aria-label')));
-/** The row's review, its loose spawn/remove and the close actions: none may appear in a conductor tree. */
+/** The row's review, its loose spawn/remove and an inline close: none may appear as a button in a conductor tree. */
 const NEVER_IN_TREE = ['Review changes', 'New session in this worktree', 'Remove worktree', CLOSE_TITLES.stop, CLOSE_TITLES.archive];
 
 beforeEach(() => {
@@ -234,19 +234,21 @@ describe('expanded conductor tree', () => {
     ]);
   });
 
-  it('the expanded tree carries the project and worktree ⋮ menus and commit history, and no review, loose spawn/remove or close button', async () => {
-    // Invariant: the tree's rows carry the same ⋮ menus as the Projects lens and commit history, never the row review, a loose spawn/remove button or a close action; the Projects lens shows the menus and a close action on the same fleet.
+  it('the expanded tree carries the project, worktree and session ⋮ menus and commit history, and no review, loose spawn/remove or inline close button', async () => {
+    // Invariant: the tree's rows carry the same ⋮ menus as the Projects lens (a worker's close lives in its session ⋮)
+    // and commit history, never the row review, a loose spawn/remove button or an inline close; the Projects lens shows
+    // the same menus on the same fleet.
     sidebarStore.set({ expandedWorktrees: ['proj'] });
     seed(treeFixture());
     renderSidebar();
     await settle();
     const tree = labels(expand('A'));
-    for (const l of ['Project menu', 'Worktree menu', 'Commit history']) expect(tree.has(l), l).toBe(true);
+    for (const l of ['Project menu', 'Worktree menu', 'Session menu', 'Commit history']) expect(tree.has(l), l).toBe(true);
     for (const l of NEVER_IN_TREE) expect(tree.has(l), l).toBe(false);
     act(() => uiStore.set({ lens: 'projects' }));
     await settle();
     const projects = labels(el('[data-project-list]'));
-    for (const l of ['Project menu', 'Worktree menu', CLOSE_TITLES.archive]) expect(projects.has(l), `positive control: ${l}`).toBe(true);
+    for (const l of ['Project menu', 'Worktree menu', 'Session menu']) expect(projects.has(l), `positive control: ${l}`).toBe(true);
   });
 
   it('a worker with no session yet gets no row in the tree, beside its sibling that has one', async () => {
