@@ -370,12 +370,13 @@ export type RowLayout = {
 // Sidebar B3 (card 2026-0642)
 /** What a project's entry holds below its row: a main-checkout Sessions subnode, a Worktrees group, its session rows, the empty-project hint. */
 export type ProjectParts = { sessions: boolean; worktrees: boolean; rows: number; hint: boolean };
-/** Reads `rowLayout` in the page: the label box is the first of `labels` that matches, its text the label's `text` descendant or else the label itself, and `fixed` the row's ago / ↑ / × by part. */
+/** Reads `rowLayout` in the page: the label box is the first of `labels` that matches, its text the label's `text` child, and `fixed` the row's ago / ↑ / × by part. */
 const measureRow = (row: Locator, sel: { labels: string[]; text: string; fixed: Record<'ago' | 'persist' | 'close', string> }) =>
   row.evaluate((e, s): RowLayout => {
     const label = s.labels.map((l) => e.querySelector<HTMLElement>(l)).find((l) => l);
     if (!label) throw new Error(`rowLayout: no label in the row matched any of ${JSON.stringify(s.labels)}`);
-    const text = label.querySelector<HTMLElement>(s.text) ?? label;
+    const text = label.querySelector<HTMLElement>(s.text);
+    if (!text) throw new Error(`rowLayout: no label text in the row matched ${JSON.stringify(s.text)}`);
     const ls = getComputedStyle(label);
     const r = e.getBoundingClientRect();
     const fixed: RowLayout['fixed'] = [];
@@ -941,18 +942,16 @@ export const next: Ui = {
     await expect(caret).toHaveAttribute('aria-expanded', 'true');
     return sidebar(page).locator(`[data-conductor="${conductor}"] [data-session-row="${sessionId}"] > [data-row]`);
   },
-  rowLayout: async (row) => {
-    const conductor = await row.evaluate((e) => !!e.parentElement?.hasAttribute('data-conductor'));
-    return measureRow(row, {
-      labels: [conductor ? ':scope > [data-row-open] > span.truncate' : ':scope > [data-row-open] > span.flex-col'],
-      text: 'span.truncate',
+  rowLayout: (row) =>
+    measureRow(row, {
+      labels: [':scope > [data-row-open] > span.flex-col'],
+      text: ':scope > span.truncate:not([data-stage])',
       fixed: {
         ago: ':scope > [data-row-open] > [data-ago]',
         persist: ':scope > button[aria-label="Make persistent"]',
         close: ':scope > button[aria-label="Stop session"], :scope > button[aria-label="Archive session (keeps history)"]',
       },
-    });
-  },
+    }),
   async stripEntry(page, sessionId) {
     await next.openSidebar(page);
     return sidebar(page).locator(`[data-strip-entry="${sessionId}"] > button`);
