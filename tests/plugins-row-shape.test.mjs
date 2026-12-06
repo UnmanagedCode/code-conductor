@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { createPluginHost } from '../src/plugins/registry.ts';
 import { makePluginRoot, readFixtureManifest } from './plugin-helpers.mjs';
 
@@ -247,6 +249,41 @@ test('an ok plugin with an unknown icon shows no icon, is not invalid, and carri
     assert.equal(row.state, 'discovered', 'fixture check: the plugin is usable, not invalid');
     assert.equal(row.icon, null);
     assert.deepEqual(row.warnings, [WARNING('rocket-ship')]);
+  } finally {
+    await host.stopAll();
+    await env.restore();
+  }
+});
+
+test('a start that re-reads a changed manifest refreshes warnings with it, in both directions', async () => {
+  // Invariant: I9 — the row's warnings come from the same manifest as its icon and category
+  const env = await makePluginRoot();
+  const host = createPluginHost();
+  try {
+    const bad = await readFixtureManifest();
+    bad.frontend = { ...bad.frontend, icon: 'rocket-ship' };
+    const dir = await env.addPluginProject('aplug', { manifest: bad });
+    assert.deepEqual((await host.status('fake-plugin')).warnings, [WARNING('rocket-ship')], 'fixture check: discovery saw the unknown icon');
+
+    // The active checkout now names a known icon: the old warning must go.
+    const fixed = await readFixtureManifest();
+    fixed.frontend = { ...fixed.frontend, icon: 'package' };
+    await fs.writeFile(path.join(dir, 'conductor.plugin.json'), JSON.stringify(fixed));
+    await host.enable('fake-plugin');
+    await host.ensureStarted('fake-plugin');
+    let row = await host.status('fake-plugin');
+    assert.equal(row.icon, 'package', 'fixture check: the row follows the re-read manifest');
+    assert.deepEqual(row.warnings, []);
+
+    // And an unknown icon introduced in the running checkout shows its warning.
+    await host.stop('fake-plugin');
+    const worse = await readFixtureManifest();
+    worse.frontend = { ...worse.frontend, icon: 'space-ship' };
+    await fs.writeFile(path.join(dir, 'conductor.plugin.json'), JSON.stringify(worse));
+    await host.ensureStarted('fake-plugin');
+    row = await host.status('fake-plugin');
+    assert.equal(row.icon, null, 'fixture check: the row follows the re-read manifest');
+    assert.deepEqual(row.warnings, [WARNING('space-ship')]);
   } finally {
     await host.stopAll();
     await env.restore();

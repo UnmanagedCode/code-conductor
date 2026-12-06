@@ -138,6 +138,7 @@ describe('the filter', () => {
     const menu = await openSwitcher();
     await type('re');
     expect(groupNames(menu).filter(Boolean)).toEqual(['Review']);
+    expect(screen.queryByText('No matching apps'), 'a matching query shows no notice').toBeNull();
     await type('hidden');
     expect(appIds(menu).slice(1), 'only the id matches').toEqual(['hidden-id']);
     await type('qqq');

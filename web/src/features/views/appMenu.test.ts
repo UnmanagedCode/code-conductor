@@ -75,6 +75,11 @@ describe('buildAppMenu filter', () => {
     expect(miss).toEqual({ sections: [], noMatch: true });
     expect(build(apps, { query: '   ' }).noMatch).toBe(false);
     expect(build(apps, { query: '' }).sections.flatMap((s) => s.apps).length).toBe(3);
+    for (const q of ['beta', 'CODE', ' gamma ', 'a']) {
+      const hit = build(apps, { query: q });
+      expect(hit.sections.length, `fixture check: "${q}" matches something`).toBeGreaterThan(0);
+      expect(hit.noMatch, `"${q}" matches, so no "No matching apps"`).toBe(false);
+    }
     expect(build([], { query: '' }).noMatch).toBe(false);
   });
 
@@ -92,6 +97,14 @@ describe('buildAppMenu pins and recents', () => {
     // Invariant: I5
     const r = build(apps, { pins: ['d', 'ghost', 'a'] });
     expect(shape(r)[0]).toEqual(['Pinned', ['a', 'd']]);
+  });
+
+  it('sorts Pinned by label, whatever the catalog order or the order the pins were made in', () => {
+    // Invariant: I5
+    const out = [app('z', { name: 'Alpha' }), app('y', { name: 'Mid' }), app('x', { name: 'Zed' })];
+    expect(out.map((a) => a.id), 'fixture check: catalog order is not label order').toEqual(['z', 'y', 'x']);
+    const r = build([out[2], out[0], out[1]], { pins: ['x', 'y', 'z'] });
+    expect(shape(r)[0], 'catalog order x, z, y; pin order x, y, z; label order z, y, x').toEqual(['Pinned', ['z', 'y', 'x']]);
   });
 
   it('keeps Recent in recency order, capped, without pinned apps and unknown ids', () => {
