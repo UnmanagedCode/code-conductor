@@ -19,7 +19,7 @@ import { COARSE_QUERY, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { settle } from '@/test/settle';
 import { APP_PINS_STORAGE_KEY, appPrefsStore, readAppPrefs } from './appPrefs';
 import { RECENT_APPS_SHOWN } from './appMenu';
-import { checkedApps, closeSwitcher, endHost, entryId, mountApp, net, openSwitcher, pickApp, resetHost, switcherEntries } from './test/pluginHost';
+import { checkedApps, endHost, entryId, mountApp, net, openSwitcher, pickApp, resetHost, switcherEntries } from './test/pluginHost';
 
 type Media = { wide: boolean; coarse: boolean };
 /** A fake matchMedia: the two queries the menu reads follow `m`; any other falls through to the page's own. */
@@ -36,8 +36,8 @@ afterEach(() => endHost());
 
 const app = (id: string, name: string, extra: object = {}) => ({ id, name, enabled: true, hasFrontend: true, ...extra });
 const CATALOG = [
-  app('plan', 'Plan', { category: 'Planning', icon: 'target' }),
-  app('gantt', 'Gantt', { category: 'planning' }),
+  app('plan', 'Plan', { category: 'planning', icon: 'target' }),
+  app('gantt', 'Gantt', { category: 'Planning' }),
   app('rev', 'Review', { category: 'Review', icon: null }),
   app('wiki', 'Wiki'),
   app('zed', 'Zed', { category: 'Zeta' }),
@@ -112,19 +112,23 @@ describe('the filter', () => {
     expect(active()).toBe(filter());
   });
 
-  it('does not take focus with a coarse pointer on a wide viewport, and does with a fine pointer on a narrow one: pointer type decides, not width', async () => {
+  it('does not take focus with a coarse pointer even on a wide viewport', async () => {
     // Invariant: I4
     net.catalog = CATALOG;
     stubMedia({ wide: true, coarse: true });
     await mountApp();
     const menu = await openSwitcher();
-    expect(active(), 'coarse + wide').not.toBe(filter());
+    expect(active()).not.toBe(filter());
     expect(menu.contains(active()), 'focus is inside the menu').toBe(true);
-    await closeSwitcher();
+  });
+
+  it('takes focus with a fine pointer even on a narrow viewport: pointer type decides, not width', async () => {
+    // Invariant: I4
+    net.catalog = CATALOG;
     stubMedia({ wide: false, coarse: false });
-    await act(async () => { window.dispatchEvent(new Event('resize')); });
+    await mountApp();
     await openSwitcher();
-    expect(active(), 'fine + narrow').toBe(filter());
+    expect(active()).toBe(filter());
   });
 
   it('narrows across groups, drops empty groups, matches an id alone, and says when nothing matches', async () => {
