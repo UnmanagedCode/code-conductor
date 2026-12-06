@@ -267,6 +267,14 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     description: 'Human-owned focus cards (a title, a description and todos) with attached cc sessions, grouped like cc\'s sidebar.',
     repo: 'https://github.com/UnmanagedCode/code-focus',
   },
+  {
+    id: 'code-atlas',
+    name: 'Code Atlas',
+    description: 'Code-anchored architecture views (element catalogue, maps and flows, Mermaid sketches, HTML canvases) that agents author and keep in sync with the code.',
+    repo: 'https://github.com/UnmanagedCode/code-atlas',
+    postClone: 'npm install',
+    postPull: 'npm install',
+  },
 ];
 
 // The plugin-host surface install()/update() read (see createPluginHost in
