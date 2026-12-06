@@ -68,7 +68,7 @@ export async function treeFlow({ page, cc }: Ctx): Promise<void> {
     await expect(await next.treeWorkerRow(page, a.sessionId, main.sessionId)).toHaveCount(1);
   });
 
-  await test.step('↑ on exactly the live normal rows', async () => {
+  await test.step('↑ on exactly the live normal worker rows; a conductor row has none (its Make persistent is in its menu)', async () => {
     const all = (await insts(cc)) as Inst[];
     const liveNormal = new Set(all.filter((i) => i.persistent !== true && i.status !== 'exited' && i.status !== 'crashed').map((i) => i.sessionId));
     const seen = await sb.locator('[data-conductor-list]').evaluate((list) => {
@@ -84,7 +84,7 @@ export async function treeFlow({ page, cc }: Ctx): Promise<void> {
     const ctx = JSON.stringify({ seen, liveNormal: [...liveNormal] });
     expect(seen.rows.some((r) => r.kind === 'worker' && liveNormal.has(r.sid)), `fixture: a live normal worker row: ${ctx}`).toBe(true);
     expect(seen.rows.some((r) => r.kind === 'conductor' && r.sid === b.sessionId), `fixture: a persistent conductor row: ${ctx}`).toBe(true);
-    for (const r of seen.rows) expect(r.n, `${r.kind} ${r.sid}: ${ctx}`).toBe(liveNormal.has(r.sid) ? 1 : 0);
+    for (const r of seen.rows) expect(r.n, `${r.kind} ${r.sid}: ${ctx}`).toBe(r.kind === 'worker' && liveNormal.has(r.sid) ? 1 : 0);
     expect(seen.total, `no ↑ outside a conductor or worker row: ${ctx}`).toBe(seen.rows.reduce((n, r) => n + r.n, 0));
   });
 
@@ -97,7 +97,7 @@ export async function treeFlow({ page, cc }: Ctx): Promise<void> {
 }
 
 // Invariant: a killed persistent conductor moves under a collapsed Inactive (1); a killed normal conductor is archived and is
-// in no group, before and after a reload; ↑ makes a live normal conductor persistent on the same row; × archives an inactive
+// in no group, before and after a reload; the Conductor menu's Make persistent makes a live normal conductor persistent on the same row; its Archive archives an inactive
 // conductor, and the group goes with its last member.
 export async function inactiveFlow({ page, cc }: Ctx): Promise<void> {
   test.setTimeout(180_000);
@@ -146,22 +146,28 @@ export async function inactiveFlow({ page, cc }: Ctx): Promise<void> {
     await expect(block(c.sessionId)).toHaveCount(0);
   });
 
-  await test.step('↑ makes a live normal conductor persistent on the same row', async () => {
+  await test.step('the Conductor menu\'s Make persistent makes a live normal conductor persistent on the same row', async () => {
     const row = await next.conductorRow(page, a.sessionId);
     await row.evaluate((e) => { (e as HTMLElement & { __kept?: boolean }).__kept = true; });
-    await row.getByRole('button', { name: 'Make persistent' }).click();
+    await row.getByRole('button', { name: 'Conductor menu' }).click();
+    await page.getByRole('menuitem', { name: 'Make persistent' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Make persistent' }).click();
-    await expect(row.getByRole('button', { name: 'Make persistent' })).toHaveCount(0);
+    await row.getByRole('button', { name: 'Conductor menu' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Park' }), 'positive control: the menu is open').toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Make persistent' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
     expect(await row.evaluate((e) => (e as HTMLElement & { __kept?: boolean }).__kept === true), 'the same row node').toBe(true);
     await expect.poll(async () => ((await insts(cc)) as Inst[]).find((i) => i.id === a.id)?.persistent).toBe(true);
     await expect(sb.locator(`[data-conductors-inactive] [data-conductor="${a.sessionId}"]`)).toHaveCount(0);
   });
 
-  await test.step('× archives an inactive conductor, and the empty group goes', async () => {
+  await test.step('the Conductor menu\'s Archive archives an inactive conductor, and the empty group goes', async () => {
     await next.openInactive(page);
     const row = await next.conductorRow(page, b.sessionId);
     await row.hover();
-    await row.getByRole('button', { name: 'Archive session (keeps history)' }).click();
+    await row.getByRole('button', { name: 'Conductor menu' }).click();
+    await page.getByRole('menuitem', { name: 'Archive session (keeps history)' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Archive' }).click();
     await archived(cc, '.conduct', b.sessionId);
     await expect(block(b.sessionId)).toHaveCount(0);

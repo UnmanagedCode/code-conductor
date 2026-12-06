@@ -4,7 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { appStore } from '@/state/app';
 import { uiStore } from '@/app/ui';
 import { formatAutoResumeTime } from '@shared/usage';
-import { closeProjectMenu, openProjectMenu, pickProjectMenuItem, pickWorktreeMenuItem, projectMenuItems } from '@/test/rowMenu';
+import { closeProjectMenu, openProjectMenu, pickConductorMenuItem, pickProjectMenuItem, pickWorktreeMenuItem, projectMenuItems } from '@/test/rowMenu';
 
 const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
@@ -125,7 +125,7 @@ describe('AppSidebar', () => {
     expect(badge.title).toContain('2 queued');
   });
 
-  it('a live conductor row opens its session; an inactive one resumes in .conduct and can be archived', () => {
+  it('a live conductor row opens its session; an inactive one resumes in .conduct and can be archived from its menu', async () => {
     seed({
       instances: [inst({ sessionId: 'live-c', project: '.conduct', firstPrompt: 'Orchestrate' })] as any,
       conductSessions: [{ sessionId: 'dead-c', title: 'Old run', lastActivity: 5 }] as any,
@@ -137,7 +137,7 @@ describe('AppSidebar', () => {
     fireEvent.click(within(list()).getByText('Inactive (1)'));
     fireEvent.click(within(list()).getByText('Old run'));
     expect(resumeSession).toHaveBeenCalledWith({ projectName: '.conduct', worktreeName: null, sessionId: 'dead-c' });
-    fireEvent.click(within(list()).getByRole('button', { name: 'Archive session (keeps history)' }));
+    await pickConductorMenuItem(document.querySelector('[data-conductor="dead-c"] > [data-row]') as HTMLElement, 'Archive session (keeps history)');
     expect(closeSession).toHaveBeenCalledWith(expect.objectContaining({ projectName: '.conduct', sessionId: 'dead-c' }));
   });
 

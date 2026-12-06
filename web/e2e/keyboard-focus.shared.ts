@@ -93,7 +93,7 @@ export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
     }
   });
 
-  await test.step('Conductors lens: the caret toggles, ↑ and × confirm, and none opens its conductor', async () => {
+  await test.step('Conductors lens: the caret toggles, the Conductor menu opens and its Make persistent and Archive confirm, and none opens its conductor', async () => {
     const row = await next.conductorRow(page, conductor.sessionId);
     const caret = row.getByRole('button', { name: 'Show workers' });
     for (const key of KEYS) {
@@ -103,17 +103,25 @@ export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
       await expect(caret, `${what}: the caret toggles`).toHaveAttribute('aria-expanded', was === 'true' ? 'false' : 'true');
       await notOpened(page, row, conductor.sessionId, what);
     }
+    /** Opens `r`'s Conductor menu with `key`, checks it opened nothing, then runs `item` with `key`. */
+    const viaMenu = async (r: Locator, sid: string, item: string, key: Key, what: string) => {
+      await press(page, r.getByRole('button', { name: 'Conductor menu' }), key);
+      const entry = page.getByRole('menuitem', { name: item });
+      await expect(entry, `${what}: the menu opens`).toBeVisible();
+      await notOpened(page, r, sid, `${what} (menu open)`);
+      await press(page, entry, key);
+    };
     for (const key of KEYS) {
-      const what = `${keyName(key)} on a conductor's Make persistent`;
-      await press(page, row.getByRole('button', { name: 'Make persistent' }), key);
+      const what = `${keyName(key)} on a conductor's Conductor menu → Make persistent`;
+      await viaMenu(row, conductor.sessionId, 'Make persistent', key, what);
       await confirmShown(page, /^Make this conductor persistent\?$/, what);
       await notOpened(page, row, conductor.sessionId, what);
     }
     await next.openInactive(page);
     const old = await next.conductorRow(page, inactive.sessionId);
     for (const key of KEYS) {
-      const what = `${keyName(key)} on an inactive conductor's Archive`;
-      await press(page, old.getByRole('button', { name: 'Archive session (keeps history)' }), key);
+      const what = `${keyName(key)} on an inactive conductor's Conductor menu → Archive`;
+      await viaMenu(old, inactive.sessionId, 'Archive session (keeps history)', key, what);
       await confirmShown(page, /^Archive session /, what);
       await notOpened(page, old, inactive.sessionId, what);
     }

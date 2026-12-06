@@ -35,7 +35,8 @@ export function RowMenu({ label, notice = null, children }: { label: string; not
           </>
         )}
       </span>
-      <DropdownMenuContent align="end" className="w-52">{children}</DropdownMenuContent>
+      {/* A pick's click bubbles through the portal along the React tree: stopped here, so a row's own click never sees it. */}
+      <DropdownMenuContent align="end" className="w-52" onClick={(e) => e.stopPropagation()}>{children}</DropdownMenuContent>
     </DropdownMenu>
   );
 }

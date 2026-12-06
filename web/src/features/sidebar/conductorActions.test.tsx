@@ -6,6 +6,7 @@ import { uiStore } from '@/app/ui';
 import { CLOSE_TITLES } from '@shared/closeAction';
 import { blockOf, conductor, conductorRowOf, el, inactiveGroup, proj, seed, treeOf, worker, wt } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
+import { conductorMenuTrigger, pickConductorMenuItem, rowMenuLabels } from '@/test/rowMenu';
 
 const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
@@ -43,8 +44,11 @@ const inactiveSids = () => [...inactiveGroup()!.querySelectorAll('[data-conducto
 const PERSIST = 'Make persistent';
 const persistOf = (row: HTMLElement) => within(row).queryAllByRole('button', { name: PERSIST });
 const closeOf = (row: HTMLElement) => [CLOSE_TITLES.stop, CLOSE_TITLES.archive].flatMap((name) => within(row).queryAllByRole('button', { name }));
-const archiveOf = (row: HTMLElement) => within(row).queryAllByRole('button', { name: CLOSE_TITLES.archive });
 const unreadOf = (row: HTMLElement) => row.querySelector('[data-unread]');
+/** A conductor row's menu item names. */
+const menuOf = (sid: string) => rowMenuLabels(conductorRowOf(sid), 'Conductor menu');
+/** The close items among a menu's names. */
+const closeItems = (labels: string[]) => labels.filter((l) => l === CLOSE_TITLES.stop || l === CLOSE_TITLES.archive);
 const expand = (sid: string) => { fireEvent.click(within(blockOf(sid)).getByRole('button', { name: 'Show workers' })); return treeOf(sid)!; };
 const treeRowOf = (tree: HTMLElement, sid: string) => tree.querySelector(`[data-session-row="${sid}"] > [data-row]`) as HTMLElement | null;
 
@@ -136,9 +140,9 @@ describe('Inactive group', () => {
   });
 });
 
-describe('archive × on an inactive conductor', () => {
-  it('a live conductor row has no close action, an inactive one has the archive action beside its unread pill, and the worker tree has none', async () => {
-    // Invariant: only a not-live conductor row offers a close, and it is the archive; the unread pill stays either way; the tree offers none.
+describe('archive on an inactive conductor, in its menu', () => {
+  it('a live conductor row has no close item, an inactive one has the archive item and keeps its unread pill, and the worker tree has none', async () => {
+    // Invariant: only a not-live conductor's menu offers a close, and it is the archive; no conductor row carries an inline close; the unread pill stays either way; the tree offers none.
     sidebarStore.set({ inactiveOpen: true });
     seed({
       projects: [proj('proj')],
@@ -147,11 +151,11 @@ describe('archive × on an inactive conductor', () => {
     });
     renderSidebar();
     await settle();
-    expect(closeOf(conductorRowOf('A'))).toEqual([]);
+    expect(closeItems(await menuOf('A'))).toEqual([]);
     expect(unreadOf(conductorRowOf('A'))).not.toBeNull();
     for (const sid of ['D', 'X']) {
-      expect(closeOf(conductorRowOf(sid)).length, sid).toBe(1);
-      expect(archiveOf(conductorRowOf(sid)).length, sid).toBe(1);
+      expect(closeItems(await menuOf(sid)), sid).toEqual([CLOSE_TITLES.archive]);
+      expect(closeOf(conductorRowOf(sid)), sid).toEqual([]);
     }
     expect(unreadOf(conductorRowOf('D'))).not.toBeNull();
     const tree = expand('A');
@@ -159,8 +163,8 @@ describe('archive × on an inactive conductor', () => {
     expect(closeOf(tree)).toEqual([]);
   });
 
-  it("× on an inactive conductor closes it through closeSession with the conductor's facts, and never selects or resumes", async () => {
-    // Invariant: each × hands closeSession its own conductor's place, instance, status, persistent flag, shown label and whether a transcript is listed.
+  it("the archive item closes an inactive conductor through closeSession with the conductor's facts, and never selects or resumes", async () => {
+    // Invariant: each archive hands closeSession its own conductor's place, instance, status, persistent flag, shown label and whether a transcript is listed.
     sidebarStore.set({ inactiveOpen: true });
     seed({
       conductSessions: [{ sessionId: 'D', title: 'Disk', lastActivity: 3 }, { sessionId: 'B', lastActivity: 1 }],
@@ -171,7 +175,7 @@ describe('archive × on an inactive conductor', () => {
     });
     renderSidebar();
     await settle();
-    for (const sid of ['D', 'A', 'B']) fireEvent.click(archiveOf(conductorRowOf(sid))[0]);
+    for (const sid of ['D', 'A', 'B']) await pickConductorMenuItem(conductorRowOf(sid), CLOSE_TITLES.archive);
     expect(closeSession.mock.calls).toEqual([
       [{ projectName: '.conduct', worktreeName: null, sessionId: 'D', instanceId: null, status: null, persistent: false, preview: 'Disk', synthetic: false }],
       [{ projectName: '.conduct', worktreeName: null, sessionId: 'A', instanceId: 'i-A', status: 'exited', persistent: false, preview: 'Alpha', synthetic: true }],
@@ -181,30 +185,29 @@ describe('archive × on an inactive conductor', () => {
     expect(resumeSession).not.toHaveBeenCalled();
   });
 
-  it('the × reads the freshest conductor after a re-render, on the same button', async () => {
-    // Invariant: the × button survives a re-render and closes with the conductor as it is at click time.
+  it('the archive item reads the freshest conductor after a re-render, on the same menu trigger', async () => {
+    // Invariant: the menu trigger survives a re-render and the archive closes with the conductor as it is at pick time.
     sidebarStore.set({ inactiveOpen: true });
     seed({ conductSessions: [{ sessionId: 'A', lastActivity: 1 }] });
     renderSidebar();
     await settle();
-    const before = archiveOf(conductorRowOf('A'))[0];
+    const before = conductorMenuTrigger(conductorRowOf('A'));
     act(() => appStore.set({ conductSessions: [{ sessionId: 'A', title: 'Renamed', lastActivity: 1 }] }));
-    const after = archiveOf(conductorRowOf('A'))[0];
-    expect(after === before).toBe(true);
-    fireEvent.click(after);
+    expect(conductorMenuTrigger(conductorRowOf('A')) === before).toBe(true);
+    await pickConductorMenuItem(conductorRowOf('A'), CLOSE_TITLES.archive);
     expect(closeSession.mock.calls.map(([a]) => [a.sessionId, a.preview])).toEqual([['A', 'Renamed']]);
   });
 
-  it('a conductor that dies gains the × under Inactive, and the archive refresh leaves the empty state', async () => {
-    // Invariant: death moves the conductor under Inactive with an archive ×; once the archive's refresh lands, nothing is left.
+  it('a conductor that dies gains the archive item under Inactive, and the archive refresh leaves the empty state', async () => {
+    // Invariant: death moves the conductor under Inactive with an archive item; once the archive's refresh lands, nothing is left.
     sidebarStore.set({ inactiveOpen: true });
     seed({ instances: [conductor('A', { title: 'Alpha' })] });
     renderSidebar();
     await settle();
-    expect(closeOf(conductorRowOf('A'))).toEqual([]);
+    expect(closeItems(await menuOf('A'))).toEqual([]);
     act(() => appStore.set({ instances: [conductor('A', { title: 'Alpha', status: 'exited' })] }));
     expect(inactiveSids()).toEqual(['A']);
-    fireEvent.click(archiveOf(conductorRowOf('A'))[0]);
+    await pickConductorMenuItem(conductorRowOf('A'), CLOSE_TITLES.archive);
     expect(closeSession.mock.calls.map(([a]) => a.sessionId)).toEqual(['A']);
     act(() => appStore.set({ instances: [], conductSessions: [] }));
     expect(el('[data-conductor]')).toBeNull();
@@ -314,22 +317,24 @@ describe('↑ Make persistent on a worker row', () => {
   });
 });
 
-describe('↑ Make persistent on a conductor row', () => {
-  it('a live normal conductor row has one ↑ and no close action, and keeps its unread pill beside it', async () => {
-    // Invariant: a live normal conductor row offers exactly one ↑ and no close, with or without unread turns.
+describe('Make persistent on a conductor row, in its menu', () => {
+  it('a live normal conductor menu has one Make persistent and no close item, no inline ↑, and the row keeps its unread pill', async () => {
+    // Invariant: a live normal conductor's menu offers exactly one Make persistent and no close, with or without unread turns; the row has no inline ↑.
     seed({ instances: [conductor('A'), conductor('U', { turnEndSeq: 3 })] });
     renderSidebar();
     await settle();
     for (const sid of ['A', 'U']) {
-      expect(persistOf(conductorRowOf(sid)).length, sid).toBe(1);
-      expect(closeOf(conductorRowOf(sid)), sid).toEqual([]);
+      const items = await menuOf(sid);
+      expect(items.filter((l) => l === PERSIST), sid).toEqual([PERSIST]);
+      expect(closeItems(items), sid).toEqual([]);
+      expect(persistOf(conductorRowOf(sid)), sid).toEqual([]);
     }
     expect(unreadOf(conductorRowOf('A'))).toBeNull();
     expect(unreadOf(conductorRowOf('U'))?.textContent).toBe('3');
   });
 
-  it('no ↑ on a live persistent, exited, crashed or disk-only conductor row, and only the not-live ones carry the archive action', async () => {
-    // Invariant: ↑ needs live and normal together; a close appears exactly on the rows that are not live.
+  it('no Make persistent for a live persistent, exited, crashed or disk-only conductor, and only the not-live ones offer the archive', async () => {
+    // Invariant: Make persistent needs live and normal together; a close item appears exactly for the conductors that are not live.
     sidebarStore.set({ inactiveOpen: true });
     seed({
       conductSessions: [{ sessionId: 'D', lastActivity: 1 }],
@@ -337,31 +342,32 @@ describe('↑ Make persistent on a conductor row', () => {
     });
     renderSidebar();
     await settle();
-    expect(persistOf(conductorRowOf('T')).length).toBe(1);
-    for (const sid of ['P', 'E', 'C', 'D']) expect(persistOf(conductorRowOf(sid)), sid).toEqual([]);
-    expect(closeOf(conductorRowOf('P'))).toEqual([]);
-    for (const sid of ['E', 'C', 'D']) expect(archiveOf(conductorRowOf(sid)).length, sid).toBe(1);
+    expect((await menuOf('T')).includes(PERSIST)).toBe(true);
+    for (const sid of ['P', 'E', 'C', 'D']) expect((await menuOf(sid)).includes(PERSIST), sid).toBe(false);
+    expect(closeItems(await menuOf('P'))).toEqual([]);
+    for (const sid of ['E', 'C', 'D']) expect(closeItems(await menuOf(sid)), sid).toEqual([CLOSE_TITLES.archive]);
   });
 
-  it('the ↑ follows liveness, not kind: of two normal conductors only the live one has it, and the dead one archives instead', async () => {
-    // Invariant: ↑ is offered on a live normal conductor; a normal conductor whose instance exited is not live, so it gets no ↑ and its row's close is the archive.
+  it('Make persistent follows liveness, not kind: of two normal conductors only the live one offers it, and the dead one archives instead', async () => {
+    // Invariant: a normal conductor whose instance exited is not live, so its menu has no Make persistent and its close is the archive.
     sidebarStore.set({ inactiveOpen: true });
     seed({ instances: [conductor('L', {}), conductor('X', { status: 'exited' })] });
     renderSidebar();
     await settle();
-    expect(persistOf(conductorRowOf('L')).length).toBe(1);
-    expect(persistOf(conductorRowOf('X'))).toEqual([]);
-    expect(archiveOf(conductorRowOf('X')).length).toBe(1);
+    expect((await menuOf('L')).includes(PERSIST)).toBe(true);
+    const dead = await menuOf('X');
+    expect(dead.includes(PERSIST)).toBe(false);
+    expect(closeItems(dead)).toEqual([CLOSE_TITLES.archive]);
   });
 
-  it("a conductor's ↑ persists it through persistSession with its instance id and shown label, titled or untitled, and never selects or resumes", async () => {
-    // Invariant: the ↑ sends .conduct, the conductor's instance and the label the row renders: its title, else its normalised first prompt.
+  it("Make persistent persists a conductor through persistSession with its instance id and shown label, titled or untitled, and never selects or resumes", async () => {
+    // Invariant: the item sends .conduct, the conductor's instance and the label the row renders: its title, else its normalised first prompt.
     seed({ instances: [conductor('A', { title: 'Alpha' }), conductor('B', { firstPrompt: 'plan   the\nwork' })] });
     renderSidebar();
     await settle();
     expect(conductorRowOf('B').textContent).toContain('plan the work');
-    fireEvent.click(persistOf(conductorRowOf('B'))[0]);
-    fireEvent.click(persistOf(conductorRowOf('A'))[0]);
+    await pickConductorMenuItem(conductorRowOf('B'), PERSIST);
+    await pickConductorMenuItem(conductorRowOf('A'), PERSIST);
     expect(persistSession.mock.calls).toEqual([
       [{ projectName: '.conduct', instanceId: 'i-B', preview: 'plan the work' }],
       [{ projectName: '.conduct', instanceId: 'i-A', preview: 'Alpha' }],
@@ -370,46 +376,46 @@ describe('↑ Make persistent on a conductor row', () => {
     expect(resumeSession).not.toHaveBeenCalled();
   });
 
-  it("a conductor's ↑ reads the freshest instance after a re-render, on the same button", async () => {
-    // Invariant: the ↑ survives a re-render and persists the conductor's instance and label at click time.
+  it('Make persistent reads the freshest instance after a re-render, on the same menu trigger', async () => {
+    // Invariant: the menu trigger survives a re-render and persists the conductor's instance and label at pick time.
     seed({ instances: [conductor('A')] });
     renderSidebar();
     await settle();
-    const before = persistOf(conductorRowOf('A'))[0];
+    const before = conductorMenuTrigger(conductorRowOf('A'));
     act(() => appStore.set({ instances: [conductor('A', { id: 'i-A2', title: 'Renamed' })] }));
-    const after = persistOf(conductorRowOf('A'))[0];
-    expect(after === before).toBe(true);
-    fireEvent.click(after);
+    expect(conductorMenuTrigger(conductorRowOf('A')) === before).toBe(true);
+    await pickConductorMenuItem(conductorRowOf('A'), PERSIST);
     expect(persistSession.mock.calls).toEqual([[{ projectName: '.conduct', instanceId: 'i-A2', preview: 'Renamed' }]]);
   });
 
-  it('making a conductor persistent drops its ↑ in place, and a later disk row for it adds no second row', async () => {
-    // Invariant: the conductor row survives the persist and the disk row's arrival, stays live, and never gains a close.
+  it('making a conductor persistent drops Make persistent in place, and a later disk row for it adds no second row', async () => {
+    // Invariant: the conductor row survives the persist and the disk row's arrival, stays live, and never gains a close item.
     seed({ instances: [conductor('A', { title: 'Alpha' })] });
     renderSidebar();
     await settle();
     const row = conductorRowOf('A');
-    expect(persistOf(row).length).toBe(1);
+    expect((await menuOf('A')).includes(PERSIST)).toBe(true);
     act(() => appStore.set({ instances: [conductor('A', { title: 'Alpha', persistent: true })] }));
     expect(conductorRowOf('A') === row).toBe(true);
-    expect(persistOf(row)).toEqual([]);
+    expect((await menuOf('A')).includes(PERSIST)).toBe(false);
     act(() => appStore.set({ conductSessions: [{ sessionId: 'A', lastActivity: 1 }] }));
     expect(document.querySelectorAll('[data-conductor="A"]').length).toBe(1);
     expect(conductorRowOf('A') === row).toBe(true);
     expect(inactiveGroup()).toBeNull();
-    expect(closeOf(row)).toEqual([]);
+    expect(closeItems(await menuOf('A'))).toEqual([]);
   });
 
-  it('a normal conductor dying loses its ↑ as it moves to Inactive', async () => {
-    // Invariant: an exited normal conductor sits under Inactive with the archive and no ↑.
+  it('a normal conductor dying loses Make persistent as it moves to Inactive', async () => {
+    // Invariant: an exited normal conductor sits under Inactive with the archive item and no Make persistent.
     sidebarStore.set({ inactiveOpen: true });
     seed({ instances: [conductor('A')] });
     renderSidebar();
     await settle();
-    expect(persistOf(conductorRowOf('A')).length).toBe(1);
+    expect((await menuOf('A')).includes(PERSIST)).toBe(true);
     act(() => appStore.set({ instances: [conductor('A', { status: 'exited' })] }));
     expect(inactiveSids()).toEqual(['A']);
-    expect(persistOf(conductorRowOf('A'))).toEqual([]);
-    expect(archiveOf(conductorRowOf('A')).length).toBe(1);
+    const items = await menuOf('A');
+    expect(items.includes(PERSIST)).toBe(false);
+    expect(closeItems(items)).toEqual([CLOSE_TITLES.archive]);
   });
 });
