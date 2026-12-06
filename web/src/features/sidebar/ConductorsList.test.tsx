@@ -47,7 +47,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
   uiStore.set({ lens: 'conductors' });
   seed();
 });

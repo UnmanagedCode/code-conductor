@@ -67,7 +67,7 @@ beforeEach(() => {
     projects: server.projects.map(proj) as any, workspaces: [], conductSessions: [], conductorSpawns: {}, instances: [],
   });
   uiStore.set({ lens: 'conductors' });
-  sidebarStore.set({ collapsedSessions: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: true, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: true, filter: '' });
   startController();
   render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 });

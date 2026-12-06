@@ -130,7 +130,8 @@ export function TreeRow({
   menu?: React.ReactNode; sub?: React.ReactNode; active?: boolean; onOpen?: () => void; openLabel?: string; openTitle?: string;
   /** Pinned under its band while its children scroll. */
   sticky?: boolean; dim?: boolean; className?: string; style?: React.CSSProperties;
-  rowProps?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, unknown>;
+  /** Extra props on the row element: drag handlers, data hooks, a tooltip. */
+  rowProps?: React.HTMLAttributes<HTMLElement> | (Record<`data-${string}`, unknown> & { title?: string });
 }) {
   const body = (
     <>
@@ -193,7 +194,6 @@ export type TreeKid = { key: string; node: React.ReactNode; /** The owner whose 
  * owner's colour, unbroken across same-owner neighbours.
  */
 export function TreeKids({ depth, items, className, ...data }: { depth: number; items: TreeKid[]; className?: string } & Record<`data-${string}`, unknown>) {
-  if (items.length === 0) return null;
   const x = railX(depth);
   return (
     <ul className={className} {...data}>

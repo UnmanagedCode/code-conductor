@@ -190,7 +190,7 @@ describe('a disk-only project session (C1)', () => {
     await activeSession(page, 'DISK1');
     await settle();
     expect(isActive('DISK1')).toBe(true);
-    await act(async () => { sidebarStore.set({ expandedWorktrees: [], collapsedSessions: ['solo:solo-a'] }); });
+    await act(async () => { sidebarStore.set({ expandedWorktrees: [], collapsedProjects: ['solo'] }); });
     await settle();
     expect(rowOf('DISK1'), 'precondition: collapsed').toBeNull();
     await activeSession(page, 'DISK1');

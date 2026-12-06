@@ -1,7 +1,7 @@
 // Pure derivations behind the sidebar tree: merging disk session lists with
 // live instances, workspace grouping, the Projects-lens filter, and the
 // reveal-on-select target. No React, no DOM.
-import { conductorChips, hasSessionId, isTopLevelConductor, liveDirectOwnerOf, ownerLabel, sessionFromInstance, workersOf, isLiveStatus } from '@shared/conductors';
+import { CONDUCT_PROJECT, conductorChips, hasSessionId, isTopLevelConductor, liveDirectOwnerOf, ownerLabel, sessionFromInstance, workersOf, isLiveStatus } from '@shared/conductors';
 import type { ConductorsSplit, SpawnedProject } from '@shared/conductors';
 import { ALL_SCOPE, OTHER_SCOPE, conductorScope, isParked, resolveScope, type Scope } from '@shared/topics';
 import type { TopicsDoc } from '@shared/wireRows';
@@ -30,12 +30,14 @@ export type SessionItem = {
 
 export const wtName = (i: Instance): string | null => i.worktree?.worktreeName ?? null;
 
-/** Sessions-cache / collapse key of a place: `project` or `project:worktree`. */
+/** Sessions-cache / fold key of a place: `project` or `project:worktree`. */
 export const placeKeyOf = (project: string, worktree?: string | null) => (worktree ? `${project}:${worktree}` : project);
+/** A Conductors-lens project or worktree row's fold key: the conductor or lead whose tree holds it, and its place key. */
+export const treeRowKeyOf = (holder: string, placeKey: string) => `${holder}|${placeKey}`;
 
 /**
  * Overlay live instances onto the on-disk list. A running instance whose jsonl
- * isn't on disk yet becomes a synthetic row. Newest activity first.
+ * isn't on disk yet becomes a synthetic row. Newest activity first, one list whatever the rows' kinds.
  */
 export function mergeLive(onDisk: any[] | null | undefined, live: Instance[]): SessionItem[] {
   const byId = new Map<string, SessionItem>((onDisk ?? []).map((s) => [s.sessionId, { ...s, instancePersistent: !!s.persistent }]));
@@ -57,8 +59,11 @@ export function mergeLive(onDisk: any[] | null | undefined, live: Instance[]): S
       byId.set(inst.sessionId, sessionFromInstance(inst));
     }
   }
-  return [...byId.values()].sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
+  return [...byId.values()].sort((a, b) => activityKey(b) - activityKey(a));
 }
+
+/** A row's place in newest-first order: a synthetic row with no activity yet is the newest. */
+const activityKey = (s: SessionItem) => s.lastActivity ?? (s.synthetic ? Infinity : 0);
 
 /** Live instances split by place: main checkout per project, and per `project:worktree`. */
 export function partitionInstances(instances: Instance[]) {
@@ -223,20 +228,14 @@ export function groupProjects({ projects, workspaces, visible, filtering, keep }
   return { groups, unassigned: unassigned.filter(visible) };
 }
 
-/** The Sessions subnode's row order: normal, then persistent, then conducted (archived rows dropped). */
-export function sessionSections(rows: SessionItem[]) {
-  const live = rows.filter((s) => !s.archived);
-  return {
-    normal: live.filter((s) => !s.conducted && !s.instancePersistent),
-    persistent: live.filter((s) => !s.conducted && s.instancePersistent),
-    conducted: live.filter((s) => s.conducted),
-  };
-}
-
 export type RevealTarget = {
   workspace: string | null;
-  worktreesOf: string | null;
-  sessionsKey: string | null;
+  /** The Projects-lens project row holding the selection. */
+  projectRow: string | null;
+  /** The Projects-lens worktree row holding it, by place key. */
+  worktreeRow: string | null;
+  /** The Conductors-lens project and worktree rows on its path, under the holder (its section lead, else its conductor): `treeRowKey`s. */
+  treeRows: string[];
   conductor: string | null;
   /** The live section lead whose block holds the selection, inside `conductor`'s tree. */
   sectionLead: string | null;
@@ -265,7 +264,7 @@ export function topicReveal(conductorSid: string, topics: TopicsDoc, scope: Scop
 export function revealTarget({ inst, instances, projects, conductors, filter, topics, scope }: {
   inst: Instance; instances: Instance[]; projects: Project[]; conductors: ConductorsSplit; filter: Filter; topics: TopicsDoc; scope: Scope;
 }): RevealTarget {
-  const t: RevealTarget = { workspace: null, worktreesOf: null, sessionsKey: null, conductor: null, sectionLead: null, inactive: false, scope: null, topicSection: null, parked: null, filter: null };
+  const t: RevealTarget = { workspace: null, projectRow: null, worktreeRow: null, treeRows: [], conductor: null, sectionLead: null, inactive: false, scope: null, topicSection: null, parked: null, filter: null };
   const isConductor = isTopLevelConductor(inst);
   const conductorSid = isConductor ? inst.sessionId : inst.rootSessionId;
   const inInactive = conductors.inactive.some((c) => c.sessionId === conductorSid);
@@ -288,9 +287,14 @@ export function revealTarget({ inst, instances, projects, conductors, filter, to
     const ws = typeof p.workspace === 'string' ? p.workspace.trim() : '';
     if (ws) t.workspace = ws;
     const wt = wtName(inst);
-    if (wt) t.worktreesOf = p.name;
-    t.sessionsKey = placeKeyOf(p.name, wt);
+    t.projectRow = p.name;
+    if (wt) t.worktreeRow = placeKeyOf(p.name, wt);
     if (!filterShows(filter, inst)) t.filter = inst.rootSessionId || (inst.conducted ? '' : 'hand');
+  }
+  const holder = t.sectionLead ?? t.conductor;
+  if (holder && !isConductor && inst.project !== CONDUCT_PROJECT) {
+    const wt = wtName(inst);
+    t.treeRows = [treeRowKeyOf(holder, inst.project), ...(wt ? [treeRowKeyOf(holder, placeKeyOf(inst.project, wt))] : [])];
   }
   return t;
 }

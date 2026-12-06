@@ -1,44 +1,28 @@
 import * as React from 'react';
-import { ChevronRightIcon, FoldersIcon, LayersIcon, LoaderCircleIcon, PencilIcon } from 'lucide-react';
+import { ChevronRightIcon, FoldersIcon, LayersIcon, LoaderCircleIcon, PencilIcon, ServerOffIcon } from 'lucide-react';
 import { useSignal } from '@/state/createStore';
 import { worktreeOwnership } from '@shared/conductors';
-import { formatAgo } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import type { Instance, Project, Worktree } from '@/state/types';
 import { openWorkspaceDialog } from '@/features/dialogs/api';
 import { Button } from '@/components/ui/button';
 import {
-  chipsOf, filterOwner, filterProjects, groupProjects, mergeLive, placeKeyOf, scopeSessionRows, scopeShowsMain, scopeShowsProject,
-  scopeWorktrees, sessionSections, sessionsTotal, type ScopeCtx, type SessionItem,
+  addRollups, chipsOf, filterOwner, filterProjects, groupProjects, mergeLive, placeKeyOf, rollupOf, scopeSessionRows, scopeShowsMain,
+  scopeShowsProject, scopeWorktrees, sessionsTotal, type Rollup, type ScopeCtx, type SessionItem,
 } from './derive';
 import {
-  ensureSessions, sessionsCache, sessionsError, sessionsSignal, sessionsStatus, setSessionsOpen, setWorkspaceOpen,
-  setWorktreesOpen, useAgoTick, useSidebarUi,
+  ensureSessions, sessionsCache, sessionsError, sessionsSignal, sessionsStatus, setProjectOpen, setWorkspaceOpen, setWorktreeOpen,
+  useSidebarUi,
 } from './state';
-import { Hint, IconAction, ProjectRow, RAIL, SessionRow, WorktreeHead } from './rows';
+import { IconAction, ProjectRow, REVEAL, SessionRow, WorktreeHead } from './rows';
+import { Chevron, NoteRow, PlaceRollUp, TreeKids, type TreeKid } from './tree';
 import { Highlight } from './Highlight';
 import { heldRowsOf, searchCovers, useSearchPending, useSearchVersion } from './sessionSearch';
-import { searchTree, tokensOf, type ProjectMatch, type TreeMatch } from './textFilter';
+import { searchTree, tokensOf, type TreeMatch } from './textFilter';
 import { clearQuery, toggleForced, useTextFilter } from './textFilterState';
 import { ProjectMenu } from './ProjectMenu';
 import { WorktreeMenu } from './WorktreeMenu';
 import type { SidebarModel } from './useSidebarModel';
-
-export function Chevron({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-label={label}
-      onClick={(e) => { e.stopPropagation(); onToggle(); }}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <ChevronRightIcon className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
-    </button>
-  );
-}
-
-export const ChevronSpacer = () => <span className="size-6 shrink-0" />;
 
 type Ctx = { m: SidebarModel; ui: ReturnType<typeof useSidebarUi>; tf: TextFilter };
 
@@ -95,68 +79,19 @@ function useProjectsTextFilter(m: SidebarModel, ui: { filter: string }): TextFil
   }, [tokens, query, collapsed, m, ui.filter, m.cacheVersion, version]);
 }
 
-/** A group's open state: the user's, or while the filter has force-opened it, its own transient one. */
+/** A row's open state: the user's, or while the filter has force-opened it, its own transient one. */
 const openUnder = (tf: TextFilter, key: string, forced: boolean, userOpen: boolean) => (tf.active && forced ? !tf.collapsed.includes(key) : userOpen);
-/** A group's fold action: the filter's transient toggle for a force-opened group, else the user's. */
+/** A row's fold action: the filter's transient toggle for a force-opened row, else the user's. */
 const foldUnder = (tf: TextFilter, key: string, forced: boolean, user: () => void) => () => { if (tf.active && forced) toggleForced(key); else user(); };
 
-/** A narrowed place's summary, from its matching rows only. */
-const hitSummary = (rows: SessionItem[]): SessionsSummary => ({
-  total: rows.length,
-  live: rows.filter((r) => r.instanceId).length,
-  last: rows.reduce((max, r) => Math.max(max, r.lastActivity ?? 0), 0) || undefined,
-});
-
 /** The workspace tier: a full-width, opaque, sticky band (it bleeds over the list wrapper's px-2 in AppSidebar). */
-const BAND = 'sticky top-0 z-10 -mx-2 flex h-8 items-center gap-1.5 border-y border-sidebar-border bg-sidebar-accent pr-3 pl-2';
-/** Rows under a band, inset so a project's folder sits under the band's icon, with a selected row revealed clear of the band (reveal.ts scrolls `block: 'nearest'`). */
-const BANDED_LIST = 'space-y-0.5 pl-4 [&_[data-active]]:scroll-mt-9';
+const BAND = 'sticky top-0 z-10 -mx-2 flex h-8 items-center border-y border-sidebar-border bg-sidebar-accent pr-3 pl-2';
+/** Under a band an open project row sticks below it, so a selected row is revealed clear of both (reveal.ts scrolls `block: 'nearest'`). */
+const BANDED_LIST = '[&_[data-active]]:scroll-mt-[68px]';
+/** In a flat list only the open project row sticks. */
+const FLAT_LIST = '[&_[data-active]]:scroll-mt-9';
 
-type SessionsSummary = { total: number; live: number; last?: number };
-/** The Sessions list's summary facts: `<Noun> (N)`, `K live`, `last <ago>`. */
-const summaryParts = ({ total, live, last }: SessionsSummary, noun = 'Sessions') =>
-  [`${noun} (${total})`, ...(live > 0 ? [`${live} live`] : []), ...(last ? [`last ${formatAgo(last)}`] : [])];
-/** `<Noun> (N) · K live · last <ago>`: the summary as one string. */
-const summaryText = (summary: SessionsSummary, noun = 'Sessions') => summaryParts(summary, noun).join(' · ');
-
-/** The summary as unbreakable facts: a narrow line wraps between facts, never inside one, and clips none. */
-function SummaryFacts({ summary, noun }: { summary: SessionsSummary; noun: string }) {
-  return (
-    <>
-      {summaryParts(summary, noun).map((part, i) => (
-        <React.Fragment key={i}>
-          {i > 0 && ' '}
-          <span className="whitespace-nowrap">{i > 0 ? `· ${part}` : part}</span>
-        </React.Fragment>
-      ))}
-    </>
-  );
-}
-
-function SummaryLine({ summary, placeKey, noun }: { summary: SessionsSummary; placeKey: string; noun: string }) {
-  useAgoTick();
-  return <div className="px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums" data-sessions-summary={placeKey}><SummaryFacts summary={summary} noun={noun} /></div>;
-}
-
-/** A group's fold button; the children are its label. */
-function GroupToggle({ open, onToggle, label, children }: {
-  open: boolean; onToggle: () => void; label?: string; children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-label={label}
-      onClick={onToggle}
-      className="flex min-h-7 w-full items-center gap-1 rounded-md px-1 py-1 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-    >
-      <ChevronRightIcon className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')} />
-      {children}
-    </button>
-  );
-}
-
-/** A place's session rows: the cached disk list overlaid with live instances, narrowed by the filter. Loads only when `load`. */
+/** A place's session rows, newest first: the cached disk list overlaid with live instances, narrowed by the filter. Loads only when `load`. */
 function useSessionRows({ ctx, project, worktreeName, liveInstances, load }: {
   ctx: Ctx; project: string; worktreeName: string | null; liveInstances: Instance[]; load: boolean;
 }) {
@@ -169,154 +104,99 @@ function useSessionRows({ ctx, project, worktreeName, liveInstances, load }: {
   const narrowTo = ctx.tf.hits.get(key);
   const narrowIds = narrowTo ? new Set(narrowTo.map((r) => r.sessionId)) : null;
   const rows = scopeSessionRows(mergeLive(sessionsCache.get(key) ?? (ctx.tf.active ? heldRowsOf(key) : null) ?? [], liveInstances), ctx.ui.filter)
-    .filter((s) => !narrowIds || narrowIds.has(s.sessionId));
-  const { normal, persistent, conducted } = sessionSections(rows);
-  // One visible group goes unlabelled and the summary names it; two or more label Persistent and Conducted.
-  const shown = [normal, persistent, conducted].filter((g) => g.length > 0).length;
-  const noun = !load || shown !== 1 || normal.length > 0 ? 'Sessions' : persistent.length > 0 ? 'Persistent sessions' : 'Conducted sessions';
-  return { key, status, rows, normal, persistent, conducted, shown, noun };
-}
-type SessionRowsData = ReturnType<typeof useSessionRows>;
-
-function SessionRowsList({ ctx, project, worktreeName, data, showOwner }: {
-  ctx: Ctx; project: string; worktreeName: string | null; data: SessionRowsData; showOwner: boolean;
-}) {
-  const { key, status, rows, normal, persistent, conducted, shown } = data;
-  const row = (s: SessionItem) => (
-    <SessionRow
-      key={s.sessionId}
-      session={s}
-      projectName={project}
-      worktreeName={worktreeName}
-      activeId={ctx.m.activeId}
-      unread={ctx.m.unread.get(s.sessionId) ?? 0}
-      owner={showOwner ? ctx.m.rowOwner(s) : null}
-      ownerTitle={ctx.m.ownerTitle}
-      highlight={ctx.tf.active ? ctx.tf.tokens : undefined}
-    />
-  );
-  const label = (kind: 'persistent' | 'conducted', name: string, n: number) => (
-    <li className="flex items-center gap-2 px-2 pt-1.5 pb-0.5 text-[11px] font-normal text-muted-foreground/70" data-session-group={kind}>
-      <span className="shrink-0">{name} · {n}</span>
-      <span className="h-px flex-1 bg-sidebar-border" />
-    </li>
-  );
-  return (
-    <ul className="space-y-px" data-sessions={key}>
-      {rows.length === 0 && (
-        <li className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground italic">
-          {status === 'loading' ? <><LoaderCircleIcon className="size-3 animate-spin" /> Loading…</>
-            : status === 'error' ? `Couldn't load sessions: ${sessionsError(key)}`
-            : 'No sessions'}
-        </li>
-      )}
-      {normal.map(row)}
-      {persistent.length > 0 && <>{shown > 1 && label('persistent', 'Persistent', persistent.length)}{persistent.map(row)}</>}
-      {conducted.length > 0 && <>{shown > 1 && label('conducted', 'Conducted', conducted.length)}{conducted.map(row)}</>}
-    </ul>
-  );
+    .filter((s) => !s.archived && (!narrowIds || narrowIds.has(s.sessionId)));
+  return { key, status, rows };
 }
 
-/** A worktree's session rows under its summary line. */
-export function SessionsList({ ctx, project, worktreeName, liveInstances, showOwner, summary }: {
-  ctx: Ctx; project: string; worktreeName: string | null; liveInstances: Instance[]; showOwner: boolean; summary: SessionsSummary;
-}) {
-  const data = useSessionRows({ ctx, project, worktreeName, liveInstances, load: true });
-  return (
-    <div className={RAIL}>
-      <SummaryLine summary={summary} placeKey={data.key} noun={data.noun} />
-      <SessionRowsList ctx={ctx} project={project} worktreeName={worktreeName} data={data} showOwner={showOwner} />
-    </div>
-  );
+/** A listed place's session rows as tree children at `depth`, or the one note saying why it has none: Loading, an error or No sessions. */
+function sessionKids({ ctx, project, worktreeName, depth, data, showOwner }: {
+  ctx: Ctx; project: string; worktreeName: string | null; depth: number; data: ReturnType<typeof useSessionRows>; showOwner: boolean;
+}): TreeKid[] {
+  const kids: TreeKid[] = data.rows.map((s) => {
+    const owner = showOwner ? ctx.m.rowOwner(s) : null;
+    return {
+      key: `s:${s.sessionId}`,
+      bar: owner,
+      node: (
+        <SessionRow
+          session={s}
+          projectName={project}
+          worktreeName={worktreeName}
+          depth={depth}
+          activeId={ctx.m.activeId}
+          unread={ctx.m.unread.get(s.sessionId) ?? 0}
+          owner={owner}
+          ownerTitle={ctx.m.ownerTitle}
+          highlight={ctx.tf.active ? ctx.tf.tokens : undefined}
+        />
+      ),
+    };
+  });
+  if (data.rows.length > 0) return kids;
+  const note = data.status === 'loading'
+    ? <NoteRow depth={depth} icon={<LoaderCircleIcon className="size-3 animate-spin" />} text="Loading…" data-sessions-note={data.key} />
+    : data.status === 'error'
+      ? <ErrorNote depth={depth} placeKey={data.key} />
+      : <NoteRow depth={depth} text="No sessions" data-sessions-note={data.key} />;
+  return [{ key: `note:${data.key}`, node: note }];
 }
 
-function SessionsLabel({ summary, placeKey, noun }: { summary: SessionsSummary; placeKey: string; noun: string }) {
-  useAgoTick();
-  return <span className="min-w-0 tabular-nums" data-sessions-summary={placeKey}><SummaryFacts summary={summary} noun={noun} /></span>;
+/** A place's failed load: one truncated line, the full message on hover. */
+function ErrorNote({ depth, placeKey }: { depth: number; placeKey: string }) {
+  const text = `Couldn't load sessions: ${sessionsError(placeKey)}`;
+  return <NoteRow depth={depth} tone="error" icon={<ServerOffIcon className="size-3.5" />} text={text} title={text} data-sessions-note={placeKey} />;
 }
 
-/** A project's main-checkout sessions: a collapsible group whose header is the summary line. Open by default. */
-function SessionsGroup({ ctx, project, liveInstances, summary }: {
-  ctx: Ctx; project: string; liveInstances: Instance[]; summary: SessionsSummary;
-}) {
-  const forced = !!ctx.tf.match?.forced.sessions.has(project);
-  const open = openUnder(ctx.tf, `s:${project}`, forced, !ctx.ui.collapsedSessions.includes(project));
-  const data = useSessionRows({ ctx, project, worktreeName: null, liveInstances, load: open });
-  const name = `${data.noun} (${summary.total})${summary.live > 0 ? ` · ${summary.live} live` : ''}`;
-  return (
-    <div className={RAIL} data-project-sessions={project}>
-      <GroupToggle open={open} onToggle={foldUnder(ctx.tf, `s:${project}`, forced, () => setSessionsOpen(project, !open))} label={name}>
-        <SessionsLabel summary={summary} placeKey={data.key} noun={data.noun} />
-      </GroupToggle>
-      {open && <SessionRowsList ctx={ctx} project={project} worktreeName={null} data={data} showOwner />}
-    </div>
-  );
+/** A place's roll-up: its session count (its hit rows under a narrowing filter) and its live instances' run states. */
+function placeRollup(live: Instance[], total: number, hits: SessionItem[] | undefined): Rollup {
+  if (!hits) return rollupOf(live, total);
+  const ids = new Set(hits.map((r) => r.sessionId));
+  return rollupOf(live.filter((i) => i.sessionId && ids.has(i.sessionId)), hits.length);
 }
 
-function SessionsMeta({ summary }: { summary: SessionsSummary }) {
-  useAgoTick();
-  return (
-    <Hint label={summaryText(summary)}>
-      <span className="shrink-0 rounded-full px-1.5 text-[11px] text-muted-foreground tabular-nums" data-sessions-count>{summary.total}</span>
-    </Hint>
-  );
-}
-
-function WorktreeItem({ ctx, project, wt }: { ctx: Ctx; project: Project; wt: any }) {
+function worktreeFacts(ctx: Ctx, project: Project, wt: Worktree) {
   const key = placeKeyOf(project.name, wt.worktreeName);
   const live = ctx.m.byWorktree.get(key) ?? [];
-  const narrowed = ctx.tf.hits.get(key);
-  const total = narrowed ? narrowed.length : sessionsTotal({ key, liveInstances: live, summary: wt.sessions }, sessionsCache);
+  const hits = ctx.tf.hits.get(key);
+  const total = hits ? hits.length : sessionsTotal({ key, liveInstances: live, summary: wt.sessions }, sessionsCache);
+  return { key, live, total, rollup: placeRollup(live, total, hits) };
+}
+
+function WorktreeItem({ ctx, project, wt }: { ctx: Ctx; project: Project; wt: Worktree }) {
+  const { key, live, total, rollup } = worktreeFacts(ctx, project, wt);
   const own = worktreeOwnership(ctx.m.barOwners.get(key));
-  const forced = !!ctx.tf.match?.forced.sessions.has(key);
-  const open = openUnder(ctx.tf, `s:${key}`, forced, !ctx.ui.collapsedSessions.includes(key));
-  const toggle = foldUnder(ctx.tf, `s:${key}`, forced, () => setSessionsOpen(key, !open));
+  // A conductor filter opens the worktrees it lists without recording it as the user's choice.
+  const ownerForced = !!filterOwner(ctx.ui.filter);
+  const forced = !!ctx.tf.match?.forced.worktrees.has(key);
+  const open = ownerForced || openUnder(ctx.tf, `w:${key}`, forced, ctx.ui.expandedWorktrees.includes(key));
+  const toggle = foldUnder(ctx.tf, `w:${key}`, forced, () => setWorktreeOpen(key, !open));
+  const data = useSessionRows({ ctx, project: project.name, worktreeName: wt.worktreeName, liveInstances: live, load: open && total > 0 });
   return (
-    <li>
+    <div data-worktree={key}>
       <WorktreeHead
         project={project.name}
         wt={wt}
+        depth={1}
         owner={own.kind === 'single' ? own.owner : null}
         ownerTitle={ctx.m.ownerTitle}
-        chevron={total > 0 ? <Chevron open={open} label="Sessions" onToggle={toggle} /> : <ChevronSpacer />}
+        chevron={total > 0 ? <Chevron depth={1} open={open} label="Sessions" onToggle={() => { if (!ownerForced) toggle(); }} /> : null}
+        rollup={<PlaceRollUp r={rollup} />}
         menu={<WorktreeMenu project={project} worktree={wt.worktreeName} />}
         highlight={ctx.tf.active ? ctx.tf.tokens : undefined}
       />
       {total > 0 && open && (
-        <SessionsList
-          ctx={ctx}
-          project={project.name}
-          worktreeName={wt.worktreeName}
-          liveInstances={live}
-          showOwner={own.kind !== 'single'}
-          summary={narrowed ? hitSummary(narrowed) : { total, live: live.length, last: wt.sessions?.lastActivity }}
+        <TreeKids
+          depth={1}
+          items={sessionKids({ ctx, project: project.name, worktreeName: wt.worktreeName, depth: 2, data, showOwner: own.kind !== 'single' })}
         />
       )}
-    </li>
-  );
-}
-
-function WorktreeGroup({ ctx, project, worktrees, match }: { ctx: Ctx; project: Project; worktrees: any[]; match?: ProjectMatch }) {
-  const owner = filterOwner(ctx.ui.filter);
-  const forced = !!ctx.tf.match?.forced.worktreeGroups.has(project.name);
-  // A conductor filter force-opens the group without recording it as the user's choice.
-  const open = owner ? true : openUnder(ctx.tf, `wt:${project.name}`, forced, ctx.ui.expandedWorktrees.includes(project.name));
-  const scoped = scopeWorktrees({ ...scopeOf(ctx.m, ctx.ui), project, worktrees });
-  const listed = match?.kind === 'narrowed' ? scoped.filter((wt) => match.worktrees.has(wt.worktreeName)) : scoped;
-  const toggle = foldUnder(ctx.tf, `wt:${project.name}`, forced, () => setWorktreesOpen(project.name, !open));
-  return (
-    <div className={RAIL} data-worktrees={project.name}>
-      <GroupToggle open={open} onToggle={() => { if (!owner) toggle(); }}>
-        Worktrees ({ctx.tf.active ? listed.length : worktrees.length})
-      </GroupToggle>
-      {open && <ul className="space-y-px">{listed.map((wt) => <WorktreeItem key={wt.worktreeName} ctx={ctx} project={project} wt={wt} />)}</ul>}
     </div>
   );
 }
 
-export function ProjectItem({ ctx, project: p }: { ctx: Ctx; project: Project }) {
+export function ProjectItem({ ctx, project: p, banded }: { ctx: Ctx; project: Project; banded: boolean }) {
   const direct = ctx.m.directByProject.get(p.name) ?? [];
-  const worktrees: any[] = Array.isArray(p.worktrees) ? p.worktrees : [];
+  const worktrees: Worktree[] = Array.isArray(p.worktrees) ? p.worktrees : [];
   const owner = filterOwner(ctx.ui.filter);
   const pm = ctx.tf.match?.projects.get(p.name);
   const narrowed = pm?.kind === 'narrowed' ? pm : null;
@@ -325,22 +205,40 @@ export function ProjectItem({ ctx, project: p }: { ctx: Ctx; project: Project })
   const shown = scopeShowsMain({ ...scopeOf(ctx.m, ctx.ui), project: p, direct, total });
   const showSessions = narrowed ? !!narrowed.main : shown.sessions;
   const showWorktrees = narrowed ? narrowed.worktrees.size > 0 : shown.worktrees;
-  const summary = narrowed && mainHits ? hitSummary(mainHits) : { total, live: direct.length, last: p.sessions?.lastActivity };
+  const scoped = showWorktrees ? scopeWorktrees({ ...scopeOf(ctx.m, ctx.ui), project: p, worktrees }) : [];
+  const listed = narrowed ? scoped.filter((wt) => narrowed.worktrees.has(wt.worktreeName)) : scoped;
+  const forced = !!ctx.tf.match?.forced.projects.has(p.name);
+  const open = openUnder(ctx.tf, `p:${p.name}`, forced, !ctx.ui.collapsedProjects.includes(p.name));
+  const toggle = foldUnder(ctx.tf, `p:${p.name}`, forced, () => setProjectOpen(p.name, !open));
+  const data = useSessionRows({ ctx, project: p.name, worktreeName: null, liveInstances: direct, load: open && showSessions });
+  const rollup = addRollups([
+    ...(showSessions ? [placeRollup(direct, total, narrowed ? mainHits : undefined)] : []),
+    ...listed.map((wt) => worktreeFacts(ctx, p, wt).rollup),
+  ]);
+  const kids: TreeKid[] = [];
+  if (open) {
+    if (showSessions) kids.push(...sessionKids({ ctx, project: p.name, worktreeName: null, depth: 1, data, showOwner: true }));
+    for (const wt of listed) {
+      const own = worktreeOwnership(ctx.m.barOwners.get(placeKeyOf(p.name, wt.worktreeName)));
+      kids.push({ key: `w:${wt.worktreeName}`, bar: own.kind === 'single' ? own.owner : null, node: <WorktreeItem ctx={ctx} project={p} wt={wt} /> });
+    }
+    if (!showSessions && worktrees.length === 0 && !owner && !narrowed) {
+      kids.push({ key: 'empty', node: <NoteRow depth={1} text="No sessions yet · start one from ⋮" data-project-empty /> });
+    }
+  }
   const allInstances = ctx.m.instances.filter((i) => i.project === p.name);
   return (
     <li data-project={p.name}>
       <ProjectRow
         project={p}
-        liveCount={direct.length}
-        meta={showSessions ? <SessionsMeta summary={summary} /> : null}
+        chevron={<Chevron depth={0} open={open} label="Sessions and worktrees" onToggle={toggle} />}
+        rollup={<PlaceRollUp r={rollup} />}
         menu={<ProjectMenu project={p} instanceCount={allInstances.length} />}
         highlight={ctx.tf.active ? ctx.tf.tokens : undefined}
+        sticky={open && kids.length > 0}
+        className={banded ? 'top-8' : 'top-0'}
       />
-      {showSessions && <SessionsGroup ctx={ctx} project={p.name} liveInstances={direct} summary={summary} />}
-      {!showSessions && worktrees.length === 0 && !owner && !narrowed && (
-        <div className="ml-2 py-0.5 text-xs text-muted-foreground italic">No sessions yet · start one from ⋮</div>
-      )}
-      {showWorktrees && <WorktreeGroup ctx={ctx} project={p} worktrees={worktrees} match={pm} />}
+      <TreeKids depth={0} items={kids} />
     </li>
   );
 }
@@ -378,25 +276,26 @@ export function ProjectsList({ m }: { m: SidebarModel }) {
         return (
           <section key={g.workspace} data-workspace={g.workspace}>
             <div className={cn(BAND, 'group/row')} data-workspace-band={g.workspace}>
+              {/* The caret in the chevron column and the icon in the slot column: the icon sits over the project folders. */}
               <button
                 type="button"
                 aria-expanded={open}
                 onClick={toggle}
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-foreground/80 hover:text-foreground"
+                className="flex min-w-0 flex-1 items-center text-left text-foreground/80 hover:text-foreground"
               >
-                <ChevronRightIcon className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-                <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" data-workspace-icon />
-                <span className="truncate text-xs font-semibold tracking-wider uppercase"><Highlight text={g.workspace} tokens={hl} /></span>
-                <span className="text-[11px] text-muted-foreground tabular-nums">({tf.active ? g.members.length : g.count})</span>
+                <span className="flex w-4 shrink-0 justify-center"><ChevronRightIcon className={cn('size-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} /></span>
+                <span className="ml-1 flex w-4 shrink-0 justify-center"><LayersIcon className="size-3.5 text-muted-foreground" data-workspace-icon /></span>
+                <span className="ml-1 truncate text-xs font-semibold tracking-wider uppercase"><Highlight text={g.workspace} tokens={hl} /></span>
+                <span className="ml-1.5 text-[11px] text-muted-foreground tabular-nums">({tf.active ? g.members.length : g.count})</span>
               </button>
-              <IconAction label={`Edit workspace ${g.workspace}`} onClick={() => openWorkspaceDialog(g.workspace)} className="opacity-0 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100">
+              <IconAction label={`Edit workspace ${g.workspace}`} onClick={() => openWorkspaceDialog(g.workspace)} className={REVEAL}>
                 <PencilIcon className="size-3" />
               </IconAction>
             </div>
             {open && (
               g.members.length === 0
-                ? <div className="ml-6 py-1 text-xs text-muted-foreground italic">No projects in this workspace · use the pencil to add some</div>
-                : <ul className={BANDED_LIST}>{g.members.map((p) => <ProjectItem key={p.name} ctx={ctx} project={p} />)}</ul>
+                ? <NoteRow depth={0} text="No projects in this workspace · use the pencil to add some" />
+                : <ul className={BANDED_LIST}>{g.members.map((p) => <ProjectItem key={p.name} ctx={ctx} project={p} banded />)}</ul>
             )}
           </section>
         );
@@ -405,12 +304,14 @@ export function ProjectsList({ m }: { m: SidebarModel }) {
         <section data-workspace="">
           {groups.length > 0 && (
             <div className={BAND} data-workspace-band="" data-unassigned-header>
-              <span className="size-3.5 shrink-0" />{/* the caret's column */}
-              <FoldersIcon className="size-3.5 shrink-0 text-muted-foreground" data-workspace-icon />
-              <span className="truncate text-xs font-semibold tracking-wider text-foreground/80 uppercase">Other projects</span>
+              <span className="w-4 shrink-0" />{/* the chevron column */}
+              <span className="ml-1 flex w-4 shrink-0 justify-center"><FoldersIcon className="size-3.5 text-muted-foreground" data-workspace-icon /></span>
+              <span className="ml-1 truncate text-xs font-semibold tracking-wider text-foreground/80 uppercase">Other projects</span>
             </div>
           )}
-          <ul className={groups.length > 0 ? BANDED_LIST : 'space-y-0.5'}>{unassigned.map((p) => <ProjectItem key={p.name} ctx={ctx} project={p} />)}</ul>
+          <ul className={groups.length > 0 ? BANDED_LIST : FLAT_LIST}>
+            {unassigned.map((p) => <ProjectItem key={p.name} ctx={ctx} project={p} banded={groups.length > 0} />)}
+          </ul>
         </section>
       )}
       {groups.length === 0 && unassigned.length === 0 && (tf.active ? (

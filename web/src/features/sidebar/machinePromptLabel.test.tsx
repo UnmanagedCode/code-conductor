@@ -72,7 +72,7 @@ const rawNamed = () => screen.queryAllByRole('button', { name: (n) => RAW.test(n
 beforeEach(() => {
   localStorage.clear();
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
   seed();
 });

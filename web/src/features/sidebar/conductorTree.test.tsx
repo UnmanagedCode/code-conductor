@@ -75,7 +75,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'conductors' });
   viewStore.set({ review: null, commits: null });
   location.hash = '';
@@ -232,6 +232,47 @@ describe('expanded conductor tree', () => {
     expect(treeRows('A')).toEqual([
       'project:proj', 'worker:wd', 'worktree:wt-a', 'worker:wa2', 'worker:wa1', 'worktree:wt-b', 'worker:wb',
     ]);
+  });
+
+  it('tree project and worktree rows fold their workers, open by default, keyed per conductor: the same project under two conductors folds independently', async () => {
+    // Invariant: a Conductors-lens project or worktree row's fold is its own, under its holder: closing A's proj or wt-a
+    // hides only that row's workers, and B's proj and wt-a stay open.
+    seed(treeFixture());
+    renderSidebar();
+    await settle();
+    expand('A');
+    expand('B');
+    const chev = (sid: string, sel: string) => treeOf(sid)!.querySelector(`${sel} > [data-chevron]`) as HTMLElement;
+    const aProj = () => chev('A', '[data-project-row="proj"]');
+    const aWt = () => chev('A', '[data-worktree-row="wt-a"]');
+    expect(aProj().getAttribute('aria-expanded')).toBe('true');
+    expect(aWt().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(aWt());
+    expect(treeRows('A')).toEqual(['project:proj', 'worker:wd', 'worktree:wt-a', 'worktree:wt-b', 'worker:wb']);
+    expect(sidebarStore.get().collapsedTreeRows).toEqual(['A|proj:wt-a']);
+    expect(treeRows('B'), 'B keeps its own wt-a open').toEqual(['project:proj', 'worktree:wt-a', 'worker:other']);
+    fireEvent.click(aProj());
+    expect(treeRows('A')).toEqual(['project:proj']);
+    expect(treeRows('B')).toEqual(['project:proj', 'worktree:wt-a', 'worker:other']);
+    fireEvent.click(chev('B', '[data-project-row="proj"]'));
+    expect(treeRows('B')).toEqual(['project:proj']);
+    expect(sidebarStore.get().collapsedTreeRows).toEqual(['A|proj:wt-a', 'A|proj', 'B|proj']);
+  });
+
+  it('a tree worktree row with no live worker has no chevron and is dimmed', async () => {
+    // Invariant: only a worktree holding workers folds; a recorded idle one is a plain row.
+    seed({
+      projects: [proj('proj', { worktrees: [wt('idle-wt'), wt('busy')] })],
+      instances: [conductor('A'), worker('w', 'A', 'proj', 'busy')],
+      conductorSpawns: { A: [{ project: 'proj', lastSpawnAt: '2026-01-01T00:00:00Z', worktrees: ['idle-wt'] }] },
+    });
+    renderSidebar();
+    await settle();
+    const tree = expand('A');
+    expect(tree.querySelector('[data-worktree-row="busy"] > [data-chevron]'), 'positive control').not.toBeNull();
+    expect(tree.querySelector('[data-worktree-row="idle-wt"]')).not.toBeNull();
+    expect(tree.querySelector('[data-worktree-row="idle-wt"] > [data-chevron]')).toBeNull();
+    expect(worktreeItem(tree, 'idle-wt')!.hasAttribute('data-idle')).toBe(true);
   });
 
   it('the expanded tree carries the project, worktree and session ⋮ menus and commit history, and no review, loose spawn/remove or inline close button', async () => {
@@ -612,15 +653,16 @@ describe('section leads', () => {
   };
   /** A lead's tree's direct children in order: `lead:<sid>` for a nested section-lead block, else `project:<name>` for a project group. */
   const children = (sid: string) => [...treeOf(sid)!.children].map((li) => {
-    const lead = li.getAttribute('data-conductor');
-    return lead ? `lead:${lead}` : `project:${li.querySelector('[data-project-row]')!.getAttribute('data-project-row')}`;
+    const node = li.lastElementChild as HTMLElement;
+    const lead = node.getAttribute('data-conductor');
+    return lead ? `lead:${lead}` : `project:${node.querySelector('[data-project-row]')!.getAttribute('data-project-row')}`;
   });
 
   it('the Conductors tab\'s top-level blocks are exactly the non-conducted conductors', async () => {
     // Invariant: a section lead (conducted, in .conduct) gets no top-level block; its block exists only inside its lead's tree, and its disk row makes no Inactive group.
     await setup();
     expand('L');
-    const top = [...document.querySelectorAll('[data-conductor-list] > ul > [data-conductor]')].map((e) => e.getAttribute('data-conductor'));
+    const top = [...document.querySelectorAll('[data-conductor-list] > ul > li > [data-conductor]')].map((e) => e.getAttribute('data-conductor'));
     expect(top).toEqual(['L', 'H']);
     expect(treeOf('L')!.contains(blockOf('SL'))).toBe(true);
     expect(inactiveGroup()).toBeNull();
@@ -645,7 +687,7 @@ describe('section leads', () => {
     const tree = expand('L');
     expect(tree.querySelector('[data-project-row=".conduct"]')).toBeNull();
     expect(tree.textContent).not.toContain('Section leads');
-    expect(tree.firstElementChild).toBe(blockOf('SL'));
+    expect(tree.firstElementChild!.lastElementChild).toBe(blockOf('SL'));
     const alpha = projectItem(tree, 'alpha')!;
     expect(alpha.compareDocumentPosition(blockOf('SL')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
@@ -653,8 +695,8 @@ describe('section leads', () => {
   it('a lead\'s tree lists its section-lead blocks first, newest first, then its project groups in chip order', async () => {
     // Invariant: a lead's tree is conductor → section leads → direct workers: its nested section-lead blocks, most recently active first, come before its project groups, which keep chip order.
     await setup(twoLeads);
-    expand('L');
     expect(chipsOf('L').chips).toEqual(['.conduct:live', 'alpha:live', 'gamma:live']);
+    expand('L');
     expect(children('L')).toEqual(['lead:SL2', 'lead:SL', 'project:alpha', 'project:gamma']);
   });
 
@@ -687,12 +729,17 @@ describe('section leads', () => {
     expect(document.querySelector('[data-session-row="SW"]')).toBeNull();
   });
 
-  it('the nested block has no chip row; the lead keeps .conduct and drops its section lead\'s project', async () => {
-    // Invariant: a nested block renders no chips; the lead's live chips are the projects of its live direct workers (its section lead's .conduct, not the section lead's worker's project), and spawn history adds that project back as idle.
+  it('a collapsed lead shows its own chips and an expanded one none; the lead keeps .conduct and drops its section lead\'s project', async () => {
+    // Invariant: pills only while collapsed (rules 8 and 10), for a root conductor and a section lead alike: a nested
+    // block's chips are its own workers' projects; the lead's live chips are the projects of its live direct workers (its
+    // section lead's .conduct, not the section lead's worker's project).
     await setup();
-    expand('L');
-    expect(blockOf('SL').querySelector('[data-chips]')).toBeNull();
     expect(chipsOf('L').chips).toEqual(['.conduct:live', 'alpha:live']);
+    expand('L');
+    expect(blockOf('L').querySelector(':scope > [data-row] [data-chips]')).toBeNull();
+    expect(chipsOf('SL').chips).toEqual(['beta:live']);
+    expand('SL');
+    expect(blockOf('SL').querySelector(':scope > [data-row] [data-chips]')).toBeNull();
   });
 
   it('the lead shows its section lead\'s project as idle once its spawn history records it', async () => {

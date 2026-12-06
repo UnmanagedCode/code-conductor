@@ -59,25 +59,28 @@ const filterRoot = () => el('[data-filter]');
 const projectNames = () => [...document.querySelectorAll('[data-project-list] [data-project-row]')].map((e) => e.getAttribute('data-project-row'));
 const workspaceNames = () => [...document.querySelectorAll('section[data-workspace]')].map((e) => e.getAttribute('data-workspace')).filter((w) => w);
 const worktreeNames = (project: string) =>
-  [...document.querySelectorAll(`[data-worktrees="${project}"] [data-worktree-row]`)].map((e) => e.getAttribute('data-worktree-row'));
-const toggleOf = (project: string) => el(`[data-worktrees="${project}"] > button`);
+  [...document.querySelectorAll(`[data-project="${project}"] [data-worktree-row]`)].map((e) => e.getAttribute('data-worktree-row'));
+/** A worktree row's chevron, by place key. */
+const toggleOf = (key: string) => el(`[data-worktree="${key}"] > [data-worktree-row] > [data-chevron]`);
 /** A place's session rows, in order. */
 const rowIds = (key: string) =>
-  [...document.querySelectorAll(`ul[data-sessions="${key}"] > li[data-session-row]`)].map((e) => e.getAttribute('data-session-row'));
-/** A place's list items in order: rows by session id, anything else as `sep:<text>`. */
-const listItems = (key: string) =>
-  [...document.querySelectorAll(`ul[data-sessions="${key}"] > li`)].map((e) => e.getAttribute('data-session-row') ?? `sep:${e.textContent}`);
+  [...document.querySelectorAll(`[data-session-row][data-place="${key}"]`)].map((e) => e.getAttribute('data-session-row'));
+/** A place's roll-up text, from its project or worktree row. */
+const rollupText = (key: string) =>
+  (key.includes(':') ? el(`[data-worktree="${key}"] > [data-worktree-row]`) : el(`[data-project-list] [data-project-row="${key}"]`))
+    .querySelector('[data-rollup]')?.textContent ?? null;
 /** What a listed project's entry holds below its row. */
 function parts(project: string) {
   const li = el(`li[data-project="${project}"]`);
   return {
-    sessions: li.querySelector(`[data-sessions="${project}"]`) !== null,
-    worktrees: li.querySelector(`[data-worktrees="${project}"]`) !== null,
+    // The main checkout is listed: its rows, or the note saying why it has none.
+    sessions: li.querySelector(`[data-place="${project}"], [data-sessions-note="${project}"]`) !== null,
+    worktrees: li.querySelector('[data-worktree-row]') !== null,
     rows: li.querySelectorAll('[data-session-row]').length,
     hint: (li.textContent ?? '').includes('No sessions yet'),
   };
 }
-/** A project row listed alone: no Sessions subnode, no Worktrees group, no rows, no hint. */
+/** A project row listed alone: no main checkout, no worktree, no rows, no hint. */
 const BARE = { sessions: false, worktrees: false, rows: 0, hint: false };
 /** The fleet's instances with each of B's workers exited (the server clears a dead instance's owner). */
 const withoutB = (f: Fleet) => f.instances.map((i) => (i.rootSessionId === B ? { ...i, status: 'exited', rootSessionId: null } : i));
@@ -113,7 +116,10 @@ function handWorld(): Fleet {
   f.instances.push(worker('wa-live', A, 'disk-hand', 'live-conducted'));
   return f;
 }
-const HP_UI = { expandedWorkspaces: ['Acme', 'Empty', 'Ops'], expandedWorktrees: ['solo', 'mixed', 'wt-disk-hand', 'disk-hand'] };
+const HP_UI = {
+  expandedWorkspaces: ['Acme', 'Empty', 'Ops'],
+  expandedWorktrees: ['solo:solo-a', 'mixed:mix', 'wt-disk-hand:w', 'disk-hand:disk-conducted', 'disk-hand:live-conducted'],
+};
 const ALL_HP = ['solo', 'mixed', 'main', 'hand', 'idle', 'wt-disk-hand', 'disk-hand'];
 const HAND_HP = ['solo', 'mixed', 'hand', 'wt-disk-hand', 'disk-hand'];
 
@@ -126,14 +132,15 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
   uiStore.set({ lens: 'projects' });
   seed();
 });
 
 describe('selecting an owner', () => {
-  it('filtering to a conductor lists only the projects and workspaces holding its chips, force-opens their Worktrees groups without recording it, and lists only its worktrees and rows', async () => {
-    // Invariant: an owner filter narrows projects, workspaces, worktrees and rows to that owner's, opens Worktrees without writing the user's record, and follows the owner chosen.
+  it('filtering to a conductor lists only the projects and workspaces holding its chips, force-opens their worktree rows without recording it, and lists only its worktrees and rows', async () => {
+    // Invariant: an owner filter narrows projects, workspaces, worktrees and rows to that owner's, and forces the worktree
+    // rows it shows open transiently, never writing the user's record; it follows the owner chosen.
     const f = splitSolo();
     f.projects = f.projects.map((p) => (p.name === 'hand' ? { ...p, workspace: 'Ops' } : p));
     f.workspaces = ['Acme', 'Ops'];
@@ -143,12 +150,12 @@ describe('selecting an owner', () => {
     await settle();
     expect(projectNames()).toEqual(['solo', 'mixed', 'hand', 'main', 'idle']);
     expect(workspaceNames()).toEqual(['Acme', 'Ops']);
-    expect(toggleOf('solo').getAttribute('aria-expanded')).toBe('false');
+    expect(toggleOf('solo:solo-a').getAttribute('aria-expanded')).toBe('false');
     await pick(ALPHA);
     expect(projectNames()).toEqual(['solo', 'mixed', 'main', 'idle']);
     expect(workspaceNames()).toEqual(['Acme']);
-    expect(toggleOf('solo').getAttribute('aria-expanded')).toBe('true');
-    expect(toggleOf('mixed').getAttribute('aria-expanded')).toBe('true');
+    expect(toggleOf('solo:solo-a').getAttribute('aria-expanded')).toBe('true');
+    expect(toggleOf('mixed:mix').getAttribute('aria-expanded')).toBe('true');
     expect(sidebarStore.get().expandedWorktrees).toEqual([]);
     expect(worktreeNames('solo')).toEqual(['solo-a']);
     expect(rowIds('solo:solo-a')).toEqual(['wa-solo1', 'wa-solo2']);
@@ -200,16 +207,16 @@ describe('selecting an owner', () => {
     expect(barOf(filterRoot())).toEqual(NO_BAR);
   });
 
-  it('a conductor filter that leaves one group names it in the summary and keeps the count whole', async () => {
-    // Invariant: which groups a place shows is judged on the filtered rows, so a filter leaving only conducted rows drops the label and names the group in the summary, while the total stays the place's whole count.
+  it("a conductor filter narrows a place's rows and keeps its roll-up's count whole", async () => {
+    // Invariant: the roll-up's N is the place's unscoped session count, as the summary's was; the filter narrows rows only.
     seedFleet(fleet());
     renderSidebar();
     await settle();
-    const summary = () => el('[data-sessions-summary="mixed:mix"]').textContent;
-    expect(summary()).toBe('Sessions (3) · 3 live');
+    expect(rowIds('mixed:mix')).toEqual(['wa-mix', 'wb-mix', 'h-mix']);
+    expect(rollupText('mixed:mix')).toBe('3');
     await pick(ALPHA);
-    expect(listItems('mixed:mix')).toEqual(['wa-mix']);
-    expect(summary()).toBe('Conducted sessions (3) · 3 live');
+    expect(rowIds('mixed:mix')).toEqual(['wa-mix']);
+    expect(rollupText('mixed:mix')).toBe('3');
   });
 
   it('a chosen filter survives the sidebar unmounting and mounting again, as the phone drawer does', async () => {
@@ -227,43 +234,42 @@ describe('selecting an owner', () => {
 });
 
 describe('Hand-spawned only', () => {
-  it('Hand-spawned only drops conducted rows and the Conducted label, and hides a project whose sessions are all conducted', async () => {
-    // Invariant: Hand-spawned only keeps exactly the non-conducted rows, the label leaves with the conducted rows, and an all-conducted project leaves the tree.
+  it('Hand-spawned only drops conducted rows, and hides a project whose sessions are all conducted', async () => {
+    // Invariant: Hand-spawned only keeps exactly the non-conducted rows, and an all-conducted project leaves the tree.
     seedFleet(fleet());
     renderSidebar();
     await settle();
-    expect(listItems('mixed:mix')).toEqual(['sep:Persistent · 1', 'h-mix', 'sep:Conducted · 2', 'wa-mix', 'wb-mix']);
+    expect(rowIds('mixed:mix')).toEqual(['wa-mix', 'wb-mix', 'h-mix']);
     expect(projectNames()).toEqual(['solo', 'mixed', 'main', 'hand', 'idle']);
     await pick('Hand-spawned only');
-    expect(listItems('mixed:mix')).toEqual(['h-mix']);
-    expect(listItems('solo:solo-a')).toEqual(['h-solo']);
+    expect(rowIds('mixed:mix')).toEqual(['h-mix']);
+    expect(rowIds('solo:solo-a')).toEqual(['h-solo']);
     expect(rowIds('hand')).toEqual(['h-hand']);
     expect(projectNames()).toEqual(['solo', 'mixed', 'hand']);
   });
 
-  it('Hand-spawned only lists only the worktrees and Sessions subnodes holding a hand-spawned session, force-opens nothing, and keeps the counts whole', async () => {
-    // Invariant: inside a shown project Hand-spawned only narrows worktrees and subnodes, never opens a group or writes the record, and leaves the counts unfiltered.
+  it('Hand-spawned only lists only the worktrees and main checkouts holding a hand-spawned session, force-opens nothing, and keeps the counts whole', async () => {
+    // Invariant: inside a shown project Hand-spawned only narrows worktrees and main checkouts, never opens a row or writes the record, and leaves the counts unfiltered.
     const f = splitSolo();
     f.instances.push(worker('wa-solo-main', A, 'solo'));
     sidebarStore.set({ expandedWorktrees: [] });
     seedFleet(f);
     renderSidebar();
     await settle();
-    expect(document.querySelector('[data-sessions="solo"]')).not.toBeNull();
+    expect(rowIds('solo')).toEqual(['wa-solo-main']);
     await pick('Hand-spawned only');
-    expect(toggleOf('solo').getAttribute('aria-expanded')).toBe('false');
+    expect(toggleOf('solo:solo-a').getAttribute('aria-expanded')).toBe('false');
     expect(sidebarStore.get().expandedWorktrees).toEqual([]);
-    expect(document.querySelector('[data-sessions="solo"]')).toBeNull();
-    expect(document.querySelector('[data-sessions="hand"]')).not.toBeNull();
-    fireEvent.click(toggleOf('solo'));
-    await settle();
+    expect(parts('solo').sessions).toBe(false);
+    expect(parts('hand').sessions).toBe(true);
     expect(worktreeNames('solo')).toEqual(['solo-a']);
-    expect(toggleOf('solo').textContent).toBe('Worktrees (2)');
+    fireEvent.click(toggleOf('solo:solo-a'));
+    await settle();
     expect(rowIds('solo:solo-a')).toEqual(['h-solo']);
-    expect(el('[data-sessions-summary="solo:solo-a"]').textContent).toBe('Persistent sessions (3) · 3 live');
+    expect(rollupText('solo:solo-a')).toBe('3');
     await pick('All sessions');
     expect(worktreeNames('solo')).toEqual(['solo-a', 'solo-b']);
-    expect(document.querySelector('[data-sessions="solo"]')).not.toBeNull();
+    expect(rowIds('solo')).toEqual(['wa-solo-main']);
   });
 });
 
@@ -292,8 +298,8 @@ describe('Hand-spawned only hides places with no hand-spawned session', () => {
     expect(worktreeNames('wt-disk-hand')).toEqual(['w']);
   });
 
-  it('a main checkout holding only conducted sessions loses its Sessions subnode', async () => {
-    // Invariant: under Hand-spawned only a main checkout's subnode shows only with a hand session.
+  it('a main checkout holding only conducted sessions is no longer listed', async () => {
+    // Invariant: under Hand-spawned only a main checkout lists only with a hand session.
     sidebarStore.set(HP_UI);
     seedFleet(handWorld());
     renderSidebar();
@@ -304,8 +310,8 @@ describe('Hand-spawned only hides places with no hand-spawned session', () => {
     expect(parts('disk-hand').sessions).toBe(true);
   });
 
-  it('a shown project whose worktrees hold only conducted sessions has no Worktrees group', async () => {
-    // Invariant: the Worktrees group shows only when a worktree holds a hand session, on disk or live.
+  it('a shown project whose worktrees hold only conducted sessions lists no worktree', async () => {
+    // Invariant: a worktree lists only when it holds a hand session, on disk or live.
     sidebarStore.set(HP_UI);
     seedFleet(handWorld());
     renderSidebar();
@@ -317,7 +323,7 @@ describe('Hand-spawned only hides places with no hand-spawned session', () => {
     expect(parts('wt-disk-hand').worktrees).toBe(true);
   });
 
-  it('switching back to All restores every project, workspace, Sessions subnode and Worktrees group', async () => {
+  it('switching back to All restores every project, workspace, main checkout and worktree', async () => {
     // Invariant: Hand-spawned only lists exactly the hand-holding projects and their workspaces, and All restores the whole tree.
     sidebarStore.set(HP_UI);
     seedFleet(handWorld());
@@ -335,24 +341,26 @@ describe('Hand-spawned only hides places with no hand-spawned session', () => {
 });
 
 describe('clearing and falling back', () => {
-  it("clearing a conductor filter restores the user's own Worktrees expansion on the same nodes, and a click on a forced-open group records nothing", async () => {
-    // Invariant: the force-open is never recorded, so clearing returns each group to the user's own state, closed or open.
-    sidebarStore.set({ expandedWorktrees: ['mixed'] });
+  it("clearing a conductor filter restores the user's own worktree folds on the same rows, and a click on a forced-open row records nothing", async () => {
+    // Invariant: the filter forces open transiently: the force-open is never recorded, so clearing returns each worktree
+    // row to the user's own state, closed or open.
+    sidebarStore.set({ expandedWorktrees: ['mixed:mix'] });
     seedFleet(fleet());
     renderSidebar();
     await settle();
-    const solo = toggleOf('solo');
+    const solo = toggleOf('solo:solo-a');
     expect(solo.getAttribute('aria-expanded')).toBe('false');
-    expect(toggleOf('mixed').getAttribute('aria-expanded')).toBe('true');
+    expect(toggleOf('mixed:mix').getAttribute('aria-expanded')).toBe('true');
     await pick(ALPHA);
-    expect(toggleOf('solo').getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(toggleOf('mixed'));
-    expect(sidebarStore.get().expandedWorktrees).toEqual(['mixed']);
+    expect(toggleOf('solo:solo-a').getAttribute('aria-expanded')).toBe('true');
+    expect(rowIds('solo:solo-a'), 'positive control: the forced row shows its rows').toEqual(['wa-solo1', 'wa-solo2']);
+    fireEvent.click(toggleOf('mixed:mix'));
+    expect(sidebarStore.get().expandedWorktrees).toEqual(['mixed:mix']);
     await pick('All sessions');
-    expect(toggleOf('solo') === solo).toBe(true);
+    expect(toggleOf('solo:solo-a') === solo).toBe(true);
     expect(solo.getAttribute('aria-expanded')).toBe('false');
-    expect(toggleOf('mixed').getAttribute('aria-expanded')).toBe('true');
-    expect(sidebarStore.get().expandedWorktrees).toEqual(['mixed']);
+    expect(toggleOf('mixed:mix').getAttribute('aria-expanded')).toBe('true');
+    expect(sidebarStore.get().expandedWorktrees).toEqual(['mixed:mix']);
   });
 
   it("the filter falls back to All when its conductor's last live worker exits and it has no idle chip", async () => {
@@ -457,7 +465,7 @@ describe('idle chips and spawn history', () => {
     expect(parts('idle')).toEqual(BARE);
     expect(parts('main')).toEqual({ sessions: true, worktrees: false, rows: 2, hint: false });
     expect(rowIds('main')).toEqual(['wa-main1', 'wa-main2']);
-    expect(toggleOf('solo').getAttribute('aria-expanded')).toBe('true');
+    expect(toggleOf('solo:solo-a').getAttribute('aria-expanded')).toBe('true');
     expect(rowIds('mixed:mix')).toEqual(['wa-mix']);
   });
 

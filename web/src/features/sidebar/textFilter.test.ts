@@ -91,26 +91,26 @@ describe('searchTree', () => {
     expect([...m.workspaces]).toEqual(['Acme']);
     expect(m.projects.get('shop')).toEqual({ kind: 'whole' });
     expect(m.projects.has('api')).toBe(false);
-    expect(m.forced).toEqual({ workspaces: new Set(), worktreeGroups: new Set(), sessions: new Set() });
+    expect(m.forced).toEqual({ workspaces: new Set(), projects: new Set(), worktrees: new Set() });
   });
 
   it('a project-name hit is whole and forces only its workspace', () => {
     const m = run('api');
     expect(m.projects.get('api')).toEqual({ kind: 'whole' });
     expect(m.forced.workspaces).toEqual(new Set(['Ops']));
-    expect(m.forced.worktreeGroups.size).toBe(0);
-    expect(m.forced.sessions.size).toBe(0);
+    expect(m.forced.projects.size).toBe(0);
+    expect(m.forced.worktrees.size).toBe(0);
   });
 
-  it('a worktree hit through its branch alone is whole and forces the Worktrees group', () => {
+  it('a worktree hit through its branch alone is whole and forces its project row open, not the worktree row', () => {
     const m = run('cc/feat');
     expect(m.projects.get('shop')).toEqual({ kind: 'narrowed', main: null, worktrees: new Map([['feat-x', { kind: 'whole' }]]) });
-    expect(m.forced.worktreeGroups).toEqual(new Set(['shop']));
+    expect(m.forced.projects).toEqual(new Set(['shop']));
     expect(m.forced.workspaces).toEqual(new Set(['Acme']));
-    expect(m.forced.sessions.size).toBe(0);
+    expect(m.forced.worktrees.size).toBe(0);
   });
 
-  it('a project token plus a session token narrows to exactly the matching sessions and forces their groups', () => {
+  it('a project token plus a session token narrows to exactly the matching sessions and forces open the rows that hold them', () => {
     const m = run('acme login');
     // `acme` is a workspace hit but `login` is not, so the workspace is not a hit; the path carries both.
     expect(m.workspaces.size).toBe(0);
@@ -120,8 +120,8 @@ describe('searchTree', () => {
       worktrees: new Map([['feat-x', { kind: 'narrowed', sessions: new Set(['s3']) }]]),
     });
     expect(m.forced.workspaces).toEqual(new Set(['Acme']));
-    expect(m.forced.worktreeGroups).toEqual(new Set(['shop']));
-    expect(m.forced.sessions).toEqual(new Set(['shop', 'shop:feat-x']));
+    expect(m.forced.projects).toEqual(new Set(['shop']));
+    expect(m.forced.worktrees).toEqual(new Set(['shop:feat-x']));
   });
 
   it('a project with no hit is absent', () => {

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   filterOptions, filterProjects, filterShows, groupProjects, hasHandSession, isRunningDot, mergeLive, placeParts, revealTarget,
-  rollupOf, rollupTitle, sessionSections, sessionsTotal, topicParts,
+  rollupOf, rollupTitle, sessionsTotal, topicParts,
 } from './derive';
 import { deriveConductors } from '@shared/conductors';
 
@@ -22,6 +22,16 @@ describe('mergeLive', () => {
     expect(rows[2]).toMatchObject({ instanceId: 'ia', instanceStatus: 'turn', title: 'renamed', instancePersistent: false });
     expect(rows[1]).toMatchObject({ synthetic: true, instancePersistent: true });
     expect(rows[0]).toMatchObject({ instancePersistent: true });
+  });
+
+  it('sorts a synthetic row with no activity yet first, ahead of every dated row, whatever the rows\' kinds', () => {
+    // Invariant: one list per place, newest first: a fresh live session not on disk sorts as the newest, and persistent,
+    // conducted and normal rows interleave by activity alone.
+    const rows = mergeLive(
+      [{ sessionId: 'p', lastActivity: 30, persistent: true }, { sessionId: 'c', lastActivity: 20, conducted: true }, { sessionId: 'n', lastActivity: 25 }],
+      [inst({ sessionId: 'fresh', createdAt: undefined })],
+    );
+    expect(rows.map((r) => r.sessionId)).toEqual(['fresh', 'p', 'n', 'c']);
   });
 
   it('skips an instance with no session yet: it adds no row and overlays none', () => {
@@ -84,16 +94,6 @@ describe('roll-up parts', () => {
   it('a place roll-up title spells out every non-zero count, idle included', () => {
     expect(rollupTitle({ total: 7, running: 3, waiting: 1 })).toBe('7 sessions: 3 running, 1 waiting, 3 idle');
     expect(rollupTitle({ total: 1, running: 1, waiting: 0 })).toBe('1 session: 1 running');
-  });
-});
-
-describe('sessionSections', () => {
-  it('orders normal, then persistent, then conducted, and drops archived rows', () => {
-    const s = sessionSections([
-      { sessionId: 'c', conducted: true, instancePersistent: true }, { sessionId: 'p', instancePersistent: true }, { sessionId: 'n' },
-      { sessionId: 'x', archived: true },
-    ]);
-    expect([s.normal, s.persistent, s.conducted].map((l) => l.map((r) => r.sessionId))).toEqual([['n'], ['p'], ['c']]);
   });
 });
 
@@ -169,11 +169,13 @@ describe('filterProjects', () => {
 
 describe('revealTarget', () => {
   const projects = [{ name: 'api', workspace: 'Acme', worktrees: [] }] as any[];
-  it('opens the workspace, the worktree group and the place, and the owning conductor', () => {
+  it('opens the workspace, the project and worktree rows, the owning conductor and its tree\'s rows on the path', () => {
+    // Invariant: reveal re-opens every fold on the path, in both lenses: the Projects-lens rows by name and place key,
+    // the Conductors-lens rows under the holder.
     const w = inst({ sessionId: 'w', project: 'api', worktree: { worktreeName: 'wt1' }, rootSessionId: 'cond', conducted: true });
     const conductors = deriveConductors({ conductRows: [], instances: [inst({ sessionId: 'cond', project: '.conduct' }), w] });
     const t = revealTarget({ ...NO_TOPICS, inst: w, instances: [w], projects, conductors, filter: '' });
-    expect(t).toMatchObject({ workspace: 'Acme', worktreesOf: 'api', sessionsKey: 'api:wt1', conductor: 'cond', sectionLead: null, inactive: false, filter: null });
+    expect(t).toMatchObject({ workspace: 'Acme', projectRow: 'api', worktreeRow: 'api:wt1', treeRows: ['cond|api', 'cond|api:wt1'], conductor: 'cond', sectionLead: null, inactive: false, filter: null });
   });
   it('opens Inactive for a worker of a dead conductor; a selected conductor opens no bubble', () => {
     const c = inst({ sessionId: 'cond', project: '.conduct', status: 'exited' });
@@ -181,7 +183,7 @@ describe('revealTarget', () => {
     const instances = [c, w];
     const conductors = deriveConductors({ conductRows: [], instances });
     expect(revealTarget({ ...NO_TOPICS, inst: w, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'cond', inactive: true });
-    expect(revealTarget({ ...NO_TOPICS, inst: c, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: null, inactive: true, sessionsKey: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: c, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: null, inactive: true, projectRow: null, treeRows: [] });
   });
   it('selecting a section lead expands its lead\'s tree; a top-level conductor opens no bubble', () => {
     // Invariant: a conducted .conduct session reveals as a worker of its lead; a non-conducted one is a conductor and reveals nothing.
@@ -190,7 +192,7 @@ describe('revealTarget', () => {
     const SL = inst({ sessionId: 'SL', project: '.conduct', conducted: true, rootSessionId: 'L' });
     const instances = [L, SL, H];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', inactive: false, sessionsKey: null, workspace: null, filter: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', inactive: false, projectRow: null, treeRows: [], workspace: null, filter: null });
     expect(revealTarget({ ...NO_TOPICS, inst: L, instances, projects, conductors, filter: '' }).conductor).toBeNull();
     expect(revealTarget({ ...NO_TOPICS, inst: H, instances, projects, conductors, filter: '' }).conductor).toBeNull();
   });
@@ -202,8 +204,8 @@ describe('revealTarget', () => {
     const SW = inst({ sessionId: 'SW', project: 'api', conducted: true, rootSessionId: 'L', callerInstanceId: 'i-SL' });
     const instances = [L, SL, LW, SW];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ ...NO_TOPICS, inst: SW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: 'SL' });
-    expect(revealTarget({ ...NO_TOPICS, inst: LW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: SW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: 'SL', treeRows: ['SL|api'] });
+    expect(revealTarget({ ...NO_TOPICS, inst: LW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null, treeRows: ['L|api'] });
     expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null });
   });
   it('switches a filter that hides the row: to the owner, Hand-spawned, or All', () => {

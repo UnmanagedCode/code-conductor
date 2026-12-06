@@ -9,7 +9,7 @@ import { emit } from '@/app/events';
 import { uiStore } from '@/app/ui';
 import { held, routeFetch, type RouteAnswer, type RoutedCall } from '@/test/routeFetch';
 import { A, ALPHA, conductor, el, hand, proj, seed, worker } from '@/test/sidebarFleet';
-import { rowIds, rowsRoute, sessionGets, sessionsToggleOf, advanceSearch, typeFilter } from '@/test/textFilter';
+import { rowIds, rowsRoute, sessionGets, projectToggleOf, advanceSearch, typeFilter } from '@/test/textFilter';
 import { settle } from '@/test/settle';
 
 vi.mock('@/app/controller', () => ({ selectInstance: vi.fn(), send: vi.fn(), refreshProjects: vi.fn(), refreshInstances: vi.fn() }));
@@ -27,12 +27,12 @@ const disk = (sessionId: string, firstPrompt: string) => ({ sessionId, firstProm
 const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 const placeNames = (n: number) => Array.from({ length: n }, (_, i) => `p${i + 1}`);
 /**
- * Unassigned projects, each with sessions on disk, plus a per-project override. Each Sessions group starts
- * collapsed, so the only requests before a filter opens a group are the loader's own.
+ * Unassigned projects, each with sessions on disk, plus a per-project override. Each project row starts
+ * collapsed, so the only requests before a filter opens a row are the loader's own.
  */
 function seedPlaces(names: string[], over: (name: string) => Record<string, any> = () => ({}), instances: any[] = []) {
   seed({ projects: names.map((n) => proj(n, { sessions: summary(1), ...over(n) })), workspaces: [], instances });
-  sidebarStore.set({ collapsedSessions: names });
+  sidebarStore.set({ collapsedProjects: names });
 }
 
 beforeEach(() => {
@@ -41,7 +41,7 @@ beforeEach(() => {
   invalidateSessions();
   resetTextFilter();
   resetSessionSearch();
-  sidebarStore.set({ collapsedSessions: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -248,8 +248,8 @@ describe('the session loader', () => {
 
 
   /**
-   * `p1` and `p2` loaded by a search for `alpha`, then `p1`'s filter-opened group collapsed through its own toggle:
-   * with no mounted group the tree's `ensureSessions` cannot refetch, so only the loader can.
+   * `p1` and `p2` loaded by a search for `alpha`, then `p1`'s filter-opened project row closed through its own chevron:
+   * with no mounted list the tree's `ensureSessions` cannot refetch, so only the loader can.
    */
   async function loadedWithP1Collapsed() {
     seedPlaces(['p1', 'p2']);
@@ -260,12 +260,12 @@ describe('the session loader', () => {
     renderSidebar();
     await typeFilter('alpha'); await advanceSearch(SESSION_SEARCH_DEBOUNCE_MS);
     expect(rowIds('p1')).toEqual(['d-1']);
-    await act(async () => { sessionsToggleOf('p1')!.click(); });
+    await act(async () => { projectToggleOf('p1')!.click(); });
     expect(rowIds('p1')).toEqual([]);
     return { calls, before: sessionGets(calls).length };
   }
 
-  it('the loader itself refetches a place whose count changed, with its group unmounted', async () => {
+  it('the loader itself refetches a place whose count changed, with its list unmounted', async () => {
     // Pins: the loader (not the tree's own load) refetches a changed place, and only that place.
     const { calls, before } = await loadedWithP1Collapsed();
     await act(async () => {
@@ -380,18 +380,18 @@ describe('the session loader', () => {
     expect(document.querySelector('[data-filter-pending]')).toBeNull();
   });
 
-  it('releasing a slot cancels nothing and latches no error: a group that coalesced onto the request gets its real result', async () => {
-    // Pins: the loader's timeout only stops counting the request; an open group sharing it shows Loading, never an error, then the real rows.
+  it('releasing a slot cancels nothing and latches no error: an open list that coalesced onto the request gets its real result', async () => {
+    // Pins: the loader's timeout only stops counting the request; an open project sharing it shows Loading, never an error, then the real rows.
     seedPlaces(['p1']);
     const gate = held<RouteAnswer>();
     const calls = routeFetch({ 'GET /api/projects/p1/sessions': () => gate.answer });
     renderSidebar();
     await typeFilter('p1'); await advanceSearch(SESSION_SEARCH_DEBOUNCE_MS);
     expect(sessionGets(calls)).toHaveLength(1);
-    await act(async () => { sessionsToggleOf('p1')!.click(); }); // the user opens the group: its load coalesces onto the loader's
+    await act(async () => { projectToggleOf('p1')!.click(); }); // the user opens the project: its load coalesces onto the loader's
     await act(async () => { await vi.advanceTimersByTimeAsync(SESSION_SEARCH_TIMEOUT_MS); });
     await settle(); await settle();
-    expect(el('[data-sessions="p1"]').textContent).toContain('Loading');
+    expect(el('[data-sessions-note="p1"]').textContent).toContain('Loading');
     expect(document.body.textContent).not.toContain("Couldn't load");
     gate.release({ json: [disk('d-1', 'one')] });
     await settle(); await settle();

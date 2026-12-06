@@ -24,14 +24,18 @@ export const shownProjects = () =>
 
 /** A place's session rows, in order. */
 export const rowIds = (key: string) =>
-  [...document.querySelectorAll(`ul[data-sessions="${key}"] > li[data-session-row]`)].map((e) => e.getAttribute('data-session-row'));
+  [...document.querySelectorAll(`[data-session-row][data-place="${key}"]`)].map((e) => e.getAttribute('data-session-row'));
 
 /** The text of every highlight mark under `root`. */
 export const marksIn = (root: Element) => [...root.querySelectorAll('[data-match]')].map((m) => m.textContent);
 
 export const bandOf = (workspace: string) => document.querySelector(`[data-workspace-band="${workspace}"] > button`) as HTMLElement | null;
-export const sessionsToggleOf = (project: string) => document.querySelector(`[data-project-sessions="${project}"] > button`) as HTMLElement | null;
-export const worktreesToggleOf = (project: string) => document.querySelector(`[data-worktrees="${project}"] > button`) as HTMLElement | null;
+/** A Projects-lens project row's chevron. */
+export const projectToggleOf = (project: string) =>
+  document.querySelector(`[data-project-list] [data-project-row="${project}"] > [data-chevron]`) as HTMLElement | null;
+/** A Projects-lens worktree row's chevron, by place key. */
+export const worktreeToggleOf = (placeKey: string) =>
+  document.querySelector(`[data-worktree="${placeKey}"] > [data-worktree-row] > [data-chevron]`) as HTMLElement | null;
 export const isOpen = (toggle: HTMLElement | null) => toggle?.getAttribute('aria-expanded') === 'true';
 
 /** The session-list GETs among the recorded calls. */

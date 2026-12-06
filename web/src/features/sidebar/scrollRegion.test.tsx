@@ -43,7 +43,7 @@ beforeEach(() => {
   localStorage.clear();
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
   seed();
 });
 

@@ -7,11 +7,10 @@ import { appStore } from '@/state/app';
 import { uiStore } from '@/app/ui';
 import { chooseOption } from '@/test/radixSelect';
 import { routeFetch } from '@/test/routeFetch';
-import { formatAgo } from '@/lib/time';
 import { A, ALPHA, conductor, el, hand, openOf, proj, sectionLeadFleet, seed, worker, wt } from '@/test/sidebarFleet';
 import {
-  bandOf, filterInput, isOpen, marksIn, rowIds, rowsRoute, sessionsToggleOf, advanceSearch, shownProjects, typeFilter,
-  worktreesToggleOf,
+  bandOf, filterInput, isOpen, marksIn, rowIds, rowsRoute, projectToggleOf, advanceSearch, shownProjects, typeFilter,
+  worktreeToggleOf,
 } from '@/test/textFilter';
 import { settle } from '@/test/settle';
 
@@ -29,11 +28,11 @@ const disk = (sessionId: string, firstPrompt: string, lastActivity = 1) => ({ se
 const summary = (count: number, lastActivity = 1) => ({ count, archivedCount: 0, handCount: count, lastActivity });
 
 /**
- * Acme (user-open) holds `shop`. Ops (user-closed) holds `api` (Sessions group collapsed; rows `fix login bug`,
- * `docs pass`), `web` (a main row `web readme`; Worktrees group closed; worktrees `feat-x`, whose Sessions group
- * is collapsed and holds `login page`, and `feat-y` holding `tidy imports`) and `billing`, which has no sessions.
+ * Acme (user-open) holds `shop`. Ops (user-closed) holds `api` (project row closed; rows `fix login bug`,
+ * `docs pass`), `web` (project row closed; a main row `web readme`; worktree rows `feat-x`, holding `login page`,
+ * and `feat-y` holding `tidy imports`, both closed) and `billing`, which has no sessions.
  * `Empty` is a workspace with no project. `tools` is unassigned with one live hand session.
- * Every group's state differs from its default.
+ * Every row on a session hit's path starts closed.
  */
 function world(extraInstances: any[] = []) {
   seed({
@@ -48,7 +47,7 @@ function world(extraInstances: any[] = []) {
     instances: [hand('h-lint', 'tools', null, { firstPrompt: 'lint sweep' }), ...extraInstances],
   });
   sidebarStore.set({
-    collapsedSessions: ['api', 'web:feat-x'], expandedWorktrees: [], expandedWorkspaces: ['Acme'],
+    collapsedProjects: ['api', 'web'], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: ['Acme'],
     expandedConductors: [], inactiveOpen: false, filter: '',
   });
 }
@@ -64,7 +63,11 @@ const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvi
 /** Types a query and lets the search load every list it needs. */
 const search = async (q: string) => { await typeFilter(q); await advanceSearch(SESSION_SEARCH_DEBOUNCE_MS); };
 const trigger = () => screen.getByRole('combobox', { name: 'Filter by conductor' });
-const summaryOf = (key: string) => el(`[data-sessions-summary="${key}"]`).textContent ?? '';
+/** A Projects-lens project row's roll-up text, or null when it shows none. */
+const rollupOf = (project: string) => el(`[data-project-list] [data-project-row="${project}"]`).querySelector('[data-rollup]')?.textContent ?? null;
+/** The worktree rows a project lists. */
+const worktreeNames = (project: string) =>
+  [...document.querySelectorAll(`[data-project="${project}"] [data-worktree-row]`)].map((e) => e.getAttribute('data-worktree-row'));
 const clearFromEmptyState = () => act(async () => { fireEvent.click(within(el('[data-filter-empty]')).getByRole('button', { name: 'Clear filter' })); });
 
 beforeEach(() => {
@@ -87,8 +90,9 @@ describe('what a query shows and opens', () => {
     await search('login');
     expect(shownProjects()).toEqual(['api', 'web']);
     expect(isOpen(bandOf('Ops'))).toBe(true);
-    expect(isOpen(worktreesToggleOf('web'))).toBe(true);
-    expect(isOpen(sessionsToggleOf('api'))).toBe(true);
+    expect(isOpen(projectToggleOf('web'))).toBe(true);
+    expect(isOpen(worktreeToggleOf('web:feat-x'))).toBe(true);
+    expect(isOpen(projectToggleOf('api'))).toBe(true);
     expect(rowIds('api')).toEqual(['d-fix']);
     expect(rowIds('web:feat-x')).toEqual(['d-login']);
     expect(document.querySelector('[data-workspace="Acme"]')).toBeNull();
@@ -108,13 +112,13 @@ describe('what a query shows and opens', () => {
   });
 
   it('a project-name hit shows its normal contents in the user collapse state and opens only its workspace', async () => {
-    // Pins: a name hit is not a session hit: it opens its workspace but never force-opens the groups under it.
+    // Pins: a name hit is not a session hit: it opens its workspace but never force-opens the rows under it.
     world(); calls();
     renderSidebar();
     await search('api');
     expect(shownProjects()).toEqual(['api']);
     expect(isOpen(bandOf('Ops'))).toBe(true);
-    expect(isOpen(sessionsToggleOf('api'))).toBe(false);
+    expect(isOpen(projectToggleOf('api'))).toBe(false);
   });
 
   it('a workspace-name hit is not forced open: it keeps the user state, and its members keep theirs', async () => {
@@ -126,24 +130,24 @@ describe('what a query shows and opens', () => {
     expect(shownProjects()).toEqual([]);
     await act(async () => { fireEvent.click(bandOf('Ops')!); });
     expect(shownProjects()).toEqual(['api', 'web', 'billing']);
-    expect(isOpen(sessionsToggleOf('api'))).toBe(false);
-    expect(isOpen(worktreesToggleOf('web'))).toBe(false);
+    expect(isOpen(projectToggleOf('api'))).toBe(false);
+    expect(isOpen(projectToggleOf('web'))).toBe(false);
   });
 
-  it('the workspace and Worktrees counts follow the filter, and a Sessions summary counts only matching rows', async () => {
-    // Pins: while filtering, (N) and Sessions (N) count what is listed; unfiltered they count everything.
+  it("the workspace count and a project's roll-up follow the filter, counting only what is listed", async () => {
+    // Pins: while filtering, (N) and a roll-up's N count what is listed (a project's sums its listed places); unfiltered they count everything.
     world(); calls();
-    sidebarStore.set({ expandedWorkspaces: ['Acme', 'Ops'], collapsedSessions: ['web:feat-x'] });
+    sidebarStore.set({ expandedWorkspaces: ['Acme', 'Ops'], collapsedProjects: [] });
     renderSidebar();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(summaryOf('api')).toContain('Sessions (2)');
+    expect(rollupOf('api')).toBe('2');
     expect(bandOf('Ops')!.textContent).toContain('(3)');
-    expect(worktreesToggleOf('web')!.textContent).toContain('Worktrees (2)');
+    expect(rollupOf('web')).toBe('3');
     await search('login');
     expect(bandOf('Ops')!.textContent).toContain('(2)');
-    expect(worktreesToggleOf('web')!.textContent).toContain('Worktrees (1)');
+    expect(rollupOf('web')).toBe('1');
     await search('fix');
-    expect(summaryOf('api')).toContain('Sessions (1)');
+    expect(rollupOf('api')).toBe('1');
   });
 
   it('every token occurrence in a row label is marked while the accessible name stays the row name', async () => {
@@ -157,28 +161,28 @@ describe('what a query shows and opens', () => {
 });
 
 describe('what a narrowed project lists', () => {
-  it('a project narrowed only by worktree hits shows no main Sessions group, and one narrowed by a main hit shows it', async () => {
-    // Pins: the main Sessions group follows the main-checkout hits, not the project's worktree hits.
+  it('a project narrowed only by worktree hits lists no main-checkout rows, and one narrowed by a main hit lists them and no worktree', async () => {
+    // Pins: the main checkout's rows follow the main-checkout hits, not the project's worktree hits; either hit opens the project.
     world(); calls();
     renderSidebar();
     await search('login');
-    expect(document.querySelector('[data-project-sessions="web"]')).toBeNull();
-    expect(document.querySelector('[data-sessions="web"]')).toBeNull();
+    expect(isOpen(projectToggleOf('web'))).toBe(true);
+    expect(document.querySelector('[data-place="web"], [data-sessions-note="web"]')).toBeNull();
     expect(rowIds('web:feat-x')).toEqual(['d-login']);
     await search('readme');
-    expect(isOpen(sessionsToggleOf('web'))).toBe(true);
+    expect(isOpen(projectToggleOf('web'))).toBe(true);
     expect(rowIds('web')).toEqual(['d-web']);
-    expect(document.querySelector('[data-worktrees="web"]')).toBeNull();
+    expect(worktreeNames('web')).toEqual([]);
   });
 
   it('lists only the worktrees that match, whichever one that is', async () => {
-    // Pins: a narrowed project's Worktrees group is cut to its hits (two worktrees, one hit each time).
+    // Pins: a narrowed project's worktree rows are cut to its hits (two worktrees, one hit each time).
     world(); calls();
     renderSidebar();
     await search('login');
-    expect([...document.querySelectorAll('[data-worktrees="web"] [data-worktree-row]')].map((e) => e.getAttribute('data-worktree-row'))).toEqual(['feat-x']);
+    expect(worktreeNames('web')).toEqual(['feat-x']);
     await search('tidy');
-    expect([...document.querySelectorAll('[data-worktrees="web"] [data-worktree-row]')].map((e) => e.getAttribute('data-worktree-row'))).toEqual(['feat-y']);
+    expect(worktreeNames('web')).toEqual(['feat-y']);
   });
 });
 
@@ -225,51 +229,24 @@ describe('a project the scope hides', () => {
   });
 });
 
-describe('a narrowed place\'s Sessions summary', () => {
-  it('takes its live count and last activity from the matching rows, not the whole place', async () => {
-    // Pins: with a hit, `live` and `last` describe the listed rows (a non-matching live row and a newer row are not counted).
-    const HOUR = 3_600_000;
-    const old = Date.now() - 5 * HOUR;
-    const recent = Date.now() - 60_000;
-    expect(formatAgo(old), 'fixture check: the two ages read differently').not.toBe(formatAgo(recent));
-    seed({
-      projects: [proj('api', { sessions: { count: 2, archivedCount: 0, handCount: 2, lastActivity: recent } })],
-      workspaces: [],
-      instances: [hand('d-docs', 'api', null, { firstPrompt: 'docs pass', persistent: false })],
-    });
-    sidebarStore.set({ collapsedSessions: ['api'], expandedWorktrees: [], expandedWorkspaces: [], filter: '' });
-    routeFetch({ 'GET /api/projects/api/sessions': rowsRoute([disk('d-fix', 'fix login bug', old), disk('d-docs', 'docs pass', recent)]) });
-    renderSidebar();
-    await search('login'); // the one hit is the old, not-live row
-    expect(summaryOf('api')).toContain('Sessions (1)');
-    expect(summaryOf('api')).not.toContain('live');
-    expect(summaryOf('api')).toContain(`last ${formatAgo(old)}`);
-    await search('docs'); // the one hit is the recent, live row
-    expect(summaryOf('api')).toContain('Sessions (1) · 1 live');
-    expect(summaryOf('api')).toContain(`last ${formatAgo(recent)}`);
-  });
-});
-
 describe('a narrowed place', () => {
-  it('summarises its last activity as the newest of its matching rows, not of the place or of the last row listed', async () => {
-    // Pins: `last` is the maximum over the matching rows (the newest is listed first, so the last row is the older one).
-    const HOUR = 3_600_000;
-    const older = Date.now() - 5 * HOUR;
-    const newer = Date.now() - 60_000;
+  it("counts its roll-up over the matching rows only: N and the running count leave out a non-matching row", async () => {
+    // Pins: with a hit, the roll-up's N and running count describe the listed rows (a non-matching running row is not counted).
     seed({
-      projects: [proj('api', { sessions: { count: 3, archivedCount: 0, handCount: 3, lastActivity: Date.now() - 30_000 } })],
+      projects: [proj('api', { sessions: { count: 3, archivedCount: 0, handCount: 3, lastActivity: 3 } })],
       workspaces: [],
-      instances: [],
+      instances: [hand('d-docs', 'api', null, { firstPrompt: 'docs pass', persistent: false, status: 'running' })],
     });
-    sidebarStore.set({ collapsedSessions: ['api'], expandedWorktrees: [], expandedWorkspaces: [], filter: '' });
-    routeFetch({ 'GET /api/projects/api/sessions': rowsRoute([disk('d-a', 'login audit', older), disk('d-b', 'fix login bug', newer), disk('d-c', 'docs pass', Date.now() - 30_000)]) });
+    sidebarStore.set({ collapsedProjects: [], expandedWorktrees: [], expandedWorkspaces: [], filter: '' });
+    routeFetch({ 'GET /api/projects/api/sessions': rowsRoute([disk('d-fix', 'fix login bug', 1), disk('d-audit', 'login audit', 2), disk('d-docs', 'docs pass', 3)]) });
     renderSidebar();
-    await search('login');
-    expect(rowIds('api')).toEqual(['d-b', 'd-a']);
-    expect(summaryOf('api')).toContain('Sessions (2)');
-    expect(summaryOf('api')).toContain(`last ${formatAgo(newer)}`);
-    expect(summaryOf('api')).not.toContain(formatAgo(older));
-    expect(summaryOf('api')).not.toMatch(/\d+s ago/);
+    await settle(); // the open project loads its list, so the live row counts once
+    expect(rollupOf('api'), 'unfiltered: every session, and the one running').toBe('3 · 1 running');
+    await search('login'); // two hits, neither running
+    expect(rowIds('api')).toEqual(['d-audit', 'd-fix']);
+    expect(rollupOf('api')).toBe('2');
+    await search('docs'); // the one hit is the running row
+    expect(rollupOf('api')).toBe('1 · 1 running');
   });
 
   it('lists only the matching rows of a worktree narrowed by session hits', async () => {
@@ -279,7 +256,7 @@ describe('a narrowed place', () => {
       workspaces: [],
       instances: [],
     });
-    sidebarStore.set({ collapsedSessions: ['web:feat'], expandedWorktrees: [], expandedWorkspaces: [], filter: '' });
+    sidebarStore.set({ collapsedProjects: ['web'], expandedWorktrees: [], expandedWorkspaces: [], filter: '' });
     routeFetch({ 'GET /api/projects/web/worktrees/feat/sessions': rowsRoute([disk('d-hit', 'login page', 4), disk('d-miss', 'unrelated work', 3)]) });
     renderSidebar();
     await search('login');
@@ -304,10 +281,10 @@ describe('an empty workspace', () => {
   });
 });
 
-describe('transient collapses of filter-opened groups', () => {
+describe('transient collapses of filter-opened rows', () => {
   const clearWithX = () => act(async () => { fireEvent.click(within(filterInput().parentElement!).getByRole('button', { name: 'Clear filter' })); });
 
-  it('toggling a filter-opened group collapses it and the same toggle opens it again', async () => {
+  it('toggling a filter-opened row collapses it and the same toggle opens it again, for a band, a project and a worktree', async () => {
     // Pins: the transient toggle works both ways (collapse, then expand).
     world(); calls();
     renderSidebar();
@@ -317,9 +294,18 @@ describe('transient collapses of filter-opened groups', () => {
     expect(isOpen(bandOf('Ops'))).toBe(false);
     await act(async () => { fireEvent.click(bandOf('Ops')!); });
     expect(isOpen(bandOf('Ops'))).toBe(true);
+    const before = sidebarStore.get();
+    for (const toggle of [() => projectToggleOf('api'), () => worktreeToggleOf('web:feat-x')]) {
+      expect(isOpen(toggle())).toBe(true);
+      await act(async () => { fireEvent.click(toggle()!); });
+      expect(isOpen(toggle())).toBe(false);
+      await act(async () => { fireEvent.click(toggle()!); });
+      expect(isOpen(toggle())).toBe(true);
+    }
+    expect(sidebarStore.get(), 'the transient toggles write nothing').toBe(before);
   });
 
-  it('clearing the query forgets the collapse: the next search opens the group again', async () => {
+  it('clearing the query forgets the collapse: the next search opens the band again', async () => {
     // Pins: transient collapses reset when the query empties.
     world(); calls();
     renderSidebar();
@@ -346,13 +332,13 @@ describe('transient collapses of filter-opened groups', () => {
 });
 
 describe('clearing restores the user state', () => {
-  it('collapsing a filter-opened group is transient, an explicit toggle of an unforced group persists, and Clear filter restores the rest', async () => {
-    // Pins: only an explicit toggle of a non-forced group writes sidebarStore; filter-opened groups and their collapses leave no trace.
+  it('collapsing a filter-opened row is transient, an explicit toggle of an unforced row persists, and Clear filter restores the rest', async () => {
+    // Pins: only an explicit toggle of a non-forced row writes sidebarStore; filter-opened rows and their collapses leave no trace.
     world(); calls();
     renderSidebar();
     const snapshot = sidebarStore.get();
     await search('acme');
-    await act(async () => { fireEvent.click(sessionsToggleOf('shop')!); }); // not forced: an explicit user toggle
+    await act(async () => { fireEvent.click(projectToggleOf('shop')!); }); // not forced: an explicit user toggle
     await search('login');
     expect(isOpen(bandOf('Ops'))).toBe(true);
     await act(async () => { fireEvent.click(bandOf('Ops')!); }); // forced: transient
@@ -360,7 +346,7 @@ describe('clearing restores the user state', () => {
     expect(sidebarStore.get().expandedWorkspaces).toEqual(snapshot.expandedWorkspaces);
     await act(async () => { fireEvent.click(within(screen.getByRole('textbox', { name: 'Filter projects' }).parentElement!).getByRole('button', { name: 'Clear filter' })); });
     expect(filterInput().value).toBe('');
-    expect(sidebarStore.get()).toEqual({ ...snapshot, collapsedSessions: [...snapshot.collapsedSessions, 'shop'] });
+    expect(sidebarStore.get()).toEqual({ ...snapshot, collapsedProjects: [...snapshot.collapsedProjects, 'shop'] });
     expect(isOpen(bandOf('Ops'))).toBe(false);
     expect(isOpen(bandOf('Acme'))).toBe(true);
   });
@@ -393,7 +379,7 @@ describe('the conductor scope and a section lead', () => {
   it("a lead's scope and a query still find a session in a project only its section lead's worker is in", async () => {
     // Invariant: the text search's project scope under a conductor filter is filterProjects — chip projects plus the projects of the owner's root-owned live instances — so a section lead's worker's project matches with no spawn history.
     seed(sectionLeadFleet());
-    sidebarStore.set({ collapsedSessions: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: 'L' });
+    sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: 'L' });
     routeFetch({ 'GET /api/projects/alpha/sessions': rowsRoute([]), 'GET /api/projects/beta/sessions': rowsRoute([]) });
     renderSidebar();
     await search('sw');

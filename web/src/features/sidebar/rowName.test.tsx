@@ -31,7 +31,7 @@ const named = (name: string) => screen.queryAllByRole('button', { name });
 beforeEach(() => {
   localStorage.clear();
   invalidateSessions();
-  sidebarStore.set({ collapsedSessions: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   seed();
 });
 afterEach(() => vi.restoreAllMocks());
