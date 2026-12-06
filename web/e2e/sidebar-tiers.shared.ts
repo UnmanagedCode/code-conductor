@@ -93,8 +93,18 @@ export async function stickyBandFlow({ page }: Ctx): Promise<void> {
   await shoot(page, `sidebar-tiers-sticky-${p}`);
 }
 
-// Invariant: a band spans the sidebar body's width, every project row under a band, workspace or Other projects, starts at [data-project-list]'s own left edge, and carries no caret: its folder sits about under the band's caret, left of the layers icon, aligned across rows with and without sessions, and the sessions group nests deeper.
-/** A workspace band spans the body; its project rows, and the unassigned ones, start at the project list's left edge. */
+/** Where a banded project row starts, right of [data-project-list]'s left edge: its folder lands under the band's icon. */
+const BANDED_INSET = 16;
+/** A nested group's step right of its project row: the shared rail's width. */
+const RAIL_STEP = 15;
+/** The "No sessions yet" hint's inset right of its project row. */
+const HINT_INSET = 8;
+
+// Invariant: a band spans the sidebar body's width; every project row under a band, workspace or Other projects, starts
+// BANDED_INSET right of [data-project-list]'s left edge and carries no caret; its folder sits under that band's icon,
+// aligned across rows with and without sessions; a project's sessions toggle and its session rows start one RAIL_STEP
+// right of the row, and the "No sessions yet" hint HINT_INSET right of it.
+/** A workspace band spans the body; its project rows, and the unassigned ones under Other projects, are inset under the band's icon. */
 export async function bandGeometryFlow({ page }: Ctx): Promise<void> {
   await page.goto('/');
   const { root, body } = await openTiers(page);
@@ -105,23 +115,31 @@ export async function bandGeometryFlow({ page }: Ctx): Promise<void> {
   expect(b.width, 'the band spans the body').toBeGreaterThanOrEqual(clientWidth - 1);
   expect(b.x, 'the band starts at the body left edge').toBeLessThanOrEqual(bodyBox.x + 1);
   const list = await box(root.locator('[data-project-list]'), 'project list');
-  const first = await box(root.locator(`[data-project-row="${member(p, 1)}"]`), 'first member row');
-  expect(Math.abs(first.x - list.x), 'a member row starts at the list left edge').toBeLessThanOrEqual(0.5);
-  const unassigned = await box(root.locator(`[data-project-row="su-${p}-a"]`), 'unassigned row');
-  expect(Math.abs(unassigned.x - list.x), 'an unassigned row starts at the list left edge').toBeLessThanOrEqual(0.5);
-  const caret = await box(band(root, tall(p)).locator('button[aria-expanded] svg').first(), 'band caret');
-  const layers = await box(band(root, tall(p)).locator('[data-workspace-icon]'), 'layers icon');
-  const folder = (n: number) => root.locator(`[data-project-row="${member(p, n)}"] svg`).first();
-  const bare = await box(folder(1), 'folder of a project without sessions');
-  const withSessions = await box(folder(SESSION_AT), 'folder of the project with a session');
+  const row = (name: string) => root.locator(`[data-project-row="${name}"]`);
+  const first = await box(row(member(p, 1)), 'first member row');
+  expect.soft(first.x - list.x, 'a member row is inset from the list left edge').toBeCloseTo(BANDED_INSET, 0);
+  const folder = (name: string) => row(name).locator('svg').first();
+  const bare = await box(folder(member(p, 1)), 'folder of a project without sessions');
+  const withSessions = await box(folder(member(p, SESSION_AT)), 'folder of the project with a session');
   expect(Math.abs(bare.x - withSessions.x), 'folders align with and without sessions').toBeLessThanOrEqual(0.5);
-  expect(bare.x - caret.x, 'the folder sits about under the band caret').toBeGreaterThanOrEqual(0);
-  expect(bare.x - caret.x, 'the folder sits about under the band caret').toBeLessThanOrEqual(6);
-  expect(bare.x, 'the folder is left of the layers icon').toBeLessThan(layers.x);
+  const layers = await box(band(root, tall(p)).locator('[data-workspace-icon]'), 'layers icon');
+  expect.soft(Math.abs(bare.x - layers.x), 'a member folder sits under the layers icon').toBeLessThanOrEqual(0.5);
+  await row(`su-${p}-a`).scrollIntoViewIfNeeded();
+  const unassigned = await box(row(`su-${p}-a`), 'unassigned row');
+  const other = await box(root.locator('[data-unassigned-header] [data-workspace-icon]'), 'Other projects icon');
+  expect.soft(unassigned.x - list.x, 'an unassigned row is inset from the list left edge').toBeCloseTo(BANDED_INSET, 0);
+  expect.soft(Math.abs((await box(folder(`su-${p}-a`), 'unassigned folder')).x - other.x), 'an unassigned folder sits under the Other projects icon').toBeLessThanOrEqual(0.5);
+  await row(member(p, SESSION_AT)).scrollIntoViewIfNeeded();
+  const sessionsAt = await box(row(member(p, SESSION_AT)), 'the row with a session');
   await expect(root.locator(`[data-project-row="${member(p, SESSION_AT)}"] > button[aria-expanded]:not([aria-haspopup])`), 'no caret on the row').toHaveCount(0);
   const toggle = root.locator(`[data-project-sessions="${member(p, SESSION_AT)}"] > button`);
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  expect((await box(toggle.locator('svg').first(), 'sessions group caret')).x, 'the sessions group nests under the folder').toBeGreaterThan(withSessions.x);
+  expect.soft((await box(toggle, 'sessions toggle')).x - sessionsAt.x, 'the sessions toggle is one rail step in').toBeCloseTo(RAIL_STEP, 0);
+  const sessionRow = root.locator(`[data-project-sessions="${member(p, SESSION_AT)}"] [data-session-row] > [data-row]`).first();
+  expect.soft((await box(sessionRow, 'session row')).x - sessionsAt.x, 'a session row is one rail step in').toBeCloseTo(RAIL_STEP, 0);
+  await row(member(p, 1)).scrollIntoViewIfNeeded();
+  const hint = root.locator(`[data-project="${member(p, 1)}"]`).getByText(/^No sessions yet/);
+  expect.soft((await box(hint, 'No sessions yet')).x - first.x, 'the No sessions yet hint sits under the row').toBeCloseTo(HINT_INSET, 0);
 }
 
 // Invariant: a selected row revealed upward with block 'nearest', as scrollActiveIntoView does, lands below the sticky band. Green before the band existed (nothing covered it); it guards the band's scroll margin on selected rows.

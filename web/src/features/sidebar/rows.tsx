@@ -27,6 +27,8 @@ export function ownerStyle(owner: string | null | undefined): React.CSSPropertie
   return owner ? ({ '--owner-color': conductorColor(owner) } as React.CSSProperties) : undefined;
 }
 export const OWNER_BAR = 'shadow-[inset_3px_0_0_var(--owner-color)]';
+/** The rail a nested group hangs on, in both lenses; its line sits under the parent row's icon. */
+export const RAIL = 'ml-3 border-l border-sidebar-border pl-0.5';
 
 export function Hint({ label, children }: { label: React.ReactNode; children: React.ReactElement }) {
   return (
