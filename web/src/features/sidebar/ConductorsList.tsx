@@ -161,7 +161,8 @@ function ConductorBlock({ m, c, depth, open, nested = false, stage = null }: {
   };
   return (
     <div
-      // Its bar is drawn by the list holding it (TreeKids), faded there to match: `dim`.
+      // Its bar is drawn by the list holding it (TreeKids); `dim` makes it fainter than the faded block, so an inactive
+      // conductor's colour reads as clearly muted.
       className={cn(!c.live && 'opacity-80')}
       style={{ '--owner-color': conductorColor(sid) } as React.CSSProperties}
       data-conductor={sid}

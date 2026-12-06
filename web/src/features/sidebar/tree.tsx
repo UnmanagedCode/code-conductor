@@ -233,7 +233,7 @@ const ActSpacer = () => <span aria-hidden className="hidden w-6 shrink-0 [@media
 export type TreeKid = {
   key: string; node: React.ReactNode;
   /** The owner whose bar the child hangs on instead of the grey rail. */ bar?: string | null;
-  /** Fades the bar as its holder's block fades: a conductor that is not live. */ dim?: boolean;
+  /** Fades the bar of a conductor that is not live, fainter than its block, so its colour reads as clearly muted. */ dim?: boolean;
 };
 
 /**
