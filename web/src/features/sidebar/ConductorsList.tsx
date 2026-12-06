@@ -15,7 +15,7 @@ import { chipsOf, placeKeyOf, rollupOf, topicParts, treeRowKeyOf, wtName } from 
 import { setConductorOpen, setParkedOpen, setTopicOpen, setTreeRowOpen, sidebarStore, useSidebarUi } from './state';
 import { Dot, dotTitle, ProjectRow, rowName, SessionRow, WorktreeHead } from './rows';
 import { Chevron, PlaceRollUp, RollUp, SectionHeader, TimeBadge, TreeKids, TreeRow, type TreeKid } from './tree';
-import { ConductorMenu } from './ConductorMenu';
+import { ConductorMenu, hasConductorMenu } from './ConductorMenu';
 import { useViewOnly } from '@/state/viewOnly';
 import { ProjectMenu } from './ProjectMenu';
 import { WorktreeMenu } from './WorktreeMenu';
@@ -65,6 +65,7 @@ function ConductorTree({ m, sid, chips, depth }: { m: SidebarModel; sid: string;
   const kids: TreeKid[] = leads.map(({ c, stage }) => ({
     key: `c:${c.sessionId}`,
     bar: c.sessionId,
+    dim: !c.live,
     node: <ConductorBlock m={m} c={c} depth={depth} open={ui.expandedConductors.includes(c.sessionId)} nested stage={stage} />,
   }));
   for (const chip of chips.filter((ch) => ch.project !== CONDUCT_PROJECT)) {
@@ -160,6 +161,7 @@ function ConductorBlock({ m, c, depth, open, nested = false, stage = null }: {
   };
   return (
     <div
+      // Its bar is drawn by the list holding it (TreeKids), faded there to match: `dim`.
       className={cn(!c.live && 'opacity-80')}
       style={{ '--owner-color': conductorColor(sid) } as React.CSSProperties}
       data-conductor={sid}
@@ -185,7 +187,7 @@ function ConductorBlock({ m, c, depth, open, nested = false, stage = null }: {
           </span>
         }
         gutter={<TimeBadge ms={c.lastActivity} unread={unread} />}
-        menu={!viewOnly && <ConductorMenu m={m} c={c} label={text} nested={nested} />}
+        menu={!viewOnly && hasConductorMenu(m, c, nested) && <ConductorMenu m={m} c={c} label={text} nested={nested} />}
         sub={(stage || !open) && (
           <>
             {stage && <div className="truncate text-[11px] leading-4 font-normal text-plan" data-stage>{stage}</div>}
@@ -218,7 +220,7 @@ function ConductorBlock({ m, c, depth, open, nested = false, stage = null }: {
 
 /** Conductor blocks at the list's root, each on its own colour bar. */
 const rootBlocks = (m: SidebarModel, list: ConductorRow[], expanded: string[]): TreeKid[] =>
-  list.map((c) => ({ key: c.sessionId, bar: c.sessionId, node: <ConductorBlock m={m} c={c} depth={0} open={expanded.includes(c.sessionId)} /> }));
+  list.map((c) => ({ key: c.sessionId, bar: c.sessionId, dim: !c.live, node: <ConductorBlock m={m} c={c} depth={0} open={expanded.includes(c.sessionId)} /> }));
 
 /** A topic section header's ⋮: Edit topic…, Move up / Move down (not past either end), Delete topic…. */
 function TopicMenu({ m, section }: { m: SidebarModel; section: Section }) {

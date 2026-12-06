@@ -227,10 +227,14 @@ export function SectionHeader({ open, onToggle, mark, label, rollup, menu, highl
   );
 }
 
-/** Where a row without a ⋮ keeps the ⋮ column on touch, so its time still lines up. */
-const ActSpacer = () => <span aria-hidden className="hidden w-6 shrink-0 [@media(hover:none)]:block" />;
+/** Where a row without a ⋮ keeps the ⋮ column on touch, so its time still lines up; its margin is the ⋮'s (index.css). */
+const ActSpacer = () => <span aria-hidden className="hidden w-6 shrink-0 [@media(hover:none)]:block" data-act-spacer />;
 
-export type TreeKid = { key: string; node: React.ReactNode; /** The owner whose bar the child hangs on instead of the grey rail. */ bar?: string | null };
+export type TreeKid = {
+  key: string; node: React.ReactNode;
+  /** The owner whose bar the child hangs on instead of the grey rail. */ bar?: string | null;
+  /** Fades the bar as its holder's block fades: a conductor that is not live. */ dim?: boolean;
+};
 
 /**
  * The children of a depth-`depth` row, each hanging on its rail: a grey line, or, for a child with `bar`, a bar in that
@@ -249,9 +253,10 @@ export function TreeKids({ depth, items, className, ...data }: { depth: number; 
             {own ? (
               <span
                 aria-hidden
-                className="pointer-events-none absolute z-[2] w-[3px] rounded-full"
+                className={cn('pointer-events-none absolute z-[2] w-[3px] rounded-full', it.dim && 'opacity-80')}
                 style={{ left: x - 1.5, top: prev ? 0 : 4, bottom: next ? 0 : 4, backgroundColor: conductorColor(own) }}
                 data-tree-bar
+                data-dim={it.dim || undefined}
               />
             ) : (
               <span aria-hidden className="pointer-events-none absolute inset-y-0 z-[2] w-px bg-sidebar-border" style={{ left: x - 0.5 }} data-tree-rail />

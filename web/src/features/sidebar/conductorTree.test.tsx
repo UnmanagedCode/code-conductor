@@ -292,6 +292,25 @@ describe('expanded conductor tree', () => {
     for (const l of ['Project menu', 'Worktree menu', 'Session menu']) expect(projects.has(l), `positive control: ${l}`).toBe(true);
   });
 
+  it("a section lead whose Conductor menu has no item renders no ⋮ and keeps the ⋮ column, and one with an item renders its ⋮", async () => {
+    // Invariant: "has a menu" is decided before rendering, so a live persistent lead (nothing to offer: no topic, no
+    // park, already persistent, live) keeps the ⋮ column through the spacer, which is what keeps its time on the gutter
+    // on touch; a live normal lead (Make persistent applies) renders its ⋮ instead, never both.
+    const f = sectionLeadFleet();
+    seed({ ...f, instances: f.instances.map((i: any) => (i.sessionId === 'SL' ? { ...i, persistent: true } : i)) });
+    renderSidebar();
+    await settle();
+    expand('L');
+    const actOf = () => ({
+      menu: conductorRowOf('SL').querySelectorAll(':scope > [data-line] > [data-col="act"]').length,
+      spacer: conductorRowOf('SL').querySelectorAll(':scope > [data-line] > [data-act-spacer]').length,
+    });
+    expect(actOf()).toEqual({ menu: 0, spacer: 1 });
+    act(() => appStore.set({ instances: f.instances }));
+    await settle();
+    expect(actOf(), 'positive control: a live normal lead offers Make persistent').toEqual({ menu: 1, spacer: 0 });
+  });
+
   it('a worker with no session yet gets no row in the tree, beside its sibling that has one', async () => {
     // Invariant: worker rows are session rows; an owned instance still spawning (sessionId null) renders none.
     seed({

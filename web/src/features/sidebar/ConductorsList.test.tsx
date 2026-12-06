@@ -95,6 +95,20 @@ describe('Conductors-lens conductor rows', () => {
     expect(new Set([COLOUR.A, COLOUR.B, conductorColor('cd')]).size).toBe(3);
   });
 
+  it("an Inactive conductor's colour bar is faded with its block, and a live conductor's is not", async () => {
+    // Invariant: the bar the list draws for a block (TreeKids) follows the block's own fade: dimmed exactly for a conductor that is not live (docs/features/sessions.md → Conductor colour).
+    sidebarStore.set({ inactiveOpen: true });
+    seed({
+      instances: [conductor(A, { title: ALPHA })],
+      conductSessions: [{ sessionId: 'cd', title: 'Disk D', lastActivity: 1 }],
+    });
+    renderSidebar();
+    await settle();
+    const barFor = (sid: string) => blockOf(sid).parentElement!.querySelector(':scope > [data-tree-bar]') as HTMLElement;
+    expect(barFor('cd').hasAttribute('data-dim')).toBe(true);
+    expect(barFor(A).hasAttribute('data-dim'), 'positive control: a live conductor').toBe(false);
+  });
+
   it('worker rows in an expanded conductor tree carry no owner bar, though the same worker carries one in the Projects lens', async () => {
     // Invariant: the conductor tree never draws the owner bar on its rows; the same instance draws one in the Projects lens.
     sidebarStore.set({ expandedConductors: [A] });

@@ -171,7 +171,9 @@
 /* The sidebar tree's ⋮ (features/sidebar/RowMenu.tsx). A column of its own; in overlay mode, on a device with hover, it
    takes the row's far-right slot instead, shown while the row is hovered or holds keyboard focus or its menu is open,
    and the row's time or roll-up hides under it. */
-[data-kebab-mode] { position: relative; margin-left: 2px; }
+/* A row with no ⋮ keeps its column on touch (ActSpacer in tree.tsx): one outer footprint for both, so the gutter holds. */
+:is([data-kebab-mode], [data-act-spacer]) { margin-left: 2px; }
+[data-kebab-mode] { position: relative; }
 @media (hover: hover) {
   [data-kebab-mode='overlay'] { position: absolute; right: 0; top: 50%; translate: 0 -50%; margin-left: 0; opacity: 0; }
   [data-tree-row]:is(:hover, :has(:focus-visible)) [data-kebab-mode='overlay'],

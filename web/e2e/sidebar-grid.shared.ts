@@ -89,9 +89,16 @@ export async function seedGrid({ cc }: { cc: Cc }, info: { project: { name: stri
   const l3W = await leadWorker(cc, l3.sessionId, G);
   const l4 = await lead(cc, a.sessionId);
   await leadWorker(cc, l4.sessionId, G);
+  // A live persistent lead: its Conductor menu has nothing to offer, so its row has no ⋮.
+  ok(await api(cc, 'POST', `/api/instances/${l4.id}/persist`), 'persist L4');
 
   const b = await spawnConductor(cc, false);
   ok(await api(cc, 'PUT', `/api/sessions/${b.sessionId}/title`, { title: `Grid B ${p}` }), 'PUT B title');
+  // B asks in text, so Other's header rolls up (`1 waiting`) though Other has no ⋮.
+  const asked = await mcpCall(cc, 'send_prompt', { sessionId: b.sessionId, text: 'ASK-TEXT' });
+  expect(asked.isError, JSON.stringify(asked.content)).toBeFalsy();
+  await expect.poll(async () => ((await insts(cc)) as { sessionId: string; awaitingUser?: string | null }[]).find((i) => i.sessionId === b.sessionId)?.awaitingUser ?? null,
+    { message: 'fixture check: B waits on the user', timeout: 30_000 }).toBe('question');
   const topic = await api(cc, 'POST', '/api/topics', { name: `Grid T ${p}`, color: 'orange' });
   ok(topic, 'POST /api/topics');
   ok(await api(cc, 'PUT', `/api/topics/members/${a.sessionId}`, { topic: topic.body.topic.id }), 'PUT topic member');
@@ -171,7 +178,7 @@ const geometry = (list: Locator) => list.evaluate((root): RowGeo[] => {
     const key = row.closest('[data-session-row]')?.getAttribute('data-session-row')
       ?? row.parentElement?.getAttribute('data-conductor')
       ?? row.getAttribute('data-project-row') ?? row.getAttribute('data-worktree-row')
-      ?? row.parentElement?.getAttribute('data-topic-head') ?? (row.textContent ?? '').trim().slice(0, 24);
+      ?? row.getAttribute('data-topic-head') ?? (row.textContent ?? '').trim().slice(0, 24);
     out.push({
       key: `${row.dataset.kind}:${key}`, depth: Number(row.dataset.depth), kind: row.dataset.kind!,
       lead: rel(leadBox.left), text: { x: rel(text.left), w: Math.round(text.width * 100) / 100 },
@@ -236,6 +243,11 @@ export async function gridFlow({ page }: Ctx): Promise<void> {
       expect(spills, 'every project row lies inside its list item').toEqual([]);
     }
     if (tab === 'conductors') {
+      // Rows with no ⋮ keep the ⋮ column on touch, so their roll-up or time still ends on the gutter checked above.
+      const other = rows.find((r) => r.key === 'section:other');
+      expect(other?.rollup && other.act === null, `fixture check: Other rolls up and has no ⋮: ${JSON.stringify(other)}`).toBe(true);
+      const l4 = rows.find((r) => r.key === `conductor:${s.l4}`);
+      expect(l4?.time && l4.act === null, `fixture check: the persistent lead L4 shows its time and has no ⋮: ${JSON.stringify(l4)}`).toBe(true);
       expect(rows.some((r) => r.kind === 'section' && r.rollup), 'fixture check: a section header rolls up').toBe(true);
       expect(rows.some((r) => r.badge), 'fixture check: an unread row shows its badge').toBe(true);
     }
