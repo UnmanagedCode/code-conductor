@@ -73,7 +73,22 @@ export async function layoutFlow({ page }: Args): Promise<void> {
   await m.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(filter(page), 'the filter stays after scrolling to the bottom').toBeVisible();
   const fb = await boxOf(filter(page), 'the filter');
-  expect(fb.y - mb.y, 'the filter is at the menu\'s top').toBeLessThan(12);
+  expect(fb.y >= mb.y - 0.5 && fb.y - mb.y < 12, `the filter is at the menu's top, not scrolled out of it (offset ${fb.y - mb.y})`).toBe(true);
+  // The strip above the filter (inside the border, over the menu's padding) belongs to the filter's wrapper, never to a row scrolling under it.
+  const leaks = await m.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const out: string[] = [];
+    for (let top = 40; top <= 160; top += 5) {
+      el.scrollTop = top;
+      for (const dy of [1.5, 2.5, 3.5, 4.5]) {
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + dy);
+        if (hit?.closest('[data-app-id], [data-app-pin], [data-slot="dropdown-menu-label"], [data-slot="dropdown-menu-separator"]')) out.push(`scrollTop ${top}, ${dy}px below the menu's top: ${hit.outerHTML.slice(0, 80)}`);
+      }
+    }
+    return out;
+  });
+  expect(leaks, 'no scrolled content shows or is hit above the sticky filter').toEqual([]);
+  await m.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   const last = await boxOf(m.locator('[data-app-id]').last(), 'the last entry');
   expect(last.y >= mb.y && bottom(last) <= bottom(mb) + 0.5, 'the last entry is visible').toBe(true);
   await m.evaluate((el) => { el.scrollTop = 0; });
@@ -81,7 +96,7 @@ export async function layoutFlow({ page }: Args): Promise<void> {
   const long = entry(page, LONG_ID);
   await long.scrollIntoViewIfNeeded();
   expect(inside(await boxOf(long, 'the long row'), mb), 'the long row stays inside the menu').toBe(true);
-  expect(await long.locator('span.truncate').evaluate((el) => el.scrollWidth > el.clientWidth), 'the long label is ellipsized').toBe(true);
+  expect(await long.locator('span.truncate').evaluate((el) => [el.scrollWidth > el.clientWidth, getComputedStyle(el).textOverflow]), 'the long label overflows and is ellipsized').toEqual([true, 'ellipsis']);
 
   for (const id of ['app-00', 'app-05', LONG_ID]) {
     const e = entry(page, id);
@@ -92,6 +107,17 @@ export async function layoutFlow({ page }: Args): Promise<void> {
     const pb = await boxOf(pin, `${id} pin`);
     expect(inside(pb, eb), `${id}: the pin button is inside its row`).toBe(true);
     expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('button')?.getAttribute('data-app-pin'), [pb.x + pb.width / 2, pb.y + pb.height / 2] as const), `${id}: a click at the pin's centre hits it`).toBe(id);
+  }
+
+  // The pin shows on hover and on a coarse pointer, and is hidden at rest otherwise: the computed opacity, since Playwright counts opacity 0 as visible.
+  const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  const opacity = () => m.locator('[data-app-pin="app-05"]').evaluate((el) => getComputedStyle(el).opacity);
+  await page.mouse.move(1, 1);
+  if (coarse) expect(await opacity(), 'a coarse pointer shows the pin at rest').toBe('1');
+  else {
+    expect(await opacity(), 'the pin is hidden at rest').toBe('0');
+    await entry(page, 'app-05').hover();
+    expect(await opacity(), 'hovering its row shows the pin').toBe('1');
   }
 
   const groups = m.getByRole('group');
@@ -118,6 +144,7 @@ export async function focusFlow({ page }: Args): Promise<void> {
     await expect(page).toHaveURL(/#plugin\/app-07\//);
   } else {
     await expect(filter(page)).not.toBeFocused();
+    expect(await page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null), 'focus is inside the menu').toBe(true);
     expect(await filter(page).evaluate((el) => parseFloat(getComputedStyle(el).fontSize)), 'field text is at least 16px').toBeGreaterThanOrEqual(16);
   }
 }

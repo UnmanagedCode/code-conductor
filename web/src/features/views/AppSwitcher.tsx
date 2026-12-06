@@ -110,7 +110,7 @@ function AppsMenuBody({ s, filterRef }: { s: Switcher; filterRef: React.RefObjec
   };
   return (
     <div ref={bodyRef}>
-      <div className="sticky top-0 z-10 -mx-1 -mt-1 bg-popover p-1">
+      <div className="sticky top-0 z-10 -mx-1 bg-popover p-1">
         <Input
           ref={filterRef}
           value={query}
@@ -166,7 +166,7 @@ function AppsMenuBody({ s, filterRef }: { s: Switcher; filterRef: React.RefObjec
                     title="Pin (Alt+P)"
                     onPointerDown={(e) => e.preventDefault()}
                     onClick={() => togglePin(p.id)}
-                    className={cn('absolute right-1 flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent-foreground/10 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100', pinned ? 'opacity-100' : 'opacity-0')}
+                    className={cn('absolute right-1 flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent-foreground/10 hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100', pinned ? 'opacity-100' : 'opacity-0')}
                   >
                     <PinIcon className={cn('size-3.5', pinned && 'fill-current')} />
                   </button>
@@ -192,7 +192,8 @@ function SwitcherMenu({ s, open, onOpenChange, triggerProps, children }: {
       <DropdownMenuTrigger asChild {...triggerProps}>{children}</DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="w-56 max-w-(--radix-dropdown-menu-content-available-width)"
+        className="w-56 max-w-(--radix-dropdown-menu-content-available-width) pt-0"
+        // No top padding: the filter's sticky wrapper brings its own, so it covers the whole strip above the filter while content scrolls.
         // A touch device keeps Radix's focus on the content: focusing the filter would raise the on-screen keyboard. Focus moves inside the content, so the trap still arms.
         onOpenAutoFocus={(e) => { if (!coarse) { e.preventDefault(); filterRef.current?.focus(); } }}
       >
