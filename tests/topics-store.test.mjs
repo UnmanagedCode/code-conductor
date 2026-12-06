@@ -120,19 +120,28 @@ test('a failed session-record read prunes nothing and logs the skip', async () =
   assert.deepEqual(Object.keys(reload().members), [GONE]);
 });
 
-test('a corrupt file is moved aside with its bytes intact and the document starts empty', async () => {
-  await fs.mkdir(orchStoreRoot(), { recursive: true });
-  const bytes = '{"version":1,"topics":[{"id":"bad"}';
-  await fs.writeFile(file(), bytes);
-  const origWarn = console.warn;
-  console.warn = () => {};
-  try { assert.deepEqual(reload(), { topics: [], members: {} }); }
-  finally { console.warn = origWarn; }
-  const aside = (await fs.readdir(orchStoreRoot())).filter(n => n.startsWith('topics.json.corrupt-'));
-  assert.equal(aside.length, 1);
-  assert.equal(await fs.readFile(path.join(orchStoreRoot(), aside[0]), 'utf8'), bytes);
-  await assert.rejects(fs.access(file()));
-});
+// Invariant (each row): a file parseDoc rejects is moved aside byte-for-byte, the
+// document starts empty, and topics.json is gone — for unparseable JSON and for
+// valid JSON that is not a current topics document alike.
+const NOT_A_DOC = [
+  ['invalid JSON', '{"version":1,"topics":[{"id":"bad"}'],
+  ['a topic missing its color', JSON.stringify({ version: 1, topics: [{ id: 't_aaaa', name: 'A' }], members: {} })],
+  ['an unknown version', JSON.stringify({ version: 2, topics: [], members: {} })],
+];
+for (const [label, bytes] of NOT_A_DOC) {
+  test(`a file holding ${label} is moved aside with its bytes intact and the document starts empty`, async () => {
+    await fs.mkdir(orchStoreRoot(), { recursive: true });
+    await fs.writeFile(file(), bytes);
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try { assert.deepEqual(reload(), { topics: [], members: {} }); }
+    finally { console.warn = origWarn; }
+    const aside = (await fs.readdir(orchStoreRoot())).filter(n => n.startsWith('topics.json.corrupt-'));
+    assert.equal(aside.length, 1);
+    assert.equal(await fs.readFile(path.join(orchStoreRoot(), aside[0]), 'utf8'), bytes);
+    await assert.rejects(fs.access(file()));
+  });
+}
 
 test('two parallel creates both persist', async () => {
   const [a, b] = await Promise.all([createTopic({ name: 'A', color: 'orange' }), createTopic({ name: 'B', color: 'teal' })]);
