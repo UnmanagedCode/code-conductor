@@ -91,14 +91,15 @@ describe('what the items do', () => {
     ]);
   });
 
-  it('Delete topic… confirms with the conductor count (live, parked and inactive) and sends DELETE only on confirm', async () => {
-    // Invariant: the confirm names how many conductors move to Other; cancelling sends nothing.
+  it('Delete topic… confirms with the conductor count (live, parked and inactive), naming the inactive, and sends DELETE only on confirm', async () => {
+    // Invariant: the confirm names how many conductors move to Other and how many of them are inactive (the ones the
+    // header count leaves out); cancelling sends nothing.
     withDoc({ topics: [A, B, C], members: { l: { topic: B.id, parked: false }, p: { topic: B.id, parked: true }, i: { topic: B.id, parked: false } } });
     seed({ instances: [conductor('l'), conductor('p')], conductSessions: [{ sessionId: 'i', lastActivity: 1 }] });
     await renderSidebar();
     await pickRowMenuItem(head(B.id), MENU, 'Delete topic…');
     const confirm = screen.getByRole('dialog', { name: 'Delete topic "Beta"?' });
-    expect(confirm.textContent).toContain('Its 3 conductors move to Other.');
+    expect(confirm.textContent).toContain('Its 3 conductors (1 inactive) move to Other.');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
     await settle();
     expect(writes()).toEqual([]);
@@ -106,6 +107,18 @@ describe('what the items do', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete' })); });
     await settle();
     expect(writes()).toEqual([['DELETE', `/api/topics/${B.id}`, null]]);
+  });
+
+  it('Delete topic… names no inactive count when the topic has no inactive conductor', async () => {
+    // Invariant: the inactive clause appears only when an inactive conductor is filed under the topic.
+    withDoc({ topics: [A, B, C], members: { l: { topic: B.id, parked: false }, p: { topic: B.id, parked: true } } });
+    seed({ instances: [conductor('l'), conductor('p')] });
+    await renderSidebar();
+    await pickRowMenuItem(head(B.id), MENU, 'Delete topic…');
+    const confirm = screen.getByRole('dialog', { name: 'Delete topic "Beta"?' });
+    expect(confirm.textContent).toContain('Its 2 conductors move to Other.');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+    await settle();
   });
 
   it('deleting the topic that is the scope falls back to All', async () => {

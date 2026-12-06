@@ -203,13 +203,14 @@ function TopicMenu({ m, section }: { m: SidebarModel; section: Section }) {
   const list = m.topics.topics;
   const i = list.findIndex((t) => t.id === section.key);
   const topic = list[i];
+  const inactive = countInactive(m, topic.id);
   return (
     <RowMenu label="Topic menu">
       <DropdownMenuItem onSelect={() => openTopicDialog(topic.id)}><PencilIcon />Edit topic…</DropdownMenuItem>
       {i > 0 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, -1)}><ArrowUpIcon />Move up</DropdownMenuItem>}
       {i < list.length - 1 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, 1)}><ArrowDownIcon />Move down</DropdownMenuItem>}
       <DropdownMenuSeparator />
-      <DropdownMenuItem variant="destructive" onSelect={() => void deleteTopicConfirmed(topic, section.live.length + section.parked.length + countInactive(m, topic.id))}>
+      <DropdownMenuItem variant="destructive" onSelect={() => void deleteTopicConfirmed(topic, section.live.length + section.parked.length + inactive, inactive)}>
         <Trash2Icon />Delete topic…
       </DropdownMenuItem>
     </RowMenu>

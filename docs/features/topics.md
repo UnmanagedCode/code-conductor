@@ -56,7 +56,7 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
   | **Archive session (keeps history)** | a conductor that is not live | the archive of [sessions.md → Close](sessions.md) |
 
   No pick opens the conductor.
-- **Topic menu** (⋯ on a topic section header, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors move to Other.`, counting its live, parked and inactive conductors).
+- **Topic menu** (⋯ on a topic section header, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming the conductors in the Inactive group that the header count leaves out, appears only when there are any).
 - **Topic dialog** — **New topic** (from the switcher) or **Edit topic <name>**: a name field and a colour swatch group; a new topic starts on the first colour no topic uses. Edit sends only the changed fields, and nothing when none changed. A refusal (`TOPIC_NAME_TAKEN`, …) shows in the form. Creating a topic makes it the active scope.
 
 ### Drag

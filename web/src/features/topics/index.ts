@@ -47,11 +47,14 @@ export async function updateTopic(id: string, patch: { name?: string; color?: st
   finally { await refreshTopics(); }
 }
 
-/** Deletes a topic after a confirm naming how many conductors move to Other. */
-export async function deleteTopicConfirmed(topic: Topic, count: number): Promise<void> {
+/**
+ * Deletes a topic after a confirm naming how many conductors move to Other: `count` in all, of which `inactive` sit in
+ * the Inactive group rather than under the section header, so the confirm names them when there are any.
+ */
+export async function deleteTopicConfirmed(topic: Topic, count: number, inactive: number): Promise<void> {
   const ok = await confirmDialog({
     title: `Delete topic "${topic.name}"?`,
-    description: `Its ${count} conductor${count === 1 ? '' : 's'} move to Other.`,
+    description: `Its ${count} conductor${count === 1 ? '' : 's'}${inactive > 0 ? ` (${inactive} inactive)` : ''} move${count === 1 ? 's' : ''} to Other.`,
     confirmLabel: 'Delete',
     destructive: true,
   });
