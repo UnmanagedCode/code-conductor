@@ -30,7 +30,11 @@ export const railX = (d: number) => slotX(d) - GAP1;
 /** A depth-`d` row's chevron hit box left edge: 8px left of the chevron column. */
 export const chevX = (d: number) => slotX(d) - GAP1 - CHEV - 8;
 
-/** A row's fold control: a 24px box (32px on touch) whose own box is its hit area, over the chevron column. No tooltip. */
+/**
+ * A row's fold control: a 24px box whose own box is its hit area, over the chevron column; 32px tall on touch, and 32px
+ * wide too below depth 0 (at depth 0 the column starts at the list's edge, so a wider box would leave the sidebar or
+ * reach into the slot). No tooltip.
+ */
 export function Chevron({ depth, open, onToggle, label }: { depth: number; open: boolean; onToggle: () => void; label: string }) {
   return (
     <button
@@ -42,7 +46,8 @@ export function Chevron({ depth, open, onToggle, label }: { depth: number; open:
       className={cn(
         'absolute top-1 z-[3] flex size-6 items-center justify-center pl-2 text-muted-foreground transition-colors hover:text-foreground',
         // Chromium's touch adjustment weighs an element's own box, so the box itself grows on touch.
-        'pointer-coarse:top-0 pointer-coarse:-ml-2 pointer-coarse:h-8 pointer-coarse:w-8 pointer-coarse:pl-4',
+        'pointer-coarse:top-0 pointer-coarse:h-8',
+        depth > 0 && 'pointer-coarse:-ml-2 pointer-coarse:w-8 pointer-coarse:pl-4',
         FOCUS_GLYPH,
       )}
       data-chevron

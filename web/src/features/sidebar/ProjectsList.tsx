@@ -227,6 +227,7 @@ export function ProjectItem({ ctx, project: p, banded }: { ctx: Ctx; project: Pr
     }
   }
   const allInstances = ctx.m.instances.filter((i) => i.project === p.name);
+  const sticky = open && kids.length > 0;
   return (
     <li data-project={p.name}>
       <ProjectRow
@@ -235,8 +236,9 @@ export function ProjectItem({ ctx, project: p, banded }: { ctx: Ctx; project: Pr
         rollup={<PlaceRollUp r={rollup} />}
         menu={<ProjectMenu project={p} instanceCount={allInstances.length} />}
         highlight={ctx.tf.active ? ctx.tf.tokens : undefined}
-        sticky={open && kids.length > 0}
-        className={banded ? 'top-8' : 'top-0'}
+        sticky={sticky}
+        // The offset only on a sticky row: on a relative one it would shift the row out of its own list item.
+        className={sticky ? (banded ? 'top-8' : 'top-0') : undefined}
       />
       <TreeKids depth={0} items={kids} />
     </li>

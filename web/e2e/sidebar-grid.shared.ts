@@ -187,7 +187,8 @@ const near = (a: number, b: number, tol = 0.5) => Math.abs(a - b) <= tol;
 
 // Invariant: one indent grid in both tabs: every row's slot starts SLOT0 + STEP·depth right of its list, so a child's
 // slot sits under its parent's text; and one right gutter: every time cell and roll-up ends on one x, except where a
-// notice puts the row's ⋮ in its own column, which then ends on that x; a badge ends BADGE_GAP left of its time.
+// notice puts the row's ⋮ in its own column on a pointer device, which then ends on that x; a badge ends BADGE_GAP left
+// of its time.
 export async function gridFlow({ page }: Ctx): Promise<void> {
   test.setTimeout(120_000);
   const s = seedOf();
@@ -199,7 +200,8 @@ export async function gridFlow({ page }: Ctx): Promise<void> {
     expect(new Set(rows.map((r) => r.depth)).size, `fixture check: ${tab} spans several depths`).toBeGreaterThan(2);
     for (const r of rows) expect.soft(r.lead, `the slot on the grid: ${ctx(r)}`).toBeCloseTo(SLOT0 + STEP * r.depth, 0);
     for (const r of rows) expect.soft(r.text.x, `the text one step right of the slot: ${ctx(r)}`).toBeCloseTo(SLOT0 + STEP * (r.depth + 1), 0);
-    const column = (r: RowGeo) => r.act?.mode === 'column';
+    // On touch every ⋮ is a column, so the times and roll-ups alone share the gutter; on a pointer device a notice's column ⋮ ends on it.
+    const column = (r: RowGeo) => !touch() && r.act?.mode === 'column';
     const ends = rows.filter((r) => !column(r)).flatMap((r) => [r.time?.r, r.rollup?.r].filter((x): x is number => x !== undefined));
     expect(ends.length, `fixture check: ${tab} has times and roll-ups`).toBeGreaterThan(4);
     const gutter = ends[0];
@@ -211,6 +213,27 @@ export async function gridFlow({ page }: Ctx): Promise<void> {
       if (r.time) expect.soft(near(r.time.r, gutter), `the time ends on the gutter (${gutter}): ${ctx(r)}`).toBe(true);
       if (r.rollup) expect.soft(near(r.rollup.r, gutter), `the roll-up ends on the gutter (${gutter}): ${ctx(r)}`).toBe(true);
       if (r.badge && r.time) expect.soft(near(r.badge.r, r.time.l - BADGE_GAP), `the badge ends ${BADGE_GAP}px before its time: ${ctx(r)}`).toBe(true);
+    }
+    if (tab === 'projects') {
+      // A project row, open or closed, sticky or not, lies inside its own list item: never drawn over the next one.
+      const list = await open(page, s);
+      const fold = list.locator(`li[data-project="${s.G}-z00"] > [data-project-row] > [data-chevron]`);
+      await fold.click();
+      await expect(fold).toHaveAttribute('aria-expanded', 'false');
+      const { spills, closed } = await list.evaluate((root) => {
+        const items = [...root.querySelectorAll('li[data-project]')];
+        const spills = items.flatMap((li) => {
+          const row = li.querySelector(':scope > [data-project-row]');
+          if (!row) return [];
+          const l = li.getBoundingClientRect();
+          const r = row.getBoundingClientRect();
+          return r.top < l.top - 0.5 || r.bottom > l.bottom + 0.5 ? [`${li.getAttribute('data-project')}: row ${r.top}–${r.bottom} in item ${l.top}–${l.bottom}`] : [];
+        });
+        const closed = items.filter((li) => li.querySelector(':scope > [data-project-row] > [data-chevron][aria-expanded="false"]')).length;
+        return { spills, closed };
+      });
+      expect(closed, 'fixture check: a closed project row is listed').toBeGreaterThan(0);
+      expect(spills, 'every project row lies inside its list item').toEqual([]);
     }
     if (tab === 'conductors') {
       expect(rows.some((r) => r.kind === 'section' && r.rollup), 'fixture check: a section header rolls up').toBe(true);
@@ -269,10 +292,13 @@ export async function hitAreaFlow({ page }: Ctx): Promise<void> {
   if (!touch()) return;
   const hash = () => page.evaluate(() => location.hash);
   const startHash = await hash();
-  for (const x of [c.x + 3, c.x + c.width - 3]) {
+  for (const edge of ['left', 'right'] as const) {
+    // Measured before each tap: the first tap folds the row.
+    const now = (await chevron.boundingBox())!;
+    const x = edge === 'left' ? now.x + 3 : now.x + now.width - 3;
     const was = await chevron.getAttribute('aria-expanded');
-    await page.touchscreen.tap(x, c.y + c.height / 2);
-    await expect(chevron, `a tap at x=${x} toggles the project row`).toHaveAttribute('aria-expanded', was === 'true' ? 'false' : 'true');
+    await page.touchscreen.tap(x, now.y + now.height / 2);
+    await expect(chevron, `a tap 3px inside the ${edge} edge (x=${x}, ${JSON.stringify(now)}) toggles the project row`).toHaveAttribute('aria-expanded', was === 'true' ? 'false' : 'true');
     expect(await hash(), 'the tap opens no session').toBe(startHash);
   }
 }
