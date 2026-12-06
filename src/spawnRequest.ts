@@ -140,8 +140,15 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
   });
   if (typeof topic === 'string') {
     // A fresh launch mints the public id before create() resolves.
-    if (inst.sessionId) await setTopicMember(inst.sessionId, { topic });
-    else console.warn(`spawnFromBody: instance ${inst.id} has no sessionId after create(); topic ${topic} not recorded`);
+    // A topic deleted while create() ran leaves the conductor in Other: the spawn
+    // itself succeeded, so it still answers success.
+    if (inst.sessionId) {
+      try { await setTopicMember(inst.sessionId, { topic }); }
+      catch (e) {
+        if ((e as { code?: unknown }).code !== 'TOPIC_NOT_FOUND') throw e;
+        console.warn(`spawnFromBody: topic ${topic} was deleted during the spawn of ${inst.sessionId}; it stays in Other`);
+      }
+    } else console.warn(`spawnFromBody: instance ${inst.id} has no sessionId after create(); topic ${topic} not recorded`);
   }
   return inst;
 }

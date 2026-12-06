@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { bootServer, api, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { newConductorSpawnBody } from '../shared/newConductor.ts';
 import { spawnFromBody } from '../src/spawnRequest.ts';
-import { createTopic, readTopics, _resetTopicsCacheForTest } from '../src/topics.ts';
+import { createTopic, deleteTopic, readTopics, _resetTopicsCacheForTest } from '../src/topics.ts';
 
 const SCENARIO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'scenario-basic.json');
 
@@ -36,6 +36,21 @@ test('a spawn with no topic writes no member', async () => {
   const inst = await spawnFromBody(server.instances, newConductorSpawnBody('code'));
   assert.ok(inst.sessionId);
   assert.deepEqual(readTopics().members, {});
+});
+
+test('a topic deleted while create() runs leaves the conductor in Other and the spawn still succeeds', async () => {
+  const t = await createTopic({ name: 'A', color: 'orange' });
+  const spawned = { id: 'i-race', sessionId: 'cccccccc-0000-4000-8000-000000000003' };
+  const manager = { create: async () => { await deleteTopic(t.id); return spawned; } };
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...a) => { warns.push(a.join(' ')); };
+  let inst;
+  try { inst = await spawnFromBody(manager, newConductorSpawnBody('code', t.id)); }
+  finally { console.warn = origWarn; }
+  assert.equal(inst, spawned);
+  assert.deepEqual(readTopics().members, {});
+  assert.ok(warns.some(w => w.includes(t.id) && w.includes(spawned.sessionId)), JSON.stringify(warns));
 });
 
 test('an unknown topic is refused 404 before any spawn', async () => {
