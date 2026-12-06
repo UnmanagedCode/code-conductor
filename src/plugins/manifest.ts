@@ -97,6 +97,7 @@ export interface PluginFrontend {
   navLabel: string;
   keepAlive: boolean;
   icon?: PluginIconName;
+  category?: string;
 }
 
 export interface PluginMcpTool {
@@ -152,10 +153,10 @@ export type ManifestSource = { type: 'main' } | { type: 'worktree'; name: string
 
 export type ReadManifestResult =
   | null
-  | { manifest: PluginManifest }
+  | { manifest: PluginManifest; warnings: string[] }
   | { errors: string[]; incompatible?: boolean; id?: string };
 
-// Result: null (no manifest file) | { manifest } | { errors, incompatible? }
+// Result: null (no manifest file) | { manifest, warnings } | { errors, incompatible? }
 // `system` is the System the checkout lives on. A plugin lives in a PROJECT, so
 // its manifest and its fragment files are project-scoped I/O and must be read
 // through the project's System: a bare local read against a remote project's
@@ -181,7 +182,7 @@ export async function readManifest(system: System, dir: string): Promise<ReadMan
     if (fileErrors.length > 0) return { errors: fileErrors, id: result.manifest.id };
     const withBodies = await readPlaybookBodies(system, dir, result.manifest);
     if ('errors' in withBodies) return { errors: withBodies.errors, id: result.manifest.id };
-    return { manifest: withBodies.manifest };
+    return { manifest: withBodies.manifest, warnings: result.warnings };
   }
   return result;
 }
@@ -271,7 +272,8 @@ export function validateManifest(json: unknown): ReadManifestResult {
   }
 
   const backend = validateBackend(raw.backend, errors);
-  const frontend = validateFrontend(raw.frontend, backend, raw.name, errors);
+  const warnings: string[] = [];
+  const frontend = validateFrontend(raw.frontend, backend, raw.name, errors, warnings);
   const mcp = validateMcp(raw.mcp, backend, errors);
   const conventions = validateConventions(raw.conventions, errors);
   const roles = validateRoles(raw.roles, errors);
@@ -299,6 +301,7 @@ export function validateManifest(json: unknown): ReadManifestResult {
       ...(menuItems ? { menuItems } : {}),
       ...(handles ? { handles } : {}),
     },
+    warnings,
   };
 }
 
@@ -777,7 +780,7 @@ function validateBackend(b: unknown, errors: string[]): PluginBackend | null {
   };
 }
 
-function validateFrontend(f: unknown, backend: PluginBackend | null, name: unknown, errors: string[]): PluginFrontend | null {
+function validateFrontend(f: unknown, backend: PluginBackend | null, name: unknown, errors: string[], warnings: string[]): PluginFrontend | null {
   if (f === undefined) return null;
   if (typeof f !== 'object' || f === null || Array.isArray(f)) {
     errors.push("'frontend' must be an object");
@@ -786,7 +789,7 @@ function validateFrontend(f: unknown, backend: PluginBackend | null, name: unkno
   const rec = f as Record<string, unknown>;
   if (!backend) errors.push("'frontend' requires 'backend'");
   for (const k of Object.keys(rec)) {
-    if (!['path', 'navLabel', 'keepAlive', 'icon'].includes(k)) errors.push(`unknown key 'frontend.${k}'`);
+    if (!['path', 'navLabel', 'keepAlive', 'icon', 'category'].includes(k)) errors.push(`unknown key 'frontend.${k}'`);
   }
   if (rec.path !== undefined && (typeof rec.path !== 'string' || !rec.path.startsWith('/'))) {
     errors.push("'frontend.path' must be a path starting with '/'");
@@ -797,13 +800,23 @@ function validateFrontend(f: unknown, backend: PluginBackend | null, name: unkno
   if (rec.keepAlive !== undefined && typeof rec.keepAlive !== 'boolean') {
     errors.push("'frontend.keepAlive' must be a boolean");
   }
-  const icon = typeof rec.icon === 'string' && (PLUGIN_ICONS as readonly string[]).includes(rec.icon) ? (rec.icon as PluginIconName) : undefined;
-  if (rec.icon !== undefined && icon === undefined) errors.push(`'frontend.icon' must be one of: ${PLUGIN_ICONS.join(', ')}`);
+  let icon: PluginIconName | undefined;
+  if (rec.icon !== undefined) {
+    if (typeof rec.icon !== 'string' || rec.icon.trim() === '') errors.push("'frontend.icon' must be a non-empty string");
+    else if ((PLUGIN_ICONS as readonly string[]).includes(rec.icon)) icon = rec.icon as PluginIconName;
+    else warnings.push(`'frontend.icon' "${rec.icon}" is not a built-in icon of this cc; the generic plug is shown`);
+  }
+  let category: string | undefined;
+  if (rec.category !== undefined) {
+    if (typeof rec.category !== 'string' || rec.category.trim() === '') errors.push("'frontend.category' must be a non-empty string");
+    else category = rec.category.trim().replace(/\s+/g, ' ');
+  }
   return {
     path: typeof rec.path === 'string' ? rec.path : '/',
     navLabel: typeof rec.navLabel === 'string' && rec.navLabel.trim() !== '' ? rec.navLabel.trim() : (typeof name === 'string' ? name.trim() : ''),
     keepAlive: rec.keepAlive === true,
     ...(icon !== undefined ? { icon } : {}),
+    ...(category !== undefined ? { category } : {}),
   };
 }
 

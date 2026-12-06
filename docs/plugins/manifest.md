@@ -17,7 +17,8 @@
     "path": "/",                // default "/"
     "navLabel": "Hub",          // default = name
     "keepAlive": false,         // default false; true ⇒ the page keeps running after the user leaves the view — see "Frontend keep-alive"
-    "icon": "square-kanban"     // optional; one of PLUGIN_ICONS (shared/pluginIcons.ts); absent ⇒ generic plug
+    "icon": "square-kanban",    // optional; a name in PLUGIN_ICONS (shared/pluginIcons.ts); absent or unknown ⇒ generic plug
+    "category": "Planning"      // optional; free-form Apps-menu group, e.g. "Planning"; absent ⇒ the Other group
   },
   "mcp": {                      // OPTIONAL, requires backend
     "endpoint": "/api/mcp",     // single POST endpoint on the child
@@ -233,7 +234,11 @@ const worktree = q.get('ccWorktree'); // null for a project item
 | `absPath` | absolute on `system` |
 | `line`, `endLine`, `col`, `endCol` | the link's selection, `null` when absent |
 
-**Frontend icon (`frontend.icon`).** OPTIONAL; one of `PLUGIN_ICONS` (`shared/pluginIcons.ts`, lucide kebab names; the web maps them in `web/src/features/views/PluginIcon.tsx`). Any other value (an unlisted name, a non-string, `""`) pushes `'frontend.icon' must be one of: <PLUGIN_ICONS joined by ", ">` and marks the plugin `invalid`. It rides the row as **`icon`** (`null` unless the entry is `ok` and declares one, as for `menuItems`) and is shown on the plugin's app-switcher entry and its row ⋮ entries; absent ⇒ `PlugIcon`.
+**Frontend icon (`frontend.icon`).** OPTIONAL. The single source of the names is `PLUGIN_ICONS` in `shared/pluginIcons.ts` (lucide kebab names; the web maps them in `web/src/features/views/PluginIcon.tsx`). A known name is kept. An unknown non-empty string loads: the plugin stays usable, the normalized frontend has no `icon`, and the manifest records the warning `'frontend.icon' "<name>" is not a built-in icon of this cc; the generic plug is shown`. A non-string, `""` or whitespace-only value pushes `'frontend.icon' must be a non-empty string` and marks the plugin `invalid`. The icon rides the row as **`icon`** (`null` unless the entry is `ok` and names a known icon, as for `menuItems`) and is shown on the plugin's app-switcher entry and its row ⋮ entries; absent ⇒ `PlugIcon`. The warning rides the row as **`warnings`** (see [rest.md](rest.md) → `GET /api/plugins`) and shows under the plugin's row in Settings → Plugins.
+
+**Frontend category (`frontend.category`).** OPTIONAL, free-form: cc owns no category list. A string that is non-empty after `trim()`; runs of internal whitespace collapse to one space (`'  Dev   tools '` → `Dev tools`). Anything else (`""`, whitespace only, a non-string) pushes `'frontend.category' must be a non-empty string` and marks the plugin `invalid`. Absent ⇒ the normalized frontend has no `category`. It rides the row as **`category`** (`null` unless the entry is `ok` and declares one, as for `icon`). The Apps menu groups entries by it, folding case (`Planning` and `planning` are one group); see [features/plugins.md](../features/plugins.md) → App switcher. It lives under `frontend` because it describes the Apps-menu entry; a top-level `category` is an unknown key (`unknown key 'category'`).
+
+**Forward compatibility.** A cc that predates `frontend.category` refuses it (`unknown key 'frontend.category'`, state `invalid`), and a cc that predates the unknown-icon tolerance refuses an icon name it does not list. A manifest that declares either needs a cc that knows it.
 
 **Frontend keep-alive (`frontend.keepAlive`).** OPTIONAL boolean, default `false`; any other type (`"true"`, `1`, `null`) pushes `'frontend.keepAlive' must be a boolean` and marks the plugin `invalid`. It rides the row as **`frontendKeepAlive`** (a store-only row, whose manifest is `null`, reads `false`); `pluginFrames` (`web/src/features/views/plugins.ts`) reads it off the `GET /api/plugins/:id/status` it already makes before every first load.
 

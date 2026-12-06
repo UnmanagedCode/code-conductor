@@ -99,6 +99,8 @@ interface PluginEntry {
   manifestSource?: ManifestSource;
   discoveryState: 'ok' | 'invalid' | 'incompatible' | 'conflict';
   errors: string[];
+  // Non-fatal manifest findings; empty unless the entry is `ok`.
+  warnings: string[];
 }
 
 // The slice of a PluginEntry that active-version resolution reads. Named
@@ -275,17 +277,17 @@ export function createPluginHost(opts: {
           id: result.id ?? null, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId,
           manifest: null, manifestSource,
           discoveryState: result.incompatible ? 'incompatible' : 'invalid',
-          errors: result.errors,
+          errors: result.errors, warnings: [],
         });
         continue;
       }
       const m = result.manifest;
       const existing = nextById.get(m.id);
       if (existing) {
-        next.push({ id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'conflict', errors: [`duplicate id '${m.id}' — already provided by project '${existing.project}'`] });
+        next.push({ id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'conflict', errors: [`duplicate id '${m.id}' — already provided by project '${existing.project}'`], warnings: [] });
         continue;
       }
-      const entry: PluginEntry = { id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'ok', errors: [] };
+      const entry: PluginEntry = { id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'ok', errors: [], warnings: result.warnings };
       next.push(entry);
       nextById.set(m.id, entry);
     }
@@ -614,7 +616,9 @@ export function createPluginHost(opts: {
       if (!result) throw httpError(400, `no ${path.basename(cwd)}/conductor.plugin.json in the active checkout`);
       if ('errors' in result) throw httpError(400, `manifest in active checkout is invalid: ${result.errors.join('; ')}`);
       if (result.manifest.id !== id) throw httpError(400, `manifest id '${result.manifest.id}' in active checkout does not match plugin '${id}'`);
+      // The manifest and the warnings read from it change together: the row's icon, category and warnings all come from this one read.
       entry.manifest = result.manifest;
+      entry.warnings = result.warnings;
       // Not covered by the contributions.invalidate() at the top of this body:
       // the manifest is REASSIGNED here, ten lines later, and its `conventions`
       // list is exactly what conventions() reads.
@@ -816,6 +820,7 @@ export function createPluginHost(opts: {
       errors: [reason
         ? `project '${reg.project}' did not resolve at the last discovery scan, so its manifest was not read: ${reason}. Rescan to retry.`
         : 'project or manifest no longer present'],
+      warnings: [],
     });
   }
 

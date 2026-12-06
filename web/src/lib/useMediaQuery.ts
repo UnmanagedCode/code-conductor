@@ -4,6 +4,9 @@ import * as React from 'react';
 // drawer into a sidebar column; it must change with any `--breakpoint-md` override.
 export const WIDE_QUERY = '(min-width: 48rem)';
 
+/** A touch-first device: its primary pointer is coarse. The one source of that query. */
+export const COARSE_QUERY = '(pointer: coarse)';
+
 /** Whether the media query matches; re-renders when it starts or stops matching. */
 export function useMediaQuery(query: string): boolean {
   const subscribe = React.useCallback((onChange: () => void) => {

@@ -52,7 +52,9 @@ function DrillProvider({ children }: { children: React.ReactNode }) {
   return <DrillContext.Provider value={drill}>{children}</DrillContext.Provider>;
 }
 
-function DropdownMenuContent({ className, sideOffset = 6, children, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+// `onOpenAutoFocus` reaches Radix's menu content at runtime but is left out of DropdownMenu.Content's type; the app switcher moves focus to its filter through it.
+type ContentProps = React.ComponentProps<typeof DropdownMenuPrimitive.Content> & { onOpenAutoFocus?: (event: Event) => void };
+function DropdownMenuContent({ className, sideOffset = 6, children, ...props }: ContentProps) {
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content data-slot="dropdown-menu-content" sideOffset={sideOffset} className={cn(menuSurface, scrollInViewport, className)} {...props}>

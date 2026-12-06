@@ -12,6 +12,7 @@ import type { Instance } from '@/state/types';
 import { uiStore } from '@/app/ui';
 import { closeDock } from '../dock';
 import { pluginFrames, type PluginRow } from '../plugins';
+import { APP_PINS_STORAGE_KEY, APP_RECENTS_STORAGE_KEY, appPrefsStore, readAppPrefs } from '../appPrefs';
 
 export type StatusRow = { state?: string; enabled?: boolean; frontendKeepAlive?: boolean };
 /** A status read's answer: a row, an HTTP error status, a rejected fetch, or a 200 whose body does not parse. */
@@ -83,6 +84,9 @@ export function resetHost(url = '/') {
   net.heldStatus = {};
   net.links = {};
   net.linkCalls = [];
+  localStorage.removeItem(APP_PINS_STORAGE_KEY);
+  localStorage.removeItem(APP_RECENTS_STORAGE_KEY);
+  appPrefsStore.set(readAppPrefs());
   vi.stubGlobal('fetch', vi.fn((url: string, opts: RequestInit = {}) => answer(url, opts.method ?? 'GET', opts.body as string | undefined)));
   history.replaceState(null, '', url);
   syncRoute();

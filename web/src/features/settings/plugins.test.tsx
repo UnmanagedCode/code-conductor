@@ -239,6 +239,20 @@ describe('Plugins → hook warnings', () => {
   });
 });
 
+describe('Plugins → manifest warnings', () => {
+  const row = (id: string, over: Partial<PluginRow>): PluginRow => ({ ...PL, id, name: id, project: id, ...over });
+  const card = (id: string) => document.querySelector(`[data-plugin="${id}"]`) as HTMLElement;
+
+  it('a row with warnings shows them on one line under it, and a row with none shows no such line', async () => {
+    // Invariant: I9
+    rows = [row('warned', { warnings: ['w1', 'w2'] }), row('clean', { warnings: [] })];
+    wrap();
+    await waitFor(() => expect(card('warned')).not.toBeNull());
+    expect(within(card('warned')).getByText('w1; w2')).toBeTruthy();
+    expect(within(card('clean')).queryByRole('status'), 'fixture check: the clean card rendered').toBeNull();
+  });
+});
+
 describe('Plugins → library', () => {
   // Each skipped drop-in is named by dir/file (telling identical basenames apart) and a skipped directory by itself, on an error-toned line.
   it('a skipped library drop-in is named in the library status line by directory and file, and a skipped directory by itself', async () => {

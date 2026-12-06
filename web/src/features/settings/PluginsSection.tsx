@@ -353,6 +353,7 @@ export function PluginsSection() {
                   </ul>
                 )}
                 {!!row.errors?.length && <Status className="mt-2" text={row.errors.join('; ')} tone="error" />}
+                {!!row.warnings?.length && <Status className="mt-2" text={row.warnings.join('; ')} tone="muted" />}
                 {row.hasBackend && !backendLocalOnly(row) && !!row.exits?.length && (
                   <div className="mt-1 text-xs break-words [overflow-wrap:anywhere] text-muted-foreground">Last exit: {exitSummary(row.exits[0])}</div>
                 )}
