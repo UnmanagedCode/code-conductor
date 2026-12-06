@@ -37,6 +37,7 @@ export interface PluginRow {
   frontendPath: string | null;
   frontendKeepAlive: boolean;
   icon: string | null;
+  category: string | null;
   hasMcp: boolean;
   conventions: Array<{ slug: string; name: string; description: string; hasScaffold: boolean }>;
   roles: Array<{ slug: string; name: string }>;
@@ -49,6 +50,8 @@ export interface PluginRow {
   gitHead: string | null;
   stale: boolean;
   errors: string[];
+  // Non-fatal manifest findings of an `ok` entry (an unknown icon name); [] otherwise.
+  warnings: string[];
   crashTail: string | null;
   // How the backend's recent runs ended, newest first (src/plugins/store.ts ExitRecord).
   exits: ExitRecord[];
@@ -65,6 +68,7 @@ export interface PluginRowInput {
     manifestSource?: ManifestSource;
     discoveryState: 'ok' | 'invalid' | 'incompatible' | 'conflict';
     errors: string[];
+    warnings: string[];
   };
   // The persisted record, the in-memory runtime state and the runtime record —
   // null when the id is unknown to that owner (or absent entirely).
@@ -127,6 +131,7 @@ export async function buildPluginRow({ entry, reg, runtime, record, exits, activ
     frontendKeepAlive: entry.manifest?.frontend?.keepAlive ?? false,
     // Gated like `menuItems`: a conflict's losing manifest shares the winner's id and `enabled`.
     icon: entry.discoveryState === 'ok' ? entry.manifest?.frontend?.icon ?? null : null,
+    category: entry.discoveryState === 'ok' ? entry.manifest?.frontend?.category ?? null : null,
     hasMcp: !!entry.manifest?.mcp,
     // Contribution metadata (slugs namespaced <plugin-id>/<slug>).
     // `hasScaffold` flags a convention whose pick triggers a one-time setup
@@ -142,6 +147,7 @@ export async function buildPluginRow({ entry, reg, runtime, record, exits, activ
     gitHead: record?.gitHead ?? null,
     stale,
     errors: entry.errors ?? [],
+    warnings: entry.discoveryState === 'ok' ? entry.warnings : [],
     crashTail: runtime?.tail ?? null,
     exits,
   };

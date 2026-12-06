@@ -291,13 +291,60 @@ test('frontend.icon absent: the normalized frontend has no icon key', () => {
   assert.equal(Object.hasOwn(r.manifest.frontend, 'icon'), false);
 });
 
-test('an unknown or non-string frontend.icon marks the manifest invalid', async (t) => {
-  for (const [label, value] of [['an unlisted name', 'kanban'], ['7', 7], ['null', null], ['true', true], ['the empty string', '']]) {
+const UNKNOWN_ICON_WARNING = `'frontend.icon' "rocket-ship" is not a built-in icon of this cc; the generic plug is shown`;
+
+test('an unknown non-empty frontend.icon loads with a warning and no icon key', () => {
+  // Invariant: I9
+  const r = validateManifest(base({ backend: { start: 'x' }, frontend: { icon: 'rocket-ship' } }));
+  assert.equal(r.errors, undefined);
+  assert.equal(Object.hasOwn(r.manifest.frontend, 'icon'), false);
+  assert.deepEqual(r.warnings, [UNKNOWN_ICON_WARNING]);
+});
+
+test('a non-string, empty or blank frontend.icon is still an error', async (t) => {
+  // Invariant: I9
+  for (const [label, value] of [['the empty string', ''], ['blanks', '  '], ['42', 42], ['null', null], ['an array', []], ['an object', {}]]) {
     await t.test(label, () => {
       const r = validateManifest(base({ backend: { start: 'x' }, frontend: { icon: value } }));
-      assert.deepEqual(r.errors, [`'frontend.icon' must be one of: ${PLUGIN_ICONS.join(', ')}`]);
+      assert.deepEqual(r.errors, ["'frontend.icon' must be a non-empty string"]);
     });
   }
+});
+
+test('a manifest with no findings has warnings: [] and a known icon adds none', () => {
+  // Invariant: I9
+  assert.deepEqual(validateManifest(base()).warnings, []);
+  assert.deepEqual(validateManifest(base({ backend: { start: 'x' }, frontend: { icon: 'package' } })).warnings, []);
+});
+
+test('frontend.category is trimmed and its inner whitespace collapsed', () => {
+  // Invariant: I1
+  const r = validateManifest(base({ backend: { start: 'x' }, frontend: { category: '  Dev \t  tools ' } }));
+  assert.equal(r.errors, undefined);
+  assert.equal(r.manifest.frontend.category, 'Dev tools');
+});
+
+test('frontend.category absent: the normalized frontend has no category key', () => {
+  // Invariant: I1
+  const r = validateManifest(base({ backend: { start: 'x' }, frontend: {} }));
+  assert.equal(r.errors, undefined);
+  assert.equal(Object.hasOwn(r.manifest.frontend, 'category'), false);
+});
+
+test('an empty, blank or non-string frontend.category marks the manifest invalid', async (t) => {
+  // Invariant: I1
+  for (const [label, value] of [['the empty string', ''], ['blanks', '   '], ['42', 42], ['null', null], ['an array', []], ['an object', {}]]) {
+    await t.test(label, () => {
+      const r = validateManifest(base({ backend: { start: 'x' }, frontend: { category: value } }));
+      assert.deepEqual(r.errors, ["'frontend.category' must be a non-empty string"]);
+    });
+  }
+});
+
+test('a top-level category is an unknown key', () => {
+  // Invariant: I1
+  const r = validateManifest(base({ category: 'Planning' }));
+  assert.deepEqual(r.errors, ["unknown key 'category'"]);
 });
 
 test('mcp normalization: timeoutMs cap at 120000; scope accepted but dropped', () => {

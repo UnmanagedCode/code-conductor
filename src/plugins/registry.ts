@@ -99,6 +99,8 @@ interface PluginEntry {
   manifestSource?: ManifestSource;
   discoveryState: 'ok' | 'invalid' | 'incompatible' | 'conflict';
   errors: string[];
+  // Non-fatal manifest findings; empty unless the entry is `ok`.
+  warnings: string[];
 }
 
 // The slice of a PluginEntry that active-version resolution reads. Named
@@ -275,17 +277,17 @@ export function createPluginHost(opts: {
           id: result.id ?? null, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId,
           manifest: null, manifestSource,
           discoveryState: result.incompatible ? 'incompatible' : 'invalid',
-          errors: result.errors,
+          errors: result.errors, warnings: [],
         });
         continue;
       }
       const m = result.manifest;
       const existing = nextById.get(m.id);
       if (existing) {
-        next.push({ id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'conflict', errors: [`duplicate id '${m.id}' — already provided by project '${existing.project}'`] });
+        next.push({ id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'conflict', errors: [`duplicate id '${m.id}' — already provided by project '${existing.project}'`], warnings: [] });
         continue;
       }
-      const entry: PluginEntry = { id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'ok', errors: [] };
+      const entry: PluginEntry = { id: m.id, project: f.project, dir: f.dir, system: f.system, remoteId: f.remoteId, manifest: m, manifestSource, discoveryState: 'ok', errors: [], warnings: result.warnings };
       next.push(entry);
       nextById.set(m.id, entry);
     }
@@ -816,6 +818,7 @@ export function createPluginHost(opts: {
       errors: [reason
         ? `project '${reg.project}' did not resolve at the last discovery scan, so its manifest was not read: ${reason}. Rescan to retry.`
         : 'project or manifest no longer present'],
+      warnings: [],
     });
   }
 

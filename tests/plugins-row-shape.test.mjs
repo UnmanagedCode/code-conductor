@@ -19,6 +19,7 @@ import { makePluginRoot, readFixtureManifest } from './plugin-helpers.mjs';
 const ROW_FIELDS = [
   'activeVersion',
   'autoStart',
+  'category',
   'conventions',
   'crashTail',
   'enabled',
@@ -47,6 +48,7 @@ const ROW_FIELDS = [
   'state',
   'system',
   'version',
+  'warnings',
 ];
 
 test('a discovered (never-enabled) row carries the full PluginRow field set', async () => {
@@ -172,6 +174,102 @@ test('icon: only the winning row of a duplicate id carries it', async () => {
     assert.equal(rows.bdup.enabled, true, 'fixture check: the conflict row reads the shared id\'s enabled flag');
     assert.equal(rows.aplug.icon, 'package', 'positive control: the winning row carries its icon');
     assert.equal(rows.bdup.icon, null);
+  } finally {
+    await host.stopAll();
+    await env.restore();
+  }
+});
+
+test('category mirrors the manifest\'s frontend.category', async () => {
+  // Invariant: I1
+  const env = await makePluginRoot();
+  const host = createPluginHost();
+  try {
+    const manifest = await readFixtureManifest();
+    manifest.frontend = { ...manifest.frontend, category: 'Planning' };
+    await env.addPluginProject('aplug', { manifest });
+    const row = await host.status('fake-plugin');
+    assert.equal(row.category, 'Planning');
+  } finally {
+    await host.stopAll();
+    await env.restore();
+  }
+});
+
+test('category is null when the manifest declares none', async () => {
+  // Invariant: I1
+  const env = await makePluginRoot();
+  const host = createPluginHost();
+  try {
+    await env.addPluginProject('aplug');
+    const row = await host.status('fake-plugin');
+    assert.equal(row.category, null);
+  } finally {
+    await host.stopAll();
+    await env.restore();
+  }
+});
+
+test('category: only the winning row of a duplicate id carries it', async () => {
+  // Invariant: I1
+  const env = await makePluginRoot();
+  const host = createPluginHost();
+  try {
+    const winner = await readFixtureManifest();
+    winner.frontend = { ...winner.frontend, category: 'Planning' };
+    const loser = await readFixtureManifest();
+    loser.frontend = { ...loser.frontend, category: 'Review' };
+    await env.addPluginProject('aplug', { manifest: winner });
+    await env.addPluginProject('bdup', { manifest: loser });
+    await host.enable('fake-plugin');
+    const rows = Object.fromEntries((await host.list()).map(r => [r.project, r]));
+    assert.equal(rows.bdup.state, 'conflict');
+    assert.equal(rows.bdup.enabled, true, 'fixture check: the conflict row reads the shared id\'s enabled flag');
+    assert.equal(rows.aplug.category, 'Planning', 'positive control: the winning row carries its category');
+    assert.equal(rows.bdup.category, null);
+  } finally {
+    await host.stopAll();
+    await env.restore();
+  }
+});
+
+const WARNING = (name) => `'frontend.icon' "${name}" is not a built-in icon of this cc; the generic plug is shown`;
+
+test('an ok plugin with an unknown icon shows no icon, is not invalid, and carries the warning', async () => {
+  // Invariant: I9
+  const env = await makePluginRoot();
+  const host = createPluginHost();
+  try {
+    const manifest = await readFixtureManifest();
+    manifest.frontend = { ...manifest.frontend, icon: 'rocket-ship' };
+    await env.addPluginProject('aplug', { manifest });
+    const row = await host.status('fake-plugin');
+    assert.equal(row.state, 'discovered', 'fixture check: the plugin is usable, not invalid');
+    assert.equal(row.icon, null);
+    assert.deepEqual(row.warnings, [WARNING('rocket-ship')]);
+  } finally {
+    await host.stopAll();
+    await env.restore();
+  }
+});
+
+test('warnings: only the winning row of a duplicate id carries them', async () => {
+  // Invariant: I9
+  const env = await makePluginRoot();
+  const host = createPluginHost();
+  try {
+    const winner = await readFixtureManifest();
+    winner.frontend = { ...winner.frontend, icon: 'rocket-ship' };
+    const loser = await readFixtureManifest();
+    loser.frontend = { ...loser.frontend, icon: 'space-ship' };
+    await env.addPluginProject('aplug', { manifest: winner });
+    await env.addPluginProject('bdup', { manifest: loser });
+    await host.enable('fake-plugin');
+    const rows = Object.fromEntries((await host.list()).map(r => [r.project, r]));
+    assert.equal(rows.bdup.state, 'conflict');
+    assert.equal(rows.bdup.enabled, true, 'fixture check: the conflict row reads the shared id\'s enabled flag');
+    assert.deepEqual(rows.aplug.warnings, [WARNING('rocket-ship')], 'positive control: the winner carries its warning');
+    assert.deepEqual(rows.bdup.warnings, []);
   } finally {
     await host.stopAll();
     await env.restore();
