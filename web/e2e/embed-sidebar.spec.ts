@@ -31,11 +31,11 @@ async function openSidebar(page: Page, host: EmbedHost, search: string, width: n
   return ccFrame(page, host);
 }
 
-const PAGES = [
-  { name: 'both lenses', search: '?view=sidebar', tablist: true },
-  { name: 'the conductors lens only', search: '?view=sidebar&lenses=conductors', tablist: false },
-  { name: 'the projects lens only', search: '?view=sidebar&lenses=projects', tablist: false },
-  { name: 'host views on', search: '?view=sidebar&hostViews=1', tablist: true },
+const PAGES: { name: string; search: string; tablist: boolean; label: 'Conductors' | 'Projects' | null }[] = [
+  { name: 'both lenses', search: '?view=sidebar', tablist: true, label: null },
+  { name: 'the conductors lens only', search: '?view=sidebar&lenses=conductors', tablist: false, label: 'Conductors' },
+  { name: 'the projects lens only', search: '?view=sidebar&lenses=projects', tablist: false, label: 'Projects' },
+  { name: 'host views on', search: '?view=sidebar&hostViews=1', tablist: true, label: null },
 ];
 
 /** A catalog with one plugin whose ⋮ items have long labels, answered for every request of the page's frame. */
@@ -53,7 +53,7 @@ async function stubPluginCatalog(page: Page) {
 
 for (const width of [220, 300, 560]) for (const variant of PAGES) {
   // Invariant: the sidebar is exactly as wide as its frame, nothing overflows horizontally and no control is cut or covered,
-  // the lens tabs are there only with two lenses, and there is no resize handle, session-width control, drawer button or
+  // the lens tabs are there only with two lenses (one lens shows its name as a label left of, and level with, the ≡ button), and there is no resize handle, session-width control, drawer button or
   // Navigation sheet.
   test(`the sidebar fills a ${width}px frame with ${variant.name} with no horizontal overflow and none of the full UI's chrome`, async ({ page, cc }) => {
     const host = await startEmbedHost(cc);
@@ -81,6 +81,16 @@ for (const width of [220, 300, 560]) for (const variant of PAGES) {
       await expect(f.locator('[data-resize-handle]')).toHaveCount(0);
       await expect(f.locator('[data-session-header]')).toHaveCount(0);
       await expect(f.getByRole('tablist')).toHaveCount(variant.tablist ? 1 : 0);
+      if (variant.label === null) await expect(f.locator('[data-lens-label]')).toHaveCount(0);
+      else {
+        const label = f.locator('[data-lens-label]');
+        await expect(label).toHaveText(variant.label);
+        const lb = (await label.boundingBox())!;
+        const mb = (await f.getByRole('button', { name: 'Project actions' }).boundingBox())!;
+        expect(lb.x, 'the label starts inside the frame').toBeGreaterThanOrEqual(0);
+        expect(lb.x + lb.width, 'the label ends before the menu button').toBeLessThanOrEqual(mb.x);
+        expect(Math.abs(lb.y + lb.height / 2 - (mb.y + mb.height / 2)), 'the label is level with the menu button').toBeLessThanOrEqual(1);
+      }
       if (width === 220) {
         const bad = await violations(frame, true, '[data-sidebar]');
         expect(bad, bad.join('\n')).toEqual([]);
