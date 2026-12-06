@@ -8,7 +8,7 @@ import { selectInstance } from '@/app/controller';
 import { CONDUCT_PROJECT } from '@shared/conductors';
 import { chipsOf, wtName } from './derive';
 import { setConductorOpen, sidebarStore, useSidebarUi } from './state';
-import { Ago, CloseButton, Dot, dotTitle, ProjectRow, PersistButton, rowName, SessionRow, UnreadPill, WorktreeHead } from './rows';
+import { Ago, CloseButton, Dot, dotTitle, ProjectRow, PersistButton, RAIL, rowName, SessionRow, UnreadPill, WorktreeHead } from './rows';
 import { ProjectMenu } from './ProjectMenu';
 import { WorktreeMenu } from './WorktreeMenu';
 import { useHostActiveSid } from './hostActive';
@@ -18,7 +18,7 @@ function WorkerList({ m, workers, projectName, worktreeName }: { m: SidebarModel
   const rows = workers.filter(hasSessionId).map(sessionFromInstance)
     .sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
   return (
-    <ul className="ml-3 space-y-px border-l border-sidebar-border pl-1.5">
+    <ul className={cn(RAIL, 'space-y-px')}>
       {rows.map((s) => (
         <SessionRow
           key={s.sessionId}
@@ -41,7 +41,7 @@ function WorkerList({ m, workers, projectName, worktreeName }: { m: SidebarModel
  * project group: its live workers are those section leads.
  * A project row carries its ⋮ only when the project list holds its record, and a worktree row only when that project lists it.
  */
-function ConductorTree({ m, sid, chips, nested }: { m: SidebarModel; sid: string; chips: ConductorChip[]; nested: boolean }) {
+function ConductorTree({ m, sid, chips }: { m: SidebarModel; sid: string; chips: ConductorChip[] }) {
   const ui = useSidebarUi();
   const workers = workersOf(sid, m.instances);
   const byName = new Map(m.projects.map((p) => [p.name, p]));
@@ -50,7 +50,7 @@ function ConductorTree({ m, sid, chips, nested }: { m: SidebarModel; sid: string
     .filter(({ c }) => c.live)
     .sort((a, b) => (b.c.lastActivity ?? 0) - (a.c.lastActivity ?? 0));
   return (
-    <ul className={cn('space-y-0.5 py-1 pl-1', nested && 'ml-3')} data-conductor-tree>
+    <ul className="space-y-0.5 py-1 pl-1" data-conductor-tree>
       {leads.map(({ c, stage }) => (
         <ConductorBlock key={c.sessionId} m={m} c={c} open={ui.expandedConductors.includes(c.sessionId)} nested stage={stage} />
       ))}
@@ -70,14 +70,14 @@ function ConductorTree({ m, sid, chips, nested }: { m: SidebarModel; sid: string
         const recorded = (chip.worktrees as string[]).filter((n) => listed.has(n) && !byWt.has(n));
         const names = [...byWt.keys(), ...recorded].sort((a, b) => a.localeCompare(b));
         return (
-          <li key={chip.project}>
+          <li key={chip.project} className="ml-4">
             <ProjectRow
               project={p}
               menu={full && <ProjectMenu project={full} instanceCount={m.instances.filter((i) => i.project === full.name).length} />}
             />
             {direct.length > 0 && <WorkerList m={m} workers={direct} projectName={chip.project} worktreeName={null} />}
             {names.length > 0 && (
-              <ul className="ml-3 space-y-px border-l border-sidebar-border pl-1.5">
+              <ul className={cn(RAIL, 'space-y-px')}>
                 {names.map((n) => {
                   const ws = byWt.get(n);
                   const listedWt = listed.get(n);
@@ -134,18 +134,21 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
           active && 'bg-sidebar-accent ring-1 ring-border',
         )}
       >
+        {/* On touch the caret's own box widens to its column and a plain row's height, its negative margins keeping the dot's place:
+            Chromium's touch adjustment weighs an element's own box, never a hit area painted outside it. */}
         <button
           type="button"
           aria-expanded={open}
           aria-label="Show workers"
           onClick={(e) => { e.stopPropagation(); setConductorOpen(sid, !open); }}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:-mx-0.5 pointer-coarse:h-8 pointer-coarse:w-6"
         >
           <ChevronRightIcon className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
         </button>
         {/* No handler of its own: Enter and Space click it, and the click bubbles to the row's. */}
-        <button type="button" title={sid} aria-label={rowName(text, dotTitle(dot), stage, unread)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch py-1 text-left outline-none" data-row-open>
-          <Dot {...dot} />
+        <button type="button" title={sid} aria-label={rowName(text, dotTitle(dot), stage, unread)} className="-ml-1 flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 self-stretch py-1 text-left outline-none" data-row-open>
+          {/* Touch-transparent: Chromium's touch adjustment snaps a tap beside the caret onto a small, fully covered target like the dot over the caret's larger box. */}
+          <Dot {...dot} className="pointer-coarse:pointer-events-none" />
           <span className="flex min-w-[2em] flex-1 flex-col">
             <span className={cn('truncate', untitled && 'italic',
               // A section lead reads as a conducted row, as SessionRow colours one.
@@ -169,7 +172,7 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
           }} />
         )}
       </div>
-      {!nested && <div className="flex flex-wrap gap-1 pt-0.5 pb-1.5 pl-8" data-chips>
+      {!nested && <div className="flex flex-wrap gap-1 pt-0.5 pb-1.5 pl-6" data-chips>
         {chips.length === 0
           ? <span className="text-[11px] text-muted-foreground/70 italic">no live workers</span>
           : chips.map((ch) => (
@@ -185,7 +188,7 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
             </span>
           ))}
       </div>}
-      {open && <ConductorTree m={m} sid={sid} chips={chips} nested={nested} />}
+      {open && <ConductorTree m={m} sid={sid} chips={chips} />}
     </li>
   );
 }

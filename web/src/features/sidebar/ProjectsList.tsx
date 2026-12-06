@@ -15,7 +15,7 @@ import {
   ensureSessions, sessionsCache, sessionsError, sessionsSignal, sessionsStatus, setSessionsOpen, setWorkspaceOpen,
   setWorktreesOpen, useAgoTick, useSidebarUi,
 } from './state';
-import { Hint, IconAction, ProjectRow, SessionRow, WorktreeHead } from './rows';
+import { Hint, IconAction, ProjectRow, RAIL, SessionRow, WorktreeHead } from './rows';
 import { Highlight } from './Highlight';
 import { heldRowsOf, searchCovers, useSearchPending, useSearchVersion } from './sessionSearch';
 import { searchTree, tokensOf, type ProjectMatch, type TreeMatch } from './textFilter';
@@ -109,8 +109,8 @@ const hitSummary = (rows: SessionItem[]): SessionsSummary => ({
 
 /** The workspace tier: a full-width, opaque, sticky band (it bleeds over the list wrapper's px-2 in AppSidebar). */
 const BAND = 'sticky top-0 z-10 -mx-2 flex h-8 items-center gap-1.5 border-y border-sidebar-border bg-sidebar-accent pr-3 pl-2';
-/** Rows under a band, at the list's own left edge, with a selected row revealed clear of the band (reveal.ts scrolls `block: 'nearest'`). */
-const BANDED_LIST = 'space-y-0.5 [&_[data-active]]:scroll-mt-9';
+/** Rows under a band, inset so a project's folder sits under the band's icon, with a selected row revealed clear of the band (reveal.ts scrolls `block: 'nearest'`). */
+const BANDED_LIST = 'space-y-0.5 pl-4 [&_[data-active]]:scroll-mt-9';
 
 type SessionsSummary = { total: number; live: number; last?: number };
 /** The Sessions list's summary facts: `<Noun> (N)`, `K live`, `last <ago>`. */
@@ -137,9 +137,6 @@ function SummaryLine({ summary, placeKey, noun }: { summary: SessionsSummary; pl
   useAgoTick();
   return <div className="px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums" data-sessions-summary={placeKey}><SummaryFacts summary={summary} noun={noun} /></div>;
 }
-
-/** The rail a group hangs on: sessions and worktrees nest under a project's folder. */
-const RAIL = 'ml-3 border-l border-sidebar-border pl-1.5';
 
 /** A group's fold button; the children are its label. */
 function GroupToggle({ open, onToggle, label, children }: {
