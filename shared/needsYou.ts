@@ -8,6 +8,9 @@
 
 import { isLiveStatus, conductorTitle } from './conductors.ts';
 import type { AskKind, AskSource, InstanceFields, LiveConductorRow } from './conductors.ts';
+import { ALL_SCOPE, OTHER_SCOPE, conductorScope, isParked, resolveScope } from './topics.ts';
+import type { Scope } from './topics.ts';
+import type { TopicsDoc } from './wireRows.ts';
 
 export type Waiting = 'worker' | 'job';
 export type StripGroup = 'waiting' | 'running' | 'finished';
@@ -157,15 +160,64 @@ export function topLevelEntries({ conductors = [], instances = [] }: { conductor
   return [...conductors.map(conductorEntry), ...hand];
 }
 
-// The strip's groups.
-export function deriveStrip({ conductors = [], instances = [] }: { conductors?: readonly LiveConductorRow[]; instances?: readonly InstanceFields[] } = {}): StripGroups {
-  const groups: StripGroups = { waiting: [], running: [], finished: [] };
+const NO_TOPICS: TopicsDoc = { topics: [], members: {} };
+
+/** An entry's topic scope: a conductor's own (shared/topics.ts), 'other' for a hand-spawned session. */
+export function entryScope(e: Pick<StripEntry, 'sessionId' | 'conductor'>, doc: TopicsDoc): Scope {
+  return e.conductor ? conductorScope(doc, e.sessionId) : OTHER_SCOPE;
+}
+
+// Each grouped top-level entry the strip may show, with its group: a parked
+// conductor is kept only while it waits on you.
+function visibleEntries(conductors: readonly LiveConductorRow[], instances: readonly InstanceFields[], doc: TopicsDoc): { e: StripEntry; g: StripGroup }[] {
+  const out: { e: StripEntry; g: StripGroup }[] = [];
   for (const e of topLevelEntries({ conductors, instances })) {
     const g = stripGroupOf(e);
     if (!g) continue;
+    if (e.conductor && g !== 'waiting' && isParked(doc, e.sessionId)) continue;
+    out.push({ e, g });
+  }
+  return out;
+}
+
+// The strip's groups, filtered to `scope` (shared/topics.ts) and with a parked
+// conductor kept only under Waiting. Scope and park are view filters:
+// topLevelEntries, the notifier's population, sees neither.
+export function deriveStrip({ conductors = [], instances = [], topics = NO_TOPICS, scope = ALL_SCOPE }: {
+  conductors?: readonly LiveConductorRow[]; instances?: readonly InstanceFields[]; topics?: TopicsDoc; scope?: Scope;
+} = {}): StripGroups {
+  const sc = resolveScope(topics, scope);
+  const groups: StripGroups = { waiting: [], running: [], finished: [] };
+  for (const { e, g } of visibleEntries(conductors, instances, topics)) {
+    if (sc !== ALL_SCOPE && entryScope(e, topics) !== sc) continue;
     groups[g].push(e);
   }
   return groups;
+}
+
+export type ScopeCounts = { waiting: number; running: number };
+
+// Waiting and running entries per scope — 'all' (the total), 'other' and every
+// listed topic, each present — over the strip's park-filtered population,
+// unscoped. The header, the switcher, the section roll-ups and the switcher's
+// dot all read these.
+export function stripCounts({ conductors = [], instances = [], topics = NO_TOPICS }: {
+  conductors?: readonly LiveConductorRow[]; instances?: readonly InstanceFields[]; topics?: TopicsDoc;
+} = {}): Record<Scope, ScopeCounts> {
+  const out: Record<Scope, ScopeCounts> = { [ALL_SCOPE]: { waiting: 0, running: 0 }, [OTHER_SCOPE]: { waiting: 0, running: 0 } };
+  for (const t of topics.topics) out[t.id] = { waiting: 0, running: 0 };
+  for (const { e, g } of visibleEntries(conductors, instances, topics)) {
+    if (g === 'finished') continue;
+    out[ALL_SCOPE][g]++;
+    out[entryScope(e, topics)][g]++;
+  }
+  return out;
+}
+
+/** The waiting entries outside `scope`; 0 on All. */
+export function waitingElsewhere(counts: Record<Scope, ScopeCounts>, scope: Scope): number {
+  if (scope === ALL_SCOPE) return 0;
+  return counts[ALL_SCOPE].waiting - (counts[scope]?.waiting ?? 0);
 }
 
 export function isStripEmpty(groups: StripGroups): boolean {

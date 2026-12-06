@@ -11,12 +11,14 @@
 //     A status frame is not held.
 //   * Older history (ring and earlier segments) is paged via
 //     GET /api/instances/:id/lineage-events.
-//   * A `projects` frame also follows every src/projectsChanged.ts signal.
+//   * A `projects` frame also follows every src/projectsChanged.ts signal, and a
+//     `topics` frame every landed src/topics.ts mutation.
 
 import { WebSocket } from 'ws';
 import type { WebSocketServer } from 'ws';
 import { invalidateAll } from './projectsCache.ts';
 import { onProjectsChanged } from './projectsChanged.ts';
+import { onTopicsChanged } from './topics.ts';
 import { PLAYBOOK_ENFORCEMENT_MODES, isPlaybookEnforcement } from './playbooks.ts';
 import { isKnownTier } from './modelVersions.ts';
 import { getTierBackend, getTierEffort, isKnownBackend, isKnownBinding } from './appSettings.ts';
@@ -24,7 +26,7 @@ import type { InstanceManagerLike, InstanceLike, InstanceSummary } from './insta
 import type { UiEvent } from '../shared/uiEvent.ts';
 import type {
   SnapshotFrame, ResetSnapshotFrame, ResetSnapshotPayload, EventFrame, SegmentFrame, StatusFrame,
-  InstancesHintFrame, ProjectsHintFrame, HelloFrame, ErrorFrame, ChipFrame,
+  InstancesHintFrame, ProjectsHintFrame, TopicsHintFrame, HelloFrame, ErrorFrame, ChipFrame,
 } from '../shared/wsFrames.ts';
 import type { ContextChip } from '../shared/wireRows.ts';
 import { composeChipMessage } from '../shared/contextChip.ts';
@@ -120,6 +122,11 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
   onProjectsChanged(() => {
     invalidateAll();
     broadcastAll(JSON.stringify({ t: 'projects' } satisfies ProjectsHintFrame));
+  });
+
+  // A topics mutation landed (src/topics.ts): the topic list or a membership.
+  onTopicsChanged(() => {
+    broadcastAll(JSON.stringify({ t: 'topics' } satisfies TopicsHintFrame));
   });
 
   instances.on('subscription_changed', () => {

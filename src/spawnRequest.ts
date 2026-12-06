@@ -11,12 +11,13 @@ import {
   getDefaultSpawnTier, getTierBackend, defaultSpawnBinding, resolveRoleBackend, isResolvableRole,
 } from './appSettings.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
+import { readTopics, setTopicMember } from './topics.ts';
 
 export async function spawnFromBody(instances: InstanceManagerLike, body: Record<string, unknown>): Promise<InstanceLike> {
   // No context-window input: capacity is resolved server-side from
   // {backend, model} (see resolveContextWindowTokens), never accepted
   // from the client.
-  const { project, resume, mode, effort, tier, role, thinking, model, backend, worktree, persistent, debug, autoApprovePlan, playbookEnforcement, pristine } = body;
+  const { project, resume, mode, effort, tier, role, thinking, model, backend, worktree, persistent, debug, autoApprovePlan, playbookEnforcement, pristine, topic } = body;
   // Omitted ⇒ a normal session. Anything but a boolean is refused rather than
   // read by truthiness, so `"false"` cannot make a session persistent.
   if (persistent !== undefined && typeof persistent !== 'boolean') {
@@ -25,6 +26,15 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
   // Pristine (src/pristine.ts) is New conductor's state and nothing else's.
   if (pristine === true && !(project === CONDUCT_PROJECT_NAME && persistent !== true && resume == null)) {
     throw httpError(400, `pristine applies only to a fresh normal spawn in ${CONDUCT_PROJECT_NAME}`, { code: 'PRISTINE_NOT_FRESH_CONDUCTOR' });
+  }
+  // `topic` files a fresh conductor under a topic (src/topics.ts) in the same
+  // request, so it never shows in Other first; null or omitted means Other.
+  if (topic !== undefined && topic !== null) {
+    if (typeof topic !== 'string') throw httpError(400, 'topic must be a topic id or null');
+    if (!(project === CONDUCT_PROJECT_NAME && resume == null)) {
+      throw httpError(400, `topic applies only to a fresh spawn in ${CONDUCT_PROJECT_NAME}`, { code: 'TOPIC_NOT_FRESH_CONDUCTOR' });
+    }
+    if (!readTopics().topics.some(t => t.id === topic)) throw httpError(404, `topic ${topic} not found`, { code: 'TOPIC_NOT_FOUND' });
   }
   // Ingress validation for the enforcement level — instances.ts stores it
   // as an already-narrowed type, so the allow-list is checked here.
@@ -109,7 +119,7 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
   // Each field is asserted to create()'s input type — create() remains the
   // runtime validator (unknown project / bad effort → its own error), so
   // the erased casts change nothing at runtime.
-  return instances.create({
+  const inst = await instances.create({
     // Both callers act for a person: the UI's POST and a headless invocation.
     actor: { type: 'human' },
     project: project as string,
@@ -128,5 +138,10 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
     autoApprovePlan: autoApprovePlan as boolean | undefined,
     playbookEnforcement,
   });
-
+  if (typeof topic === 'string') {
+    // A fresh launch mints the public id before create() resolves.
+    if (inst.sessionId) await setTopicMember(inst.sessionId, { topic });
+    else console.warn(`spawnFromBody: instance ${inst.id} has no sessionId after create(); topic ${topic} not recorded`);
+  }
+  return inst;
 }

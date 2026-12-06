@@ -97,6 +97,8 @@ export interface InstancesHintFrame { t: 'instances' }
 // Hint to re-fetch GET /api/projects.
 export interface ProjectsHintFrame { t: 'projects' }
 export interface ResumeNoticesFrame { t: 'resume_notices' }
+// Hint to re-fetch GET /api/topics.
+export interface TopicsHintFrame { t: 'topics' }
 export interface HelloFrame { t: 'hello' }
 
 export interface AckFrame {
@@ -112,6 +114,6 @@ export interface ErrorFrame {
 }
 
 export type ServerFrame = SnapshotFrame | ResetSnapshotFrame | EventFrame | SegmentFrame | StatusFrame | ChipFrame
-  | InstancesHintFrame | ProjectsHintFrame | ResumeNoticesFrame | HelloFrame | AckFrame | ErrorFrame;
+  | InstancesHintFrame | ProjectsHintFrame | ResumeNoticesFrame | TopicsHintFrame | HelloFrame | AckFrame | ErrorFrame;
 
 export type ServerFrameOf<T extends ServerFrame['t']> = Extract<ServerFrame, { t: T }>;

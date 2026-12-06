@@ -289,3 +289,11 @@ export type ServerRestartState =
   | { state: 'live'; boot: string; head: string }
   | { state: 'needed'; boot: string; head: string; reason: string }
   | { state: 'unknown'; reason: string };
+
+// GET /api/topics (src/topics.ts): the user-named topics that group top-level
+// conductors, and each conductor's membership, keyed by its public sessionId.
+// `topics` is in display order; a conductor with no member entry is in Other,
+// unparked. `color` is one of TOPIC_COLOR_IDS (shared/topics.ts).
+export interface Topic { id: string; name: string; color: string }
+export interface TopicMember { topic: string | null; parked: boolean }
+export interface TopicsDoc { topics: Topic[]; members: Record<string, TopicMember> }
