@@ -27,7 +27,6 @@ vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => nu
 const { AppSidebar } = await import('./AppSidebar');
 const { sidebarStore, invalidateSessions } = await import('./state');
 const { closeDialog, dialogStore } = await import('@/features/dialogs/api');
-const { REVEAL } = await import('./rows');
 
 const ITEMS = ['New session in this worktree', 'Remove worktree…'];
 
@@ -105,10 +104,9 @@ describe('the worktree row ⋮ menu', () => {
     ]);
   });
 
-  it('the trigger is hover-revealed on pointer devices', () => {
-    // Invariant: the trigger is hover-revealed on pointer devices.
+  it('the trigger is the overlay ⋮: hover-revealed on pointer devices, taking no width', () => {
+    // Invariant: a worktree ⋮ carries no notice, so it is in overlay mode.
     renderFleet([proj('api', { isGitRepo: true, worktrees: [wt('wt1')] })]);
-    const classes = worktreeMenuTrigger(headOf('wt1')).classList;
-    expect(REVEAL.split(' ').filter((c) => !classes.contains(c))).toEqual([]);
+    expect(worktreeMenuTrigger(headOf('wt1')).closest('[data-kebab-mode]')?.getAttribute('data-kebab-mode')).toBe('overlay');
   });
 });

@@ -18,7 +18,7 @@ import { openProjectRemoteDialog } from '@/features/dialogs/api';
 import { openCommits } from '@/features/views/api';
 import { useHostViews } from '@/state/embed';
 import { useHostActiveSid } from './hostActive';
-import { dotState, type SessionItem } from './derive';
+import { dotState, isRunningDot, type SessionItem } from './derive';
 import { useAgoTick } from './state';
 import { Highlight } from './Highlight';
 
@@ -30,11 +30,11 @@ export const OWNER_BAR = 'shadow-[inset_3px_0_0_var(--owner-color)]';
 /** The rail a nested group hangs on, in both lenses; its line sits under the parent row's icon. */
 export const RAIL = 'ml-3 border-l border-sidebar-border pl-0.5';
 
-export function Hint({ label, children }: { label: React.ReactNode; children: React.ReactElement }) {
+export function Hint({ label, side, children }: { label: React.ReactNode; side?: 'top' | 'right' | 'bottom' | 'left'; children: React.ReactElement }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent className="max-w-72 whitespace-pre-line">{label}</TooltipContent>
+      <TooltipContent side={side} className="max-w-72 whitespace-pre-line">{label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -61,7 +61,7 @@ export function Dot({ status, awaitingWake, waitingOnJob, awaitingUser = null, a
 }) {
   const d = dotState({ status, awaitingWake, waitingOnJob, awaitingUser });
   const s = d.status;
-  const running = s === 'turn' || s === 'running';
+  const running = isRunningDot(s);
   const fill = running ? 'bg-success'
     : s === 'spawning' ? 'bg-warning'
     : s === 'crashed' ? 'bg-destructive'
@@ -106,7 +106,10 @@ export function UnreadPill({ n }: { n: number }) {
   );
 }
 
-export const ROW_ACTION = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring';
+/** A quiet control's keyboard focus: a ring round its glyph only, inside the row and clear of the parent's rail. */
+export const FOCUS_GLYPH = 'outline-none focus-visible:text-foreground [&>svg]:rounded-[3px] focus-visible:[&>svg]:[outline:1.5px_solid_var(--ring)] focus-visible:[&>svg]:[outline-offset:2px]';
+/** A quiet row control: a 24px target whose glyph darkens on hover, with no fill, ring or shadow. */
+export const ROW_ACTION = `flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:text-foreground focus-visible:opacity-100 ${FOCUS_GLYPH}`;
 /** Hover-revealed on pointer devices, always shown on touch and on keyboard focus. */
 export const REVEAL = 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100';
 

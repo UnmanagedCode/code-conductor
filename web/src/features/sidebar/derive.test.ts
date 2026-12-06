@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
-  filterOptions, filterProjects, filterShows, groupProjects, hasHandSession, mergeLive, revealTarget,
-  sessionSections, sessionsTotal,
+  filterOptions, filterProjects, filterShows, groupProjects, hasHandSession, isRunningDot, mergeLive, placeParts, revealTarget,
+  rollupOf, rollupTitle, sessionSections, sessionsTotal, topicParts,
 } from './derive';
 import { deriveConductors } from '@shared/conductors';
 
@@ -40,6 +40,50 @@ describe('mergeLive', () => {
     expect(sessionLabel({ sessionId: 'abcdef123', firstPrompt: 'hello   world' })).toBe('hello world');
     expect(sessionLabel({ sessionId: 'abcdef123' })).toBe('abcdef12…');
     expect(sessionLabel({ sessionId: 'abcdef123', synthetic: true })).toBe('(new session)');
+  });
+});
+
+describe('rollupOf', () => {
+  it('counts a running dot as running, never a merely live instance', () => {
+    // Invariant: "running" counts running dots (turn / running), never live ones: a live idle, worker-waiting or spawning
+    // instance counts 0, as does a dead one.
+    const r = rollupOf([
+      inst({ sessionId: 'a', status: 'turn' }),
+      inst({ sessionId: 'b', status: 'idle', displayStatus: 'running' }),
+      inst({ sessionId: 'c', status: 'idle' }),
+      inst({ sessionId: 'd', status: 'idle', awaitingWake: true }),
+      inst({ sessionId: 'e', status: 'spawning' }),
+      inst({ sessionId: 'f', status: 'exited' }),
+    ], 9);
+    expect(r).toEqual({ total: 9, running: 2, waiting: 0 });
+    expect(isRunningDot('running')).toBe(true);
+    expect(isRunningDot('idle')).toBe(false);
+  });
+  it('counts waiting only for a live instance that needs you, and never also as running', () => {
+    // Invariant: waiting = live needsYou; a dead instance with a stale ask is not waiting.
+    const r = rollupOf([
+      inst({ sessionId: 'a', status: 'idle', awaitingUser: 'plan' }),
+      inst({ sessionId: 'b', status: 'turn', awaitingUser: 'question' }),
+      inst({ sessionId: 'c', status: 'exited', awaitingUser: 'plan' }),
+    ], 3);
+    expect(r).toEqual({ total: 3, running: 0, waiting: 2 });
+  });
+});
+
+describe('roll-up parts', () => {
+  it('omit zero parts and keep their order: places N · running · waiting, topics waiting · running', () => {
+    // Invariant: zero parts are omitted; a place reads "N · R running · W waiting", a topic "W waiting · R running".
+    const text = (parts: { text: string }[]) => parts.map((p) => p.text).join(' · ');
+    expect(text(placeParts({ total: 7, running: 3, waiting: 0 }))).toBe('7 · 3 running');
+    expect(text(placeParts({ total: 7, running: 3, waiting: 1 }))).toBe('7 · 3 running · 1 waiting');
+    expect(text(placeParts({ total: 0, running: 0, waiting: 0 }))).toBe('');
+    expect(text(topicParts({ waiting: 0, running: 1 }))).toBe('1 running');
+    expect(text(topicParts({ waiting: 1, running: 1 }))).toBe('1 waiting · 1 running');
+    expect(text(topicParts({ waiting: 0, running: 0 }))).toBe('');
+  });
+  it('a place roll-up title spells out every non-zero count, idle included', () => {
+    expect(rollupTitle({ total: 7, running: 3, waiting: 1 })).toBe('7 sessions: 3 running, 1 waiting, 3 idle');
+    expect(rollupTitle({ total: 1, running: 1, waiting: 0 })).toBe('1 session: 1 running');
   });
 });
 

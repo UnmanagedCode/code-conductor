@@ -295,6 +295,54 @@ export function revealTarget({ inst, instances, projects, conductors, filter, to
   return t;
 }
 
+/** Whether a dot of this status reads as running (green): a turn or a running tool, never merely a live idle instance. */
+export const isRunningDot = (status: string | null | undefined) => status === 'turn' || status === 'running';
+
+/** A container row's roll-up: its session count, and how many of its live instances run and need you. */
+export type Rollup = { total: number; running: number; waiting: number };
+
+/** The roll-up of `total` sessions whose live instances are `instances`: a needs-you instance counts as waiting, not running. */
+export function rollupOf(instances: readonly Instance[], total: number): Rollup {
+  let running = 0;
+  let waiting = 0;
+  for (const i of instances) {
+    const d = dotState({ status: i.displayStatus ?? i.status, awaitingWake: i.awaitingWake, waitingOnJob: i.waitingOnJob, awaitingUser: i.awaitingUser });
+    if (d.needsYou) waiting++;
+    else if (isRunningDot(d.status)) running++;
+  }
+  return { total, running, waiting };
+}
+
+/** Sums roll-ups. */
+export const addRollups = (rs: readonly Rollup[]): Rollup =>
+  rs.reduce((a, r) => ({ total: a.total + r.total, running: a.running + r.running, waiting: a.waiting + r.waiting }), { total: 0, running: 0, waiting: 0 });
+
+export type RollPart = { kind: 'total' | 'running' | 'waiting'; text: string };
+
+/** A place's roll-up as its non-zero parts: `N · R running · W waiting`. */
+export function placeParts(r: Rollup): RollPart[] {
+  const parts: RollPart[] = [];
+  if (r.total > 0) parts.push({ kind: 'total', text: String(r.total) });
+  if (r.running > 0) parts.push({ kind: 'running', text: `${r.running} running` });
+  if (r.waiting > 0) parts.push({ kind: 'waiting', text: `${r.waiting} waiting` });
+  return parts;
+}
+
+/** A topic section's roll-up as its non-zero parts: `W waiting · R running`. */
+export function topicParts(c: { waiting: number; running: number }): RollPart[] {
+  const parts: RollPart[] = [];
+  if (c.waiting > 0) parts.push({ kind: 'waiting', text: `${c.waiting} waiting` });
+  if (c.running > 0) parts.push({ kind: 'running', text: `${c.running} running` });
+  return parts;
+}
+
+/** A place roll-up's long form: `7 sessions: 3 running, 1 waiting, 3 idle`. */
+export function rollupTitle(r: Rollup): string {
+  const idle = Math.max(0, r.total - r.running - r.waiting);
+  const parts = [r.running && `${r.running} running`, r.waiting && `${r.waiting} waiting`, idle && `${idle} idle`].filter(Boolean);
+  return `${r.total} session${r.total === 1 ? '' : 's'}${parts.length ? `: ${parts.join(', ')}` : ''}`;
+}
+
 /** The dot's run state for a session-like row. */
 export function dotState(s: { status?: string | null; awaitingWake?: boolean; waitingOnJob?: boolean; awaitingUser?: string | null }) {
   const status = s.status ?? 'offline';
