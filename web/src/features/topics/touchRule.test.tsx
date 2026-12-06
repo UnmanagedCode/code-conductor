@@ -1,12 +1,25 @@
 // The touch-primary rule (TOUCH_PRIMARY_QUERY): the switcher opens as a bottom sheet only when the device's primary
 // pointer is touch, and as a popover otherwise — a touchscreen laptop and a coarse pointer that can hover included.
-// No surface shows a key hint.
+// No surface shows a key hint; conductor rows are draggable only off touch.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { settle } from '@/test/settle';
 import { stubMediaFeatures, type MediaFeatures } from '@/test/mediaFeatures';
 import type { TopicsDoc } from '@shared/wireRows';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { uiStore } from '@/app/ui';
+import { conductor, conductorRowOf, seed } from '@/test/sidebarFleet';
 import { TopicSwitcher } from './TopicSwitcher';
+import { scopeStore, setTopicsDoc } from './store';
+
+vi.mock('@/app/controller', () => ({ selectInstance: vi.fn(), send: vi.fn(), refreshProjects: vi.fn(), refreshInstances: vi.fn() }));
+vi.mock('@/app/sessionActions', () => ({
+  loadSessions: vi.fn(async () => []), closeSession: vi.fn(), resumeSession: vi.fn(), persistSession: vi.fn(), removeWorktree: vi.fn(),
+}));
+vi.mock('@/features/views/AppSwitcher', () => ({ AppSwitcher: () => null }));
+vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
+
+const { AppSidebar } = await import('@/features/sidebar/AppSidebar');
 
 const A = { id: 't_aaaa', name: 'Alpha', color: 'orange' };
 const DOC: TopicsDoc = { topics: [A], members: {} };
@@ -48,5 +61,28 @@ describe('switcher surface by primary input', () => {
     const menu = await openOn(COARSE_HOVER);
     expect(menu.closest('[data-topic-popover]')).not.toBeNull();
     expect(document.querySelector('[data-topic-sheet]')).toBeNull();
+  });
+});
+
+describe('conductor row drag by primary input', () => {
+  async function rowOn(features: MediaFeatures) {
+    stubMediaFeatures(features);
+    uiStore.set({ lens: 'conductors' });
+    scopeStore.set({ scope: 'all' });
+    setTopicsDoc(DOC);
+    seed({ instances: [conductor('c')] });
+    render(<TooltipProvider><AppSidebar /></TooltipProvider>);
+    await settle();
+    return conductorRowOf('c');
+  }
+
+  it('a touchscreen laptop keeps rows draggable', async () => {
+    // Invariant: a secondary touch input does not take drag away from a pointer-primary device.
+    expect((await rowOn(LAPTOP_TOUCHSCREEN)).getAttribute('draggable')).toBe('true');
+  });
+
+  it('a phone has no draggable rows', async () => {
+    // Invariant: on a touch-primary device a press scrolls or opens; filing goes through the Conductor menu.
+    expect((await rowOn(PHONE)).hasAttribute('draggable')).toBe(false);
   });
 });

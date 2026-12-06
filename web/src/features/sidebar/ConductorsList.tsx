@@ -19,6 +19,8 @@ import { useViewOnly } from '@/state/viewOnly';
 import { ProjectMenu } from './ProjectMenu';
 import { WorktreeMenu } from './WorktreeMenu';
 import { useHostActiveSid } from './hostActive';
+import { conductorDragProps, useTopicDrop } from './conductorDrag';
+import { useMediaQuery, TOUCH_PRIMARY_QUERY } from '@/lib/useMediaQuery';
 import type { SidebarModel } from './useSidebarModel';
 
 function WorkerList({ m, workers, projectName, worktreeName }: { m: SidebarModel; workers: Instance[]; projectName: string; worktreeName: string | null }) {
@@ -113,6 +115,8 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
   const unread = m.unread.get(sid) ?? 0;
   const hostSid = useHostActiveSid();
   const viewOnly = useViewOnly();
+  const touch = useMediaQuery(TOUCH_PRIMARY_QUERY);
+  const draggable = !nested && m.topics.topics.length > 0 && !touch && !viewOnly;
   const active = (!!c.instanceId && c.instanceId === m.activeId) || (hostSid !== null && sid === hostSid);
   const dot = {
     status: c.instanceDisplayStatus ?? c.instanceStatus ?? 'offline',
@@ -135,6 +139,7 @@ function ConductorBlock({ m, c, open, nested = false, stage = null }: { m: Sideb
       {/* As a session row: the row is the pointer target, the button its keyboard target, the caret and actions beside it. */}
       <div
         onClick={openSession}
+        {...conductorDragProps(sid, draggable)}
         data-row
         data-active={active || undefined}
         className={cn(
@@ -222,8 +227,14 @@ function TopicSectionHeader({ m, section, open }: { m: SidebarModel; section: Se
   const name = topic?.name ?? 'Other';
   const counts = m.counts[section.key] ?? { waiting: 0, running: 0 };
   const n = section.live.length + section.parked.length;
+  const drop = useTopicDrop(section.key);
   return (
-    <div className="group/row flex items-center gap-1 rounded-lg pr-1 hover:bg-sidebar-accent" data-topic-head={section.key}>
+    <div
+      {...drop.props}
+      className={cn('group/row flex items-center gap-1 rounded-lg pr-1 hover:bg-sidebar-accent', drop.over && 'bg-sidebar-accent ring-2 ring-primary/60')}
+      data-topic-head={section.key}
+      data-drop-target={drop.over || undefined}
+    >
       <button
         type="button"
         aria-expanded={open}
