@@ -193,16 +193,19 @@ const geometry = (list: Locator) => list.evaluate((root): RowGeo[] => {
 const near = (a: number, b: number, tol = 0.5) => Math.abs(a - b) <= tol;
 
 // Invariant: one indent grid in both tabs: every row's slot starts SLOT0 + STEP·depth right of its list, so a child's
-// slot sits under its parent's text; and one right gutter: every time cell and roll-up ends on one x, except where a
-// notice puts the row's ⋮ in its own column on a pointer device, which then ends on that x; a badge ends BADGE_GAP left
-// of its time.
+// slot sits under its parent's text; a bound worker's stage line shows in both tabs; and one right gutter: every time
+// cell and roll-up ends on one x, except where a notice puts the row's ⋮ in its own column on a pointer device, which
+// then ends on that x; a badge ends BADGE_GAP left of its time.
 export async function gridFlow({ page }: Ctx): Promise<void> {
   test.setTimeout(120_000);
   const s = seedOf();
   await page.goto('/');
   for (const [tab, open] of [['conductors', conductorsOpen], ['projects', projectsOpen]] as const) {
-    const rows = await geometry(await open(page, s));
+    const list = await open(page, s);
+    const rows = await geometry(list);
     const ctx = (r: RowGeo) => `${tab} ${r.key} @${r.depth}: ${JSON.stringify(r)}`;
+    // The stage line shows in both tabs: the same bound worker carries it in each.
+    await expect(list.locator(`[data-session-row="${s.l1W}"] [data-stage]`), `${tab}: the lead worker's stage line`).toHaveText('freeform');
     expect(rows.length, `fixture check: ${tab} lays out rows`).toBeGreaterThan(8);
     expect(new Set(rows.map((r) => r.depth)).size, `fixture check: ${tab} spans several depths`).toBeGreaterThan(2);
     for (const r of rows) expect.soft(r.lead, `the slot on the grid: ${ctx(r)}`).toBeCloseTo(SLOT0 + STEP * r.depth, 0);

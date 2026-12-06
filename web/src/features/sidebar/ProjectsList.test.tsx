@@ -457,6 +457,30 @@ describe('Projects tree', () => {
     expect(labelOf('sid-cond').className).toContain('text-info');
   });
 
+  it("a conducted worker's row shows its playbook · stage line and names it, whether it lists from disk or only live", async () => {
+    // Invariant: the stage subline shows in the Projects tab as in the Conductors tab, only where there is a stage: the
+    // live instance's binding overlays a cached disk row (which carries none), and a bare live row keeps its own.
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
+    byPlace({ '': [disk('sid-disk', 'on disk'), disk('sid-plain', 'plain')], wt: [] });
+    seed({
+      projects: [proj('demo', { worktrees: [wt('wt')], sessions: { count: 2, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
+      instances: [
+        inst({ sessionId: 'sid-disk', project: 'demo', conducted: true, playbook: 'freeform', stage: 'freeform', firstPrompt: 'on disk' }),
+        inst({ sessionId: 'sid-live', project: 'demo', worktree: { worktreeName: 'wt' }, conducted: true, playbook: 'review', stage: 'checking', firstPrompt: 'live only' }),
+        inst({ sessionId: 'sid-plain', project: 'demo', firstPrompt: 'plain' }),
+      ],
+    });
+    renderSidebar();
+    await settle();
+    const stageOf = (sid: string) => rowOf(sid).parentElement!.querySelector('[data-stage]')?.textContent ?? null;
+    const nameOf = (sid: string) => rowOf(sid).querySelector('[data-row-open]')!.getAttribute('aria-label') ?? '';
+    expect(stageOf('sid-disk')).toBe('freeform');
+    expect(nameOf('sid-disk')).toContain(', freeform');
+    expect(stageOf('sid-live')).toBe('review · checking');
+    expect(nameOf('sid-live')).toContain(', review · checking');
+    expect(stageOf('sid-plain'), 'no binding, no line').toBeNull();
+  });
+
   it('a row has no inline ↑ or ×: its ⋮ holds Make persistent (a live normal session only), then the close closeActionOf names', async () => {
     // Invariant: every row action lives in exactly one ⋮: Make persistent exactly on live, not-exited normal rows, first,
     // then Stop for a live persistent session and Archive otherwise.

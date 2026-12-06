@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { ChevronRightIcon, FoldersIcon, LayersIcon, LoaderCircleIcon, PencilIcon, ServerOffIcon } from 'lucide-react';
 import { useSignal } from '@/state/createStore';
-import { worktreeOwnership } from '@shared/conductors';
+import { stageText, worktreeOwnership } from '@shared/conductors';
 import { cn } from '@/lib/utils';
 import type { Instance, Project, Worktree } from '@/state/types';
 import { openWorkspaceDialog } from '@/features/dialogs/api';
@@ -126,6 +126,7 @@ function sessionKids({ ctx, project, worktreeName, depth, data, showOwner }: {
           activeId={ctx.m.activeId}
           unread={ctx.m.unread.get(s.sessionId) ?? 0}
           owner={owner}
+          stage={stageText(s)}
           ownerTitle={ctx.m.ownerTitle}
           highlight={ctx.tf.active ? ctx.tf.tokens : undefined}
         />
