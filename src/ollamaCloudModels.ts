@@ -32,9 +32,9 @@ export interface OllamaCloudModel {
 }
 
 export const OLLAMA_CLOUD_MODELS: readonly OllamaCloudModel[] = [
-  { model: 'ergo:cloud',                      label: 'Ergo',                        contextWindow: 1_000_000 },
   { model: 'deepseek-v4.1-flash:cloud',       label: 'DeepSeek V4.1 Flash',         contextWindow: 1_000_000 },
   { model: 'deepseek-v4.1-flash:1017-cloud',  label: 'DeepSeek V4.1 Flash (1017)',  contextWindow: 1_000_000 },
+  { model: 'ergo:cloud',                      label: 'Ergo',                        contextWindow: 1_000_000 },
   { model: 'glm-5.3:cloud',                   label: 'GLM-5.3',                     contextWindow: 1_000_000 },
   { model: 'glm-5.3-flash:cloud',             label: 'GLM-5.3 Flash',               contextWindow: 1_000_000 },
   { model: 'glm-5.4:cloud',                   label: 'GLM-5.4',                     contextWindow: 1_000_000 },
