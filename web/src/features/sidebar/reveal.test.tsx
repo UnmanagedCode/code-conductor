@@ -11,7 +11,7 @@ import { uiStore } from '@/app/ui';
 import { emit } from '@/app/events';
 import { chooseOption } from '@/test/radixSelect';
 import {
-  A, ALPHA, B, FLEET_UI, blockOf, conductorRowOf, disk, el, fleet, projectRowOf, rowOf, sectionLeadFleet, seed, seedFleet, treeOf, worker, wt,
+  A, ALPHA, B, FLEET_UI, blockOf, conductorRowOf, disk, el, fleet, projectRowOf, rowOf, sectionLead, sectionLeadFleet, seed, seedFleet, treeOf, worker, wt,
   type Fleet,
 } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
@@ -253,6 +253,30 @@ describe('Conductors lens', () => {
     expect(sidebarStore.get().expandedConductors).toEqual(expect.arrayContaining(['L', 'SL']));
     expect(sidebarStore.get().expandedConductors).not.toContain('H');
     const row = treeOf('SL')!.querySelector('[data-session-row="SW"] > [data-row]') as HTMLElement;
+    expect(row.getAttribute('data-active')).toBe('true');
+  });
+
+  it('selecting a worker three leads deep expands every lead on its chain and renders its row', async () => {
+    // Invariant: reveal re-opens every fold on the path: the root conductor and each nested section lead between it and the worker, so the worker's row renders, selected.
+    const f = sectionLeadFleet();
+    seedFleet({
+      ...f,
+      instances: [
+        ...f.instances,
+        sectionLead('L1', 'L'),
+        sectionLead('L2', 'L', { callerInstanceId: 'i-L1' }),
+        sectionLead('L3', 'L', { callerInstanceId: 'i-L2' }),
+        worker('W3', 'L', 'alpha', null, { callerInstanceId: 'i-L3' }),
+      ],
+      conductSessions: [...f.conductSessions, ...['L1', 'L2', 'L3'].map((sid, n) => ({ sessionId: sid, firstPrompt: `lead ${sid}`, lastActivity: 200 - n, conducted: true }))],
+    });
+    renderSidebar();
+    await settle();
+    expect(document.querySelector('[data-session-row="W3"]'), 'fixture check: hidden before the reveal').toBeNull();
+    select('i-W3');
+    await settle();
+    expect(sidebarStore.get().expandedConductors).toEqual(expect.arrayContaining(['L', 'L1', 'L2', 'L3']));
+    const row = treeOf('L3')!.querySelector('[data-session-row="W3"] > [data-row]') as HTMLElement;
     expect(row.getAttribute('data-active')).toBe('true');
   });
 

@@ -175,7 +175,7 @@ describe('revealTarget', () => {
     const w = inst({ sessionId: 'w', project: 'api', worktree: { worktreeName: 'wt1' }, rootSessionId: 'cond', conducted: true });
     const conductors = deriveConductors({ conductRows: [], instances: [inst({ sessionId: 'cond', project: '.conduct' }), w] });
     const t = revealTarget({ ...NO_TOPICS, inst: w, instances: [w], projects, conductors, filter: '' });
-    expect(t).toMatchObject({ workspace: 'Acme', projectRow: 'api', worktreeRow: 'api:wt1', treeRows: ['cond|api', 'cond|api:wt1'], conductor: 'cond', sectionLead: null, inactive: false, filter: null });
+    expect(t).toMatchObject({ workspace: 'Acme', projectRow: 'api', worktreeRow: 'api:wt1', treeRows: ['cond|api', 'cond|api:wt1'], conductor: 'cond', leads: [], inactive: false, filter: null });
   });
   it('opens Inactive for a worker of a dead conductor; a selected conductor opens no bubble', () => {
     const c = inst({ sessionId: 'cond', project: '.conduct', status: 'exited' });
@@ -197,16 +197,28 @@ describe('revealTarget', () => {
     expect(revealTarget({ ...NO_TOPICS, inst: H, instances, projects, conductors, filter: '' }).conductor).toBeNull();
   });
   it('a section lead\'s worker reveals its section lead as well as its lead', () => {
-    // Invariant: a worker whose live direct owner differs from its root owner names that owner as sectionLead; the root stays the conductor, and a worker owned directly by its lead (or the section lead itself) names none.
+    // Invariant: a worker whose live direct owner differs from its root owner names that owner in leads; the root stays the conductor, and a worker owned directly by its lead (or the section lead itself) names none.
     const L = inst({ sessionId: 'L', project: '.conduct' });
     const SL = inst({ sessionId: 'SL', project: '.conduct', conducted: true, rootSessionId: 'L' });
     const LW = inst({ sessionId: 'LW', project: 'api', conducted: true, rootSessionId: 'L' });
     const SW = inst({ sessionId: 'SW', project: 'api', conducted: true, rootSessionId: 'L', callerInstanceId: 'i-SL' });
     const instances = [L, SL, LW, SW];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ ...NO_TOPICS, inst: SW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: 'SL', treeRows: ['SL|api'] });
-    expect(revealTarget({ ...NO_TOPICS, inst: LW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null, treeRows: ['L|api'] });
-    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', sectionLead: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: SW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', leads: ['SL'], treeRows: ['SL|api'] });
+    expect(revealTarget({ ...NO_TOPICS, inst: LW, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', leads: [], treeRows: ['L|api'] });
+    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', leads: [] });
+  });
+  it('a worker three leads deep names every lead on its chain, root-first, and its tree rows under the innermost', () => {
+    // Invariant: reveal opens every fold on the path, so every live section lead between the selection and its root conductor is named, each nesting in the one before; a lead itself names only the leads above it.
+    const L = inst({ sessionId: 'L', project: '.conduct' });
+    const L1 = inst({ sessionId: 'L1', project: '.conduct', conducted: true, rootSessionId: 'L' });
+    const L2 = inst({ sessionId: 'L2', project: '.conduct', conducted: true, rootSessionId: 'L', callerInstanceId: 'i-L1' });
+    const L3 = inst({ sessionId: 'L3', project: '.conduct', conducted: true, rootSessionId: 'L', callerInstanceId: 'i-L2' });
+    const W = inst({ sessionId: 'W', project: 'api', conducted: true, rootSessionId: 'L', callerInstanceId: 'i-L3' });
+    const instances = [L, L1, L2, L3, W];
+    const conductors = deriveConductors({ conductRows: [], instances });
+    expect(revealTarget({ ...NO_TOPICS, inst: W, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', leads: ['L1', 'L2', 'L3'], treeRows: ['L3|api'] });
+    expect(revealTarget({ ...NO_TOPICS, inst: L3, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', leads: ['L1', 'L2'] });
   });
   it('switches a filter that hides the row: to the owner, Hand-spawned, or All', () => {
     const conductors = { live: [], inactive: [] };

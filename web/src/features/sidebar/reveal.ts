@@ -55,7 +55,7 @@ function revealInstance(inst: Instance) {
   if (t.worktreeRow) setWorktreeOpen(t.worktreeRow, true);
   for (const k of t.treeRows) setTreeRowOpen(k, true);
   if (t.conductor) setConductorOpen(t.conductor, true);
-  if (t.sectionLead) setConductorOpen(t.sectionLead, true);
+  for (const lead of t.leads) setConductorOpen(lead, true);
   if (t.inactive) sidebarStore.set({ inactiveOpen: true });
   if (t.filter != null) setFilter(t.filter);
   scheduleScroll();

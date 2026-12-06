@@ -240,8 +240,8 @@ export type RevealTarget = {
   /** The Conductors-lens project and worktree rows on its path, under the holder (its section lead, else its conductor): `treeRowKey`s. */
   treeRows: string[];
   conductor: string | null;
-  /** The live section lead whose block holds the selection, inside `conductor`'s tree. */
-  sectionLead: string | null;
+  /** The live section leads on the selection's spawn chain below `conductor`, root-first: each block nests in the one before. */
+  leads: string[];
   inactive: boolean;
   filter: Filter | null;
   /** The topic scope to switch to when the current one hides the holder: its conductor's scope, or Other for a hand session. */
@@ -267,7 +267,7 @@ export function topicReveal(conductorSid: string, topics: TopicsDoc, scope: Scop
 export function revealTarget({ inst, instances, projects, conductors, filter, topics, scope }: {
   inst: Instance; instances: Instance[]; projects: Project[]; conductors: ConductorsSplit; filter: Filter; topics: TopicsDoc; scope: Scope;
 }): RevealTarget {
-  const t: RevealTarget = { workspace: null, projectRow: null, worktreeRow: null, treeRows: [], conductor: null, sectionLead: null, inactive: false, scope: null, topicSection: null, parked: null, filter: null };
+  const t: RevealTarget = { workspace: null, projectRow: null, worktreeRow: null, treeRows: [], conductor: null, leads: [], inactive: false, scope: null, topicSection: null, parked: null, filter: null };
   const isConductor = isTopLevelConductor(inst);
   const conductorSid = isConductor ? inst.sessionId : inst.rootSessionId;
   const inInactive = conductors.inactive.some((c) => c.sessionId === conductorSid);
@@ -281,10 +281,7 @@ export function revealTarget({ inst, instances, projects, conductors, filter, to
     const current = resolveScope(topics, scope);
     if (current !== ALL_SCOPE && current !== OTHER_SCOPE) t.scope = OTHER_SCOPE;
   }
-  if (!isConductor) {
-    const direct = liveDirectOwnerOf(inst, instances);
-    if (direct && direct !== inst.rootSessionId) t.sectionLead = direct;
-  }
+  if (!isConductor) t.leads = leadChainOf(inst, instances);
   const p = isConductor ? null : projects.find((q) => q.name === inst.project);
   if (p) {
     const ws = typeof p.workspace === 'string' ? p.workspace.trim() : '';
@@ -294,12 +291,27 @@ export function revealTarget({ inst, instances, projects, conductors, filter, to
     if (wt) t.worktreeRow = placeKeyOf(p.name, wt);
     if (!filterShows(filter, inst)) t.filter = inst.rootSessionId || (inst.conducted ? '' : 'hand');
   }
-  const holder = t.sectionLead ?? t.conductor;
+  const holder = t.leads.at(-1) ?? t.conductor;
   if (holder && !isConductor && inst.project !== CONDUCT_PROJECT) {
     const wt = wtName(inst);
     t.treeRows = [treeRowKeyOf(holder, inst.project), ...(wt ? [treeRowKeyOf(holder, placeKeyOf(inst.project, wt))] : [])];
   }
   return t;
+}
+
+/** The live section leads between `inst` and its root conductor, root-first: each one's live direct owner, walked up. */
+function leadChainOf(inst: Instance, instances: Instance[]): string[] {
+  const chain: string[] = [];
+  const seen = new Set<string>();
+  let cur: Instance | undefined = inst;
+  while (cur) {
+    const direct = liveDirectOwnerOf(cur, instances);
+    if (!direct || direct === inst.rootSessionId || seen.has(direct)) break;
+    seen.add(direct);
+    chain.push(direct);
+    cur = instances.find((i) => i.sessionId === direct);
+  }
+  return chain.reverse();
 }
 
 /** Whether a dot of this status reads as running (green): a turn or a running tool, never merely a live idle instance. */
