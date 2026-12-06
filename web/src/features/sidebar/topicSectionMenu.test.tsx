@@ -109,6 +109,18 @@ describe('what the items do', () => {
     expect(writes()).toEqual([['DELETE', `/api/topics/${B.id}`, null]]);
   });
 
+  it('Delete topic… on a topic with one conductor says it in the singular', async () => {
+    // Invariant: one conductor reads "Its 1 conductor moves to Other." (noun and verb both singular).
+    withDoc({ topics: [A, B, C], members: { l: { topic: B.id, parked: false } } });
+    seed({ instances: [conductor('l')] });
+    await renderSidebar();
+    await pickRowMenuItem(head(B.id), MENU, 'Delete topic…');
+    const confirm = screen.getByRole('dialog', { name: 'Delete topic "Beta"?' });
+    expect(confirm.textContent).toContain('Its 1 conductor moves to Other.');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+    await settle();
+  });
+
   it('Delete topic… names no inactive count when the topic has no inactive conductor', async () => {
     // Invariant: the inactive clause appears only when an inactive conductor is filed under the topic.
     withDoc({ topics: [A, B, C], members: { l: { topic: B.id, parked: false }, p: { topic: B.id, parked: true } } });
