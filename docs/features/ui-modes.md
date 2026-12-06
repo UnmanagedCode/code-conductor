@@ -43,6 +43,7 @@ Every cc boot runs in exactly one **UI mode**, chosen with `--ui` (`parseEntryAr
 Controls are removed from the DOM, not disabled. `useViewOnly()` (`web/src/state/viewOnly.ts`) is the global gate (true under `view` and `interact`); `useSessionViewOnly(sessionId)` is the per-session gate (true under `view`, and under `interact` for every session but the interactive one).
 
 - Sidebar: ⚙ Settings and **Conduct**. The `#settings` route renders the session view; `SettingsView`'s chunk is never loaded.
+- Sidebar topics: the conductor row's ⋯ **Conductor menu**, a topic header's ⋯ **Topic menu**, the switcher's **New topic** and conductor row drag. The topic switcher and its scope rows stay: scoping is local ([topics.md](topics.md)).
 - Session view: the Composer (and the usage chip beside Send), and the empty state's **Start conducting** / **New project**.
 - Session header: the permission-mode toggle, Sync, the crashed/exited Resume, and the whole ⋮ **Session actions** menu (its trigger is not rendered, so Summarize, Statistics, mid-turn statistics and per-session Mute are not offered either).
 - Turn indicator: the Interrupt buttons; the "Working…" label stays.

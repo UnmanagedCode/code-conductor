@@ -1,0 +1,80 @@
+# Features: conductor topics
+
+> See also: [features index](../features.md) · [sessions.md](sessions.md) (the Conductors lens) · REST: [rest.md → Topics](../protocol/rest.md#topics) · store: [store.md → `src/topics.ts`](../components/store.md#srctopicsts)
+
+## Conductor topics
+
+User-named groups of top-level conductors, and a per-browser **scope** that narrows the sidebar to one of them.
+
+- **Topic** — a name (trimmed, 1..`TOPIC_NAME_MAX` characters, unique case-insensitively) and a palette colour (one of `TOPIC_COLORS` in `shared/topics.ts`). The topics, in display order, and every conductor's membership are one document shared by every browser: `<store>/topics.json`, served by `GET /api/topics`.
+- **Membership** — a top-level conductor (a non-conducted `.conduct` session) is filed under at most one topic; a conductor filed under none is in **Other**. Hand-spawned sessions (strip entries) count as Other. Section leads and workers have no membership: they follow their root conductor.
+- **Parked** — a per-conductor flag beside its topic. A parked conductor leaves its section's main list and the strip (unless it is waiting on you) and sits in its section's **Parked** group.
+
+### Scope
+
+- **Values** — `all` (every topic), `other`, or a topic id. Per browser in `localStorage` `code-conductor:topic-scope`; a garbage value or unavailable storage reads **All**. A scope naming a topic the document no longer lists (deleted, or from another server) falls back to **All** and is rewritten.
+- **What it narrows** — the needs-you strip (entries whose scope is the active one) and the Conductors lens (that scope's section and its own Inactive conductors). The Projects lens is not scoped.
+- **What it does not narrow** — OS notifications and the notifier's population (scope and park are view filters only), and the header counts' `all` total.
+- **Conduct adopts it** — `🎼 Conduct` under a topic scope sends `topic` with its spawn (`POST /api/instances`, [rest-instances.md](../protocol/rest-instances.md)), so the new conductor is filed there; under All or Other it sends none and the conductor lands in Other.
+- **Reveal switches it** — a selection (or a host's `activeSession`, [embedding.md](../embedding.md)) that the scope hides switches the scope: to the conductor's own topic for a conductor or any of its workers, to **Other** for a hand-spawned session. It also opens the topic section and, for a parked conductor, its Parked group. A scope that already shows the session stays.
+
+### The header switcher
+
+The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitcher.tsx`) is the switcher's trigger, `aria-label="Switch topic"`.
+
+- **Face** — the app logo on All; the topic's badge (initials on its colour; Other a muted `··` tile) under a topic or Other.
+- **Title and subtitle** — on All, the app's own title and live summary; under a topic or Other, its name and `<n> waiting · <n> running` for that scope (finished sessions are not counted).
+- **Dot** — while the scope is not All and sessions outside it wait on you: an amber count on the tile's corner (`waitingElsewhere`), described to assistive tech as `<n> waiting in other topics`. None on All, none at 0.
+- **List** — `role="menu"` named **Topics**: **All topics**, each topic in order, **Other**, then **New topic** (dashed). Each scope row shows its badge, name and `waiting · running` counts; the active row is `aria-checked` with a ✓. Opens focused on the active row; ArrowUp/ArrowDown (wrapping), Home and End move focus. A pick sets the scope and closes the list. Labels wrap; none is cut.
+- **Popover or bottom sheet** — keyed on the device's **primary** input, `TOUCH_PRIMARY_QUERY` (`(hover: none) and (pointer: coarse)` in `web/src/lib/useMediaQuery.ts`):
+
+  | Device | Switcher | Row drag |
+  |---|---|---|
+  | Pointer-primary, a touchscreen laptop with a trackpad included (`hover: hover`, `pointer: fine`, `any-pointer: coarse`) | popover under the tile, left-aligned, clamped to the viewport | yes |
+  | A coarse pointer that can hover (`hover: hover`, `pointer: coarse`) | popover | yes |
+  | Touch-primary (`hover: none`, `pointer: coarse`) — phones | full-width bottom sheet titled **Topics**; a row tap closes it and leaves the phone drawer open | no |
+
+- No keyboard shortcut switches scope; there are no key hints.
+
+### Sections in the Conductors lens
+
+- **No topic yet** — the list is flat, exactly as without topics.
+- **On All** — one section per topic in display order, an empty one included, then **Other** when it holds a conductor. Under a topic or Other, only that section; a scope with no conductor at all shows `No conductors in this topic · tap Conduct` under its header.
+- **Header** (`data-topic-head`) — caret (`aria-expanded`), the topic's colour bar, name, conductor count (live + parked), and the `<n> waiting · <n> running` roll-up while either is non-zero. Collapsing hides the section's conductors; the collapsed set persists per browser under `code-conductor:topics-collapsed`.
+- **Parked (n)** — a disclosure at the end of a section, closed by default (per page, not persisted), holding the section's parked conductors, live or not, newest activity first.
+- **Inactive** — still one group at the bottom, holding the unparked non-live conductors in scope; a parked one is in Parked instead.
+
+### Menus
+
+- **Conductor menu** (⋯ on a conductor row, `aria-label="Conductor menu"`, `ConductorMenu.tsx`) — an item only where it applies; no menu when none does:
+
+  | Item | Shown when | Does |
+  |---|---|---|
+  | **Move to topic ▸** | a top-level conductor, and a topic exists | submenu: each topic then **Other**, the current one checked; a pick files the conductor (`PUT /api/topics/members/:sid {topic}`); drills in place on a narrow screen |
+  | **Park** / **Unpark** | a top-level conductor | `PUT /api/topics/members/:sid {parked}` |
+  | **Make persistent** | a live normal conductor (section leads included) | the confirm and `POST /api/instances/:id/persist` of [sessions.md](sessions.md) |
+  | **Archive session (keeps history)** | a conductor that is not live | the archive of [sessions.md → Close](sessions.md) |
+
+  No pick opens the conductor.
+- **Topic menu** (⋯ on a topic section header, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors move to Other.`, counting its live, parked and inactive conductors).
+- **Topic dialog** — **New topic** (from the switcher) or **Edit topic <name>**: a name field and a colour swatch group; a new topic starts on the first colour no topic uses. Edit sends only the changed fields, and nothing when none changed. A refusal (`TOPIC_NAME_TAKEN`, …) shows in the form. Creating a topic makes it the active scope.
+
+### Drag
+
+On a pointer-primary device, once a topic exists, a top-level conductor row is draggable onto any section header, Other included; the header highlights while a conductor drag is over it (`data-drop-target`). A drop files the conductor there; a drop on its own section sends nothing. A drag that is not a conductor row is not taken.
+
+### View mode
+
+`--ui view` removes the Conductor menu, the Topic menu, **New topic** and row drag ([ui-modes.md](ui-modes.md)). The switcher stays: scoping is local.
+
+### Membership lifecycle
+
+| Event | Membership |
+|---|---|
+| `🎼 Conduct` under a topic scope | filed under it at spawn |
+| Move to topic / drag / Park | `PUT /api/topics/members/:sid` |
+| Filed under Other and unparked | the entry is dropped (absent means Other, unparked) |
+| Topic deleted | its conductors move to Other, their parked flags kept |
+| Session deleted (`DELETE` of its transcript) | dropped |
+| Archived, then restored | kept |
+| Boot | entries for a sessionId with no `sessions.json` record are dropped |
