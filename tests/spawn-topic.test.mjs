@@ -5,8 +5,10 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { orchStoreRoot } from '../src/projects.ts';
 import { newConductorSpawnBody } from '../shared/newConductor.ts';
 import { spawnFromBody } from '../src/spawnRequest.ts';
 import { createTopic, deleteTopic, readTopics, _resetTopicsCacheForTest } from '../src/topics.ts';
@@ -50,7 +52,28 @@ test('a topic deleted while create() runs leaves the conductor in Other and the 
   finally { console.warn = origWarn; }
   assert.equal(inst, spawned);
   assert.deepEqual(readTopics().members, {});
-  assert.ok(warns.some(w => w.includes(t.id) && w.includes(spawned.sessionId)), JSON.stringify(warns));
+  assert.ok(warns.some(w => w.includes(t.id) && w.includes(spawned.sessionId) && /deleted/.test(w)), JSON.stringify(warns));
+});
+
+test('a topics store that cannot be written during the spawn leaves the conductor in Other, the spawn succeeds and the warning carries the error',
+  { skip: process.getuid?.() === 0 && 'root ignores directory permissions' }, async () => {
+  const t = await createTopic({ name: 'A', color: 'orange' });
+  const store = orchStoreRoot();
+  const spawned = { id: 'i-rofs', sessionId: 'dddddddd-0000-4000-8000-000000000004' };
+  // The store dir turns read-only once the pre-check has passed: the membership write fails EACCES.
+  const manager = { create: async () => { await fs.chmod(store, 0o555); return spawned; } };
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...a) => { warns.push(a.map(x => x instanceof Error ? `${x.code} ${x.message}` : String(x)).join(' ')); };
+  let inst;
+  try { inst = await spawnFromBody(manager, newConductorSpawnBody('code', t.id)); }
+  finally { console.warn = origWarn; await fs.chmod(store, 0o755); }
+  assert.equal(inst, spawned);
+  _resetTopicsCacheForTest();
+  assert.deepEqual(readTopics().members, {});
+  const w = warns.find(x => x.includes(spawned.sessionId));
+  assert.ok(w && w.includes(t.id) && w.includes('EACCES'), JSON.stringify(warns));
+  assert.ok(!/deleted/.test(w), `a write failure is not reported as a deleted topic: ${w}`);
 });
 
 test('an unknown topic is refused 404 before any spawn', async () => {

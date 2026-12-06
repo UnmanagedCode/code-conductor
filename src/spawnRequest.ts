@@ -140,13 +140,14 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
   });
   if (typeof topic === 'string') {
     // A fresh launch mints the public id before create() resolves.
-    // A topic deleted while create() ran leaves the conductor in Other: the spawn
-    // itself succeeded, so it still answers success.
+    // Best-effort: the conductor is already live, so a failed write (the topic
+    // deleted while create() ran, a store that cannot be written) leaves it in
+    // Other and the spawn still answers success.
     if (inst.sessionId) {
       try { await setTopicMember(inst.sessionId, { topic }); }
       catch (e) {
-        if ((e as { code?: unknown }).code !== 'TOPIC_NOT_FOUND') throw e;
-        console.warn(`spawnFromBody: topic ${topic} was deleted during the spawn of ${inst.sessionId}; it stays in Other`);
+        const why = (e as { code?: unknown }).code === 'TOPIC_NOT_FOUND' ? 'the topic was deleted during the spawn' : 'filing it failed';
+        console.warn(`spawnFromBody: ${why}; ${inst.sessionId} stays in Other instead of topic ${topic}:`, e);
       }
     } else console.warn(`spawnFromBody: instance ${inst.id} has no sessionId after create(); topic ${topic} not recorded`);
   }
