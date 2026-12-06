@@ -70,8 +70,7 @@ describe('startTopics', () => {
     const { topicsStore } = await import('./store');
     const stop = startTopics();
     try {
-      await vi.waitFor(() => expect(topicsStore.get().loaded).toBe(true));
-      expect(n).toBe(1);
+      await vi.waitFor(() => expect(n).toBe(1));
       bus.dispatchEvent(new CustomEvent('open'));
       await vi.waitFor(() => expect(topicsStore.get().doc.topics).toEqual([A]));
       expect(n).toBe(2);

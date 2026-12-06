@@ -7,7 +7,7 @@ import type { TopicsDoc } from '@shared/wireRows';
 
 const SCOPE_KEY = 'code-conductor:topic-scope';
 
-export const topicsStore = createStore<{ doc: TopicsDoc; loaded: boolean }>({ doc: { topics: [], members: {} }, loaded: false });
+export const topicsStore = createStore<{ doc: TopicsDoc }>({ doc: { topics: [], members: {} } });
 
 function readScope(): Scope {
   try {
@@ -27,7 +27,7 @@ export function setScope(scope: Scope): void {
 
 /** Takes a fetched document; a scope it no longer lists resets to All. */
 export function setTopicsDoc(doc: TopicsDoc): void {
-  topicsStore.set({ doc, loaded: true });
+  topicsStore.set({ doc });
   const scope = scopeStore.get().scope;
   if (resolveScope(doc, scope) !== scope) setScope(ALL_SCOPE);
 }
