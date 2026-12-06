@@ -381,7 +381,8 @@ async function startHolding(rootLock: RootLock, {
   catch (e) { console.warn('session cleanup failed:', e); }
   // Topic memberships of sessions no longer recorded (a reaped pristine
   // conductor, a record the cleanup above dropped). A failed load prunes nothing.
-  await pruneUnrecordedTopicMembers({ log: console });
+  try { await pruneUnrecordedTopicMembers({ log: console }); }
+  catch (e) { console.warn('topic membership prune failed:', e); }
   // Every headless-family server tells the client which session to focus on; null until a root spawns.
   const focus: HealthFocus | null = headless ? { sessionId: null } : null;
   const { server, instances, wss, pluginHost, runningRecorder, pendingContinue } = createServer({ platform, restartStatus, basePath, uiMode, focus, launchless, relaunch: { flags: { buildWeb, syncDeps }, rootLock, headless, supervised } });
