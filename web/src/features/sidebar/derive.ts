@@ -55,7 +55,7 @@ export function mergeLive(onDisk: any[] | null | undefined, live: Instance[]): S
       row.conducted = !!inst.conducted || !!row.conducted;
       if (inst.title) row.title = inst.title;
       row.rootSessionId = inst.rootSessionId ?? null;
-      // A disk row carries no playbook binding: the live instance's is the only one.
+      // A disk row carries no playbook binding: its instance's, running or exited, is the only one.
       row.playbook = inst.playbook ?? null;
       row.stage = inst.stage ?? null;
     } else {

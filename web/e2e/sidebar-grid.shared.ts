@@ -443,10 +443,9 @@ export async function embedSlotFlow({ page, cc }: Ctx): Promise<void> {
 
 /**
  * Floors, in px, for each `WidthRow` row's label width, per sidebar width (`code-conductor:sidebar-width`):
- * - `projects*` and `conductorsWorktree`: the widths the sidebar's pre-grid layout gave these rows. The grid must not
- *   narrow them.
- * - `conductorsDirect` and the `lead*Worker` rows: the grid's own widths, accepted narrower than pre-grid. They pin
- *   against further loss.
+ * - `projects*` and `conductorsWorktree`: the label widths these rows must keep.
+ * - `conductorsDirect` and the `lead*Worker` rows: a deliberately lower bound accepted for these Conductors rows, which
+ *   pins them against further loss.
  * Reproduce with `widthsAt` on the desktop project (1440×900 viewport) after `seedGrid`, at sidebar widths 414 and 288.
  */
 export const WIDTH_BASELINE: Record<number, Record<WidthRow, number>> = {
@@ -482,8 +481,8 @@ export async function widthsAt(page: Page, s: Seed, width: number): Promise<Reco
   return out;
 }
 
-// Invariant: at sidebar widths 414 and 288 no WidthRow row's label is narrower than its WIDTH_BASELINE floor: the pre-grid
-// width for Projects rows and Conductors worktree workers, the accepted grid width for Conductors direct and lead workers.
+// Invariant: at sidebar widths 414 and 288 no WidthRow row's label is narrower than its WIDTH_BASELINE floor: the width
+// Projects rows and Conductors worktree workers must keep, a lower accepted bound for Conductors direct and lead workers.
 export async function widthBarFlow({ page }: Ctx): Promise<void> {
   test.skip(P() !== 'desktop', 'the sidebar width is a desktop setting');
   test.setTimeout(120_000);

@@ -457,17 +457,19 @@ describe('Projects tree', () => {
     expect(labelOf('sid-cond').className).toContain('text-info');
   });
 
-  it("a conducted worker's row shows its playbook · stage line and names it, whether it lists from disk or only live", async () => {
+  it("a conducted worker's row shows its playbook · stage line and names it, whether it lists from disk or only live, running or exited", async () => {
     // Invariant: the stage subline shows in the Projects tab as in the Conductors tab, only where there is a stage: the
-    // live instance's binding overlays a cached disk row (which carries none), and a bare live row keeps its own.
+    // row's instance's binding, running or exited, overlays a cached disk row (which carries none), and a bare live row
+    // keeps its own.
     sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
-    byPlace({ '': [disk('sid-disk', 'on disk'), disk('sid-plain', 'plain')], wt: [] });
+    byPlace({ '': [disk('sid-disk', 'on disk'), disk('sid-plain', 'plain'), disk('sid-gone', 'gone')], wt: [] });
     seed({
-      projects: [proj('demo', { worktrees: [wt('wt')], sessions: { count: 2, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
+      projects: [proj('demo', { worktrees: [wt('wt')], sessions: { count: 3, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
       instances: [
         inst({ sessionId: 'sid-disk', project: 'demo', conducted: true, playbook: 'freeform', stage: 'freeform', firstPrompt: 'on disk' }),
         inst({ sessionId: 'sid-live', project: 'demo', worktree: { worktreeName: 'wt' }, conducted: true, playbook: 'review', stage: 'checking', firstPrompt: 'live only' }),
         inst({ sessionId: 'sid-plain', project: 'demo', firstPrompt: 'plain' }),
+        inst({ sessionId: 'sid-gone', project: 'demo', status: 'exited', conducted: true, playbook: 'review', stage: 'done', firstPrompt: 'gone' }),
       ],
     });
     renderSidebar();
@@ -478,6 +480,7 @@ describe('Projects tree', () => {
     expect(nameOf('sid-disk')).toContain(', freeform');
     expect(stageOf('sid-live')).toBe('review · checking');
     expect(nameOf('sid-live')).toContain(', review · checking');
+    expect(stageOf('sid-gone'), 'an exited worker keeps its binding').toBe('review · done');
     expect(stageOf('sid-plain'), 'no binding, no line').toBeNull();
   });
 

@@ -32,6 +32,8 @@ const projectsActions = async () => {
   await settle();
   return screen.getByRole('menu');
 };
+/** A row's own slot box (`[data-lead]`), never one in the rows below it. */
+const slotOf = (row: HTMLElement) => row.querySelector<HTMLElement>(':scope > [data-line] [data-lead]');
 
 describe('without hostViews (A3 off)', () => {
   it('hides Settings, Costs, commit history and the plugins\' entries, and the header shows the plain cc title', async () => {
@@ -56,6 +58,14 @@ describe('without hostViews (A3 off)', () => {
     await closeRowMenu();
     expect(host.posted).toEqual([]);
   });
+
+  // Invariant: with the commit-history button hidden a worktree row still reserves its slot, so its text never moves.
+  it('a worktree row keeps its slot, empty', async () => {
+    await open('?view=sidebar');
+    const slot = slotOf(headOf('solo-a'));
+    expect(slot, 'the slot box renders').not.toBeNull();
+    expect(slot!.childElementCount, 'and holds nothing').toBe(0);
+  });
 });
 
 describe('with hostViews=1 (A3 on)', () => {
@@ -79,6 +89,12 @@ describe('with hostViews=1 (A3 on)', () => {
     expect(views(host)).toEqual(['#commits/solo', '#commits/solo/solo-a']);
     expect(location.hash).toBe('');
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it('a worktree row\'s slot holds its commit-history button', async () => {
+    await open('?view=sidebar&hostViews=1');
+    const slot = slotOf(headOf('solo-a'));
+    expect(slot && within(slot).getByRole('button', { name: 'Commit history' })).toBeTruthy();
   });
 
   it('the app switcher lists the plugin and a pick is handed over, docking nothing', async () => {

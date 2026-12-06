@@ -14,4 +14,4 @@ test('the commit-history tooltip opens right of its icon inside its row, and the
 test("a hovered row's fill starts right of the rail it hangs on", hoverFillFlow);
 test('an open project row sticks under its band and paints over the children scrolled beneath it', stickyProjectFlow);
 test("an embedder's host-view setting never moves a project or worktree row's text", embedSlotFlow);
-test('at sidebar widths 414 and 288, Projects rows and Conductors worktree workers keep their pre-grid label width, and Conductors direct and lead workers their accepted grid width', widthBarFlow);
+test('at sidebar widths 414 and 288, Projects rows and Conductors worktree workers keep their label width, and Conductors direct and lead workers their accepted lower bound', widthBarFlow);

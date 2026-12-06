@@ -253,7 +253,7 @@ export function TreeKids({ depth, items, className, ...data }: { depth: number; 
             {own ? (
               <span
                 aria-hidden
-                className={cn('pointer-events-none absolute z-[2] w-[3px] rounded-full', it.dim && 'opacity-80')}
+                className={cn('pointer-events-none absolute z-[2] w-[3px] rounded-full', it.dim && 'opacity-40')}
                 style={{ left: x - 1.5, top: prev ? 0 : 4, bottom: next ? 0 : 4, backgroundColor: conductorColor(own) }}
                 data-tree-bar
                 data-dim={it.dim || undefined}
