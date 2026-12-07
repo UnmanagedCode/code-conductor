@@ -2525,7 +2525,7 @@ describe('the mount literals', () => {
     assert.match(boot, /^CC_UNION_MARK_PATH="\$CC_FUSE_MARK_PATH" \\$/m,
       'bootstrap.sh no longer hands the daemon CC_UNION_MARK_PATH — the mount refuses, or mounts '
       + 'and marks nobody');
-    const inst = await readFile(path.join(here, '..', 'src', 'instances.ts'), 'utf8');
+    const inst = await readFile(path.join(here, '..', 'src', 'instances', 'remoteAttach.ts'), 'utf8');
     assert.match(inst, /markPath: claudeCommand,/,
       'the single buildFusePlan construction site no longer points markPath at the resolved CLI '
       + 'launch command');
