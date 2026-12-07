@@ -83,7 +83,8 @@ describe('the environment on the wire', () => {
     assert.equal(g.code, 0, g.stderr);
     // 2. the redirected Bash path: ProviderShell, one framed exec per command.
     //    A non-local `project_bash` takes this shape too — it sends
-    //    `{shell: command}` (src/mcp/handlers.ts), not argv.
+    //    `{shell: command}` (`bashProject` in src/mcp/handlers/systemTools.ts),
+    //    not argv.
     const sh = await sys.shell({ cwd: repo }).run('echo hi');
     assert.equal(sh.code, 0, sh.stderr);
     // 3. the bare-argv shape, as the config-surface `find` in

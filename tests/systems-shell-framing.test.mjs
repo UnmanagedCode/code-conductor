@@ -950,7 +950,8 @@ function recordingOneShotHost() {
 //
 // The value itself is pinned here too, because it is derived rather than
 // written: 600_000 is the built-in Bash tool's documented max (the same number
-// src/mcp/handlers.ts clamps `project_bash` to) plus 5s of slack, so that for a
+// `clampBashTimeoutMs` in src/mcp/handlers/systemTools.ts clamps `project_bash`
+// to) plus 5s of slack, so that for a
 // tool timeout up to that documented max the caller's own timer is the one that
 // decides the outcome and never cc's. Past the documented max that ordering is
 // unmeasured and ORCH_SHELL_COMMAND_TIMEOUT_MS is what restores it — this test
