@@ -161,8 +161,11 @@ let located: string | null = null;
 async function locateOnDisk(sid: string) {
   if (located === sid) return;
   located = sid;
+  const mine = generation;
   try {
     const hit = await apiFetch<{ project: string; worktreeName: string | null } | null>(`/api/sessions/${encodeURIComponent(sid)}/locate`);
+    // A newer reveal supersedes this lookup: drop the pending session too, so a later list change cannot reveal it late.
+    if (mine !== generation) { located = null; if (pendingSid === sid) pendingSid = null; return; }
     if (pendingSid !== sid) { located = null; return; }
     if (!hit?.project) return;
     diskTarget = { sid, project: hit.project, worktree: hit.worktreeName };

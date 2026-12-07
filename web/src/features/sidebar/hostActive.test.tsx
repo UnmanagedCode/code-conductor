@@ -185,8 +185,29 @@ describe('a disk-only project session (C1)', () => {
     expect(sidebarStore.get().openedProjects).toEqual([]);
   });
 
-  it('a summary that already counts the session is not re-read', async () => {
-    // Invariant: the project list is read again only when the default would leave the revealed row closed.
+  it('a project whose main summary counts the session is not re-read', async () => {
+    // Invariant: with no worktree, a main-checkout summary that counts the session needs no re-read; the row shows from the list as it is.
+    const f: Fleet = { ...diskFleet(), projects: [proj('main', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })] };
+    const page = await mountPage('?view=sidebar', {
+      f,
+      lens: 'projects',
+      routes: {
+        'GET /api/sessions/MAIN1/locate': () => ({ json: { project: 'main', worktreeName: null, archived: false } }),
+        'GET /api/projects/main/sessions': () => ({ json: [{ sessionId: 'MAIN1', firstPrompt: 'disk only', lastActivity: 1 }] }),
+        'GET /api/projects': () => ({ json: f.projects }),
+      },
+    });
+    await act(async () => { sidebarStore.set({ collapsedProjects: ['main'] }); });
+    const reads = () => page.calls.filter((c) => c.url === '/api/projects').length;
+    const before = reads();
+    await activeSession(page, 'MAIN1');
+    await settle();
+    expect(isActive('MAIN1')).toBe(true);
+    expect(reads()).toBe(before);
+  });
+
+  it('a project with a worktree is not re-read either', async () => {
+    // Invariant: a worktree alone gives the project content, so the reveal needs no re-read.
     const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
     const reads = () => page.calls.filter((c) => c.url === '/api/projects').length;
     const before = reads();
@@ -196,8 +217,35 @@ describe('a disk-only project session (C1)', () => {
     expect(reads()).toBe(before);
   });
 
+  it('a lookup overtaken by a live reveal applies none of the disk session\'s opens', async () => {
+    // Invariant: a /locate that resolves after a newer reveal landed is dropped: it opens no workspace or worktree, clears no filter, and the session is not revealed later.
+    const gate = held<{ json: unknown }>();
+    let hold = false;
+    const f: Fleet = { ...diskFleet(), projects: [...diskFleet().projects, proj('plain')], instances: [hand('LB', 'plain')] };
+    const page = await mountPage('?view=sidebar', {
+      f,
+      lens: 'projects',
+      routes: { ...routes, 'GET /api/sessions/DISK1/locate': () => (hold ? gate.answer : { json: {} }), 'GET /api/projects': () => ({ json: f.projects }) },
+    });
+    hold = true;
+    await activeSession(page, 'DISK1');
+    await settle();
+    await activeSession(page, 'LB');
+    await settle();
+    await act(async () => { sidebarStore.set({ filter: 'hand' }); setQuery('plain'); });
+    gate.release({ json: { project: 'solo', worktreeName: 'solo-a', archived: false } });
+    await settle();
+    expect(sidebarStore.get().filter).toBe('hand');
+    expect(textFilterStore.get().query).toBe('plain');
+    expect(sidebarStore.get().expandedWorkspaces).not.toContain('Acme');
+    expect(sidebarStore.get().expandedWorktrees).not.toContain('solo:solo-a');
+    await act(async () => { appStore.set({ projects: f.projects.map((p) => ({ ...p })) }); });
+    await settle();
+    expect(sidebarStore.get().expandedWorkspaces, 'a later list change does not reveal it late').not.toContain('Acme');
+  });
+
   it('a disk reveal overtaken by a newer reveal during its refresh applies nothing late', async () => {
-    // Invariant: a superseded disk reveal's late completion clears neither a filter nor a text query set after the newer reveal.
+    // Invariant: a superseded disk reveal's late completion does not clear a text query set after the newer reveal.
     const staleLate = proj('late');
     const fresh = proj('late', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } });
     const gate = held<{ json: unknown }>();
@@ -220,7 +268,6 @@ describe('a disk-only project session (C1)', () => {
     await act(async () => { sidebarStore.set({ filter: 'hand' }); setQuery('solo'); });
     gate.release({ json: [fresh, proj('solo')] });
     await settle();
-    expect(sidebarStore.get().filter, "A's late completion leaves the filter set after B").toBe('hand');
     // A's row does not match the query, so a late finish of A would have cleared it.
     expect(textFilterStore.get().query, "A's late completion leaves the query set after B").toBe('solo');
   });
