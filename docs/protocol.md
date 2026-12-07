@@ -58,4 +58,4 @@
 
 ## Plugin system
 
-The plugin manifest schema, reverse proxy (`/plugins/<id>/*`), bridge protocol, `/api/plugins` REST surface, **child MCP wire contract**, Plugin Library, and compliance checklist have moved to [docs/plugins.md](plugins.md).
+The plugin manifest schema, reverse proxy (`/plugins/<id>/*`), bridge protocol, `/api/plugins` REST surface, **child MCP wire contract**, Plugin Library, and compliance checklist are documented in [docs/plugins.md](plugins.md).
