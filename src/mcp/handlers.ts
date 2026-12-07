@@ -1,6 +1,6 @@
 // MCP tool handlers. Thin shells over the orchestrator's existing modules
 // (InstanceManager, projects.ts, worktrees.ts) — never duplicate business
-// logic, never self-HTTP. Each handler receives (args, { instances }).
+// logic, never self-HTTP.
 
 import path from 'node:path';
 import { getShellEnvBundlePath, bundleShellKind } from '../claudeShellEnv.ts';
@@ -47,7 +47,7 @@ import type { ExecResult, ExecSpec, System } from '../systems/system.ts';
 import { buildApprovePrompt, buildRejectPrompt } from '../../shared/planApproval.ts';
 // DOM-free formatter shared with the UI question card
 // (web/src/conversation/cards.tsx) so an answer_question MCP answer is byte-identical to a UI
-// submit — one canonical function, no fork. See shared/userQuestionAnswers.ts.
+// submit — one canonical function, no fork.
 import { formatUserQuestionAnswers, type Question, type UserQuestionAnswer } from '../../shared/userQuestionAnswers.ts';
 import { getCatalog as getProjectConventionsCatalog, composeProjectScaffold } from '../projectConventions.ts';
 import { composeProjectConventionsDocWithMeta, creationSelection, placementDisclosure, slugsOf, type ProjectConventionSelection } from '../projectClaudeMd.ts';
@@ -73,7 +73,7 @@ import { loadPlaybooks, playbookSummary, playbookDetail, legalMovesFrom, decide,
 import { runMembers, playbookBinding, type Projection } from '../playbookState.ts';
 import { conductProjectPath, isConductorInstance } from '../conduct.ts';
 import { isDeadStatus } from '../instanceStatus.ts';
-// The handle check describe_session enforces. Static import is safe here:
+// Static import is safe here:
 // sessionLineage.ts imports orchStoreRoot from projects.ts, and nothing imports
 // this module.
 import { publicIdFor } from '../sessionLineage.ts';
@@ -95,8 +95,7 @@ import { errCode, errMsg, shQuote } from '../../shared/basics.ts';
 // `playbookGate` is the same gate the enforcement checkpoint uses, so the read
 // tools below see the one projection that actually governs — not a second fold.
 // Optional to match the style of its siblings; the transport always supplies it.
-// `limits` are the request format's caps (src/mcp/limits.ts); a handler called
-// without them (a direct caller, a test) gets the text caps. `format` is read
+// `limits` are the request format's caps (src/mcp/limits.ts). `format` is read
 // only where the two views are built differently (get_recent_messages).
 interface McpCtx {
   instances?: InstanceManagerLike | null;
@@ -129,8 +128,7 @@ interface SoftRefusal {
   exit?: { code: number | null; signal: string | null; stderrTail: string | null };
 }
 
-// A per-file diff row (project_diff summary mode), optionally carrying the
-// pre-rename path for a rename entry.
+// A per-file diff row (project_diff summary mode).
 interface DiffFileRow {
   path: string;
   status: string;
@@ -215,8 +213,7 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'autoResumeAt',
   'overageActive',
   'overageResetsAt',
-  // Spawn-tree links (root conductor and immediate spawner of a live worker) and
-  // the sticky ask — what a conductor-first view groups and sorts by.
+  // Spawn-tree links and the sticky ask — what a conductor-first view groups and sorts by.
   'rootSessionId',
   'parentSessionId',
   'awaitingUser',
@@ -246,11 +243,10 @@ function toConductorView(summary: InstanceSummary): Record<string, unknown> {
 }
 
 // ONE list-row projection, two surfaces: `list_sessions`' rows and
-// `describe_session`'s live branch. It is the shared conductor view plus the
-// three LIST_ONLY_KEYS, so the two tools cannot drift on what a live worker's
-// row contains. Never hand-roll a second one — a projection that emitted
-// exactly CONDUCTOR_VIEW_KEYS would pass every key-set check and still be the
-// way a field escapes the documented list (tests/mcp-conductor-view.test.mjs
+// `describe_session`'s live branch, so the two tools cannot drift on what a
+// live worker's row contains. Never hand-roll a second one — a projection that
+// emitted exactly CONDUCTOR_VIEW_KEYS would pass every key-set check and still
+// be the way a field escapes the documented list (tests/mcp-conductor-view.test.mjs
 // pins both this and toConductorView to a single definition each).
 function conductorRowView(
   row: InstanceSummary & { awaitingWake: boolean },
@@ -270,15 +266,8 @@ function conductorRowView(
 // or returns a soft-refusal object the handler hands straight back (isError
 // stays false, matching the deleteWorktree/mergeWorktree soft-refusal
 // convention). NEVER auto-respawns — a dead session is a refusal, not a
-// resurrection.
-//   - SESSION_NOT_LIVE: the session is known (in byId, on disk, or by a
-//     recorded exit cause) but has no running process → tell the conductor to
-//     spawn_instance({resume}), or — when its CLI died on its own before writing
-//     a transcript, or its worktree was deleted (a resume needs it) — that it
-//     cannot be resumed and to spawn a fresh worker.
-//   - SESSION_UNKNOWN: no such session anywhere.
-// The disk probe (findSessionLocation) runs ONLY on the not-live path, so the
-// hot path stays a pure in-memory lookup.
+// resurrection. The disk probe (findSessionLocation) runs ONLY on the not-live
+// path, so the hot path stays a pure in-memory lookup.
 async function getInst(instances: InstanceManagerLike | null | undefined, sessionId: string): Promise<{ inst: InstanceLike } | { soft: SoftRefusal }> {
   if (!instances) {
     throw httpError(500, 'orchestrator was started without an InstanceManager');
@@ -290,8 +279,6 @@ async function getInst(instances: InstanceManagerLike | null | undefined, sessio
   const live = instances.liveForSession(sessionId);
   if (live) return { inst: live };
   // Not live — pay for the disk probe only here so the hot path is in-memory.
-  // A session whose worktree was deleted is still located (through its recorded
-  // place) and so is SESSION_NOT_LIVE, but it cannot be resumed: say so.
   // A recorded exit cause makes the session known on its own (a normal worker that
   // died at startup is in neither byId nor on disk), and makes the transcript
   // probe worth paying for even when byId holds it: the advice depends on it.
@@ -391,11 +378,6 @@ async function getInstOrDisk(instances: InstanceManagerLike | null | undefined, 
 // getInst's SESSION_NOT_LIVE refusal, shared with getInstOrDisk's
 // no-backing-id branch so the two resolvers can't drift on the wording a
 // conductor is told to act on.
-//
-// With an `exit` (the session's CLI exited on its own — see
-// InstanceManager.exitCauseFor) the refusal carries the cause and the reason
-// leads with it. The advice then turns on `hasTranscript`: with none, a resume
-// would be refused SESSION_UNKNOWN, so the conductor is told to re-spawn.
 function notLiveRefusal(sessionId: string, { exit = null, hasTranscript = true }: { exit?: ExitCause | null; hasTranscript?: boolean } = {}): SoftRefusal {
   const resume = `call spawn_instance({resume:"${sessionId}"}) to bring it back.`;
   if (!exit) {
@@ -408,9 +390,8 @@ function notLiveRefusal(sessionId: string, { exit = null, hasTranscript = true }
       + (hasTranscript ? resume : 'it wrote no transcript, so there is nothing to resume — spawn a fresh worker.') };
 }
 
-// A session whose worktree was deleted: not live and not resumable (a resume
-// needs its worktree), but its transcript is still readable. A recorded exit
-// cause rides along and leads the reason, as in notLiveRefusal.
+// A session whose worktree was deleted. A recorded exit cause leads the reason,
+// as in notLiveRefusal.
 function worktreeGoneRefusal(sessionId: string, project: string, worktree: string, exit: ExitCause | null): SoftRefusal {
   const why = `its worktree '${worktree}' of project '${project}' was deleted. `
     + `Its output is still readable — get_recent_messages / get_transcript({sessionId:"${sessionId}"}), or send_prompt({forward}) — so spawn a fresh worker to continue its work.`;
@@ -423,7 +404,6 @@ function worktreeGoneRefusal(sessionId: string, project: string, worktree: strin
     reason: `session ${sessionId}'s process exited on its own (${describeExit(exit)}) and cannot be resumed: ${why}` };
 }
 
-// "exit code 1 — <last stderr line>", for a reason or a rendered row.
 function describeExit(exit: { code: number | null; signal: string | null; stderrTail: string | null }): string {
   const how = exit.signal ? `signal ${exit.signal}` : `exit code ${exit.code}`;
   const last = exit.stderrTail?.split('\n').at(-1);
@@ -551,8 +531,6 @@ async function sessionCwdsFor(p: { name: string; path: string; degraded?: string
 // remote upstream, a different question that renders `? ?` on every project
 // without one.
 async function groupGit(system: System, dir: string, meta: WorktreeMeta | null) {
-  // A worktree's branch is already recorded in its metadata — only a main
-  // checkout has to ask git, and only it can be on a branch we don't know.
   if (meta) return { branch: meta.branch ?? null, mergeStatus: await getWorktreeMergeStatus(system, meta).catch(() => null) };
   const headRef = await runGit(system, dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null);
   return { branch: headRef?.code === 0 ? headRef.stdout.trim() || null : null, mergeStatus: null };
@@ -598,8 +576,7 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
     .map(r => conductorRowView(r, proj))
     .sort(compareInstanceRows);
   // NOT built from `live` above: those rows carry PUBLIC ids, and the exclusion
-  // set below is matched against transcript filenames (backing ids). Resolved
-  // per-target-PLACE inside the group loop via instances.liveBackingIdsForPlace.
+  // set below is matched against transcript filenames (backing ids).
 
   // Inactive rows come off disk, from the one function that already owns "which
   // sessions exist for a cwd, and which of them are archived"
@@ -634,18 +611,15 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
     const liveHere = live.filter(r => r.project === t.project
       && (r.worktree && typeof r.worktree === 'object'
         ? (r.worktree as Record<string, unknown>).worktreeName : null) === t.worktree);
-    // A group with nothing in it is dropped from an unfiltered listing, and its
-    // branch/divergence is never computed — that header exists to help judge a
-    // resume, and there is nothing here to resume. An explicitly named project
-    // always renders, so `project foo` with an empty fleet reads as empty rather
-    // than as a missing project.
+    // An empty group's branch/divergence is never computed — that header exists
+    // to help judge a resume, and there is nothing here to resume. An explicitly
+    // named project always renders, so `project foo` with an empty fleet reads as
+    // empty rather than as a missing project.
     const empty = !liveHere.length && !rows.length && !archivedCount;
     if (empty && project === null) return null;
     // Same rule as the project listing, and it matters more here: the UNFILTERED
     // scope spans every project, so one unreachable record would have broken the
-    // tool a conductor uses to find its own sessions. groupGit's own vocabulary
-    // for "not measured" is `{branch: null, mergeStatus: null}`, which renders as
-    // `br —` with no divergence — so the group still lists its sessions.
+    // tool a conductor uses to find its own sessions.
     const { system: groupSystem } = await tryResolveProject(t.project);
     const { branch, mergeStatus } = groupSystem
       ? await groupGit(groupSystem, t.cwd, t.meta)
@@ -761,8 +735,8 @@ export async function playbookState({ sessionId }: { sessionId?: string }, ctx: 
   const memberIds = new Set(members.map(m => m.sessionId));
 
   const all = await gate.readHistory();
-  // The run's `call` and `session` rows, in line order. `turn` and `wake` rows
-  // are excluded so they cannot evict that history under the history cap.
+  // `turn` and `wake` rows are excluded so they cannot evict that history under
+  // the history cap.
   const relevant = all.filter(row =>
     ((row.kind === 'call' || row.kind === 'session') && typeof row.subject === 'string' && memberIds.has(row.subject))
     // The caller's own enforcement changes: what made an illegal-looking move
@@ -831,9 +805,7 @@ function membersOf(proj: Projection, anchor: string, isLive: (sessionId: string)
     .map(s => ({ sessionId: s.sessionId, playbook: s.playbook, stage: s.stage, live: isLive(s.sessionId) }));
 }
 
-// Map the shared worktree-metadata shape (whose property is `worktreeName`)
-// to the MCP contract's `worktree` key. The internal/REST field stays
-// `worktreeName`; this is a boundary mapping, not an alias.
+// A boundary mapping, not an alias: MCP says `worktree`; the REST/internal field stays `worktreeName`.
 function toMcpWorktree({ worktreeName, ...rest }: WorktreeMeta) {
   return { worktree: worktreeName, ...rest };
 }
@@ -905,9 +877,7 @@ export async function describeSession({ sessionId }: { sessionId?: string }, { i
       };
       return dualResult(view, () => textResult(renderSession(view)));
     }
-    // Located but not listed (the transcript went away under us) — fall through
-    // to the orphan probe, which answers with the degraded outcome or with
-    // SESSION_UNKNOWN if the file really is gone.
+    // Located but not listed: the transcript went away under us.
   }
 
   // Step 4 — the unregistered-place hole, given a defined outcome instead of a
@@ -925,8 +895,6 @@ export async function describeSession({ sessionId }: { sessionId?: string }, { i
   // orchestrator is looking at. SESSION_NOT_LIVE is the existing code for
   // "known, nothing running", shared with getInst/getInstOrDisk through
   // notLiveRefusal so the wording a conductor acts on cannot drift.
-  // A recorded exit cause is the same "known" — a worker whose CLI died before
-  // writing a transcript, dropped from byId because it was normal.
   const exit = instances?.exitCauseFor(sessionId) ?? null;
   if (instances?.anyForSession(sessionId) || exit) return notLiveRefusal(sessionId, { exit, hasTranscript: false });
   return { ok: false, code: 'SESSION_UNKNOWN', sessionId,
@@ -1021,8 +989,7 @@ export async function getTranscript({ sessionId, fromSeq, limit = 200 }: { sessi
     lastSeq: page.lastSeq,
     trimmedBefore: page.trimmedBefore,
     hasMore: page.hasMore || cut,
-    // Forward cursor for the next incremental poll: poll again with
-    // fromSeq = nextFrom to get only events since this batch.
+    // Poll again with fromSeq = nextFrom to get only events since this batch.
     nextFrom,
   };
 }
@@ -1090,20 +1057,18 @@ export function resolveSpawnModel(
     );
   }
   if (model && isKnownTier(model)) {
-    const binding = getTierBackend(model); // {backend, model} — isKnownTier narrows
+    const binding = getTierBackend(model);
     tier = model;
     backend = binding.backend;
     model = binding.model;
   } else if (model && isResolvableRole(model)) {
-    const binding = resolveRoleBackend(model); // {backend, model}
+    const binding = resolveRoleBackend(model);
     role = model;
     backend = binding.backend;
     model = binding.model;
   } else if (model && isKnownFamily(model)) {
     model = defaultVersion(model);
   } else if (model) {
-    // A configured backend's model id, passed directly → the one backend serving
-    // it, or the caller's pick among several.
     const cands = backendsForModel(model);
     if (pick) {
       if (cands.includes(pick) || (pick === CLAUDE_BACKEND_ID && familyOf(model))) backend = pick;
@@ -1119,20 +1084,16 @@ export function resolveSpawnModel(
         { statusCode: 400, code: 'MODEL_AMBIGUOUS', model, backends: cands });
     } else if (cands.length === 1) backend = cands[0];
     else if (!familyOf(model)) {
-      // A non-empty model that is not a tier, family alias, a configured backend's
-      // model, or a Claude id — refuse instead of resolving to a broken bare-claude
-      // spawn.
+      // Refuse instead of resolving to a broken bare-claude spawn.
       throw Object.assign(
         new Error(`unknown model '${model}' — pass a capability tier (fast/balanced/powerful/frontier) or a specific model id`),
         { statusCode: 400, code: 'BAD_MODEL' },
       );
     }
   } else if (!resume) {
-    // No model named on a FRESH spawn → the tier selected as default in
-    // Settings → Models, resolved through its binding. Never fall through to a
-    // null model: `claude` with no --model picks the ACCOUNT default, which is
-    // not ours to choose. A resume is excluded — it recovers the model it last
-    // ran (see _doCreate's readLastSessionModel).
+    // Never fall through to a null model: `claude` with no --model picks the
+    // ACCOUNT default, which is not ours to choose. A resume is excluded — it
+    // recovers the model it last ran (see _doCreate's readLastSessionModel).
     const binding = defaultSpawnBinding();
     tier = getDefaultSpawnTier();
     backend = binding.backend;
@@ -1141,8 +1102,7 @@ export function resolveSpawnModel(
   return { model, backend, ...(tier ? { tier } : {}), ...(role ? { role } : {}) };
 }
 
-// Queued for the PostToolUse hook of a spawn_instance call whose caller is
-// untitled and not in plan mode (src/toolResultNudges.ts). The fact plus the
+// Queued for the PostToolUse hook of a spawn_instance call (src/toolResultNudges.ts). The fact plus the
 // tool, nothing more, with the CALLER as the explicit subject — it arrives
 // right after the worker's view: this nudge is what prompts the naming, and
 // set_session_title's own description carries how to choose a title and when
@@ -1151,9 +1111,8 @@ export const SELF_TITLE_NUDGE =
   'Your own session — the one that just called spawn_instance, not the worker it started — has no title yet. '
   + 'Name it with `set_session_title`, which always titles the calling session.';
 
-// Queues `text` on the calling session for this call's PostToolUse hook. A
-// no-op without text, a live caller or the call's toolUseId. Never throws: a
-// nudge must not be able to change the call's outcome.
+// Queues `text` on the calling session for this call's PostToolUse hook. Never
+// throws: a nudge must not be able to change the call's outcome.
 function queueCallerNudge({ instances, callerId, toolUseId }: McpCtx, text: string | null): void {
   if (!text || !toolUseId || !instances || !callerId) return;
   try {
@@ -1163,8 +1122,7 @@ function queueCallerNudge({ instances, callerId, toolUseId }: McpCtx, text: stri
   }
 }
 
-// The nudge text for a spawn's caller, or null. Never throws: the check must
-// not be able to change the spawn's outcome.
+// Never throws: the check must not be able to change the spawn's outcome.
 async function selfTitleNudge({ instances, callerId }: McpCtx): Promise<string | null> {
   try {
     if (!instances || !callerId) return null;
@@ -1298,8 +1256,8 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
 // it cannot opt out, and it is woken either way once the edge exists — and a
 // failure to record (e.g. the caller died in between) must never turn a
 // successful prompt-send into an error.
-// The seconds→ms boundary conversion for all four turn-starting tools: the MCP
-// param is whole seconds, everything below this line is ms.
+// The seconds→ms boundary conversion for every turn-starting tool: the MCP
+// param is whole seconds, everything below it is ms.
 function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleTimeoutSeconds?: number): void {
   if (!callerId) return;                  // anonymous /mcp — a UI/REST-shaped call
   if (callerId === sessionId) return;     // a session cannot wait on its own turn
@@ -1311,8 +1269,7 @@ function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleT
 
 // The conductor sends' `humanPrompts` result field: the human's prompts into the
 // target that the caller's next wake about it will report — the send joined or
-// follows a turn the human started. Read just before the send, and omitted when
-// there are none.
+// follows a turn the human started. Read just before the send.
 function humanPromptsField(
   { instances, callerId, limits = TEXT_LIMITS }: McpCtx, inst: InstanceLike,
 ): { humanPrompts?: string[] } {
@@ -1344,9 +1301,8 @@ function forwardSourceRefusal(soft: SoftRefusal, forwardSessionId: string): Soft
   };
 }
 
-// The event-log actor of a conductor's send: the MCP caller that sent it, so a
-// non-root conductor (a section lead) is attributed to itself. Empty with no
-// caller, which leaves Instance.prompt's root fallback.
+// A non-root conductor (a section lead) is attributed to itself; with no caller
+// the actor is left empty, which leaves Instance.prompt's root fallback.
 function senderActor(callerId: string | null | undefined): { actor?: { type: 'conductor'; sessionId: string } } {
   return callerId ? { actor: { type: 'conductor', sessionId: callerId } } : {};
 }
@@ -1490,8 +1446,7 @@ export async function setSessionTitle({ title }: { title: string }, { instances,
 // completes normally first — see src/sessionRenew.ts.
 //
 // Targeted (`{sessionId, directive?, followUp?}`) — REQUEST that worker renew
-// itself: register a one-turn request, prompt the worker with buildRenewRequest,
-// return immediately (the request's turn wakes the caller like any other). The worker's own self-call (the
+// itself; the request's turn wakes the caller like any other. The worker's own self-call (the
 // bare form above) is the ONLY channel a summary is ever authored on, and a worker
 // that ends its turn without calling it has declined — reported on the conductor's
 // wake, see SessionRenewController._expireRequest.
@@ -1508,9 +1463,8 @@ export async function renewSession(
       'code-conductor-managed instance whose MCP config carries the caller sessionId.',
     );
   }
-  // FORM GUARDS. One code for every combination mistake: all are caller-argument
-  // errors with the same remedy (re-call with fixed args), and `reason` names the
-  // specific violation. Cheapest first, before any I/O.
+  // FORM GUARDS: one code for every combination mistake (same remedy: re-call with
+  // fixed args); `reason` names the violation. Cheapest first, before any I/O.
   const invalidForm = (reason: string) =>
     ({ ok: false, code: 'INVALID_RENEW_FORM', sessionId: callerId, reason });
   const targeted = typeof sessionId === 'string' && sessionId !== '';
@@ -1557,10 +1511,9 @@ export async function renewSession(
   if ('soft' in r) return r.soft;
   const inst = r.inst;
   if (inst.sessionId === callerId) {
-    // Both ids are already resolved public ids, so this is exact and needs no
-    // store read. Refused rather than folded into the bare form: the two forms
-    // mean genuinely different things, and prompting yourself mid-turn is never
-    // what was meant.
+    // No store read: both ids are already resolved public ids. Refused rather
+    // than folded into the bare form: the two forms mean genuinely different
+    // things, and prompting yourself mid-turn is never what was meant.
     return invalidForm('that sessionId is your own — renew_session({summary}) is the form that renews '
       + 'you, and it takes the summary you wrote. Pass another worker\'s sessionId to ask IT to renew.');
   }
@@ -1745,9 +1698,8 @@ export async function approvePlan(
   return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...humanPrompts };
 }
 
-// Reject a worker's plan: stay in plan mode, send the refinement prompt.
-// The worker will produce a revised plan; the conductor loops back to
-// reviewing get_recent_messages and either approves or rejects again.
+// Reject a worker's plan: it stays in plan mode and produces a revised one; the
+// conductor then reviews get_recent_messages and approves or rejects again.
 export async function rejectPlan(
   { sessionId, feedback, idleTimeoutSeconds }: {
     sessionId: string; feedback?: string; idleTimeoutSeconds?: number;
@@ -1788,12 +1740,7 @@ interface AnswerEntry {
 //
 // `answers` is aligned BY INDEX (0-based) to the pending questions — the same
 // questions get_recent_messages renders 1-based in its "--- questions ---"
-// body section. Each entry is one of:
-//   { option: <label> [, note] }   — single choice
-//   { options: [<label>,…] [, note] } — multi-select (requires question.multiSelect)
-//   { text: <string> }             — custom typed answer
-//   {}                             — no answer for that question (so is { options: [] })
-// A `note` beside `text` or beside no pick is refused (NOTE_WITHOUT_OPTION).
+// body section.
 // The pending questions are re-derived from the ring via reconstructMessages —
 // the SAME source get_recent_messages uses — so we format against exactly what
 // the conductor saw. Soft-refuses (never throws) on mismatch.
@@ -1839,7 +1786,6 @@ export async function answerQuestion(
     const offeredList = offered.map(l => JSON.stringify(l)).join(', ');
     const note = typeof a.note === 'string' && a.note.trim() ? a.note : undefined;
     const typed = typeof a.text === 'string' && a.text.trim() ? a.text : undefined;
-    // An empty `options` is no pick, the same as `{}`.
     const picks = Array.isArray(a.options) && a.options.length > 0 ? a.options : undefined;
     // A note rides only on a pick; `text` wins over a pick, so a note beside it
     // (or beside no pick at all) would be dropped without a word.
@@ -1886,20 +1832,10 @@ export async function answerQuestion(
 
 // Tiered drill-down diff for a worktree relative to <baseRef>...HEAD.
 // baseRef defaults to the worktree's recorded baseBranch (the branch it
-// was created from). Several modes keep the tool usable at any size (see the branches below):
-//   - summary:true  -> a structured per-file stat; totals cover the whole
-//                       change set, `files` pages by index (offset)
-//   - paths:[...]    -> scope the diff (or summary) to specific files
-//   - offset:<line>  -> line-based pagination; each page is as many whole
-//                       lines as fit one MCP result (MCP_RESULT_CHAR_BUDGET
-//                       less the metadata at its widest), mid-file pages
-//                       re-emit file/hunk headers so each page parses
-//                       standalone.
-// The budget is the per-page ceiling, never a silent terminal cut: every cut
+// was created from). Mid-file pages re-emit file/hunk headers so each page
+// parses standalone.
+// The MCP result budget is the per-page ceiling, never a silent terminal cut: every cut
 // is flagged (truncated/nextOffset, lineTruncated, <list>Truncated).
-// parseNumstat / parseNameStatus are imported from ../gitDiff.ts (shared with
-// the REST diff surface, which pages by its own cap). The line-index,
-// pager and side-list capper live in ./diffPaging.ts, imported above.
 
 export async function projectDiff({ project, worktree, baseRef, contextLines = 3, summary = false, paths, offset = 0 }: {
   project: string; worktree: string; baseRef?: string; contextLines?: number; summary?: boolean; paths?: string[]; offset?: number;
@@ -1909,14 +1845,13 @@ export async function projectDiff({ project, worktree, baseRef, contextLines = 3
   }
   const wt = await requireWorktree(project, worktree);
   const system = await resolveSystem(project);
-  // Resolve the worktree's current HEAD sha (the right edge of the diff).
   const headR = await runGit(system, wt.worktreePath, ['rev-parse', 'HEAD']);
   const head = headR.code === 0 ? headR.stdout.trim() : null;
   const ref = (typeof baseRef === 'string' && baseRef.trim()) ? baseRef.trim() : wt.baseBranch;
   if (typeof baseRef === 'string' && baseRef.trim()) assertValidBaseRef(ref);
-  // Commit count ref..HEAD — computed directly against `ref` (not via
-  // getWorktreeMergeStatus, which is pinned to the worktree's recorded
-  // baseBranch and ignores a caller-supplied baseRef override).
+  // Computed directly against `ref`, not via getWorktreeMergeStatus, which is
+  // pinned to the worktree's recorded baseBranch and ignores a caller-supplied
+  // baseRef override.
   const aheadR = await runGit(system, wt.worktreePath, ['rev-list', '--count', `${ref}..HEAD`]);
   const ahead = aheadR.code === 0 ? Number.parseInt(aheadR.stdout.trim(), 10) : null;
   const ctx = Number.isInteger(contextLines) && contextLines >= 0 && contextLines <= 50 ? contextLines : 3;
@@ -1928,7 +1863,6 @@ export async function projectDiff({ project, worktree, baseRef, contextLines = 3
   // rides beside a page can never crowd it out of one MCP result. JSON lists
   // them whole: the git output fence (GIT_OUTPUT_LIMIT_BYTES) bounds them.
   const sideListChars = limits.diffSideListChars ?? Infinity;
-  // The page budget: one MCP result in text, the JSON page ceiling otherwise.
   const pageBudget = limits.resultBudget ?? limits.diffPageBytes ?? Infinity;
   const startAt = Number.isInteger(offset) && offset > 0 ? offset : 0;
 
@@ -1959,7 +1893,6 @@ export async function projectDiff({ project, worktree, baseRef, contextLines = 3
       deletions: files.reduce((acc, f) => acc + f.deletions, 0),
     };
 
-    // Staged + unstaged changes vs HEAD (does not include untracked files)
     const [rnu, rnsu] = await Promise.all([
       runGit(system, wt.worktreePath, ['diff', '--numstat', 'HEAD', ...pathspec]),
       runGit(system, wt.worktreePath, ['diff', '--name-status', 'HEAD', ...pathspec]),
@@ -2029,8 +1962,8 @@ export async function projectDiff({ project, worktree, baseRef, contextLines = 3
   let uncommittedDiff = '';
   let untracked: string[] = [];
 
-  // Staged + unstaged vs HEAD. git diff HEAD does NOT include untracked files,
-  // so list those separately via ls-files --others.
+  // git diff HEAD does NOT include untracked files, so list those separately
+  // via ls-files --others.
   const wu = await runGit(system, wt.worktreePath, ['diff', `--unified=${ctx}`, 'HEAD', ...pathspec]);
   uncommittedDiff = wu.code === 0 ? (wu.stdout ?? '') : '';
   const utR = await runGit(system, wt.worktreePath, ['ls-files', '--others', '--exclude-standard', ...lsPathspec]);
@@ -2038,13 +1971,11 @@ export async function projectDiff({ project, worktree, baseRef, contextLines = 3
     ? utR.stdout.split('\n').map(s => s.trim()).filter(Boolean)
     : [];
   if (uncommittedDiff.trim()) {
-    // Append uncommitted section; separator is visually distinct from any diff
-    // marker (starts with @@@ not @@ ) so indexDiffLines treats it as body text.
+    // The separator starts with @@@ (not @@ ), so indexDiffLines treats it as body text.
     full = full + '@@@ uncommitted working tree changes (git diff HEAD) @@@\n' + uncommittedDiff;
   }
 
   const totalBytes = Buffer.byteLength(full, 'utf8');
-  // Split into real diff lines, dropping the single trailing newline's empty tail.
   const lines = full.length ? full.split('\n') : [];
   if (lines.length && lines[lines.length - 1] === '') lines.pop();
   const totalLines = lines.length;
@@ -2100,7 +2031,6 @@ export async function projectDiff({ project, worktree, baseRef, contextLines = 3
   meta.truncated = truncated;
   meta.nextOffset = truncated ? cutoff : null;
   if (lineTruncated) meta.lineTruncated = true;
-  // Explicit truncation metadata: which files this page covers vs omits.
   if (truncated) {
     const included = new Set<string>();
     for (let i = startLine; i < cutoff; i++) {
@@ -2114,7 +2044,6 @@ export async function projectDiff({ project, worktree, baseRef, contextLines = 3
     meta.omittedFiles = om.kept;
     if (om.truncated) { meta.omittedFilesTruncated = true; meta.omittedFilesTotal = om.total; }
   }
-  // Metadata block + a separate raw, un-escaped diff text block.
   return dualResult({ ...meta, body: diff }, () => textPayload(meta, diff));
 }
 
@@ -2179,8 +2108,7 @@ export async function deleteWorktree({ project, worktree, force = false }: { pro
       };
     }
   }
-  // Expected business refusals: another worktree is based on this one, or
-  // uncommitted changes. Pre-checked here so they return soft rather than
+  // Expected business refusals, pre-checked here so they return soft rather than
   // throwing out of removeWorktree (which stays as a true-fault backstop,
   // called with force below, and is also what covers the REST delete path).
   if (!force) {
@@ -2220,8 +2148,7 @@ export async function deleteWorktree({ project, worktree, force = false }: { pro
   try {
     removed = await removeWorktree(project, wtName, { force });
   } catch (e) {
-    // The project's delete hook failed (carrying its report), or something other
-    // than a checkout sits at its path: expected refusals force cannot clear.
+    // Expected refusals that force cannot clear.
     const err = e as Error & { code?: string; preWorktreeDelete?: unknown };
     if (err.code === 'PRE_DELETE_HOOK_FAILED') {
       return { ok: false, code: err.code, reason: err.message, preWorktreeDelete: err.preWorktreeDelete };
@@ -2263,9 +2190,8 @@ export async function mergeWorktree({ project, worktree, allowDirty }: { project
 // Workspaces are sidebar-organisation primitives — registered names plus
 // a `workspace` field per project. The registry persists independently
 // of membership so an empty workspace still shows up. These tools mirror
-// the REST endpoints in src/routes/projects.ts and src/routes/workspaces.ts (PUT /projects/:name/workspace,
-// POST/PUT/DELETE /workspaces, GET /workspaces) so a conductor can set
-// up its own organisation alongside the human.
+// the REST endpoints in src/routes/projects.ts and src/routes/workspaces.ts so a
+// conductor can set up its own organisation alongside the human.
 
 export async function listWorkspaces() {
   const rows = await summarizeWorkspaces();
@@ -2432,11 +2358,8 @@ export async function listConductorConventions() {
     : { conventions };
 }
 
-// reconstructMessages / buildMessageFromRing / mergeRecentWithDisk /
-// capBlockInput / hasPlanOrQuestions / ringTurnIndex / bondTrailingTurn
-// (+ capText / MSG_TEXT_CAP) live in ./messageReconstruction.ts, imported above.
-// isTextBearing stays here — it's a handler-side filter, not part of the
-// reconstruction engine.
+// isTextBearing is a handler-side filter, not part of the reconstruction engine
+// (./messageReconstruction.ts).
 function isTextBearing(m: ReconMessage): boolean {
   return m.text.length > 0 || !!m.narration || hasPlanOrQuestions(m);
 }
@@ -2472,10 +2395,6 @@ function renderQuestions(questions: Question[]): string {
 // missing its seq (shouldn't happen) sorts last rather than throwing. Narration
 // rides under its own `--- narration ---` header so a reader never takes the
 // worker's progress note for its answer.
-//
-// `questionsText` / `narrationText`, when given, replace the rendered questions
-// segment / the narration — the result-budget fit and the forward pass capped
-// renderings (renderRecentMessages, renderForwardFrame).
 function renderMessageBody(m: ReconMessage, cappedText: string, questionsText?: string, narrationText?: string): string {
   const segments: Array<{ pos: number; text: string }> = [];
   if (cappedText) segments.push({ pos: m.textSeq ?? Infinity, text: cappedText });
@@ -2512,9 +2431,7 @@ function forwardTruncationMarker(planPath: string | undefined): string {
 // the conversation view parses back to render the forward bubble; this
 // function only renders the per-message bodies. They reuse renderMessageBody
 // — the SAME renderer get_recent_messages uses — so a forwarded plan/questions
-// body is never forked or re-derived. Per-message prose is capped
-// and truncation-marked BEFORE rendering, so the marker rides inside the body
-// like any other segment.
+// body is never forked or re-derived.
 function renderForwardFrame(messages: ReconMessage[], guidingText: string): string {
   const bodies = messages.map(m => {
     const capped = capText(m.text ?? '', MSG_TEXT_CAP);
@@ -2528,14 +2445,11 @@ function renderForwardFrame(messages: ReconMessage[], guidingText: string): stri
 
 // Return the most recent N assistant messages as joined text + structured
 // blocks, so a coordinating agent can read what a worker said without parsing
-// the raw event stream. `count` defaults to 1, clamped to [1, 50].
+// the raw event stream.
 //
-// RING-FIRST, DISK-FALLBACK-ON-DEMAND: served from the in-memory ring on the
-// hot path; only when the ring's retained tail can't satisfy the requested
-// recent TEXT messages (tool-event volume evicted them) AND the ring has been
-// trimmed do we read back into the on-disk transcript — so ring eviction never
-// produces a false-empty result. Output is the multi-block payload: a metadata
-// block + one raw text body per message (block k+1 ↔ messages[k]).
+// RING-FIRST, DISK-FALLBACK-ON-DEMAND: ring eviction never produces a
+// false-empty result. Output is the multi-block payload: a metadata block + one
+// raw text body per message (block k+1 ↔ messages[k]).
 //
 // NARRATION (src/narration.ts) is in every body by default as a
 // `--- narration ---` segment, counted by meta's narrationChars: never a
@@ -2556,21 +2470,16 @@ function renderForwardFrame(messages: ReconMessage[], guidingText: string): stri
 // RESULT BUDGET (this MCP path only — send_prompt's forward and the idle-wake
 // fold are not MCP results and keep the plain selection + caps): a rendering
 // over MCP_RESULT_CHAR_BUDGET is fitted in stages, stopping at the first that
-// fits — (1) as built; (2) re-rendered with every string (prose, narration, plan,
-// questions, block inputs, thinking) capped shorter, halving down to TOOL_ARG_VALUE_CAP, each
-// cut flagged by its existing field or planTruncated/questionsTruncated; (3) the oldest messages
-// dropped, a plan/questions message last, reported as omittedForBudget + hint;
-// and if the one message left still overflows, its trailing blocks dropped
-// (blocksOmitted on that entry).
+// fits; each cut is flagged by its existing field, planTruncated/questionsTruncated,
+// omittedForBudget + hint, or blocksOmitted on that entry.
 export async function getRecentMessages(args: McpArgs, ctx: McpCtx) {
   const a = args as { sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean };
   const sel = await selectRecentMessages(a, ctx);
   if ('soft' in sel) return sel.soft;
   const verbatim = a.includeToolCalls === true;
   const limits = ctx.limits ?? TEXT_LIMITS;
-  // JSON: built once, unfitted — each message's body rides on its own entry as
-  // `text`, with no text-block boundary line (the entry already carries index,
-  // msgId and textChars).
+  // No text-block boundary line in JSON: each entry already carries index, msgId
+  // and textChars.
   if (ctx.format === 'json') {
     const r = renderRecentMessages(sel, verbatim, undefined, limits, { boundaryHeaders: false });
     const metaMessages = r.meta.messages as Array<Record<string, unknown>>;
@@ -2673,7 +2582,6 @@ async function selectRecentMessages(
   let all = reconstructMessages(ring, includeThinking);
   let source = 'ring';
 
-  // Disk-fallback only when the ring genuinely can't satisfy the request.
   const ringSatisfies = (includeToolCalls ? all : all.filter(isTextBearing)).length >= bondNeed;
   if (!ringSatisfies && inst.sessionId && inst.ring.trimmedBefore > 0) {
     const merged = await mergeRecentWithDisk(inst, all, includeThinking);
@@ -2683,8 +2591,7 @@ async function selectRecentMessages(
   const filtered = includeToolCalls ? all : all.filter(isTextBearing);
   let messages = filtered.slice(-n);
   // A defaulted single-message slice bonds back to the turn's plan/question
-  // message and spans through the end of the turn (turn-scoped via the ring's
-  // turn_end seqs). See bondTrailingTurn.
+  // message (see bondTrailingTurn).
   if (isDefaultCount && messages.length === 1) {
     messages = bondTrailingTurn(filtered, ringTurnIndex(ring));
   }
@@ -2696,9 +2603,7 @@ async function selectRecentMessages(
   };
 }
 
-// Core of get_recent_messages: resolve the session, reconstruct + bond + cap the
-// recent assistant messages, and return `{ meta, bodies }` (or `{ soft }` for a
-// soft-refusal). Split out so the idle-wake-callback can fold the
+// Core of get_recent_messages, split out so the idle-wake callback can fold the
 // SAME content a default get_recent_messages call returns into its stub without
 // re-deriving the selection/bonding logic. `getRecentMessages` wraps this in a
 // textPayload; the wake path flattens it (see src/mcp/content.ts flattenPayload).
@@ -2797,9 +2702,8 @@ function renderRecentMessages(
   return { meta, bodies };
 }
 
-// Read the top-level directory listing, hiding dotfiles by default.
-// Used by project_status for a quick "what's in this dir?" snapshot.
-// Errors return an empty list.
+// The top-level directory listing, hiding dotfiles, for project_status's quick
+// "what's in this dir?" snapshot.
 async function listTopLevelEntries(system: System, cwd: string): Promise<Array<{ name: string; kind: string }>> {
   try {
     const entries = await system.readDir(cwd);
@@ -2823,7 +2727,6 @@ export async function projectStatus({ project, worktree, logLimit = 20 }: { proj
   const out: {
     project: string; worktree: string | null; cwd: string;
     files: Array<{ name: string; kind: string }>;
-    // Absent alongside `gitRefusal`: git refused to say.
     isGitRepo?: boolean;
     gitRefusal?: string;
     unbornHead: boolean;
@@ -2860,10 +2763,8 @@ export async function projectStatus({ project, worktree, logLimit = 20 }: { proj
   if (!repo) return dualResult(out, () => textResult(renderProjectStatus(out)));
   out.isGitRepo = true;
   out.unbornHead = await hasUnbornHead(system, cwd);
-  // Branch (may be null on detached HEAD).
   const branchR = await runGit(system, cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
   out.branch = branchR.code === 0 ? branchR.stdout.trim() || null : null;
-  // HEAD sha + subject.
   const headR = await runGit(system, cwd, ['log', '-1', '--pretty=%H%n%s']);
   if (headR.code === 0) {
     const [sha, ...subj] = headR.stdout.trim().split('\n');
@@ -2874,11 +2775,9 @@ export async function projectStatus({ project, worktree, logLimit = 20 }: { proj
   // Dirty lines (porcelain). For worktrees, filter out our own dotdir.
   //
   // A status that did NOT answer is reported as unknown, never as an empty
-  // list: "nothing is dirty" is a positive claim about the tree, and rendering
-  // it for a check that failed is the same read-side defect as the guards that
-  // treated a failed check as a passed one. The realistic trigger is git's own
-  // output fence firing on a pathological tree — precisely the tree least safe
-  // to describe as clean.
+  // list: "nothing is dirty" is a positive claim about the tree, which a failed
+  // check cannot support. The realistic trigger is git's own output fence firing
+  // on a pathological tree — precisely the tree least safe to describe as clean.
   if (worktreeMeta) {
     const d = await worktreeDirtyLines(system, cwd);
     if (d.ok) out.dirty = d.lines; else out.dirtyUnknown = true;
@@ -2899,14 +2798,12 @@ export async function projectStatus({ project, worktree, logLimit = 20 }: { proj
   } else {
     out.dirtyTruncated = false;
   }
-  // Recent commits (oneline). Negative or 0 logLimit → skip.
   if (typeof logLimit === 'number' && Number.isInteger(logLimit) && logLimit > 0) {
     const logR = await runGit(system, cwd, ['log', `-${logLimit}`, '--pretty=%h %s']);
     out.recentCommits = logR.code === 0
       ? logR.stdout.split('\n').map(s => s.trim()).filter(Boolean)
       : [];
   }
-  // Worktree-only: mergeStatus + diff stat vs base.
   if (worktreeMeta) {
     out.baseBranch = worktreeMeta.baseBranch;
     out.baseSha = worktreeMeta.baseSha;
@@ -2917,13 +2814,8 @@ export async function projectStatus({ project, worktree, logLimit = 20 }: { proj
   return dualResult(out, () => textResult(renderProjectStatus(out)));
 }
 
-// Path-traversal-guarded file read. Path is project-relative; absolute
-// paths or `..` segments that escape the project / worktree root are
-// rejected. Caps at maxBytes (default per the projectRead param) so this stays cheap to
-// call from an LLM loop. Returns text content with lineCount; binary
-// files are reported as base64 (line params ignored for binary).
-// Optional line params (text only): offset (1-based start line, default per projectRead),
-// limit (max lines, default: to EOF), lineNumbers (cat-n prefix).
+// Path-traversal-guarded file read. Capped at maxBytes so this stays cheap to
+// call from an LLM loop.
 export async function projectRead({ project, worktree, relativePath,
   maxBytes, lineNumbers = false, offset = 1, limit }: {
   project: string; worktree?: string; relativePath: string;
@@ -2937,7 +2829,6 @@ export async function projectRead({ project, worktree, relativePath,
   }
   const { cwd, system } = await resolveProjectCwd(project, worktree);
   const resolved = path.resolve(cwd, relativePath);
-  // Path-traversal guard: resolved must stay under cwd.
   const rel = path.relative(cwd, resolved);
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error(`relativePath escapes project root: ${relativePath}`);
@@ -2965,9 +2856,8 @@ export async function projectRead({ project, worktree, relativePath,
   const probe = buf.slice(0, Math.min(4096, buf.length));
   const isBinary = probe.includes(0);
   if (isBinary) {
-    // Binary: line params ignored. Metadata block + a base64 body block.
-    // Base64 grows 4/3, so the raw bytes are cut to 3/4 of the cap to keep
-    // the ENCODED body within it.
+    // Binary ignores line params. Base64 grows 4/3, so the raw bytes are cut to 3/4
+    // of the cap to keep the ENCODED body within it.
     const rawCap = Math.floor(cap * 3 / 4);
     return readResult(
       { path: relativePath, size: stat.size, truncated: stat.size > rawCap, encoding: 'base64' },
@@ -2975,9 +2865,6 @@ export async function projectRead({ project, worktree, relativePath,
     );
   }
 
-  // Fast path: no line params requested — preserve the byte-capped read.
-  // lineCount reflects lines in the bytes we have; if truncated it may be
-  // partial (the truncated flag already signals that to the caller).
   const lineParamsActive = lineNumbers || offset !== 1 || limit != null;
   // A cut with no newline in it means the FIRST line alone is longer than the
   // cap: that is the one mid-line cut, and it is served by the line path below
@@ -2988,7 +2875,6 @@ export async function projectRead({ project, worktree, relativePath,
     const text = buf.toString('utf8');
     const rawLines = text.split('\n');
     const lineCount = text.endsWith('\n') ? rawLines.length - 1 : rawLines.length;
-    // lineCountExact:false → the byte cap may have cut a partial final line.
     return readResult(
       { path: relativePath, size: stat.size, truncated: truncatedByBytes,
         encoding: 'utf8', lineCount, lineCountExact: !truncatedByBytes },
@@ -2996,14 +2882,13 @@ export async function projectRead({ project, worktree, relativePath,
     );
   }
 
-  // Slow path: line params active — read the full file for accurate line ops.
   const fullText = truncatedByBytes
     ? await system.readFile(resolved)
     : buf.toString('utf8');
 
   const allLines = fullText.split('\n');
   const hasTrailingNL = fullText.endsWith('\n');
-  if (hasTrailingNL) allLines.pop(); // remove sentinel empty element
+  if (hasTrailingNL) allLines.pop();
   const lineCount = allLines.length;
 
   const startIdx = typeof offset === 'number' && Number.isInteger(offset) && offset >= 1 ? offset - 1 : 0;
@@ -3011,7 +2896,7 @@ export async function projectRead({ project, worktree, relativePath,
     ? Math.min(startIdx + limit, lineCount)
     : lineCount;
 
-  const slicedLines = allLines.slice(startIdx, endIdx); // empty [] if past EOF
+  const slicedLines = allLines.slice(startIdx, endIdx);
   const startLine = startIdx + 1;
 
   // Reassemble under the byte cap, WHOLE LINES ONLY: a cut read ends on the
@@ -3043,16 +2928,13 @@ export async function projectRead({ project, worktree, relativePath,
     out.push(rendered);
     bytes += add;
   }
-  // endLine: last line number served; equals startLine when nothing is.
   const endLine = Math.max(startLine, startLine + out.length - 1);
   let content = out.join('\n');
-  // Restore the trailing newline when the slice ends at the file's last line.
   if (!truncated && out.length > 0 && endLine >= lineCount && hasTrailingNL) {
     if (bytes + 1 <= cap) content += '\n';
     else truncated = true;
   }
 
-  // Slow path read the full file, so lineCount covers the whole file.
   const meta: {
     path: string; size: number; truncated: boolean; encoding: string;
     lineCount: number; lineCountExact: boolean; lineTruncated?: boolean; startLine?: number; endLine?: number;
@@ -3068,8 +2950,6 @@ export async function projectRead({ project, worktree, relativePath,
   return readResult(meta, content);
 }
 
-// project_read's two views of one read: the metadata block + the raw body
-// block in text, one object with the body under `body` in JSON.
 function readResult(meta: Record<string, unknown>, body: string): DualResult {
   return dualResult({ ...meta, body }, () => textPayload(meta, body));
 }
@@ -3084,8 +2964,6 @@ export function clampBashTimeoutMs(timeout: unknown): number {
   return Math.min(timeout, BASH_MAX_TIMEOUT_MS);
 }
 
-// The command wrapped in claude's own restored shell environment, sourced with
-// the same shell that produced the bundle (bundleShellKind).
 async function claudeShellSpec(command: string): Promise<ExecSpec> {
   const bundlePath = await getShellEnvBundlePath();
   // Quoted: orchStoreRoot() derives from the user-configurable PROJECTS_ROOT.
@@ -3101,9 +2979,6 @@ async function claudeShellSpec(command: string): Promise<ExecSpec> {
 // {system, remoteId, cwd} — and is spread FIRST so the block an LLM reads as
 // text leads with what the command ran against. Everything after it is
 // placement-generic.
-//
-// `meta` is a Record rather than an inline type because the key set genuinely
-// varies by caller; the fields this function itself sets are the typed half.
 function bashPayload(place: Record<string, string | null>, r: ExecResult, outputCap: number): DualResult {
   if (r.spawnError) {
     const meta = { ...place, exitCode: null, durationMs: r.durationMs, error: true };
@@ -3139,13 +3014,10 @@ function bashPayload(place: Record<string, string | null>, r: ExecResult, output
   return dualResult({ ...meta, output: body }, () => textPayload(meta, body));
 }
 
-// Run a shell command inside a project/worktree cwd, in claude's own
-// restored shell environment (rg/find/grep shims + shell functions, via the
-// cached bundle from claudeShellEnv.ts). The bundle is sourced with the same
-// shell (bash or zsh) that produced it — see bundleShellKind(). Read-only
-// inspection only (see project_bash's description in mcp/tools.ts). `description`
-// is a display-layer field, rendered by the frontend
-// (web/src/conversation/format.ts) and never read here.
+// Run a shell command inside a project/worktree cwd. Read-only inspection only
+// (see project_bash's description in mcp/tools.ts). `description` is a
+// display-layer field, rendered by the frontend (web/src/conversation/format.ts)
+// and never read here.
 export async function bashProject({ project, worktree, command, timeout }: {
   project: string; worktree?: string; command: string; timeout?: number;
 }, { limits = TEXT_LIMITS }: McpCtx = {}) {
@@ -3168,7 +3040,7 @@ export async function bashProject({ project, worktree, command, timeout }: {
     ? await claudeShellSpec(command)
     : { shell: command };
 
-  // One-shot exec on the project's system. `stdin: 'ignore'` is load-bearing:
+  // `stdin: 'ignore'` is load-bearing:
   // an interactive command would otherwise hang until the timeout. The HEAD cap
   // keeps draining both streams to completion — truncate what is *shown*, let
   // the command run — matching the built-in Bash tool's semantics.
@@ -3187,9 +3059,8 @@ export async function enumerateRemotes({ system }: { system?: string }) {
   return dualResult({ remotes: entries }, () => textResult(renderRemoteEnumeration(entries)));
 }
 
-// The (system, remoteId) addressing system_bash and system_transfer share. Same
-// normalisation as set_project_remote: '' and an omitted value both mean the
-// provider's own default target. systemById owns every named refusal.
+// The (system, remoteId) addressing system_bash and system_transfer share,
+// normalised as in set_project_remote. systemById owns every named refusal.
 async function addressedSystem(system: string, remoteId: string | null | undefined, subject: string)
   : Promise<{ sys: System; target: string | null }> {
   const target = remoteId === '' || remoteId === undefined ? null : remoteId;
@@ -3199,10 +3070,8 @@ async function addressedSystem(system: string, remoteId: string | null | undefin
 // Run a shell command on a registered system addressed DIRECTLY — no project in
 // play. `systemById` is the same resolution a project on that system goes
 // through, so its named refusals are identical; what differs is that the subject
-// is the system itself rather than a project on it. Read-only inspection only
-// (see project_bash's description in mcp/tools.ts). `description` is a display-layer
-// field, rendered by the frontend (web/src/conversation/format.ts) and never
-// read here.
+// is the system itself rather than a project on it. Read-only inspection and
+// the display-only `description` are as for bashProject.
 export async function bashSystem({ system, remoteId, command, cwd, timeout }: {
   system: string; remoteId?: string | null; command: string; cwd?: string | null; timeout?: number;
 }, { limits = TEXT_LIMITS }: McpCtx = {}) {
