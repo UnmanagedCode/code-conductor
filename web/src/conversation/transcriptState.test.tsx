@@ -157,6 +157,29 @@ describe('the transcript while history loads', () => {
   });
 });
 
+describe('a stale fetch', () => {
+  // Invariant: a history fetch that fails after its session was left never marks the current session failed; only the epoch that started it can.
+  it("a left session's rejected probe does not show the error over the current session's loaded history", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const answers = [held(), held()];
+    let calls = 0;
+    const ids = boot(() => answers[calls++].answer);
+    const { container } = mount();
+    act(() => { selectInstance(ids.a); });
+    await frame('snapshot', { id: ids.a, events: [], tailStartSeq: 0 });
+    act(() => { selectInstance(ids.b); });
+    await frame('snapshot', { id: ids.b, events: [], tailStartSeq: 0 });
+    expect(calls, 'both probes are in flight').toBe(2);
+    answers[0].release(new Error('boom'));
+    await settle();
+    expect(warn).toHaveBeenCalled();
+    answers[1].release({ json: EMPTY_PAGE });
+    await settle();
+    expect(emptyShown(container)).toBe(true);
+    expect(container.querySelector('[data-transcript-state="failed"]')).toBeNull();
+  });
+});
+
 describe('a transcript replaced in place', () => {
   // Invariant: a same-id selectInstance neither clears the transcript nor drops history readiness; it still re-subscribes.
   it('re-selecting the open session keeps its transcript: no loader and no empty placeholder before the new snapshot', async () => {
