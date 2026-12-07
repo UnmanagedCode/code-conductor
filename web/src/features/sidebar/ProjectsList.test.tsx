@@ -762,6 +762,14 @@ describe('Other projects section', () => {
     expect(localStorage.getItem(OTHER_KEY)).toBeNull();
   });
 
+  it('a freshly loaded sidebar store has the Other projects band open when nothing is stored', async () => {
+    // Invariant: with no code-conductor:other-projects-collapsed key in storage, the store's own default is open (not collapsed).
+    vi.resetModules();
+    expect(localStorage.getItem(OTHER_KEY)).toBeNull();
+    const fresh = await import('./state');
+    expect(fresh.sidebarStore.get().otherProjectsCollapsed).toBe(false);
+  });
+
   it('workspaces named other and Other fold independently of the Other projects band', () => {
     // Invariant: the Other flag never collides with a real workspace's name.
     sidebarStore.set({ expandedWorkspaces: ['other', 'Other'] });

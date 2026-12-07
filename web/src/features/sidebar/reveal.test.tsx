@@ -520,6 +520,29 @@ describe('Projects lens', () => {
     }
   });
 
+  it('revealing an exited session on disk in a workspace project leaves a collapsed Other band collapsed', async () => {
+    // Invariant: the disk reveal (/locate) of a session in a workspace project opens its workspace and leaves a collapsed Other projects band, and its saved key, alone.
+    const calls = routeFetch({ 'GET /api/sessions/DISKSOLO/locate': () => ({ json: { project: 'solo', worktreeName: null, archived: false } }) });
+    try {
+      loadSessions.mockImplementation((...a: any[]) => Promise.resolve(a[0] === 'solo' && !a[1] ? [disk('DISKSOLO', 'exited solo session')] : []));
+      seedFleet(fleet());
+      renderSidebar();
+      await settle();
+      const toggle = () => el('section[data-workspace=""] > [data-workspace-band] > button[aria-expanded]');
+      fireEvent.click(toggle());
+      expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+      act(() => revealSession('DISKSOLO'));
+      await settle();
+      expect(calls.some((c) => c.url.endsWith('/api/sessions/DISKSOLO/locate'))).toBe(true);
+      expect(JSON.parse(localStorage.getItem(WS_KEY) ?? 'null'), 'the disk reveal ran: it saved the workspace').toEqual(['Acme']);
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+      expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+      expect(document.querySelector('[data-project-row="hand"]')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('a worktree row revealed under an owner filter stays open once the filter clears, and only that one', async () => {
     // Invariant: the reveal records the worktree row the filter only force-opened, so it outlives the filter; a row only forced returns to closed.
     sidebarStore.set({ expandedWorktrees: [] });
