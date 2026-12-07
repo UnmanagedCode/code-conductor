@@ -37,7 +37,7 @@ const CATALOG: PluginRow[] = [
 async function seedRows(project = 'api', worktree = 'wt1') {
   await act(async () => {
     appStore.set({ ...appStore.get(), projects: [proj(project, { isGitRepo: true, worktrees: [wt(worktree)] })] });
-    sidebarStore.set({ expandedWorktrees: [project], openedProjects: [project] });
+    sidebarStore.set({ expandedWorktrees: [project] });
     uiStore.set({ lens: 'projects' });
   });
   await settle();

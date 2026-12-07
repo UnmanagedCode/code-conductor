@@ -209,14 +209,12 @@ export function ProjectItem({ ctx, project: p, banded }: { ctx: Ctx; project: Pr
   const scoped = showWorktrees ? scopeWorktrees({ ...scopeOf(ctx.m, ctx.ui), project: p, worktrees }) : [];
   const listed = narrowed ? scoped.filter((wt) => narrowed.worktrees.has(wt.worktreeName)) : scoped;
   const forced = !!ctx.tf.match?.forced.projects.has(p.name);
-  // Unscoped and unfiltered counts: a filter changes what is listed, not whether the project has sessions.
-  const hasSessions = sessionsTotal({ key: p.name, liveInstances: direct, summary: p.sessions }, sessionsCache) > 0
-    || worktrees.some((wt) => {
-      const key = placeKeyOf(p.name, wt.worktreeName);
-      return sessionsTotal({ key, liveInstances: ctx.m.byWorktree.get(key) ?? [], summary: wt.sessions }, sessionsCache) > 0;
-    });
+  // Unscoped and unfiltered: a filter changes what is listed, not whether the project has a worktree or a session.
+  // Any worktree counts, so only the main checkout's sessions need counting.
+  const hasContent = worktrees.length > 0
+    || sessionsTotal({ key: p.name, liveInstances: direct, summary: p.sessions }, sessionsCache) > 0;
   const open = openUnder(ctx.tf, `p:${p.name}`, forced, projectOpenOf({
-    opened: ctx.ui.openedProjects.includes(p.name), collapsed: ctx.ui.collapsedProjects.includes(p.name), hasSessions,
+    opened: ctx.ui.openedProjects.includes(p.name), collapsed: ctx.ui.collapsedProjects.includes(p.name), hasContent,
   }));
   const toggle = foldUnder(ctx.tf, `p:${p.name}`, forced, () => setProjectOpen(p.name, !open));
   const data = useSessionRows({ ctx, project: p.name, worktreeName: null, liveInstances: direct, load: open && showSessions });

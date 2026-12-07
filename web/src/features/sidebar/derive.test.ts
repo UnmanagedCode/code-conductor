@@ -234,14 +234,14 @@ describe('revealTarget', () => {
 });
 
 describe('projectOpenOf', () => {
-  // Invariant: with no explicit choice a project row is open exactly when it has sessions.
-  it('follows has-sessions when the user has not toggled the row', () => {
-    expect(projectOpenOf({ opened: false, collapsed: false, hasSessions: true })).toBe(true);
-    expect(projectOpenOf({ opened: false, collapsed: false, hasSessions: false })).toBe(false);
+  // Invariant: with no explicit choice a project row is open exactly when it has a worktree or a session.
+  it('follows has-content when the user has not toggled the row', () => {
+    expect(projectOpenOf({ opened: false, collapsed: false, hasContent: true })).toBe(true);
+    expect(projectOpenOf({ opened: false, collapsed: false, hasContent: false })).toBe(false);
   });
   // Invariant: the user's explicit choice beats the default in both directions.
-  it('an explicit open or close wins over has-sessions', () => {
-    expect(projectOpenOf({ opened: true, collapsed: false, hasSessions: false })).toBe(true);
-    expect(projectOpenOf({ opened: false, collapsed: true, hasSessions: true })).toBe(false);
+  it('an explicit open or close wins over has-content', () => {
+    expect(projectOpenOf({ opened: true, collapsed: false, hasContent: false })).toBe(true);
+    expect(projectOpenOf({ opened: false, collapsed: true, hasContent: true })).toBe(false);
   });
 });

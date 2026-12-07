@@ -321,7 +321,7 @@ describe('Projects tree', () => {
   it('every project row carries a chevron and a slot: commit history for a git repo, a static folder otherwise', () => {
     // Invariant: one row grammar: each project row folds, and its slot holds the commit-history button or a plain folder.
     const sessions = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
-    sidebarStore.set({ expandedWorkspaces: ['W'], openedProjects: ['none', 'wtonly'] });
+    sidebarStore.set({ expandedWorkspaces: ['W'], openedProjects: ['none'] });
     seed({
       workspaces: ['W'],
       projects: [
@@ -636,7 +636,7 @@ describe('Projects tree', () => {
 
   it('commit history names the project on a project row and the pair on a worktree row', () => {
     // Invariant: a worktree's commit history addresses the (project, worktree) pair; a project's addresses the project alone; the worktree row has no review of its own.
-    sidebarStore.set({ expandedWorktrees: ['demo:wt'], openedProjects: ['demo'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     seed({ projects: [proj('demo', { isGitRepo: true, worktrees: [wt('demo_wt')] })] });
     renderSidebar();
     const wtRow = el('[data-worktree-row="demo_wt"]');
@@ -649,7 +649,7 @@ describe('Projects tree', () => {
 
   it('a locked worktree shows the lock marker, which follows the lock across renders', () => {
     // Invariant: the marker follows wt.locked on every render.
-    sidebarStore.set({ expandedWorktrees: ['demo:wt'], openedProjects: ['demo'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
     const at = (over: Record<string, any>) => [proj('demo', { worktrees: [wt('wt-a', over)] })];
     seed({ projects: at({ locked: true }) });
     renderSidebar();
@@ -744,18 +744,24 @@ describe('Project row default fold', () => {
   const some = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
   const expanded = (name: string) => projectChev(name).getAttribute('aria-expanded');
 
-  it('a project with no sessions is collapsed by default, and a project with sessions is expanded', async () => {
-    // Invariant: the default fold of an untoggled project row is open exactly when the row lists a session (main checkout or worktree).
+  it('a project with no worktree and no session is collapsed by default; any worktree or session opens it', async () => {
+    // Invariant: an untoggled row is open exactly when the project has a worktree or counts a non-archived session in its main checkout.
     loadSessions.mockResolvedValue([disk('s', 'one row')]);
     seed({ projects: [
       proj('empty'),
       proj('main', { sessions: some }),
       proj('viaWt', { worktrees: [wt('w', { sessions: { count: 1, lastActivity: 1 } })] }),
       proj('bareWt', { worktrees: [wt('w')] }),
+      proj('archived', { sessions: { count: 0, archivedCount: 1, handCount: 0, lastActivity: 0 } }),
+      proj('archivedWt', { worktrees: [wt('a', { sessions: { count: 0, archivedCount: 1, lastActivity: 0 } })] }),
     ] });
     renderSidebar();
     await settle();
-    expect([expanded('empty'), expanded('main'), expanded('viaWt'), expanded('bareWt')]).toEqual(['false', 'true', 'true', 'false']);
+    expect([expanded('empty'), expanded('main'), expanded('viaWt')]).toEqual(['false', 'true', 'true']);
+    // A worktree with no session, or only archived ones, still opens its project.
+    expect([expanded('bareWt'), expanded('archivedWt')]).toEqual(['true', 'true']);
+    // Archived sessions in the main checkout are not in the row's count and there is no worktree: collapsed.
+    expect(expanded('archived')).toBe('false');
     expect(el('[data-project-empty]')).toBeNull();
     expect(el('[data-worktree-row="w"]'), 'positive control: the open project lists its worktree').not.toBeNull();
   });
@@ -777,6 +783,19 @@ describe('Project row default fold', () => {
     expect(sidebarStore.get().collapsedProjects).toEqual([]);
   });
 
+  it('removing the last worktree of an otherwise empty, untouched project collapses it, and adding one opens it', async () => {
+    // Invariant: the worktree arm of the default is derived live, like the session arm.
+    seed({ projects: [proj('p', { worktrees: [wt('w')] })] });
+    renderSidebar();
+    await settle();
+    expect(expanded('p')).toBe('true');
+    act(() => appStore.set({ projects: [proj('p')] }));
+    expect(expanded('p')).toBe('false');
+    act(() => appStore.set({ projects: [proj('p', { worktrees: [wt('w')] })] }));
+    expect(expanded('p')).toBe('true');
+    expect(sidebarStore.get().openedProjects).toEqual([]);
+  });
+
   it('an untoggled project opens when a session appears and closes when its last one goes', async () => {
     // Invariant: the default is derived on every render, not recorded.
     seed({ projects: [proj('p')] });
@@ -790,5 +809,19 @@ describe('Project row default fold', () => {
     expect(expanded('p')).toBe('false');
     expect(sidebarStore.get().openedProjects).toEqual([]);
     expect(sidebarStore.get().collapsedProjects).toEqual([]);
+  });
+
+  it('an owner filter that lists a project through a chip does not collapse it for want of scoped sessions', async () => {
+    // Invariant: the default reads the project's own per-place counts, not the rows the owner filter lists: `alpha` is listed as a bare chip, its scoped count is empty and its unscoped count is not.
+    sidebarStore.set({ filter: 'O' });
+    seed({
+      projects: [proj('alpha', { sessions: some })],
+      instances: [inst({ id: 'o', sessionId: 'O', project: 'other' })],
+      conductorSpawns: { O: [{ project: 'alpha', lastSpawnAt: '2026-01-01T00:00:00Z', worktrees: [] }] },
+    });
+    renderSidebar();
+    await settle();
+    expect(el('[data-project="alpha"]'), 'fixture: the filter lists alpha').not.toBeNull();
+    expect(expanded('alpha')).toBe('true');
   });
 });

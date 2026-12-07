@@ -74,7 +74,7 @@ async function worktreeGroups(head: HTMLElement) {
 
 function renderApi() {
   seed({ projects: [proj('api', { isGitRepo: true, worktrees: [wt('wt1')] })] });
-  sidebarStore.set({ expandedWorktrees: ['api'], openedProjects: ['api'] });
+  sidebarStore.set({ expandedWorktrees: ['api'] });
   render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 }
 

@@ -71,6 +71,10 @@ export function setProjectOpen(project: string, open: boolean) {
     openedProjects: toggleIn(s.openedProjects, project, open),
   }));
 }
+/** Drops a project's explicit close, so its row follows the default again (open while it has sessions). */
+export function clearProjectClose(project: string) {
+  sidebarStore.set((s) => ({ collapsedProjects: toggleIn(s.collapsedProjects, project, false) }));
+}
 /** Opens or closes a worktree row, by its place key. */
 export function setWorktreeOpen(placeKey: string, open: boolean) {
   sidebarStore.set((s) => ({ expandedWorktrees: toggleIn(s.expandedWorktrees, placeKey, open) }));

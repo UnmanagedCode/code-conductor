@@ -102,9 +102,9 @@ export function sessionsTotal(
   return onDisk + extra;
 }
 
-/** A project row's fold: the user's explicit choice, else open exactly when the project has sessions. */
-export const projectOpenOf = ({ opened, collapsed, hasSessions }: { opened: boolean; collapsed: boolean; hasSessions: boolean }) =>
-  collapsed ? false : opened ? true : hasSessions;
+/** A project row's fold: the user's explicit choice, else open exactly when the project has a worktree or a session. */
+export const projectOpenOf = ({ opened, collapsed, hasContent }: { opened: boolean; collapsed: boolean; hasContent: boolean }) =>
+  collapsed ? false : opened ? true : hasContent;
 
 export const hasHandSession = ({ liveInstances, summary }: { liveInstances: Instance[]; summary?: { handCount?: number } | null }) =>
   (summary?.handCount ?? 0) > 0 || liveInstances.some((i) => !i.conducted);
