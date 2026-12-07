@@ -664,6 +664,11 @@ test('default spawn passes --permission-mode plan, --effort high, --thinking ada
       `--exclude-dynamic-system-prompt-sections missing; argv was: ${argv.join(' ')}`,
     );
 
+    assert.ok(
+      argv.includes('--include-hook-events'),
+      `--include-hook-events missing; argv was: ${argv.join(' ')}`,
+    );
+
     // The interactive tools (ExitPlanMode / EnterPlanMode / AskUserQuestion)
     // are enabled via `--permission-prompt-tool stdio` (routes their permission
     // prompts to us as `can_use_tool` control_requests) and gated at that layer
@@ -746,6 +751,42 @@ test('ORCH_DISABLE_MCP_AUTOREGISTER=1 omits --mcp-config from spawn argv', async
     delete process.env.ORCH_DISABLE_MCP_AUTOREGISTER;
     delete process.env.CONDUCTOR_MCP_URL;
   }
+});
+
+// Spawns one default instance with `name` set to `value` in the server's env
+// (restored afterwards, even when it was set before) and returns its argv.
+async function spawnArgvWithEnv(name, value) {
+  await setupWithProject();
+  const fsp = (await import('node:fs')).promises;
+  const argvPath = `${home}/argv.txt`;
+  const had = Object.hasOwn(process.env, name);
+  const prev = process.env[name];
+  process.env.FAKE_CLAUDE_ARGV_DUMP = argvPath;
+  process.env[name] = value;
+  try {
+    const r = await api(baseUrl, 'POST', '/api/instances', { project: 'demo' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    await waitFor(() => instances.get(r.body.id).status === 'idle');
+    await waitFor(async () => { try { await fsp.stat(argvPath); return true; } catch { return false; } });
+    return (await fsp.readFile(argvPath, 'utf8')).split('\n').filter(Boolean);
+  } finally {
+    delete process.env.FAKE_CLAUDE_ARGV_DUMP;
+    if (had) process.env[name] = prev; else delete process.env[name];
+  }
+}
+
+// The fail-closed kill switch: exactly `1` drops the stdio permission route.
+test('ORCH_DISABLE_STDIO_PERMISSIONS=1 omits --permission-prompt-tool from spawn argv', async () => {
+  const argv = await spawnArgvWithEnv('ORCH_DISABLE_STDIO_PERMISSIONS', '1');
+  assert.equal(argv.indexOf('--permission-prompt-tool'), -1,
+    `--permission-prompt-tool should be absent when ORCH_DISABLE_STDIO_PERMISSIONS=1; argv was: ${argv.join(' ')}`);
+});
+
+test('ORCH_DISABLE_STDIO_PERMISSIONS set to a value other than 1 keeps --permission-prompt-tool stdio', async () => {
+  const argv = await spawnArgvWithEnv('ORCH_DISABLE_STDIO_PERMISSIONS', '0');
+  const i = argv.indexOf('--permission-prompt-tool');
+  assert.ok(i >= 0, `--permission-prompt-tool missing with ORCH_DISABLE_STDIO_PERMISSIONS=0; argv was: ${argv.join(' ')}`);
+  assert.equal(argv[i + 1], 'stdio');
 });
 
 // A worker has no script URL (it chains cc calls through run_code): an outer

@@ -177,6 +177,23 @@ test('Opus spawns bare (1M) with no disable flag', async () => {
   assert.equal(instances.get(id).model, 'claude-opus-4-8');
 });
 
+// The tests above show cc never ADDS the flag; this one shows a value the
+// server inherited from its own environment is stripped before the child sees it.
+test('an inherited CLAUDE_CODE_DISABLE_1M_CONTEXT never reaches the spawned CLI', async () => {
+  const had = Object.hasOwn(process.env, 'CLAUDE_CODE_DISABLE_1M_CONTEXT');
+  const prev = process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT;
+  process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT = '1';
+  try {
+    const { env, id } = await spawnAndDump('claude-opus-4-8');
+    assert.ok(!('CLAUDE_CODE_DISABLE_1M_CONTEXT' in env),
+      'the ambient disable flag must be stripped from the child env');
+    assert.ok(!('CLAUDE_CODE_DISABLE_1M_CONTEXT' in instances.get(id)._spawnEnv));
+  } finally {
+    if (had) process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT = prev;
+    else delete process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT;
+  }
+});
+
 test('Sonnet is canonicalised to the CLI-native [1m] suffix (1M), no disable flag', async () => {
   const { argv, env, id } = await spawnAndDump('claude-sonnet-4-6');
   assert.equal(modelFromArgv(argv), 'claude-sonnet-4-6[1m]',

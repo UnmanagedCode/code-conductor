@@ -85,7 +85,7 @@ export function removeConventionSkills(dir: string): void {
 }
 
 // Reclaim every instance skill dir no live session owns — the boot sweep, for
-// the same reason sweepSessionTmpDirs (src/instances.ts) exists: a killed
+// the same reason sweepSessionTmpDirs (src/instances/sessionTmp.ts) exists: a killed
 // orchestrator runs no teardown, and an instance id is never reused across
 // processes. Best-effort: a dir cc cannot remove never stops a boot.
 export async function sweepConventionSkillDirs(liveIds: Iterable<string>): Promise<void> {
