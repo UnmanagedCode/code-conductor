@@ -160,7 +160,7 @@ for (const [mode, other] of MODE_CASES) {
   });
 }
 
-// Pins the prune call site (Instance.pruneSession, instances.ts), from each mode.
+// Pins the prune call site (Instance.pruneSession, src/instances/prune.ts), from each mode.
 for (const [mode, other] of MODE_CASES) {
   test(`pruning a \`${mode}\` session records \`${mode}\` in the pruned transcript`, async () => {
     const { id, dir, restore } = await resumeSeeded(`prune-${mode}`, sidFor(2, mode), mode);

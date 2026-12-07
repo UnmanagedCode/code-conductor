@@ -435,8 +435,9 @@ describe('a worker inside a FUSE-union chroot: the lifecycle gate', { skip: !ENA
       + 'sudo carrying the environment, which is exactly what the file channel exists to stop '
       + 'depending on. Re-run on a host with sudo\'s default `env_reset`.');
 
-    // (2) A MARKER ONLY THE FILE CHANNEL CAN CARRY. `src/instances.ts` builds
-    //     the worker env as `{...process.env}`, so this reaches `spec.env`;
+    // (2) A MARKER ONLY THE FILE CHANNEL CAN CARRY. `buildSpawnEnvironment`
+    //     (src/instances/spawnCommand.ts) builds the worker env as
+    //     `{...process.env}` (`cliEnvBase`), so this reaches `spec.env`;
     //     given (1), sudo is not a path it can take.
     const marker = randomUUID();
     const prev = process.env.CC_GATE_MARKER;
