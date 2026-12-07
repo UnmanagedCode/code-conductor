@@ -24,7 +24,7 @@ Both sidebar lenses (Conductors and Projects, [sessions.md](sessions.md) → **S
 
 ## Session ⋮
 
-A session row's ⋮ (`SessionMenu` in `web/src/features/sidebar/SessionMenu.tsx`, label `Session menu`) holds **Make persistent** (a live normal session only; same confirm and `POST /api/instances/:id/persist` as before), a separator, then the close action, named by `closeActionOf`: **Stop session** or **Archive session (keeps history)** ([sessions.md](sessions.md) → **Close**). It is the same on Projects session rows and on Conductors worker rows. A session row has no other control; the needs-you strip keeps its inline `×`.
+A session row's ⋮ (`SessionMenu` in `web/src/features/sidebar/SessionMenu.tsx`, label `Session menu`) holds **Make persistent** (a live normal session only; same confirm and `POST /api/instances/:id/persist` as before), a separator, then the close action, named by `closeActionOf`: **Stop session** or **Archive session** ([sessions.md](sessions.md) → **Close**). It is the same on Projects session rows and on Conductors worker rows. A session row has no other control; the needs-you strip keeps its inline `×`.
 
 ## Folding
 

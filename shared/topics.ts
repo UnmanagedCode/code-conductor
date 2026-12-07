@@ -55,9 +55,10 @@ export function topicInitials(name: string): string {
   return Array.from(words[0] ?? '').slice(0, 2).join('').toUpperCase();
 }
 
-/** The scope as it applies to `doc`: a topic id no longer listed reads as 'all'. */
+/** The scope as it applies to `doc`: a topic id no longer listed reads as 'all', and so does 'other' while no topic exists (it would hold what All holds). */
 export function resolveScope(doc: TopicsDoc, scope: Scope): Scope {
-  if (scope === ALL_SCOPE || scope === OTHER_SCOPE) return scope;
+  if (scope === OTHER_SCOPE) return doc.topics.length > 0 ? scope : ALL_SCOPE;
+  if (scope === ALL_SCOPE) return scope;
   return doc.topics.some(t => t.id === scope) ? scope : ALL_SCOPE;
 }
 

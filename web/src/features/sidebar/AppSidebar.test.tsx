@@ -137,7 +137,7 @@ describe('AppSidebar', () => {
     fireEvent.click(within(list()).getByText('Inactive (1)'));
     fireEvent.click(within(list()).getByText('Old run'));
     expect(resumeSession).toHaveBeenCalledWith({ projectName: '.conduct', worktreeName: null, sessionId: 'dead-c' });
-    await pickConductorMenuItem(document.querySelector('[data-conductor="dead-c"] > [data-row]') as HTMLElement, 'Archive session (keeps history)');
+    await pickConductorMenuItem(document.querySelector('[data-conductor="dead-c"] > [data-row]') as HTMLElement, 'Archive session');
     expect(closeSession).toHaveBeenCalledWith(expect.objectContaining({ projectName: '.conduct', sessionId: 'dead-c' }));
   });
 

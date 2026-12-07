@@ -24,7 +24,7 @@ export function scopeHeading({ topics, scope, counts }: Props): { title: string;
   return { title: name, subtitle: countsLine(counts[scope]) };
 }
 
-/** The scope rows (All, each topic, Other) and New topic; arrow keys, Home and End move between them. */
+/** The scope rows (All, each topic, Other once a topic exists) and New topic; arrow keys, Home and End move between them. */
 function TopicList({ topics, scope, counts, touch, onPick, onNew }: Props & { touch: boolean; onPick: (s: Scope) => void; onNew: (() => void) | null }) {
   const ref = React.useRef<HTMLDivElement>(null);
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -38,7 +38,7 @@ function TopicList({ topics, scope, counts, touch, onPick, onNew }: Props & { to
   const rows: { key: Scope; name: string; face: React.ReactNode }[] = [
     { key: ALL_SCOPE, name: 'All topics', face: <LogoTile className="size-[26px] shrink-0" /> },
     ...topics.topics.map((t) => ({ key: t.id, name: t.name, face: <TopicBadge topic={t} className="size-[26px] rounded-lg text-[10px]" /> })),
-    { key: OTHER_SCOPE, name: 'Other', face: <TopicBadge topic="other" className="size-[26px] rounded-lg text-[10px]" /> },
+    ...(topics.topics.length > 0 ? [{ key: OTHER_SCOPE, name: 'Other', face: <TopicBadge topic="other" className="size-[26px] rounded-lg text-[10px]" /> }] : []),
   ];
   const rowClass = cn('flex w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left outline-none hover:bg-accent focus-visible:bg-accent', touch ? 'min-h-13' : 'min-h-11');
   return (

@@ -1,6 +1,6 @@
 // The shared topics document (GET /api/topics) and this browser's active scope.
 // The scope persists per browser under SCOPE_KEY; a scope naming a topic the
-// document no longer lists falls back to All.
+// document no longer lists falls back to All, as does Other while no topic exists.
 import { createStore } from '@/state/createStore';
 import { ALL_SCOPE, OTHER_SCOPE, isTopicId, resolveScope, type Scope } from '@shared/topics';
 import type { TopicsDoc } from '@shared/wireRows';
@@ -25,7 +25,7 @@ export function setScope(scope: Scope): void {
   try { localStorage.setItem(SCOPE_KEY, scope); } catch { /* storage unavailable */ }
 }
 
-/** Takes a fetched document; a scope it no longer lists resets to All. */
+/** Takes a fetched document; a scope it no longer lists (Other with no topic included) resets to All. */
 export function setTopicsDoc(doc: TopicsDoc): void {
   topicsStore.set({ doc });
   const scope = scopeStore.get().scope;

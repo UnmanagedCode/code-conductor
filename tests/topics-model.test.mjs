@@ -66,6 +66,12 @@ test('resolveScope keeps all, other and a listed topic; an unlisted topic reads 
   assert.equal(resolveScope(d, 't_gone'), 'all');
 });
 
+test('resolveScope reads other as all while no topic exists, and keeps it once one does', () => {
+  assert.equal(resolveScope(doc([]), 'other'), 'all');
+  assert.equal(resolveScope(doc([]), 'all'), 'all');
+  assert.equal(resolveScope(doc([A]), 'other'), 'other');
+});
+
 test('groupConductors on All: topic order then Other last, an empty topic keeps its section', () => {
   const s = split([live('a1', 5), live('o1', 4), live('b1', 3)]);
   const d = doc([B, A], { a1: { topic: A.id, parked: false }, b1: { topic: B.id, parked: false } });

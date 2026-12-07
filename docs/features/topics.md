@@ -12,7 +12,7 @@ User-named groups of top-level conductors, and a per-browser **scope** that narr
 
 ### Scope
 
-- **Values** — `all` (every topic), `other`, or a topic id. Per browser in `localStorage` `code-conductor:topic-scope`; a garbage value or unavailable storage reads **All**. A scope naming a topic the document no longer lists (deleted, or from another server) falls back to **All** and is rewritten.
+- **Values** — `all` (every topic), `other`, or a topic id. Per browser in `localStorage` `code-conductor:topic-scope`; a garbage value or unavailable storage reads **All**. A scope naming a topic the document no longer lists (deleted, or from another server) falls back to **All** and is rewritten. **Other** reads as **All** (and is rewritten) while no topic exists, since it would hold exactly what All holds; it is a scope again once a topic exists (`resolveScope`).
 - **What it narrows** — the needs-you strip (entries whose scope is the active one) and the Conductors lens (that scope's section and its own Inactive conductors). The Projects lens is not scoped.
 - **What it does not narrow** — OS notifications and the notifier's population (scope and park are view filters only), and the header counts' `all` total.
 - **Conduct adopts it** — `🎼 Conduct` under a topic scope sends `topic` with its spawn (`POST /api/instances`, [rest-instances.md](../protocol/rest-instances.md)), so the new conductor is filed there; under All or Other it sends none and the conductor lands in Other.
@@ -25,7 +25,7 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
 - **Face** — the app logo on All; the topic's badge (initials on its colour; Other a muted `··` tile) under a topic or Other.
 - **Title and subtitle** — on All, the app's own title and live summary; under a topic or Other, its name and `<n> waiting · <n> running` for that scope (finished sessions are not counted).
 - **Dot** — while the scope is not All and sessions outside it wait on you: an amber count on the tile's corner (`waitingElsewhere`), described to assistive tech as `<n> waiting in other topics`. None on All, none at 0.
-- **List** — `role="menu"` named **Topics**: **All topics**, each topic in order, **Other**, then **New topic** (dashed). Each scope row shows its badge, name and `waiting · running` counts; the active row is `aria-checked` with a ✓. Opens focused on the active row; ArrowUp/ArrowDown (wrapping), Home and End move focus. A pick sets the scope and closes the list. Labels wrap; none is cut.
+- **List** — `role="menu"` named **Topics**: **All topics**, each topic in order, **Other** (only once a topic exists), then **New topic** (dashed). Each scope row shows its badge, name and `waiting · running` counts; the active row is `aria-checked` with a ✓. Opens focused on the active row; ArrowUp/ArrowDown (wrapping), Home and End move focus. A pick sets the scope and closes the list. Labels wrap; none is cut.
 - **Popover or bottom sheet** — keyed on the device's **primary** input, `TOUCH_PRIMARY_QUERY` (`(hover: none) and (pointer: coarse)` in `web/src/lib/useMediaQuery.ts`):
 
   | Device | Switcher | Row drag |
@@ -53,7 +53,7 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
   | **Move to topic ▸** | a top-level conductor, and a topic exists | submenu: each topic then **Other**, the current one checked; a pick files the conductor (`PUT /api/topics/members/:sid {topic}`); drills in place on a narrow screen |
   | **Park** / **Unpark** | a top-level conductor | `PUT /api/topics/members/:sid {parked}` |
   | **Make persistent** | a live normal conductor (section leads included) | the confirm and `POST /api/instances/:id/persist` of [sessions.md](sessions.md) |
-  | **Archive session (keeps history)** | a conductor that is not live | the archive of [sessions.md → Close](sessions.md) |
+  | **Archive session** | a conductor that is not live | the archive of [sessions.md → Close](sessions.md) |
 
   No pick opens the conductor.
 - **Topic menu** (⋮ on a topic section header, overlay mode over the roll-up, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming the conductors in the Inactive group that the header count leaves out, appears only when there are any).

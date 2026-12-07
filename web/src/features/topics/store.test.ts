@@ -47,6 +47,17 @@ describe('the active scope', () => {
     expect(localStorage.getItem(SCOPE_KEY)).toBe('all');
   });
 
+  it('a stored Other resets to All while no topic exists and stays with one', async () => {
+    // Invariant: Other is a scope only once a topic exists; with none, a stored Other is rewritten to All.
+    const s = await freshStore();
+    s.setScope('other');
+    s.setTopicsDoc({ topics: [A], members: {} });
+    expect(s.scopeStore.get().scope).toBe('other');
+    s.setTopicsDoc({ topics: [], members: {} });
+    expect(s.scopeStore.get().scope).toBe('all');
+    expect(localStorage.getItem(SCOPE_KEY)).toBe('all');
+  });
+
   it('scopeForSpawn names a topic scope only', async () => {
     // Invariant: Conduct adopts a topic scope; All and Other spawn with no topic.
     const s = await freshStore();
