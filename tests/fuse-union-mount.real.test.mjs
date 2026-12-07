@@ -531,11 +531,25 @@ describe('a worker inside a FUSE-union chroot: the mount’s own arms', { skip: 
   // execs into the CLI.
   test('R7 — every project-tier mutation lands on the system or refuses', async () => {
     const before = snapshot(runRoot);
+    const onSystem = (rel) => path.join(fakeRemote, box, 'app', rel);
+    // EVERY SOURCE FIXTURE IS SEEDED BEFORE THE SPAWN. A write straight onto
+    // the fake remote is a change from outside cc, which a session may not see
+    // for up to `KNOWLEDGE_TTL_MS` after it last listed the directory
+    // (docs/components/fuse.md → the staleness table) — and this arm's own ops
+    // list `app` before most of its fixtures would otherwise exist. Seeded
+    // here, each op below meets the state its assertion is about.
+    await fs.writeFile(onSystem('r7-doomed.txt'), 'ON THE SYSTEM\n');
+    await fs.writeFile(onSystem('r7-from.txt'), 'MOVED\n');
+    await fs.writeFile(onSystem('r7-mode.sh'), '#!/bin/sh\n');
+    await fs.chmod(onSystem('r7-mode.sh'), 0o644);
+    await fs.writeFile(onSystem('r7-link-src.txt'), 'x\n');
+    await fs.mkdir(onSystem('r7-dir-from'), { recursive: true });
+    await fs.writeFile(path.join(onSystem('r7-dir-from'), 'child.txt'), 'INSIDE\n');
+    await fs.writeFile(onSystem('r7-eio.txt'), 'ORIGINAL\n');
     const inst = await spawnWorker();
     try {
       const record = await readRecord(inst.id);
       const mark = inside(record, inst._fuse.plan.markPath);
-      const onSystem = (rel) => path.join(fakeRemote, box, 'app', rel);
       const inChroot = (rel) => inside(record, path.join(box, 'app', rel));
       // `$1` is always the mark path; the op is exec'd so it inherits the mark.
       const marked = (script, ...args) => inNs(record.anchorPid,
@@ -556,7 +570,6 @@ describe('a worker inside a FUSE-union chroot: the mount’s own arms', { skip: 
 
       // unlink LANDS — and this is the case the bar was written for: `rm`
       // reporting success while the file resurrected on the next read.
-      await fs.writeFile(onSystem('r7-doomed.txt'), 'ON THE SYSTEM\n');
       const rm = await marked('exec rm "$2"', inChroot('r7-doomed.txt'));
       assert.equal(rm.ok, true, `rm refused: ${rm.stderr}`);
       await waitFor(async () => await fs.access(onSystem('r7-doomed.txt')).then(() => false, () => true),
@@ -566,7 +579,6 @@ describe('a worker inside a FUSE-union chroot: the mount’s own arms', { skip: 
       assert.equal(gone.ok, false, `the deleted file resurrected: ${gone.stdout}`);
 
       // rename LANDS at both ends.
-      await fs.writeFile(onSystem('r7-from.txt'), 'MOVED\n');
       const mv = await marked('exec mv "$2" "$3"', inChroot('r7-from.txt'), inChroot('r7-to.txt'));
       assert.equal(mv.ok, true, `mv refused: ${mv.stderr}`);
       await waitFor(async () =>
@@ -575,8 +587,6 @@ describe('a worker inside a FUSE-union chroot: the mount’s own arms', { skip: 
         { timeout: 15_000 });
 
       // chmod LANDS, executable bit and all.
-      await fs.writeFile(onSystem('r7-mode.sh'), '#!/bin/sh\n');
-      await fs.chmod(onSystem('r7-mode.sh'), 0o644);
       const cm = await marked('exec chmod 755 "$2"', inChroot('r7-mode.sh'));
       assert.equal(cm.ok, true, `chmod refused: ${cm.stderr}`);
       await waitFor(async () => ((await fs.stat(onSystem('r7-mode.sh'))).mode & 0o777) === 0o755,
@@ -584,7 +594,6 @@ describe('a worker inside a FUSE-union chroot: the mount’s own arms', { skip: 
 
       // AND THE THREE THE RECONCILE CANNOT EXPRESS REFUSE, rather than
       // succeeding against the mirror and reaching the system never.
-      await fs.writeFile(onSystem('r7-link-src.txt'), 'x\n');
       // EOPNOTSUPP, not EPERM: the truth is that this filesystem cannot
       // REPRESENT an alias, and EPERM would send the caller hunting a
       // privilege that would not change the answer.
@@ -622,8 +631,6 @@ describe('a worker inside a FUSE-union chroot: the mount’s own arms', { skip: 
       // A DIRECTORY RENAME REFUSES, and the control below is what makes it a
       // rule about directories rather than about renames: the file rename
       // above landed.
-      await fs.mkdir(onSystem('r7-dir-from'), { recursive: true });
-      await fs.writeFile(path.join(onSystem('r7-dir-from'), 'child.txt'), 'INSIDE\n');
       const dmv = await marked('exec mv "$2" "$3" 2>&1',
         inChroot('r7-dir-from'), inChroot('r7-dir-to'));
       assert.match(dmv.stdout, /Operation not supported/,
@@ -657,7 +664,6 @@ describe('a worker inside a FUSE-union chroot: the mount’s own arms', { skip: 
         'console.log("CLOSE_OK")',
       ].join('');
       const eioPath = path.join(box, 'app', 'r7-eio.txt');
-      await fs.writeFile(onSystem('r7-eio.txt'), 'ORIGINAL\n');
       const mirrorCopy = path.join(fuseRunDir(inst.id), 'mirror', eioPath);
       const writer = inNs(record.anchorPid,
         '[ -e "$1" ]; exec "$3" -e "$4" "$2"',
