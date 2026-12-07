@@ -10,6 +10,7 @@ import { loadSessions } from '@/app/sessionActions';
 import { placeKeyOf, wtName, type Filter } from './derive';
 
 const WORKSPACES_EXPANDED_KEY = 'code-conductor:workspaces-expanded';
+const OTHER_COLLAPSED_KEY = 'code-conductor:other-projects-collapsed';
 const TOPICS_COLLAPSED_KEY = 'code-conductor:topics-collapsed';
 
 function loadList(key: string): string[] {
@@ -28,6 +29,21 @@ function saveList(key: string, list: string[]) {
   } catch { /* private mode / quota */ }
 }
 
+function loadFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveFlag(key: string, on: boolean) {
+  try {
+    if (on) localStorage.setItem(key, '1');
+    else localStorage.removeItem(key);
+  } catch { /* private mode / quota */ }
+}
+
 export type SidebarUi = {
   /** Projects-lens project rows the user closed. An untoggled row is open when it has a worktree or a session (`projectOpenOf`). */
   collapsedProjects: string[];
@@ -39,6 +55,8 @@ export type SidebarUi = {
   collapsedTreeRows: string[];
   /** Workspaces open (closed by default; persisted). */
   expandedWorkspaces: string[];
+  /** The Other projects band (projects with no workspace) is collapsed (open by default; persisted under its own key, so no workspace name can collide with it). */
+  otherProjectsCollapsed: boolean;
   /** Conductor blocks expanded into their tree. */
   expandedConductors: string[];
   inactiveOpen: boolean;
@@ -55,6 +73,7 @@ export const sidebarStore = createStore<SidebarUi>({
   expandedWorktrees: [],
   collapsedTreeRows: [],
   expandedWorkspaces: loadList(WORKSPACES_EXPANDED_KEY),
+  otherProjectsCollapsed: loadFlag(OTHER_COLLAPSED_KEY),
   expandedConductors: [],
   inactiveOpen: false,
   collapsedTopics: loadList(TOPICS_COLLAPSED_KEY),
@@ -87,6 +106,10 @@ export function setWorkspaceOpen(name: string, open: boolean) {
   const next = toggleIn(sidebarStore.get().expandedWorkspaces, name, open);
   sidebarStore.set({ expandedWorkspaces: next });
   saveList(WORKSPACES_EXPANDED_KEY, next);
+}
+export function setOtherProjectsOpen(open: boolean) {
+  sidebarStore.set({ otherProjectsCollapsed: !open });
+  saveFlag(OTHER_COLLAPSED_KEY, !open);
 }
 export function setTopicOpen(key: string, open: boolean) {
   const next = toggleIn(sidebarStore.get().collapsedTopics, key, !open);

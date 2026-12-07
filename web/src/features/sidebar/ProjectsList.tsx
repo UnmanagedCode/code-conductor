@@ -11,7 +11,7 @@ import {
   scopeShowsProject, scopeWorktrees, sessionsTotal, type Rollup, type ScopeCtx, type SessionItem,
 } from './derive';
 import {
-  ensureSessions, sessionsCache, sessionsError, sessionsSignal, sessionsStatus, setProjectOpen, setWorkspaceOpen, setWorktreeOpen,
+  ensureSessions, sessionsCache, sessionsError, sessionsSignal, sessionsStatus, setOtherProjectsOpen, setProjectOpen, setWorkspaceOpen, setWorktreeOpen,
   useSidebarUi,
 } from './state';
 import { IconAction, ProjectRow, REVEAL, SessionRow, WorktreeHead } from './rows';
@@ -86,6 +86,25 @@ const foldUnder = (tf: TextFilter, key: string, forced: boolean, user: () => voi
 
 /** The workspace tier: a full-width, opaque, sticky band (it bleeds over the list wrapper's px-2 in AppSidebar). */
 const BAND = 'sticky top-0 z-10 -mx-2 flex h-8 items-center border-y border-sidebar-border bg-sidebar-accent pr-3 pl-2';
+/** The transient fold key of the Other projects band: no `ws:`, `p:` or `w:` prefix, so it matches no other row. */
+const OTHER_FOLD = 'other';
+
+/** A band's toggle: the caret in the chevron column and the icon in the slot column, so the icon sits over the project folders. */
+function BandToggle({ open, onToggle, icon, children }: { open: boolean; onToggle: () => void; icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="flex min-w-0 flex-1 items-center text-left text-foreground/80 hover:text-foreground"
+    >
+      <span className="flex w-4 shrink-0 justify-center"><ChevronRightIcon className={cn('size-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} /></span>
+      <span className="ml-1 flex w-4 shrink-0 justify-center">{icon}</span>
+      {children}
+    </button>
+  );
+}
+
 /** Under a band an open project row sticks below it, so a selected row is revealed clear of both (reveal.ts scrolls `block: 'nearest'`). */
 const BANDED_LIST = '[&_[data-active]]:scroll-mt-[68px]';
 /** In a flat list only the open project row sticks. */
@@ -284,18 +303,10 @@ export function ProjectsList({ m }: { m: SidebarModel }) {
         return (
           <section key={g.workspace} data-workspace={g.workspace}>
             <div className={cn(BAND, 'group/row')} data-workspace-band={g.workspace}>
-              {/* The caret in the chevron column and the icon in the slot column: the icon sits over the project folders. */}
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={toggle}
-                className="flex min-w-0 flex-1 items-center text-left text-foreground/80 hover:text-foreground"
-              >
-                <span className="flex w-4 shrink-0 justify-center"><ChevronRightIcon className={cn('size-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} /></span>
-                <span className="ml-1 flex w-4 shrink-0 justify-center"><LayersIcon className="size-3.5 text-muted-foreground" data-workspace-icon /></span>
+              <BandToggle open={open} onToggle={toggle} icon={<LayersIcon className="size-3.5 text-muted-foreground" data-workspace-icon />}>
                 <span className="ml-1 truncate text-xs font-semibold tracking-wider uppercase"><Highlight text={g.workspace} tokens={hl} /></span>
                 <span className="ml-1.5 text-[11px] text-muted-foreground tabular-nums">({tf.active ? g.members.length : g.count})</span>
-              </button>
+              </BandToggle>
               <IconAction label={`Edit workspace ${g.workspace}`} onClick={() => openWorkspaceDialog(g.workspace)} className={REVEAL}>
                 <PencilIcon className="size-3" />
               </IconAction>
@@ -308,20 +319,27 @@ export function ProjectsList({ m }: { m: SidebarModel }) {
           </section>
         );
       })}
-      {unassigned.length > 0 && (
-        <section data-workspace="">
-          {groups.length > 0 && (
-            <div className={BAND} data-workspace-band="" data-unassigned-header>
-              <span className="w-4 shrink-0" />{/* the chevron column */}
-              <span className="ml-1 flex w-4 shrink-0 justify-center"><FoldersIcon className="size-3.5 text-muted-foreground" data-workspace-icon /></span>
-              <span className="ml-1 truncate text-xs font-semibold tracking-wider text-foreground/80 uppercase">Other projects</span>
-            </div>
-          )}
-          <ul className={groups.length > 0 ? BANDED_LIST : FLAT_LIST}>
-            {unassigned.map((p) => <ProjectItem key={p.name} ctx={ctx} project={p} banded={groups.length > 0} />)}
-          </ul>
-        </section>
-      )}
+      {unassigned.length > 0 && (() => {
+        // A flat list has no band to reopen it, so it never folds. The filter lists only hits, so it opens the band.
+        const otherOpen = groups.length === 0 || openUnder(tf, OTHER_FOLD, true, !ui.otherProjectsCollapsed);
+        const toggleOther = foldUnder(tf, OTHER_FOLD, true, () => setOtherProjectsOpen(!otherOpen));
+        return (
+          <section data-workspace="">
+            {groups.length > 0 && (
+              <div className={BAND} data-workspace-band="" data-unassigned-header>
+                <BandToggle open={otherOpen} onToggle={toggleOther} icon={<FoldersIcon className="size-3.5 text-muted-foreground" data-workspace-icon />}>
+                  <span className="ml-1 truncate text-xs font-semibold tracking-wider uppercase">Other projects</span>
+                </BandToggle>
+              </div>
+            )}
+            {otherOpen && (
+              <ul className={groups.length > 0 ? BANDED_LIST : FLAT_LIST}>
+                {unassigned.map((p) => <ProjectItem key={p.name} ctx={ctx} project={p} banded={groups.length > 0} />)}
+              </ul>
+            )}
+          </section>
+        );
+      })()}
       {groups.length === 0 && unassigned.length === 0 && (tf.active ? (
         <div data-filter-empty className="flex flex-col items-center gap-2 px-3 py-4 text-center text-xs text-muted-foreground">
           <span>No matches for '{tf.query.trim()}'</span>

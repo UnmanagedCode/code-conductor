@@ -46,6 +46,7 @@ const { revealSession } = await import('./reveal');
 
 const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 const WS_KEY = 'code-conductor:workspaces-expanded';
+const OTHER_KEY = 'code-conductor:other-projects-collapsed';
 
 /**
  * What `selectInstance` does to the sidebar's inputs (the controller is mocked
@@ -118,7 +119,7 @@ beforeEach(() => {
   loadSessions.mockReset().mockImplementation((...a: any[]) => Promise.resolve(DISK[a[1] ? `${a[0]}:${a[1]}` : a[0]] ?? []));
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], otherProjectsCollapsed: false, inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
   setTopicsDoc({ topics: [], members: {} });
   scopeStore.set({ scope: 'all' });
   // An empty selection first: the reveal's module memory starts from "nothing selected".
@@ -471,6 +472,23 @@ describe('Projects lens', () => {
     expect(workspaceToggle('Acme').getAttribute('aria-expanded')).toBe('true');
     expect(JSON.parse(localStorage.getItem(WS_KEY) ?? 'null')).toEqual(['Acme']);
     expect(workspaceToggle('Ops').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('selecting a session in an unassigned project opens a collapsed Other band and saves it', async () => {
+    // Invariant: a reveal opens every fold on the selection's path, the Other projects band included.
+    seedFleet(fleet());
+    renderSidebar();
+    await settle();
+    const toggle = () => el('section[data-workspace=""] > [data-workspace-band] > button[aria-expanded]');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+    expect(document.querySelector('[data-project-row="hand"]')).toBeNull();
+    select('i-h-hand');
+    await settle();
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem(OTHER_KEY)).toBeNull();
+    expect(document.querySelector('[data-project-row="hand"]')).not.toBeNull();
   });
 
   it('a worktree row revealed under an owner filter stays open once the filter clears, and only that one', async () => {
