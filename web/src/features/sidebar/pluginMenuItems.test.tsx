@@ -74,7 +74,7 @@ async function worktreeGroups(head: HTMLElement) {
 
 function renderApi() {
   seed({ projects: [proj('api', { isGitRepo: true, worktrees: [wt('wt1')] })] });
-  sidebarStore.set({ expandedWorktrees: ['api'] });
+  sidebarStore.set({ expandedWorktrees: ['api'], openedProjects: ['api'] });
   render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 }
 
@@ -83,7 +83,7 @@ beforeEach(() => {
   openForRow.mockReset();
   invalidateSessions();
   catalogStore.set({ apps: [] });
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
 });
 

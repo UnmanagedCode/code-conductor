@@ -91,7 +91,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
   seed();
   closeDialog('workspace');
@@ -321,7 +321,7 @@ describe('Projects tree', () => {
   it('every project row carries a chevron and a slot: commit history for a git repo, a static folder otherwise', () => {
     // Invariant: one row grammar: each project row folds, and its slot holds the commit-history button or a plain folder.
     const sessions = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
-    sidebarStore.set({ expandedWorkspaces: ['W'] });
+    sidebarStore.set({ expandedWorkspaces: ['W'], openedProjects: ['none', 'wtonly'] });
     seed({
       workspaces: ['W'],
       projects: [
@@ -391,8 +391,9 @@ describe('Projects tree', () => {
     expect(el('[data-project="next"]').querySelector('[data-note]')).toBeNull();
   });
 
-  it('a project with no sessions and no worktrees still shows the empty hint', () => {
+  it('an opened project with no sessions and no worktrees shows the empty hint', () => {
     // Invariant: the empty hint renders without the caret slot.
+    sidebarStore.set({ openedProjects: ['p'] });
     seed({ projects: [proj('p')] });
     renderSidebar();
     expect(el('[data-project="p"]').textContent).toContain('No sessions yet');
@@ -635,7 +636,7 @@ describe('Projects tree', () => {
 
   it('commit history names the project on a project row and the pair on a worktree row', () => {
     // Invariant: a worktree's commit history addresses the (project, worktree) pair; a project's addresses the project alone; the worktree row has no review of its own.
-    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'], openedProjects: ['demo'] });
     seed({ projects: [proj('demo', { isGitRepo: true, worktrees: [wt('demo_wt')] })] });
     renderSidebar();
     const wtRow = el('[data-worktree-row="demo_wt"]');
@@ -648,7 +649,7 @@ describe('Projects tree', () => {
 
   it('a locked worktree shows the lock marker, which follows the lock across renders', () => {
     // Invariant: the marker follows wt.locked on every render.
-    sidebarStore.set({ expandedWorktrees: ['demo:wt'] });
+    sidebarStore.set({ expandedWorktrees: ['demo:wt'], openedProjects: ['demo'] });
     const at = (over: Record<string, any>) => [proj('demo', { worktrees: [wt('wt-a', over)] })];
     seed({ projects: at({ locked: true }) });
     renderSidebar();
@@ -736,5 +737,58 @@ describe('Other projects section', () => {
     expect(document.querySelector('[data-section-rule]')).toBeNull();
     expect(document.querySelector('[data-project-row="binary-ninja"]')).not.toBeNull();
     expect(document.querySelector('[data-project-row="zeta"]')).not.toBeNull();
+  });
+});
+
+describe('Project row default fold', () => {
+  const some = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
+  const expanded = (name: string) => projectChev(name).getAttribute('aria-expanded');
+
+  it('a project with no sessions is collapsed by default, and a project with sessions is expanded', async () => {
+    // Invariant: the default fold of an untoggled project row is open exactly when the row lists a session (main checkout or worktree).
+    loadSessions.mockResolvedValue([disk('s', 'one row')]);
+    seed({ projects: [
+      proj('empty'),
+      proj('main', { sessions: some }),
+      proj('viaWt', { worktrees: [wt('w', { sessions: { count: 1, lastActivity: 1 } })] }),
+      proj('bareWt', { worktrees: [wt('w')] }),
+    ] });
+    renderSidebar();
+    await settle();
+    expect([expanded('empty'), expanded('main'), expanded('viaWt'), expanded('bareWt')]).toEqual(['false', 'true', 'true', 'false']);
+    expect(el('[data-project-empty]')).toBeNull();
+    expect(el('[data-worktree-row="w"]'), 'positive control: the open project lists its worktree').not.toBeNull();
+  });
+
+  it('an explicit toggle wins over both defaults and survives the session count changing', async () => {
+    // Invariant: a row the user toggled keeps that state whatever the derived default becomes.
+    seed({ projects: [proj('empty'), proj('full', { sessions: some })] });
+    renderSidebar();
+    await settle();
+    fireEvent.click(projectChev('empty'));
+    fireEvent.click(projectChev('full'));
+    expect([expanded('empty'), expanded('full')]).toEqual(['true', 'false']);
+    expect(sidebarStore.get().openedProjects).toEqual(['empty']);
+    expect(sidebarStore.get().collapsedProjects).toEqual(['full']);
+    act(() => appStore.set({ projects: [proj('empty', { sessions: some }), proj('full')] }));
+    expect([expanded('empty'), expanded('full')]).toEqual(['true', 'false']);
+    fireEvent.click(projectChev('full'));
+    expect(sidebarStore.get().openedProjects.sort()).toEqual(['empty', 'full']);
+    expect(sidebarStore.get().collapsedProjects).toEqual([]);
+  });
+
+  it('an untoggled project opens when a session appears and closes when its last one goes', async () => {
+    // Invariant: the default is derived on every render, not recorded.
+    seed({ projects: [proj('p')] });
+    renderSidebar();
+    await settle();
+    expect(expanded('p')).toBe('false');
+    act(() => appStore.set({ instances: [inst({ sessionId: 'live', project: 'p' })] }));
+    expect(expanded('p')).toBe('true');
+    expect(el('[data-session-row="live"]')).not.toBeNull();
+    act(() => appStore.set({ instances: [] }));
+    expect(expanded('p')).toBe('false');
+    expect(sidebarStore.get().openedProjects).toEqual([]);
+    expect(sidebarStore.get().collapsedProjects).toEqual([]);
   });
 });

@@ -30,7 +30,7 @@ export async function mountPage(search: string, { f = fleet(), activeId = null, 
 } = {}): Promise<Page> {
   localStorage.clear();
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '', ...ui });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '', ...ui });
   uiStore.set({ lens, sidebarOpen: false });
   const calls = routeFetch({
     'GET /api/plugins': () => ({ json: { rows: [] } }),

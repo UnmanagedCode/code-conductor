@@ -118,7 +118,7 @@ beforeEach(() => {
   loadSessions.mockReset().mockImplementation((...a: any[]) => Promise.resolve(DISK[a[1] ? `${a[0]}:${a[1]}` : a[0]] ?? []));
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
   setTopicsDoc({ topics: [], members: {} });
   scopeStore.set({ scope: 'all' });
   // An empty selection first: the reveal's module memory starts from "nothing selected".

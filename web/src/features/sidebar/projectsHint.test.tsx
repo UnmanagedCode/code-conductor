@@ -77,7 +77,7 @@ beforeEach(() => {
     projects: body(server.projects) as any, workspaces: [], conductSessions: [], conductorSpawns: {}, instances: [],
   });
   uiStore.set({ lens: 'projects' });
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: ['Team', 'Crew'], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: ['Team', 'Crew'], expandedConductors: [], inactiveOpen: false, filter: '' });
   startController();
   render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 });

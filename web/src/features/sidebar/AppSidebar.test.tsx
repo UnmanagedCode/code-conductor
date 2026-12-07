@@ -60,7 +60,7 @@ beforeEach(() => {
   resumeSession.mockReset();
   removeWorktree.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'conductors' });
   seed();
 });
@@ -143,6 +143,7 @@ describe('AppSidebar', () => {
 
   it('lists workspaces and projects, loads a place\'s sessions lazily, and ⋮ → New session opens the spawn dialog', async () => {
     uiStore.set({ lens: 'projects' });
+    sidebarStore.set({ openedProjects: ['web'] });
     loadSessions.mockResolvedValue([{ sessionId: 'disk1', firstPrompt: 'From disk', lastActivity: Date.now() }]);
     seed({
       workspaces: ['Acme'],
@@ -268,7 +269,7 @@ describe('AppSidebar', () => {
   it('a worktree\'s Remove worktree… removes that worktree', async () => {
     // Invariant: the worktree menu's Remove worktree… runs removeWorktree for that row's project and worktree.
     uiStore.set({ lens: 'projects' });
-    sidebarStore.set({ expandedWorktrees: ['api'] });
+    sidebarStore.set({ expandedWorktrees: ['api'], openedProjects: ['api'] });
     seed({ projects: [{ name: 'api', path: '/p/api', workspace: null, system: 'local', remoteId: null, worktrees: [{ worktreeName: 'wt1', baseBranch: 'main' }] }] as any });
     renderSidebar();
     const wtRow = document.querySelector('[data-worktree-row="wt1"]') as HTMLElement;

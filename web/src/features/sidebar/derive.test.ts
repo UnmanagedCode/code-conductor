@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   filterOptions, filterProjects, filterShows, groupProjects, hasHandSession, isRunningDot, mergeLive, placeParts, revealTarget,
-  rollupOf, rollupTitle, sessionsTotal, topicParts,
+  projectOpenOf, rollupOf, rollupTitle, sessionsTotal, topicParts,
 } from './derive';
 import { deriveConductors } from '@shared/conductors';
 
@@ -230,5 +230,18 @@ describe('revealTarget', () => {
     expect(revealTarget({ ...NO_TOPICS, inst: hand, instances, projects, conductors, filter: 'cond' }).filter).toBe('hand');
     expect(revealTarget({ ...NO_TOPICS, inst: orphan, instances, projects, conductors, filter: 'hand' }).filter).toBe('');
     expect(revealTarget({ ...NO_TOPICS, inst: hand, instances, projects, conductors, filter: 'hand' }).filter).toBe(null);
+  });
+});
+
+describe('projectOpenOf', () => {
+  // Invariant: with no explicit choice a project row is open exactly when it has sessions.
+  it('follows has-sessions when the user has not toggled the row', () => {
+    expect(projectOpenOf({ opened: false, collapsed: false, hasSessions: true })).toBe(true);
+    expect(projectOpenOf({ opened: false, collapsed: false, hasSessions: false })).toBe(false);
+  });
+  // Invariant: the user's explicit choice beats the default in both directions.
+  it('an explicit open or close wins over has-sessions', () => {
+    expect(projectOpenOf({ opened: true, collapsed: false, hasSessions: false })).toBe(true);
+    expect(projectOpenOf({ opened: false, collapsed: true, hasSessions: true })).toBe(false);
   });
 });

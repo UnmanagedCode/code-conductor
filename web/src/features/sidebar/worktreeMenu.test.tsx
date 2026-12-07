@@ -32,7 +32,7 @@ const ITEMS = ['New session in this worktree', 'Remove worktree…'];
 
 function renderFleet(projects: any[]) {
   seed({ projects });
-  sidebarStore.set({ expandedWorktrees: projects.map((p) => p.name) });
+  sidebarStore.set({ expandedWorktrees: projects.map((p) => p.name), openedProjects: projects.map((p) => p.name) });
   render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 }
 /** Each item of the row's open ⋮ as [text, aria-disabled, title]; closes the menu again. */
@@ -46,7 +46,7 @@ beforeEach(() => {
   localStorage.clear();
   removeWorktree.mockReset();
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
 });
 afterEach(() => {

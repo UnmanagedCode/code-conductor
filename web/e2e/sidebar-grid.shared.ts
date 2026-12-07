@@ -228,7 +228,7 @@ export async function gridFlow({ page }: Ctx): Promise<void> {
       // A project row, open or closed, sticky or not, lies inside its own list item: never drawn over the next one.
       const list = await open(page, s);
       const fold = list.locator(`li[data-project="${s.G}-z00"] > [data-project-row] > [data-chevron]`);
-      await fold.click();
+      // A filler project has no session, so it starts closed.
       await expect(fold).toHaveAttribute('aria-expanded', 'false');
       const { spills, closed } = await list.evaluate((root) => {
         const items = [...root.querySelectorAll('li[data-project]')];

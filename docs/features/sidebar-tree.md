@@ -20,7 +20,7 @@ Both sidebar lenses (Conductors and Projects, [sessions.md](sessions.md) → **S
 | Stage line (`data-stage`) | session rows in both tabs, conductor and section-lead rows | `playbook · stage` (`stageText`) under the title, while the row's instance carries a playbook binding, running or exited; it is part of the row's accessible name. A cached disk row takes it from its instance. |
 | Roll-up (`RollUp`) | project and worktree rows (Projects and Conductors trees), topic and **Other** headers | `N · R running · W waiting` for a place (`placeParts`), `W waiting · R running` for a topic (`topicParts`); **zero parts are omitted**, and no roll-up shows when every part is zero. `R` counts running dots only (`turn` / `running`, `isRunningDot`), never merely live ones; `W` counts live needs-you sessions and takes precedence over running. The long form is the tooltip (`rollupTitle`: `7 sessions: 3 running, 1 waiting, 3 idle`). A project's roll-up sums the places it lists: its main checkout (when listed) and each listed worktree. While the text filter is active, `N` and the running and waiting counts cover the matching rows only. |
 | ⋮ (`RowMenu`) | every row with actions | One per row. **Overlay** mode (`data-kebab-mode="overlay"`) on a pointer device: hidden until the row is hovered, has keyboard focus inside, or its menu is open, drawn over the time or roll-up, which hide meanwhile, so it costs the text no width. **Column** mode (`"column"`) when its ⋮ carries a notice (the conventions warning dot): always shown, in its own column. On touch (`(hover: none)`) every ⋮ shows, in its own column, and a row without one keeps that column empty so its time stays aligned. Tooltip opens to the left. |
-| Note row (`NoteRow`) | under a place | `Loading…`, `No sessions`, `No sessions yet · start one from ⋮` (an empty project) and the error row `Couldn't load sessions: <message>` (server-off icon, one truncated line, the full message on hover), each under its own place. |
+| Note row (`NoteRow`) | under a place | `Loading…`, `No sessions`, `No sessions yet · start one from ⋮` (an empty project, once the user opens it) and the error row `Couldn't load sessions: <message>` (server-off icon, one truncated line, the full message on hover), each under its own place. |
 
 ## Session ⋮
 
@@ -31,12 +31,13 @@ A session row's ⋮ (`SessionMenu` in `web/src/features/sidebar/SessionMenu.tsx`
 | Row | Default | State |
 |---|---|---|
 | Workspace band | closed | `expandedWorkspaces`, persisted (`code-conductor:workspaces-expanded`) |
-| Project row (Projects) | open | `collapsedProjects` (project names) |
+| Project row (Projects) | open when the project has sessions, closed when it has none (`projectOpenOf`) | `collapsedProjects` and `openedProjects` (project names): the user's explicit close or open |
 | Worktree row (Projects) | closed | `expandedWorktrees` (place keys, `project:worktree`) |
 | Tree project / worktree row (Conductors) | open | `collapsedTreeRows`, keyed per conductor: `treeRowKeyOf(holder, placeKey)` = `<holder sid>|<place key>`, so the same project under two conductors folds independently |
 | Conductor / section-lead block | closed | `expandedConductors` |
 
 - State is `sidebarStore` (`web/src/features/sidebar/state.ts`), in memory unless noted.
+- **Project default:** a project has sessions when its main checkout or any worktree counts at least one (`sessionsTotal`: the non-archived on-disk sessions of `sessions.count`, plus live ones not yet in that list), the same counts its roll-up sums; archived sessions (Settings → Archived) are in neither. The count is unscoped and unfiltered, so a topic scope or filter changing which rows are listed never changes the default. A project the user has not toggled follows it live: it opens when its first session appears and closes when its last goes. A toggle, or a reveal, records the choice and the default no longer applies to that row.
 - A closed row requests no session list; a worktree's list loads when it opens.
 - A worktree row has a chevron only while it has sessions; a tree worktree row only while it has workers (an idle one is dimmed, `data-idle`).
 - The conductor filter forces open the worktree rows it shows, and the text filter the rows above a hit, without recording it (transient keys `p:<project>`, `w:<place key>`); clearing restores the user's own folds. A reveal ([sessions.md](sessions.md) → **Reveal on select**) opens every fold on the selected session's path in both lenses and records it.
