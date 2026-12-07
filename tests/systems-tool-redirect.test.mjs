@@ -534,7 +534,7 @@ test('runForwarded leaves no abort listener on its caller signal, on either outc
 });
 
 // PINS THE HALF THAT MAKES THE FIX ABOVE SAFE, and it is not hypothetical: a
-// REWIND/RESPAWN calls `close()` too (src/instances.ts) — the CLI's prefix is
+// REWIND/RESPAWN calls `close()` too (`_wipeForResume`, src/instances/prune.ts) — the CLI's prefix is
 // rewritten, so whatever was running belongs to a conversation the worker no
 // longer has — and the SAME redirect then serves the next turn. A teardown lever
 // that stayed pulled would make every command after any rewind fail ECANCELLED

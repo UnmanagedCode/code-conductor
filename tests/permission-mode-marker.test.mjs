@@ -140,7 +140,7 @@ for (const [mode, other] of MODE_CASES) {
   });
 }
 
-// Pins the rewind call site (Instance.rewindToUserMessage, instances.ts), from
+// Pins the rewind call site (Instance.rewindToUserMessage, src/instances/rewind.ts), from
 // each mode. Rewind rewrites the session in place, so a wrong marker mislabels
 // the session the user is still sitting in.
 for (const [mode, other] of MODE_CASES) {
