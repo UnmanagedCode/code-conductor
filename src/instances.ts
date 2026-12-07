@@ -1186,8 +1186,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // delivery edge has consumed it yet. Mirrors the CLI's internal message
     // queue, which is unobservable on stdout — but its state is fully inferable
     // from event order. A completed task's notification reaches the model in
-    // exactly one of three ways (verified against the CLI 2.1.198 queue-
-    // operation records across ~150 real completions):
+    // exactly one of the ways below:
     //   1. Sync-delivered: the launching tool_use's held-open tool_result (the
     //      full output) lands right after the notification, in-turn. Nothing
     //      queued, nothing owed. Covers fast/foreground Agent calls AND
@@ -1211,10 +1210,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     // A prompt the CLI may hold queued and has not taken in yet. The CLI folds a
     // mid-turn message only at a top-level tool round-trip; with none before the
     // turn ends it opens a new turn for it after the old turn's `result` (see
-    // _resultSinceTurnStart for how that turn announces itself). Measured over
-    // conductor session jsonls: queued enqueue → dequeue → new turn after the
-    // old turn's end_turn, vs enqueue → remove + queued_command attachment in
-    // the same turn. A fold leaves no stdout signal, so this is a model, not an
+    // _resultSinceTurnStart for how that turn announces itself). A queued prompt is
+    // dequeued into a new turn after the old turn's end_turn; a folded one is removed
+    // in the same turn. A fold leaves no stdout signal, so this is a model, not an
     // observation: SET by prompt() after the send when the write may be queued —
     // into a running turn, or into the idle gap between a `result` and the
     // opener of a turn the CLI already holds (this flag still set, and the last
@@ -1242,10 +1240,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     // (a queued prompt, an idle-time task notification): after a `result`, the
     // CLI's next turn announces itself with a top-level `system/init`, or first
     // a `system/hook_started` for `UserPromptSubmit` when such a hook is
-    // configured, before the hooks run and long before its `message_start`
-    // (measured over conductor debug captures: every post-`result`
-    // `message_start` is preceded by one of the two, and every such opener ends
-    // in a `message_start` or a `result`). _handleStdoutLine starts the turn at
+    // configured, before the hooks run and long before its `message_start`: every
+    // post-`result` `message_start` is preceded by one of the two, and every such
+    // opener ends in a `message_start` or a `result`. _handleStdoutLine starts the turn at
     // that opener, so every reader (hub arming, awaitingWake, displayStatus)
     // sees it from there. Before the process's first `result` the opener
     // belongs to the spawn or a prompt()-started turn, never a CLI-opened one.
@@ -1272,7 +1269,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // _handleStdoutLine entirely, so replay can never corrupt it.
     this._idleWindowDirty = false;
     // Cache-miss detection — a CROSS-TURN rule that catches partial (minority)
-    // evictions the old stateless `creation>read` rule missed. Each turn is one
+    // evictions a stateless `creation>read` rule misses. Each turn is one
     // or more API requests; `message_start` carries that request's cumulative
     // usage (cache_read + cache_creation), and read ACCUMULATES across a turn's
     // tool-call iterations. Two data points drive the verdict:
@@ -1558,8 +1555,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // all, so for that kind this field is the only carrier.
   get lastContextUsage(): Usage | null { return this._lastContextUsage; }
 
-  // Trailing slice of the ring for the WS `subscribe` snapshot — tabs no
-  // longer receive the whole ring on every subscribe; older events are
+  // Trailing slice of the ring for the WS `subscribe` snapshot — tabs receive
+  // only this tail on subscribe; older events are
   // lazy-loaded via GET /api/instances/:id/lineage-events. The window start is
   // snapped to a QUIESCENT point (no open block, no unresolved tool — see
   // snapStartToQuiescent in parser.ts): the first one inside the window when
@@ -1567,7 +1564,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // strand a half block / a result-less tool across the isolated page
   // renderer and the live view. Quiescent points are dense, so the snap
   // normally moves a few events; the worst case (one giant non-quiescent
-  // span) is the whole ring, same as the old whole-turn extension. The
+  // span) is the whole ring. The
   // helper also enforces sub-agent group integrity — an in-tail child pulls
   // its Task head (and thus the whole group so far) into the tail, which is
   // what keeps NESTED blocks whole; a child with no head at or before it in
@@ -1590,7 +1587,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     const start = snapStartToQuiescent(buf, buf.length - cap, buf.length);
     // The snap can push all the way to the ring's end (its only tail content
     // was sub-agent children with no reachable head) — an empty tail is worse
-    // than the pre-fix no-echo tail, so back off to the last quiescent cut
+    // than an un-snapped one, so back off to the last quiescent cut
     // instead of returning nothing.
     if (start >= buf.length) return buf.slice(lastQuiescentAtOrBefore(buf, buf.length - cap));
     return buf.slice(start);
@@ -1615,8 +1612,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     const scope = currentSegmentScope(this);
     if (!hadOrphanUpdate || tb <= 0 || !scope.archivable || !this.backingSessionId) return activeAtEnd;
     // Best-effort widening: a non-ENOENT jsonl read error (EACCES/EIO/…) must
-    // never abort the snapshot frame — fall back to the ring-only result the
-    // pre-archive code always returned.
+    // never abort the snapshot frame — fall back to the ring-only result.
     try {
       const archive = await buildArchive({
         place: this.transcriptPlace, sessionId: this.backingSessionId,
@@ -1938,9 +1934,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!canonical) return;
     if (canonical === this.model) return;
     // A SUBSTITUTION backend's configured model is NEVER replaced by the CLI's
-    // report — not even when the report looks like an unrelated model. Ignoring
-    // only *lossy* reports was not enough: anything else fell through and
-    // overwrote `this.model`, which for these backends IS the registry key. That
+    // report — not even when the report looks like an unrelated model. Taking it
+    // would overwrite `this.model`, which for these backends IS the registry key. That
     // breaks the next resume's `<template> --model <key>`, drops the context env
     // vars, and poisons the session's recorded backend (the authority for both
     // the id and the capacity) with a foreign model.
@@ -2023,11 +2018,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The ONE way the context reading is cleared: a known-wrong number is worse
   // than none, so each event that invalidates what the latch measured drops it
   // and the readout stays unknown until the next usage-bearing message_start /
-  // context_usage. Call sites: a top-level compaction (_emitUi), a `/clear` rotation
-  // (_handleStdoutLine), a model switch (_announceModelSwitch) and a
-  // rewind/respawn/prune (_wipeForResume — a prune additionally skips the jsonl
-  // seed, _skipUsageSeed). The header chip keeps its client-side reading across
-  // a compaction or rotation until the next message_start.
+  // context_usage. The header chip keeps its client-side reading across a
+  // compaction or rotation until the next message_start.
   _dropContextReading(): void {
     this._lastContextUsage = null;
     this._callUsage.reset();
@@ -2210,8 +2202,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     // A conductor's come out of the same materialize call as its role doc (and
     // fail its launch with it); any other session's follow its own
     // CONVENTIONS.md, read through its project's System — and a failure there
-    // costs that session its convention skills, never its launch: a worker
-    // could start before this feature existed, and must still.
+    // costs that session its convention skills, never its launch: a session can run
+    // without them.
     if (isConductorInstance(this)) {
       this._conventionPluginDirs = await materializeCurrentConduct(this._conventionSkillsDir);
     } else if (this._conventionSkillsDir !== null) {
@@ -2257,9 +2249,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       }
     }
 
-    // IS THE BOX STILL THERE — asked NOW, not from a cache, and that is the
-    // whole of it. `systemById` refuses a provider that will not come up and a
-    // remote it does not serve, but `connect()`, `assertRemoteKnown()` and
+    // IS THE BOX STILL THERE — asked NOW, not from a cache. `systemById` refuses a
+    // provider that will not come up and a remote it does not serve, but `connect()`, `assertRemoteKnown()` and
     // `mirror()` all memoise on the handshake OBJECT, so a container that
     // stopped after that generation began is invisible until first use. For a
     // union spawn "first use" is inside the worker's own chroot, where every
@@ -2280,9 +2271,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._fuse.unionBinary = await ensureUnionBinary();
       await this._fuse.prepare();
     }
-    // THE one place every launch is announced: a fresh spawn as `start`; resume,
-    // respawn, prune/rewind rotations, model-switch relaunch and restart restore
-    // arrive here non-fresh, as `resume` (a fork's resume of its new transcript
+    // THE one place every launch is announced: a fresh spawn as `start`, every
+    // non-fresh launch as `resume` (a fork's resume of its new transcript
     // is the forked session's `start`). It sits AFTER every refusal site above,
     // so a refused launch is never announced, and BEFORE this launch's first
     // `status` emission — the hydrate below can emit one. `sessionId` is already
@@ -2304,13 +2294,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // THE TWO WAYS A UNION SPAWN IS DOOMED BEFORE IT STARTS, and they are two
   // codes because they are two repairs.
   //
-  // Both are asked LIVE. `systemById` refuses a provider that will not come up
-  // and a remote it does not serve, but `connect()`, `assertRemoteKnown()` and
-  // `mirror()` all memoise on the handshake OBJECT — the connection GENERATION
-  // — so a container that stopped after that generation began is invisible to
-  // every one of them until first use. For an ordinary operation that is fine.
-  // For this one "first use" is inside the worker's own chroot, where every
-  // project path answers -EIO and there is nothing there to say why.
+  // Both are asked LIVE, not from a cache: `connect()`, `assertRemoteKnown()` and
+  // `mirror()` memoise on the handshake OBJECT, so a stopped container is invisible
+  // until first use — which, for a union spawn, is inside the worker's chroot
+  // where every project path answers -EIO.
   async _assertRemoteMountable(placement: RedirectPlacement, mirrorRoot: string): Promise<void> {
     const target = placement.system.remoteId === null
       ? `system '${placement.systemId}'`
@@ -2479,9 +2466,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Backend-agnostic launch: resolveBackendLaunch() computes ONLY command +
     // prefix (+ the backend's env) from the backend RECORD, and owns the
     // template's null-model invariant; the SAME claude args (including --model)
-    // are then appended uniformly below. Also used by claudeShellEnv.ts's
-    // generateBundle() and summarize.ts's generateSummary() for their own
-    // throwaway one-shot spawns.
+    // are then appended uniformly below.
     const backendRecord = getBackend(this.backend);
     let command: string;
     let launchPrefix: string[];
@@ -2508,10 +2493,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._setStatus('crashed');
       throw err;
     }
-    // `resume` is ALREADY a backing id: every caller either resolved it
-    // (_doCreate, via resolveBacking) or holds one directly (pruneSession /
-    // rewind / respawn read backingSessionId). `this.sessionId` is deliberately
-    // NOT touched here — the public id is pinned for the life of the session,
+    // `resume` is ALREADY a backing id: callers resolve it or hold one directly.
+    // `this.sessionId` is deliberately NOT touched here — the public id is pinned for the life of the session,
     // and every resume path has already set it.
     if (resume) this.backingSessionId = resume;
     // Local capture: launch() has minted one by here on a fresh spawn, and the
