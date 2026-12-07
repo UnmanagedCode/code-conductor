@@ -152,7 +152,7 @@ Additive, no migration: an existing manifest without `roles` stays valid.
 OPTIONAL string — a path **relative to the cc plugin root** pointing at a **Claude Code plugin root** (a dir directly containing `.claude-plugin/plugin.json`; skills resolve at `<root>/skills/<name>/SKILL.md`).
 `"claude"`, `"adapters/x"`, or `"."` (the cc plugin root itself) — the author picks the dir.
 **Shape-validated at manifest load** (relative, no leading `/`, no `..`, not absolute; a bad shape marks the plugin `invalid`).
-At **every** claude launch — interactive sessions and MCP-spawned workers alike — each **enabled + `ok`** plugin declaring `claudePlugin` contributes one repeatable **`--plugin-dir <resolved-root>`** flag (session-local; `src/instances.ts` `Instance.spawn()`, resolved via `pluginHost.claudePluginDirs()`).
+At **every** claude launch — interactive sessions and MCP-spawned workers alike — each **enabled + `ok`** plugin declaring `claudePlugin` contributes one repeatable **`--plugin-dir <resolved-root>`** flag (session-local; `buildSpawnArgs` in `src/instances/spawnCommand.ts`, called by `Instance.spawn()`, resolved via `pluginHost.claudePluginDirs()`).
 **Existence is validated at launch/resolve time, not load:** if `{resolved}/.claude-plugin/plugin.json` is missing/unreadable the flag is **dropped with a loud `console.warn`** (never silently, and the session still launches) — it does **not** invalidate the plugin.
 Absent field → no flag.
 **A plugin whose PROJECT is on a non-`local` system contributes no flag at all** (`PLUGIN_DIR_LOCAL_ONLY`): `--plugin-dir` takes an absolute LOCAL directory, and passing the remote path through would load whatever sits at that path on cc's own machine into every session.
