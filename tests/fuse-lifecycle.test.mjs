@@ -875,6 +875,37 @@ describe('wrapLaunch — the pure argv/env/cwd transform', () => {
     assert.ok(checkAt < sourceAt, 'the re-verification runs after the source it is meant to guard');
   });
 
+  // PINS: bootstrap refuses, naming cc's epoch page, BEFORE it starts the
+  // daemon when `CC_FUSE_EPOCH` is missing or not a regular file — and the
+  // daemon it starts is handed that page as `CC_UNION_EPOCH`. A source-shape
+  // check because the refusal sits past step 1's `id -u` gate, where no
+  // unprivileged run reaches it; the daemon's own refusal is driven in
+  // tests/fuse-daemon-preconditions.test.mjs.
+  // DIES UNDER: deleting the check; testing existence (`-e`) rather than a
+  // regular file; a message that does not name the page; moving the check past
+  // the daemon launch or ahead of the plan file's source; dropping the
+  // `CC_UNION_EPOCH` hand-off.
+  test("bootstrap refuses a missing or non-regular epoch page by name, before the daemon starts", async () => {
+    const { readFile } = await import('node:fs/promises');
+    const src = await readFile(BOOTSTRAP, 'utf8');
+    const planAt = src.indexOf('. "$PLAN_ENV"');
+    const daemonAt = src.indexOf('"$CC_FUSE_BIN" -f -o');
+    assert.ok(planAt > 0 && daemonAt > 0, 'the plan source or the daemon launch is not the shape this test pins — re-anchor or repair');
+    const check = /^\[ -f "\$CC_FUSE_EPOCH" \] \|\| die "([^"]*)"$/m.exec(src);
+    assert.ok(check, 'bootstrap no longer refuses a missing or non-regular epoch page');
+    assert.match(check[1], /epoch page \$CC_FUSE_EPOCH/, 'the refusal does not name the epoch page');
+    assert.ok(check.index > planAt, 'the epoch check runs before the plan file that sets CC_FUSE_EPOCH is sourced');
+    assert.ok(check.index < daemonAt, 'the epoch check runs after the daemon has already been started');
+    // THE LAUNCH'S OWN ENVIRONMENT PREFIX: the contiguous `NAME=value \` lines
+    // immediately above the daemon's command word.
+    const above = src.slice(0, daemonAt).split('\n').slice(0, -1);
+    const prefix = [];
+    while (above.length && above.at(-1).endsWith(' \\')) prefix.unshift(above.pop());
+    assert.ok(prefix.length > 0, 'the daemon launch carries no environment prefix — re-anchor or repair');
+    assert.ok(prefix.includes('CC_UNION_EPOCH="$CC_FUSE_EPOCH" \\'),
+      `the daemon is not handed the epoch page: ${JSON.stringify(prefix)}`);
+  });
+
   // PINS the PARSER the test below rests on, over the three shapes a command
   // word can hide in. A scan that silently misses one is a guard that reads
   // green while the defect it exists for is back in the script — and that
@@ -1097,6 +1128,17 @@ describe('wrapLaunch — the pure argv/env/cwd transform', () => {
         + 'wins the collision — and procScan/sweep read CC_FUSE_INSTANCE_ID and CC_FUSE_RUNDIR out '
         + 'of /proc/<pid>/environ to attribute a process to this session');
     }
+    // THE EPOCH PAGE, NAMED RATHER THAN DERIVED: the loop above takes its names
+    // from PLAN_KEYS, so a name dropped from it drops out of both the junk and
+    // the check. A stale inherited page path in the worker file would replace
+    // cc's and point the daemon at a page cc never bumps.
+    const stale = wrapLaunch(
+      { command: 'claude', args: [], cwd: '/x', env: { CC_FUSE_EPOCH: '/stale/epoch', PATH: '/opt/bin' } },
+      { plan, unionBinary: '/store/bin/union-abc', ccBootId: 'boot-9', spawnedAt: 5 },
+    );
+    assert.equal(has(fileText(stale, plan.workerEnvPath), 'CC_FUSE_EPOCH'), false,
+      'a stale inherited CC_FUSE_EPOCH reached the worker env file');
+    assert.match(fileText(stale, plan.planEnvPath), new RegExp(`^export CC_FUSE_EPOCH='${plan.epochPath}'$`, 'm'));
     // And the plan's own values are what the worker's environ then carries.
     const planText = fileText(w, plan.planEnvPath);
     assert.match(planText, new RegExp(`^export CC_FUSE_RUNDIR='${plan.rundir}'$`, 'm'));
@@ -4372,7 +4414,6 @@ describe('the diverged-bytes rescue', () => {
       recoveredDir: (await plan()).fuseRecoveredDir(id),
       controlSock: path.join(rundir, 'control.sock'),
       epochPath: path.join(rundir, 'epoch'),
-    epochPath: path.join(rundir, 'epoch'),
       markPath: '/usr/local/bin/claude', cwdInside: '/srv/app', mountOpts: 'o',
       tiers: buildTierTable(tierFixtureInput({ systemPath: '/srv/app', mirrorRoot: '/srv/app' })),
       pinsText: '# pins\n', uid: 1000, gid: 1000, sourceOverrideRoot: '', tracePath: '', ...over,
@@ -4735,7 +4776,6 @@ describe('the runtime sweep', () => {
       divergedRecordPath: path.join(rundir, 'diverged.json'), recoveredDir: path.join(rundir, '..', 'unused-recovered'),
       controlSock: path.join(rundir, 'control.sock'),
       epochPath: path.join(rundir, 'epoch'),
-    epochPath: path.join(rundir, 'epoch'),
       markPath: '/usr/local/bin/claude', cwdInside: '/srv/app', mountOpts: 'o', tiers: [], pinsText: '# pins\n',
       uid: 1000, gid: 1000, sourceOverrideRoot: '', tracePath: '',
     };
