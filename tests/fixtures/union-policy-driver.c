@@ -57,6 +57,13 @@ static unsigned long long fake_start(pid_t pid)
 static long long fake_now = 100000;
 static long long fake_clock(void) { return fake_now; }
 
+/* The fake epoch page. `epoch_bump_in_call` bumps it INSIDE the next control
+ * round trip, which is the race the issue-time epoch exists for: cc
+ * invalidating while a frame it already answered is on its way back. */
+static uint32_t fake_epoch_val = 0;
+static int      epoch_bump_in_call = 0;
+static uint32_t fake_epoch(void) { return fake_epoch_val; }
+
 /* The canned control channel. `xport_fail` makes the transport itself fail,
  * which is the dead-cc case. */
 static unsigned char canned[CCU_REPLY_LEN];
@@ -79,6 +86,7 @@ static ssize_t fake_roundtrip(void *ctx, const unsigned char *req, size_t reqlen
 {
 	(void)ctx;
 	xport_calls++;
+	if (epoch_bump_in_call) { fake_epoch_val++; epoch_bump_in_call = 0; }
 	if (reqlen <= sizeof(last_req)) { memcpy(last_req, req, reqlen); last_req_len = reqlen; }
 	if (xport_fail) return -1;
 	if (repcap < CCU_REPLY_LEN) return -1;
@@ -207,6 +215,7 @@ static void seams(void)
 	policy_proc.comm = fake_comm;
 	policy_proc.cmdline = fake_cmdline;
 	policy_clock = fake_clock;
+	policy_epoch = fake_epoch;
 	ccu_xport.roundtrip = fake_roundtrip;
 	canned_reply(CCU_READY, 0);
 }
@@ -3912,11 +3921,11 @@ static void b56_cache_reclaims_expired_slot(void)
 		if (cache_slot(1000, path) == home) { snprintf(other, sizeof(other), "%s", path); break; }
 	}
 	CHECK(other[0] != '\0', "the fixture found an unrelated key with K's home slot");
-	cache_put_until(1000, CCU_STAT, other, 7, fake_now + 100);
-	cache_put_until(1000, CCU_STAT, k, 1, fake_now + 100000);
+	cache_put_until(1000, CCU_STAT, other, 7, fake_now + 100, policy_epoch());
+	cache_put_until(1000, CCU_STAT, k, 1, fake_now + 100000, policy_epoch());
 	CHECK(b56_slots_holding(1000, CCU_STAT, k) == 1, "K is held once after its first put");
 	fake_now += 200;
-	cache_put_until(1000, CCU_STAT, k, 2, fake_now + 100000);
+	cache_put_until(1000, CCU_STAT, k, 2, fake_now + 100000, policy_epoch());
 	n = b56_slots_holding(1000, CCU_STAT, k);
 	CHECK(n == 1, "a re-put of a key never holds two slots (%d)", n);
 	CHECK(cache_get(1000, CCU_STAT, k, &err) == 1 && err == 2,
@@ -3946,6 +3955,83 @@ static void b56_cache_reclaims_expired_slot(void)
 		n = b54_frames("getattr", path, 1000, CCU_STAT, 0);
 		CHECK(n == 0, "a new path is cached once expired slots are reusable (%d frames)", n);
 	}
+}
+
+/*
+ * ── B57: cc's epoch page clears the cache at the instant cc says so ────────
+ *
+ * Every entry carries the epoch read BEFORE its frame was sent, and a lookup
+ * misses on a mismatch: a bump makes every STAT and LIST answer — READY,
+ * ABSENT, primed child, any tgid — ask cc again, and the re-put answer hits
+ * again. An answer whose frame was in flight across a bump is stored stale.
+ * The real reader reads the mapped page, and 0 with no page.
+ */
+static void b57_epoch_clears_the_cache(void)
+{
+	int n;
+	uint32_t page;
+
+	b55_setup();
+
+	/* ── 1. READY: cached, missed across a bump, cached again ── */
+	CHECK(b54_frames("getattr", "/srv/app/f", 1000, CCU_STAT, 0) == 1, "a cold STAT sends a frame");
+	CHECK(b54_frames("getattr", "/srv/app/f", 1000, CCU_STAT, 0) == 0, "the premise: it is cached");
+	fake_epoch_val++;
+	n = b54_frames("getattr", "/srv/app/f", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "a STAT cached before the bump is a miss after it (%d frames)", n);
+	n = b54_frames("getattr", "/srv/app/f", 1000, CCU_STAT, 0);
+	CHECK(n == 0, "and the re-put answer hits again (%d frames)", n);
+
+	/* ── 2. ABSENT — the negative getattr a create on the source must beat ── */
+	canned_reply(CCU_ABSENT, ENOENT);
+	CHECK(policy_project_route("getattr", "/srv/app/new", 1000, CCU_STAT, 0) == -ENOENT, "ABSENT is -ENOENT");
+	CHECK(b54_frames("getattr", "/srv/app/new", 1000, CCU_STAT, 0) == 0, "the premise: the ABSENT is cached");
+	canned_reply(CCU_READY, 0);
+	fake_epoch_val++;
+	CHECK(policy_project_route("getattr", "/srv/app/new", 1000, CCU_STAT, 0) == 0,
+	      "after a bump the cached ABSENT is not served — cc's READY is");
+
+	/* ── 3. the LIST class, and another tgid's entries ── */
+	fake_now += 5000;
+	CHECK(b54_frames("opendir", "/srv/app", 2000, CCU_LIST, 0) == 1, "a cold LIST sends a frame");
+	CHECK(b54_frames("opendir", "/srv/app", 2000, CCU_LIST, 0) == 0, "the premise: the LIST is cached");
+	CHECK(b54_frames("getattr", "/srv/app/a", 2000, CCU_STAT, 0) == 0, "the premise: its child is primed");
+	fake_epoch_val++;
+	n = b54_frames("opendir", "/srv/app", 2000, CCU_LIST, 0);
+	CHECK(n == 1, "a LIST cached before the bump is a miss after it (%d frames)", n);
+	fake_epoch_val++;
+	n = b54_frames("getattr", "/srv/app/b", 2000, CCU_STAT, 0);
+	CHECK(n == 1, "a primed child cached before the bump is a miss after it (%d frames)", n);
+
+	/* ── 4. the epoch is read BEFORE the frame: a bump during it stores stale ── */
+	fake_now += 5000;
+	epoch_bump_in_call = 1;
+	CHECK(b54_frames("getattr", "/srv/app/g", 1000, CCU_STAT, 0) == 1, "a STAT whose frame crossed a bump");
+	n = b54_frames("getattr", "/srv/app/g", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "is not served from the cache after it (%d frames)", n);
+	CHECK(b54_frames("getattr", "/srv/app/g", 1000, CCU_STAT, 0) == 0, "while the next answer is");
+	epoch_bump_in_call = 1;
+	CHECK(b54_frames("opendir", "/srv/app", 1000, CCU_LIST, 0) == 1, "a LIST whose frame crossed a bump");
+	n = b54_frames("getattr", "/srv/app/a", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "primes nothing usable after it (%d frames)", n);
+
+	/* ── 5. the REAL reader reads the page, and 0 without one ── */
+	policy_epoch = policy_real_epoch;
+	CHECK(policy_epoch_page == NULL && policy_epoch() == 0, "no page reads as epoch 0");
+	page = 41;
+	policy_epoch_page = &page;
+	CHECK(policy_epoch() == 41, "the reader returns the page's value");
+	fake_now += 5000;
+	CHECK(b54_frames("getattr", "/srv/app/h", 1000, CCU_STAT, 0) == 1, "a cold STAT under the page");
+	CHECK(b54_frames("getattr", "/srv/app/h", 1000, CCU_STAT, 0) == 0, "cached");
+	page = 42;
+	n = b54_frames("getattr", "/srv/app/h", 1000, CCU_STAT, 0);
+	CHECK(n == 1, "a write to the page is a miss (%d frames)", n);
+	policy_epoch_page = NULL;
+	policy_epoch = fake_epoch;
+
+	close(policy_mirror_fd);
+	policy_mirror_fd = -1;
 }
 
 static void print_vec(const char *label, const char *b, size_t n)
@@ -4082,6 +4168,7 @@ int main(int argc, char **argv)
 	else if (!strcmp(c, "b54-list-is-its-own-cache-class")) b54_list_is_its_own_cache_class();
 	else if (!strcmp(c, "b55-list-primes-child-stat")) b55_list_primes_child_stat();
 	else if (!strcmp(c, "b56-cache-reclaims-expired-slot")) b56_cache_reclaims_expired_slot();
+	else if (!strcmp(c, "b57-epoch-clears-the-cache")) b57_epoch_clears_the_cache();
 	else if (!strcmp(c, "frame-vectors")) frame_vectors();
 	else if (!strcmp(c, "field-vectors")) field_vectors(argc, argv);
 	else { fprintf(stderr, "union-policy-driver: unknown case '%s'\n", c); return 2; }

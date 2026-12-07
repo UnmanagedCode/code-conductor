@@ -119,6 +119,8 @@ grep -q '[[:space:]]fusectl$' /proc/filesystems || die "fusectl is not in /proc/
 # without it. A named refusal here beats the daemon's, which arrives inside the
 # mount-wait loop at step 5.
 [ -S "$CC_FUSE_CONTROL" ] || die "cc's control socket $CC_FUSE_CONTROL is missing or is not a socket"
+# Created with the socket, and the daemon refuses to mount without it too.
+[ -f "$CC_FUSE_EPOCH" ] || die "cc's epoch page $CC_FUSE_EPOCH is missing or is not a regular file"
 
 # ── 2. the scaffolding. cc created these dirs so every file under the run
 #       directory is cc-owned and cc can reclaim the tree without sudo; this is
@@ -232,6 +234,7 @@ CC_UNION_REMOTE="$CC_FUSE_MIRROR" \
 CC_UNION_PINS="$CC_FUSE_PINS" \
 CC_UNION_MNT="$CC_FUSE_ROOT" \
 CC_UNION_CONTROL="$CC_FUSE_CONTROL" \
+CC_UNION_EPOCH="$CC_FUSE_EPOCH" \
 CC_UNION_MARK_PATH="$CC_FUSE_MARK_PATH" \
 CC_UNION_CWD="$CC_FUSE_CWD" \
 CC_UNION_EVENTS="$CC_FUSE_EVENT_LOG" \

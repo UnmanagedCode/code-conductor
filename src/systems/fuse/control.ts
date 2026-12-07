@@ -20,7 +20,7 @@
 
 import net from 'node:net';
 import path from 'node:path';
-import { promises as fsp, constants as fsc, openSync, closeSync } from 'node:fs';
+import { promises as fsp, constants as fsc, openSync, closeSync, writeSync } from 'node:fs';
 import { httpError } from '../../httpError.ts';
 import { withinPosix } from '../mirror.ts';
 import { resolveTierEntry, type TierEntry } from './tierTable.ts';
@@ -192,6 +192,10 @@ export function sunPathAddress(dirfd: number, name: string): string {
 
 const ENOENT = 2, EIO = 5, EACCES = 13, EFBIG = 27;
 
+// THE EPOCH PAGE'S SIZE: one u32 counter at offset 0, which `union.c` maps
+// read-only and `policy.h`'s cache compares for equality only.
+export const EPOCH_PAGE_BYTES = 4;
+
 export interface ControlServerOptions {
   socketPath: string;
   // The per-session mirror directory. A path P from the daemon materialises at
@@ -217,6 +221,11 @@ export interface ControlServerOptions {
   // The clock this session's remote knowledge is stamped and aged by. Tests
   // inject one; production reads `performance.now()`.
   now?: () => number;
+  // cc's EPOCH PAGE (`FusePlan.epochPath`), an existing file of
+  // `EPOCH_PAGE_BYTES` the daemon maps: every `invalidateAll()` bumps it, so
+  // no answer the daemon cached before the bump is served after it. Absent
+  // where there is no daemon (the unit suites drive the socket by hand).
+  epochPage?: string;
 }
 
 export class ControlServer {
@@ -397,6 +406,10 @@ export class ControlServer {
   // thing in `close()`.
   #unsubscribe: (() => void) | null = null;
 
+  // The epoch page's fd and the value last written to it; -1 without a page.
+  #epochFd = -1;
+  #epoch = 0;
+
   private constructor(server: net.Server, opts: ControlServerOptions) {
     this.#server = server;
     this.#opts = opts;
@@ -431,6 +444,12 @@ export class ControlServer {
       closeSync(self.#dirfd);
       self.#dirfd = -1;
       throw e;
+    }
+    // OPENED HERE, so a missing page refuses the session at `listen()` rather
+    // than at the first Bash. Its contents are the daemon's starting epoch.
+    if (opts.epochPage !== undefined) {
+      try { self.#epochFd = openSync(opts.epochPage, fsc.O_WRONLY); }
+      catch (e) { await self.close(); throw e; }
     }
     // ANOTHER WRITER'S PATH-KNOWN CHANGE, path-scoped. This session's own
     // pushes arrive here too and are harmless: `#dirty` re-records what it
@@ -474,6 +493,23 @@ export class ControlServer {
   // caller can do it before the command's result reaches the CLI.
   invalidateAll(): void {
     this.#k.invalidateAll();
+    this.#bumpEpoch();
+  }
+
+  // The daemon's cache misses on every entry stored before this write. A
+  // failed write is logged, not thrown: the caller is settling a command's
+  // result, and what it costs is answers up to one daemon TTL stale.
+  #bumpEpoch(): void {
+    if (this.#epochFd < 0) return;
+    const next = (this.#epoch + 1) >>> 0;
+    const buf = Buffer.alloc(EPOCH_PAGE_BYTES);
+    buf.writeUInt32LE(next);
+    try {
+      writeSync(this.#epochFd, buf, 0, EPOCH_PAGE_BYTES, 0);
+      this.#epoch = next;
+    } catch (e) {
+      this.#opts.log?.(`cc-union control: could not bump the epoch page ${this.#opts.epochPage}: ${String(e)}`);
+    }
   }
 
   // Each path, everything under it, and its parent's listing are stale; the
@@ -512,6 +548,7 @@ export class ControlServer {
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
     // AFTER close() resolves, never before — see `#dirfd`.
     if (this.#dirfd >= 0) { closeSync(this.#dirfd); this.#dirfd = -1; }
+    if (this.#epochFd >= 0) { closeSync(this.#epochFd); this.#epochFd = -1; }
     await fsp.rm(this.#opts.socketPath, { force: true }).catch(() => {});
   }
 

@@ -1,8 +1,9 @@
 // ══ WHERE A PATH RESOLVES FOR AN UNMARKED CALLER ══════════════════════════
 //
-// R8, R15, R9, R10, R11, R13, R14 — the spawn-time chdir, the cwd-chain
+// R8, R15, R9, R10, R11, R17, R13, R14 — the spawn-time chdir, the cwd-chain
 // traversal floor and its scope, an atomic rename, a push that cannot land,
-// the host substitution, and the wide `mirrorRoot`. Declaration order is
+// cc's epoch page clearing the daemon's cache, the host substitution, and the
+// wide `mirrorRoot`. Declaration order is
 // load-bearing here: R8 seeds host state R9 must not inherit, and R15 runs
 // before R14 because it is R15's fixture surviving into R14 that would matter.
 //
@@ -26,7 +27,7 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { promises as fs, readFileSync } from 'node:fs';
+import { promises as fs, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { waitFor } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -693,6 +694,86 @@ describe('a worker inside a FUSE-union chroot: unmarked path resolution', { skip
         'teardown destroyed the only copy of what the worker wrote');
     } finally { await fs.rm(recovered, { recursive: true, force: true }); }
     assertNoResidue(before, runRoot, null, 'R11');
+  });
+
+  // ── R17 ──────────────────────────────────────────────────────────────────
+  // CC'S OWN INVALIDATION REACHES THE DAEMON'S CACHE THROUGH THE EPOCH PAGE.
+  //
+  // One marked thread group stats a project-tier path three times, inside one
+  // `CACHE_TTL_MS` window (read from policy.h, the constant's owner), with the
+  // test acting between the stats over a file handshake:
+  //
+  //   primed  — the path is absent on the source: the daemon caches ENOENT for
+  //             this tgid.
+  //   cached  — the file now exists on the source and cc's K is cleared for it
+  //             (`invalidatePaths`, which does NOT bump the page). The stat
+  //             still answers absent, so the daemon's cache is what answers —
+  //             the control that makes the third stat attributable.
+  //   bumped  — `invalidateAll()` bumps the page. The SAME tgid, still inside
+  //             the TTL, now sees the file.
+  //
+  // The handshake files live in a host temp dir: nsenter does not chroot, so
+  // the probe reaches them without going through the union.
+  const R17_PROBE = [
+    'const fs=require("fs");',
+    'const [target,dir]=process.argv.slice(1);',
+    'const now=()=>Number(process.hrtime.bigint()/1000000n);',
+    'const nap=new Int32Array(new SharedArrayBuffer(4));',
+    'const gate=(n)=>{fs.writeFileSync(dir+"/ready"+n,"");const t=Date.now();',
+    'while(!fs.existsSync(dir+"/go"+n)){if(Date.now()-t>10000){console.log(JSON.stringify({timeout:n}));process.exit(3)}',
+    'Atomics.wait(nap,0,0,2)}};',
+    'const seen=()=>fs.statSync(target,{throwIfNoEntry:false})!==undefined;',
+    'const r={};const t0=now();',
+    'r.primed=seen();gate(1);',
+    'r.cached=seen();r.cachedMs=now()-t0;gate(2);',
+    'r.bumped=seen();r.bumpedMs=now()-t0;',
+    'console.log(JSON.stringify(r));',
+  ].join('');
+  const CACHE_TTL_MS = Number(readFileSync(new URL('../src/systems/fuse/policy.h', import.meta.url), 'utf8')
+    .match(/^#define CACHE_TTL_MS (\d+)$/m)?.[1]);
+
+  test('R17 — an epoch bump makes the daemon re-ask inside its cache TTL, and a path-scoped one does not', async () => {
+    assert.ok(CACHE_TTL_MS > 0, 'CACHE_TTL_MS is no longer a #define in policy.h');
+    const before = snapshot(runRoot);
+    const inst = await spawnWorker();
+    const shake = await mkdtemp('cc-fuse-r17-');
+    const rel = 'r17-epoch.txt';
+    const onSystem = path.join(fakeRemote, box, 'app', rel);
+    const unionPath = path.join(box, 'app', rel);
+    try {
+      const record = await readRecord(inst.id);
+      const mark = inside(record, inst._fuse.plan.markPath);
+      await fs.rm(onSystem, { force: true });
+      const probe = inNs(record.anchorPid, '[ -e "$1" ]; exec "$1" -e "$2" "$3" "$4"',
+        mark, R17_PROBE, inside(record, unionPath), shake);
+      const go = async (n, act) => {
+        await waitFor(() => fs.access(path.join(shake, `ready${n}`)).then(() => true, () => false),
+          { timeout: 15_000, interval: 2 });
+        act();
+        await fs.writeFile(path.join(shake, `go${n}`), '');
+      };
+      await go(1, () => {
+        writeFileSync(onSystem, 'ON THE SOURCE\n');
+        inst._fuse.controlServer.invalidatePaths([unionPath]);
+      });
+      await go(2, () => inst._fuse.controlServer.invalidateAll());
+      const out = await probe;
+      assert.equal(out.ok, true, `the probe failed: ${out.stdout} ${out.stderr}`);
+      const r = JSON.parse(out.stdout.trim());
+      assert.equal(r.primed, false, `the path existed before the source had it: ${out.stdout}`);
+      assert.ok(r.bumpedMs < CACHE_TTL_MS,
+        `the probe took ${r.bumpedMs}ms, past the ${CACHE_TTL_MS}ms cache TTL, so expiry rather than `
+        + `the epoch could explain what it saw: ${out.stdout}`);
+      assert.equal(r.cached, false,
+        `the second stat already saw the file, so the daemon's cache was not answering and the bump `
+        + `below proves nothing: ${out.stdout}`);
+      assert.equal(r.bumped, true, `after the epoch bump the same tgid still saw ENOENT: ${out.stdout}`);
+    } finally {
+      await instances.remove(inst.id);
+      await fs.rm(shake, { recursive: true, force: true });
+      await fs.rm(onSystem, { force: true });
+    }
+    assertNoResidue(before, runRoot, null, 'R17');
   });
 
   // ── R13 ──────────────────────────────────────────────────────────────────

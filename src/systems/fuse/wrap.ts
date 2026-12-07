@@ -82,6 +82,7 @@ export const PLAN_KEYS = [
   'CC_FUSE_UID',
   'CC_FUSE_GID',
   'CC_FUSE_CONTROL',
+  'CC_FUSE_EPOCH',
   'CC_FUSE_MARK_PATH',
   'CC_FUSE_EVENT_LOG',
   'CC_FUSE_TRACE_LOG',
@@ -146,6 +147,7 @@ export function wrapLaunch(spec: LaunchSpec, ctx: WrapContext): WrappedLaunch {
     CC_FUSE_UID: String(plan.uid),
     CC_FUSE_GID: String(plan.gid),
     CC_FUSE_CONTROL: plan.controlSock,
+    CC_FUSE_EPOCH: plan.epochPath,
     CC_FUSE_MARK_PATH: plan.markPath,
     CC_FUSE_EVENT_LOG: plan.eventLog,
     // THE PATH OF THE SECOND FILE, CARRIED IN THE FIRST. Only the plan file's

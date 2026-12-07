@@ -646,6 +646,7 @@ describe('wrapLaunch — the pure argv/env/cwd transform', () => {
     workerEnvPath: '/store/run/inst-1/env.worker.sh',
     eventLog: '/store/run/inst-1/events.log',
     controlSock: '/store/run/inst-1/control.sock',
+    epochPath: '/store/run/inst-1/epoch',
     markPath: '/usr/local/bin/claude',
     cwdInside: '/srv/app', mountOpts: 'allow_other,attr_timeout=0',
     tiers: [], pinsText: '', uid: 1000, gid: 1000,
@@ -1125,10 +1126,11 @@ describe('wrapLaunch — the pure argv/env/cwd transform', () => {
   // named refusal. The EVENT LOG is not one of those — the daemon mounts
   // without it and simply records nothing — but it rides the same channel and a
   // missing one costs the whole pin-derivation instrument.
-  test('carries the control socket, the mark path, the cwd and the event log', () => {
+  test('carries the control socket, the epoch page, the mark path, the cwd and the event log', () => {
     const planText = fileText(wrapped(), plan.planEnvPath);
     const value = (name) => planText.match(new RegExp(`^export ${name}='(.*)'$`, 'm'))?.[1] ?? null;
     assert.equal(value('CC_FUSE_CONTROL'), plan.controlSock);
+    assert.equal(value('CC_FUSE_EPOCH'), plan.epochPath);
     assert.equal(value('CC_FUSE_MARK_PATH'), plan.markPath);
     assert.equal(value('CC_FUSE_EVENT_LOG'), plan.eventLog);
     // THE CWD IS A MOUNT PRECONDITION TOO (`CC_UNION_CWD`): it is the whole
@@ -2398,11 +2400,13 @@ describe('the mount literals', () => {
   // floor, no overlay node, and every unmarked chdir dead at its destination —
   // while looking exactly like a working mount. A default would be worse than
   // the refusal.
-  test('A16b: the daemon refuses to mount without the mark path, the control socket or the cwd — and refuses a mark path or cwd it cannot match', async () => {
+  test('A16b: the daemon refuses to mount without the mark path, the control socket, the cwd or the epoch page — and refuses a mark path or cwd it cannot match', async () => {
     const { readFile } = await import('node:fs/promises');
     const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'systems', 'fuse');
     const src = await readFile(path.join(dir, 'union.c'), 'utf8');
-    for (const v of ['CC_UNION_MARK_PATH', 'CC_UNION_CONTROL', 'CC_UNION_CWD']) {
+    // `CC_UNION_EPOCH` with them: without cc's epoch page the daemon's cache
+    // would serve answers cc has already invalidated for up to its TTL.
+    for (const v of ['CC_UNION_MARK_PATH', 'CC_UNION_CONTROL', 'CC_UNION_CWD', 'CC_UNION_EPOCH']) {
       assert.match(src, new RegExp(`REFUSED — ${v} is required`),
         `union.c no longer refuses to mount without ${v}`);
     }
@@ -3246,6 +3250,7 @@ describe('FuseSession lifecycle', () => {
     workerEnvPath: path.join(rundir, 'env.worker.sh'),
     eventLog: path.join(rundir, 'events.log'),
     controlSock: path.join(rundir, 'control.sock'),
+    epochPath: path.join(rundir, 'epoch'),
     markPath: '/usr/local/bin/claude',
     cwdInside: '/srv/app', mountOpts: 'o', tiers: [], pinsText: '# pins\n',
     uid: 1000, gid: 1000, sourceOverrideRoot: '', tracePath: '',
@@ -4366,6 +4371,8 @@ describe('the diverged-bytes rescue', () => {
       divergedRecordPath: path.join(rundir, 'diverged.json'),
       recoveredDir: (await plan()).fuseRecoveredDir(id),
       controlSock: path.join(rundir, 'control.sock'),
+      epochPath: path.join(rundir, 'epoch'),
+    epochPath: path.join(rundir, 'epoch'),
       markPath: '/usr/local/bin/claude', cwdInside: '/srv/app', mountOpts: 'o',
       tiers: buildTierTable(tierFixtureInput({ systemPath: '/srv/app', mirrorRoot: '/srv/app' })),
       pinsText: '# pins\n', uid: 1000, gid: 1000, sourceOverrideRoot: '', tracePath: '', ...over,
@@ -4727,6 +4734,8 @@ describe('the runtime sweep', () => {
       eventLog: path.join(rundir, 'events.log'),
       divergedRecordPath: path.join(rundir, 'diverged.json'), recoveredDir: path.join(rundir, '..', 'unused-recovered'),
       controlSock: path.join(rundir, 'control.sock'),
+      epochPath: path.join(rundir, 'epoch'),
+    epochPath: path.join(rundir, 'epoch'),
       markPath: '/usr/local/bin/claude', cwdInside: '/srv/app', mountOpts: 'o', tiers: [], pinsText: '# pins\n',
       uid: 1000, gid: 1000, sourceOverrideRoot: '', tracePath: '',
     };
@@ -4801,6 +4810,36 @@ describe('the runtime sweep', () => {
     // swept again. DIES UNDER: `#teardown` not clearing it.
     const { fuseRunDirActive } = await import('../src/systems/fuse/session.ts');
     assert.equal(fuseRunDirActive(path.join(runRoot, id)), false, 'a torn-down session is still marked active');
+  });
+
+  // PINS THE EPOCH PAGE'S cc HALF: `prepare()` leaves a cc-owned 0600 file of
+  // EPOCH_PAGE_BYTES zero bytes at `plan.epochPath` — what the daemon maps and
+  // refuses to mount without — and the control server writes a new counter
+  // through it on every `invalidateAll()`, each different from the last; a
+  // relaunch starts it from zero again.
+  test('RT2b: prepare() creates the epoch page, and invalidateAll() bumps it', async () => {
+    const { EPOCH_PAGE_BYTES } = await import('../src/systems/fuse/control.ts');
+    const id = randomUUID();
+    const d = fakeDriver();
+    const p = planFor(id);
+    const s = new FuseSession({ plan: p, ccBootId: 'b', driver: d, scan: d.scan, deadlines: { handshakeMs: 0 } });
+    try {
+      await s.prepare();
+      const st = await fs.stat(p.epochPath);
+      assert.equal(st.isFile(), true);
+      assert.equal(st.mode & 0o777, 0o600);
+      assert.deepEqual(await fs.readFile(p.epochPath), Buffer.alloc(EPOCH_PAGE_BYTES), 'the page starts at zero');
+      const seen = [];
+      for (let i = 0; i < 3; i++) {
+        s.controlServer.invalidateAll();
+        seen.push((await fs.readFile(p.epochPath)).toString('hex'));
+      }
+      assert.equal(new Set(seen).size, 3, `invalidateAll did not write a new epoch each time: ${seen}`);
+      assert.ok(!seen.includes(Buffer.alloc(EPOCH_PAGE_BYTES).toString('hex')), 'a bump wrote the starting value');
+      assert.equal(seen[0].length, EPOCH_PAGE_BYTES * 2, 'the page grew or shrank');
+      await s.prepare();
+      assert.deepEqual(await fs.readFile(p.epochPath), Buffer.alloc(EPOCH_PAGE_BYTES), 'a relaunch kept the old epoch');
+    } finally { await s.teardown(); }
   });
 
   // PINS: the sweep and `prepare()` on ONE dir are mutually exclusive: a prepare

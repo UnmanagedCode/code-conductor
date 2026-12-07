@@ -15,7 +15,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import path from 'node:path';
-import { promises as fs, openSync, closeSync, constants as fsConstants } from 'node:fs';
+import { promises as fs, openSync, closeSync, readFileSync, constants as fsConstants } from 'node:fs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { padPathTo, waitFor } from './helpers.mjs';
 import { ControlServer, encodeRequest, decodeRequests, encodeReply,
@@ -1804,5 +1804,75 @@ describe('remote knowledge — STAT and LIST from a fresh K', () => {
       assert.deepEqual(delta(c), { list: 1 });
     } finally { await stop(); }
     assert.equal(published.size, 0, 'close() left the subscription attached');
+  });
+});
+
+describe('the epoch page — cc bumps it on its own invalidation, and only there', () => {
+  let box;
+  before(async () => { box = await mkdtemp('cc-ctl-epoch-'); });
+  after(async () => { await fs.rm(box, { recursive: true, force: true }); });
+
+  const listenAt = async (name, epochPage) => {
+    const sockPath = path.join(box, `${name}.sock`);
+    const server = await ControlServer.listen({
+      socketPath: sockPath, divergedRecord: `${sockPath}.diverged.json`, recoveredDir: `${sockPath}.recovered`,
+      mirror: box, source: localDirSource(box), tiers: [], log: () => {}, epochPage,
+    });
+    return { server, sockPath };
+  };
+  const page = async (name) => {
+    const { EPOCH_PAGE_BYTES } = await import('../src/systems/fuse/control.ts');
+    const p = path.join(box, `${name}.epoch`);
+    await fs.writeFile(p, Buffer.alloc(EPOCH_PAGE_BYTES), { mode: 0o600 });
+    return p;
+  };
+  const fdsAt = async (target) => {
+    const out = [];
+    for (const fd of await fs.readdir('/proc/self/fd')) {
+      const to = await fs.readlink(`/proc/self/fd/${fd}`).catch(() => null);
+      if (to === target) out.push(fd);
+    }
+    return out;
+  };
+
+  // PINS: `invalidateAll()` writes a NEW value into the page before it returns
+  // (read back synchronously, with no await between), and `invalidatePaths()`
+  // writes nothing — a path-scoped change reaches the daemon's cache by expiry,
+  // not by staling every entry of every tgid.
+  test('invalidateAll writes the page synchronously; invalidatePaths leaves it alone', async () => {
+    const p = await page('bump');
+    const { server } = await listenAt('bump', p);
+    try {
+      const zero = readFileSync(p).toString('hex');
+      server.invalidatePaths(['/srv/app/x', '/srv/app']);
+      assert.equal(readFileSync(p).toString('hex'), zero, 'a path-scoped invalidation bumped the page');
+      server.invalidateAll();
+      const one = readFileSync(p).toString('hex');
+      assert.notEqual(one, zero, 'invalidateAll returned without writing the page');
+      server.invalidateAll();
+      assert.notEqual(readFileSync(p).toString('hex'), one, 'a second invalidateAll wrote the same value');
+      assert.equal(one.length, zero.length, 'the bump changed the page size');
+    } finally { await server.close(); }
+  });
+
+  // PINS: a page `listen()` cannot open refuses the listen, and the refusal
+  // releases what `listen()` already made — the socket file is gone and the
+  // same path listens again.
+  test('an epoch page that cannot be opened refuses listen() and leaves no socket behind', async () => {
+    const missing = path.join(box, 'no-such.epoch');
+    await assert.rejects(() => listenAt('refused', missing), { code: 'ENOENT' });
+    await assert.rejects(() => fs.access(path.join(box, 'refused.sock')), 'the refused listen left its socket file');
+    const { server } = await listenAt('refused', await page('refused'));
+    await server.close();
+  });
+
+  // PINS: `close()` releases the page's fd — none of this process's fds still
+  // names the page after it.
+  test('close() releases the epoch page fd', async () => {
+    const p = await page('fd');
+    const { server } = await listenAt('fd', p);
+    assert.equal((await fdsAt(p)).length, 1, 'listen() did not hold exactly one fd on the page');
+    await server.close();
+    assert.deepEqual(await fdsAt(p), [], 'close() leaked the epoch page fd');
   });
 });
