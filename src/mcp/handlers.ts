@@ -226,9 +226,9 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'awaitingUserSource',
 ];
 
-// The three fields listSessions attaches on top of the shared projection, in its
-// own `view()` closure: `awaitingWake` from InstanceManager.list(),
-// `playbook`/`stage` from the playbook projection it reads once per call.
+// The three fields conductorRowView attaches on top of the shared projection:
+// `awaitingWake` from InstanceManager.list(), `playbook`/`stage` from
+// `playbookBinding`.
 // Exported so the two tests that bind against the
 // full list_sessions key set — the doc-drift gate in
 // tests/mcp-conductor-view.test.mjs and the rendering gate in
@@ -325,19 +325,12 @@ interface DiskRef { sessionId: string; backingSessionId: string; cwd: string; pl
 // The READ-ONLY sibling of getInst, for the call sites that need a session's
 // BYTES rather than a subprocess: get_transcript, get_recent_messages, and
 // send_prompt's `forward` source (which performs the same read).
-// Resolves live-instance → disk-location → soft refusal:
-//   1-3. identical to getInst, including the pure-in-memory hot path — no disk
-//        work happens above the liveForSession hit.
-//   4.   a dead-but-retained instance still in byId: its own cwd +
-//        backingSessionId are in memory, so no probe is needed.
-//   5.   findSessionLocation: a session with no instance at all (a killed normal
-//        worker, dropped from byId, whose jsonl _archiveSession retained) —
-//        a deleted worktree's session included, through its recorded place.
-//   6.   findOrphanedTranscript: the transcript exists but neither a registered
-//        project or worktree nor the session's record places it.
-//   7.   nothing anywhere → SESSION_UNKNOWN.
+// Resolves live-instance → disk-location → soft refusal, with the same
+// pure-in-memory hot path as getInst: no disk work happens above the
+// liveForSession hit.
 //
-// NOTE — step 6 catches a session findSessionLocation cannot place: a read
+// NOTE — the findOrphanedTranscript branch catches a session
+// findSessionLocation cannot place: a read
 // refuses SESSION_NOT_LIVE naming that cause. `encodeCwd` is one-way, so the
 // found path cannot be reversed into a cwd and the content genuinely cannot be
 // served — re-registering the worktree is the fix.
@@ -355,7 +348,8 @@ async function getInstOrDisk(instances: InstanceManagerLike | null | undefined, 
   const live = instances.liveForSession(sessionId);
   if (live) return { inst: live };
 
-  // PERFORMANCE, not correctness: step 5 below agrees with this branch on the
+  // PERFORMANCE, not correctness: the findSessionLocation branch below agrees
+  // with this one on the
   // cwd/backingSessionId pair for any session both can resolve, so moving this
   // after it would change only the cost — an in-memory hit instead of a
   // readdir+stat sweep. Reorder freely if a reason appears; nothing depends on
@@ -560,8 +554,7 @@ async function sessionCwdsFor(p: { name: string; path: string; degraded?: string
 // merge back into, which is what decides whether resuming into it is useful. A
 // main checkout gets its branch only: its equivalent number would be vs the
 // remote upstream, a different question that renders `? ?` on every project
-// without one, and it cost three git subprocesses per project to say nothing.
-// `list_projects` still reports it for projects that do have an upstream.
+// without one.
 async function groupGit(system: System, dir: string, meta: WorktreeMeta | null) {
   // A worktree's branch is already recorded in its metadata — only a main
   // checkout has to ask git, and only it can be on a branch we don't know.
@@ -1272,7 +1265,7 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
     inst = await instances.create(createArgs);
   } catch (e) {
     // A bare model id configured on several backends: refused before anything
-    // spawns, candidates both structured and in the prose (as SESSION_AMBIGUOUS).
+    // spawns, candidates both structured and in the prose.
     if (errCode(e) === 'MODEL_AMBIGUOUS') {
       const { model, backends } = e as { model: string; backends: string[] };
       return {
@@ -1361,10 +1354,9 @@ function humanPromptsField(
 // which reusing SESSION_NOT_LIVE/SESSION_UNKNOWN with an extra field could not
 // do if the target and source ids happen to share a prefix.
 //
-// FORWARD_SESSION_NOT_LIVE narrowed when forward gained its disk path: a
-// non-live source is now ordinarily forwarded from its transcript, so this
-// fires only when that transcript cannot be reached — an orphaned transcript
-// whose owning worktree is no longer registered (getInstOrDisk step 6).
+// FORWARD_SESSION_NOT_LIVE fires only when the source's transcript cannot be
+// reached — an orphaned transcript whose owning worktree is no longer
+// registered (getInstOrDisk's findOrphanedTranscript branch).
 function forwardSourceRefusal(soft: SoftRefusal, forwardSessionId: string): SoftRefusal {
   if (soft.code === 'SESSION_NOT_LIVE') {
     return {
@@ -3205,7 +3197,7 @@ export async function bashProject({ project, worktree, command, timeout }: {
   const timeoutMs = clampBashTimeoutMs(timeout);
   const { cwd, worktreeMeta, system } = await resolveProjectCwd(project, worktree);
   // Responses report the CANONICAL name, never the caller's spelling — see
-  // docs/protocol/mcp.md → Input params. All three exit paths below echo it.
+  // docs/protocol/mcp.md → Input params.
   const wtName = worktreeMeta?.worktreeName ?? null;
 
   // BUCKET 3, and local-only BY CONSTRUCTION rather than by refusal: the bundle
