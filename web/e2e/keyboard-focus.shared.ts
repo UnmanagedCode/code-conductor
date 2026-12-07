@@ -87,7 +87,7 @@ export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
     }
     for (const key of KEYS) {
       const what = `${keyName(key)} on the session ⋮ → Archive`;
-      await viaMenu(row, 'Session menu', normal.sessionId, 'Archive session (keeps history)', key, what);
+      await viaMenu(row, 'Session menu', normal.sessionId, 'Archive session', key, what);
       await confirmShown(page, /^Archive session /, what);
       await notOpened(page, row, normal.sessionId, what);
     }
@@ -122,7 +122,7 @@ export async function rowKeysFlow({ page, cc }: Ctx): Promise<void> {
     const old = await next.conductorRow(page, inactive.sessionId);
     for (const key of KEYS) {
       const what = `${keyName(key)} on an inactive conductor's Conductor menu → Archive`;
-      await viaMenu(old, 'Conductor menu', inactive.sessionId, 'Archive session (keeps history)', key, what);
+      await viaMenu(old, 'Conductor menu', inactive.sessionId, 'Archive session', key, what);
       await confirmShown(page, /^Archive session /, what);
       await notOpened(page, old, inactive.sessionId, what);
     }
@@ -313,7 +313,7 @@ export const RETURNS: { name: string; open: (c: ReturnCtx, act: Act) => Promise<
   { name: 'Delete project', open: ({ page, project }, act) => rowMenuItem(page, act, project, 'Delete…', page.locator('[role="dialog"][data-dialog="delete-project"]')) },
   {
     name: 'a row action confirm',
-    open: ({ page, session }, act) => sessionMenuItem(page, act, session.sessionId, 'Archive session (keeps history)', page.getByRole('dialog', { name: /^Archive session / })),
+    open: ({ page, session }, act) => sessionMenuItem(page, act, session.sessionId, 'Archive session', page.getByRole('dialog', { name: /^Archive session / })),
   },
   { name: 'New project', open: ({ page }, act) => projectMenuItem(page, act, 'New project', page.locator('[role="dialog"][data-dialog="new-project"]')) },
   { name: 'Add existing directory', open: ({ page }, act) => projectMenuItem(page, act, 'Add existing directory', page.locator('[role="dialog"][data-dialog="adopt-project"]')) },

@@ -104,6 +104,17 @@ describe('the scope list', () => {
     expect(within(scopeRows()[1]).getByText('1 waiting · 0 running')).toBeTruthy();
   });
 
+  it('with no topics the list offers All and New topic only, and a saved Other reads as All', async () => {
+    // Invariant: Other duplicates All while no topic exists, so it is not offered and not the active scope.
+    setTopicsDoc({ topics: [], members: {} });
+    scopeStore.set({ scope: 'other' });
+    await renderSidebar();
+    const menu = await openSwitcher();
+    expect(scopeRows().map((r) => r.getAttribute('data-scope'))).toEqual(['all']);
+    expect(scopeRows()[0].getAttribute('aria-checked')).toBe('true');
+    expect(within(menu).getByRole('menuitem', { name: 'New topic' })).toBeTruthy();
+  });
+
   it('picking a row sets the scope and closes the list', async () => {
     // Invariant: a pick is the scope switch, and the switcher closes behind it.
     await renderSidebar();

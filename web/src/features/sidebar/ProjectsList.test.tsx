@@ -73,7 +73,7 @@ const wsHeader = (name: string) => el(`section[data-workspace="${name}"] button[
 const sessionMenuOf = (sid: string) => rowMenuLabels(rowOf(sid), 'Session menu');
 const PERSIST = 'Make persistent';
 const STOP = 'Stop session';
-const ARCHIVE = 'Archive session (keeps history)';
+const ARCHIVE = 'Archive session';
 /** A place's session rows, in order. */
 const items = (key: string) => [...document.querySelectorAll(`[data-session-row][data-place="${key}"]`)].map((r) => r.getAttribute('data-session-row'));
 /** A project's children in order: session rows by id, worktree rows by name, notes by text. */

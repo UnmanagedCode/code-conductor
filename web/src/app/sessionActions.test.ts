@@ -64,7 +64,7 @@ describe('closing a session', () => {
     expect(closeActionOf({ instanceId: 'i', status: 'idle', persistent: true })).toBe('stop');
     expect(closeActionOf({ instanceId: 'i', status: 'idle' })).toBe('archive');
     expect(closeActionOf({ instanceId: null, status: null, persistent: true })).toBe('archive');
-    expect(CLOSE_TITLES).toEqual({ stop: 'Stop session', archive: 'Archive session (keeps history)' });
+    expect(CLOSE_TITLES).toEqual({ stop: 'Stop session', archive: 'Archive session' });
     expect(stopNeedsConfirm('idle')).toBe(false);
     expect(stopNeedsConfirm('turn')).toBe(true);
   });

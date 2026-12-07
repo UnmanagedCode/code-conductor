@@ -737,12 +737,12 @@ export const next: Ui = {
     return row.locator(':scope > [data-line] [data-rollup]');
   },
   drawerOpen: async (page) => (await page.locator('[data-slot="sheet-content"][data-state="open"]').count()) > 0,
-  sessionClose: (row) => row.getByRole('button', { name: /^(Stop session|Archive session \(keeps history\))$/ }),
+  sessionClose: (row) => row.getByRole('button', { name: /^(Stop session|Archive session)$/ }),
   sessionMenu: (row) => row.locator(':scope > [data-line] > [data-col="act"]').getByRole('button', { name: 'Session menu', exact: true }),
   async closeSessionRow(page, row) {
     await row.hover();
     await next.sessionMenu(row).click();
-    await page.getByRole('menuitem', { name: /^(Stop session|Archive session \(keeps history\))$/ }).click();
+    await page.getByRole('menuitem', { name: /^(Stop session|Archive session)$/ }).click();
   },
   conductorMenu: (row) => row.getByRole('button', { name: 'Conductor menu', exact: true }),
 

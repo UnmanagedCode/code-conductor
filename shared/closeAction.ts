@@ -17,7 +17,7 @@ export function closeActionOf({ instanceId, status, persistent }: { instanceId?:
   return live && persistent ? 'stop' : 'archive';
 }
 
-export const CLOSE_TITLES: Record<CloseAction, string> = { stop: 'Stop session', archive: 'Archive session (keeps history)' };
+export const CLOSE_TITLES: Record<CloseAction, string> = { stop: 'Stop session', archive: 'Archive session' };
 
 // A stop kills running work unless the session is plain idle. `displayStatus`
 // only overlays live states, so turn, running and spawning all count as busy.

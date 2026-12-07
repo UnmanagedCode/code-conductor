@@ -12,7 +12,7 @@ type Inst = { id: string; sessionId: string; status: string; persistent?: boolea
 
 const label = (s: string) => `e2e-cl-${s}-${test.info().project.name}`;
 /** The row review, a loose spawn/remove button and an inline close: none may appear in a conductor tree as a button. */
-const NEVER_IN_TREE = ['Review changes', 'New session in this worktree', 'Remove worktree', 'Stop session', 'Archive session (keeps history)'];
+const NEVER_IN_TREE = ['Review changes', 'New session in this worktree', 'Remove worktree', 'Stop session', 'Archive session'];
 
 // Invariant: the expanded tree carries commit history and the project, worktree and session ⋮ menus, whose worktree menu holds New session
 // in this worktree then Remove worktree…, and no row review, loose spawn/remove or inline close button; every worker row's session ⋮
@@ -83,7 +83,7 @@ export async function treeFlow({ page, cc }: Ctx): Promise<void> {
       await expect(page.getByRole('menu')).toHaveCount(0);
       const ctx = JSON.stringify({ sid: w.sessionId, items });
       expect(items.includes('Make persistent'), ctx).toBe(liveNormal.has(w.sessionId));
-      expect(items.filter((t) => /^(Stop session|Archive session \(keeps history\))$/.test(t)), ctx).toHaveLength(1);
+      expect(items.filter((t) => /^(Stop session|Archive session)$/.test(t)), ctx).toHaveLength(1);
     }
     for (const c of [a, b]) {
       await expect(sb.locator(`[data-conductor="${c.sessionId}"] > [data-row]`).getByRole('button', { name: 'Session menu' })).toHaveCount(0);
@@ -169,7 +169,7 @@ export async function inactiveFlow({ page, cc }: Ctx): Promise<void> {
     const row = await next.conductorRow(page, b.sessionId);
     await row.hover();
     await row.getByRole('button', { name: 'Conductor menu' }).click();
-    await page.getByRole('menuitem', { name: 'Archive session (keeps history)' }).click();
+    await page.getByRole('menuitem', { name: 'Archive session' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Archive' }).click();
     await archived(cc, '.conduct', b.sessionId);
     await expect(block(b.sessionId)).toHaveCount(0);
