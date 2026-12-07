@@ -57,7 +57,9 @@ describe('ProviderSystem.onRemoteChange', () => {
   });
 
   // PINS: commands and reads publish nothing — a command's paths are not
-  // known, and the stdin staging `exec` does is cc's own plumbing.
+  // known, and the stdin staging write `exec` does is cc's own plumbing. (Its
+  // cleanup after a command that did NOT exit cleanly goes through
+  // `removeEntry` and publishes; every command here exits cleanly.)
   test('exec, execOneShot and every read publish nothing', async () => {
     const f = path.join(root, 'r.txt');
     await fs.writeFile(f, 'r');
