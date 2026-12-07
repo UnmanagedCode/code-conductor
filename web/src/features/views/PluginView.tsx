@@ -4,13 +4,14 @@
 // row — the full view (`#plugin/<id>/<subpath>`), or a split too narrow to fit.
 // Its bar carries the one full ⇄ split toggle, the app switcher (labelled with the plugin's name, whose Conductor
 // pick closes the plugin, hiding a keep-alive page and stopping nothing) and, at the far right, Collapse (to the
-// rail) where a rail can show or Close plugin where none can (dockLayout's `dismiss`).
+// rail) where a rail can show or Close plugin where none can (dockLayout's `dismiss`). Left of that, a plugin page's link to another
+// plugin adds Back to <plugin>, returning to the page it left (dockBack.ts; the route entry's `from`).
 import * as React from 'react';
-import { LoaderCircleIcon, Maximize2Icon, MenuIcon, PanelRightCloseIcon, PanelRightIcon, PanelRightOpenIcon, PlugIcon, RotateCwIcon, XIcon } from 'lucide-react';
+import { ArrowLeftIcon, LoaderCircleIcon, Maximize2Icon, MenuIcon, PanelRightCloseIcon, PanelRightIcon, PanelRightOpenIcon, PlugIcon, RotateCwIcon, XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useStore } from '@/state/createStore';
-import { useRoute } from '@/state/route';
+import { useRoute, useViewOrigin } from '@/state/route';
 import { useFocusMode } from '@/state/focus';
 import { closeSidebarOnMobile, uiStore } from '@/app/ui';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
@@ -20,7 +21,9 @@ import { AppSwitcher, exitToConductor } from './AppSwitcher';
 import { appLabel, catalogStore, hashMirror, overlayStore, pluginFrames } from './plugins';
 import { useCatalogRead } from './useCatalogRead';
 import { DOCK_PANEL_DEFAULT_WIDTH, DOCK_PANEL_MIN_WIDTH, DOCK_RAIL_WIDTH, dockLayout, maxPanel } from './dockLayout';
-import { collapseFullView, DOCK_WIDTH_STORAGE_KEY, dockBesideStore, dockCollapsedStore, dockFullView, dockModeStore, dockMirror, dockStore, expandDock, followFrameCcLink, setDockCollapsed } from './dock';
+import { backToOrigin, collapseFullView, DOCK_WIDTH_STORAGE_KEY, dockBesideStore, dockCollapsedStore, dockFullView, dockModeStore, dockMirror, dockStore, expandDock, followFrameCcLink, setDockCollapsed } from './dock';
+import { Kbd } from '@/components/ui/kbd';
+import { backTarget, dockBackStore } from './dockBack';
 import { cn } from '@/lib/utils';
 
 /** The main row's content width, from its ResizeObserver; null until the first measurement. */
@@ -74,6 +77,11 @@ export function PluginView() {
   const rail = mode === 'rail';
   const routeFull = route.view === 'plugin';
   const shown = mode !== 'hidden';
+  const from = useViewOrigin();
+  const stack = useStore(dockBackStore, (s) => s.stack);
+  const backId = mode === 'split' || mode === 'full' ? backTarget({ full: routeFull, viewId: route.pluginId, from, stack, listed: catalogIds }) : null;
+  const backApp = backId ? apps.find((a) => a.id === backId) : undefined;
+  const backLabel = backApp ? appLabel(backApp) : '';
   const title = shownId ? appLabel(apps.find((a) => a.id === shownId) ?? { name: shownId }) : '';
 
   React.useLayoutEffect(() => {
@@ -114,9 +122,9 @@ export function PluginView() {
     if (routeFull) collapseFullView(); else setDockCollapsed(true);
   }, [routeFull]);
   const restore = (kb: boolean) => { focusAfter.current = kb ? 'bar' : null; setDockCollapsed(false); };
-  // Full pane: Escape collapses where Collapse is offered (focus in the column or on the body), else leaves the view; split and the rail ignore it.
+  // Full pane: Escape goes Back where a Back target shows; else collapses where Collapse is offered (focus in the column or on the body), else leaves the view; split and the rail ignore it.
   const collapseByKey = React.useCallback(() => collapse(true), [collapse]);
-  useEscapeToClose(mode === 'full', dismiss === 'collapse' ? collapseByKey : leaveView, dismiss === 'collapse' ? columnRef : undefined);
+  useEscapeToClose(mode === 'full', routeFull && backId ? backToOrigin : dismiss === 'collapse' ? collapseByKey : leaveView, dismiss === 'collapse' ? columnRef : undefined);
   React.useLayoutEffect(() => {
     const target = focusAfter.current === 'rail' ? expandRef.current : focusAfter.current === 'bar' ? collapseRef.current : null;
     target?.focus();
@@ -183,6 +191,19 @@ export function PluginView() {
           <div data-plugin-title className="flex min-w-0 flex-1">
             <AppSwitcher slot="pane" title={title} className="hover:bg-accent" fallback={<h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>} />
           </div>
+          {backId && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label={`Back to ${backLabel}`} onClick={backToOrigin} data-plugin-back>
+                  <ArrowLeftIcon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="flex items-center gap-1.5">
+                Back to {backLabel}
+                {routeFull && <Kbd className="bg-background/20 text-background">Esc</Kbd>}
+              </TooltipContent>
+            </Tooltip>
+          )}
           {dismiss === 'collapse' && (
             <Tooltip>
               <TooltipTrigger asChild>

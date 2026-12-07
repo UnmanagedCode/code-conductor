@@ -61,7 +61,7 @@ Load both in the page's `<head>`:
 
 ## Routing that survives the history contract
 
-- **The bridge turns `history.pushState` into `replaceState`** and reports the route to cc, which mirrors it into its own URL. A plugin visit then adds exactly one joint-history entry, so hardware Back exits to cc.
+- **The bridge turns `history.pushState` into `replaceState`** and reports the route to cc, which mirrors it into its own URL. A plugin visit then adds exactly one joint-history entry, so hardware Back exits to cc. A cc link from the page to another plugin adds one more entry, and Back from it returns to this page at the route it last reported; state kept outside the URL survives only in a keep-alive page.
 - **A hash change adds a joint history entry** the bridge cannot turn into a replace, so Back would step through the plugin's states instead of leaving it. Do not navigate by assigning `location.hash`.
 - **Keep the document at the plugin root.** The page is served at `/plugins/<id>/` inside cc and at `/` standalone; on a deep path, relative URLs resolve against the wrong directory.
 - **Read the route on load and on `popstate`.** cc's `navigate` message arrives as a `popstate`.
@@ -82,7 +82,7 @@ Load both in the page's `<head>`:
   - a plain click on any `cc.internal` link, **whatever its `target`** (`_blank`, none, `_self`, `_top`, `_parent`), so a plugin rendering model-written text needs nothing special. One cc rejects does nothing — it never reaches the dead host;
   - a plain click on a `target="_top"` (or `_parent`) link to cc's own path + search with a `#plugin/` hash.
 
-  When the dock shows, it opens there; otherwise cc sets the hash as the browser would have. The page sees the result as `navigate`/`popstate` or a reload, as before. Any other link (another target, host, path, search or hash, one the page already handled) is left to the browser. **Limitation:** a modified or middle click on a `cc.internal` link inside a plugin page stays the browser's and reaches the dead host.
+  When the dock shows, it opens there and the page is pushed onto the dock's back stack; otherwise cc opens the view as a new history entry that remembers this page (a link to the same plugin steers it in place, with no entry), and the bar's **Back to <plugin>**, Escape and browser Back return to it. The page sees the result as `navigate`/`popstate` or a reload, as before. Any other link (another target, host, path, search or hash, one the page already handled) is left to the browser. **Limitation:** a modified or middle click on a `cc.internal` link inside a plugin page stays the browser's and reaches the dead host.
 - **The id needs no encoding** (a slug). The subpath is used verbatim, so percent-encode query values as the page's own parser expects.
 - **Rejected `cc.internal` links render as literal text** (`viewLinkHash`, `web/src/state/route.ts`): one naming no linkable view and no `#open/` link (next section), a plugin link whose frame URL would leave `/plugins/<id>/` (dot segments), a non-root path, a search, or userinfo — however spelled, protocol-relative `//cc.internal/…` included. An explicit link reads `[label](href)`, an autolink its bare URL. A lookalike host (`cc.internal.evil.com`, `cc.internal@evil.com`, `cc.internal.`, `cc.internal:8080`) is an ordinary new-tab link.
 - `http://cc.internal/#settings[/<section>]` and `http://cc.internal/#costs` also open in-app. `#session=`, `#review` and `#commits` are not link targets.
