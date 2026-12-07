@@ -4,14 +4,16 @@
 // A plugin link while split shows goes to the dock instead of the route (showLinkInDock).
 // It is the user's place, not a route: persisted per browser, never in the hash.
 // The collapse flag (split shown as a rail) is its own per-browser key.
+// A frame link from the docked page to another plugin records the page on the dock's back stack (dockBack.ts).
 import { createStore } from '@/state/createStore';
-import { parseHash, routeStore } from '@/state/route';
+import { openView, parseHash, replaceHash, routeStore } from '@/state/route';
 import { sidebarPage } from '@/state/embed';
 import { on } from '@/app/events';
 import { openPlugin } from './api';
 import { leaveView, showActiveSession } from './ViewShell';
 import { catalogStore, type FrameCcLink, type RouteMirror } from './plugins';
 import { dispatchLink } from '@/features/links/dispatch';
+import { clearDockBack, popDockBack, pushDockBack } from './dockBack';
 import { canCollapseFullView, type DockMode } from './dockLayout';
 import { WIDE_QUERY } from '@/lib/useMediaQuery';
 
@@ -60,10 +62,20 @@ dockStore.subscribe(() => {
   try { localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify({ id, subpath, mode })); } catch { /* storage unavailable */ }
 });
 
+/** Set while a frame link or Back changes the docked plugin, so the clear rule below leaves the back stack alone. */
+let linkStep = false;
+let dockedId = dockStore.get().id;
+/** The back stack holds only pages a link left: any other change of the docked plugin (a pick, Conductor, Expand, Dock to side, a transcript link) clears it. */
+dockStore.subscribe(() => {
+  const id = dockStore.get().id;
+  if (id !== dockedId && !linkStep) clearDockBack();
+  dockedId = id;
+});
+
 /** Set while `closeToConductor` changes the route, so the leave below does not park the plugin it is closing. */
 let closingToConductor = false;
 
-/** Full and split never coexist: entering the full view (a pick, Expand, a link while no split shows, the address bar, Forward) ends split. Leaving it parks the plugin as the collapsed dock at the page it was on, wherever Collapse shows (`canCollapseFullView`), so every exit but the switcher's Conductor collapses it; an exit that already docked it (Dock to side, Collapse) is left alone. Only the transition into the plugin view clears, so Dock to side and `collapseFullView` can select while the route is still leaving it. The subscription runs inside `routeStore.set`, before React renders, so the frame is never reloaded. */
+/** Full and split never coexist: entering the full view (a pick, Expand, a link while no split shows, the address bar, Forward) ends split. Leaving it parks the plugin as the collapsed dock at the page it was on, wherever Collapse shows (`canCollapseFullView`), so every exit but the switcher's Conductor collapses it; an exit that already docked it (Dock to side, Collapse) is left alone. A link entry (`routeStore.from`) is another plugin's page beneath, so plugin→plugin transitions change nothing here. Only the transition into the plugin view clears, so Dock to side and `collapseFullView` can select while the route is still leaving it. The subscription runs inside `routeStore.set`, before React renders, so the frame is never reloaded. */
 let prev = routeStore.get().route;
 if (prev.view === 'plugin' && dockStore.get().id !== null) closeDock();
 routeStore.subscribe(() => {
@@ -84,20 +96,50 @@ export const dockModeStore = createStore<{ mode: DockMode }>({ mode: 'hidden' })
 /** The plugin the column shows beside the session (split, rail, or a split too narrow to fit), else null (hidden, the full view, below md); PluginView publishes it from dockLayout. */
 export const dockBesideStore = createStore<{ id: string | null }>({ id: null });
 
-/** Shows a plugin link's hash (already checked by `viewLinkHash`) in the dock and returns true; false when no dock shows or the switcher does not list its plugin, so the caller opens the full view. A rail expands. No route change, no history entry. */
-export function showLinkInDock(hash: string): boolean {
+/** Shows a plugin link's hash (already checked by `viewLinkHash`) in the dock and returns true; false when no dock shows or the switcher does not list its plugin, so the caller opens the full view. A rail expands. No route change, no history entry. A link from a docked page (`fromFrame`) to another plugin records the page it replaces on the dock's back stack. */
+export function showLinkInDock(hash: string, { fromFrame = false }: { fromFrame?: boolean } = {}): boolean {
   if (sidebarPage()) return false; // the sidebar page has no dock, and a persisted one must not capture the link
   if (dockBesideStore.get().id === null) return false;
   const { view, pluginId, pluginPath } = parseHash(hash);
   if (view !== 'plugin' || !pluginId || !catalogStore.get().apps.some((a) => a.id === pluginId)) return false;
+  const cur = dockStore.get();
   setDockCollapsed(false);
-  dockStore.set({ id: pluginId, subpath: `/${pluginPath}` });
+  if (fromFrame && cur.id !== null && cur.id !== pluginId) {
+    linkStep = true;
+    try {
+      pushDockBack({ id: cur.id, subpath: cur.subpath });
+      dockStore.set({ id: pluginId, subpath: `/${pluginPath}` });
+    } finally { linkStep = false; }
+  } else {
+    dockStore.set({ id: pluginId, subpath: `/${pluginPath}` });
+  }
   return true;
 }
 
-/** A link a plugin page's bridge caught (`openLink`, its href already checked by `viewLinkHash`): the dock when one shows; else the fragment navigation a `_top` link to cc's page makes. */
+/** A link a plugin page's bridge caught (`openLink`, its href already checked by `viewLinkHash`): the dock when one shows (recording the docked page for Back); else the full view. A link to the plugin already in full steers it in place with no entry; any other opens a view entry remembering the plugin it left. */
 export function followFrameLink(hash: string) {
-  if (!showLinkInDock(hash)) location.hash = hash;
+  if (showLinkInDock(hash, { fromFrame: true })) return;
+  const { route } = routeStore.get();
+  const from = route.view === 'plugin' ? route.pluginId : null;
+  if (from !== null && parseHash(hash).pluginId === from) replaceHash(hash);
+  else openView(hash, from ?? undefined);
+}
+
+/** The bar's Back to the linking plugin. Full view: leaves the view (a link entry steps back onto the origin's page). Beside the session: restores the newest listed origin on the dock's back stack, dropping unlisted ones above it. */
+export function backToOrigin() {
+  if (routeStore.get().route.view === 'plugin') { leaveView(); return; }
+  const e = popDockBack((id) => catalogStore.get().apps.some((a) => a.id === id));
+  if (!e) return;
+  linkStep = true;
+  try {
+    setDockCollapsed(false);
+    dockStore.set({ id: e.id, subpath: e.subpath });
+  } finally { linkStep = false; }
+}
+
+/** Leaves the full view toward the session: from a link entry the entry beneath is another plugin's page, so history.back() would land on a plugin view (ending the dock just set); write the session anchor instead. */
+function leaveFullView() {
+  if (routeStore.get().from !== null) showActiveSession(); else leaveView();
 }
 
 /** Any link to cc a plugin page's bridge caught: a view follows `followFrameLink`; an `#open/` link is dispatched, a hash its handler routes to following the same way. */
@@ -163,7 +205,7 @@ function dockRouteApp(mode?: DockPref) {
   const { pluginId, pluginPath } = routeStore.get().route;
   if (!pluginId) return;
   dockStore.set({ id: pluginId, subpath: `/${pluginPath}`, ...(mode && { mode }) });
-  leaveView();
+  leaveFullView();
 }
 
 /** Full → split: remembers split on the full view's plugin at its page's route, and leaves the full view. */
@@ -176,5 +218,5 @@ export function collapseFullView() {
   const { pluginId, pluginPath } = routeStore.get().route;
   if (!pluginId) return;
   parkCollapsed(pluginId, pluginPath);
-  leaveView();
+  leaveFullView();
 }

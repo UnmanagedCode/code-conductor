@@ -290,7 +290,7 @@ async function clickTopLink(page: Page, from: ProbePlugin, to: ProbePlugin) {
 }
 
 export async function pluginLinkFlow({ page, cc }: Args): Promise<void> {
-  // Invariant: a `target="_top"` link in a docked plugin's page to a `#plugin/` hash of cc is caught by the bridge and shown in the dock, so the top frame's URL and history never change (a real browser's preventDefault, which happy-dom cannot model); from the full view it is the browser's own navigation.
+  // Invariant: a `target="_top"` link in a docked plugin's page to a `#plugin/` hash of cc is caught by the bridge and shown in the dock, so the top frame's URL and history never change (a real browser's preventDefault, which happy-dom cannot model); from the full view it opens a view entry that remembers the linking page, so the bar's Back and the browser's Back both return to it (a keep-alive page unreloaded).
   desktopOnly();
   await onSession(page, cc, 'link');
   await dockSplit(page, PLAIN);
@@ -308,8 +308,19 @@ export async function pluginLinkFlow({ page, cc }: Args): Promise<void> {
   await toggle(page, 'Expand to full view').click();
   await expect(page).toHaveURL(new RegExp(`#plugin/${KEEP.id}/inner$`));
   await loaded(page, KEEP.id, 'full view');
+  const fullNonce = (await readProbe(page, KEEP.id))!.nonce;
+  const fullEntries = await historyLength(page);
   await clickTopLink(page, KEEP, PLAIN);
-  await expect(page, 'from the full view the link navigates as the browser does').toHaveURL(new RegExp(`#plugin/${PLAIN.id}/inner$`));
+  await expect(page, 'from the full view the link opens a view entry').toHaveURL(new RegExp(`#plugin/${PLAIN.id}/inner$`));
+  expect(await historyLength(page), 'the link adds one entry').toBe(fullEntries + 1);
+  await header(page).getByRole('button', { name: `Back to ${KEEP.name}`, exact: true }).click();
+  await expect(page, 'the bar\'s Back returns to the linking page').toHaveURL(new RegExp(`#plugin/${KEEP.id}/inner$`));
+  expect((await readProbe(page, KEEP.id))?.nonce, 'the keep-alive page is the same document').toBe(fullNonce);
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`#plugin/${PLAIN.id}/inner$`));
+  await page.goBack();
+  await expect(page, 'the browser\'s Back returns to the linking page').toHaveURL(new RegExp(`#plugin/${KEEP.id}/inner$`));
+  expect((await readProbe(page, KEEP.id))?.nonce, 'still the same document').toBe(fullNonce);
 }
 
 /** Injects a `http://cc.internal/` link (with `target` when given) into `from`'s page and real-clicks it. */
@@ -331,7 +342,7 @@ async function clickInternalLink(page: Page, from: ProbePlugin, href: string, ta
 export async function internalLinkFlow({ page, cc }: Args): Promise<void> {
   // Invariant: a `http://cc.internal/#plugin/…` link in a docked plugin's page is caught by the bridge whatever its target: a link with
   // no target steers the docked page in place (same document, never the dead host), and a `_blank` one opens no tab and switches the
-  // dock with no URL or history change. Both are a real browser's preventDefault, which happy-dom cannot model.
+  // dock with no URL or history change, after which the bar's Back restores the linking page at its route, still with no history change. Both are a real browser's preventDefault, which happy-dom cannot model.
   desktopOnly();
   await onSession(page, cc, 'internal-link');
   await dockSplit(page, PLAIN);
@@ -353,6 +364,12 @@ export async function internalLinkFlow({ page, cc }: Args): Promise<void> {
   await loaded(page, KEEP.id, 'the linked plugin');
   expect(framePath(page, KEEP.id)).toBe(`/plugins/${KEEP.id}/inner`);
   expect(opened, 'a _blank cc.internal link opens no tab').toBe(0);
+
+  await header(page).getByRole('button', { name: `Back to ${PLAIN.name}`, exact: true }).click();
+  expect(await storedDock(page), 'Back restores the linking page at its last route').toMatchObject({ id: PLAIN.id, subpath: '/again' });
+  await expect.poll(() => framePath(page, PLAIN.id), { message: 'the restored page shows that route' }).toBe(`/plugins/${PLAIN.id}/again`);
+  await expect(page).toHaveURL(/#session=/);
+  expect(await historyLength(page), 'Back in the dock costs no entry').toBe(entries);
 }
 
 export async function dragClampFlow({ page, cc }: Args): Promise<void> {
@@ -593,6 +610,35 @@ export async function barSwitcherFitsFlow({ page, cc }: Args): Promise<void> {
   await expect(column(page)).toHaveAttribute('data-dock-mode', 'full');
   await expect(switchers, 'full: one switcher').toHaveCount(1);
   await barFits(page, 'full', ['Dock to side', 'Collapse plugin dock']);
+}
+
+export async function backFitsFlow({ page, cc }: Args): Promise<void> {
+  // Invariant: the bar's Back to the linking plugin fits beside a long name and every control, at the dock's floor and in the full view: inside the strip, hit at its centre, overlapping none.
+  await longLabel(page);
+  await onSession(page, cc, 'back-fits');
+  if (isDesktop()) {
+    await dockSplit(page, KEEP);
+    await dragHandle(page, DOCK_PANEL_DEFAULT_WIDTH);
+    await expect(handle(page), 'fixture check: docked at the floor').toHaveAttribute('aria-valuenow', String(DOCK_PANEL_MIN_WIDTH));
+    await loaded(page, KEEP.id, 'docked');
+    await clickInternalLink(page, KEEP, `http://cc.internal/#plugin/${PLAIN.id}/`, null);
+    await expect(header(page).getByRole('button', { name: `Back to ${KEEP.name}`, exact: true }), 'fixture check: the link left a Back').toBeVisible();
+    await barFits(page, 'split at the floor after a link', [`Back to ${KEEP.name}`, 'Expand to full view', 'Collapse plugin dock']);
+  }
+  // Desktop: Back to the first page, then Expand it (a pick while the split shows would dock again); phone: a pick opens the full view.
+  const from = KEEP;
+  const to = PLAIN;
+  if (isDesktop()) {
+    await header(page).getByRole('button', { name: `Back to ${from.name}`, exact: true }).click();
+    await toggle(page, 'Expand to full view').click();
+  } else await next.openPlugin(page, from.id);
+  await expect(page).toHaveURL(new RegExp(`#plugin/${from.id}/`));
+  await loaded(page, from.id, 'full');
+  await clickInternalLink(page, from, `http://cc.internal/#plugin/${to.id}/`, null);
+  await expect(header(page).getByRole('button', { name: `Back to ${from.name}`, exact: true }), 'fixture check: the link left a Back').toBeVisible();
+  await barFits(page, 'full after a link', isDesktop()
+    ? ['Dock to side', `Back to ${from.name}`, 'Collapse plugin dock']
+    : ['Open sidebar', `Back to ${from.name}`, 'Close plugin']);
 }
 
 export async function persistFlow({ page, cc }: Args): Promise<void> {

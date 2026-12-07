@@ -162,8 +162,8 @@ describe('a link the plugin page\'s bridge reports (openLink)', () => {
     expect(column()!.getAttribute('data-dock-mode')).toBe('split');
   });
 
-  // Pins: with no dock showing, an accepted openLink is the browser's own fragment navigation (`location.hash =`), not `openView`'s history entry.
-  it('with no dock showing sets the hash as the browser would', async () => {
+  // Pins: with no dock showing, an accepted openLink to another plugin opens a view entry remembering the linking plugin (`ccFrom`), one new history entry.
+  it('with no dock showing opens a view entry that remembers the linking plugin', async () => {
     await mountApp();
     await go('#plugin/alpha/');
     const win = standInWindow(sharedFrame()!);
@@ -173,7 +173,7 @@ describe('a link the plugin page\'s bridge reports (openLink)', () => {
     expect(history.length).toBe(before + 1);
     expect(viewOpen()).toBe(true);
     expect(sessionShown()).toBe(false);
-    expect(history.state?.ccView).not.toBe(1);
+    expect(history.state).toEqual({ ccView: 1, ccFrom: 'alpha' });
   });
 
   describe('is ignored', () => {

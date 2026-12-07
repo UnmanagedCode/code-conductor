@@ -2,7 +2,8 @@
 // anchor a reload restores), or a full-page view — `#settings[/<section>]`,
 // `#costs`, `#commits`, `#review`, `#plugin/<id>/<subpath>`. Full-page views are
 // opened with a history push and closed with history.back(), so the browser's
-// back button and Escape behave alike.
+// back button and Escape behave alike. A link from a plugin page to another plugin
+// pushes an entry that remembers the plugin it left (`from`).
 import { createStore, useStore } from './createStore';
 import { readSessionAnchor, writeSessionAnchor } from '@shared/anchor';
 import { appUrl } from '@shared/appUrl';
@@ -126,17 +127,31 @@ export function ccLinkIntent(href: string): LinkIntent | null {
   return { verb: 'open', kind, query: after.slice(1) };
 }
 
-export const routeStore = createStore<{ route: Route }>({ route: parseHash(location.hash) });
+/** The plugin a view entry's link left (`ccFrom`), or null for an entry that remembers none. */
+function entryFrom(state: unknown): string | null {
+  const s = state as { ccView?: unknown; ccFrom?: unknown } | null;
+  return s?.ccView === 1 && typeof s.ccFrom === 'string' ? s.ccFrom : null;
+}
+
+/** `from` is the plugin whose page a link left to push the current entry; null when the entry remembers none. */
+export const routeStore = createStore<{ route: Route; from: string | null }>({ route: parseHash(location.hash), from: entryFrom(history.state) });
 
 function sync() {
   const next = parseHash(location.hash);
-  if (next.hash !== routeStore.get().route.hash) routeStore.set({ route: next });
+  const from = entryFrom(history.state);
+  if (next.hash !== routeStore.get().route.hash) routeStore.set({ route: next, from });
+  else if (from !== routeStore.get().from) routeStore.set({ from });
 }
 addEventListener('hashchange', sync);
 addEventListener('popstate', sync);
 
 export function useRoute(): Route {
   return useStore(routeStore, (s) => s.route);
+}
+
+/** The plugin whose page a link left to push the current view entry, or null. */
+export function useViewOrigin(): string | null {
+  return useStore(routeStore, (s) => s.from);
 }
 
 /**
@@ -147,10 +162,10 @@ export function useRoute(): Route {
  */
 const VIEW_ENTRY = { ccView: 1 } as const;
 
-/** Open a full-page view by pushing its hash. */
-export function openView(hash: string) {
+/** Open a full-page view by pushing its hash; `from` is the plugin whose page's link opens it, remembered on the entry as `ccFrom`. */
+export function openView(hash: string, from?: string) {
   if (location.hash === hash) return;
-  history.pushState(VIEW_ENTRY, '', `${location.pathname}${location.search}${hash}`);
+  history.pushState(from ? { ...VIEW_ENTRY, ccFrom: from } : VIEW_ENTRY, '', `${location.pathname}${location.search}${hash}`);
   sync();
 }
 
