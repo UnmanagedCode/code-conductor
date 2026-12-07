@@ -501,6 +501,90 @@ test('a failed prune reverts the recorded rotation — no segment the process ne
   } finally { await ctx.close(); }
 });
 
+// Invariant: when a prune fails after the pruned run has replayed into the
+// ring, the recovery wipes before replaying the original, so the recovered ring
+// holds the original conversation exactly once.
+test('a failed prune wipes before recovering — the original conversation is replayed once, not doubled', async () => {
+  const ctx = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const sid = 'aaaaaab1-2222-3333-4444-555555555555';
+    await seedSession({ ctx, projectName: 'prunewipe', sid, lines: sessionLines() });
+    const r = await api(ctx.baseUrl, 'POST', '/api/instances', {
+      project: 'prunewipe', mode: 'bypassPermissions', resume: sid,
+    });
+    const id = r.body.id;
+    await waitFor(() => ctx.instances.get(id).status === 'idle');
+    const inst = ctx.instances.get(id);
+    const echoes = () => inst.ringSnapshot().filter(ev => ev.kind === 'user_echo').map(ev => ev.text);
+
+    // The pruned launch really runs and replays, THEN fails; the recovery launch
+    // succeeds. `_replayDone` is each spawn's replay barrier.
+    const realLaunch = inst.launch.bind(inst);
+    let calls = 0;
+    let prunedEchoes = null;
+    inst.launch = async (opts) => {
+      calls += 1;
+      const out = await realLaunch(opts);
+      if (calls === 1) {
+        await inst._replayDone;
+        prunedEchoes = echoes();
+        throw new Error('simulated failure after the pruned launch');
+      }
+      return out;
+    };
+
+    const pr = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/prune`, { cutTurnIndex: 1 });
+    assert.equal(pr.status, 500, 'the real cause surfaces');
+    assert.equal(calls, 2, 'premise: the recovery relaunched');
+    assert.deepEqual(prunedEchoes, ['first', 'second'],
+      'premise: the pruned run had replayed into the ring before it failed');
+    await inst._replayDone;
+    assert.equal(inst.backingSessionId, sid, 'recovered onto the original transcript');
+    assert.deepEqual(echoes(), ['first', 'second'], 'the original conversation once, never doubled');
+  } finally { await ctx.close(); }
+});
+
+// Invariant: when a prune fails AND the recovery relaunch onto the original
+// also fails, backingSessionId is left at the original id, not the pruned id
+// the failed run had moved it to.
+test('a prune whose recovery also fails leaves the backing id on the original transcript', async () => {
+  const ctx = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const sid = 'aaaaaab2-2222-3333-4444-555555555555';
+    await seedSession({ ctx, projectName: 'prunedouble', sid, lines: sessionLines() });
+    const r = await api(ctx.baseUrl, 'POST', '/api/instances', {
+      project: 'prunedouble', mode: 'bypassPermissions', resume: sid,
+    });
+    const id = r.body.id;
+    await waitFor(() => ctx.instances.get(id).status === 'idle');
+    const inst = ctx.instances.get(id);
+
+    // The pruned launch really spawns (moving the backing id onto the pruned
+    // copy), then fails; the recovery launch fails before it can spawn, so no
+    // `spawn({resume})` resets the backing id behind pruneSession's back.
+    const realLaunch = inst.launch.bind(inst);
+    let calls = 0;
+    let backingAtFailure = null;
+    inst.launch = async (opts) => {
+      calls += 1;
+      if (calls === 1) {
+        await realLaunch(opts);
+        await inst._replayDone;
+        backingAtFailure = inst.backingSessionId;
+        throw new Error('simulated failure after the pruned launch');
+      }
+      throw new Error('simulated recovery failure');
+    };
+
+    const pr = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/prune`, { cutTurnIndex: 1 });
+    assert.equal(pr.status, 500, 'the first cause surfaces');
+    assert.equal(calls, 2, 'premise: the recovery was attempted');
+    assert.ok(backingAtFailure && backingAtFailure !== sid,
+      'premise: the failed pruned run had moved the backing id off the original');
+    assert.equal(inst.backingSessionId, sid, 'the backing id is back on the original transcript');
+  } finally { await ctx.close(); }
+});
+
 test('a subscriber woken by a prune does not hang, and is not told the worker failed', async () => {
   // Prune deliberately comes up IDLE with NO turn, so there is no turn_end to
   // deliver on. Without the rotation-completion trigger the hub's rotation defer
