@@ -57,3 +57,16 @@ describe('openView with an origin', () => {
     expect(routeStore.get().from).toBeNull();
   });
 });
+
+describe('a reload', () => {
+  // Pins: the origin is read from the current history entry when the route module loads, so it survives a reload; a later anchor write drops it.
+  it('reads the entry\'s origin at load', async () => {
+    history.replaceState({ ccView: 1, ccFrom: 'alpha' }, '', '/#plugin/beta/x');
+    vi.resetModules();
+    const fresh = await import('./route');
+    expect(fresh.routeStore.get().from).toBe('alpha');
+    writeSessionAnchor('s1');
+    fresh.syncRoute();
+    expect(fresh.routeStore.get().from).toBeNull();
+  });
+});
