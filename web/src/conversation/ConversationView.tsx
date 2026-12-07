@@ -16,6 +16,7 @@ import { ItemsList, USER_BUBBLE, USER_TONE_PROMPT, type BubbleActions } from './
 import { userActionsForStatus, type ConversationModel } from './model';
 import type { RenderCtx } from './tools';
 import { cn } from '@/lib/utils';
+import { TRANSCRIPT_PLACEHOLDER } from './placeholder';
 
 /** Side padding of the transcript list and the sticky-pin column. Each carries it inside its own width cap, so their content boxes, and the user bubbles in them, line up. */
 const TRANSCRIPT_PAD_X = 'px-3 md:px-6';
@@ -23,6 +24,23 @@ const TRANSCRIPT_PAD_X = 'px-3 md:px-6';
 const NEAR_BOTTOM_PX = 50;
 /** Within this of the bottom (or past it, in an overscroll bounce), the reader is at the bottom and following re-arms. */
 const AT_BOTTOM_PX = 2;
+
+type TranscriptPhase = 'transcript' | 'loading' | 'failed' | 'unavailable' | 'empty';
+
+/** What the pane shows: items always win; otherwise history not yet delivered for the active session reads as loading. */
+function transcriptPhase(
+  hasItems: boolean,
+  activeId: string | null,
+  endedSource: string | undefined,
+  lazy: { readyFor: string | null; loading: boolean; failed: boolean },
+): TranscriptPhase {
+  if (hasItems) return 'transcript';
+  // An instance that left the list before its snapshot has no history to wait for and nothing to re-subscribe.
+  if (activeId && lazy.readyFor !== activeId) return endedSource === 'instance' ? 'unavailable' : 'loading';
+  if (lazy.loading) return 'loading';
+  if (lazy.failed) return 'failed';
+  return 'empty';
+}
 
 /**
  * Where the reader left the transcript scrolled up, while `conversation.clears` still reads `clears`.
@@ -232,7 +250,7 @@ export function ConversationView({ empty }: { empty?: React.ReactNode }) {
     if (top < 200) void lazyHistory.loadEarlier();
   };
 
-  const isEmpty = conversation.items.length === 0;
+  const phase = transcriptPhase(conversation.items.length > 0, activeId, inst?.ended?.source, lazy);
 
   return (
     // Clipped: a pin shifted up past the transcript's top must not cover the header.
@@ -245,7 +263,7 @@ export function ConversationView({ empty }: { empty?: React.ReactNode }) {
         data-conversation
       >
         <div ref={listRef} {...column} className={`mx-auto w-full space-y-6 pt-6 pb-10 ${TRANSCRIPT_PAD_X}`}>
-          {lazy.visible && (
+          {lazy.visible && (phase === 'transcript' || phase === 'empty') && (
             <button
               type="button"
               onClick={() => void lazyHistory.loadEarlier()}
@@ -255,7 +273,25 @@ export function ConversationView({ empty }: { empty?: React.ReactNode }) {
               {lazy.loading ? 'Loading earlier messages…' : 'Earlier messages'}
             </button>
           )}
-          {isEmpty && !lazy.loading ? empty : <ItemsList model={conversation} rev={rev} ctx={ctx} actions={actions} />}
+          {phase === 'transcript' && <ItemsList model={conversation} rev={rev} ctx={ctx} actions={actions} />}
+          {phase === 'empty' && empty}
+          {phase === 'loading' && (
+            <div className={TRANSCRIPT_PLACEHOLDER} role="status" data-transcript-state="loading">
+              <LoaderCircleIcon className="size-6 animate-spin" aria-hidden />
+              <p>Loading messages…</p>
+            </div>
+          )}
+          {phase === 'failed' && (
+            <div className={TRANSCRIPT_PLACEHOLDER} role="alert" data-transcript-state="failed">
+              <p>Couldn't load messages.</p>
+              <Button variant="outline" size="sm" onClick={() => void lazyHistory.loadEarlier()}>Retry</Button>
+            </div>
+          )}
+          {phase === 'unavailable' && (
+            <div className={TRANSCRIPT_PLACEHOLDER} role="alert" data-transcript-state="unavailable">
+              <p>This session's messages couldn't be loaded.</p>
+            </div>
+          )}
         </div>
       </div>
       <div

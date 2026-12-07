@@ -34,18 +34,49 @@ describe('earlier-messages sentinel', () => {
     h.init({ tailStartSeq: 900 });
     await settle();
     expect(calls).toHaveLength(0);
-    expect(h.status.get()).toEqual({ visible: true, loading: false });
+    expect(h.status.get()).toEqual({ visible: true, loading: false, readyFor: 'inst-lazy', failed: false });
 
     const pending = h.loadEarlier();
     await settle();
     expect(calls).toHaveLength(1);
-    expect(h.status.get()).toEqual({ visible: true, loading: true });
+    expect(h.status.get()).toEqual({ visible: true, loading: true, readyFor: 'inst-lazy', failed: false });
     expect(model.items).toHaveLength(0);
 
     gate.release();
     await pending;
     await settle();
-    expect(h.status.get()).toEqual({ visible: true, loading: false });
+    expect(h.status.get()).toEqual({ visible: true, loading: false, readyFor: 'inst-lazy', failed: false });
     expect(model.items.some((i) => i.type === 'user' && i.displayText === 'older')).toBe(true);
+  });
+
+  it('a failed page reads failed until the next fetch starts', async () => {
+    // Invariant: `failed` is set by a failed (non-ended) fetch, and cleared when the next fetch starts and by init/reset.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+    const model = new ConversationModel();
+    const h = createLazyHistory({ model, getActiveId: () => 'inst-lazy' });
+    h.setViewport({ clientHeight: () => 400, scrollHeight: () => 5000, preserve: (fn) => fn() });
+    h.init({ tailStartSeq: 900 });
+    await h.loadEarlier();
+    expect(h.status.get().failed).toBe(true);
+    expect(h.status.get().loading).toBe(false);
+
+    const gate = gatedFetch([{ events: [], hasMore: false, nextBefore: null }], []);
+    vi.stubGlobal('fetch', gate.fetch);
+    const retry = h.loadEarlier();
+    await settle();
+    expect(h.status.get()).toMatchObject({ failed: false, loading: true });
+    gate.release();
+    await retry;
+
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+    h.init({ tailStartSeq: 900 });
+    await h.loadEarlier();
+    expect(h.status.get().failed).toBe(true);
+    h.init({ tailStartSeq: 900 });
+    expect(h.status.get().failed).toBe(false);
+    await h.loadEarlier();
+    h.reset();
+    expect(h.status.get().failed).toBe(false);
   });
 });

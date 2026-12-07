@@ -46,7 +46,7 @@ describe('a lineage page', () => {
     })));
     act(() => { appStore.set({ instances: [inst('i1')], activeId: 'i1' }); });
     const { container } = render(<TooltipProvider><ConversationView empty={<p data-empty-transcript />} /></TooltipProvider>);
-    expect(container.querySelector('[data-empty-transcript]'), 'precondition: an empty transcript shows the placeholder').not.toBeNull();
+    expect(container.querySelector('[data-transcript-state="loading"]'), 'precondition: an empty transcript whose history has not arrived shows the loader').not.toBeNull();
     const scroll = container.querySelector('[data-conversation]') as HTMLElement;
     // happy-dom lays nothing out; auto-fill pages in only while the view is taller than its content.
     Object.defineProperty(scroll, 'clientHeight', { configurable: true, get: () => 800 });
@@ -56,6 +56,7 @@ describe('a lineage page', () => {
       for (let i = 0; i < 50 && !scroll.querySelector('[data-item="assistant"]'); i++) await new Promise((r) => setTimeout(r, 5));
     });
     expect(container.querySelector('[data-empty-transcript]')).toBeNull();
+    expect(container.querySelector('[data-transcript-state]')).toBeNull();
     const bubble = scroll.querySelector('[data-item="user"] [data-user-text]') as HTMLElement;
     expect(bubble.textContent).toBe('old prompt');
     const reply = scroll.querySelector('[data-item="assistant"]') as HTMLElement;

@@ -43,20 +43,23 @@ export function createLazyHistory({ model, getActiveId, pageUrl, isEnded = () =>
   const st = {
     epoch: 0, hasMore: false, nextBefore: 0 as number | null, segment: null as string | null,
     visited: new Set<string | null>([null]), loading: false, emptyStreak: 0, silent: false,
-    initFor: null as string | null, inflight: null as Promise<void> | null,
+    initFor: null as string | null, inflight: null as Promise<void> | null, failed: false,
   };
   let oldestLeadingWrap: AssistantNode | null = null;
   let viewport: Viewport | null = null;
-  /** What the sentinel above the transcript shows. */
-  const status = createStore({ visible: false, loading: false });
+  /**
+   * What the transcript and the sentinel above it show. `readyFor`: the session whose history was delivered (a snapshot,
+   * or an ended session's first page). `failed`: the last history fetch failed and nothing newer has superseded it.
+   */
+  const status = createStore({ visible: false, loading: false, readyFor: null as string | null, failed: false });
 
-  const publish = () => status.set({ visible: st.hasMore && !st.silent, loading: st.loading });
+  const publish = () => status.set({ visible: st.hasMore && !st.silent, loading: st.loading, readyFor: st.initFor, failed: st.failed });
   const isReady = () => st.initFor !== null && st.initFor === getActiveId();
 
   function reset() {
     st.epoch += 1;
     if (st.initFor !== getActiveId()) st.initFor = null;
-    Object.assign(st, { hasMore: false, nextBefore: 0, segment: null, loading: false, inflight: null, emptyStreak: 0, silent: false });
+    Object.assign(st, { hasMore: false, nextBefore: 0, segment: null, loading: false, inflight: null, emptyStreak: 0, silent: false, failed: false });
     st.visited = new Set([null]);
     oldestLeadingWrap = null;
     publish();
@@ -72,6 +75,7 @@ export function createLazyHistory({ model, getActiveId, pageUrl, isEnded = () =>
     st.visited = new Set([null]);
     st.emptyStreak = 0;
     st.silent = false;
+    st.failed = false;
     oldestLeadingWrap = model.leadingAssistantWrap ?? null;
     st.hasMore = true;
     if ((st.nextBefore ?? 0) > 0) {
@@ -89,7 +93,7 @@ export function createLazyHistory({ model, getActiveId, pageUrl, isEnded = () =>
   function openNewest(): Promise<void> {
     st.epoch += 1;
     st.initFor = getActiveId();
-    Object.assign(st, { hasMore: true, nextBefore: null, segment: null, loading: false, inflight: null, emptyStreak: 0, silent: false });
+    Object.assign(st, { hasMore: true, nextBefore: null, segment: null, loading: false, inflight: null, emptyStreak: 0, silent: false, failed: false });
     st.visited = new Set([null]);
     oldestLeadingWrap = null;
     publish();
@@ -109,6 +113,7 @@ export function createLazyHistory({ model, getActiveId, pageUrl, isEnded = () =>
     const prevBefore = st.nextBefore;
     const prevSegment = st.segment;
     st.loading = true;
+    st.failed = false;
     publish();
     try {
       let q = 'limit=200';
@@ -138,6 +143,7 @@ export function createLazyHistory({ model, getActiveId, pageUrl, isEnded = () =>
         if (epoch === st.epoch) st.hasMore = false;
         return;
       }
+      if (epoch === st.epoch) st.failed = true;
       console.warn('load earlier failed:', e);
     } finally {
       if (epoch === st.epoch) {
