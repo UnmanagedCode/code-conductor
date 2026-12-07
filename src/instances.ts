@@ -199,16 +199,14 @@ interface LauncherLike {
   launch(input: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; wrap?: LaunchWrap }): LaunchedProc;
 }
 
-// A held-open control_request (see Instance._controlRequest): the promise
-// callbacks + watchdog timer stored in _pending keyed by request_id.
+// A held-open control_request (see Instance._controlRequest).
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
   timer: NodeJS.Timeout;
 }
 
-// A message the user typed while the session was paused for overage — the
-// shape Instance.prompt() pushes onto `_overageQueue`.
+// A message the user typed while the session was paused for overage.
 interface OverageQueueItem {
   text: string;
   attachments: unknown[];
@@ -226,7 +224,6 @@ export interface PendingSteer {
   reject: (e: Error) => void;
 }
 
-// A system event's `data` payload as a record, for the per-subtype field reads below.
 function evData(ev: UiEventOf<'system'>): Record<string, unknown> | null | undefined {
   return ev.data as Record<string, unknown> | null | undefined;
 }
@@ -264,9 +261,7 @@ interface InstanceConstructorInput {
   platform?: Platform;
 }
 
-// The mode vocabulary and both defaults live in sessionModes.ts, next to the
-// store that persists a session's mode and the effectiveResumeMode() resolver
-// that reads it — one home for "what modes exist and what does a resume get".
+// One home for the mode vocabulary and both defaults: sessionModes.ts.
 const VALID_MODES = new Set<string>(MODES);
 
 // `system/task_updated` patch.status values that mean an Agent-tool task is
@@ -303,8 +298,7 @@ function segmentsOf(i: Instance): string[] {
   return i._segments ?? [];
 }
 
-// What the session-ref resolvers answer. See InstanceManager.resolveSessionRef
-// for what each shape means to a caller.
+// See InstanceManager.resolveSessionRef for what each shape means to a caller.
 export type SessionRef = { sessionId: string } | { ambiguous: string[]; tooShort: boolean } | null;
 
 // resolveResumeRef's answer: TWO ids rather than one, because `resume`'s two
@@ -375,7 +369,7 @@ function rootSessionOf(caller: Instance | undefined): string | null {
   return caller ? sharedRootSessionOf(caller) : null;
 }
 
-// Does `inst` carry `root`'s durable run attribution (rootSessionOf, above)?
+// Does `inst` carry `root`'s durable run attribution (see rootSessionOf)?
 function attributedTo(root: InstanceLike, inst: InstanceLike): boolean {
   return inst.conducted && !!root.sessionId && inst.rootSessionId === root.sessionId;
 }
@@ -391,9 +385,8 @@ function isLiveOrComingUp(inst: Instance): boolean {
   return inst.proc != null || inst.rotationPending || inst.relaunching;
 }
 
-// Returns true when a rate_limit_event signals the session is now using
-// paid overage credits. Defensive: matches isUsingOverage at either
-// nesting level (nested under rate_limit_info or flat on the event).
+// True when a rate_limit_event signals the session is now using paid overage
+// credits (isUsingOverage nested under rate_limit_info or flat).
 function isOverageEvent(data: unknown): boolean {
   const rec = (data ?? null) as { rate_limit_info?: { isUsingOverage?: unknown } | null | undefined; isUsingOverage?: unknown } | null;
   return rec?.rate_limit_info?.isUsingOverage === true
@@ -455,14 +448,12 @@ export class EventLog {
     const envCap = Number(process.env.ORCH_EVENT_RING_CAP);
     this.cap = (typeof cap === 'number' && Number.isInteger(cap) && cap > 0) ? cap
       : (Number.isInteger(envCap) && envCap > 0 ? envCap : DEFAULT_RING_CAP);
-    // For tiny caps (tests) the trim trigger scales down with the cap.
     this.slack = Math.min(RING_TRIM_SLACK, this.cap);
     this.buf = [];
     this.nextSeq = 0;
     this.seams = [];
   }
-  // First retained `_seq` — everything below it was evicted (0 when
-  // nothing was). Equals nextSeq for an empty ring.
+  // First retained `_seq` — everything below it was evicted.
   get trimmedBefore(): number { return this.buf.length ? this.buf[0]._seq : this.nextSeq; }
   // Retention is storage-only — it never gates what _emitUi emits to the live
   // WS feed. A `v` this method declines to retain simply never receives a
@@ -502,8 +493,6 @@ export class EventLog {
     if ((v.kind === 'thinking_delta' || v.kind === 'text_delta')
         && tail && tail.kind === v.kind
         && tail.msgId === v.msgId && tail.blockIdx === v.blockIdx) {
-      // The parser emits delta text as a string, so the merge is string
-      // concatenation.
       tail.text = tail.text + v.text;
       return;
     }
@@ -513,8 +502,8 @@ export class EventLog {
     if (this.buf.length > this.cap + this.slack) this._trim();
   }
   _trim(): void {
-    const base = this.buf.length - this.cap;                   // plain cut point
-    const maxIdx = this.buf.length - Math.ceil(this.cap / 2);  // snap give-up bound
+    const base = this.buf.length - this.cap;
+    const maxIdx = this.buf.length - Math.ceil(this.cap / 2);
     let cut = base;
     while (cut < maxIdx && !isOuterUserEcho(this.buf[cut])) cut += 1;
     if (cut >= maxIdx) {
@@ -597,8 +586,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   backend: string;
   hookCallbackUrl: string | null;
   mcpServerUrl: string | null;
-  // cc's base URL (`http://127.0.0.1:<port>`), exported as CONDUCTOR_URL; null
-  // when the manager has no port. Frozen at create like mcpServerUrl.
+  // cc's base URL, exported as CONDUCTOR_URL. Frozen at create like mcpServerUrl.
   conductorUrl: string | null;
   claudePluginDirs: string[];
   // Where this session's convention skill roots are generated
@@ -630,7 +618,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // A conductor from New conductor that has had no prompt yet (src/pristine.ts).
   // In memory only: a restart never carries one.
   pristine: boolean;
-  // The draft a pristine conductor was abandoned with, as its listed title.
   draftTitle: string | null;
   conducted: boolean;
   callerInstanceId: string | null;
@@ -853,7 +840,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The last launch's exit as _handleExit saw it — the switch's failure cause
   // when that launch was the one being confirmed. `stderr` settles at stderr EOF.
   _lastExitReport: { code: number | null; signal: NodeJS.Signals | null; stderr: Promise<string>; spawnError: string | null } | null;
-  // The current launch's spawn_error message, if its 'error' fired.
   _spawnError: string | null;
   // The current launch's post-spawn replay-then-idle step (spawn()'s detached
   // tail); never rejects — spawn() logs a throw from it. A restart switch's failure arm awaits it so nothing
@@ -871,8 +857,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     super();
     this.id = id;
     this._platform = platform;
-    // The ClaudeLauncher used to spawn the subprocess. Defaults to the real
-    // launcher (child_process.spawn); tests inject an in-process one.
+    // The real launcher (child_process.spawn) by default; tests inject an in-process one.
     this._launcher = launcher;
     this.project = project;
     this.cwd = cwd;
@@ -919,9 +904,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.claudePluginDirs = Array.isArray(claudePluginDirs) ? claudePluginDirs : [];
     this._conventionSkillsDir = conventionSkillsDir;
     this._conventionPluginDirs = [];
-    // null for a normal instance; otherwise the worktree metadata object
-    // (parentProject, worktreeName, worktreePath, branch, baseBranch,
-    // baseSha) so the UI can show a chip and the rebase/ff buttons.
+    // null for a normal instance; otherwise the worktree metadata the UI shows as a
+    // chip and drives the rebase/ff buttons with.
     this.worktree = worktree;
     // When false (a normal session), the session is archived on subprocess
     // exit — the jsonl is kept, the sibling subagents/ directory deleted —
@@ -952,8 +936,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.liveAsks = 0;
     this._liveAsk = new LiveAskFacts(() => this._planAutoApproves());
     // When true, raw CLI stdin/stdout/stderr is mirrored to the
-    // central store's debug dir for offline inspection. Streams + the
-    // debug dir path are populated at spawn time.
+    // central store's debug dir for offline inspection.
     this.debug = !!debug;
     this.debugDir = null;
     this._debugStreams = null;
@@ -973,10 +956,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.rotationReason = null;
     this.pid = null;
     this.status = 'idle';
-    // Wall-clock time of the most recent turn_end (i.e. the last completed
-    // assistant response), stamped in _handleStdoutLine. Null until the
-    // first turn completes. Surfaced in summary() for the messages view's
-    // live "time since last response" indicator.
+    // Wall-clock time of the last turn_end (the last completed assistant response).
     this.lastResponseAt = null;
     // Wall-clock creation time, stamped once and never re-written. Surfaced in
     // summary() so the sidebar's synthetic (not-yet-on-disk) session rows have a
@@ -1035,7 +1015,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // fed per call from _emitUi, read at turn_end, baseline dropped with the
     // latch (_dropContextReading).
     this._cacheEstimate = new CacheEstimator();
-    this._pending = new Map<string, PendingRequest>(); // request_id -> { resolve, reject, timer }
+    this._pending = new Map<string, PendingRequest>();
     // A conductor's read-nudge run counter (src/conductorReadNudge.ts). In
     // memory only: a resume-after-restart or a fork builds a new Instance and
     // starts the run at 0. Reset by _setStatus on every exit from `turn`.
@@ -1044,11 +1024,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // the call's PostToolUse hook takes them (src/toolResultNudges.ts). Cleared
     // by _setStatus on every exit from `turn`.
     this._toolNudges = new PendingToolNudges();
-    // Per-instance PreToolUse/PostToolUse hook callback answerer: allows
-    // local calls, applies the SessionRedirect policy to redirected ones,
-    // answers a conductor's read-nudge tools and every session's tool-result
-    // nudges, and emits each context answer as a `hook_context` event. See
-    // src/hookBroker.ts.
+    // Per-instance PreToolUse/PostToolUse hook callback answerer; see src/hookBroker.ts.
     this._hooks = new HookBroker({
       // A GETTER, not the value: the redirect is attached after construction
       // (it needs this instance's emit) and dropped when the session ends.
@@ -1189,7 +1165,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // prompt when the window-reset deadline fires. Reset on (re)spawn and
     // cleared on cancel/flush. Persisted across a resume-restart.
     this._overageQueue = [];
-    // Steers parked until an armed block-edge stop completes (queueSteerAfterStop).
     this._pendingSteers = [];
     // In-flight Agent-tool (subagent) tasks, keyed by task_id → tool_use_id.
     // Populated from the raw `system/task_started` event and cleared on a
@@ -1349,7 +1324,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._skipUsageSeed = false; // one-shot: suppress the pre-prune ctx seed on replay
     this._spawnArgv = null;   // full launch argv, remembered for enableDebug's meta.json
     this._spawnEnv = {};
-    this._overageGate = null; // live global-overage gate, injected by the manager
+    this._overageGate = null;
   }
 
   // Live count of in-flight background Agent-tool (subagent) tasks. Read by
@@ -1358,22 +1333,16 @@ export class Instance extends EventEmitter implements InstanceLike {
   // without building the whole summary object.
   get activeAgentTaskCount(): number { return this._activeAgentTasks.size; }
 
-  // The background Bash jobs still running, in start order.
   get backgroundJobs(): BackgroundJob[] { return [...this._backgroundJobs.values()]; }
 
-  // True when a mid-turn task_notification is still unconsumed (so a
-  // re-invocation turn is owed — see the _taskNotificationPending comment).
-  // Read by IdleSubscriptionHub as a second defer reason alongside
+  // True when a mid-turn task_notification is still unconsumed (so a re-invocation
+  // turn is owed). Read by IdleSubscriptionHub as a second defer reason alongside
   // activeAgentTaskCount.
   get taskNotificationPending(): boolean { return this._taskNotificationPending; }
 
-  // True while a prompt written into a running turn may still be queued in the
-  // CLI — see the _queuedPromptPending comment.
   get queuedPromptPending(): boolean { return this._queuedPromptPending; }
 
-  // True when the current idle window contains non-task-lifecycle activity
-  // (see the _idleWindowDirty comment). Read by IdleSubscriptionHub to refuse
-  // arming an idle task-drain settle.
+  // Read by IdleSubscriptionHub to refuse arming an idle task-drain settle.
   get idleWindowDirty(): boolean { return this._idleWindowDirty; }
 
   summary(): InstanceSummary {
@@ -1381,7 +1350,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // paused state to the client BEFORE the first message is typed on a session
     // that hasn't queued yet. Absent (no manager wiring) ⇒ not paused.
     const gate = this._overageGate ? this._overageGate() : { active: false, resetsAt: null };
-    // A pristine conductor listed under its draft shows the draft; a manual title wins.
     const title = this.title ?? this.draftTitle;
     const linked = this.conducted && !isDeadStatus(this.status);
     return {
@@ -1470,8 +1438,6 @@ export class Instance extends EventEmitter implements InstanceLike {
       // such a send rather than stranding it behind a resume that never fires.
       overageStoppedUnarmed: !!this._overageStoppedUnarmed,
       overageResetsAt: gate.active ? gate.resetsAt : null,
-      // A restart model switch in flight (`model` already names the target it is
-      // launching), and the last one's failure.
       modelSwitch: this._modelSwitch,
       modelSwitchFailure: this._modelSwitchFailure,
       // True from the claim of a rewind/prune/restart model switch until
@@ -1670,7 +1636,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // the spawn — the user is debugging, not depending on the logs.
   _openDebugStreams(args: string[]): void {
     if (!this.debug) return;
-    if (this._debugStreams) return; // idempotent — already capturing.
+    if (this._debugStreams) return;
     try {
       const dir = path.join(
         debugBaseDir(this.project, this.worktree?.worktreeName ?? null),
@@ -1725,11 +1691,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     catch { /* ignore — best-effort */ }
   }
 
-  // Flip debug ON for an already-running instance. Future stdin/stdout/
-  // stderr lines are mirrored to the central-store debug dir. Lines from
-  // before the toggle are NOT recoverable — they were never tee'd. Emits a
-  // status event so the UI can refresh the DEBUG pill + button label.
-  // Idempotent: a second call is a no-op.
+  // Flip debug ON for an already-running instance. Lines from before the toggle
+  // are NOT recoverable — they were never tee'd. Emits a status event so the UI
+  // can refresh the DEBUG pill + button label.
   enableDebug(): { ok: boolean; alreadyOn?: boolean; debugDir?: string | null; reason?: string } {
     if (this.debug && this._debugStreams) {
       return { ok: true, debugDir: this.debugDir, alreadyOn: true };
@@ -1940,7 +1904,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // idempotent merge (docs/protocol/websocket.md). A stamp placed between push() and
     // emit() still reaches both — it is the same object — so only one placed
     // after emit() would miss the WS frame.
-    this.ring.push(wrapped); // stamps wrapped._seq
+    this.ring.push(wrapped);
     // `replayed` rides along so the manager can keep replayed history out of the
     // wake hubs (see the hub registrations in InstanceManager's constructor);
     // `pullOnly` so wsHub keeps it off the sockets.
@@ -2093,7 +2057,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     const resolved = Number.isFinite(cw) ? cw : null;
     this.contextWindowTokens = resolved ?? (carryKnownWindow ? this.contextWindowTokens : null);
     this.acceptsMidTurnSteering = resolveMidTurnSteering({ backend: this.backend, model: this.model });
-    // Whether calls report a cache read is a property of the pair too.
     this._cacheEstimate.resetCapability();
   }
 
@@ -2202,7 +2165,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // `cause` names why a non-fresh launch re-enters the session (absent for a
-  // plain resume), or `fork` for a fork's first launch; `actor` who asked.
+  // plain resume), or `fork` for a fork's first launch.
   async launch({ resume, cause, actor = SYSTEM_ACTOR }: { resume?: string; cause?: LaunchCause; actor?: Actor } = {}): Promise<void> {
     // THE one mint site in the codebase. It lives here rather than in spawn()
     // because minting is async (it persists the lineage row under the store
@@ -2639,13 +2602,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       // `string | null` only because the contract allows it.
       '--effort', this.effort as string,
       '--thinking', this.thinking,
-      // Hooks (src/settings.ts). When a hookCallbackUrl is supplied, an
-      // `http` PreToolUse hook is registered for the mutating tools; the
-      // HookBroker allows local calls and applies the redirect policy to
-      // redirected ones. A conductor also gets the read-nudge entry, and every
-      // session also gets the PostToolUse tool-result-nudge entry
-      // (src/toolResultNudges.ts); and every session has auto mode disabled.
-      // The full layout: buildSettingsJSON.
+      // Hooks and the rest of the injected settings: the full layout is
+      // buildSettingsJSON (src/settings.ts).
       '--settings', buildSettingsJSON({
         hookCallbackUrl: this.hookCallbackUrl ?? undefined,
         redirect: this._redirect !== null,
@@ -3213,7 +3171,7 @@ export class Instance extends EventEmitter implements InstanceLike {
           this._lastResultAt = this._now();
         }
         if (!ev.parentToolUseId) this.emit('turn_ended', { ...(typeof ev.stopReason === 'string' ? { stopReason: ev.stopReason } : {}) });
-        this._idleWindowDirty = false; // fresh idle window starts clean
+        this._idleWindowDirty = false;
         // This turn's plan-file writes stop corroborating the next turn's
         // inline plans. plan_request and turn_end are distinct events in this
         // same loop and plan_request arrives first, so a same-turn write is
@@ -3347,11 +3305,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // True when a rate_limit_event should trip the overage auto-stop: the
-  // always-on `isUsingOverage` hard flag, OR (when the optional threshold is
-  // enabled) the event's `utilization` crossing the configured percentage —
-  // for WHICHEVER window the event reports (no rateLimitType filtering). The
-  // two triggers are independent; the hard flag fires regardless of the
-  // threshold setting.
+  // `isUsingOverage` flag, or the optional utilization threshold, for WHICHEVER
+  // window the event reports (no rateLimitType filtering).
   _isOverageTrip(data: unknown): boolean {
     if (isOverageEvent(data)) return true;
     const t = getOverageThreshold();
@@ -3808,7 +3763,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     return this._mutating === 'rewind' || this._mutating === 'prune' || this._mutating === 'model_switch';
   }
 
-  // The restart model switch in flight, or null (summary().modelSwitch).
   get modelSwitch(): ModelSwitchState | null { return this._modelSwitch; }
 
   // Which mechanism holds the window, or null. The refusal sites need the reason,
@@ -3825,7 +3779,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   beginRenewal(): void { this._renewing = true; }
   endRenewal(): void { this._renewing = false; this._renewalNudgeChain = false; }
 
-  // Whether the last turn to end was a nudge-chain turn (see `_turnNudgeChain`).
   get lastTurnEndWasNudgeChain(): boolean { return this._lastTurnEndNudgeChain; }
 
   // Whether the last live rate_limit_event put this session in overage at `now`.
@@ -4860,8 +4813,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
     return true;
   }
-  // The run tree isTreeQuiescent judges, as instance ids: the root, every live
-  // session attributed to it, and everything those own transitively.
+  // The run tree isTreeQuiescent judges, as instance ids.
   runTreeIds(rootId: string): Set<string> {
     const root = this.byId.get(rootId);
     const seeds = [rootId];
@@ -5945,7 +5897,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
             cwdInside: cwd,
             sourceOverrideRoot,
             markPath: claudeCommand,
-            // THE SAME ARRAY the redirect above holds, by reference.
             tiers,
           }),
           // ONE SPELLING PER PATH, and it is the system's. `systemSource` takes
@@ -6279,7 +6230,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (inst.sessionId && this._resumingPublicIds.has(inst.sessionId)) {
       throw httpError(409, `session ${inst.sessionId} is being resumed — retry once that settles`);
     }
-    // A manual respawn supersedes any pending auto-resume for this session.
     this._cancelAutoResume(inst.id);
     const sessionId = inst.backingSessionId;
     if (!sessionId) {
@@ -6333,7 +6283,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (inst._redirect) {
       rmSync(sessionTmpDir(inst.id), { recursive: true, force: true });
     }
-    // Every session's convention skill dir, redirected or not.
     if (inst._conventionSkillsDir) removeConventionSkills(inst._conventionSkillsDir);
     this.retired.capture(inst);
     this.byId.delete(id);
