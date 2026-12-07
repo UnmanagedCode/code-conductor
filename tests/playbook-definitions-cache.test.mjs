@@ -12,6 +12,8 @@
 //   * coalescing: concurrent calls share at most two batches, and a call that
 //     starts after an edit never joins a batch that started before it;
 //   * a non-ENOENT stat error takes the full load rather than the cache;
+//   * time box: a revalidation that never settles is abandoned, and the next
+//     call gets a fresh one;
 //   * the worker-tools gate warns a load-time rejection once per load result.
 //
 // The clock is pushed past RACY_WINDOW_MS for every test but the racy ones,
@@ -23,7 +25,9 @@ import fs, { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import {
   loadPlaybooks, setPluginPlaybooksProvider, _setDefinitionsClockForTest, RACY_WINDOW_MS, SEED_PLAYBOOK_IDS,
+  DEFINITIONS_REVALIDATE_TIMEOUT_MS,
 } from '../src/playbooks.ts';
+import { HOOK_HTTP_TIMEOUT_S } from '../src/settings.ts';
 import { orchStoreRoot } from '../src/projects.ts';
 import { createPlaybookGate } from '../src/mcp/playbookGate.ts';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
@@ -68,6 +72,7 @@ beforeEach(async () => {
   _setDefinitionsClockForTest(() => Date.now() + 10 * RACY_WINDOW_MS);
 });
 afterEach(() => {
+  mock.timers.reset();
   mock.restoreAll();
   setPluginPlaybooksProvider(null);
   _setDefinitionsClockForTest(null);
@@ -153,6 +158,17 @@ test('exactness: a plugin body change is seen by the very next call', async () =
   assert.equal(descOf(await loadPlaybooks(), 'acme/flow'), 'two');
 });
 
+test('exactness: a plugin record whose slug alone changes is revalidated against the new slug', async () => {
+  const body = JSON.stringify(def('flow', 'one'));
+  let slug = 'flow';
+  setPluginPlaybooksProvider(async () => [{ id: 'acme/flow', slug, plugin: 'acme', body }]);
+  assert.equal(descOf(await loadPlaybooks(), 'acme/flow'), 'one');
+  slug = 'renamed';
+  const next = await loadPlaybooks();
+  assert.equal(next.playbooks.has('acme/flow'), false, "the body's id no longer matches the slug");
+  assert.ok(next.errors.some(e => e.id === 'acme/flow'));
+});
+
 test('exactness: a throwing plugin provider is reported by the very next call, and its recovery by the one after', async () => {
   const flow = { id: 'acme/flow', slug: 'flow', plugin: 'acme', body: JSON.stringify(def('flow', 'one')) };
   let fail = false;
@@ -205,7 +221,7 @@ test('concurrency: 20 concurrent calls with no change cost at most two stat batc
     `at most two batches, got ${fsSpy.stat.mock.callCount()} stats for a batch of ${batchSize(1)}`);
 });
 
-test('coalescing: a call that starts after an edit is not served a batch that started before it', async () => {
+test('coalescing: a call that starts after an edit is not served a batch that started before it', async (t) => {
   await write('alpha', 'a');
   await loadPlaybooks();
   // Each stat completes against the real fs at once, but its answer is held
@@ -213,6 +229,7 @@ test('coalescing: a call that starts after an edit is not served a batch that st
   const real = fsp.stat.bind(fsp);
   let open;
   const gate = new Promise(r => { open = r; });
+  t.after(() => open()); // a throw before open() must not leave the batch parked for later tests
   mock.method(fsp, 'stat', async (...args) => { const st = await real(...args); await gate; return st; });
   const before = loadPlaybooks();
   await new Promise(r => setImmediate(r)); // let the first batch issue its stats
@@ -238,6 +255,24 @@ test('a stat error other than ENOENT takes the full load, never the cached resul
   assert.ok(readFile.mock.callCount() > 0, 'nothing was cached while the stat fails');
 });
 
+test('time box: a revalidation that never settles is abandoned, and a call queued behind it gets a fresh one', async () => {
+  await write('alpha', 'a');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const hung = mock.method(fsp, 'stat', () => new Promise(() => {}));
+  const stuck = loadPlaybooks();
+  const queued = loadPlaybooks();
+  await new Promise(r => setImmediate(r)); // let the first batch issue its stats
+  assert.ok(hung.mock.callCount() > 0, 'precondition: the first batch is parked on stat');
+  hung.mock.restore(); // the queued batch, when it starts, gets the real fs
+  mock.timers.tick(DEFINITIONS_REVALIDATE_TIMEOUT_MS);
+  await assert.rejects(stuck, /did not settle/);
+  assert.equal(descOf(await queued, 'alpha'), 'a');
+});
+
+test('time box: never shorter than the http hook timeout, so no check the CLI still waits on is abandoned', () => {
+  assert.ok(DEFINITIONS_REVALIDATE_TIMEOUT_MS >= HOOK_HTTP_TIMEOUT_S * 1000);
+});
+
 // ── the worker-tools gate's rejection warnings ──────────────────────────────
 
 function stubManager(owner) {
@@ -250,7 +285,7 @@ function stubManager(owner) {
   };
 }
 
-test('the worker-tools gate warns a load-time rejection once per load result, not once per call', async () => {
+test('the worker-tools gate warns a load-time rejection only when the load result changes, never from a cached one', async () => {
   await write('lab', 'a');
   fs.writeFileSync(fileOf('bad'), JSON.stringify({ id: 'bad' }));
   const dir = await mkdtemp('cc-pbdefcache-');
@@ -260,10 +295,14 @@ test('the worker-tools gate warns a load-time rejection once per load result, no
   const warn = mock.method(console, 'warn', () => {});
   const badWarnings = () => warn.mock.calls.filter(c => String(c.arguments[0]).startsWith("playbooks: 'bad' rejected")).length;
   const ask = () => gate.checkWorkerTool({ sessionId: 'w1', parentSessionId: 'owner', toolName: 'Read' });
-  for (let i = 0; i < 30; i++) assert.deepEqual(await ask(), { deny: null });
+  assert.deepEqual(await ask(), { deny: null });
   const once = badWarnings();
-  assert.ok(once > 0, 'precondition: the invalid file is warned about');
+  assert.ok(once > 0, 'precondition: the first load warns about the invalid file');
+  for (let i = 0; i < 30; i++) assert.deepEqual(await ask(), { deny: null });
+  assert.equal(badWarnings(), once, 'calls served from the cached result warn nothing');
   fs.writeFileSync(fileOf('bad'), JSON.stringify({ id: 'bad' }, null, 2)); // same rejections, new bytes
+  await ask();
+  assert.equal(badWarnings(), 2 * once, 'the changed result warns once more');
   for (let i = 0; i < 30; i++) await ask();
-  assert.equal(badWarnings(), 2 * once, 'the edit warns once more');
+  assert.equal(badWarnings(), 2 * once, 'and its cached successors warn nothing');
 });

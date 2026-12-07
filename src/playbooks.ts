@@ -933,7 +933,8 @@ async function loadFrom(plugins: { records: PluginPlaybookRecord[] } | { error: 
 // EXACT, NOT TIMED. Every loadPlaybooks() call revalidates the last result
 // against a stat FINGERPRINT of every file it was read from — each seed file,
 // the catalog store file, the overlay directory and each overlay `*.json` —
-// in one parallel batch, and compares the plugin records by (id, plugin, body).
+// in one parallel batch, and compares the plugin records by (id, slug, plugin,
+// body).
 // Any difference, a stat error other than ENOENT, or a throwing plugin
 // provider takes the full load. So an edit that completed before a call began
 // governs that call, and an unchanged set costs one stat batch and no read.
@@ -951,8 +952,17 @@ async function loadFrom(plugins: { records: PluginPlaybookRecord[] } | { error: 
 // call arrived; otherwise it waits for the next. At most one runs and one is
 // queued, so the cost is bounded independent of the call rate and joining
 // never serves a pre-edit answer.
+//
+// TIME BOX. A revalidation that has not settled after
+// DEFINITIONS_REVALIDATE_TIMEOUT_MS (an fs op that never returns) is abandoned:
+// its waiters reject, and the next call starts a fresh one instead of queuing
+// behind it for the life of the process. The box is no shorter than the http
+// hook timeout (HOOK_HTTP_TIMEOUT_S, src/settings.ts — not imported: settings.ts
+// reaches this module through toolResultNudges.ts), so it never fails a check
+// the CLI is still waiting on.
 
 export const RACY_WINDOW_MS = 2000;
+export const DEFINITIONS_REVALIDATE_TIMEOUT_MS = 660_000;
 
 type Stamp = string; // `<path>=<ino>:<size>:<mtimeNs>:<ctimeNs>` or `<path>=ENOENT`
 interface Cached {
@@ -1005,7 +1015,8 @@ function fixedFiles(dir: string): string[] {
 }
 
 const sameRecords = (a: PluginPlaybookRecord[], b: PluginPlaybookRecord[]): boolean =>
-  a.length === b.length && a.every((r, i) => r.id === b[i].id && r.plugin === b[i].plugin && r.body === b[i].body);
+  a.length === b.length &&
+  a.every((r, i) => r.id === b[i].id && r.slug === b[i].slug && r.plugin === b[i].plugin && r.body === b[i].body);
 
 const sameStamps = (a: Stamp[], b: Stamp[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
 
@@ -1043,7 +1054,14 @@ async function revalidate(): Promise<LoadResult> {
 }
 
 function startRevalidation(): Promise<LoadResult> {
-  const p = revalidate();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const p = new Promise<LoadResult>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(
+      `playbook definitions: revalidation did not settle within ${DEFINITIONS_REVALIDATE_TIMEOUT_MS} ms; abandoned`,
+    )), DEFINITIONS_REVALIDATE_TIMEOUT_MS);
+    timer.unref?.();
+    revalidate().then(resolve, reject);
+  }).finally(() => clearTimeout(timer));
   running = p;
   const clear = (): void => { if (running === p) running = null; };
   p.then(clear, clear);

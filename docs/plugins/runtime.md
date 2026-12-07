@@ -219,7 +219,7 @@ A plugin that lets users edit playbooks (rather than ship them) works against th
 - **Delete** = remove that file.
 - **Validate first:** `POST /api/playbooks/validate` with the draft; write only on `{ok:true}`.
 - **Collisions:** check `GET /api/playbooks` → `takenIds` — a `builtin` id overrides the shipped definition (legal; warn), a `user` id overwrites that file, a `reserved` id is **silently ignored** by the loader (refuse it).
-- **Pickup:** the next `loadPlaybooks` call reads the file — bodies are read per call, no restart. The conductor's role doc picks it up from its next spawn/resume.
+- **Pickup:** the next `loadPlaybooks` call revalidates the definitions by stat and reloads on a change, with no restart. The conductor's role doc picks it up from its next spawn/resume.
 - **Live runs drift:** editing an id live workers are bound to changes their graph under them (`GET /api/playbooks/:id` → `liveWorkers`; protocol/playbooks.md → Playbooks → Known limitations).
 - **Plugin-contributed playbooks are read-only** here (`editable:false`): edit them in the contributing plugin's manifest files.
 
