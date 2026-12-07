@@ -155,16 +155,14 @@ import { isDeadStatus } from './instanceStatus.ts';
 import { ContextChipSlot } from './contextChip.ts';
 import { parseResetEpochSecs } from './rateLimitReset.ts';
 
-// `AUTO_RESUME_TEXT` now lives with the overage timer machine in
-// overageResume.ts; re-export it here so existing importers (and tests) that
-// reach for `instances.ts` keep resolving it unchanged.
+// `AUTO_RESUME_TEXT` is owned by the overage timer machine in overageResume.ts
+// and re-exported here.
 export { AUTO_RESUME_TEXT } from './overageResume.ts';
 
 // The subprocess handle an Instance launches through the injectable launcher
 // seam (default: RealClaudeLauncher → a raw ChildProcess; tests inject an
 // in-process fake). Structural — covers exactly the surface Instance.spawn()
-// consumes: pid, piped stdio, the 'exit'/'error'/'close' EventEmitter surface,
-// and kill(). Nullable streams match ChildProcess's own types; the real CLI
+// consumes. Nullable streams match ChildProcess's own types; the real CLI
 // always spawns with ['pipe','pipe','pipe'], so the nulls are unreachable on
 // the production path (guarded at the few call sites that touch them).
 interface LaunchedProc {
@@ -200,16 +198,14 @@ interface LauncherLike {
   launch(input: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; wrap?: LaunchWrap }): LaunchedProc;
 }
 
-// A held-open control_request (see Instance._controlRequest): the promise
-// callbacks + watchdog timer stored in _pending keyed by request_id.
+// A held-open control_request (see Instance._controlRequest).
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
   timer: NodeJS.Timeout;
 }
 
-// A message the user typed while the session was paused for overage — the
-// shape Instance.prompt() pushes onto `_overageQueue`.
+// A message the user typed while the session was paused for overage.
 interface OverageQueueItem {
   text: string;
   attachments: unknown[];
@@ -227,7 +223,6 @@ export interface PendingSteer {
   reject: (e: Error) => void;
 }
 
-// A system event's `data` payload as a record, for the per-subtype field reads below.
 function evData(ev: UiEventOf<'system'>): Record<string, unknown> | null | undefined {
   return ev.data as Record<string, unknown> | null | undefined;
 }
@@ -265,9 +260,7 @@ interface InstanceConstructorInput {
   platform?: Platform;
 }
 
-// The mode vocabulary and both defaults live in sessionModes.ts, next to the
-// store that persists a session's mode and the effectiveResumeMode() resolver
-// that reads it — one home for "what modes exist and what does a resume get".
+// One home for the mode vocabulary and both defaults: sessionModes.ts.
 const VALID_MODES = new Set<string>(MODES);
 
 // `system/task_updated` patch.status values that mean an Agent-tool task is
@@ -304,8 +297,7 @@ function segmentsOf(i: Instance): string[] {
   return i._segments ?? [];
 }
 
-// What the session-ref resolvers answer. See InstanceManager.resolveSessionRef
-// for what each shape means to a caller.
+// See InstanceManager.resolveSessionRef for what each shape means to a caller.
 export type SessionRef = { sessionId: string } | { ambiguous: string[]; tooShort: boolean } | null;
 
 // resolveResumeRef's answer: TWO ids rather than one, because `resume`'s two
@@ -322,7 +314,7 @@ export type ResumeRef =
 // an ambiguity — the set here is of owning sessions, not of candidate strings.
 function decideSessionRef(owner: Map<string, string>, input: string): SessionRef {
   const exact = owner.get(input);
-  if (exact !== undefined) return { sessionId: exact }; // exact match always wins
+  if (exact !== undefined) return { sessionId: exact };
   const sessions = new Set<string>();
   for (const [candidate, publicId] of owner) {
     if (candidate.startsWith(input)) sessions.add(publicId);
@@ -376,7 +368,7 @@ function rootSessionOf(caller: Instance | undefined): string | null {
   return caller ? sharedRootSessionOf(caller) : null;
 }
 
-// Does `inst` carry `root`'s durable run attribution (rootSessionOf, above)?
+// Does `inst` carry `root`'s durable run attribution (see rootSessionOf)?
 function attributedTo(root: InstanceLike, inst: InstanceLike): boolean {
   return inst.conducted && !!root.sessionId && inst.rootSessionId === root.sessionId;
 }
@@ -392,9 +384,8 @@ function isLiveOrComingUp(inst: Instance): boolean {
   return inst.proc != null || inst.rotationPending || inst.relaunching;
 }
 
-// Returns true when a rate_limit_event signals the session is now using
-// paid overage credits. Defensive: matches isUsingOverage at either
-// nesting level (nested under rate_limit_info or flat on the event).
+// True when a rate_limit_event signals the session is now using paid overage
+// credits (isUsingOverage nested under rate_limit_info or flat).
 function isOverageEvent(data: unknown): boolean {
   const rec = (data ?? null) as { rate_limit_info?: { isUsingOverage?: unknown } | null | undefined; isUsingOverage?: unknown } | null;
   return rec?.rate_limit_info?.isUsingOverage === true
@@ -422,8 +413,7 @@ const DEFAULT_THINKING = 'adaptive';
 const DEFAULT_RING_CAP = 2000;
 const RING_TRIM_SLACK = 256;
 // Max events sent in a WS `subscribe` snapshot (see Instance.snapshotTail).
-// Matches the long-documented snapshot-tail figure, so sessions under that count
-// behave exactly as before. Override with ORCH_SNAPSHOT_TAIL.
+// Override with ORCH_SNAPSHOT_TAIL.
 const DEFAULT_SNAPSHOT_TAIL = 500;
 // How long a relaunch (rewind, prune, restart model switch) watches the
 // relaunched process before calling it confirmed. A CLI that dies at startup
@@ -457,14 +447,12 @@ export class EventLog {
     const envCap = Number(process.env.ORCH_EVENT_RING_CAP);
     this.cap = (typeof cap === 'number' && Number.isInteger(cap) && cap > 0) ? cap
       : (Number.isInteger(envCap) && envCap > 0 ? envCap : DEFAULT_RING_CAP);
-    // For tiny caps (tests) the trim trigger scales down with the cap.
     this.slack = Math.min(RING_TRIM_SLACK, this.cap);
     this.buf = [];
     this.nextSeq = 0;
     this.seams = [];
   }
-  // First retained `_seq` — everything below it was evicted (0 when
-  // nothing was). Equals nextSeq for an empty ring.
+  // First retained `_seq` — everything below it was evicted.
   get trimmedBefore(): number { return this.buf.length ? this.buf[0]._seq : this.nextSeq; }
   // Retention is storage-only — it never gates what _emitUi emits to the live
   // WS feed. A `v` this method declines to retain simply never receives a
@@ -504,8 +492,6 @@ export class EventLog {
     if ((v.kind === 'thinking_delta' || v.kind === 'text_delta')
         && tail && tail.kind === v.kind
         && tail.msgId === v.msgId && tail.blockIdx === v.blockIdx) {
-      // The parser emits delta text as a string, so the merge is string
-      // concatenation.
       tail.text = tail.text + v.text;
       return;
     }
@@ -515,8 +501,8 @@ export class EventLog {
     if (this.buf.length > this.cap + this.slack) this._trim();
   }
   _trim(): void {
-    const base = this.buf.length - this.cap;                   // plain cut point
-    const maxIdx = this.buf.length - Math.ceil(this.cap / 2);  // snap give-up bound
+    const base = this.buf.length - this.cap;
+    const maxIdx = this.buf.length - Math.ceil(this.cap / 2);
     let cut = base;
     while (cut < maxIdx && !isOuterUserEcho(this.buf[cut])) cut += 1;
     if (cut >= maxIdx) {
@@ -561,8 +547,7 @@ export interface ForkPin {
   proc: LaunchedProc | null;
 }
 
-// The 409 a whole-session fork (Instance.forkAtTip) refuses with when the
-// source is not, or stopped being, between turns.
+// The 409 a whole-session fork (Instance.forkAtTip) refuses with.
 function forkNotBetweenTurns(): Error {
   return httpError(409, 'the whole session can only be forked between turns — '
     + 'wait for the running turn to end, or fork from a message');
@@ -574,9 +559,9 @@ function forkNotBetweenTurns(): Error {
 export const PROMPT_NOT_PERSISTED = 'PROMPT_NOT_PERSISTED';
 
 export class Instance extends EventEmitter implements InstanceLike {
-  // All fields are assigned in the constructor below (with the three
-  // post-construction additions _mutating/_skipUsageSeed/_spawnArgv/_overageGate
-  // declared here too, since the manager and later methods assign them).
+  // All fields are assigned in the constructor below; `_mutating`,
+  // `_skipUsageSeed`, `_spawnArgv` and `_overageGate` are the ones the manager
+  // and later methods reassign.
   id: string;
   _launcher: LauncherLike;
   _platform: Platform;
@@ -599,8 +584,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   backend: string;
   hookCallbackUrl: string | null;
   mcpServerUrl: string | null;
-  // cc's base URL (`http://127.0.0.1:<port>`), exported as CONDUCTOR_URL; null
-  // when the manager has no port. Frozen at create like mcpServerUrl.
+  // cc's base URL, exported as CONDUCTOR_URL. Frozen at create like mcpServerUrl.
   conductorUrl: string | null;
   claudePluginDirs: string[];
   // Where this session's convention skill roots are generated
@@ -632,7 +616,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // A conductor from New conductor that has had no prompt yet (src/pristine.ts).
   // In memory only: a restart never carries one.
   pristine: boolean;
-  // The draft a pristine conductor was abandoned with, as its listed title.
   draftTitle: string | null;
   conducted: boolean;
   callerInstanceId: string | null;
@@ -702,7 +685,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // safe to mutate against:
   //   `_rotation` must close at the `/clear`'s own turn_end — the idle hub stops
   //   deferring there, and if it did not, the reseed's turn_end could never
-  //   deliver a waiting conductor's wake (D3).
+  //   deliver a waiting conductor's wake.
   //   `_renewing` must stay set past that point, because between the turn_end and
   //   the reseed landing, `_rotation` is null, `_mutating` is null and status is
   //   'idle' — every guard a prune or a rewind checks. A request landing in that
@@ -712,14 +695,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   _renewing: boolean;
   // Idle-renewal nudge chain (src/idleRenewNudge.ts). A chain turn is the
   // nudge itself, or the `/clear` and reseed of a renewal a chain turn armed;
-  // its end bumps no attention counter (liveTurnEnds, lastTurnError, unread,
-  // liveAsks) while awaitingUser state is still tracked. Every turn start
-  // defaults to real (_setStatus); only prompt({idleNudge}), clearContext() and a
-  // reseed under the latch mark one, and any real prompt() clears both flags.
-  //   `_turnNudgeChain`        — the current turn is a chain turn.
-  //   `_lastTurnEndNudgeChain` — that flag, snapshotted at the last turn_end.
-  //   `_renewalNudgeChain`     — the pending renewal was armed by a chain turn,
-  //                              latched at each turn_end while renewalPending.
+  // its end bumps no attention counter while awaitingUser state is still
+  // tracked. Every turn start defaults to real (_setStatus); only
+  // prompt({idleNudge}), clearContext() and a reseed under the latch mark one, and
+  // any real prompt() clears the turn's chain flag and the renewal latch.
+  // `_renewalNudgeChain` is the pending renewal armed by a chain turn, latched at
+  // each turn_end while renewalPending.
   _turnNudgeChain: boolean;
   _lastTurnEndNudgeChain: boolean;
   _renewalNudgeChain: boolean;
@@ -751,9 +732,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The pending context chip (see src/contextChip.ts): dropped when the session
   // really ends — a dead status outside a relaunch window — and kept across one.
   readonly contextChip = new ContextChipSlot(c => this.emit('chip', c));
-  // The last COMPLETED rotation. Pinning the public id removes the only tell a
-  // conductor had that a rotation happened at all, so these replace it. Set here;
-  // surfaced on summary() / CONDUCTOR_VIEW_KEYS in stage 8.
+  // The last COMPLETED rotation. Pinning the public id hides that a rotation
+  // happened at all, so these are the tell; summary() / CONDUCTOR_VIEW_KEYS surface them.
   lastRotatedAt: number | null;
   rotationReason: RotationMechanism | null;
   pid: number | null;
@@ -799,9 +779,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // IdleSubscriptionHub at turn_end so an owner is told the turn was interrupted
   // rather than finished. Set in interrupt({force:true}) — the one chokepoint both
   // doors (the MCP tool and the UI's stop button via wsHub) go through, so neither
-  // can forget it. Cleared only on a turn START: the turn_end that reads it fires
-  // AFTER _setStatus('idle'), and a deferred wake may not read it until a later
-  // turn_end still belonging to the same abort.
+  // can forget it. Deliberately NOT cleared on a turn start inside _setStatus: the
+  // turn_end that reads it fires AFTER _setStatus('idle'), and a deferred wake may
+  // not read it until a later turn_end still belonging to the same abort.
   _turnForceAborted: boolean;
   pendingPrefill: string | null;
   _drainTimer: NodeJS.Timeout | null;
@@ -856,7 +836,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The last launch's exit as _handleExit saw it — the switch's failure cause
   // when that launch was the one being confirmed. `stderr` settles at stderr EOF.
   _lastExitReport: { code: number | null; signal: NodeJS.Signals | null; stderr: Promise<string>; spawnError: string | null } | null;
-  // The current launch's spawn_error message, if its 'error' fired.
   _spawnError: string | null;
   // The current launch's post-spawn replay-then-idle step (spawn()'s detached
   // tail); never rejects — spawn() logs a throw from it. A restart switch's failure arm awaits it so nothing
@@ -874,8 +853,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     super();
     this.id = id;
     this._platform = platform;
-    // The ClaudeLauncher used to spawn the subprocess. Defaults to the real
-    // launcher (child_process.spawn); tests inject an in-process one.
+    // The real launcher (child_process.spawn) by default; tests inject an in-process one.
     this._launcher = launcher;
     this.project = project;
     this.cwd = cwd;
@@ -922,9 +900,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.claudePluginDirs = Array.isArray(claudePluginDirs) ? claudePluginDirs : [];
     this._conventionSkillsDir = conventionSkillsDir;
     this._conventionPluginDirs = [];
-    // null for a normal instance; otherwise the worktree metadata object
-    // (parentProject, worktreeName, worktreePath, branch, baseBranch,
-    // baseSha) so the UI can show a chip and the rebase/ff buttons.
+    // null for a normal instance; otherwise the worktree metadata the UI shows as a
+    // chip and drives the rebase/ff buttons with.
     this.worktree = worktree;
     // When false (a normal session), the session is archived on subprocess
     // exit — the jsonl is kept, the sibling subagents/ directory deleted —
@@ -955,8 +932,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.liveAsks = 0;
     this._liveAsk = new LiveAskFacts(() => this._planAutoApproves());
     // When true, raw CLI stdin/stdout/stderr is mirrored to the
-    // central store's debug dir for offline inspection. Streams + the
-    // debug dir path are populated at spawn time.
+    // central store's debug dir for offline inspection.
     this.debug = !!debug;
     this.debugDir = null;
     this._debugStreams = null;
@@ -976,10 +952,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.rotationReason = null;
     this.pid = null;
     this.status = 'idle';
-    // Wall-clock time of the most recent turn_end (i.e. the last completed
-    // assistant response), stamped in _handleStdoutLine. Null until the
-    // first turn completes. Surfaced in summary() for the messages view's
-    // live "time since last response" indicator.
+    // Wall-clock time of the last turn_end (the last completed assistant response).
     this.lastResponseAt = null;
     // Wall-clock creation time, stamped once and never re-written. Surfaced in
     // summary() so the sidebar's synthetic (not-yet-on-disk) session rows have a
@@ -1038,7 +1011,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // fed per call from _emitUi, read at turn_end, baseline dropped with the
     // latch (_dropContextReading).
     this._cacheEstimate = new CacheEstimator();
-    this._pending = new Map<string, PendingRequest>(); // request_id -> { resolve, reject, timer }
+    this._pending = new Map<string, PendingRequest>();
     // A conductor's read-nudge run counter (src/conductorReadNudge.ts). In
     // memory only: a resume-after-restart or a fork builds a new Instance and
     // starts the run at 0. Reset by _setStatus on every exit from `turn`.
@@ -1047,11 +1020,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // the call's PostToolUse hook takes them (src/toolResultNudges.ts). Cleared
     // by _setStatus on every exit from `turn`.
     this._toolNudges = new PendingToolNudges();
-    // Per-instance PreToolUse/PostToolUse hook callback answerer: allows
-    // local calls, applies the SessionRedirect policy to redirected ones,
-    // answers a conductor's read-nudge tools and every session's tool-result
-    // nudges, and emits each context answer as a `hook_context` event. See
-    // src/hookBroker.ts.
+    // Per-instance PreToolUse/PostToolUse hook callback answerer; see src/hookBroker.ts.
     this._hooks = new HookBroker({
       // A GETTER, not the value: the redirect is attached after construction
       // (it needs this instance's emit) and dropped when the session ends.
@@ -1155,7 +1124,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._overageResetsAt = null;
     this._overageHandled = false;
     // True when this session was genuinely stopped MID-WORK by a direct interrupt.
-    // FIRST of the three resume-preamble selectors resolved by `overageResumeKind`
+    // A resume-preamble selector resolved by `overageResumeKind`
     // (src/overageResume.ts): this flag → AUTO_RESUME_TEXT ("continue where you left
     // off"); `_overageWasIdleParked` below → IDLE_PARKED_RESUME_TEXT; neither →
     // the softened queued-only line. Reset on (re)spawn; persisted across a
@@ -1163,7 +1132,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._overageWasStopped = false;
     // True when the overage stop found this session ALREADY IDLE: nothing of its own
     // was interrupted, so neither "continue where you left off" nor the queued-only
-    // line is true for it — it gets IDLE_PARKED_RESUME_TEXT. Third selector of the
+    // line is true for it — it gets IDLE_PARKED_RESUME_TEXT. A selector of the
     // resume preamble (src/overageResume.ts → overageResumeKind). Reset on (re)spawn;
     // persisted across a resume-restart.
     this._overageWasIdleParked = false;
@@ -1192,7 +1161,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // prompt when the window-reset deadline fires. Reset on (re)spawn and
     // cleared on cancel/flush. Persisted across a resume-restart.
     this._overageQueue = [];
-    // Steers parked until an armed block-edge stop completes (queueSteerAfterStop).
     this._pendingSteers = [];
     // In-flight Agent-tool (subagent) tasks, keyed by task_id → tool_use_id.
     // Populated from the raw `system/task_started` event and cleared on a
@@ -1214,8 +1182,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // delivery edge has consumed it yet. Mirrors the CLI's internal message
     // queue, which is unobservable on stdout — but its state is fully inferable
     // from event order. A completed task's notification reaches the model in
-    // exactly one of three ways (verified against the CLI 2.1.198 queue-
-    // operation records across ~150 real completions):
+    // exactly one of the ways below:
     //   1. Sync-delivered: the launching tool_use's held-open tool_result (the
     //      full output) lands right after the notification, in-turn. Nothing
     //      queued, nothing owed. Covers fast/foreground Agent calls AND
@@ -1239,10 +1206,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     // A prompt the CLI may hold queued and has not taken in yet. The CLI folds a
     // mid-turn message only at a top-level tool round-trip; with none before the
     // turn ends it opens a new turn for it after the old turn's `result` (see
-    // _resultSinceTurnStart for how that turn announces itself). Measured over
-    // conductor session jsonls: queued enqueue → dequeue → new turn after the
-    // old turn's end_turn, vs enqueue → remove + queued_command attachment in
-    // the same turn. A fold leaves no stdout signal, so this is a model, not an
+    // _resultSinceTurnStart for how that turn announces itself). A queued prompt is
+    // dequeued into a new turn after the old turn's end_turn; a folded one is removed
+    // in the same turn. A fold leaves no stdout signal, so this is a model, not an
     // observation: SET by prompt() after the send when the write may be queued —
     // into a running turn, or into the idle gap between a `result` and the
     // opener of a turn the CLI already holds (this flag still set, and the last
@@ -1270,10 +1236,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     // (a queued prompt, an idle-time task notification): after a `result`, the
     // CLI's next turn announces itself with a top-level `system/init`, or first
     // a `system/hook_started` for `UserPromptSubmit` when such a hook is
-    // configured, before the hooks run and long before its `message_start`
-    // (measured over conductor debug captures: every post-`result`
-    // `message_start` is preceded by one of the two, and every such opener ends
-    // in a `message_start` or a `result`). _handleStdoutLine starts the turn at
+    // configured, before the hooks run and long before its `message_start`: every
+    // post-`result` `message_start` is preceded by one of the two, and every such
+    // opener ends in a `message_start` or a `result`. _handleStdoutLine starts the turn at
     // that opener, so every reader (hub arming, awaitingWake, displayStatus)
     // sees it from there. Before the process's first `result` the opener
     // belongs to the spawn or a prompt()-started turn, never a CLI-opened one.
@@ -1300,7 +1265,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // _handleStdoutLine entirely, so replay can never corrupt it.
     this._idleWindowDirty = false;
     // Cache-miss detection — a CROSS-TURN rule that catches partial (minority)
-    // evictions the old stateless `creation>read` rule missed. Each turn is one
+    // evictions a stateless `creation>read` rule misses. Each turn is one
     // or more API requests; `message_start` carries that request's cumulative
     // usage (cache_read + cache_creation), and read ACCUMULATES across a turn's
     // tool-call iterations. Two data points drive the verdict:
@@ -1332,9 +1297,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._turnFirstReqCacheRead = null;
     this._turnFirstReqCacheCreation = null;
     this._turnMissDetected = false;
-    this._turnLastReqPrefix = null;    // running last-request prefix (read+creation) this turn
-    this._turnEvicted = 0;             // P_{N-1} - read_N when a cross-turn miss fires
-    this._prevTurnPrefix = null;       // P_{N-1}: prior turn's last-request full prefix
+    this._turnLastReqPrefix = null;
+    this._turnEvicted = 0;
+    this._prevTurnPrefix = null;
     this._prefixBaselineInvalid = false; // set by compaction/model-switch/rewind; consumed next turn
     // Post-construction fields the manager and later methods assign — declared
     // in the field block above, initialised here so they are definite from the
@@ -1352,7 +1317,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._skipUsageSeed = false; // one-shot: suppress the pre-prune ctx seed on replay
     this._spawnArgv = null;   // full launch argv, remembered for enableDebug's meta.json
     this._spawnEnv = {};
-    this._overageGate = null; // live global-overage gate, injected by the manager
+    this._overageGate = null;
   }
 
   // Live count of in-flight background Agent-tool (subagent) tasks. Read by
@@ -1361,22 +1326,16 @@ export class Instance extends EventEmitter implements InstanceLike {
   // without building the whole summary object.
   get activeAgentTaskCount(): number { return this._activeAgentTasks.size; }
 
-  // The background Bash jobs still running, in start order.
   get backgroundJobs(): BackgroundJob[] { return [...this._backgroundJobs.values()]; }
 
-  // True when a mid-turn task_notification is still unconsumed (so a
-  // re-invocation turn is owed — see the _taskNotificationPending comment).
-  // Read by IdleSubscriptionHub as a second defer reason alongside
+  // True when a mid-turn task_notification is still unconsumed (so a re-invocation
+  // turn is owed). Read by IdleSubscriptionHub as a second defer reason alongside
   // activeAgentTaskCount.
   get taskNotificationPending(): boolean { return this._taskNotificationPending; }
 
-  // True while a prompt written into a running turn may still be queued in the
-  // CLI — see the _queuedPromptPending comment.
   get queuedPromptPending(): boolean { return this._queuedPromptPending; }
 
-  // True when the current idle window contains non-task-lifecycle activity
-  // (see the _idleWindowDirty comment). Read by IdleSubscriptionHub to refuse
-  // arming an idle task-drain settle.
+  // Read by IdleSubscriptionHub to refuse arming an idle task-drain settle.
   get idleWindowDirty(): boolean { return this._idleWindowDirty; }
 
   summary(): InstanceSummary {
@@ -1384,7 +1343,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // paused state to the client BEFORE the first message is typed on a session
     // that hasn't queued yet. Absent (no manager wiring) ⇒ not paused.
     const gate = this._overageGate ? this._overageGate() : { active: false, resetsAt: null };
-    // A pristine conductor listed under its draft shows the draft; a manual title wins.
     const title = this.title ?? this.draftTitle;
     const linked = this.conducted && !isDeadStatus(this.status);
     return {
@@ -1429,8 +1387,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       pristine: this.pristine,
       conducted: this.conducted,
       callerInstanceId: this.callerInstanceId,
-      // Spawn-tree links (public sessionIds) — for a live conducted worker only; a
-      // dead instance and a hand-spawned session report null for both.
+      // Spawn-tree links (public sessionIds).
       rootSessionId: linked ? this.rootSessionId : null,
       parentSessionId: linked ? this.parentSessionId : null,
       awaitingUser: this._awaitingUser?.kind ?? null,
@@ -1449,7 +1406,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       liveAsks: this.liveAsks,
       lastResponseAt: this.lastResponseAt,
       // Rotation tell. Pinning the public id makes a rotation invisible, which
-      // removes the ONLY signal a conductor previously had that one happened — a
+      // removes the ONLY signal a conductor has that one happened — a
       // renewed or pruned worker would otherwise be indistinguishable from one
       // that had simply gone quiet. Rotation-GENERIC, not renew-specific: a
       // conductor deciding what to make of a quiet worker needs to know a prune
@@ -1473,8 +1430,6 @@ export class Instance extends EventEmitter implements InstanceLike {
       // such a send rather than stranding it behind a resume that never fires.
       overageStoppedUnarmed: !!this._overageStoppedUnarmed,
       overageResetsAt: gate.active ? gate.resetsAt : null,
-      // A restart model switch in flight (`model` already names the target it is
-      // launching), and the last one's failure.
       modelSwitch: this._modelSwitch,
       modelSwitchFailure: this._modelSwitchFailure,
       // True from the claim of a rewind/prune/restart model switch until
@@ -1529,12 +1484,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.emit('status', this.summary());
   }
 
-  // Update the cached custom session title and broadcast the new
-  // summary so all subscribed clients re-render the active header chip.
-  // Pass null/'' to clear. This only updates the in-memory mirror: the one
-  // store writer is applySessionTitle (the PUT route, MCP set_session_title,
-  // spawn_instance's `title` and forkAtUserMessage); the resume path's _hydrateTitle only reads the
-  // store into memory.
+  // In-memory mirror only: the one store writer is applySessionTitle; the resume
+  // path's _hydrateTitle only reads the store into memory.
   setTitle(title: string | null): void {
     const next = (typeof title === 'string' && title.trim()) ? title.trim() : null;
     if (this.title === next) return;
@@ -1595,8 +1546,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // all, so for that kind this field is the only carrier.
   get lastContextUsage(): Usage | null { return this._lastContextUsage; }
 
-  // Trailing slice of the ring for the WS `subscribe` snapshot — tabs no
-  // longer receive the whole ring on every subscribe; older events are
+  // Trailing slice of the ring for the WS `subscribe` snapshot — tabs receive
+  // only this tail on subscribe; older events are
   // lazy-loaded via GET /api/instances/:id/lineage-events. The window start is
   // snapped to a QUIESCENT point (no open block, no unresolved tool — see
   // snapStartToQuiescent in parser.ts): the first one inside the window when
@@ -1604,7 +1555,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // strand a half block / a result-less tool across the isolated page
   // renderer and the live view. Quiescent points are dense, so the snap
   // normally moves a few events; the worst case (one giant non-quiescent
-  // span) is the whole ring, same as the old whole-turn extension. The
+  // span) is the whole ring. The
   // helper also enforces sub-agent group integrity — an in-tail child pulls
   // its Task head (and thus the whole group so far) into the tail, which is
   // what keeps NESTED blocks whole; a child with no head at or before it in
@@ -1627,7 +1578,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     const start = snapStartToQuiescent(buf, buf.length - cap, buf.length);
     // The snap can push all the way to the ring's end (its only tail content
     // was sub-agent children with no reachable head) — an empty tail is worse
-    // than the pre-fix no-echo tail, so back off to the last quiescent cut
+    // than an un-snapped one, so back off to the last quiescent cut
     // instead of returning nothing.
     if (start >= buf.length) return buf.slice(lastQuiescentAtOrBefore(buf, buf.length - cap));
     return buf.slice(start);
@@ -1652,8 +1603,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     const scope = currentSegmentScope(this);
     if (!hadOrphanUpdate || tb <= 0 || !scope.archivable || !this.backingSessionId) return activeAtEnd;
     // Best-effort widening: a non-ENOENT jsonl read error (EACCES/EIO/…) must
-    // never abort the snapshot frame — fall back to the ring-only result the
-    // pre-archive code always returned.
+    // never abort the snapshot frame — fall back to the ring-only result.
     try {
       const archive = await buildArchive({
         place: this.transcriptPlace, sessionId: this.backingSessionId,
@@ -1673,7 +1623,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // the spawn — the user is debugging, not depending on the logs.
   _openDebugStreams(args: string[]): void {
     if (!this.debug) return;
-    if (this._debugStreams) return; // idempotent — already capturing.
+    if (this._debugStreams) return;
     try {
       const dir = path.join(
         debugBaseDir(this.project, this.worktree?.worktreeName ?? null),
@@ -1728,11 +1678,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     catch { /* ignore — best-effort */ }
   }
 
-  // Flip debug ON for an already-running instance. Future stdin/stdout/
-  // stderr lines are mirrored to the central-store debug dir. Lines from
-  // before the toggle are NOT recoverable — they were never tee'd. Emits a
-  // status event so the UI can refresh the DEBUG pill + button label.
-  // Idempotent: a second call is a no-op.
+  // Flip debug ON for an already-running instance. Lines from before the toggle
+  // are NOT recoverable — they were never tee'd. Emits a status event so the UI
+  // can refresh the DEBUG pill + button label.
   enableDebug(): { ok: boolean; alreadyOn?: boolean; debugDir?: string | null; reason?: string } {
     if (this.debug && this._debugStreams) {
       return { ok: true, debugDir: this.debugDir, alreadyOn: true };
@@ -1784,10 +1732,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // the safe point, but it is not: _onTurnEnd defers an abort's wake while a
     // subagent is live or a task notification is queued, and the CLI resolves that
     // by opening an UNPROMPTED re-invocation turn — whose start would have wiped
-    // the qualifier before the wake it qualifies was ever delivered. It is cleared
-    // in prompt() (a genuinely new instruction makes the old abort irrelevant) and
-    // by IdleSubscriptionHub.onTurnStart on a turn start that no armed wake survived
-    // into — which is the same "turn START" point, minus exactly the case above.
+    // the qualifier before the wake it qualifies was ever delivered.
     // The process is gone: a parked steer can never be delivered. Reject each
     // waiter and clear the queue — leaving `steerPending` true on a dead instance
     // would wedge IdleSubscriptionHub's defer indefinitely.
@@ -1946,7 +1891,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // idempotent merge (docs/protocol/websocket.md). A stamp placed between push() and
     // emit() still reaches both — it is the same object — so only one placed
     // after emit() would miss the WS frame.
-    this.ring.push(wrapped); // stamps wrapped._seq
+    this.ring.push(wrapped);
     // `replayed` rides along so the manager can keep replayed history out of the
     // wake hubs (see the hub registrations in InstanceManager's constructor);
     // `pullOnly` so wsHub keeps it off the sockets.
@@ -1980,9 +1925,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!canonical) return;
     if (canonical === this.model) return;
     // A SUBSTITUTION backend's configured model is NEVER replaced by the CLI's
-    // report — not even when the report looks like an unrelated model. Ignoring
-    // only *lossy* reports was not enough: anything else fell through and
-    // overwrote `this.model`, which for these backends IS the registry key. That
+    // report — not even when the report looks like an unrelated model. Taking it
+    // would overwrite `this.model`, which for these backends IS the registry key. That
     // breaks the next resume's `<template> --model <key>`, drops the context env
     // vars, and poisons the session's recorded backend (the authority for both
     // the id and the capacity) with a foreign model.
@@ -2026,7 +1970,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       // since nothing changed from the user's view.
       //
       // Reachable only on a RESUME whose model couldn't be recovered — no recorded backend model,
-      // no assistant model in the jsonl yet. Every FRESH spawn now settles a model
+      // no assistant model in the jsonl yet. Every FRESH spawn settles a model
       // before launch or refuses: both surfaces resolve a Settings → Models row, and
       // a named backend with no model is filled from a matching row or refused
       // BACKEND_MODEL_MISSING (docs/models.md → Capability tiers & roles).
@@ -2065,11 +2009,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The ONE way the context reading is cleared: a known-wrong number is worse
   // than none, so each event that invalidates what the latch measured drops it
   // and the readout stays unknown until the next usage-bearing message_start /
-  // context_usage. Call sites: a top-level compaction (_emitUi), a `/clear` rotation
-  // (_handleStdoutLine), a model switch (_announceModelSwitch) and a
-  // rewind/respawn/prune (_wipeForResume — a prune additionally skips the jsonl
-  // seed, _skipUsageSeed). The header chip keeps its client-side reading across
-  // a compaction or rotation until the next message_start.
+  // context_usage. The header chip keeps its client-side reading across a
+  // compaction or rotation until the next message_start.
   _dropContextReading(): void {
     this._lastContextUsage = null;
     this._callUsage.reset();
@@ -2099,7 +2040,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     const resolved = Number.isFinite(cw) ? cw : null;
     this.contextWindowTokens = resolved ?? (carryKnownWindow ? this.contextWindowTokens : null);
     this.acceptsMidTurnSteering = resolveMidTurnSteering({ backend: this.backend, model: this.model });
-    // Whether calls report a cache read is a property of the pair too.
+    // Also resets the cache-read capability: whether calls report a read is a
+    // property of the {backend, model} pair.
     this._cacheEstimate.resetCapability();
   }
 
@@ -2189,14 +2131,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
   }
 
-  // Async pre-spawn seam: rewrite the appended-system-prompt file (if a
-  // provider is wired) and stash its path, then hand off to the synchronous
-  // spawn(). Every conductor (re)launch entry point routes through here —
-  // fresh spawn, resume, respawn, and rewind — so the doc is always freshly
-  // composed, and the write always completes BEFORE spawn (the CLI errors at
-  // arg-parse time on a missing path). A compose/write error propagates (fail
-  // loud): a role-less conductor is worse than a surfaced error, and all
-  // callers are async and return errors to REST/MCP.
   // Bind this session's redirection policy. Called by the manager right after
   // construction, BEFORE launch(): spawn() reads `_redirect` to decide whether
   // the injected settings hook Read and the other file tools, keep the
@@ -2216,7 +2150,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // `cause` names why a non-fresh launch re-enters the session (absent for a
-  // plain resume), or `fork` for a fork's first launch; `actor` who asked.
+  // plain resume), or `fork` for a fork's first launch.
   async launch({ resume, cause, actor = SYSTEM_ACTOR }: { resume?: string; cause?: LaunchCause; actor?: Actor } = {}): Promise<void> {
     // THE one mint site in the codebase. It lives here rather than in spawn()
     // because minting is async (it persists the lineage row under the store
@@ -2261,8 +2195,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     // A conductor's come out of the same materialize call as its role doc (and
     // fail its launch with it); any other session's follow its own
     // CONVENTIONS.md, read through its project's System — and a failure there
-    // costs that session its convention skills, never its launch: a worker
-    // could start before this feature existed, and must still.
+    // costs that session its convention skills, never its launch: a session can run
+    // without them.
     if (isConductorInstance(this)) {
       this._conventionPluginDirs = await materializeCurrentConduct(this._conventionSkillsDir);
     } else if (this._conventionSkillsDir !== null) {
@@ -2308,9 +2242,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       }
     }
 
-    // IS THE BOX STILL THERE — asked NOW, not from a cache, and that is the
-    // whole of it. `systemById` refuses a provider that will not come up and a
-    // remote it does not serve, but `connect()`, `assertRemoteKnown()` and
+    // IS THE BOX STILL THERE — asked NOW, not from a cache. `systemById` refuses a
+    // provider that will not come up and a remote it does not serve, but `connect()`, `assertRemoteKnown()` and
     // `mirror()` all memoise on the handshake OBJECT, so a container that
     // stopped after that generation began is invisible until first use. For a
     // union spawn "first use" is inside the worker's own chroot, where every
@@ -2323,17 +2256,16 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
 
     // The FUSE preflight is the LAST thing before spawn and the first thing
-    // that can refuse: criterion 9 wants a host that cannot mount to refuse the
-    // spawn by name, and only a check on this side of spawn() reaches the
+    // that can refuse: a host that cannot mount must refuse the spawn by name,
+    // and only a check on this side of spawn() reaches the
     // caller as an HTTP/MCP error rather than as a dead subprocess.
     if (this._fuse) {
       await assertFuseAvailable({ ...realProbes, ensureBinary: ensureUnionBinary });
       this._fuse.unionBinary = await ensureUnionBinary();
       await this._fuse.prepare();
     }
-    // THE one place every launch is announced: a fresh spawn as `start`; resume,
-    // respawn, prune/rewind rotations, model-switch relaunch and restart restore
-    // arrive here non-fresh, as `resume` (a fork's resume of its new transcript
+    // THE one place every launch is announced: a fresh spawn as `start`, every
+    // non-fresh launch as `resume` (a fork's resume of its new transcript
     // is the forked session's `start`). It sits AFTER every refusal site above,
     // so a refused launch is never announced, and BEFORE this launch's first
     // `status` emission — the hydrate below can emit one. `sessionId` is already
@@ -2355,13 +2287,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // THE TWO WAYS A UNION SPAWN IS DOOMED BEFORE IT STARTS, and they are two
   // codes because they are two repairs.
   //
-  // Both are asked LIVE. `systemById` refuses a provider that will not come up
-  // and a remote it does not serve, but `connect()`, `assertRemoteKnown()` and
-  // `mirror()` all memoise on the handshake OBJECT — the connection GENERATION
-  // — so a container that stopped after that generation began is invisible to
-  // every one of them until first use. For an ordinary operation that is fine.
-  // For this one "first use" is inside the worker's own chroot, where every
-  // project path answers -EIO and there is nothing there to say why.
+  // Both are asked LIVE, not from a cache: `connect()`, `assertRemoteKnown()` and
+  // `mirror()` memoise on the handshake OBJECT, so a stopped container is invisible
+  // until first use — which, for a union spawn, is inside the worker's chroot
+  // where every project path answers -EIO.
   async _assertRemoteMountable(placement: RedirectPlacement, mirrorRoot: string): Promise<void> {
     const target = placement.system.remoteId === null
       ? `system '${placement.systemId}'`
@@ -2485,7 +2414,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // teardown — clear it so this fresh launch's exit is judged on its own.
     this._killing = false;
     this._stopInterruptedTurn = false;
-    // Same for the stderr a launch's exit cause is cut from, and the cause itself.
     this._stderr = '';
     this.lastExit = null;
     this._spawnError = null;
@@ -2530,9 +2458,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Backend-agnostic launch: resolveBackendLaunch() computes ONLY command +
     // prefix (+ the backend's env) from the backend RECORD, and owns the
     // template's null-model invariant; the SAME claude args (including --model)
-    // are then appended uniformly below. Also used by claudeShellEnv.ts's
-    // generateBundle() and summarize.ts's generateSummary() for their own
-    // throwaway one-shot spawns.
+    // are then appended uniformly below.
     const backendRecord = getBackend(this.backend);
     let command: string;
     let launchPrefix: string[];
@@ -2559,10 +2485,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._setStatus('crashed');
       throw err;
     }
-    // `resume` is ALREADY a backing id: every caller either resolved it
-    // (_doCreate, via resolveBacking) or holds one directly (pruneSession /
-    // rewind / respawn read backingSessionId). `this.sessionId` is deliberately
-    // NOT touched here — the public id is pinned for the life of the session,
+    // `resume` is ALREADY a backing id: callers resolve it or hold one directly.
+    // `this.sessionId` is deliberately NOT touched here — the public id is pinned for the life of the session,
     // and every resume path has already set it.
     if (resume) this.backingSessionId = resume;
     // Local capture: launch() has minted one by here on a fresh spawn, and the
@@ -2653,13 +2577,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       // `string | null` only because the contract allows it.
       '--effort', this.effort as string,
       '--thinking', this.thinking,
-      // Hooks (src/settings.ts). When a hookCallbackUrl is supplied, an
-      // `http` PreToolUse hook is registered for the mutating tools; the
-      // HookBroker allows local calls and applies the redirect policy to
-      // redirected ones. A conductor also gets the read-nudge entry, and every
-      // session also gets the PostToolUse tool-result-nudge entry
-      // (src/toolResultNudges.ts); and every session has auto mode disabled.
-      // The full layout: buildSettingsJSON.
+      // Hooks and the rest of the injected settings: the full layout is
+      // buildSettingsJSON (src/settings.ts).
       '--settings', buildSettingsJSON({
         hookCallbackUrl: this.hookCallbackUrl ?? undefined,
         redirect: this._redirect !== null,
@@ -2834,7 +2753,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Reads the capacity resolved once at create() rather than re-resolving
     // here, so the number in the child's env is the same one summary(), the MCP
     // projection, and the ctx chip report. A mid-session registry deletion can
-    // therefore no longer silently drop the env var on the next respawn.
+    // therefore cannot silently drop the env var on the next respawn.
     if (this.backend !== CLAUDE_BACKEND_ID && this.model && this.contextWindowTokens) {
       spawnEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(this.contextWindowTokens);
       spawnEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(this.contextWindowTokens);
@@ -3227,7 +3146,7 @@ export class Instance extends EventEmitter implements InstanceLike {
           this._lastResultAt = this._now();
         }
         if (!ev.parentToolUseId) this.emit('turn_ended', { ...(typeof ev.stopReason === 'string' ? { stopReason: ev.stopReason } : {}) });
-        this._idleWindowDirty = false; // fresh idle window starts clean
+        this._idleWindowDirty = false;
         // This turn's plan-file writes stop corroborating the next turn's
         // inline plans. plan_request and turn_end are distinct events in this
         // same loop and plan_request arrives first, so a same-turn write is
@@ -3326,7 +3245,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       // Server-side auto-approve. The flag is per-instance and toggled
       // over WS; firing here (not in the client) means it works even
       // when no tab is subscribed to this instance — switching sessions
-      // or backgrounding the app no longer drops the approval.
+      // or backgrounding the app does not drop the approval.
       // The event is annotated so the rendered card still shows the
       // "auto-approved" state on every subscribed client.
       let autoApproveFire = false;
@@ -3361,11 +3280,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // True when a rate_limit_event should trip the overage auto-stop: the
-  // always-on `isUsingOverage` hard flag, OR (when the optional threshold is
-  // enabled) the event's `utilization` crossing the configured percentage —
-  // for WHICHEVER window the event reports (no rateLimitType filtering). The
-  // two triggers are independent; the hard flag fires regardless of the
-  // threshold setting.
+  // `isUsingOverage` flag, or the optional utilization threshold, for WHICHEVER
+  // window the event reports (no rateLimitType filtering).
   _isOverageTrip(data: unknown): boolean {
     if (isOverageEvent(data)) return true;
     const t = getOverageThreshold();
@@ -3500,7 +3416,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!this.persistent && !this._exitSuppressed) this.emit('exit_archive', this._retireOnExit());
   }
 
-  // A pristine conductor leaves nothing behind; any other normal session is archived.
   _retireOnExit(): Promise<void> {
     return (this.pristine ? this._removePristineSession() : this._archiveSession()).catch(() => {});
   }
@@ -3773,7 +3688,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `this.sessionId` (the public id) does NOT move; see the field declarations.
   // Deliberately bypasses prompt()'s user_echo + overage-queue intercept: this
   // is a server-internal control send, not a user turn. The rotation is picked
-  // up by the system/init handler (which updates this.sessionId), and the
+  // up by the system/init handler (which moves backingSessionId), and the
   // SessionRenewController reseeds the cleared session on the following
   // turn_end. See src/sessionRenew.ts.
   clearContext(): void {
@@ -3822,7 +3737,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     return this._mutating === 'rewind' || this._mutating === 'prune' || this._mutating === 'model_switch';
   }
 
-  // The restart model switch in flight, or null (summary().modelSwitch).
   get modelSwitch(): ModelSwitchState | null { return this._modelSwitch; }
 
   // Which mechanism holds the window, or null. The refusal sites need the reason,
@@ -3839,10 +3753,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   beginRenewal(): void { this._renewing = true; }
   endRenewal(): void { this._renewing = false; this._renewalNudgeChain = false; }
 
-  // Whether the last turn to end was a nudge-chain turn (see `_turnNudgeChain`).
   get lastTurnEndWasNudgeChain(): boolean { return this._lastTurnEndNudgeChain; }
 
-  // Whether the last live rate_limit_event put this session in overage at `now`.
   overageReportedNow(now: number): boolean { return now < this._overageReportedUntilMs; }
 
   // Refuse a destructive rewrite while ANY context rotation is in flight here.
@@ -3884,7 +3796,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // That contract is why prune's later MCP exposure needs no hub change.
   endRotation({ ok, comesUpIdle }: { ok: boolean; comesUpIdle: boolean }): void {
     const rotation = this._rotation;
-    if (!rotation) return; // never begun, or already closed — idempotent
+    if (!rotation) return;
     this._rotation = null;
     if (ok) {
       this.lastRotatedAt = Date.now();
@@ -4077,16 +3989,16 @@ export class Instance extends EventEmitter implements InstanceLike {
   // a deferred wake must not race the steer's own prompt().
   get steerPending(): boolean { return this._pendingSteers.length > 0; }
 
-  // True when a send to this session would be neither deliverable (the account is
-  // still throttled) nor queueable: the overage stop left it UN-ARMED, so it has no
-  // resume deadline, and the queue is flushed only by a fired deadline while
-  // cancel() discards it. THE ONE PLACE this is tested — prompt() throws on it and
-  // the MCP handlers turn it into a soft `OVERAGE_STOPPED_UNARMED` refusal.
   // Read by IdleSubscriptionHub on every wake-consuming path — see _turnForceAborted.
   get turnForceAborted(): boolean { return this._turnForceAborted; }
 
   consumeTurnForceAborted(...a: Parameters<typeof steer.consumeTurnForceAborted>) { return steer.consumeTurnForceAborted.apply(this, a); }
 
+  // True when a send to this session would be neither deliverable (the account is
+  // still throttled) nor queueable: the overage stop left it UN-ARMED, so it has no
+  // resume deadline, and the queue is flushed only by a fired deadline while
+  // cancel() discards it. THE ONE PLACE this is tested — prompt() throws on it and
+  // the MCP handlers turn it into a soft `OVERAGE_STOPPED_UNARMED` refusal.
   get overageSendRefused(): boolean {
     if (!this._overageStoppedUnarmed) return false;
     return !!(this._overageGate ? this._overageGate().active : false);
@@ -4340,7 +4252,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // controller, every worker's `/mcp/<sessionId>` MCP URL and every id a
   // conductor holds stay valid with no migration.
   async pruneSession({ cutTurnIndex, keepLatestTurns, pruneThinking = false, inputMode = 'truncate' }: { cutTurnIndex?: unknown; keepLatestTurns?: unknown; pruneThinking?: unknown; inputMode?: unknown } = {}): Promise<Record<string, unknown>> {
-    // THE interlock (decision D6). A prune sets `_mutating`, which makes prompt()
+    // THE interlock. A prune sets `_mutating`, which makes prompt()
     // 409 — and a renewal's reseed IS a prompt(). Interleaving them would clear the
     // context and then lose the summary. Refuse instead of auditing interleavings
     // after the fact. Checked before the `_mutating` guard so the more specific
@@ -4848,11 +4760,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   }
 
   // Is the tree rooted at `rootId` finished — the headless run's completion
-  // predicate (src/headless/runner.ts)? The root is live, idle, has ended at
-  // least one turn and holds no tool ask; and it and every session in its tree
-  // is idle with no turn still coming on it: no
-  // armed, held, in-flight or deferred wake as a caller (isIdleCaller), no
-  // target-side defer, no running background job. An exited or crashed session
+  // predicate (src/headless/runner.ts)? An exited or crashed session
   // does not block — its exit is itself a wake to its owner, which the owner's
   // isIdleCaller covers.
   //
@@ -4874,8 +4782,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
     return true;
   }
-  // The run tree isTreeQuiescent judges, as instance ids: the root, every live
-  // session attributed to it, and everything those own transitively.
+  // The run tree isTreeQuiescent judges, as instance ids.
   runTreeIds(rootId: string): Set<string> {
     const root = this.byId.get(rootId);
     const seeds = [rootId];
@@ -5046,16 +4953,15 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   //
   // `.some()` over EVERY answering instance, not anyForSession's first match:
   // an exited instance the registry still holds must never SHADOW a live one.
-  // First-match made this answer false while a process was running — the state
-  // the resume reclaim now prevents, but which a long-running orchestrator
-  // may already hold, and which this must survive either way. It is also what
-  // makes the reclaim safe to run behind this guard: false here means every
-  // answering instance is settled.
+  // First-match answers false while a process is running. Resume reclaim prevents
+  // that state, but this must survive it either way. It is also what makes the
+  // reclaim safe to run behind this guard: false here means every answering
+  // instance is settled.
   //
   // `_resumingPublicIds` covers from THIS check onward — not the whole
   // create({resume}) call. `publicIdFor`/`resolveBacking` are awaited BEFORE
   // the `.add` (`_doCreate`, below), so a caller naming a form this window has
-  // not resolved yet is not covered. An MCP `resume` no longer reaches that
+  // not resolved yet is not covered. An MCP `resume` does not reach that
   // window unresolved (src/mcp/server.ts normalises it to the public id first);
   // the REST spawn route still can.
   isSessionLive(sessionId: string): boolean {
@@ -5063,8 +4969,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return this.idsForSession(sessionId)
       .some(id => { const i = this.byId.get(id); return i != null && isLiveOrComingUp(i); });
   }
-  // Any instance (live or exited) for a sessionId, or null — the `.find(Boolean)`
-  // counterpart used where a non-running instance is still a valid target.
+  // Any instance (live or exited) for a sessionId, or null — for callers where a
+  // non-running instance is still a valid target.
   anyForSession(sessionId: string): Instance | null {
     return this.idsForSession(sessionId).map(id => this.byId.get(id))
       .find((i): i is Instance => i != null) ?? null;
@@ -5269,12 +5175,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (resume) {
       publicId = await publicIdFor(resume);
       resume = await resolveBacking(resume);
-      // Check-and-claim, with NO await between them. `isSessionLive` SUBSUMES the
-      // pair this used to test — `_resumingPublicIds` is its first line (a session
-      // still inside its own resume, which create()'s synchronous prefix cannot see
-      // at all) and a proc-attached instance its second (a session already spawned,
-      // which that prefix sees only when the caller named a form already in memory)
-      // — and adds the relaunch windows. Those windows are a real double-spawn hole,
+      // Check-and-claim, with NO await between them. `isSessionLive` covers a
+      // session still inside its own resume (`_resumingPublicIds`, which create()'s
+      // synchronous prefix cannot see at all), a proc-attached instance (which that
+      // prefix sees only when the caller named a form already in memory) and the
+      // relaunch windows. Those windows are a real double-spawn hole,
       // not a formality: a resume issued during a prune's kill→relaunch or a
       // respawn/rewind's passes a `proc`-only guard and starts a second CLI on one
       // transcript. It is also the guard the reclaim below runs behind.
@@ -5426,10 +5331,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       }
     }
 
-    // Optional worktree attachment:
-    //   worktree === true  → create a fresh worktree off the base's HEAD
-    //   worktree === '<existingName>' → spawn into the named existing worktree
-    //   omitted/null/false → normal spawn at proj.path
     let worktreeMeta: WorktreeMeta | null = null;
     let cwd = proj.path;
     // baseWorktree/name describe a worktree to be CREATED, so they are
@@ -5501,7 +5402,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     const transcriptPlace: TranscriptPlacement = await projectRootPlace(project, cwd);
 
     // A REMOTE PROJECT'S `cwd` IS ITS PATH ON ITS OWN SYSTEM, and that is the
-    // whole of criterion 8: one spelling per path, whichever tool names it.
+    // whole of the rule: one spelling per path, whichever tool names it.
     //
     // Under the FUSE-union chroot the CLI runs INSIDE the project's real tree,
     // so `cwd` and the shell's cwd are the same string and there is no second
@@ -5529,7 +5430,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       //
       // ONE round trip per connection generation (ProviderSystem memoises it),
       // and NONE AT ALL for a provider that does not advertise the capability —
-      // whose absent-behaviour now means "the narrowest mirror root", the
+      // whose absent-behaviour means "the narrowest mirror root", the
       // project's own path.
       //
       // THE MEMOISATION IS WHY THIS IS NOT ALSO THE LIVENESS CHECK. It answers
@@ -5881,8 +5782,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
           why: 'a Claude Code plugin root cc loads (built-in or an enabled plugin\'s) — its skills instruct the model to read files under it' })),
       ];
       // ONE TIER TABLE, ONE CONSTRUCTION SITE, TWO CONSUMERS — the hook's deny
-      // surface and the daemon's pins file. Criterion 15 is an IDENTITY claim:
-      // the SAME array goes to both, so they cannot drift into two artifacts.
+      // surface and the daemon's pins file. The SAME array goes to
+      // both, so they cannot drift into two artifacts.
       //
       // Built unconditionally, including where `inProcess` means no chroot
       // exists: the hook still has to answer, and a session with a redirect but
@@ -5932,11 +5833,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       // `remote` boolean, so a session cannot end up with one and not the other.
       //
       // MANDATORY FOR A REMOTE-BACKED WORKER, with one structural exemption.
-      // The CLI's cwd is now the project's path ON ITS SYSTEM, so without a
+      // The CLI's cwd is the project's path ON ITS SYSTEM, so without a
       // union under it the worker would be working at a path that need not
       // exist on this machine — correct only where the system shares cc's
-      // filesystem, which is not the case this epic exists for. A host that
-      // cannot mount refuses the spawn by name (criterion 9) rather than
+      // filesystem, which is not the case a remote project is for. A host that
+      // cannot mount refuses the spawn by name rather than
       // running somewhere wrong.
       //
       // The exemption is `inProcess`: a launcher that runs the CLI inside cc's
@@ -5961,7 +5862,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
             cwdInside: cwd,
             sourceOverrideRoot,
             markPath: claudeCommand,
-            // THE SAME ARRAY the redirect above holds, by reference.
             tiers,
           }),
           // ONE SPELLING PER PATH, and it is the system's. `systemSource` takes
@@ -6118,7 +6018,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     inst.on('enforcement_changed', (c: { to: string; actor: Actor }) => {
       if (inst.sessionId) this.emit('enforcement_changed', { sessionId: inst.sessionId, project: inst.project, ...c });
     });
-    // The first prompt: presence no longer matters, and a hidden conductor is listed now.
+    // The first prompt ends the pristine state: forget the tracker entry and relist
+    // (a hidden pristine conductor becomes listed).
     inst.on('pristine_ended', () => {
       this.pristine.forget(id);
       this.emit('list_changed');
@@ -6294,7 +6195,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (inst.sessionId && this._resumingPublicIds.has(inst.sessionId)) {
       throw httpError(409, `session ${inst.sessionId} is being resumed — retry once that settles`);
     }
-    // A manual respawn supersedes any pending auto-resume for this session.
     this._cancelAutoResume(inst.id);
     const sessionId = inst.backingSessionId;
     if (!sessionId) {
@@ -6331,7 +6231,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (!inst) {
       throw httpError(404, 'instance not found');
     }
-    // UNCONDITIONALLY, because `kill()` is now the one place that reclaims a
+    // UNCONDITIONALLY, because `kill()` is the one place that reclaims a
     // session's mount scaffolding and it handles the no-process case itself: an
     // instance removed after a failed launch still owns a run directory and a
     // listening control socket, both created BEFORE spawn().
@@ -6348,7 +6248,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (inst._redirect) {
       rmSync(sessionTmpDir(inst.id), { recursive: true, force: true });
     }
-    // Every session's convention skill dir, redirected or not.
     if (inst._conventionSkillsDir) removeConventionSkills(inst._conventionSkillsDir);
     this.retired.capture(inst);
     this.byId.delete(id);
