@@ -700,7 +700,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // safe to mutate against:
   //   `_rotation` must close at the `/clear`'s own turn_end — the idle hub stops
   //   deferring there, and if it did not, the reseed's turn_end could never
-  //   deliver a waiting conductor's wake (D3).
+  //   deliver a waiting conductor's wake.
   //   `_renewing` must stay set past that point, because between the turn_end and
   //   the reseed landing, `_rotation` is null, `_mutating` is null and status is
   //   'idle' — every guard a prune or a rewind checks. A request landing in that
@@ -1446,7 +1446,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       liveAsks: this.liveAsks,
       lastResponseAt: this.lastResponseAt,
       // Rotation tell. Pinning the public id makes a rotation invisible, which
-      // removes the ONLY signal a conductor previously had that one happened — a
+      // removes the ONLY signal a conductor has that one happened — a
       // renewed or pruned worker would otherwise be indistinguishable from one
       // that had simply gone quiet. Rotation-GENERIC, not renew-specific: a
       // conductor deciding what to make of a quiet worker needs to know a prune
@@ -2020,7 +2020,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       // since nothing changed from the user's view.
       //
       // Reachable only on a RESUME whose model couldn't be recovered — no recorded backend model,
-      // no assistant model in the jsonl yet. Every FRESH spawn now settles a model
+      // no assistant model in the jsonl yet. Every FRESH spawn settles a model
       // before launch or refuses: both surfaces resolve a Settings → Models row, and
       // a named backend with no model is filled from a matching row or refused
       // BACKEND_MODEL_MISSING (docs/models.md → Capability tiers & roles).
@@ -2309,8 +2309,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
 
     // The FUSE preflight is the LAST thing before spawn and the first thing
-    // that can refuse: criterion 9 wants a host that cannot mount to refuse the
-    // spawn by name, and only a check on this side of spawn() reaches the
+    // that can refuse: a host that cannot mount must refuse the spawn by name,
+    // and only a check on this side of spawn() reaches the
     // caller as an HTTP/MCP error rather than as a dead subprocess.
     if (this._fuse) {
       await assertFuseAvailable({ ...realProbes, ensureBinary: ensureUnionBinary });
@@ -2820,7 +2820,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Reads the capacity resolved once at create() rather than re-resolving
     // here, so the number in the child's env is the same one summary(), the MCP
     // projection, and the ctx chip report. A mid-session registry deletion can
-    // therefore no longer silently drop the env var on the next respawn.
+    // therefore cannot silently drop the env var on the next respawn.
     if (this.backend !== CLAUDE_BACKEND_ID && this.model && this.contextWindowTokens) {
       spawnEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(this.contextWindowTokens);
       spawnEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(this.contextWindowTokens);
@@ -3312,7 +3312,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       // Server-side auto-approve. The flag is per-instance and toggled
       // over WS; firing here (not in the client) means it works even
       // when no tab is subscribed to this instance — switching sessions
-      // or backgrounding the app no longer drops the approval.
+      // or backgrounding the app does not drop the approval.
       // The event is annotated so the rendered card still shows the
       // "auto-approved" state on every subscribed client.
       let autoApproveFire = false;
@@ -4326,7 +4326,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // controller, every worker's `/mcp/<sessionId>` MCP URL and every id a
   // conductor holds stay valid with no migration.
   async pruneSession({ cutTurnIndex, keepLatestTurns, pruneThinking = false, inputMode = 'truncate' }: { cutTurnIndex?: unknown; keepLatestTurns?: unknown; pruneThinking?: unknown; inputMode?: unknown } = {}): Promise<Record<string, unknown>> {
-    // THE interlock (decision D6). A prune sets `_mutating`, which makes prompt()
+    // THE interlock. A prune sets `_mutating`, which makes prompt()
     // 409 — and a renewal's reseed IS a prompt(). Interleaving them would clear the
     // context and then lose the summary. Refuse instead of auditing interleavings
     // after the fact. Checked before the `_mutating` guard so the more specific
@@ -5032,16 +5032,15 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   //
   // `.some()` over EVERY answering instance, not anyForSession's first match:
   // an exited instance the registry still holds must never SHADOW a live one.
-  // First-match made this answer false while a process was running — the state
-  // the resume reclaim now prevents, but which a long-running orchestrator
-  // may already hold, and which this must survive either way. It is also what
-  // makes the reclaim safe to run behind this guard: false here means every
-  // answering instance is settled.
+  // First-match answers false while a process is running. Resume reclaim prevents
+  // that state, but this must survive it either way. It is also what makes the
+  // reclaim safe to run behind this guard: false here means every answering
+  // instance is settled.
   //
   // `_resumingPublicIds` covers from THIS check onward — not the whole
   // create({resume}) call. `publicIdFor`/`resolveBacking` are awaited BEFORE
   // the `.add` (`_doCreate`, below), so a caller naming a form this window has
-  // not resolved yet is not covered. An MCP `resume` no longer reaches that
+  // not resolved yet is not covered. An MCP `resume` does not reach that
   // window unresolved (src/mcp/server.ts normalises it to the public id first);
   // the REST spawn route still can.
   isSessionLive(sessionId: string): boolean {
@@ -5255,12 +5254,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (resume) {
       publicId = await publicIdFor(resume);
       resume = await resolveBacking(resume);
-      // Check-and-claim, with NO await between them. `isSessionLive` SUBSUMES the
-      // pair this used to test — `_resumingPublicIds` is its first line (a session
-      // still inside its own resume, which create()'s synchronous prefix cannot see
-      // at all) and a proc-attached instance its second (a session already spawned,
-      // which that prefix sees only when the caller named a form already in memory)
-      // — and adds the relaunch windows. Those windows are a real double-spawn hole,
+      // Check-and-claim, with NO await between them. `isSessionLive` covers a
+      // session still inside its own resume (`_resumingPublicIds`, which create()'s
+      // synchronous prefix cannot see at all), a proc-attached instance (which that
+      // prefix sees only when the caller named a form already in memory) and the
+      // relaunch windows. Those windows are a real double-spawn hole,
       // not a formality: a resume issued during a prune's kill→relaunch or a
       // respawn/rewind's passes a `proc`-only guard and starts a second CLI on one
       // transcript. It is also the guard the reclaim below runs behind.
@@ -5487,7 +5485,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     const transcriptPlace: TranscriptPlacement = await projectRootPlace(project, cwd);
 
     // A REMOTE PROJECT'S `cwd` IS ITS PATH ON ITS OWN SYSTEM, and that is the
-    // whole of criterion 8: one spelling per path, whichever tool names it.
+    // whole of the rule: one spelling per path, whichever tool names it.
     //
     // Under the FUSE-union chroot the CLI runs INSIDE the project's real tree,
     // so `cwd` and the shell's cwd are the same string and there is no second
@@ -5515,7 +5513,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       //
       // ONE round trip per connection generation (ProviderSystem memoises it),
       // and NONE AT ALL for a provider that does not advertise the capability —
-      // whose absent-behaviour now means "the narrowest mirror root", the
+      // whose absent-behaviour means "the narrowest mirror root", the
       // project's own path.
       //
       // THE MEMOISATION IS WHY THIS IS NOT ALSO THE LIVENESS CHECK. It answers
@@ -5867,8 +5865,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
           why: 'a Claude Code plugin root cc loads (built-in or an enabled plugin\'s) — its skills instruct the model to read files under it' })),
       ];
       // ONE TIER TABLE, ONE CONSTRUCTION SITE, TWO CONSUMERS — the hook's deny
-      // surface and the daemon's pins file. Criterion 15 is an IDENTITY claim:
-      // the SAME array goes to both, so they cannot drift into two artifacts.
+      // surface and the daemon's pins file. The SAME array goes to
+      // both, so they cannot drift into two artifacts.
       //
       // Built unconditionally, including where `inProcess` means no chroot
       // exists: the hook still has to answer, and a session with a redirect but
@@ -5918,11 +5916,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       // `remote` boolean, so a session cannot end up with one and not the other.
       //
       // MANDATORY FOR A REMOTE-BACKED WORKER, with one structural exemption.
-      // The CLI's cwd is now the project's path ON ITS SYSTEM, so without a
+      // The CLI's cwd is the project's path ON ITS SYSTEM, so without a
       // union under it the worker would be working at a path that need not
       // exist on this machine — correct only where the system shares cc's
-      // filesystem, which is not the case this epic exists for. A host that
-      // cannot mount refuses the spawn by name (criterion 9) rather than
+      // filesystem, which is not the case a remote project is for. A host that
+      // cannot mount refuses the spawn by name rather than
       // running somewhere wrong.
       //
       // The exemption is `inProcess`: a launcher that runs the CLI inside cc's
@@ -6318,7 +6316,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (!inst) {
       throw httpError(404, 'instance not found');
     }
-    // UNCONDITIONALLY, because `kill()` is now the one place that reclaims a
+    // UNCONDITIONALLY, because `kill()` is the one place that reclaims a
     // session's mount scaffolding and it handles the no-process case itself: an
     // instance removed after a failed launch still owns a run directory and a
     // listening control socket, both created BEFORE spawn().
