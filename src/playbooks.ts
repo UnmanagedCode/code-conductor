@@ -880,6 +880,8 @@ export function setPluginPlaybooksProvider(fn: (() => Promise<PluginPlaybookReco
   pluginPlaybooksProvider = fn ?? (async () => []);
 }
 
+// Shared by every caller until a definition changes (see loadPlaybooks): treat
+// the map, its playbooks and the errors as read-only.
 export interface LoadResult {
   playbooks: Map<string, Playbook>;
   errors: Array<{ id: string; message: string }>;
@@ -893,7 +895,7 @@ export interface LoadResult {
 // there discards every extra entry, the user overlay included, and a plugin body
 // needs no file discovery. A throwing plugin provider costs only the plugin
 // playbooks, and says so under the `plugins` error id.
-export async function loadPlaybooks(): Promise<LoadResult> {
+async function loadFrom(plugins: { records: PluginPlaybookRecord[] } | { error: unknown }): Promise<LoadResult> {
   const index = await loadToolIndex();
   const entries = await catalog.getCatalog();
   const playbooks = new Map<string, Playbook>();
@@ -917,16 +919,149 @@ export async function loadPlaybooks(): Promise<LoadResult> {
     load(entry.slug, entry.body ?? '', parsed => validatePlaybook(parsed, entry.slug, index),
       entry.builtin ? { builtin: true } : {});
   }
-  let records: PluginPlaybookRecord[] = [];
-  try {
-    records = await pluginPlaybooksProvider();
-  } catch (e) {
-    errors.push({ id: 'plugins', message: `plugin playbooks unavailable: ${errMsg(e)}` });
+  if ('error' in plugins) {
+    errors.push({ id: 'plugins', message: `plugin playbooks unavailable: ${errMsg(plugins.error)}` });
   }
-  for (const r of records) {
+  for (const r of 'records' in plugins ? plugins.records : []) {
     load(r.id, r.body, parsed => validatePlaybook(parsed, r.slug, index, 'its manifest slug'), { plugin: r.plugin });
   }
   return { playbooks, errors };
+}
+
+// ── definition cache ────────────────────────────────────────────────────────
+//
+// EXACT, NOT TIMED. Every loadPlaybooks() call revalidates the last result
+// against a stat FINGERPRINT of every file it was read from — each seed file,
+// the catalog store file, the overlay directory and each overlay `*.json` —
+// in one parallel batch, and compares the plugin records by (id, plugin, body).
+// Any difference, a stat error other than ENOENT, or a throwing plugin
+// provider takes the full load. So an edit that completed before a call began
+// governs that call, and an unchanged set costs one stat batch and no read.
+//
+// ORDER. A full load stats the directory before listing it and every file
+// before the loader reads it, so a change racing the load moves a field the
+// next call compares.
+//
+// RACY ENTRIES. A filesystem timestamp is coarse (one kernel tick, or up to
+// 2 s on FAT), so a same-size rewrite inside one granule can leave every
+// field equal. A fingerprint any of whose times falls within RACY_WINDOW_MS of
+// the moment it was taken is therefore never trusted: the next call reloads.
+//
+// COALESCING. A call joins a revalidation only if that one started after the
+// call arrived; otherwise it waits for the next. At most one runs and one is
+// queued, so the cost is bounded independent of the call rate and joining
+// never serves a pre-edit answer.
+
+export const RACY_WINDOW_MS = 2000;
+
+type Stamp = string; // `<path>=<ino>:<size>:<mtimeNs>:<ctimeNs>` or `<path>=ENOENT`
+interface Cached {
+  dir: string;
+  listing: string[]; // overlay *.json file names the fingerprint covers
+  stamps: Stamp[];
+  records: PluginPlaybookRecord[];
+  result: LoadResult;
+}
+
+let cached: Cached | null = null;
+let running: Promise<LoadResult> | null = null;
+let queued: Promise<LoadResult> | null = null;
+let clock: () => number = Date.now;
+
+// Tests only: the wall clock RACY_WINDOW_MS is measured against, and a fresh
+// cache. `null` restores Date.now.
+export function _setDefinitionsClockForTest(fn: (() => number) | null): void {
+  clock = fn ?? Date.now;
+  cached = null;
+}
+
+// The stamp of one path, or null on a stat error other than ENOENT (the
+// fingerprint is then unusable and the caller takes the full load).
+async function stampOf(file: string, racyBeforeNs: bigint): Promise<{ stamp: Stamp; racy: boolean } | null> {
+  try {
+    const st = await fs.stat(file, { bigint: true });
+    const racy = st.mtimeNs >= racyBeforeNs || st.ctimeNs >= racyBeforeNs;
+    return { stamp: `${file}=${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`, racy };
+  } catch (e) {
+    return errCode(e) === 'ENOENT' ? { stamp: `${file}=ENOENT`, racy: false } : null;
+  }
+}
+
+// One parallel stat batch over `files`: their stamps, or null when any stat
+// failed or any entry is racy.
+async function stampAll(files: string[]): Promise<Stamp[] | null> {
+  const racyBeforeNs = BigInt(clock() - RACY_WINDOW_MS) * 1_000_000n;
+  const out = await Promise.all(files.map(f => stampOf(f, racyBeforeNs)));
+  if (out.some(o => o === null || o.racy)) return null;
+  return out.map(o => o!.stamp);
+}
+
+function fixedFiles(dir: string): string[] {
+  return [
+    ...SEED_PLAYBOOK_IDS.map(id => path.join(PLAYBOOKS_DIR, `${id}.json`)),
+    path.join(dir, `${RESERVED_OVERLAY_ID}.json`),
+    dir,
+  ];
+}
+
+const sameRecords = (a: PluginPlaybookRecord[], b: PluginPlaybookRecord[]): boolean =>
+  a.length === b.length && a.every((r, i) => r.id === b[i].id && r.plugin === b[i].plugin && r.body === b[i].body);
+
+const sameStamps = (a: Stamp[], b: Stamp[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
+
+async function revalidate(): Promise<LoadResult> {
+  const dir = overlayDir();
+  let plugins: { records: PluginPlaybookRecord[] } | { error: unknown };
+  try {
+    plugins = { records: await pluginPlaybooksProvider() };
+  } catch (error) {
+    plugins = { error };
+  }
+  const prev = cached;
+  if (prev && prev.dir === dir && 'records' in plugins && sameRecords(plugins.records, prev.records)) {
+    const stamps = await stampAll([...fixedFiles(dir), ...prev.listing.map(n => path.join(dir, n))]);
+    if (stamps && sameStamps(stamps, prev.stamps)) return prev.result;
+  }
+  cached = null;
+  // The directory is stamped before it is listed, and every file before the
+  // loader reads it (see ORDER above).
+  const fixed = await stampAll(fixedFiles(dir));
+  let listing: string[] | null = null;
+  if (fixed) {
+    try {
+      listing = (await fs.readdir(dir)).filter(n => n.endsWith('.json') && n !== `${RESERVED_OVERLAY_ID}.json`).sort();
+    } catch (e) {
+      if (errCode(e) === 'ENOENT') listing = [];
+    }
+  }
+  const listed = listing ? await stampAll(listing.map(n => path.join(dir, n))) : null;
+  const result = await loadFrom(plugins);
+  if (fixed && listing && listed && 'records' in plugins) {
+    cached = { dir, listing, stamps: [...fixed, ...listed], records: plugins.records, result };
+  }
+  return result;
+}
+
+function startRevalidation(): Promise<LoadResult> {
+  const p = revalidate();
+  running = p;
+  const clear = (): void => { if (running === p) running = null; };
+  p.then(clear, clear);
+  return p;
+}
+
+// The loaded definitions, revalidated per call (see "definition cache" above).
+// Callers share the result object until a definition changes.
+export function loadPlaybooks(): Promise<LoadResult> {
+  if (!running) return startRevalidation();
+  if (!queued) {
+    const settled = (): void => {};
+    queued = running.then(settled, settled).then(() => {
+      queued = null;
+      return startRevalidation();
+    });
+  }
+  return queued;
 }
 
 // The owning plugin of a namespaced playbook id, or null for a built-in or
