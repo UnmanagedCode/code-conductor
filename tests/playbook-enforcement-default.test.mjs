@@ -194,7 +194,7 @@ test('a non-conductor instance is unaffected by the setting', async () => {
   const spawned = await api(baseUrl, 'POST', '/api/instances', { project: 'demo' });
   assert.equal(spawned.status, 201, JSON.stringify(spawned.body));
   assert.equal(instances.get(spawned.body.id).playbookEnforcement, DEFAULT_PLAYBOOK_ENFORCEMENT,
-    'the field is never read off a worker; it keeps the constructor value');
+    'the field is never read off a worker; it keeps its field-initializer default');
 });
 
 // ── the ⋮ toggle is a session override, not a save ───────────────────────────
