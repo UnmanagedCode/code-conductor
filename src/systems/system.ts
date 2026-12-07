@@ -411,3 +411,25 @@ export interface System {
   // SystemError about the target. An invalid `spec` throws.
   openTerminal(spec: TerminalSpec, handlers: TerminalHandlers): Promise<Terminal>;
 }
+
+// ── Path-known change publication ────────────────────────────────────
+//
+// A write through a handle that names its path — `writeFile(Bytes)`,
+// `removeEntry`, `mkdir`, `chmod`, `symlink`, `unlink`, `removeTree` — told to
+// whoever shares the handle. Every session on one `(system, remoteId)` binding
+// holds the SAME handle (src/systems/registry.ts), so this is the one channel
+// on which one session learns, by path, that another changed the tree; the FUSE
+// union's remote knowledge subscribes to it (src/systems/fuse/remoteKnowledge.ts).
+// Commands publish nothing: their paths are not known.
+export interface RemoteChange { readonly paths: readonly string[] }
+
+export interface PublishesRemoteChanges {
+  // Returns the unsubscribe.
+  onRemoteChange(listener: (change: RemoteChange) => void): () => void;
+}
+
+// Structural, like `isRedirectable`: provider-backed handles publish, the
+// in-process `local` System has no other session to tell.
+export function publishesRemoteChanges(sys: System): sys is System & PublishesRemoteChanges {
+  return typeof (sys as Partial<PublishesRemoteChanges>).onRemoteChange === 'function';
+}

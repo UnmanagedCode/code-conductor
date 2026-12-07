@@ -403,6 +403,41 @@ describe('a worker session on a remote system', () => {
     assert.notEqual(ran2.code, 0, 'a genuinely absent file still fails');
   });
 
+  // PINS THE OWN-SESSION SCOPE OF A BASH'S INVALIDATION, at the production
+  // attach (`attachRemote`): a forwarded command that settles invalidates ITS
+  // OWN session's union knowledge (`controlServer.invalidateAll`) and not that
+  // of another session on the same binding, whose background views lag such a
+  // change by the knowledge TTL instead (docs/components/fuse.md).
+  //
+  // This file's launcher is in-process, so neither session has a union; each
+  // gets a stand-in `_fuse` whose control server only counts. The redirect
+  // reads `_fuse` lazily on every call, which is what lets the stand-in sit
+  // where a real FuseSession would.
+  test("a forwarded Bash invalidates its own session's union knowledge and no other's", async () => {
+    const r2 = await api(baseUrl, 'POST', '/api/instances', { project: 'app', mode: 'bypassPermissions' });
+    assert.equal(r2.status, 201, JSON.stringify(r2.body));
+    await waitFor(() => instances.get(r2.body.id).status === 'idle');
+    const own = instances.get(instId), other = instances.get(r2.body.id);
+    const counts = new Map([[own, 0], [other, 0]]);
+    const standIn = (inst) => ({ controlServer: {
+      invalidateAll: () => counts.set(inst, counts.get(inst) + 1),
+      faultAt: () => null, settle: () => Promise.resolve(),
+    } });
+    own._fuse = standIn(own);
+    other._fuse = standIn(other);
+    try {
+      const r = await hook({ tool_name: 'Bash', tool_input: { command: 'touch made-by-bash' } });
+      const ran = await runAsTheCliWould(r.body.hookSpecificOutput.updatedInput.command, root);
+      assert.equal(ran.code, 0, ran.stderr);
+      assert.equal(await exists(onSystem('made-by-bash')), true, 'the premise: the command ran on the system');
+      assert.equal(counts.get(own), 1, "the session's own Bash did not invalidate its knowledge");
+      assert.equal(counts.get(other), 0, "another session's knowledge was invalidated by this session's Bash");
+    } finally {
+      own._fuse = null;
+      other._fuse = null;
+    }
+  });
+
   // PINS: quoting survives the rewrite. The command travels through a shell as
   // one argv element, so a command containing quotes, `$` or a newline must
   // arrive byte-identical or the worker silently runs something else.

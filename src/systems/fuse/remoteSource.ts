@@ -67,6 +67,12 @@ export interface RemoteSource {
   // mirror directory's own mode is never the answer — it always carries
   // cc's owner rwx.
   push(src: string, p: string, opts: { dirMode: number | null }): Promise<'ok' | { error: string }>;
+  // THE PATHS A WRITE THROUGH THE SAME SYSTEM HANDLE NAMED — any session's
+  // push, any caller's path-known write — so the control server can stale what
+  // it knows about them (remoteKnowledge.ts). Returns the unsubscribe. ABSENT on
+  // a source no other writer reaches through cc (`localDirSource`), which is
+  // what makes such a session's subscription a no-op.
+  onChange?(listener: (paths: readonly string[]) => void): () => void;
 }
 
 // ── THE DETERMINISTIC SOURCE ────────────────────────────────────────────────

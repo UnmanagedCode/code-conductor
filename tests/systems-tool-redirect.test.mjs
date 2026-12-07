@@ -685,3 +685,47 @@ test('G4: a tool-results dir added after construction is guarded on the next cal
   dirs.push(GUARD_RESULTS);
   assertHostOnlyRefusal(await r.preToolUse('Bash', { command: `cat ${token}` }), token, GUARD_RESULTS);
 });
+
+// PINS THE OWN-BASH INVALIDATION: a forwarded command's settle calls the
+// session's `invalidateKnowledge` exactly once on every outcome — success, a
+// non-zero exit, a command that broke its own framing, an abort — and before
+// `runForwarded` resolves, so the result never reaches the CLI ahead of it. A
+// file-tool decision does not call it.
+test('runForwarded invalidates the session knowledge once per command, on every outcome, before it resolves', async () => {
+  let n = 0;
+  const r = new SessionRedirect({
+    system: await systemById(remote.id, null, 'test'),
+    systemId: remote.id,
+    systemPath: remote.root,
+    ...redirectTierOptions({ systemPath: remote.root }),
+    ...redirectOutputOptions(),
+    forwarderUrl: 'http://127.0.0.1:1/api/instances/x/bash-forward',
+    emit: () => {},
+    invalidateKnowledge: () => { n++; },
+  });
+  const seenAtResolve = (p) => p.then((res) => ({ res, n }));
+  try {
+    const ok = await seenAtResolve(r.runForwarded('echo fine', {}));
+    assert.equal(ok.res.code, 0, ok.res.stderr);
+    assert.equal(ok.n, 1, 'a successful command did not invalidate before resolving');
+
+    const nonzero = await seenAtResolve(r.runForwarded('exit 3', {}));
+    assert.notEqual(nonzero.res.code, 0);
+    assert.equal(nonzero.n, 2, 'a failing command did not invalidate');
+
+    const broken = await seenAtResolve(r.runForwarded('exit', {}));
+    assert.notEqual(broken.res.code, 0, 'the premise: this command failed');
+    assert.equal(broken.n, 3, 'a command that broke its framing did not invalidate');
+
+    const ac = new AbortController();
+    const running = seenAtResolve(r.runForwarded('sleep 5', { signal: ac.signal }));
+    await new Promise(res => setTimeout(res, 120));
+    assert.equal(n, 3, 'invalidated while the command was still running');
+    ac.abort();
+    assert.equal((await running).n, 4, 'an aborted command did not invalidate');
+
+    await r.preToolUse('Read', { file_path: path.join(remote.root, 'ONLY-ON-SYSTEM.txt') });
+    await r.preToolUse('Bash', { command: 'true' });
+    assert.equal(n, 4, 'a hook decision invalidated');
+  } finally { await r.close(); }
+});

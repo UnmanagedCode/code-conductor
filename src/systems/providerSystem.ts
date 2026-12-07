@@ -42,7 +42,7 @@ import {
   type Terminal, type TerminalEnd, type TerminalHandlers, type TerminalSpec,
 } from './terminal.ts';
 import type {
-  ExecOptions, ExecResult, ExecSpec, System, SystemDirent, SystemEntryKind, SystemLstat, SystemStat, WriteFileOptions,
+  ExecOptions, ExecResult, ExecSpec, PublishesRemoteChanges, RemoteChange, System, SystemDirent, SystemEntryKind, SystemLstat, SystemStat, WriteFileOptions,
 } from './system.ts';
 
 // Extra time cc waits for an `exit` frame past the deadline the provider was
@@ -120,7 +120,7 @@ interface ViewOptions {
   terminals: TerminalSlots;
 }
 
-export class ProviderSystem implements System, ShellHost {
+export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges {
   readonly id: string;
   readonly remoteId: string | null;
   readonly #conn: ProviderConnection;
@@ -141,6 +141,10 @@ export class ProviderSystem implements System, ShellHost {
   // without the other.
   #mirrorAgainst: Handshake | null = null;
   #mirror: MirrorAdvertisement | null = null;
+  // THIS HANDLE'S SUBSCRIBERS — per handle, so per `(system, remoteId)`
+  // binding: a bound view is its own handle, and another remote behind the same
+  // connection is another machine (`PublishesRemoteChanges`, system.ts).
+  readonly #changeListeners = new Set<(change: RemoteChange) => void>();
 
   constructor(opts: ProviderSystemOptions | ViewOptions) {
     this.id = opts.id;
@@ -168,6 +172,25 @@ export class ProviderSystem implements System, ShellHost {
       id: this.id, remoteId, defaultOpTimeoutMs: this.#defaultOpTimeoutMs, conn: this.#conn,
       terminals: this.#terminals,
     });
+  }
+
+  onRemoteChange(listener: (change: RemoteChange) => void): () => void {
+    this.#changeListeners.add(listener);
+    return () => { this.#changeListeners.delete(listener); };
+  }
+
+  // ON SETTLE, WHETHER THE WRITE LANDED OR NOT: a failed or timed-out write may
+  // still have changed the tree, and a spurious invalidation costs one re-ask.
+  // Published BEFORE the caller's own continuation runs, so a subscriber's next
+  // question is already a miss.
+  async #published<T>(p: string, op: Promise<T>): Promise<T> {
+    try { return await op; }
+    finally {
+      for (const l of [...this.#changeListeners]) {
+        try { l({ paths: [p] }); }
+        catch (e) { console.warn(`system ${this.id}: a remote-change subscriber threw for '${p}': ${e instanceof Error ? e.message : String(e)}`); }
+      }
+    }
   }
 
   // The negotiated contract. Null until the first operation connects.
@@ -315,7 +338,9 @@ export class ProviderSystem implements System, ShellHost {
       // Exclusive and 0600 under a random name: nothing else can already be
       // there, and nobody else can read the caller's bytes while they wait.
       const staged = `/tmp/cc-stdin-${randomBytes(16).toString('hex')}`;
-      try { await this.writeFileBytes(staged, input, { exclusive: true, mode: 0o600 }); }
+      // The unpublished write: a staging file is cc's own plumbing, not a
+      // change to the tree anyone reads.
+      try { await this.#writeBytes('writeFileBytes', staged, input, { exclusive: true, mode: 0o600 }); }
       catch (e) {
         const code = e instanceof SystemError ? e.code : undefined;
         // A partial write may have left the file; EEXIST would mean it is not
@@ -353,7 +378,7 @@ export class ProviderSystem implements System, ShellHost {
   // leaks — a provider dying between the write and the wrapper's `rm` — is a
   // documented known limitation (docs/plugins/runtime.md → Host exec).
   #removeStaged(p: string): void {
-    this.removeEntry(p).catch((e: unknown) => {
+    this.#removeEntry(p).catch((e: unknown) => {
       console.warn(`exec: could not remove staged stdin ${p} on system ${this.id}: ${e instanceof Error ? e.message : String(e)}`);
     });
   }
@@ -536,7 +561,7 @@ export class ProviderSystem implements System, ShellHost {
     // THE ONE PLACE A STRING BECOMES BYTES, and it is here rather than deeper
     // because it is the only lossy step on this path: everything below carries
     // base64 of whatever Buffer it is handed.
-    return this.#writeBytes('writeFile', filePath, Buffer.from(data, 'utf8'), opts);
+    return this.#published(filePath, this.#writeBytes('writeFile', filePath, Buffer.from(data, 'utf8'), opts));
   }
 
   // THE BINARY-SAFE WRITE — the whole of it, and it needs nothing from a
@@ -544,7 +569,7 @@ export class ProviderSystem implements System, ShellHost {
   // the only thing that ever mangled a NUL or a 0xFF was cc's own
   // `Buffer.from(data, 'utf8')` on the way in.
   async writeFileBytes(filePath: string, data: Buffer, opts: WriteFileOptions = {}): Promise<void> {
-    return this.#writeBytes('writeFileBytes', filePath, data, opts);
+    return this.#published(filePath, this.#writeBytes('writeFileBytes', filePath, data, opts));
   }
 
   async #writeBytes(op: string, filePath: string, buf: Buffer, opts: WriteFileOptions): Promise<void> {
@@ -1006,6 +1031,10 @@ export class ProviderSystem implements System, ShellHost {
     // `target` is the link's CONTENTS, read on the far side — a relative one is
     // legal and cc does not resolve it, so only `p` is checked.
     requireAbsolute('symlink', 'path', p);
+    return this.#published(p, this.#symlink(target, p));
+  }
+
+  async #symlink(target: string, p: string): Promise<void> {
     // `-f` REPLACES an existing entry; `-n` stops an existing
     // symlink-to-directory at `p` swallowing the new link inside it.
     //
@@ -1031,6 +1060,10 @@ export class ProviderSystem implements System, ShellHost {
 
   async removeEntry(p: string): Promise<void> {
     requireAbsolute('removeEntry', 'path', p);
+    return this.#published(p, this.#removeEntry(p));
+  }
+
+  async #removeEntry(p: string): Promise<void> {
     // `rm -d` IS THE ONE ROUND TRIP a stat-then-branch would make two: it
     // unlinks a file or a symlink, `rmdir`s an EMPTY directory, and refuses a
     // non-empty one — which is exactly the non-recursive contract, enforced by
@@ -1055,18 +1088,18 @@ export class ProviderSystem implements System, ShellHost {
 
   async mkdir(p: string, { recursive = false }: { recursive?: boolean } = {}): Promise<void> {
     requireAbsolute('mkdir', 'path', p);
-    await this.#deriveOk(`mkdir '${p}'`, recursive ? ['mkdir', '-p', '--', p] : ['mkdir', '--', p]);
+    await this.#published(p, this.#deriveOk(`mkdir '${p}'`, recursive ? ['mkdir', '-p', '--', p] : ['mkdir', '--', p]));
   }
 
   async removeTree(p: string): Promise<void> {
     requireAbsolute('removeTree', 'path', p);
-    await this.#deriveOk(`removeTree '${p}'`, ['rm', '-rf', '--', p]);
+    await this.#published(p, this.#deriveOk(`removeTree '${p}'`, ['rm', '-rf', '--', p]));
   }
 
   async unlink(p: string): Promise<void> {
     requireAbsolute('unlink', 'path', p);
     // ONE directory entry, never followed and never recursed.
-    await this.#deriveOk(`unlink '${p}'`, ['unlink', '--', p]);
+    await this.#published(p, this.#deriveOk(`unlink '${p}'`, ['unlink', '--', p]));
   }
 
   async chmod(p: string, mode: number): Promise<void> {
@@ -1074,7 +1107,7 @@ export class ProviderSystem implements System, ShellHost {
     // Callers pass a mode read back from stat, which carries the file-type
     // bits; chmod(1) wants permission bits only.
     const octal = (mode & 0o7777).toString(8).padStart(4, '0');
-    await this.#deriveOk(`chmod '${p}'`, ['chmod', octal, '--', p]);
+    await this.#published(p, this.#deriveOk(`chmod '${p}'`, ['chmod', octal, '--', p]));
   }
 
   // The `remoteId` field for a request frame, or nothing when this handle is

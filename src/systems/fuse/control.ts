@@ -24,7 +24,8 @@ import { promises as fsp, constants as fsc, openSync, closeSync } from 'node:fs'
 import { httpError } from '../../httpError.ts';
 import { withinPosix } from '../mirror.ts';
 import { resolveTierEntry, type TierEntry } from './tierTable.ts';
-import { isSourceError, type RemoteSource } from './remoteSource.ts';
+import { isSourceError, type RemoteSource, type RemoteStat, type SourceError } from './remoteSource.ts';
+import { RemoteKnowledge } from './remoteKnowledge.ts';
 import { MAX_FILE_BYTES } from '../protocol.ts';
 import { writeDivergedRecord } from './diverged.ts';
 import { KeyedLock, removeOwnedTree, replaceViaScratch, widenDirMode } from './mirrorPerms.ts';
@@ -213,6 +214,9 @@ export interface ControlServerOptions {
   // refusal names it so the operator can be pointed at it.
   recoveredDir: string;
   log?: (line: string) => void;
+  // The clock this session's remote knowledge is stamped and aged by. Tests
+  // inject one; production reads `performance.now()`.
+  now?: () => number;
 }
 
 export class ControlServer {
@@ -384,9 +388,19 @@ export class ControlServer {
   // paths under a directory that is being deleted anyway.
   #closing = false;
 
+  // WHAT THIS SESSION KNOWS ABOUT THE REMOTE'S TREE (remoteKnowledge.ts): STAT
+  // and LIST are answered from it while it is fresh, and every source answer
+  // the handlers receive is recorded into it.
+  readonly #k: RemoteKnowledge;
+
+  // The source's change subscription (`RemoteSource.onChange`), dropped first
+  // thing in `close()`.
+  #unsubscribe: (() => void) | null = null;
+
   private constructor(server: net.Server, opts: ControlServerOptions) {
     this.#server = server;
     this.#opts = opts;
+    this.#k = new RemoteKnowledge({ now: opts.now });
   }
 
   static async listen(opts: ControlServerOptions): Promise<ControlServer> {
@@ -418,6 +432,10 @@ export class ControlServer {
       self.#dirfd = -1;
       throw e;
     }
+    // ANOTHER WRITER'S PATH-KNOWN CHANGE, path-scoped. This session's own
+    // pushes arrive here too and are harmless: `#dirty` re-records what it
+    // learns after them.
+    self.#unsubscribe = opts.source?.onChange?.((ps) => self.invalidatePaths(ps)) ?? null;
     return self;
   }
 
@@ -451,6 +469,19 @@ export class ControlServer {
     await this.#inflight.get(p)?.then(() => {}, () => {});
   }
 
+  // EVERYTHING THIS SESSION KNOWS ABOUT THE REMOTE IS STALE — its own forwarded
+  // Bash just settled, and a command's paths are not known. Synchronous, so the
+  // caller can do it before the command's result reaches the CLI.
+  invalidateAll(): void {
+    this.#k.invalidateAll();
+  }
+
+  // Each path, everything under it, and its parent's listing are stale; the
+  // rest of what this session knows stands.
+  invalidatePaths(ps: readonly string[]): void {
+    this.#k.invalidatePaths(ps);
+  }
+
   // Destroys every live connection FIRST. A daemon blocked on a reply then sees
   // the stream end and turns the op into -EIO at once, which is what lets its
   // threads leave FUSE instead of sitting out the receive timeout.
@@ -473,6 +504,8 @@ export class ControlServer {
     // an op that was already running is ANSWERED, and the caller that is about
     // to `rm -rf` the run directory waits for it.
     this.#closing = true;
+    this.#unsubscribe?.();
+    this.#unsubscribe = null;
     await Promise.allSettled([...this.#inflight.values()]);
     for (const sock of [...this.#conns]) sock.destroy();
     this.#conns.clear();
@@ -564,7 +597,7 @@ export class ControlServer {
   // asks, and refuses EIO when the source cannot answer.
   async #stat(p: string, dest: string): Promise<Buffer> {
     if (this.#claimHeld(p) && await this.#exists(dest)) return encodeReply(CCU_STATUS.READY, 0);
-    const st = await this.#opts.source.stat(p);
+    const st = await this.#lookup(p);
     // THE SOURCE COULD NOT BE ASKED. Refusing here is what keeps a transient
     // EMFILE from unmirroring a live entry — and, once a writable handle is
     // open on it, from destroying bytes the worker has not pushed.
@@ -591,12 +624,64 @@ export class ControlServer {
     return encodeReply(CCU_STATUS.READY, 0);
   }
 
+  // WHAT THE SOURCE HOLDS AT `p`, from K while it is fresh and otherwise by
+  // LISTING THE PARENT: one round trip that answers `p` and every sibling,
+  // present or absent, for the rest of the TTL — the worker's next lookups in
+  // the same directory (the CLI probes several names per ancestor) cost none.
+  //
+  // `p` itself is stat'd only where its parent cannot answer: the parent is not
+  // `project` tier (nothing above the mirror root is cc's to list), `p` is `/`,
+  // or the parent is marked unlistable — and a listing that FAILS marks it so
+  // and falls back here rather than refusing a path its own stat can answer.
+  async #lookup(p: string): Promise<RemoteStat | null | SourceError> {
+    const known = this.#k.lookup(p);
+    if (known.hit) return known.stat;
+    const parent = path.posix.dirname(p);
+    if (parent !== p && this.#servable(parent) && !this.#k.unlistable(parent)) {
+      const t = this.#k.begin();
+      const kids = await this.#opts.source.list(parent);
+      if (!isSourceError(kids)) {
+        this.#k.recordListing(t, parent, kids);
+        const name = path.posix.basename(p);
+        const hit = kids?.find(c => c.name === name);
+        if (!hit) return null;
+        const { name: _name, ...st } = hit;
+        return st;
+      }
+      this.#k.markUnlistable(t, parent);
+      this.#opts.log?.(`cc-union control: listing '${parent}' failed (${kids.error}); asking for its children one at a time`);
+    }
+    return this.#sourceStat(p);
+  }
+
+  // `source.stat`, recorded into K when it answers.
+  async #sourceStat(p: string): Promise<RemoteStat | null | SourceError> {
+    const t = this.#k.begin();
+    const st = await this.#opts.source.stat(p);
+    if (!isSourceError(st)) this.#k.recordStat(t, p, st);
+    return st;
+  }
+
+  // A FRESH LISTING IN K IS APPLIED WITHOUT ASKING THE SOURCE — but it is still
+  // APPLIED: the listing may have been learned by a STAT of a child, which
+  // shaped only that child, and the daemon answers the worker's readdir from
+  // the mirror directory.
   async #list(p: string, dest: string): Promise<Buffer> {
-    const kids = await this.#opts.source.list(p);
-    // A FAILED readdir MUST NOT UNMIRROR THE WHOLE DIRECTORY: every pending
-    // writable release under it would then remove its own source file. Fail the
-    // LIST instead.
-    if (isSourceError(kids)) return this.#sourceFailed('LIST', p, kids.error);
+    let kids = this.#k.listing(p);
+    if (kids === undefined) {
+      const t = this.#k.begin();
+      const got = await this.#opts.source.list(p);
+      // A FAILED readdir MUST NOT UNMIRROR THE WHOLE DIRECTORY: every pending
+      // writable release under it would then remove its own source file. Fail
+      // the LIST instead — and ask for its children one at a time until K
+      // ages, rather than re-sending a listing that just failed.
+      if (isSourceError(got)) {
+        this.#k.markUnlistable(t, p);
+        return this.#sourceFailed('LIST', p, got.error);
+      }
+      this.#k.recordListing(t, p, got);
+      kids = got;
+    }
     if (kids === null) {
       if (this.#claimHeld(p)) return encodeReply(CCU_STATUS.READY, 0);
       await this.#unmirror(dest);
@@ -687,21 +772,21 @@ export class ControlServer {
     if (forWrite) this.#claimed.set(p, { createdHere: false });
     let st: Awaited<ReturnType<RemoteSource['stat']>>;
     if (forCreate) {
-      const parent = await this.#opts.source.stat(path.posix.dirname(p));
+      const parent = await this.#sourceStat(path.posix.dirname(p));
       if (isSourceError(parent)) return this.#sourceFailed('FETCH', p, parent.error);
       if (parent === null) return encodeReply(CCU_STATUS.ABSENT, ENOENT);
       await fsp.mkdir(path.posix.dirname(dest), { recursive: true });
       // The path itself may legitimately not exist yet; an absent source entry
       // is not a refusal here, the create will make it — and cc records that it
       // is about to exist in the mirror alone.
-      const self = await this.#opts.source.stat(p);
+      const self = await this.#sourceStat(p);
       if (isSourceError(self)) return this.#sourceFailed('FETCH', p, self.error);
       if (self === null) { this.#claimed.set(p, { createdHere: true }); return encodeReply(CCU_STATUS.READY, 0); }
       // A create over an EXISTING path reuses this stat as the one below: one
       // source stat per path per frame.
       st = self;
     } else {
-      st = await this.#opts.source.stat(p);
+      st = await this.#sourceStat(p);
     }
     if (isSourceError(st)) return this.#sourceFailed('FETCH', p, st.error);
     if (st === null) {
@@ -819,6 +904,10 @@ export class ControlServer {
     let r: 'ok' | { error: string };
     if (removed) {
       r = await this.#opts.source.remove(p);
+      // THIS SESSION'S OWN CHANGE, recorded rather than re-asked: a removal
+      // that landed is an absence as of now, and one that failed is unknown.
+      this.#k.invalidatePaths([p]);
+      if (r === 'ok') this.#k.recordStat(this.#k.begin(), p, null);
     } else if (!(await this.#exists(dest))) {
       if (!claimed) { this.#claimed.delete(p); return encodeReply(CCU_STATUS.READY, 0); }
       r = { error: `the mirror holds nothing at '${p}', and this session claimed it` };
@@ -834,6 +923,9 @@ export class ControlServer {
       const isDir = mst !== null && mst.isDirectory();
       const declared = modeSet || this.#claimed.get(p)?.createdHere === true;
       r = await this.#opts.source.push(dest, p, { dirMode: isDir && declared ? mst.mode & 0o7777 : null });
+      // Whatever the push did to `p` — and to its parent's membership — is
+      // stale in K. A file push re-learns `p` below (`#adoptWriteMtime`).
+      this.#k.invalidatePaths([p]);
       if (isDir) await fsp.chmod(dest, widenDirMode(mst.mode & 0o7777)).catch(() => {});
       if (r !== 'ok') {
         // A FAILED PUSH IS LOUD AND STICKY, AND THE CLAIM IS KEPT — which is
@@ -939,7 +1031,7 @@ export class ControlServer {
     let cur: import('node:fs').Stats;
     try { cur = await fsp.lstat(dest); } catch { this.#fresh.delete(p); return; }
     if (!cur.isFile()) return;
-    const st = await this.#opts.source.stat(p);
+    const st = await this.#sourceStat(p);
     if (isSourceError(st) || st === null || st.kind !== 'file') { this.#fresh.delete(p); return; }
     // THE SOURCE MUST STILL HOLD WHAT CC PUSHED, and this is the ONE place in
     // this file that needs saying so. Every other writer of a `#fresh`

@@ -16,7 +16,7 @@
 
 import { promises as fsp } from 'node:fs';
 import { SystemError } from '../protocol.ts';
-import type { System, SystemLstat } from '../system.ts';
+import { publishesRemoteChanges, type System, type SystemLstat } from '../system.ts';
 import type { RemoteChild, RemoteSource, RemoteStat, SourceError } from './remoteSource.ts';
 
 // The two codes that mean "the source genuinely has nothing at this path", and
@@ -48,6 +48,10 @@ export function systemSource(system: System, opts: { log?: (line: string) => voi
   const note = (line: string): void => opts.log?.(`cc-union source[${system.id}]: ${line}`);
 
   return {
+    ...(publishesRemoteChanges(system)
+      ? { onChange: (listener: (paths: readonly string[]) => void) => system.onRemoteChange((c) => listener(c.paths)) }
+      : {}),
+
     // ONE ROUND TRIP. `lstat` already folds ENOENT and ENOTDIR into `null`, so
     // an absence arrives here as a value and only a real failure throws.
     async stat(p) {

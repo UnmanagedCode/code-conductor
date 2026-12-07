@@ -197,6 +197,11 @@ export interface SessionRedirectOptions {
   // at all, and there is then no fault to report.
   faultAt?: (p: string) => Fault | null;
   settle?: (p: string) => Promise<void>;
+  // THIS SESSION'S OWN BASH JUST SETTLED, so everything the session's union
+  // knows about the remote is stale (`ControlServer.invalidateAll`). Called on
+  // every outcome, before the result is returned. Optional for the same reason
+  // as the pair above.
+  invalidateKnowledge?: () => void;
   // THE CLI'S OWN OUTPUT FILES, written on cc's host while Bash runs on the
   // system. Required, not optional: every production redirect has both, and an
   // optional pair would let a construction site skip the guard silently.
@@ -230,6 +235,7 @@ export class SessionRedirect {
   readonly #maxOutputBytes: number;
   readonly #faultAt: ((p: string) => Fault | null) | undefined;
   readonly #settle: ((p: string) => Promise<void>) | undefined;
+  readonly #invalidateKnowledge: (() => void) | undefined;
   readonly #sessionTmpDir: string;
   readonly #ownToolResultDirs: () => readonly string[];
 
@@ -267,6 +273,7 @@ export class SessionRedirect {
     this.#maxOutputBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     this.#faultAt = opts.faultAt;
     this.#settle = opts.settle;
+    this.#invalidateKnowledge = opts.invalidateKnowledge;
     this.#sessionTmpDir = opts.sessionTmpDir;
     this.#ownToolResultDirs = opts.ownToolResultDirs;
   }
@@ -536,6 +543,10 @@ export class SessionRedirect {
       // fires and the session controller would otherwise hold one per command
       // for the life of the session.
       for (const s of sources) s.removeEventListener('abort', relay);
+      // HOWEVER IT ENDED — a failed or aborted command may still have changed
+      // the tree — and BEFORE the result is returned, so the worker's next
+      // lookup after reading it is a miss rather than a pre-command answer.
+      this.#invalidateKnowledge?.();
     }
   }
 
