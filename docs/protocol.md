@@ -6,32 +6,9 @@
 >
 > This file is the protocol between cc and the **Claude CLI / its own clients** — the subprocess stream, the WebSocket messages, the REST and MCP surface. The protocol between cc and a **System provider** (the NDJSON stdio contract for running commands and reading/writing files on another machine) is its own document: [systems-protocol.md](systems-protocol.md).
 
-## [subprocess.md](protocol/subprocess.md) — the CLI stream, its hooks and the session env
+## [fuse-event-log.md](protocol/fuse-event-log.md) — the event log file format
 
-- [Subprocess protocol](protocol/subprocess.md#subprocess-protocol)
-
-## [websocket.md](protocol/websocket.md) — the handshake and the client/server message types
-
-- [WebSocket protocol](protocol/websocket.md#websocket-protocol)
-
-## [ws-events.md](protocol/ws-events.md) — event kinds, their fields and the instance summary
-
-- [WebSocket event payloads](protocol/ws-events.md#websocket-event-payloads)
-
-## [rest.md](protocol/rest.md) — error bodies, caching, the project and session endpoints, conductor topics, and the link dispatch
-
-- [REST endpoints](protocol/rest.md#rest-endpoints)
-- [Topics](protocol/rest.md#topics) — `/api/topics`: topics and conductor membership
-- [Links](protocol/rest.md#links) — `/api/links/*`, the `#open/<kind>/` link dispatch
-
-## [rest-instances.md](protocol/rest-instances.md) — instance, worktree, commit and admin endpoints, event paging and lineage
-
-- [REST endpoints: instances, worktrees and admin](protocol/rest-instances.md#rest-endpoints-instances-worktrees-and-admin)
-
-## [rest-settings.md](protocol/rest-settings.md) — settings, voice, auth and cost endpoints, response headers and static routes
-
-- [REST endpoints: settings, voice, auth and costs](protocol/rest-settings.md#rest-endpoints-settings-voice-auth-and-costs)
-- [Base path and reverse proxies](protocol/rest-settings.md#base-path-and-reverse-proxies) — `CC_BASE_PATH`, both proxy styles, the proxy contract
+- [The FUSE-union daemon's policy event log](protocol/fuse-event-log.md#the-fuse-union-daemons-policy-event-log)
 
 ## [headless.md](protocol/headless.md) — the headless run's output: the result, its exit codes and the output formats
 
@@ -52,9 +29,32 @@
 
 - [Playbooks](protocol/playbooks.md#playbooks)
 
-## [fuse-event-log.md](protocol/fuse-event-log.md) — the event log file format
+## [rest.md](protocol/rest.md) — error bodies, caching, the project and session endpoints, conductor topics, and the link dispatch
 
-- [The FUSE-union daemon's policy event log](protocol/fuse-event-log.md#the-fuse-union-daemons-policy-event-log)
+- [REST endpoints](protocol/rest.md#rest-endpoints)
+- [Topics](protocol/rest.md#topics) — `/api/topics`: topics and conductor membership
+- [Links](protocol/rest.md#links) — `/api/links/*`, the `#open/<kind>/` link dispatch
+
+## [rest-instances.md](protocol/rest-instances.md) — instance, worktree, commit and admin endpoints, event paging and lineage
+
+- [REST endpoints: instances, worktrees and admin](protocol/rest-instances.md#rest-endpoints-instances-worktrees-and-admin)
+
+## [rest-settings.md](protocol/rest-settings.md) — settings, voice, auth and cost endpoints, response headers and static routes
+
+- [REST endpoints: settings, voice, auth and costs](protocol/rest-settings.md#rest-endpoints-settings-voice-auth-and-costs)
+- [Base path and reverse proxies](protocol/rest-settings.md#base-path-and-reverse-proxies) — `CC_BASE_PATH`, both proxy styles, the proxy contract
+
+## [subprocess.md](protocol/subprocess.md) — the CLI stream, its hooks and the session env
+
+- [Subprocess protocol](protocol/subprocess.md#subprocess-protocol)
+
+## [websocket.md](protocol/websocket.md) — the handshake and the client/server message types
+
+- [WebSocket protocol](protocol/websocket.md#websocket-protocol)
+
+## [ws-events.md](protocol/ws-events.md) — event kinds, their fields and the instance summary
+
+- [WebSocket event payloads](protocol/ws-events.md#websocket-event-payloads)
 
 ## Plugin system
 

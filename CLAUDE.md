@@ -34,6 +34,7 @@ Where the `CONVENTIONS.md` rules land in this codebase. Rationale + examples in 
 - One implementation across surfaces: git/worktree/diff/session logic lives once in `src/worktrees.ts` + siblings, imported by the `src/routes/` routers and `mcp/handlers.ts`.
 - Single-source catalogs: `modelVersions`/`whisperModels`/`ttsModels` own the authoritative list + allow-list server-side; the client fetches them.
 - Migrations go in `migrations/` (see `migrations/migrations.md`). cc has no external API clients, so the whole MCP/REST surface is unstable-by-design; the only read-time-tolerance exception is the Claude CLI's session jsonls.
+- Docs indexes: `docs/features.md` and `docs/protocol.md` list their topic-file groups sorted by file name without `.md`, in code-point order (`mcp` before `mcp-results`); add a new group at its sorted place rather than appending it, so parallel branches insert at different lines.
 
 ## Testing
 
