@@ -11,7 +11,7 @@ import { on } from '@/app/events';
 import { refreshProjects } from '@/app/controller';
 import { deriveConductors, isLiveStatus } from '@shared/conductors';
 import type { Instance } from '@/state/types';
-import { placeKeyOf, revealTarget, topicReveal, type RevealTarget } from './derive';
+import { placeKeyOf, projectHasContent, revealTarget, topicReveal, type RevealTarget } from './derive';
 import { scopeStore, setScope, topicsStore } from '@/features/topics/store';
 import { sessionLabel } from '@shared/promptPreview';
 import { clearQuery, textFilterStore } from './textFilterState';
@@ -47,6 +47,7 @@ function applyTopicReveal(t: Pick<RevealTarget, 'scope' | 'topicSection' | 'park
 
 /** Opens, in both lenses, what holds `inst`, and scrolls its rows into view. */
 function revealInstance(inst: Instance) {
+  generation++;
   const { instances, projects, conductSessions } = appStore.get();
   const conductors = deriveConductors({ conductRows: conductSessions, instances });
   const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter, topics: topicsStore.get().doc, scope: scopeStore.get().scope });
@@ -79,6 +80,8 @@ function tryReveal() {
 appStore.subscribe(tryReveal);
 
 let pendingSid: string | null = null;
+/** Bumped by every reveal, so an awaited disk reveal finds out a newer one has superseded it. */
+let generation = 0;
 
 function tryRevealSession() {
   if (!pendingSid) return;
@@ -111,26 +114,32 @@ function tryRevealSession() {
   }
   const { sid, project, worktree } = diskTarget;
   // On a cold sidebar the project list has not landed: stay pending, the list's arrival retries.
-  if (!appStore.get().projects.some((p) => p.name === project)) return;
-  pendingSid = null;
-  diskTarget = null;
-  // The row shows only while its project counts the session, and the summary may predate it (a session cc did not
-  // spawn): read the list again before deciding, so the default opens the row and nothing is recorded as the user's.
-  void refreshProjects()
-    .catch((e) => console.warn('refreshProjects before a reveal failed:', e))
-    .then(() => openDiskRow(sid, project, worktree));
-}
-
-/** Opens what holds the on-disk session `sid` and scrolls to its row, from the project list as it now stands. */
-function openDiskRow(sid: string, project: string, worktree: string | null) {
   const listed = appStore.get().projects.find((p) => p.name === project);
   if (!listed) return;
+  pendingSid = null;
+  diskTarget = null;
+  const mine = ++generation;
   if (typeof listed.workspace === 'string' && listed.workspace.trim()) setWorkspaceOpen(listed.workspace.trim(), true);
   clearProjectClose(project);
   if (worktree) setWorktreeOpen(placeKeyOf(project, worktree), true);
   // An owner filter hides the row's project, so it gives way, as it does for a live session.
   if (sidebarStore.get().filter !== '') setFilter('');
+  // The row shows only while its project has content, and the summary may predate the session (one cc did not spawn):
+  // read the list again, only when the default would leave the row closed, and record nothing as the user's choice.
+  const content = projectHasContent(listed, listed.sessions?.count ?? 0);
+  if (content) { finishDiskReveal(sid, project, worktree); return; }
+  void refreshProjects()
+    .catch((e) => console.warn('refreshProjects before a reveal failed:', e))
+    .then(() => { if (mine === generation) finishDiskReveal(sid, project, worktree); });
+}
+
+/** Loads the revealed disk session's place, lets a text query that hides its row give way, and scrolls to it. */
+function finishDiskReveal(sid: string, project: string, worktree: string | null) {
+  const listed = appStore.get().projects.find((p) => p.name === project);
+  if (!listed) return;
+  const mine = generation;
   void ensureSessions(project, worktree).then(() => {
+    if (mine !== generation) return;
     // A text query gives way only when it hides this row: the tree matches a row on its workspace, project, worktree,
     // branch and label together (searchTree), so a query that still matches leaves the user's search alone.
     const tokens = tokensOf(textFilterStore.get().query);
@@ -174,6 +183,7 @@ appStore.subscribe(tryRevealSession);
  * is revealed when it appears, and a repeat for the same session opens what holds it again; `null` drops a pending one.
  */
 export function revealSession(sessionId: string | null) {
+  generation++;
   pendingSid = sessionId;
   located = null;
   diskTarget = null;

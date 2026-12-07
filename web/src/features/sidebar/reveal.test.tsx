@@ -22,8 +22,8 @@ const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
   selectInstance: (...a: unknown[]) => selectInstance(...a),
   send: vi.fn(),
-  refreshProjects: vi.fn(),
-  refreshInstances: vi.fn(),
+  refreshProjects: vi.fn(async () => {}),
+  refreshInstances: vi.fn(async () => {}),
 }));
 const loadSessions = vi.fn((..._a: any[]): Promise<any[]> => Promise.resolve([]));
 const closeSession = vi.fn();

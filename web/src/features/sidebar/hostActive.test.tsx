@@ -11,7 +11,8 @@ vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => nu
 
 import { send } from '@shared/ws';
 import { appStore } from '@/state/app';
-import { proj, wt, conductor, el, rowOf, sectionLeadFleet, stripEntryOf, worker, type Fleet } from '@/test/sidebarFleet';
+import { proj, wt, conductor, el, hand, rowOf, sectionLeadFleet, stripEntryOf, worker, type Fleet } from '@/test/sidebarFleet';
+import { held } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { endPage, mountPage, type Page } from './test/sidebarPage';
 import { sidebarStore } from './state';
@@ -175,10 +176,53 @@ describe('a disk-only project session (C1)', () => {
     });
     await act(async () => { appStore.set({ projects: stale().projects }); });
     expect(document.querySelector('[data-project-row="late"] > [data-chevron]')?.getAttribute('aria-expanded'), 'precondition: the stale summary leaves the row closed').toBe('false');
+    const reads = () => page.calls.filter((c) => c.url === '/api/projects').length;
+    const before = reads();
     await activeSession(page, 'LATE1');
     await settle();
+    expect(reads(), 'the summary does not count the session, so the list is read again').toBe(before + 1);
     expect(isActive('LATE1')).toBe(true);
     expect(sidebarStore.get().openedProjects).toEqual([]);
+  });
+
+  it('a summary that already counts the session is not re-read', async () => {
+    // Invariant: the project list is read again only when the default would leave the revealed row closed.
+    const page = await mountPage('?view=sidebar', { f: diskFleet(), lens: 'projects', routes });
+    const reads = () => page.calls.filter((c) => c.url === '/api/projects').length;
+    const before = reads();
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(isActive('DISK1')).toBe(true);
+    expect(reads()).toBe(before);
+  });
+
+  it('a disk reveal overtaken by a newer reveal during its refresh applies nothing late', async () => {
+    // Invariant: a superseded disk reveal's late completion clears neither a filter nor a text query set after the newer reveal.
+    const staleLate = proj('late');
+    const fresh = proj('late', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } });
+    const gate = held<{ json: unknown }>();
+    let hold = false;
+    const f: Fleet = { ...diskFleet(), projects: [staleLate, proj('solo')], instances: [hand('LB', 'solo')] };
+    const page = await mountPage('?view=sidebar', {
+      f,
+      lens: 'projects',
+      routes: {
+        'GET /api/sessions/LATE1/locate': () => ({ json: { project: 'late', worktreeName: null, archived: false } }),
+        'GET /api/projects/late/sessions': () => ({ json: [{ sessionId: 'LATE1', firstPrompt: 'host-named', lastActivity: 1 }] }),
+        'GET /api/projects': () => (hold ? gate.answer : { json: f.projects }),
+      },
+    });
+    hold = true;
+    await activeSession(page, 'LATE1');
+    await settle();
+    await activeSession(page, 'LB');
+    await settle();
+    await act(async () => { sidebarStore.set({ filter: 'hand' }); setQuery('solo'); });
+    gate.release({ json: [fresh, proj('solo')] });
+    await settle();
+    expect(sidebarStore.get().filter, "A's late completion leaves the filter set after B").toBe('hand');
+    // A's row does not match the query, so a late finish of A would have cleared it.
+    expect(textFilterStore.get().query, "A's late completion leaves the query set after B").toBe('solo');
   });
 
   it('a Conductors-only page has no row for it: nothing is highlighted, nothing is fetched, nothing throws', async () => {
