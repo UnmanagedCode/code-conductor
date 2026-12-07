@@ -29,8 +29,10 @@ function saveList(key: string, list: string[]) {
 }
 
 export type SidebarUi = {
-  /** Projects-lens project rows the user closed (open by default). */
+  /** Projects-lens project rows the user closed. An untoggled row is open when it has a worktree or a session (`projectOpenOf`). */
   collapsedProjects: string[];
+  /** Projects-lens project rows the user opened, so an empty project stays open. */
+  openedProjects: string[];
   /** Projects-lens worktree rows open, by place key (closed by default). */
   expandedWorktrees: string[];
   /** Conductors-lens project and worktree rows the user closed, keyed `<holder sid>|<place key>` (open by default). */
@@ -49,6 +51,7 @@ export type SidebarUi = {
 
 export const sidebarStore = createStore<SidebarUi>({
   collapsedProjects: [],
+  openedProjects: [],
   expandedWorktrees: [],
   collapsedTreeRows: [],
   expandedWorkspaces: loadList(WORKSPACES_EXPANDED_KEY),
@@ -63,7 +66,14 @@ const toggleIn = (list: string[], key: string, on: boolean) =>
   on ? (list.includes(key) ? list : [...list, key]) : list.filter((k) => k !== key);
 
 export function setProjectOpen(project: string, open: boolean) {
-  sidebarStore.set((s) => ({ collapsedProjects: toggleIn(s.collapsedProjects, project, !open) }));
+  sidebarStore.set((s) => ({
+    collapsedProjects: toggleIn(s.collapsedProjects, project, !open),
+    openedProjects: toggleIn(s.openedProjects, project, open),
+  }));
+}
+/** Drops a project's explicit close, so its row follows the default again (open while it has a worktree or a session). */
+export function clearProjectClose(project: string) {
+  sidebarStore.set((s) => ({ collapsedProjects: toggleIn(s.collapsedProjects, project, false) }));
 }
 /** Opens or closes a worktree row, by its place key. */
 export function setWorktreeOpen(placeKey: string, open: boolean) {

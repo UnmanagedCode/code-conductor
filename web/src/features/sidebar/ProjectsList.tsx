@@ -7,7 +7,7 @@ import type { Instance, Project, Worktree } from '@/state/types';
 import { openWorkspaceDialog } from '@/features/dialogs/api';
 import { Button } from '@/components/ui/button';
 import {
-  addRollups, chipsOf, filterOwner, filterProjects, groupProjects, mergeLive, placeKeyOf, rollupOf, scopeSessionRows, scopeShowsMain,
+  addRollups, chipsOf, filterOwner, filterProjects, groupProjects, mergeLive, placeKeyOf, projectHasContent, projectOpenOf, rollupOf, scopeSessionRows, scopeShowsMain,
   scopeShowsProject, scopeWorktrees, sessionsTotal, type Rollup, type ScopeCtx, type SessionItem,
 } from './derive';
 import {
@@ -209,7 +209,12 @@ export function ProjectItem({ ctx, project: p, banded }: { ctx: Ctx; project: Pr
   const scoped = showWorktrees ? scopeWorktrees({ ...scopeOf(ctx.m, ctx.ui), project: p, worktrees }) : [];
   const listed = narrowed ? scoped.filter((wt) => narrowed.worktrees.has(wt.worktreeName)) : scoped;
   const forced = !!ctx.tf.match?.forced.projects.has(p.name);
-  const open = openUnder(ctx.tf, `p:${p.name}`, forced, !ctx.ui.collapsedProjects.includes(p.name));
+  // Unscoped and unfiltered: a filter changes what is listed, not whether the project has a worktree or a session.
+  // Any worktree counts, so only the main checkout's sessions need counting.
+  const hasContent = projectHasContent(p, sessionsTotal({ key: p.name, liveInstances: direct, summary: p.sessions }, sessionsCache));
+  const open = openUnder(ctx.tf, `p:${p.name}`, forced, projectOpenOf({
+    opened: ctx.ui.openedProjects.includes(p.name), collapsed: ctx.ui.collapsedProjects.includes(p.name), hasContent,
+  }));
   const toggle = foldUnder(ctx.tf, `p:${p.name}`, forced, () => setProjectOpen(p.name, !open));
   const data = useSessionRows({ ctx, project: p.name, worktreeName: null, liveInstances: direct, load: open && showSessions });
   const rollup = addRollups([

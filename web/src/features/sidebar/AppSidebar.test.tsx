@@ -60,7 +60,7 @@ beforeEach(() => {
   resumeSession.mockReset();
   removeWorktree.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'conductors' });
   seed();
 });
@@ -143,6 +143,7 @@ describe('AppSidebar', () => {
 
   it('lists workspaces and projects, loads a place\'s sessions lazily, and ⋮ → New session opens the spawn dialog', async () => {
     uiStore.set({ lens: 'projects' });
+    sidebarStore.set({ openedProjects: ['web'] });
     loadSessions.mockResolvedValue([{ sessionId: 'disk1', firstPrompt: 'From disk', lastActivity: Date.now() }]);
     seed({
       workspaces: ['Acme'],

@@ -132,7 +132,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
   uiStore.set({ lens: 'projects' });
   seed();
 });
@@ -455,7 +455,7 @@ describe('idle chips and spawn history', () => {
 
   it("a live conductor's selection adds its idle projects as bare rows beside its live ones", async () => {
     // Invariant: a live owner's filter lists its live places in full and its idle chips bare, with no empty-project hint.
-    sidebarStore.set({ expandedWorktrees: [] });
+    sidebarStore.set({ expandedWorktrees: [], openedProjects: ['idle'] });
     seedFleet(fleet());
     renderSidebar();
     await settle();

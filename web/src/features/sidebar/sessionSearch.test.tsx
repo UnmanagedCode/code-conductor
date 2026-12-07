@@ -41,7 +41,7 @@ beforeEach(() => {
   invalidateSessions();
   resetTextFilter();
   resetSessionSearch();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
 });
 afterEach(() => { vi.useRealTimers(); });

@@ -48,7 +48,7 @@ function seed(over: Partial<ReturnType<typeof appStore.get>> = {}) {
 
 beforeEach(() => {
   localStorage.clear();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   seed();
 });
 afterEach(() => {

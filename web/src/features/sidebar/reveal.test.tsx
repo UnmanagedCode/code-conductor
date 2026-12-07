@@ -22,8 +22,8 @@ const selectInstance = vi.fn();
 vi.mock('@/app/controller', () => ({
   selectInstance: (...a: unknown[]) => selectInstance(...a),
   send: vi.fn(),
-  refreshProjects: vi.fn(),
-  refreshInstances: vi.fn(),
+  refreshProjects: vi.fn(async () => {}),
+  refreshInstances: vi.fn(async () => {}),
 }));
 const loadSessions = vi.fn((..._a: any[]): Promise<any[]> => Promise.resolve([]));
 const closeSession = vi.fn();
@@ -118,7 +118,7 @@ beforeEach(() => {
   loadSessions.mockReset().mockImplementation((...a: any[]) => Promise.resolve(DISK[a[1] ? `${a[0]}:${a[1]}` : a[0]] ?? []));
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
   setTopicsDoc({ topics: [], members: {} });
   scopeStore.set({ scope: 'all' });
   // An empty selection first: the reveal's module memory starts from "nothing selected".
@@ -439,6 +439,25 @@ describe('Projects lens', () => {
     expect(rowOf('d-main')).not.toBeNull();
     expect(projectChevron('hand').getAttribute('aria-expanded')).toBe('false');
     expect(sidebarStore.get().collapsedProjects).toEqual(['hand']);
+    expect(sidebarStore.get().openedProjects, 'the reveal lifts the close and records no open').toEqual([]);
+  });
+
+  it('a revealed project keeps following its sessions: it collapses once its last session goes', async () => {
+    // Invariant: a reveal only lifts an explicit close and pins nothing open, so the derived default still applies to the revealed project afterwards.
+    sidebarStore.set({ expandedWorkspaces: ['Acme', 'Ops'] });
+    seedFleet(pathWorld());
+    renderSidebar();
+    await settle();
+    expect(projectChevron('main').getAttribute('aria-expanded'), 'default open: it has sessions').toBe('true');
+    select('i-wa-main1');
+    await settle();
+    expect(sidebarStore.get().openedProjects).toEqual([]);
+    const emptied = pathWorld();
+    emptied.projects = emptied.projects.map((p: any) => (p.name === 'main' ? { ...p, sessions: { count: 0, archivedCount: 0, handCount: 0, lastActivity: 0 } } : p));
+    emptied.instances = emptied.instances.filter((i: any) => i.project !== 'main');
+    act(() => seedFleet(emptied));
+    await settle();
+    expect(projectChevron('main').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('the reveal persists the workspace itself, even when it is already open', async () => {

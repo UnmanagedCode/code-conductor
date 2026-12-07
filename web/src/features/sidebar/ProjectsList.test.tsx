@@ -91,7 +91,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
   seed();
   closeDialog('workspace');
@@ -321,7 +321,7 @@ describe('Projects tree', () => {
   it('every project row carries a chevron and a slot: commit history for a git repo, a static folder otherwise', () => {
     // Invariant: one row grammar: each project row folds, and its slot holds the commit-history button or a plain folder.
     const sessions = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
-    sidebarStore.set({ expandedWorkspaces: ['W'] });
+    sidebarStore.set({ expandedWorkspaces: ['W'], openedProjects: ['none'] });
     seed({
       workspaces: ['W'],
       projects: [
@@ -391,8 +391,9 @@ describe('Projects tree', () => {
     expect(el('[data-project="next"]').querySelector('[data-note]')).toBeNull();
   });
 
-  it('a project with no sessions and no worktrees still shows the empty hint', () => {
+  it('an opened project with no sessions and no worktrees shows the empty hint', () => {
     // Invariant: the empty hint renders without the caret slot.
+    sidebarStore.set({ openedProjects: ['p'] });
     seed({ projects: [proj('p')] });
     renderSidebar();
     expect(el('[data-project="p"]').textContent).toContain('No sessions yet');
@@ -736,5 +737,94 @@ describe('Other projects section', () => {
     expect(document.querySelector('[data-section-rule]')).toBeNull();
     expect(document.querySelector('[data-project-row="binary-ninja"]')).not.toBeNull();
     expect(document.querySelector('[data-project-row="zeta"]')).not.toBeNull();
+  });
+});
+
+describe('Project row default fold', () => {
+  const some = { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 };
+  const expanded = (name: string) => projectChev(name).getAttribute('aria-expanded');
+
+  it('a project with no worktree and no session is collapsed by default; any worktree or session opens it', async () => {
+    // Invariant: an untoggled row is open exactly when the project has a worktree or counts a non-archived session in its main checkout.
+    loadSessions.mockResolvedValue([disk('s', 'one row')]);
+    seed({ projects: [
+      proj('empty'),
+      proj('main', { sessions: some }),
+      proj('viaWt', { worktrees: [wt('w', { sessions: { count: 1, lastActivity: 1 } })] }),
+      proj('bareWt', { worktrees: [wt('w')] }),
+      proj('archived', { sessions: { count: 0, archivedCount: 1, handCount: 0, lastActivity: 0 } }),
+      proj('archivedWt', { worktrees: [wt('a', { sessions: { count: 0, archivedCount: 1, lastActivity: 0 } })] }),
+    ] });
+    renderSidebar();
+    await settle();
+    expect([expanded('empty'), expanded('main'), expanded('viaWt')]).toEqual(['false', 'true', 'true']);
+    // A worktree with no session, or only archived ones, still opens its project.
+    expect([expanded('bareWt'), expanded('archivedWt')]).toEqual(['true', 'true']);
+    // Archived sessions in the main checkout are not in the row's count and there is no worktree: collapsed.
+    expect(expanded('archived')).toBe('false');
+    expect(el('[data-project-empty]')).toBeNull();
+    expect(el('[data-worktree-row="w"]'), 'positive control: the open project lists its worktree').not.toBeNull();
+  });
+
+  it('an explicit toggle wins over both defaults and survives the session count changing', async () => {
+    // Invariant: a row the user toggled keeps that state whatever the derived default becomes.
+    seed({ projects: [proj('empty'), proj('full', { sessions: some })] });
+    renderSidebar();
+    await settle();
+    fireEvent.click(projectChev('empty'));
+    fireEvent.click(projectChev('full'));
+    expect([expanded('empty'), expanded('full')]).toEqual(['true', 'false']);
+    expect(sidebarStore.get().openedProjects).toEqual(['empty']);
+    expect(sidebarStore.get().collapsedProjects).toEqual(['full']);
+    act(() => appStore.set({ projects: [proj('empty', { sessions: some }), proj('full')] }));
+    expect([expanded('empty'), expanded('full')]).toEqual(['true', 'false']);
+    fireEvent.click(projectChev('full'));
+    expect(sidebarStore.get().openedProjects.sort()).toEqual(['empty', 'full']);
+    expect(sidebarStore.get().collapsedProjects).toEqual([]);
+  });
+
+  it('removing the last worktree of an otherwise empty, untouched project collapses it, and adding one opens it', async () => {
+    // Invariant: the worktree arm of the default is derived live, like the session arm.
+    seed({ projects: [proj('p', { worktrees: [wt('w')] })] });
+    renderSidebar();
+    await settle();
+    expect(expanded('p')).toBe('true');
+    act(() => appStore.set({ projects: [proj('p')] }));
+    expect(expanded('p')).toBe('false');
+    act(() => appStore.set({ projects: [proj('p', { worktrees: [wt('w')] })] }));
+    expect(expanded('p')).toBe('true');
+    expect(sidebarStore.get().openedProjects).toEqual([]);
+  });
+
+  it('an untoggled project opens when a session appears and closes when its last one goes', async () => {
+    // Invariant: the default is derived on every render, not recorded.
+    seed({ projects: [proj('p')] });
+    renderSidebar();
+    await settle();
+    expect(expanded('p')).toBe('false');
+    act(() => appStore.set({ instances: [inst({ sessionId: 'live', project: 'p' })] }));
+    expect(expanded('p')).toBe('true');
+    expect(el('[data-session-row="live"]')).not.toBeNull();
+    act(() => appStore.set({ instances: [] }));
+    expect(expanded('p')).toBe('false');
+    expect(sidebarStore.get().openedProjects).toEqual([]);
+    expect(sidebarStore.get().collapsedProjects).toEqual([]);
+  });
+
+  it('an owner filter that lists a project through a chip does not collapse it for want of scoped sessions', async () => {
+    // Invariant: the default reads the project's own per-place counts, not the rows the owner filter lists: `alpha` is listed as a bare chip, its scoped count is empty and its unscoped count is not.
+    seed({
+      projects: [proj('alpha', { sessions: some })],
+      instances: [inst({ sessionId: 'O', project: '.conduct' })],
+      conductorSpawns: { O: [{ project: 'alpha', lastSpawnAt: '2026-01-01T00:00:00Z', worktrees: [] }] },
+    });
+    // After the seed: the filter falls back to All the moment its owner is not offered.
+    sidebarStore.set({ filter: 'O' });
+    renderSidebar();
+    await settle();
+    expect(sidebarStore.get().filter, 'fixture: O is an offered owner, so the filter did not fall back to All').toBe('O');
+    expect(el('[data-project="alpha"]'), 'fixture: the filter lists alpha').not.toBeNull();
+    expect(el('[data-project="alpha"] [data-place], [data-project="alpha"] [data-session-row]'), 'alpha lists no session under this owner').toBeNull();
+    expect(expanded('alpha')).toBe('true');
   });
 });

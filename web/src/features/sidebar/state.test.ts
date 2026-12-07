@@ -17,7 +17,7 @@ import * as controller from '@/app/controller';
 import { emit } from '@/app/events';
 import { archiveSession, closeSession } from '@/app/sessionActions';
 import { appStore } from '@/state/app';
-import { sessionsCache } from './state';
+import { sessionsCache, setProjectOpen, sidebarStore } from './state';
 
 function reseed() {
   sessionsCache.clear();
@@ -60,5 +60,16 @@ describe('session-list cache', () => {
     reseed();
     emit('sessionsStale', null);
     expect(keys()).toEqual([]);
+  });
+});
+
+describe('setProjectOpen', () => {
+  // Invariant: a project's explicit choice lives in exactly one of the two lists.
+  it('records an open or a close in one list and removes it from the other', () => {
+    sidebarStore.set({ openedProjects: [], collapsedProjects: [] });
+    setProjectOpen('p', true);
+    expect([sidebarStore.get().openedProjects, sidebarStore.get().collapsedProjects]).toEqual([['p'], []]);
+    setProjectOpen('p', false);
+    expect([sidebarStore.get().openedProjects, sidebarStore.get().collapsedProjects]).toEqual([[], ['p']]);
   });
 });

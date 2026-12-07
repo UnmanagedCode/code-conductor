@@ -102,6 +102,14 @@ export function sessionsTotal(
   return onDisk + extra;
 }
 
+/** Whether a project lists anything: a worktree, or a session in its main checkout (`mainTotal`, from `sessionsTotal`). Any worktree's sessions imply the worktree. */
+export const projectHasContent = (project: Project, mainTotal: number) =>
+  (Array.isArray(project.worktrees) && project.worktrees.length > 0) || mainTotal > 0;
+
+/** A project row's fold: the user's explicit choice, else open exactly when the project has a worktree or a session. */
+export const projectOpenOf = ({ opened, collapsed, hasContent }: { opened: boolean; collapsed: boolean; hasContent: boolean }) =>
+  collapsed ? false : opened ? true : hasContent;
+
 export const hasHandSession = ({ liveInstances, summary }: { liveInstances: Instance[]; summary?: { handCount?: number } | null }) =>
   (summary?.handCount ?? 0) > 0 || liveInstances.some((i) => !i.conducted);
 
