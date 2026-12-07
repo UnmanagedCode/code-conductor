@@ -1112,7 +1112,66 @@ test('stop-resume: an internal prompt during the wait window is NOT queued and d
   // It resumes/steers normally: not queued, and it fell through to a real turn.
   assert.equal(inst._overageQueue.length, 0, 'internal prompt not queued');
   assert.equal(evs.some(e => e.kind === 'overage_message_queued'), false, 'no queued event for internal');
+  // It reached the manager's user_prompt handler (not queued) and left the resume armed.
+  assert.equal(ctx.instances._autoResumeTimers.has(inst.id), true, 'deadline survives the internal prompt');
+  assert.notEqual(inst.autoResumeAt, null, 'badge survives');
+  assert.equal(inst.autoStoppedForOverage, true, 'mark survives');
   await waitFor(() => evs.some(e => e.kind === 'user_echo' && e.text === 'internal wake'));
+});
+
+// Invariant: a NON-internal prompt that reaches the manager's user_prompt handler
+// cancels the session's armed auto-resume deadline; an internal one leaves it.
+// Armed through the manager's own `_armAutoResume` with the mark flag clear — the
+// only armed state the prompt() queue intercept lets a human prompt through (it
+// queues whenever `autoStoppedForOverage && autoResumeAt`; spawn()'s per-spawn reset
+// leaves a relaunched session's deadline armed in this unmarked state). No global
+// window, so the gate is inactive. resetsAt is far out so the sweep never fires it.
+test('user_prompt relay: an armed deadline survives an internal prompt and a human prompt cancels it', async () => {
+  await boot(scenario([RESULT]), 'stop-resume');
+  const inst = await spawnIdle();
+  const evs = collect(inst);
+  inst._overageResetsAt = nowSec() + 3600;
+  ctx.instances._armAutoResume(inst);
+  assert.equal(ctx.instances._autoResumeTimers.has(inst.id), true, 'premise: deadline armed');
+  assert.equal(inst._overageGate().active, false, 'premise: gate inactive');
+
+  await inst.prompt('internal wake', [], { internal: true });
+  assert.equal(ctx.instances._autoResumeTimers.has(inst.id), true, 'internal prompt keeps the deadline');
+  assert.notEqual(inst.autoResumeAt, null, 'internal prompt keeps the badge');
+  await waitFor(() => evs.some(e => e.kind === 'turn_end') && inst.status === 'idle');
+
+  await inst.prompt('human takes over');
+  assert.equal(ctx.instances._autoResumeTimers.has(inst.id), false, 'human prompt cancelled the deadline');
+  assert.equal(inst.autoResumeAt, null, 'badge cleared');
+  assert.equal(evs.some(e => e.kind === 'overage_message_queued'), false, 'premise: delivered, not queued');
+  await waitFor(() => evs.some(e => e.kind === 'user_echo' && e.text === 'human takes over'));
+});
+
+// Invariant: a human prompt to a session the stop-resume trip marked mid-turn —
+// gate inactive (past resetsAt), deadline not armed until the idle transition —
+// takes over: the user_prompt handler lifts the global lockout (`_clearOverage`)
+// and cancels the pending resume (`_cancelAutoResume` clears the mark, so the idle
+// transition arms nothing). Read synchronously inside the prompt call: the past
+// resetsAt also schedules a 0 ms lockout release that would clear `_overageActive`
+// on its own a tick later.
+test('user_prompt relay: a human prompt after a mid-turn stop-resume trip takes over', async () => {
+  await boot(scenario([overageEvent({ resetsAt: nowSec() - 100 }), RESULT]), 'stop-resume');
+  const inst = await spawnIdle();
+  setResumeUsage(OVER);
+  let seen = null;
+  // Registered after the manager's own `overage` listener (wired at create), so it
+  // runs once the trip has routed, still inside the turn.
+  inst.once('overage', () => {
+    const before = { status: inst.status, marked: inst.autoStoppedForOverage, armedAt: inst.autoResumeAt,
+      active: ctx.instances._overageActive, gate: inst._overageGate().active };
+    inst.prompt('human takes over').catch(() => {});
+    seen = { before, after: { marked: inst.autoStoppedForOverage, active: ctx.instances._overageActive } };
+  });
+  inst.prompt('go');
+  await waitFor(() => seen !== null);
+  assert.deepEqual(seen.before, { status: 'turn', marked: true, armedAt: null, active: true, gate: false },
+    'premise: tripped and marked mid-turn, lockout active, gate inactive, nothing armed');
+  assert.deepEqual(seen.after, { marked: false, active: false }, 'the human prompt took over');
 });
 
 test('stop-resume: queued attachments are concatenated into the single resume prompt', async () => {
