@@ -8,6 +8,7 @@ import { ApiError, apiFetch } from '@shared/http';
 import { appStore } from '@/state/app';
 import { lensAllowed } from '@/state/embed';
 import { on } from '@/app/events';
+import { refreshProjects } from '@/app/controller';
 import { deriveConductors, isLiveStatus } from '@shared/conductors';
 import type { Instance } from '@/state/types';
 import { placeKeyOf, revealTarget, topicReveal, type RevealTarget } from './derive';
@@ -110,10 +111,20 @@ function tryRevealSession() {
   }
   const { sid, project, worktree } = diskTarget;
   // On a cold sidebar the project list has not landed: stay pending, the list's arrival retries.
-  const listed = appStore.get().projects.find((p) => p.name === project);
-  if (!listed) return;
+  if (!appStore.get().projects.some((p) => p.name === project)) return;
   pendingSid = null;
   diskTarget = null;
+  // The row shows only while its project counts the session, and the summary may predate it (a session cc did not
+  // spawn): read the list again before deciding, so the default opens the row and nothing is recorded as the user's.
+  void refreshProjects()
+    .catch((e) => console.warn('refreshProjects before a reveal failed:', e))
+    .then(() => openDiskRow(sid, project, worktree));
+}
+
+/** Opens what holds the on-disk session `sid` and scrolls to its row, from the project list as it now stands. */
+function openDiskRow(sid: string, project: string, worktree: string | null) {
+  const listed = appStore.get().projects.find((p) => p.name === project);
+  if (!listed) return;
   if (typeof listed.workspace === 'string' && listed.workspace.trim()) setWorkspaceOpen(listed.workspace.trim(), true);
   clearProjectClose(project);
   if (worktree) setWorktreeOpen(placeKeyOf(project, worktree), true);

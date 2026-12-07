@@ -813,15 +813,18 @@ describe('Project row default fold', () => {
 
   it('an owner filter that lists a project through a chip does not collapse it for want of scoped sessions', async () => {
     // Invariant: the default reads the project's own per-place counts, not the rows the owner filter lists: `alpha` is listed as a bare chip, its scoped count is empty and its unscoped count is not.
-    sidebarStore.set({ filter: 'O' });
     seed({
       projects: [proj('alpha', { sessions: some })],
-      instances: [inst({ id: 'o', sessionId: 'O', project: 'other' })],
+      instances: [inst({ sessionId: 'O', project: '.conduct' })],
       conductorSpawns: { O: [{ project: 'alpha', lastSpawnAt: '2026-01-01T00:00:00Z', worktrees: [] }] },
     });
+    // After the seed: the filter falls back to All the moment its owner is not offered.
+    sidebarStore.set({ filter: 'O' });
     renderSidebar();
     await settle();
+    expect(sidebarStore.get().filter, 'fixture: O is an offered owner, so the filter did not fall back to All').toBe('O');
     expect(el('[data-project="alpha"]'), 'fixture: the filter lists alpha').not.toBeNull();
+    expect(el('[data-project="alpha"] [data-place], [data-project="alpha"] [data-session-row]'), 'alpha lists no session under this owner').toBeNull();
     expect(expanded('alpha')).toBe('true');
   });
 });

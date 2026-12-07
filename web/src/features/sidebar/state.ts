@@ -29,7 +29,7 @@ function saveList(key: string, list: string[]) {
 }
 
 export type SidebarUi = {
-  /** Projects-lens project rows the user closed. An untoggled row is open when it has sessions (`projectOpenOf`). */
+  /** Projects-lens project rows the user closed. An untoggled row is open when it has a worktree or a session (`projectOpenOf`). */
   collapsedProjects: string[];
   /** Projects-lens project rows the user opened, so an empty project stays open. */
   openedProjects: string[];
@@ -71,7 +71,7 @@ export function setProjectOpen(project: string, open: boolean) {
     openedProjects: toggleIn(s.openedProjects, project, open),
   }));
 }
-/** Drops a project's explicit close, so its row follows the default again (open while it has sessions). */
+/** Drops a project's explicit close, so its row follows the default again (open while it has a worktree or a session). */
 export function clearProjectClose(project: string) {
   sidebarStore.set((s) => ({ collapsedProjects: toggleIn(s.collapsedProjects, project, false) }));
 }

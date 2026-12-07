@@ -147,6 +147,8 @@ describe('a disk-only project session (C1)', () => {
     'GET /api/sessions/DISK1/locate': () => ({ json: { project: 'solo', worktreeName: 'solo-a', archived: false } }),
     'GET /api/projects/solo/worktrees/solo-a/sessions': () => ({ json: [{ sessionId: 'DISK1', firstPrompt: 'exited worker', lastActivity: 1 }] }),
     'GET /api/projects/solo/sessions': () => ({ json: [] }),
+    // Last: routes match by prefix, first hit.
+    'GET /api/projects': () => ({ json: diskFleet().projects }),
   };
 
   it('is revealed in the Projects lens: its workspace, worktrees and sessions groups open, and the row is highlighted and scrolled to', async () => {
@@ -156,6 +158,27 @@ describe('a disk-only project session (C1)', () => {
     await settle();
     expect(isActive('DISK1')).toBe(true);
     expect(scrolled.mock.calls.map(([e]) => e)).toContain(rowOf('DISK1'));
+  });
+
+  it('a stale project summary does not hide it: the reveal re-reads the list, the row shows, and no open is recorded', async () => {
+    // Invariant: a disk reveal into a project whose summary still reads 0 reads the list again, so the default opens the row; the reveal records no open.
+    const stale = (): Fleet => ({ ...diskFleet(), projects: [proj('late', { isGitRepo: false })] });
+    const fresh = proj('late', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } });
+    const page = await mountPage('?view=sidebar', {
+      f: stale(),
+      lens: 'projects',
+      routes: {
+        'GET /api/sessions/LATE1/locate': () => ({ json: { project: 'late', worktreeName: null, archived: false } }),
+        'GET /api/projects/late/sessions': () => ({ json: [{ sessionId: 'LATE1', firstPrompt: 'host-named', lastActivity: 1 }] }),
+        'GET /api/projects': () => ({ json: [fresh] }),
+      },
+    });
+    await act(async () => { appStore.set({ projects: stale().projects }); });
+    expect(document.querySelector('[data-project-row="late"] > [data-chevron]')?.getAttribute('aria-expanded'), 'precondition: the stale summary leaves the row closed').toBe('false');
+    await activeSession(page, 'LATE1');
+    await settle();
+    expect(isActive('LATE1')).toBe(true);
+    expect(sidebarStore.get().openedProjects).toEqual([]);
   });
 
   it('a Conductors-only page has no row for it: nothing is highlighted, nothing is fetched, nothing throws', async () => {
