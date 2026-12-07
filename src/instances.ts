@@ -522,9 +522,10 @@ function forkNotBetweenTurns(): Error {
 export const PROMPT_NOT_PERSISTED = 'PROMPT_NOT_PERSISTED';
 
 export class Instance extends EventEmitter implements InstanceLike {
-  // All fields are assigned in the constructor below; `_mutating`,
-  // `_skipUsageSeed`, `_spawnArgv` and `_overageGate` are the ones the manager
-  // and later methods reassign.
+  // Every field is definite once constructed: a constant default is the
+  // field's initializer, anything else is assigned in the constructor below.
+  // `_mutating`, `_skipUsageSeed`, `_spawnArgv` and `_overageGate` are the
+  // ones the manager and later methods reassign.
   id: string;
   _launcher: LauncherLike;
   _platform: Platform;
@@ -555,7 +556,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `_conventionPluginDirs` is what the last launch() wrote there — the
   // `--plugin-dir` roots spawn() appends after `claudePluginDirs`.
   readonly _conventionSkillsDir: string | null;
-  _conventionPluginDirs: string[];
+  _conventionPluginDirs: string[] = [];
   // THE REDIRECTION, or null for a project on cc's own machine.
   //
   // A worker on a remote system runs the CLI locally but INSIDE A CHROOT onto
@@ -563,23 +564,23 @@ export class Instance extends EventEmitter implements InstanceLike {
   // boundary tool by tool is `Bash` (src/systems/toolRedirect.ts).
   // Its presence is what widens the injected hook surface, so it must be
   // attached before launch() — see attachRedirect.
-  _redirect: SessionRedirect | null;
+  _redirect: SessionRedirect | null = null;
   // The FUSE-union chroot this session's CLI runs inside, or null. Attached
   // beside the redirect and for the same reason: spawn() reads it to wrap the
   // launch, and every teardown path reads it to unmount.
-  _fuse: FuseSession | null;
+  _fuse: FuseSession | null = null;
   // What a relaunch needs — the system handle, the project's path on it — since
   // launch() runs long after create() resolved them.
-  _redirectPlacement: RedirectPlacement | null;
+  _redirectPlacement: RedirectPlacement | null = null;
   // The mirror advertisement this session was created under, or null for a
   // local one. Compared on every relaunch; see attachRedirect and launch().
-  _mirrorScope: MirrorScope | null;
+  _mirrorScope: MirrorScope | null = null;
   worktree: (WorktreeMeta & { postWorktreeCreate?: WorktreeHookResult }) | null;
   persistent: boolean;
   // A conductor from New conductor that has had no prompt yet (src/pristine.ts).
   // In memory only: a restart never carries one.
   pristine: boolean;
-  draftTitle: string | null;
+  draftTitle: string | null = null;
   conducted: boolean;
   callerInstanceId: string | null;
   // Public sessionId of the conductor that spawned this worker, resolved once at
@@ -595,20 +596,20 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The sticky ask this session is waiting on the user for (src/awaitingUser.ts),
   // hydrated from the transcript at launch and reduced from live events after.
   // Never set on a conducted worker; never persisted.
-  _awaitingUser: AskState;
+  _awaitingUser: AskState = null;
   // Live-only attention counters (summary(); read by shared/attention.ts). Never
   // hydrated and never reset, so a resume or a pre-launch listing cannot fake a
   // transition.
-  liveTurnEnds: number;
-  lastTurnError: boolean;
-  liveAsks: number;
+  liveTurnEnds: number = 0;
+  lastTurnError: boolean = false;
+  liveAsks: number = 0;
   _liveAsk: LiveAskFacts;
   debug: boolean;
-  debugDir: string | null;
-  _debugStreams: { stdin: WriteStream; stdout: WriteStream; stderr: WriteStream } | null;
+  debugDir: string | null = null;
+  _debugStreams: { stdin: WriteStream; stdout: WriteStream; stderr: WriteStream } | null = null;
   // The session's PERMANENT public id — the one and only handle that crosses an
   // API / MCP / WS / UI / persisted-store boundary, and the one summary() emits.
-  sessionId: string | null;
+  sessionId: string | null = null;
   // The CLI's OWN rotating session_id: what names the transcript file on disk and
   // what goes to `--resume` / `--session-id`. Confined to process launch and
   // transcript resolution, and DELIBERATELY absent from summary() — that absence
@@ -617,19 +618,19 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The two diverge from the first rotation onward. They are EQUAL only for a
   // session with no lineage row (the store's base case — see sessionLineage.ts),
   // where the public id simply is the first backing id.
-  backingSessionId: string | null;
+  backingSessionId: string | null = null;
   // Every backing id this session has run under, oldest first — the in-memory
   // mirror of its lineage row's segments (src/sessionLineage.ts). Held here so
   // prefix/exact resolution on the MCP hot path stays synchronous and store-free.
-  _segments: string[];
+  _segments: string[] = [];
   // Serialised chain for this instance's DURABLE lineage writes, plus the last
   // error one produced. A rotation observed in the stdout line loop is recorded
   // in memory immediately and its persist is kicked onto this chain in the same
   // tick — the earliest possible durability point, since the CLI has ALREADY
   // written the new transcript by the time we see its system/init. flushLineage()
   // is how a caller waits for it and learns whether it landed.
-  _lineageWrite: Promise<void>;
-  _lineageError: Error | null;
+  _lineageWrite: Promise<void> = Promise.resolve();
+  _lineageError: Error | null = null;
   // Non-null while a context rotation is IN FLIGHT on this instance — a managed
   // `/clear` renewal or a prune. ONE field answers "is a rotation happening here",
   // for both mechanisms and both readers: IdleSubscriptionHub defers its armed wake
@@ -641,7 +642,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // listener is registered BEFORE the renew controller's, so code reading
   // controller state instead consumes the wake on the ARMED turn_end, a turn
   // early.
-  _rotation: { reason: RotationMechanism; startedAt: number } | null;
+  _rotation: { reason: RotationMechanism; startedAt: number } | null = null;
   // TRUE for the whole renewal sequence: from `arm()` until the reseed prompt()
   // has actually been accepted. A SECOND flag rather than a wider `_rotation`,
   // because the two have genuinely different lifetimes and only their union is
@@ -655,7 +656,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   //   window kills the proc, and the reseed then 409s in prompt(): context
   //   cleared, handoff summary lost, conductor hearing only heartbeats. Which is
   //   exactly the outcome the interlock exists to prevent.
-  _renewing: boolean;
+  _renewing: boolean = false;
   // Idle-renewal nudge chain (src/idleRenewNudge.ts). A chain turn is the
   // nudge itself, or the `/clear` and reseed of a renewal a chain turn armed;
   // its end bumps no attention counter while awaitingUser state is still
@@ -664,9 +665,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // any real prompt() clears the turn's chain flag and the renewal latch.
   // `_renewalNudgeChain` is the pending renewal armed by a chain turn, latched at
   // each turn_end while renewalPending.
-  _turnNudgeChain: boolean;
-  _lastTurnEndNudgeChain: boolean;
-  _renewalNudgeChain: boolean;
+  _turnNudgeChain: boolean = false;
+  _lastTurnEndNudgeChain: boolean = false;
+  _renewalNudgeChain: boolean = false;
   // Event-log attribution (src/mcp/sessionRecorder.ts). `_sessionOpen`: a launch
   // was announced and its exit edge has not fired. `_exitActor`: who commanded
   // the coming exit (kill/remove), else `system`. `_turnActor`: who prompted the
@@ -678,7 +679,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // (+Infinity when it named no reset; 0 once one reports none). The only
   // server-side record of overage under `onOverage: 'none'`, read by the
   // idle-renewal nudge, which must not send into an overage-TTL cache.
-  _overageReportedUntilMs: number;
+  _overageReportedUntilMs: number = 0;
   // TRUE while this instance is between an old proc (killed, or already dead)
   // and the confirmed launch() that replaces it. Opened by the relaunch window
   // (_beginRelaunch: rewind, prune, restart model switch) and by
@@ -691,53 +692,122 @@ export class Instance extends EventEmitter implements InstanceLike {
   // path both key off; widening that union would make a rewind/respawn
   // collision misreport as "a context renewal is in progress" and would wire
   // an unrelated wake path these operations were never meant to arm.
-  _relaunching: boolean;
+  _relaunching: boolean = false;
   // The pending context chip (see src/contextChip.ts): dropped when the session
   // really ends — a dead status outside a relaunch window — and kept across one.
   readonly contextChip = new ContextChipSlot(c => this.emit('chip', c));
   // The last COMPLETED rotation. Pinning the public id hides that a rotation
   // happened at all, so these are the tell; summary() / CONDUCTOR_VIEW_KEYS surface them.
-  lastRotatedAt: number | null;
-  rotationReason: RotationMechanism | null;
-  pid: number | null;
-  status: string;
-  lastResponseAt: number | null;
+  lastRotatedAt: number | null = null;
+  rotationReason: RotationMechanism | null = null;
+  pid: number | null = null;
+  status: string = 'idle';
+  // Wall-clock time of the last turn_end (the last completed assistant response).
+  lastResponseAt: number | null = null;
   createdAt: number;
-  proc: LaunchedProc | null;
+  proc: LaunchedProc | null = null;
   // Resolved by the CURRENT launch's terminal latch — 'exit' OR 'close',
   // whichever arrives first. kill() awaits THIS, never a raw 'exit': a child
   // whose spawn FAILED emits 'error' then 'close' and never exits at all
   // Non-nullable so kill() needs no fallback branch.
-  _procEnded: Promise<void>;
+  _procEnded: Promise<void> = Promise.resolve();
   parser: Parser;
   ring: EventLog;
-  _userEchoCount: number;
-  _turnStarts: number;
+  // Absolute LIVE ordinal of the next outer user_echo, stamped onto the event
+  // as `userIndex` in _emitUi. Within one segment it counts exactly the
+  // events that correspond 1:1 to `isPureUserPromptLine` jsonl lines (the
+  // rewind/fork anchor), so the index stays correct even after the ring trims
+  // away early bubbles — the client must NOT derive it by counting rendered
+  // bubbles. It runs on across a live rotation, where fork/rewind translate it
+  // into the new file (_fileOrdinalFor). Reset alongside the ring in
+  // _wipeForResume (replay recounts from 0).
+  _userEchoCount: number = 0;
+  // Transitions INTO 'turn' (_setStatus), prompted or not; never reset. Lets
+  // the whole-session fork tell whether any turn started during its read
+  // (Instance.forkAtTip) — a status re-check misses one that also ended.
+  _turnStarts: number = 0;
   _questionAnswers: QuestionAnswerCorrelator;
-  _liveThinkingTokens: number | null;
-  _lastContextUsage: Usage | null;
+  // Ephemeral live thinking-token estimate for the OPEN thinking block, or
+  // null when none is streaming. The per-token system/thinking_tokens events
+  // are never retained in the ring (see EventLog.push), so this O(1)
+  // last-value-wins state lets a fresh subscriber's snapshot carry the
+  // CURRENT count alongside the coalesced partial thinking text. Cleared when
+  // the block closes; a closed block that had text replays it (and finalizes
+  // to a char count), while a closed REDACTED block keeps the final estimate
+  // on its ring slot (see _emitUi). Reset on resume (see _wipeForResume).
+  _liveThinkingTokens: number | null = null;
+  // Last observed message_start.usage, or context_usage.usage on a backend
+  // whose message_start is all-zero — the current context-size reading that
+  // drives the header's ctx chip. Held as O(1) state because the ring is NOT a
+  // reliable carrier: the snapshot tail is capped and its start snaps FORWARD
+  // past any open block (snapshotTail → snapStartToQuiescent), so a turn whose
+  // final text block runs longer than the tail pushes every message_start below
+  // the window and a re-subscribing client would rebuild an empty tracker
+  // (`ctx —`). A backend that answers in one long unbroken text block hits that
+  // routinely. Unlike _liveThinkingTokens this deliberately SURVIVES turn_end —
+  // it's last-value-wins for the life of the process. Cleared only through
+  // _dropContextReading, whose call sites are listed there; a fork or a
+  // resume-after-restart needs none, since each builds a NEW Instance that
+  // starts here at null (and a fork must leave the parent's value alone —
+  // that session continues).
+  _lastContextUsage: Usage | null = null;
   _callUsage: CallUsageTracker;
   _cacheEstimate: CacheEstimator;
-  _pending: Map<string, PendingRequest>;
+  _pending: Map<string, PendingRequest> = new Map<string, PendingRequest>();
   _hooks: HookBroker;
   _readNudge: ConductorReadNudge | null;
   _toolNudges: PendingToolNudges;
-  _stderr: string;
-  lastExit: ExitCause | null;
-  _lastLeafUuid: string | null;
+  _stderr: string = '';
+  // Set by _handleExit when the CLI exits on its own; reset per launch.
+  lastExit: ExitCause | null = null;
+  _lastLeafUuid: string | null = null; // for last-prompt jsonl marker
   _planFiles: PlanFileTracker;
-  firstPrompt: string | null;
-  title: string | null;
-  turnEndSeq: number;
-  viewedSeq: number;
-  autoApprovePlan: boolean;
-  playbookEnforcement: PlaybookEnforcement;
-  interrupting: boolean;
+  // Cached first user-prompt head (firstPromptHead, the same rule as
+  // readFirstPrompt in projects.ts). Surfaced via summary() so the sidebar
+  // can label a live normal session's row — those rows don't read the jsonl,
+  // so without this they'd stay as "(new session)" forever.
+  firstPrompt: string | null = null;
+  // Custom human-readable label set via the ⋮ menu's Rename session
+  // action. When set, the sidebar + header render this in place of the
+  // first-prompt preview. Loaded from the session's record in the session
+  // store after sessionId is known; mutated by setTitle() from the PUT
+  // /api/sessions/:sid/title route.
+  title: string | null = null;
+  // In-memory mirror of the session record's turn marks (sessionStore.ts
+  // getTurnMarks): unread ⇔ turnEndSeq > viewedSeq. Written only through
+  // setTurnMarks — by the turn_end store write, the resume hydrate and the
+  // POST /api/sessions/:sid/viewed route.
+  turnEndSeq: number = 0;
+  viewedSeq: number = 0;
+  // When true and the instance is in plan mode, an incoming
+  // plan_request is auto-approved server-side (mode flip + approval
+  // prompt) without waiting for a client click. Lives on the server so
+  // the auto-approve fires regardless of which tab/session is in
+  // focus, or whether any client is even connected.
+  autoApprovePlan: boolean = false;
+  // How hard this session's playbook is enforced at the MCP boundary, read by
+  // src/mcp/playbookGate.ts. Only meaningful on a CONDUCTOR — the gate scopes
+  // itself with isConductorInstance, so the field is simply never read on any
+  // other instance. The last-resort fallback only: a conductor spawned through
+  // Manager._doCreate takes the persisted Settings default (or the caller's
+  // explicit value) before it launches.
+  playbookEnforcement: PlaybookEnforcement = DEFAULT_PLAYBOOK_ENFORCEMENT;
+  // Transient flag layered on top of `status: 'turn'`: set true when a SOFT
+  // (deferred) interrupt is ARMED and the abort has not fired yet; cleared
+  // automatically by _setStatus on any exit from `turn` (turn_end → idle,
+  // crash, exit). Drives the "stopping…" marker + the "Interrupt now"
+  // escalate affordance.
+  interrupting: boolean = false;
   _quiescence: QuiescenceScan;
-  _interruptArmed: boolean;
-  _interruptFired: boolean;
-  _interruptArmSeq: number;
-  _interruptDeadline: ReturnType<typeof setTimeout> | null;
+  _interruptArmed: boolean = false;
+  _interruptFired: boolean = false;
+  // Arm-time snapshot of _quiescence.boundarySeq. The fire predicate reads
+  // boundaries crossed SINCE the arm, which is the only way an abort can
+  // notice a block being retired by the next block's key (parser.ts, path 2)
+  // — that retire is the same event that opens the next block, so `empty`
+  // never reads true on such a stream.
+  _interruptArmSeq: number = 0;
+  _interruptDeadline: ReturnType<typeof setTimeout> | null = null;
   // This turn was FORCE-aborted (partial output, work discarded). Read by
   // IdleSubscriptionHub at turn_end so an owner is told the turn was interrupted
   // rather than finished. Set in interrupt({force:true}) — the one chokepoint both
@@ -745,72 +815,248 @@ export class Instance extends EventEmitter implements InstanceLike {
   // can forget it. Deliberately NOT cleared on a turn start inside _setStatus: the
   // turn_end that reads it fires AFTER _setStatus('idle'), and a deferred wake may
   // not read it until a later turn_end still belonging to the same abort.
-  _turnForceAborted: boolean;
-  pendingPrefill: string | null;
-  _drainTimer: NodeJS.Timeout | null;
-  _drainListener: ((ev: UiEvent) => void) | null;
-  _exitSuppressed: boolean;
-  _killing: boolean;
+  _turnForceAborted: boolean = false;
+  // Fork drops the dropped user prompt here so it can ride the new
+  // instance's first `snapshot` frame as `droppedText` — the inline
+  // analogue of rewind's `reset_snapshot` droppedText. Consumed once by
+  // the wsHub subscribe handler (consumePrefill), so a later re-subscribe
+  // never re-prefills and clobbers the user's edits.
+  pendingPrefill: string | null = null;
+  // Post-hard-abort drain window: timer handle + listener for killing
+  // spurious turns the CLI starts from its leftover input queue after a
+  // hard abort. Both null when the window is closed. See _openDrainWindow.
+  _drainTimer: NodeJS.Timeout | null = null;
+  _drainListener: ((ev: UiEvent) => void) | null = null;
+  // Set true by the resume-restart path before SIGKILL so _handleExit
+  // skips _archiveSession() — a normal session must stay unarchived to be
+  // resumed on the next boot — and by the relaunch window. Never persisted.
+  _exitSuppressed: boolean = false;
+  // Set true at the top of kill() so _handleExit can tell a COMMANDED
+  // teardown (user kill, project delete, shutdown, rewind — all route
+  // through kill()) from a spontaneous crash, and not mislabel the former
+  // as a substitution-backend launch failure. Reset to false on every spawn().
+  _killing: boolean = false;
   // Set when a commanded stop interrupted a busy turn: that turn's turn_end is
   // not a turn finishing. Reset on every spawn().
-  _stopInterruptedTurn: boolean;
-  autoStoppedForOverage: boolean;
-  autoResumeAt: number | null;
-  _overageResetsAt: number | null;
-  _overageHandled: boolean;
-  _overageWasStopped: boolean;
-  _overageWasIdleParked: boolean;
-  _overageResumeFiring: boolean;
-  _overageDroppedCallbacks: boolean;
-  _overageUnarmedWorkers: boolean;
-  _overageStoppedUnarmed: boolean;
-  _overageQueue: OverageQueueItem[];
+  _stopInterruptedTurn: boolean = false;
+  // Auto-stop / auto-resume on overage state. `autoStoppedForOverage` is
+  // set true when an `onOverage: 'stop-resume'` overage event soft-interrupts
+  // the turn; the manager arms a per-session resume timer on the next idle
+  // transition and stamps `autoResumeAt` (epoch SECONDS) for the UI badge.
+  // `_overageResetsAt` carries the reset time from the rate_limit_event to
+  // the manager's arm step; `_overageHandled` is a one-shot guard so repeated
+  // rate_limit_events don't re-trigger. All reset on (re)spawn.
+  autoStoppedForOverage: boolean = false;
+  autoResumeAt: number | null = null;
+  _overageResetsAt: number | null = null;
+  _overageHandled: boolean = false;
+  // True when this session was genuinely stopped MID-WORK by a direct interrupt.
+  // A resume-preamble selector resolved by `overageResumeKind`
+  // (src/overageResume.ts): this flag → AUTO_RESUME_TEXT ("continue where you left
+  // off"); `_overageWasIdleParked` below → IDLE_PARKED_RESUME_TEXT; neither →
+  // the softened queued-only line. Reset on (re)spawn; persisted across a
+  // resume-restart.
+  _overageWasStopped: boolean = false;
+  // True when the overage stop found this session ALREADY IDLE: nothing of its own
+  // was interrupted, so neither "continue where you left off" nor the queued-only
+  // line is true for it — it gets IDLE_PARKED_RESUME_TEXT. A selector of the
+  // resume preamble (src/overageResume.ts → overageResumeKind). Reset on (re)spawn;
+  // persisted across a resume-restart.
+  _overageWasIdleParked: boolean = false;
+  // Set for the duration of the auto-resume's OWN send: that prompt is the one turn
+  // allowed to start inside a still-active lockout, so it is exempted from
+  // _guardOverageTurnStart. The FLAG is the mechanism, deliberately — whether the
+  // lockout is still live at that turn_start depends on the interleaving (see
+  // OverageResumeController.run), so a check on the gate or the parked count would
+  // pass only sometimes.
+  _overageResumeFiring: boolean = false;
+  // Two INDEPENDENT facts a stopped conductor's resume prompt must carry, each
+  // gated on its own flag because either can hold without the other: a callback
+  // can be severed with no un-armed worker (it was waiting on a session it does
+  // not own), and a worker can be stopped un-armed with no callback pending. One
+  // flag for both would make the other clause assert something that did not
+  // happen. Read by buildConductorResumePreamble (src/overageResume.ts).
+  _overageDroppedCallbacks: boolean = false;
+  _overageUnarmedWorkers: boolean = false;
+  // Set on a WORKER the overage stop left un-armed: its conductor is the sole
+  // driver, so this session must neither self-resume nor queue sends behind a
+  // resume it will never get. prompt() refuses instead — see the overage intercept.
+  _overageStoppedUnarmed: boolean = false;
+  // Messages typed while auto-stopped-and-armed for overage resume are
+  // QUEUED here (entries `{text, attachments, ts}`) instead of resuming the
+  // still-throttled session; the auto-resume delivers them as one combined
+  // prompt when the window-reset deadline fires. Reset on (re)spawn and
+  // cleared on cancel/flush. Persisted across a resume-restart.
+  _overageQueue: OverageQueueItem[] = [];
   // Steers waiting for a block-edge stop to complete before they are sent, on a
   // model that cannot take a mid-turn injection. See queueSteerAfterStop.
-  _pendingSteers: PendingSteer[];
-  _activeAgentTasks: Map<string, string | null>;
-  _backgroundJobs: Map<string, BackgroundJob>;
-  _taskNotificationPending: boolean;
-  _queuedPromptPending: boolean;
-  _resultSinceTurnStart: boolean;
-  _lastResultAt: number | null;
+  _pendingSteers: PendingSteer[] = [];
+  // In-flight Agent-tool (subagent) tasks, keyed by task_id → tool_use_id.
+  // Populated from the raw `system/task_started` event and cleared on a
+  // terminal `system/task_updated` / `task_notification` (see the stdout
+  // event loop in _handleStdoutLine). A backgrounded Agent call's tool_use
+  // resolves immediately (`isAsync:true`), so `turn_end` can legitimately
+  // fire while this is still non-empty — that's the whole point: `status`
+  // stays the true process lifecycle value, while `summary().displayStatus`
+  // (see below) overlays `running` for as long as this map is non-empty.
+  // Reset on (re)spawn and cleared in _handleExit, so a stale entry never
+  // survives a respawn/resume and a dead CLI never reports a running agent.
+  _activeAgentTasks: Map<string, string | null> = new Map<string, string | null>();
+  // Running background Bash jobs, keyed by task_id, from the CLI's
+  // `background_tasks_changed` snapshot (src/backgroundJobs.ts). Display-only:
+  // no wake hold reads it. Reset on (re)spawn and cleared in _handleExit — a
+  // CLI killed outright emits no final snapshot.
+  _backgroundJobs: Map<string, BackgroundJob> = new Map<string, BackgroundJob>();
+  // True when a `task_notification` fired mid-turn (status === 'turn') and no
+  // delivery edge has consumed it yet. Mirrors the CLI's internal message
+  // queue, which is unobservable on stdout — but its state is fully inferable
+  // from event order. A completed task's notification reaches the model in
+  // exactly one of the ways below:
+  //   1. Sync-delivered: the launching tool_use's held-open tool_result (the
+  //      full output) lands right after the notification, in-turn. Nothing
+  //      queued, nothing owed. Covers fast/foreground Agent calls AND
+  //      long-running Bash promoted to a task (e.g. a full test run).
+  //   2. Attached: an async (ack'd) task completes mid-turn and the model
+  //      makes another tool round-trip — the CLI attaches the queued
+  //      notification to that top-level tool_result. Consumed, nothing owed.
+  //   3. Queued re-invocation: an async task completes with NO subsequent
+  //      top-level tool_result — the notification stays queued and the CLI
+  //      opens an unprompted re-invocation turn (immediately when idle, at
+  //      turn_end when mid-turn). Only THIS case owes another turn.
+  // Hence the flag: SET on a mid-turn task_notification, CLEARED by any
+  // top-level tool_result (cases 1+2 — attach is batched, one result flushes
+  // the queue), by the next idle→turn transition (case 3 — the dequeued
+  // notification IS that turn's input; see _setStatus), and on (re)spawn.
+  // Read by IdleSubscriptionHub: still-set at turn_end means a
+  // re-invocation turn is genuinely owed, so the idle wake defers to it.
+  // (Idle-time completions that get NO re-invocation turn at all are the
+  // hub's idle task-drain settle path — see IdleSubscriptionHub.onEvent.)
+  _taskNotificationPending: boolean = false;
+  // A prompt the CLI may hold queued and has not taken in yet. The CLI folds a
+  // mid-turn message only at a top-level tool round-trip; with none before the
+  // turn ends it opens a new turn for it after the old turn's `result` (see
+  // _resultSinceTurnStart for how that turn announces itself). A queued prompt is
+  // dequeued into a new turn after the old turn's end_turn; a folded one is removed
+  // in the same turn. A fold leaves no stdout signal, so this is a model, not an
+  // observation: SET by prompt() after the send when the write may be queued —
+  // into a running turn, or into the idle gap between a `result` and the
+  // opener of a turn the CLI already holds (this flag still set, and the last
+  // top-level `result` less than PARKED_BACKSTOP_MS ago: the CLI dequeues a
+  // held turn within one dequeue of that result); CLEARED by any top-level
+  // tool_result (a fold), by the next idle→turn transition (the queued turn
+  // started; see _setStatus), when the post-abort drain severs the turn the
+  // CLI opens for held input (the drain discards it), and on (re)spawn and
+  // exit. Read by IdleSubscriptionHub: while set, a delivered wake is not yet
+  // taken in, so its caller still awaits it.
+  // Stale-flag residual: a gap write that reached the CLI before its dequeue is
+  // taken into the turn being opened — on stdout the same shape as a write
+  // queued behind it — so after that turn's `result` the flag is set with no
+  // opener coming. It persists until a PARKED_BACKSTOP_MS gap after the last
+  // result (the next write then ignores it and its turn transition clears it),
+  // a top-level tool_result, an opener, a drain sever or an exit; every result
+  // refreshes _lastResultAt, so on a busy instance it can span several wakes.
+  // The hub's PARKED_BACKSTOP_MS backstop releases each wake parked on it, so
+  // each finish is reported late by at most PARKED_BACKSTOP_MS. It is never a
+  // false finish provided the CLI opens a held turn within PARKED_BACKSTOP_MS
+  // of the `result` — the premise the backstop rests on.
+  _queuedPromptPending: boolean = false;
+  // True once this process has ended a turn (a top-level `result`) and no turn
+  // has started since. It gates the start of a turn the CLI opens on its own
+  // (a queued prompt, an idle-time task notification): after a `result`, the
+  // CLI's next turn announces itself with a top-level `system/init`, or first
+  // a `system/hook_started` for `UserPromptSubmit` when such a hook is
+  // configured, before the hooks run and long before its `message_start`: every
+  // post-`result` `message_start` is preceded by one of the two, and every such
+  // opener ends in a `message_start` or a `result`. _handleStdoutLine starts the turn at
+  // that opener, so every reader (hub arming, awaitingWake, displayStatus)
+  // sees it from there. Before the process's first `result` the opener
+  // belongs to the spawn or a prompt()-started turn, never a CLI-opened one.
+  // SET at a top-level turn_end, CLEARED by every idle→turn transition (see
+  // _setStatus) and on (re)spawn.
+  _resultSinceTurnStart: boolean = false;
+  // When this process's last top-level `result` was processed (`_now()`), null
+  // before the first. Bounds prompt()'s idle-gap read of _queuedPromptPending.
+  _lastResultAt: number | null = null;
   _now: () => number;
-  _idleWindowDirty: boolean;
-  _turnFirstReqCacheRead: number | null;
-  _turnFirstReqCacheCreation: number | null;
-  _turnMissDetected: boolean;
-  _turnLastReqPrefix: number | null;
-  _turnEvicted: number;
-  _prevTurnPrefix: number | null;
-  _prefixBaselineInvalid: boolean;
-  _mutating: RewriteKind | null;
+  // True when any NON-task-lifecycle event was processed while this
+  // instance was idle — i.e. the current idle window is not pure background-
+  // task bookkeeping. The load-bearing case: an unprompted re-invocation
+  // turn's opener (`system/init` or a UserPromptSubmit `hook_started`, see
+  // _resultSinceTurnStart) arrives under `idle` and dirties the window before
+  // it moves the status to `turn`; so does any idle-time line that opens no
+  // turn. A background task draining inside such a window must NOT fire the
+  // idle task-drain wake (a turn the CLI is opening owns it), so the hub
+  // refuses to arm a settle while this is set. SET at the top of the
+  // _handleStdoutLine event loop for any idle-time event outside
+  // TASK_LIFECYCLE_SUBTYPES; CLEARED on turn_end (a fresh idle window starts
+  // clean) and on (re)spawn. Replayed history (loadHistory) bypasses
+  // _handleStdoutLine entirely, so replay can never corrupt it.
+  _idleWindowDirty: boolean = false;
+  // Cache-miss detection — a CROSS-TURN rule that catches partial (minority)
+  // evictions a stateless `creation>read` rule misses. Each turn is one
+  // or more API requests; `message_start` carries that request's cumulative
+  // usage (cache_read + cache_creation), and read ACCUMULATES across a turn's
+  // tool-call iterations. Two data points drive the verdict:
+  //   read_N  = this turn's FIRST request's cache_read (pre-tool-call, before
+  //             the cache re-warms) — `_turnFirstReqCacheRead`.
+  //   P_{N-1} = the PREVIOUS turn's LAST request's full prefix
+  //             (cache_read + cache_creation) — `_prevTurnPrefix`. Captured by
+  //             overwriting `_turnLastReqPrefix` on every message_start (no
+  //             per-iteration array exists; the CLI result.usage is passed
+  //             through verbatim by parser.ts), then latched at turn_end.
+  // MISS ⇔ read_N < P_{N-1} - tolerance: this turn served less of the prefix
+  // than was demonstrably cached at the end of last turn ⇒ eviction (full OR
+  // partial). Warm continuation reads exactly P_{N-1} (drop 0). Tolerance
+  // (the tolerance computed in _detectCacheMiss) absorbs tokenization-boundary noise.
+  //   Turn 1 (no prior P) or a guard-invalidated turn (see _prefixBaselineInvalid)
+  //   falls back to the stateless `creation>read` rule — which still flags a
+  //   genuinely COLD prefix (cold start, expiry, resume, cold rewind).
+  // GUARDS: compaction/summarization, model switch, and rewind/respawn all
+  // legitimately shrink the prefix (read < P with no real eviction). Each sets
+  // `_prefixBaselineInvalid`; the next turn's first request consumes it, uses
+  // the fallback, and re-establishes P fresh — so the cross-turn rule never
+  // false-fires on a legitimate shrink.
+  // KNOWN LIMITATION: a miss on a request AFTER the first (e.g. a turn running
+  // past the ~1h cache TTL so a later request evicts) is not caught — detection
+  // is first-request-only. Rare; not built for.
+  // Per-turn fields reset in _setStatus's into-'turn' branch and on (re)spawn;
+  // `null` cache-read means "no first request seen yet this turn". `_prevTurnPrefix`
+  // and `_prefixBaselineInvalid` persist across the turn boundary (NOT in those resets).
+  _turnFirstReqCacheRead: number | null = null;
+  _turnFirstReqCacheCreation: number | null = null;
+  _turnMissDetected: boolean = false;
+  _turnLastReqPrefix: number | null = null;
+  _turnEvicted: number = 0;
+  _prevTurnPrefix: number | null = null;
+  _prefixBaselineInvalid: boolean = false; // set by compaction/model-switch/rewind; consumed next turn
+  _mutating: RewriteKind | null = null; // claimed synchronously by rewind/fork/prune
   // FORK_PERSIST_WAIT_MS, per instance so a test can shrink it.
-  _forkPersistWaitMs: number;
+  _forkPersistWaitMs: number = FORK_PERSIST_WAIT_MS;
   // A restart model switch in flight (switchModel), and the last one's failure —
   // both on summary(). The failure clears at the next turn start or switch.
-  _modelSwitch: ModelSwitchState | null;
-  _modelSwitchFailure: (ModelSwitchState & { error: string }) | null;
+  _modelSwitch: ModelSwitchState | null = null;
+  _modelSwitchFailure: (ModelSwitchState & { error: string }) | null = null;
   // The detached switch body, kept so a test can await it; never rejects.
-  _modelSwitchRun: Promise<void> | null;
+  _modelSwitchRun: Promise<void> | null = null;
   // RELAUNCH_GRACE_MS / RELAUNCH_IDLE_DEADLINE_MS, per instance so a
   // test can shrink them (the manager copies its `relaunchGraceMs` in).
-  _relaunchGraceMs: number;
-  _relaunchIdleDeadlineMs: number;
+  _relaunchGraceMs: number = RELAUNCH_GRACE_MS;
+  _relaunchIdleDeadlineMs: number = RELAUNCH_IDLE_DEADLINE_MS;
   // The last launch's exit as _handleExit saw it — the switch's failure cause
   // when that launch was the one being confirmed. `stderr` settles at stderr EOF.
-  _lastExitReport: { code: number | null; signal: NodeJS.Signals | null; stderr: Promise<string>; spawnError: string | null } | null;
-  _spawnError: string | null;
+  _lastExitReport: { code: number | null; signal: NodeJS.Signals | null; stderr: Promise<string>; spawnError: string | null } | null = null;
+  _spawnError: string | null = null;
   // The current launch's post-spawn replay-then-idle step (spawn()'s detached
   // tail); never rejects — spawn() logs a throw from it. A restart switch's failure arm awaits it so nothing
   // it emits can land amid — or after a wipe, ahead of — that replay.
-  _replayDone: Promise<void>;
-  _skipUsageSeed: boolean;
-  _spawnArgv: string[] | null;
+  _replayDone: Promise<void> = Promise.resolve();
+  _skipUsageSeed: boolean = false; // one-shot: suppress the pre-prune ctx seed on replay
+  _spawnArgv: string[] | null = null; // full launch argv, remembered for enableDebug's meta.json
   // The env the last launch actually used. Recorded for the same reason as
   // _spawnArgv: it is what a test and a debug capture can read back, and the
   // redirected tmp-root pin lives in it.
-  _spawnEnv: NodeJS.ProcessEnv;
-  _overageGate: (() => { active: boolean; resetsAt: number | null }) | null;
+  _spawnEnv: NodeJS.ProcessEnv = {};
+  _overageGate: (() => { active: boolean; resetsAt: number | null }) | null = null;
 
   constructor({ id, project, cwd, transcriptPlace, mode, effort, thinking, model, contextWindowTokens = null, backend = CLAUDE_BACKEND_ID, hookCallbackUrl = null, mcpServerUrl = null, conductorUrl = null, worktree = null, persistent = false, pristine = false, conducted = false, callerInstanceId = null, parentSessionId = null, rootSessionId = null, debug = false, claudePluginDirs = [], conventionSkillsDir = null, launcher = defaultClaudeLauncher, platform = hostPlatform }: InstanceConstructorInput) {
     super();
@@ -848,10 +1094,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.hookCallbackUrl = hookCallbackUrl;
     this.mcpServerUrl = mcpServerUrl;
     this.conductorUrl = conductorUrl;
-    this._redirect = null;
-    this._fuse = null;
-    this._redirectPlacement = null;
-    this._mirrorScope = null;
     // Absolute Claude Code plugin roots (each directly containing
     // `.claude-plugin/plugin.json`): cc's built-in root first, then those
     // contributed by enabled cc plugins whose manifest declares `claudePlugin`
@@ -862,7 +1104,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // create, not a bare respawn).
     this.claudePluginDirs = Array.isArray(claudePluginDirs) ? claudePluginDirs : [];
     this._conventionSkillsDir = conventionSkillsDir;
-    this._conventionPluginDirs = [];
     // null for a normal instance; otherwise the worktree metadata the UI shows as a
     // chip and drives the rebase/ff buttons with.
     this.worktree = worktree;
@@ -872,7 +1113,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // appends during the run. When true it stays listed and resumable.
     this.persistent = !!persistent;
     this.pristine = !!pristine;
-    this.draftTitle = null;
     // When true, this session was spawned via the MCP `spawn_instance`
     // tool (orchestrator-driven) — a *conducted* worker, as opposed to a
     // session from the browser UI / HTTP spawn path. Orthogonal to
@@ -889,92 +1129,28 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.callerInstanceId = callerInstanceId ?? null;
     this.parentSessionId = parentSessionId ?? null;
     this.rootSessionId = rootSessionId ?? null;
-    this._awaitingUser = null;
-    this.liveTurnEnds = 0;
-    this.lastTurnError = false;
-    this.liveAsks = 0;
     this._liveAsk = new LiveAskFacts(() => this._planAutoApproves());
     // When true, raw CLI stdin/stdout/stderr is mirrored to the
     // central store's debug dir for offline inspection.
     this.debug = !!debug;
-    this.debugDir = null;
-    this._debugStreams = null;
-    this.sessionId = null;
-    this.backingSessionId = null;
-    this._segments = [];
-    this._lineageWrite = Promise.resolve();
-    this._lineageError = null;
-    this._rotation = null;
-    this._renewing = false;
-    this._turnNudgeChain = false;
-    this._lastTurnEndNudgeChain = false;
-    this._renewalNudgeChain = false;
-    this._overageReportedUntilMs = 0;
-    this._relaunching = false;
-    this.lastRotatedAt = null;
-    this.rotationReason = null;
-    this.pid = null;
-    this.status = 'idle';
-    // Wall-clock time of the last turn_end (the last completed assistant response).
-    this.lastResponseAt = null;
     // Wall-clock creation time, stamped once and never re-written. Surfaced in
     // summary() so the sidebar's synthetic (not-yet-on-disk) session rows have a
     // STABLE "last activity" fallback for the pre-first-turn case — before
     // lastResponseAt is set — instead of a per-render Date.now() that would
     // re-stamp in lockstep on every unrelated status broadcast (see mergeLive).
     this.createdAt = Date.now();
-    this.proc = null;
-    this._procEnded = Promise.resolve();
     this.parser = new Parser();
     this.ring = new EventLog();
-    // Absolute LIVE ordinal of the next outer user_echo, stamped onto the event
-    // as `userIndex` in _emitUi. Within one segment it counts exactly the
-    // events that correspond 1:1 to `isPureUserPromptLine` jsonl lines (the
-    // rewind/fork anchor), so the index stays correct even after the ring trims
-    // away early bubbles — the client must NOT derive it by counting rendered
-    // bubbles. It runs on across a live rotation, where fork/rewind translate it
-    // into the new file (_fileOrdinalFor). Reset alongside the ring in
-    // _wipeForResume (replay recounts from 0).
-    this._userEchoCount = 0;
-    // Transitions INTO 'turn' (_setStatus), prompted or not; never reset. Lets
-    // the whole-session fork tell whether any turn started during its read
-    // (Instance.forkAtTip) — a status re-check misses one that also ended.
-    this._turnStarts = 0;
     // Pairs an answering outer user_echo with its user_question (see _emitUi).
-    // Reset alongside the count in _wipeForResume.
+    // Reset alongside _userEchoCount in _wipeForResume.
     this._questionAnswers = new QuestionAnswerCorrelator();
-    // Ephemeral live thinking-token estimate for the OPEN thinking block, or
-    // null when none is streaming. The per-token system/thinking_tokens events
-    // are never retained in the ring (see EventLog.push), so this O(1)
-    // last-value-wins state lets a fresh subscriber's snapshot carry the
-    // CURRENT count alongside the coalesced partial thinking text. Cleared when
-    // the block closes; a closed block that had text replays it (and finalizes
-    // to a char count), while a closed REDACTED block keeps the final estimate
-    // on its ring slot (see _emitUi). Reset on resume (see _wipeForResume).
-    this._liveThinkingTokens = null;
-    // Last observed message_start.usage, or context_usage.usage on a backend
-    // whose message_start is all-zero — the current context-size reading that
-    // drives the header's ctx chip. Held as O(1) state because the ring is NOT a
-    // reliable carrier: the snapshot tail is capped and its start snaps FORWARD
-    // past any open block (snapshotTail → snapStartToQuiescent), so a turn whose
-    // final text block runs longer than the tail pushes every message_start below
-    // the window and a re-subscribing client would rebuild an empty tracker
-    // (`ctx —`). A backend that answers in one long unbroken text block hits that
-    // routinely. Unlike _liveThinkingTokens this deliberately SURVIVES turn_end —
-    // it's last-value-wins for the life of the process. Cleared only through
-    // _dropContextReading, whose call sites are listed there; a fork or a
-    // resume-after-restart needs none, since each builds a NEW Instance that
-    // starts here at null (and a fork must leave the parent's value alone —
-    // that session continues).
-    this._lastContextUsage = null;
-    // Per-call prompt + growth for call_usage, baselined on the latch above and
+    // Per-call prompt + growth for call_usage, baselined on _lastContextUsage and
     // reset with it (_dropContextReading).
     this._callUsage = new CallUsageTracker();
     // The cache-read estimate for a non-Claude backend that reports none:
     // fed per call from _emitUi, read at turn_end, baseline dropped with the
     // latch (_dropContextReading).
     this._cacheEstimate = new CacheEstimator();
-    this._pending = new Map<string, PendingRequest>();
     // A conductor's read-nudge run counter (src/conductorReadNudge.ts). In
     // memory only: a resume-after-restart or a fork builds a new Instance and
     // starts the run at 0. Reset by _setStatus on every exit from `turn`.
@@ -992,47 +1168,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       onHookContext: (c) => this._emitUi(hookContextEvent(c)),
       toolNudges: this._toolNudges,
     });
-    this._stderr = '';
-    // Set by _handleExit when the CLI exits on its own; reset per launch.
-    this.lastExit = null;
-    this._lastLeafUuid = null;     // for last-prompt jsonl marker
     this._planFiles = new PlanFileTracker(); // binds a ~/.claude/plans/*.md Write to an ExitPlanMode
-    // Cached first user-prompt head (firstPromptHead, the same rule as
-    // readFirstPrompt in projects.ts). Surfaced via summary() so the sidebar
-    // can label a live normal session's row — those rows don't read the jsonl,
-    // so without this they'd stay as "(new session)" forever.
-    this.firstPrompt = null;
-    // Custom human-readable label set via the ⋮ menu's Rename session
-    // action. When set, the sidebar + header render this in place of the
-    // first-prompt preview. Loaded from the session's record in the session
-    // store after sessionId is known; mutated by setTitle() from the PUT
-    // /api/sessions/:sid/title route.
-    this.title = null;
-    // In-memory mirror of the session record's turn marks (sessionStore.ts
-    // getTurnMarks): unread ⇔ turnEndSeq > viewedSeq. Written only through
-    // setTurnMarks — by the turn_end store write, the resume hydrate and the
-    // POST /api/sessions/:sid/viewed route.
-    this.turnEndSeq = 0;
-    this.viewedSeq = 0;
-    // When true and the instance is in plan mode, an incoming
-    // plan_request is auto-approved server-side (mode flip + approval
-    // prompt) without waiting for a client click. Lives on the server so
-    // the auto-approve fires regardless of which tab/session is in
-    // focus, or whether any client is even connected.
-    this.autoApprovePlan = false;
-    // How hard this session's playbook is enforced at the MCP boundary, read by
-    // src/mcp/playbookGate.ts. Only meaningful on a CONDUCTOR — the gate scopes
-    // itself with isConductorInstance, so the field is simply never read on any
-    // other instance. The last-resort fallback only: a conductor spawned through
-    // Manager._doCreate takes the persisted Settings default (or the caller's
-    // explicit value) before it launches.
-    this.playbookEnforcement = DEFAULT_PLAYBOOK_ENFORCEMENT;
-    // Transient flag layered on top of `status: 'turn'`: set true when a SOFT
-    // (deferred) interrupt is ARMED and the abort has not fired yet; cleared
-    // automatically by _setStatus on any exit from `turn` (turn_end → idle,
-    // crash, exit). Drives the "stopping…" marker + the "Interrupt now"
-    // escalate affordance.
-    this.interrupting = false;
     // Live quiescence of the OUTER event stream, fed from _emitUi with the same
     // predicate the paging snap uses (QuiescenceScan, parser.ts): empty ⇒
     // nothing is mid-stream and every dispatched tool has returned its result.
@@ -1044,243 +1180,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     // clear it, and it is NOT one per arm. Full rule: docs/protocol/subprocess.md → Two-tier
     // interrupt.
     this._quiescence = new QuiescenceScan();
-    this._interruptArmed = false;
-    this._interruptFired = false;
-    // Arm-time snapshot of _quiescence.boundarySeq. The fire predicate reads
-    // boundaries crossed SINCE the arm, which is the only way an abort can
-    // notice a block being retired by the next block's key (parser.ts, path 2)
-    // — that retire is the same event that opens the next block, so `empty`
-    // never reads true on such a stream.
-    this._interruptArmSeq = 0;
-    this._interruptDeadline = null;
-    this._turnForceAborted = false;
-    // Fork drops the dropped user prompt here so it can ride the new
-    // instance's first `snapshot` frame as `droppedText` — the inline
-    // analogue of rewind's `reset_snapshot` droppedText. Consumed once by
-    // the wsHub subscribe handler (consumePrefill), so a later re-subscribe
-    // never re-prefills and clobbers the user's edits.
-    this.pendingPrefill = null;
-    // Post-hard-abort drain window: timer handle + listener for killing
-    // spurious turns the CLI starts from its leftover input queue after a
-    // hard abort. Both null when the window is closed. See _openDrainWindow.
-    this._drainTimer = null;
-    this._drainListener = null;
-    // Set true by the resume-restart path before SIGKILL so _handleExit
-    // skips _archiveSession() — a normal session must stay unarchived to be
-    // resumed on the next boot — and by the relaunch window. Never persisted.
-    this._exitSuppressed = false;
-    // Set true at the top of kill() so _handleExit can tell a COMMANDED
-    // teardown (user kill, project delete, shutdown, rewind — all route
-    // through kill()) from a spontaneous crash, and not mislabel the former
-    // as a substitution-backend launch failure. Reset to false on every spawn().
-    this._killing = false;
-    this._stopInterruptedTurn = false;
-    // Auto-stop / auto-resume on overage state. `autoStoppedForOverage` is
-    // set true when an `onOverage: 'stop-resume'` overage event soft-interrupts
-    // the turn; the manager arms a per-session resume timer on the next idle
-    // transition and stamps `autoResumeAt` (epoch SECONDS) for the UI badge.
-    // `_overageResetsAt` carries the reset time from the rate_limit_event to
-    // the manager's arm step; `_overageHandled` is a one-shot guard so repeated
-    // rate_limit_events don't re-trigger. All reset on (re)spawn.
-    this.autoStoppedForOverage = false;
-    this.autoResumeAt = null;
-    this._overageResetsAt = null;
-    this._overageHandled = false;
-    // True when this session was genuinely stopped MID-WORK by a direct interrupt.
-    // A resume-preamble selector resolved by `overageResumeKind`
-    // (src/overageResume.ts): this flag → AUTO_RESUME_TEXT ("continue where you left
-    // off"); `_overageWasIdleParked` below → IDLE_PARKED_RESUME_TEXT; neither →
-    // the softened queued-only line. Reset on (re)spawn; persisted across a
-    // resume-restart.
-    this._overageWasStopped = false;
-    // True when the overage stop found this session ALREADY IDLE: nothing of its own
-    // was interrupted, so neither "continue where you left off" nor the queued-only
-    // line is true for it — it gets IDLE_PARKED_RESUME_TEXT. A selector of the
-    // resume preamble (src/overageResume.ts → overageResumeKind). Reset on (re)spawn;
-    // persisted across a resume-restart.
-    this._overageWasIdleParked = false;
-    // Set for the duration of the auto-resume's OWN send: that prompt is the one turn
-    // allowed to start inside a still-active lockout, so it is exempted from
-    // _guardOverageTurnStart. The FLAG is the mechanism, deliberately — whether the
-    // lockout is still live at that turn_start depends on the interleaving (see
-    // OverageResumeController.run), so a check on the gate or the parked count would
-    // pass only sometimes.
-    this._overageResumeFiring = false;
-    // Two INDEPENDENT facts a stopped conductor's resume prompt must carry, each
-    // gated on its own flag because either can hold without the other: a callback
-    // can be severed with no un-armed worker (it was waiting on a session it does
-    // not own), and a worker can be stopped un-armed with no callback pending. One
-    // flag for both would make the other clause assert something that did not
-    // happen. Read by buildConductorResumePreamble (src/overageResume.ts).
-    this._overageDroppedCallbacks = false;
-    this._overageUnarmedWorkers = false;
-    // Set on a WORKER the overage stop left un-armed: its conductor is the sole
-    // driver, so this session must neither self-resume nor queue sends behind a
-    // resume it will never get. prompt() refuses instead — see the overage intercept.
-    this._overageStoppedUnarmed = false;
-    // Messages typed while auto-stopped-and-armed for overage resume are
-    // QUEUED here (entries `{text, attachments, ts}`) instead of resuming the
-    // still-throttled session; the auto-resume delivers them as one combined
-    // prompt when the window-reset deadline fires. Reset on (re)spawn and
-    // cleared on cancel/flush. Persisted across a resume-restart.
-    this._overageQueue = [];
-    this._pendingSteers = [];
-    // In-flight Agent-tool (subagent) tasks, keyed by task_id → tool_use_id.
-    // Populated from the raw `system/task_started` event and cleared on a
-    // terminal `system/task_updated` / `task_notification` (see the stdout
-    // event loop in _handleStdoutLine). A backgrounded Agent call's tool_use
-    // resolves immediately (`isAsync:true`), so `turn_end` can legitimately
-    // fire while this is still non-empty — that's the whole point: `status`
-    // stays the true process lifecycle value, while `summary().displayStatus`
-    // (see below) overlays `running` for as long as this map is non-empty.
-    // Reset on (re)spawn and cleared in _handleExit, so a stale entry never
-    // survives a respawn/resume and a dead CLI never reports a running agent.
-    this._activeAgentTasks = new Map<string, string | null>();
-    // Running background Bash jobs, keyed by task_id, from the CLI's
-    // `background_tasks_changed` snapshot (src/backgroundJobs.ts). Display-only:
-    // no wake hold reads it. Reset on (re)spawn and cleared in _handleExit — a
-    // CLI killed outright emits no final snapshot.
-    this._backgroundJobs = new Map<string, BackgroundJob>();
-    // True when a `task_notification` fired mid-turn (status === 'turn') and no
-    // delivery edge has consumed it yet. Mirrors the CLI's internal message
-    // queue, which is unobservable on stdout — but its state is fully inferable
-    // from event order. A completed task's notification reaches the model in
-    // exactly one of the ways below:
-    //   1. Sync-delivered: the launching tool_use's held-open tool_result (the
-    //      full output) lands right after the notification, in-turn. Nothing
-    //      queued, nothing owed. Covers fast/foreground Agent calls AND
-    //      long-running Bash promoted to a task (e.g. a full test run).
-    //   2. Attached: an async (ack'd) task completes mid-turn and the model
-    //      makes another tool round-trip — the CLI attaches the queued
-    //      notification to that top-level tool_result. Consumed, nothing owed.
-    //   3. Queued re-invocation: an async task completes with NO subsequent
-    //      top-level tool_result — the notification stays queued and the CLI
-    //      opens an unprompted re-invocation turn (immediately when idle, at
-    //      turn_end when mid-turn). Only THIS case owes another turn.
-    // Hence the flag: SET on a mid-turn task_notification, CLEARED by any
-    // top-level tool_result (cases 1+2 — attach is batched, one result flushes
-    // the queue), by the next idle→turn transition (case 3 — the dequeued
-    // notification IS that turn's input; see _setStatus), and on (re)spawn.
-    // Read by IdleSubscriptionHub: still-set at turn_end means a
-    // re-invocation turn is genuinely owed, so the idle wake defers to it.
-    // (Idle-time completions that get NO re-invocation turn at all are the
-    // hub's idle task-drain settle path — see IdleSubscriptionHub.onEvent.)
-    this._taskNotificationPending = false;
-    // A prompt the CLI may hold queued and has not taken in yet. The CLI folds a
-    // mid-turn message only at a top-level tool round-trip; with none before the
-    // turn ends it opens a new turn for it after the old turn's `result` (see
-    // _resultSinceTurnStart for how that turn announces itself). A queued prompt is
-    // dequeued into a new turn after the old turn's end_turn; a folded one is removed
-    // in the same turn. A fold leaves no stdout signal, so this is a model, not an
-    // observation: SET by prompt() after the send when the write may be queued —
-    // into a running turn, or into the idle gap between a `result` and the
-    // opener of a turn the CLI already holds (this flag still set, and the last
-    // top-level `result` less than PARKED_BACKSTOP_MS ago: the CLI dequeues a
-    // held turn within one dequeue of that result); CLEARED by any top-level
-    // tool_result (a fold), by the next idle→turn transition (the queued turn
-    // started; see _setStatus), when the post-abort drain severs the turn the
-    // CLI opens for held input (the drain discards it), and on (re)spawn and
-    // exit. Read by IdleSubscriptionHub: while set, a delivered wake is not yet
-    // taken in, so its caller still awaits it.
-    // Stale-flag residual: a gap write that reached the CLI before its dequeue is
-    // taken into the turn being opened — on stdout the same shape as a write
-    // queued behind it — so after that turn's `result` the flag is set with no
-    // opener coming. It persists until a PARKED_BACKSTOP_MS gap after the last
-    // result (the next write then ignores it and its turn transition clears it),
-    // a top-level tool_result, an opener, a drain sever or an exit; every result
-    // refreshes _lastResultAt, so on a busy instance it can span several wakes.
-    // The hub's PARKED_BACKSTOP_MS backstop releases each wake parked on it, so
-    // each finish is reported late by at most PARKED_BACKSTOP_MS. It is never a
-    // false finish provided the CLI opens a held turn within PARKED_BACKSTOP_MS
-    // of the `result` — the premise the backstop rests on.
-    this._queuedPromptPending = false;
-    // True once this process has ended a turn (a top-level `result`) and no turn
-    // has started since. It gates the start of a turn the CLI opens on its own
-    // (a queued prompt, an idle-time task notification): after a `result`, the
-    // CLI's next turn announces itself with a top-level `system/init`, or first
-    // a `system/hook_started` for `UserPromptSubmit` when such a hook is
-    // configured, before the hooks run and long before its `message_start`: every
-    // post-`result` `message_start` is preceded by one of the two, and every such
-    // opener ends in a `message_start` or a `result`. _handleStdoutLine starts the turn at
-    // that opener, so every reader (hub arming, awaitingWake, displayStatus)
-    // sees it from there. Before the process's first `result` the opener
-    // belongs to the spawn or a prompt()-started turn, never a CLI-opened one.
-    // SET at a top-level turn_end, CLEARED by every idle→turn transition (see
-    // _setStatus) and on (re)spawn.
-    this._resultSinceTurnStart = false;
-    // When this process's last top-level `result` was processed (`_now()`), null
-    // before the first. Bounds prompt()'s idle-gap read of _queuedPromptPending.
-    this._lastResultAt = null;
-    // The clock _lastResultAt and that read use; a field so a test injects one.
+    // The clock _lastResultAt and prompt()'s idle-gap read use; a field so a test injects one.
     this._now = () => Date.now();
-    // True when any NON-task-lifecycle event was processed while this
-    // instance was idle — i.e. the current idle window is not pure background-
-    // task bookkeeping. The load-bearing case: an unprompted re-invocation
-    // turn's opener (`system/init` or a UserPromptSubmit `hook_started`, see
-    // _resultSinceTurnStart) arrives under `idle` and dirties the window before
-    // it moves the status to `turn`; so does any idle-time line that opens no
-    // turn. A background task draining inside such a window must NOT fire the
-    // idle task-drain wake (a turn the CLI is opening owns it), so the hub
-    // refuses to arm a settle while this is set. SET at the top of the
-    // _handleStdoutLine event loop for any idle-time event outside
-    // TASK_LIFECYCLE_SUBTYPES; CLEARED on turn_end (a fresh idle window starts
-    // clean) and on (re)spawn. Replayed history (loadHistory) bypasses
-    // _handleStdoutLine entirely, so replay can never corrupt it.
-    this._idleWindowDirty = false;
-    // Cache-miss detection — a CROSS-TURN rule that catches partial (minority)
-    // evictions a stateless `creation>read` rule misses. Each turn is one
-    // or more API requests; `message_start` carries that request's cumulative
-    // usage (cache_read + cache_creation), and read ACCUMULATES across a turn's
-    // tool-call iterations. Two data points drive the verdict:
-    //   read_N  = this turn's FIRST request's cache_read (pre-tool-call, before
-    //             the cache re-warms) — `_turnFirstReqCacheRead`.
-    //   P_{N-1} = the PREVIOUS turn's LAST request's full prefix
-    //             (cache_read + cache_creation) — `_prevTurnPrefix`. Captured by
-    //             overwriting `_turnLastReqPrefix` on every message_start (no
-    //             per-iteration array exists; the CLI result.usage is passed
-    //             through verbatim by parser.ts), then latched at turn_end.
-    // MISS ⇔ read_N < P_{N-1} - tolerance: this turn served less of the prefix
-    // than was demonstrably cached at the end of last turn ⇒ eviction (full OR
-    // partial). Warm continuation reads exactly P_{N-1} (drop 0). Tolerance
-    // (the tolerance computed in _detectCacheMiss) absorbs tokenization-boundary noise.
-    //   Turn 1 (no prior P) or a guard-invalidated turn (see _prefixBaselineInvalid)
-    //   falls back to the stateless `creation>read` rule — which still flags a
-    //   genuinely COLD prefix (cold start, expiry, resume, cold rewind).
-    // GUARDS: compaction/summarization, model switch, and rewind/respawn all
-    // legitimately shrink the prefix (read < P with no real eviction). Each sets
-    // `_prefixBaselineInvalid`; the next turn's first request consumes it, uses
-    // the fallback, and re-establishes P fresh — so the cross-turn rule never
-    // false-fires on a legitimate shrink.
-    // KNOWN LIMITATION: a miss on a request AFTER the first (e.g. a turn running
-    // past the ~1h cache TTL so a later request evicts) is not caught — detection
-    // is first-request-only. Rare; not built for.
-    // Per-turn fields reset in _setStatus's into-'turn' branch and on (re)spawn;
-    // `null` cache-read means "no first request seen yet this turn". `_prevTurnPrefix`
-    // and `_prefixBaselineInvalid` persist across the turn boundary (NOT in those resets).
-    this._turnFirstReqCacheRead = null;
-    this._turnFirstReqCacheCreation = null;
-    this._turnMissDetected = false;
-    this._turnLastReqPrefix = null;
-    this._turnEvicted = 0;
-    this._prevTurnPrefix = null;
-    this._prefixBaselineInvalid = false; // set by compaction/model-switch/rewind; consumed next turn
-    // Post-construction fields the manager and later methods assign — declared
-    // in the field block above, initialised here so they are definite from the
-    // start (same falsy values the JS left as undefined).
-    this._mutating = null;    // claimed synchronously by rewind/fork/prune
-    this._forkPersistWaitMs = FORK_PERSIST_WAIT_MS;
-    this._modelSwitch = null;
-    this._modelSwitchFailure = null;
-    this._modelSwitchRun = null;
-    this._relaunchGraceMs = RELAUNCH_GRACE_MS;
-    this._relaunchIdleDeadlineMs = RELAUNCH_IDLE_DEADLINE_MS;
-    this._lastExitReport = null;
-    this._spawnError = null;
-    this._replayDone = Promise.resolve();
-    this._skipUsageSeed = false; // one-shot: suppress the pre-prune ctx seed on replay
-    this._spawnArgv = null;   // full launch argv, remembered for enableDebug's meta.json
-    this._spawnEnv = {};
-    this._overageGate = null;
   }
 
   // Live count of in-flight background Agent-tool (subagent) tasks. Read by
