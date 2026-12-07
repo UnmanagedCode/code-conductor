@@ -116,7 +116,7 @@ type McpArgs = Record<string, unknown>;
 // A soft-refusal the handler hands back as a normal (non-error) result.
 // `sessionId` and `forwardSessionId` are both optional (not both present on
 // any one refusal) so a send_prompt({forward}) refusal can name whichever
-// side — target or forward source — actually failed, per decision 9: a bare
+// side — target or forward source — actually failed: a bare
 // SESSION_NOT_LIVE/SESSION_UNKNOWN on a two-session call would leave the
 // conductor unable to tell which id to fix.
 interface SoftRefusal {
@@ -142,11 +142,8 @@ interface DiffFileRow {
 
 // The conductor-facing projection of an instance summary.
 //
-// An EXPLICIT ALLOWLIST, not a spread with keys deleted. The previous
-// `({id, callerInstanceId, ...rest}) => rest` form silently published every
-// field ever added to summary() — that is how `sonnetWindow` reached every
-// conductor-facing return (the toConductorView call sites below) without
-// ever being documented. Adding a key here is now a deliberate act, and
+// An EXPLICIT ALLOWLIST, not a spread with keys deleted: a field added to
+// summary() reaches a conductor-facing return only by being added here, and
 // CONDUCTOR_VIEW_KEYS is asserted against the `list_sessions` outputSchema
 // (src/mcp/outputSchemas.ts) by tests/mcp-conductor-view.test.mjs, so the two
 // cannot drift.
@@ -373,8 +370,7 @@ async function getInstOrDisk(instances: InstanceManagerLike | null | undefined, 
       // under claudeProjectsRoot(), so a box that is down does not stop the
       // READ. What the LOOKUP that produced `hit` needs from the box is a
       // separate contract and is NOT "nothing" — findSessionLocation in
-      // ../projects.ts is its one home; do not paraphrase it here
-      // (card 2026-0292).
+      // ../projects.ts is its one home; do not paraphrase it here.
       return { disk: { sessionId, backingSessionId, cwd: hit.cwd, place: hit.place } };
     }
   }
@@ -469,9 +465,9 @@ export async function listProjects(_args: McpArgs, { instances }: McpCtx) {
     let deadMidListing: string | null = null;
     let gitRefusal: string | null = null;
     if (system) {
-      // BOTH probes inside one try. A death in the window between them used to
-      // invent `unbornHead: false` — a measured-looking fact — on a row that
-      // then carried no reason for its other facts being absent.
+      // BOTH probes inside one try: a death in the window between them must not
+      // yield `unbornHead: false` — a measured-looking fact — on a row that carries
+      // no reason for its other facts being absent.
       try {
         projIsGitRepo = await isGitRepo(system, p.path);
         if (projIsGitRepo) unborn = await hasUnbornHead(system, p.path);
@@ -518,10 +514,9 @@ export function compareInstanceRows(a: Record<string, unknown>, b: Record<string
 
 // Every cwd whose sessions belong to `project` — the project root plus each of
 // its worktrees. One scan target per entry.
-// The WorktreeMeta rides along: it already carries the branch, and enumerating
-// worktrees costs a `git worktree list` per project — doing it a second time to
-// look the metadata back up was the single most expensive thing in an
-// unfiltered scan.
+// The WorktreeMeta rides along: it already carries the branch, and looking the
+// metadata back up would enumerate worktrees (a `git worktree list` per project)
+// a second time.
 async function sessionCwdsFor(p: { name: string; path: string; degraded?: string }) {
   // A DEGRADED ROW CONTRIBUTES NO TARGET. Its record could not be parsed, so it
   // carries an empty path and there is nothing to scan — and the placement read
@@ -849,8 +844,8 @@ export async function listWorktrees({ project }: { project: string }) {
 }
 
 // One session's row, keyed on the orchestrator handle, with the owning project
-// + worktree folded into it. Composes four existing functions rather than
-// adding a resolver — deliberately NOT getInstOrDisk,
+// + worktree folded into it. Built from existing functions rather than a new
+// resolver — deliberately NOT getInstOrDisk,
 // which is tuned for a session's bytes and answers with a backing id this
 // surface must not emit.
 //
@@ -868,7 +863,7 @@ export async function listWorktrees({ project }: { project: string }) {
 // of an in-memory instance as a hit and rewrites it to that session's public id
 // before this handler runs. That is expected — do not try to defeat the
 // chokepoint. It fires for a segment id whose session is not in memory, i.e.
-// the archived/retired rows that still surface raw backing ids (card 2026-0352).
+// the archived/retired rows that still surface raw backing ids.
 export async function describeSession({ sessionId }: { sessionId?: string }, { instances, playbookGate }: McpCtx) {
   if (typeof sessionId !== 'string' || !sessionId) {
     throw new Error('sessionId required');
@@ -946,12 +941,8 @@ type OmittedEvent = { _seq?: number; kind: UiEvent['kind']; omitted: true; chars
 // in-memory ring and only reads the on-disk session transcript when the
 // requested window crosses trimmedBefore (i.e. asks for evicted history) —
 // reconciling disk + ring by _seq with no gap/dup at the seam. So ring
-// eviction is invisible to the caller: a fromSeq below trimmedBefore now
-// returns the dropped range from disk instead of a silent gap.
-//   - fromSeq omitted → newest page (last `limit` events).
-//   - fromSeq: n → forward page, INCLUSIVE (events with _seq >= n,
-//     oldest-first) — fromSeq: 0 reaches the very first event. Incremental
-//     polling: pass nextFrom back as the next fromSeq.
+// eviction is invisible to the caller: a fromSeq below trimmedBefore returns the
+// dropped range from disk instead of a silent gap.
 // NOTE: a single turn larger than the ring cap can leave a mid-turn gap (the
 // archive's dense _seq space can't overlap the live ring); get_transcript
 // covers dropped PRIOR turns — for prose mid-giant-turn use get_recent_messages.
@@ -1071,28 +1062,15 @@ export function resolveSpawnModel(
 ): {
   model: string | null | undefined; backend: string | undefined; tier?: string; role?: string;
 } {
-  // Resolve `input` to a concrete {model, backend} pair:
-  //   - a capability tier (fast/balanced/powerful/frontier) → its bound
-  //     {backend, model} (a Claude version id, or another backend's model id);
-  //   - a role → its resolved {backend, model} (built-in, user-custom, or a
-  //     plugin-owned role; a role binds to a tier or a concrete backend; disjoint
-  //     name-space from tiers — custom names can't be tier/family aliases, plugin
-  //     names are '/'-namespaced — so order is safe);
-  //   - a legacy family alias (opus/sonnet/haiku/fable) → that family's default
-  //     Claude version, independent of any tier binding;
-  //   - a model id served by exactly one configured backend, passed directly →
-  //     that backend; served by several → MODEL_AMBIGUOUS unless `backend`
-  //     (`pick`) names one of them;
-  //   - a Claude model id (claude-…, incl. future ones) → pass-through claude;
-  //   - omitted on a FRESH spawn → the Settings default tier's binding;
-  //   - omitted on a RESUME → nothing at all: both stay undefined, deferring to
-  //     _doCreate's session-store recovery — an asserted 'claude' here would make
-  //     explicitBackend truthy and suppress it;
-  //   - anything else → reject, rather than silently spawn a broken claude.
+  // Tiers, roles and family aliases are disjoint name-spaces (custom names can't
+  // be tier/family aliases, plugin names are '/'-namespaced), so the branch order
+  // below is safe.
+  // An omitted model on a RESUME resolves to nothing at all: both stay undefined,
+  // deferring to _doCreate's session-store recovery — an asserted 'claude' here
+  // would make explicitBackend truthy and suppress it.
   let model: string | null | undefined = input;
-  // A backend is asserted only when the caller NAMED something that resolves to
-  // one, mirroring `model`. Initialising to 'claude' unconditionally made every
-  // bare MCP resume forward backend:'claude' as if the caller had named it.
+  // Asserted only when the caller NAMED something that resolves to a backend,
+  // mirroring `model`: a bare resume must not forward backend:'claude'.
   let backend: string | undefined = input ? CLAUDE_BACKEND_ID : undefined;
   // Which tier/role the model was resolved THROUGH, forwarded to create() so its
   // stored default effort applies when the caller passed no `effort`. Exactly one
@@ -1219,10 +1197,8 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
   if (adopted) inst = adopted;
   else try {
     const { model, backend, tier, role } = resolveSpawnModel(args.model, { resume: args.resume, backend: args.backend });
-    // createWorktree:true → create a fresh worktree (passed to create() as the
-    // boolean `true`); worktree:"<name>" → attach to an existing one.
-    // createWorktree wins if both are given. create() still accepts the
-    // boolean|string internal contract unchanged.
+    // create() takes worktree as boolean|string: `true` makes a fresh worktree, a
+    // name attaches to an existing one.
     const worktree = args.createWorktree === true ? true : args.worktree;
     const createArgs = {
       project: args.project,
@@ -1254,11 +1230,9 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
       conducted: true,
       // Record which conductor spawned this worker so the frontend can
       // show a live sub-agent panel scoped to that conductor's view.
-      // `callerId` is the conductor's public sessionId (from the /mcp/<sessionId> path) —
-      // resolve it back to the conductor's live instanceId so the internal
-      // Instance.callerInstanceId field stays an instanceId (consumers:
-      // SubagentPanel in web/src/features/session/SessionPanels.tsx,
-      // conductedSubtreeOf — both match on instanceId).
+      // The field stays an instanceId (consumers: SubagentPanel in
+      // web/src/features/session/SessionPanels.tsx, conductedSubtreeOf — both
+      // match on instanceId), hence callerInst above.
       callerInstanceId: callerInst?.id ?? null,
       actor: callerId ? { type: 'conductor' as const, sessionId: callerId } : { type: 'system' as const },
     };
@@ -1349,7 +1323,7 @@ function humanPromptsField(
 
 // Remap a getInst-style soft refusal about the FORWARD SOURCE session into its
 // FORWARD_-prefixed sibling, carrying `forwardSessionId` and deliberately no
-// `sessionId` — decision 9: distinct codes + a distinct field make a
+// `sessionId`: distinct codes + a distinct field make a
 // two-session send_prompt refusal self-documenting about which side to fix,
 // which reusing SESSION_NOT_LIVE/SESSION_UNKNOWN with an extra field could not
 // do if the target and source ids happen to share a prefix.
@@ -1432,9 +1406,8 @@ export async function sendPrompt(
         reason: 'forward requires {sessionId:"<worker sessionId>"} — no usable sessionId was given. No prompt was sent.',
       };
     }
-    // The default `get_recent_messages` selection, no `count` — decision 2:
-    // `forward` has no size/range selector, it hands over the whole default
-    // selection or nothing.
+    // `forward` has no size/range selector: it hands over the whole default
+    // `get_recent_messages` selection or nothing.
     const sel = await selectRecentMessages({ sessionId: forwardSessionId }, ctx);
     if ('soft' in sel) return forwardSourceRefusal(sel.soft, forwardSessionId);
     if (sel.messages.length === 0) {
@@ -1557,7 +1530,7 @@ export async function renewSession(
     }
     const r = await getInst(instances, callerId);
     if ('soft' in r) return r.soft;
-    // THE interlock (decision D6), MCP side. A prune (or rewind) makes prompt()
+    // THE interlock, MCP side. A prune (or rewind) makes prompt()
     // 409 — and this renewal's reseed IS a prompt(), so arming now would clear the
     // context and then lose the summary. A fork does not block prompts
     // (`rewriteBlocksPrompts`), so it does not refuse a renewal either. MCP
@@ -1721,10 +1694,8 @@ export async function killInstance({ sessionId }: { sessionId: string }, { insta
   const r = await getInst(instances, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
-  // LIVE-only: getInst resolves only running instances, so kill_instance can no
-  // longer reap an already-exited persistent instance by sessionId (it is already
-  // gone from the process table; resume it first if you need to act on it).
-  // Accepted under the strict-live contract.
+  // LIVE-only: getInst resolves only running instances, so an already-exited
+  // persistent instance cannot be reaped by sessionId (resume it first to act on it).
   await instances!.remove(inst.id, { actor: callerId ? { type: 'conductor', sessionId: callerId } : { type: 'system' } });
   return { sessionId };
 }
@@ -2275,7 +2246,7 @@ export async function mergeWorktree({ project, worktree, allowDirty }: { project
   // system's state, and an unreachable system on a registered one is converted
   // to SYSTEM_UNREACHABLE by mergeWorktreeIntoParent below.
   const wt = await requireWorktree(project, worktree);
-  // The behind-guard now lives inside mergeWorktreeIntoParent (shared with the
+  // The behind-guard lives inside mergeWorktreeIntoParent (shared with the
   // REST route); map its typed refusal to this surface's exact wording.
   const result = await mergeWorktreeIntoParent(project, wt.worktreeName, { allowDirty: allowDirty === true });
   if (!result.ok && result.code === 'WORKTREE_BEHIND') {
@@ -2298,7 +2269,7 @@ export async function mergeWorktree({ project, worktree, allowDirty }: { project
 
 export async function listWorkspaces() {
   const rows = await summarizeWorkspaces();
-  // The text view stays the bare array it always was; JSON results are objects.
+  // The text view is the bare array; JSON results are objects.
   return dualResult({ workspaces: rows }, () => rows);
 }
 
@@ -2345,8 +2316,7 @@ export async function setProjectRemote(
 // ---------- create / introspect ----------
 
 // ONE line per create or adopt, outside every loop, on the single flag — a
-// per-entry line would be N lines per event, which is the class card 2026-0281
-// landed.
+// per-entry line would be N lines per event.
 // Emitted AFTER the operation succeeds, because the marker clause names an
 // artifact only a success produces: a refused create or adopt (a duplicate
 // name, an unreachable placement) writes no marker, so a line naming "its
@@ -2356,8 +2326,7 @@ export async function setProjectRemote(
 // flag carries no cause, and the lost plugin slug is unreachable from here
 // (the catalog's extraProvider is opaque and never reports what failed).
 // A `may`, because the flag fans out to every convention scope and so fires
-// even when the project scope lost nothing (card 2026-0282 §2, the no-loss
-// arm). No remedy, because the two degrade sources clear differently — a
+// even when the project scope lost nothing (the no-loss arm). No remedy, because the two degrade sources clear differently — a
 // compose-sourced one by itself, a scan-sourced one only via Rescan or
 // disabling the plugin — and the flag cannot tell them apart.
 // Create and adopt only, on purpose: `ensureProjectConventionsMd`'s regeneration
@@ -2419,12 +2388,12 @@ export async function adoptProject({ name, path: targetPath, system, remoteId, o
 // `degraded` flag can ride along: `Array.prototype.map` does not carry an
 // array's own property, and neither does `JSON.stringify` — which is exactly
 // what the tools/call dispatcher applies to a non-text result
-// (src/mcp/server.ts). So the flag was dropped twice over, and a conductor read
-// a short list during an outage as the complete one (card 2026-0282).
+// (src/mcp/server.ts). Returned bare, the flag would be dropped twice over and a
+// conductor would read a short list during an outage as the complete one.
 //
 // `incomplete` is PRESENT ONLY WHEN DEGRADED — its presence is the signal, so a
-// healthy result is the array it always was under one new key and the tool
-// descriptions (system-prompt text, paid every session) stay unchanged. The
+// healthy result carries just the array under its one key and the tool
+// descriptions (system-prompt text, paid every session) need not mention it. The
 // `{conventions, …}` shape follows `list_playbooks`' `{playbooks, errors}`.
 //
 // ONE SENTENCE PER SURFACE, deliberately not a shared constant: the two are
@@ -2642,12 +2611,9 @@ export async function getRecentMessages(args: McpArgs, ctx: McpCtx) {
 
 // Resolve + reconstruct + bond the recent assistant messages for a session,
 // WITHOUT rendering them — the selection half of get_recent_messages, split out
-// so send_prompt's `forward` can reuse the exact same selection (decision 2:
-// no separate count/range selector — forward always gets this default
-// selection) without re-deriving it. Module-private: both callers live in this
-// file. `ring` rides along so a caller can compute meta.retained.lastSeq the
-// same way buildRecentMessages does; `requested` is the clamped `n` a caller
-// needs for the `messages.length < n` short-result test.
+// so send_prompt's `forward` can reuse the exact same selection (it has no
+// count/range selector and always gets this default one) without re-deriving it.
+// Module-private: both callers live in this file.
 //
 // Both callers resolve through getInstOrDisk, so a retired session is served
 // from its transcript on the read AND on the forward. What keeps a forward
@@ -2745,10 +2711,7 @@ export async function buildRecentMessages({ sessionId, count, includeToolCalls =
 }
 
 // The rendering half of buildRecentMessages. `stringCap`, when set, caps every
-// string the result carries — prose, narration (narrationTruncated), the plan
-// text (planTruncated), the rendered questions (questionsTruncated), tool inputs
-// and thinking — below their usual
-// MSG_TEXT_CAP; unset, the rendering is
+// string the result carries below its usual cap (`limits`); unset, the rendering is
 // exactly the uncapped-by-budget one. Only getRecentMessages' budget fit sets it.
 function renderRecentMessages(
   sel: Exclude<Awaited<ReturnType<typeof selectRecentMessages>>, { soft: SoftRefusal }>,
@@ -2762,16 +2725,13 @@ function renderRecentMessages(
   const textCap = stringCap ?? limits.msgTextCap ?? Infinity;
   const argCap = limits.toolArgValueCap ?? Infinity;
 
-  // Multi-block: metadata block describes each message; one raw text block per
-  // message carries its rendered body (prose + plan/questions, order-faithful
-  // — see renderMessageBody), in order — block k+1 ↔ messages[k]. When more
-  // than one message is returned, each body is prefixed with a boundary line
-  // (messageBoundaryHeader) so consecutive raw text blocks never visually run
-  // together. meta stays untouched either way: textChars/index/etc. always
-  // describe the raw prose, not the decorated body. plan/questions CONTENT
-  // lives only in the body now — meta carries just presence markers
-  // (hasPlan/questionCount) so a caller scanning metadata across a multi-
-  // message result can spot which index to read without opening every body.
+  // Multi-block: the metadata block describes each message; one raw text block per
+  // message carries its rendered body, in order — block k+1 ↔ messages[k]. meta
+  // stays untouched by the boundary line (messageBoundaryHeader): textChars/index/etc.
+  // always describe the raw prose, not the decorated body. plan/questions CONTENT
+  // lives only in the body — meta carries just presence markers (hasPlan/
+  // questionCount) so a caller scanning metadata across a multi-message result
+  // can spot which index to read without opening every body.
   const bodies: string[] = [];
   const total = messages.length;
   const metaMessages = messages.map((m, index) => {
@@ -2813,8 +2773,7 @@ function renderRecentMessages(
     messages: metaMessages,
     source,
     omittedToolOnly,
-    // On the disk path this is {firstSeq:0, lastSeq:-1, trimmed:false} —
-    // honest, since nothing is retained in memory.
+    // On the disk path nothing is retained in memory, and this says so.
     retained: { firstSeq: trimmedBefore, lastSeq, trimmed: trimmedBefore > 0 },
   };
   // Never a bare ambiguous result: when we couldn't fill the request, say why.
@@ -2998,12 +2957,11 @@ export async function projectRead({ project, worktree, relativePath,
   // clamps it.
   const cap = maxBytes ?? limits.readBody;
 
-  // Always read up to cap bytes first (preserves existing binary behaviour and
-  // avoids loading huge files on the fast path).
+  // Always read up to cap bytes first, so the fast path never loads a huge file.
   const buf = await system.readFileBytes(resolved, { length: Math.min(stat.size, cap) });
   const truncatedByBytes = stat.size > cap;
 
-  // Best-effort text detection: probe for NULs in the first 4 KB (unchanged).
+  // Best-effort text detection.
   const probe = buf.slice(0, Math.min(4096, buf.length));
   const isBinary = probe.includes(0);
   if (isBinary) {
@@ -3200,7 +3158,7 @@ export async function bashProject({ project, worktree, command, timeout }: {
   // docs/protocol/mcp.md → Input params.
   const wtName = worktreeMeta?.worktreeName ?? null;
 
-  // BUCKET 3, and local-only BY CONSTRUCTION rather than by refusal: the bundle
+  // Local-only BY CONSTRUCTION rather than by refusal: the bundle
   // is a file on cc's own machine reconstructing the shims of the `claude`
   // binary installed there, so sourcing it on another system would source a path
   // that is not there (or, worse, someone else's file at the same path). On a
