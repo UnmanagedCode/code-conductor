@@ -220,7 +220,7 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'awaitingUserSource',
 ];
 
-// The three fields conductorRowView attaches on top of the shared projection:
+// The fields conductorRowView attaches on top of the shared projection:
 // `awaitingWake` from InstanceManager.list(), `playbook`/`stage` from
 // `playbookBinding`.
 // Exported so the two tests that bind against the
@@ -611,10 +611,11 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
     const liveHere = live.filter(r => r.project === t.project
       && (r.worktree && typeof r.worktree === 'object'
         ? (r.worktree as Record<string, unknown>).worktreeName : null) === t.worktree);
-    // An empty group's branch/divergence is never computed — that header exists
-    // to help judge a resume, and there is nothing here to resume. An explicitly
-    // named project always renders, so `project foo` with an empty fleet reads as
-    // empty rather than as a missing project.
+    // A group with nothing in it is dropped from an unfiltered listing before its
+    // branch/divergence is computed — that header exists to help judge a resume,
+    // and there is nothing here to resume. An explicitly named project always
+    // renders, so `project foo` with an empty fleet reads as empty rather than as
+    // a missing project.
     const empty = !liveHere.length && !rows.length && !archivedCount;
     if (empty && project === null) return null;
     // Same rule as the project listing, and it matters more here: the UNFILTERED
@@ -735,8 +736,8 @@ export async function playbookState({ sessionId }: { sessionId?: string }, ctx: 
   const memberIds = new Set(members.map(m => m.sessionId));
 
   const all = await gate.readHistory();
-  // `turn` and `wake` rows are excluded so they cannot evict that history under
-  // the history cap.
+  // `turn` and `wake` rows are excluded so they cannot evict the call/session
+  // history under the history cap.
   const relevant = all.filter(row =>
     ((row.kind === 'call' || row.kind === 'session') && typeof row.subject === 'string' && memberIds.has(row.subject))
     // The caller's own enforcement changes: what made an illegal-looking move
@@ -1286,8 +1287,9 @@ function humanPromptsField(
 // do if the target and source ids happen to share a prefix.
 //
 // FORWARD_SESSION_NOT_LIVE fires only when the source's transcript cannot be
-// reached — an orphaned transcript whose owning worktree is no longer
-// registered (getInstOrDisk's findOrphanedTranscript branch).
+// reached — e.g. an orphaned transcript whose owning worktree is no longer
+// registered (getInstOrDisk's findOrphanedTranscript branch), a session held
+// without a backing id, or a CLI that exited before writing one.
 function forwardSourceRefusal(soft: SoftRefusal, forwardSessionId: string): SoftRefusal {
   if (soft.code === 'SESSION_NOT_LIVE') {
     return {
