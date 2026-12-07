@@ -8,6 +8,7 @@ import { uiStore } from '@/app/ui';
 import { useSessionColumn } from '@/app/sessionWidth';
 import { on } from '@/app/events';
 import { ConversationView } from '@/conversation/ConversationView';
+import { TRANSCRIPT_PLACEHOLDER } from '@/conversation/placeholder';
 import { Composer, type ComposerHandle } from '@/features/composer/Composer';
 import { openNewProjectDialog } from '@/features/dialogs/api';
 import { startConducting } from '@/features/dialogs/conduct';
@@ -87,7 +88,7 @@ export function SessionView() {
       <div data-session-body className="relative flex min-h-0 flex-1 flex-col">
         <ConversationView
           empty={
-            <div className="flex flex-col items-center gap-3 py-16 text-center text-muted-foreground">
+            <div className={TRANSCRIPT_PLACEHOLDER}>
               <LiveMark className="size-24" />
               <p>{inst.ended ? 'This session has no messages to show.' : 'No messages yet. Send a prompt to start.'}</p>
             </div>

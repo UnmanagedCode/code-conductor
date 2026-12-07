@@ -276,6 +276,7 @@ export function ensureSubscribed(id: string) {
   if (id !== subscribedSinceOpen) subscribe(id);
 }
 
+/** Select `id` (or none). Another session's transcript is cleared; re-selecting the shown one keeps it until the new snapshot replaces it. */
 export function selectInstance(id: string | null, opts: SelectOptions = {}) {
   // The sidebar page shows no session: a user's pick goes to the host, anything else (a restore, a refresh) does nothing.
   if (sidebarPage()) {
@@ -285,9 +286,13 @@ export function selectInstance(id: string | null, opts: SelectOptions = {}) {
   if (opts.userGesture) gestureSelected(opts.gesture);
   const prev = appStore.get().activeId;
   if (prev && prev !== id) send('unsubscribe', { id: prev });
+  // Re-selecting the shown live session keeps its transcript: the snapshot its re-subscribe brings replaces it in place, as a reconnect's does.
+  const reselect = id !== null && prev === id && appStore.get().ended === null;
   appStore.set({ activeId: id, ended: null });
-  conversation.clear();
-  lazyHistory.reset();
+  if (!reselect) {
+    conversation.clear();
+    lazyHistory.reset();
+  }
   const inst = id ? findInstance(appStore.get(), id) : null;
   emit('select', { id, sessionId: inst?.sessionId ?? null, userGesture: !!opts.userGesture });
   subscribe(id);
