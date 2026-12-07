@@ -15,6 +15,7 @@ import {
   type Fleet,
 } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
+import { routeFetch } from '@/test/routeFetch';
 import { scopeStore, setScope, setTopicsDoc } from '@/features/topics/store';
 import type { TopicsDoc } from '@shared/wireRows';
 
@@ -46,6 +47,7 @@ const { revealSession } = await import('./reveal');
 
 const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 const WS_KEY = 'code-conductor:workspaces-expanded';
+const OTHER_KEY = 'code-conductor:other-projects-collapsed';
 
 /**
  * What `selectInstance` does to the sidebar's inputs (the controller is mocked
@@ -118,7 +120,7 @@ beforeEach(() => {
   loadSessions.mockReset().mockImplementation((...a: any[]) => Promise.resolve(DISK[a[1] ? `${a[0]}:${a[1]}` : a[0]] ?? []));
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], otherProjectsCollapsed: false, inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
   setTopicsDoc({ topics: [], members: {} });
   scopeStore.set({ scope: 'all' });
   // An empty selection first: the reveal's module memory starts from "nothing selected".
@@ -471,6 +473,74 @@ describe('Projects lens', () => {
     expect(workspaceToggle('Acme').getAttribute('aria-expanded')).toBe('true');
     expect(JSON.parse(localStorage.getItem(WS_KEY) ?? 'null')).toEqual(['Acme']);
     expect(workspaceToggle('Ops').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('selecting a session in an unassigned project opens a collapsed Other band and saves it; one in a workspace leaves it collapsed', async () => {
+    // Invariant: a reveal opens the Other projects band only for a selection inside it (and saves that), and a workspace selection leaves a collapsed band and its saved key alone.
+    seedFleet(fleet());
+    renderSidebar();
+    await settle();
+    const toggle = () => el('section[data-workspace=""] > [data-workspace-band] > button[aria-expanded]');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+    expect(document.querySelector('[data-project-row="hand"]')).toBeNull();
+    select('i-wa-solo1');
+    await settle();
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+    expect(document.querySelector('[data-project-row="hand"]')).toBeNull();
+    select('i-h-hand');
+    await settle();
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem(OTHER_KEY)).toBeNull();
+    expect(document.querySelector('[data-project-row="hand"]')).not.toBeNull();
+  });
+
+  it('revealing an exited session on disk in an unassigned project opens a collapsed Other band, saves it and shows the row', async () => {
+    // Invariant: the disk reveal (/locate) of a session in an unassigned project opens the collapsed Other projects band, removes its saved collapse, and the row is reachable.
+    const calls = routeFetch({ 'GET /api/sessions/DISKHAND/locate': () => ({ json: { project: 'hand', worktreeName: null, archived: false } }) });
+    try {
+      loadSessions.mockImplementation((...a: any[]) => Promise.resolve(a[0] === 'hand' ? [disk('DISKHAND', 'exited hand session')] : []));
+      seedFleet(fleet());
+      renderSidebar();
+      await settle();
+      const toggle = () => el('section[data-workspace=""] > [data-workspace-band] > button[aria-expanded]');
+      fireEvent.click(toggle());
+      expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+      expect(document.querySelector('[data-project-row="hand"]')).toBeNull();
+      act(() => revealSession('DISKHAND'));
+      await settle();
+      expect(calls.some((c) => c.url.endsWith('/api/sessions/DISKHAND/locate'))).toBe(true);
+      expect(toggle().getAttribute('aria-expanded')).toBe('true');
+      expect(localStorage.getItem(OTHER_KEY)).toBeNull();
+      expect(rowOf('DISKHAND')).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('revealing an exited session on disk in a workspace project leaves a collapsed Other band collapsed', async () => {
+    // Invariant: the disk reveal (/locate) of a session in a workspace project opens its workspace and leaves a collapsed Other projects band, and its saved key, alone.
+    const calls = routeFetch({ 'GET /api/sessions/DISKSOLO/locate': () => ({ json: { project: 'solo', worktreeName: null, archived: false } }) });
+    try {
+      loadSessions.mockImplementation((...a: any[]) => Promise.resolve(a[0] === 'solo' && !a[1] ? [disk('DISKSOLO', 'exited solo session')] : []));
+      seedFleet(fleet());
+      renderSidebar();
+      await settle();
+      const toggle = () => el('section[data-workspace=""] > [data-workspace-band] > button[aria-expanded]');
+      fireEvent.click(toggle());
+      expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+      act(() => revealSession('DISKSOLO'));
+      await settle();
+      expect(calls.some((c) => c.url.endsWith('/api/sessions/DISKSOLO/locate'))).toBe(true);
+      expect(JSON.parse(localStorage.getItem(WS_KEY) ?? 'null'), 'the disk reveal ran: it saved the workspace').toEqual(['Acme']);
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+      expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+      expect(document.querySelector('[data-project-row="hand"]')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('a worktree row revealed under an owner filter stays open once the filter clears, and only that one', async () => {

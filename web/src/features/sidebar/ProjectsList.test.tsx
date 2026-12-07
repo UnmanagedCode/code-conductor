@@ -68,6 +68,8 @@ const projectChev = (name: string) => el(`[data-project-list] [data-project-row=
 const worktreeChev = (key: string) => el(`[data-worktree="${key}"] > [data-worktree-row] > [data-chevron]`);
 /** A project or worktree row's roll-up. */
 const rollupOf = (row: HTMLElement) => row.querySelector('[data-rollup]') as HTMLElement | null;
+const otherToggle = () => el('section[data-workspace=""] > [data-workspace-band] > button[aria-expanded]');
+const OTHER_KEY = 'code-conductor:other-projects-collapsed';
 const wsHeader = (name: string) => el(`section[data-workspace="${name}"] button[aria-expanded]`);
 /** A session row's ⋮ item names. */
 const sessionMenuOf = (sid: string) => rowMenuLabels(rowOf(sid), 'Session menu');
@@ -91,7 +93,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], otherProjectsCollapsed: false, expandedConductors: [], inactiveOpen: false, filter: '' });
   uiStore.set({ lens: 'projects' });
   seed();
   closeDialog('workspace');
@@ -708,7 +710,7 @@ describe('Other projects section', () => {
   });
 
   it('the Other projects band is drawn once, before the first unassigned project, with the last workspace open or closed', () => {
-    // Invariant: the section boundary is one band, drawn once at the start of the unassigned run whatever the workspace's state, with an icon and no toggle, pencil or dashed rule.
+    // Invariant: the section boundary is one band, drawn once at the start of the unassigned run whatever the last workspace's state, with a caret toggle holding the icon and label, no pencil and no dashed rule.
     mixed();
     const boundary = () => {
       const headers = document.querySelectorAll('[data-unassigned-header]');
@@ -716,16 +718,89 @@ describe('Other projects section', () => {
       const header = headers[0] as HTMLElement;
       expect(el('section[data-workspace=""]').firstElementChild === header).toBe(true);
       expect(header.getAttribute('data-workspace-band')).toBe('');
-      expect(header.querySelector('[data-workspace-icon]')).not.toBeNull();
-      expect(header.querySelector('button[aria-expanded]')).toBeNull();
+      const toggle = header.querySelector(':scope > button[aria-expanded]') as HTMLElement;
+      expect(toggle).not.toBeNull();
+      expect(toggle.querySelector('[data-workspace-icon]')).not.toBeNull();
+      expect(toggle.textContent).toContain('Other projects');
       expect(within(header).queryByRole('button', { name: /^Edit workspace/ })).toBeNull();
-      expect(header.textContent).toContain('Other projects');
       expect(document.querySelector('[data-section-rule]')).toBeNull();
     };
     boundary();
     fireEvent.click(wsHeader('TTD'));
     expect(wsHeader('TTD').getAttribute('aria-expanded')).toBe('false');
     boundary();
+  });
+
+  it('the Other projects band collapses and expands its projects, open by default', () => {
+    // Invariant: the band's caret shows and hides exactly the unassigned projects, and the band starts open.
+    mixed();
+    expect(otherToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(el('[data-project-row="binary-ninja"]')).not.toBeNull();
+    expect(el('[data-project-row="zeta"]')).not.toBeNull();
+    fireEvent.click(otherToggle());
+    expect(otherToggle().getAttribute('aria-expanded')).toBe('false');
+    expect(el('[data-project-row="binary-ninja"]')).toBeNull();
+    expect(el('[data-project-row="zeta"]')).toBeNull();
+    expect(el('[data-project-row="recon"]'), 'workspace members are unaffected').not.toBeNull();
+    fireEvent.click(otherToggle());
+    expect(otherToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(el('[data-project-row="zeta"]')).not.toBeNull();
+  });
+
+  it('the Other projects collapse persists under its own key and is read back on load', async () => {
+    // Invariant: the collapse survives a reload under a key separate from the workspace list, and expanding drops the key.
+    localStorage.setItem('code-conductor:workspaces-expanded', JSON.stringify(['TTD']));
+    mixed();
+    fireEvent.click(otherToggle());
+    expect(localStorage.getItem(OTHER_KEY)).toBe('1');
+    expect(JSON.parse(localStorage.getItem('code-conductor:workspaces-expanded') ?? 'null')).toEqual(['TTD']);
+    vi.resetModules();
+    const fresh = await import('./state');
+    expect(fresh.sidebarStore.get().otherProjectsCollapsed).toBe(true);
+    expect(fresh.sidebarStore.get().expandedWorkspaces).toEqual(['TTD']);
+    fireEvent.click(otherToggle());
+    expect(localStorage.getItem(OTHER_KEY)).toBeNull();
+  });
+
+  it('a freshly loaded sidebar store has the Other projects band open when nothing is stored', async () => {
+    // Invariant: with no code-conductor:other-projects-collapsed key in storage, the store's own default is open (not collapsed).
+    vi.resetModules();
+    expect(localStorage.getItem(OTHER_KEY)).toBeNull();
+    const fresh = await import('./state');
+    expect(fresh.sidebarStore.get().otherProjectsCollapsed).toBe(false);
+  });
+
+  it('workspaces named other and Other fold independently of the Other projects band', () => {
+    // Invariant: the Other flag never collides with a real workspace's name.
+    sidebarStore.set({ expandedWorkspaces: ['other', 'Other'] });
+    seed({
+      workspaces: ['other', 'Other'],
+      projects: [proj('lower', { workspace: 'other' }), proj('upper', { workspace: 'Other' }), proj('loose')],
+    });
+    renderSidebar();
+    fireEvent.click(otherToggle());
+    expect(otherToggle().getAttribute('aria-expanded')).toBe('false');
+    expect(wsHeader('other').getAttribute('aria-expanded')).toBe('true');
+    expect(wsHeader('Other').getAttribute('aria-expanded')).toBe('true');
+    expect(sidebarStore.get().expandedWorkspaces).toEqual(['other', 'Other']);
+    fireEvent.click(wsHeader('other'));
+    expect(wsHeader('other').getAttribute('aria-expanded')).toBe('false');
+    expect(otherToggle().getAttribute('aria-expanded')).toBe('false');
+    expect(sidebarStore.get().expandedWorkspaces).toEqual(['Other']);
+  });
+
+  it('with no workspace a stored Other projects collapse is ignored', async () => {
+    // Invariant: a flat list has no band to reopen, so it is never hidden.
+    vi.resetModules();
+    localStorage.setItem(OTHER_KEY, '1');
+    const fresh = await import('./state');
+    expect(fresh.sidebarStore.get().otherProjectsCollapsed).toBe(true);
+    sidebarStore.set({ otherProjectsCollapsed: fresh.sidebarStore.get().otherProjectsCollapsed });
+    seed({ projects: [proj('binary-ninja'), proj('zeta')] });
+    renderSidebar();
+    expect(document.querySelector('[data-workspace-band]')).toBeNull();
+    expect(el('[data-project-row="binary-ninja"]')).not.toBeNull();
+    expect(el('[data-project-row="zeta"]')).not.toBeNull();
   });
 
   it('with only unassigned projects there is no Other projects header', () => {

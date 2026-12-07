@@ -16,7 +16,7 @@ import { scopeStore, setScope, topicsStore } from '@/features/topics/store';
 import { sessionLabel } from '@shared/promptPreview';
 import { clearQuery, textFilterStore } from './textFilterState';
 import { matchesAll, tokensOf, workspaceOf } from './textFilter';
-import { ensureSessions, sessionsCache, setConductorOpen, setFilter, clearProjectClose, setParkedOpen, setTopicOpen, setTreeRowOpen, setWorkspaceOpen, setWorktreeOpen, sidebarStore } from './state';
+import { ensureSessions, sessionsCache, setConductorOpen, setFilter, clearProjectClose, setParkedOpen, setTopicOpen, setOtherProjectsOpen, setTreeRowOpen, setWorkspaceOpen, setWorktreeOpen, sidebarStore } from './state';
 
 let lastActive: string | null = null;
 let pending: string | null = null;
@@ -53,6 +53,7 @@ function revealInstance(inst: Instance) {
   const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter, topics: topicsStore.get().doc, scope: scopeStore.get().scope });
   applyTopicReveal(t);
   if (t.workspace) setWorkspaceOpen(t.workspace, true);
+  else if (t.projectRow) setOtherProjectsOpen(true);
   // A revealed session makes its project non-empty, so the default opens the row; only an explicit close needs lifting.
   if (t.projectRow) clearProjectClose(t.projectRow);
   if (t.worktreeRow) setWorktreeOpen(t.worktreeRow, true);
@@ -120,6 +121,7 @@ function tryRevealSession() {
   diskTarget = null;
   const mine = ++generation;
   if (typeof listed.workspace === 'string' && listed.workspace.trim()) setWorkspaceOpen(listed.workspace.trim(), true);
+  else setOtherProjectsOpen(true);
   clearProjectClose(project);
   if (worktree) setWorktreeOpen(placeKeyOf(project, worktree), true);
   // An owner filter hides the row's project, so it gives way, as it does for a live session.

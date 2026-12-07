@@ -47,7 +47,7 @@ function world(extraInstances: any[] = []) {
     instances: [hand('h-lint', 'tools', null, { firstPrompt: 'lint sweep' }), ...extraInstances],
   });
   sidebarStore.set({
-    collapsedProjects: ['api', 'web'], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: ['Acme'],
+    collapsedProjects: ['api', 'web'], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: ['Acme'], otherProjectsCollapsed: false,
     expandedConductors: [], inactiveOpen: false, filter: '',
   });
 }
@@ -132,6 +132,25 @@ describe('what a query shows and opens', () => {
     expect(shownProjects()).toEqual(['api', 'web', 'billing']);
     expect(isOpen(projectToggleOf('api'))).toBe(false);
     expect(isOpen(projectToggleOf('web'))).toBe(false);
+  });
+
+  it('a filter hit under a collapsed Other band forces it open transiently, without writing the saved state', async () => {
+    // Pins: the filter opens the Other projects band like a workspace holding a hit; folding it then is transient and clearing the query returns the saved collapse.
+    world(); calls();
+    renderSidebar();
+    await act(async () => { fireEvent.click(bandOf('')!); });
+    expect(isOpen(bandOf(''))).toBe(false);
+    expect(localStorage.getItem('code-conductor:other-projects-collapsed')).toBe('1');
+    await search('o');
+    expect(shownProjects()).toContain('tools');
+    expect(isOpen(bandOf(''))).toBe(true);
+    await act(async () => { fireEvent.click(bandOf('')!); });
+    expect(isOpen(bandOf(''))).toBe(false);
+    expect(shownProjects()).not.toContain('tools');
+    expect(localStorage.getItem('code-conductor:other-projects-collapsed')).toBe('1');
+    await search('');
+    expect(isOpen(bandOf(''))).toBe(false);
+    expect(localStorage.getItem('code-conductor:other-projects-collapsed')).toBe('1');
   });
 
   it("the workspace count and a project's roll-up follow the filter, counting only what is listed", async () => {
