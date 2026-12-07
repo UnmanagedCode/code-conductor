@@ -35,10 +35,13 @@ const WORKTREE_META_FILENAME = 'worktree.json';
 // second copy would be a second thing that can go stale — plus a migration for
 // every existing `worktree.json` and a mismatch policy no caller exercises.
 //
-// What makes re-derivation safe is that the parent's target CANNOT MOVE while a
-// worktree registration exists: every writer of the project record
-// (`writeProjectRecord`, src/projectRegistry.ts) either cannot change the
-// target or refuses while registeredWorktreeNames is non-empty. A hand-edited
+// What makes re-derivation safe is that no writer of the project record
+// (`writeProjectRecord`, src/projectRegistry.ts) can change where a registered
+// worktree's checkout is DERIVED (`worktreePathFor`) while the registration
+// exists: each either leaves that derivation alone or refuses while
+// registeredWorktreeNames is non-empty. The project's own path may still move
+// when the derivation does not depend on it (a local checkout's root is cc's
+// own), and the recorded `parentPath` is repaired afterwards. A hand-edited
 // `project.json` bypasses this, which is the same trust model the location
 // field already has.
 //
@@ -144,8 +147,10 @@ export const GIT_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024;
 // has to be LOUD, not silently wrong.
 //
 // This covers the local system too — a git binary that could not be started is
-// not git saying no there either. The one exception is a classified
-// command-level spawn error, which returns (see the `spawnError` branch).
+// not git saying no there either. The exception is a command-level spawn error
+// the classification attributes to this command — neither `EUNKNOWN` nor one of
+// the cwd-silent codes below — which returns, diagnostic in `stderr` (see the
+// `spawnError` branch).
 //
 // A NAMED SPAWN CODE THAT SAYS NOTHING ABOUT WHETHER THE CWD EXISTS. The kernel
 // refused to resolve the path, so the directory may or may not be there — and
