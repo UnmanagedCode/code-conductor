@@ -335,7 +335,7 @@ export async function forwardServer({ frameMs = 500 } = {}) {
 // `--output-format=stream-json` and the `--verbose` that goes with it are
 // claudeArgs's `format` parameter, fixed here rather than passed.
 // `--input-format=stream-json` opens the input channel, and
-// `--include-hook-events` is a flag cc passes (src/instances.ts) that
+// `--include-hook-events` is a flag cc passes (src/instances/spawnCommand.ts) that
 // claudeArgs omits. Everything else is claudeArgs's set unchanged: `-p`, the
 // model, `--permission-mode`, `--allow-dangerously-skip-permissions`,
 // `--permission-prompt-tool stdio`, `--settings`. The prompt is NOT an argv

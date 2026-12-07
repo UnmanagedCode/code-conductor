@@ -671,8 +671,8 @@ describe('wrapLaunch — the pure argv/env/cwd transform', () => {
   // pins lives in what `wrapLaunch` EMITS. A produce-vs-consume gap is exactly
   // where a defect hides from the consumer's own tests.
   //
-  // WHAT THEY PIN, AND WHAT ACTUALLY GUARDS IT. `instances.ts` builds the
-  // worker env as `{...process.env}`, so an orchestrator's own
+  // WHAT THEY PIN, AND WHAT ACTUALLY GUARDS IT. `buildSpawnEnvironment`
+  // (src/instances/spawnCommand.ts) builds the worker env as `{...process.env}`, so an orchestrator's own
   // `CC_FUSE_TRACE=0` — the natural way to turn a thing off — is in `spec.env`
   // at EVERY launch. TWO GUARDS keep it out of the worker-side path slot, and
   // neither is the names being different: `planVars` is composed from `plan`
@@ -901,7 +901,7 @@ describe('wrapLaunch — the pure argv/env/cwd transform', () => {
   // PINS: AFTER THE WORKER ENVIRONMENT IS SOURCED, NOTHING RESOLVES A COMMAND
   // NAME AGAINST `PATH`. From that line on `PATH` is the CALLER's, and cc's
   // Backends settings merge user-supplied pairs into the spawn environment
-  // (`Object.assign(spawnEnv, backendEnvVars)`, instances.ts) — so a user
+  // (`Object.assign(spawnEnv, backendEnvVars)`, src/instances/spawnCommand.ts) — so a user
   // setting `PATH=/opt/claude/bin` is enough. Under `set -eu` a command name
   // that does not resolve is exit 127, and step 10 runs AFTER the mount, the
   // daemon, the record and the handshake: a launch that fails having created
@@ -2525,10 +2525,13 @@ describe('the mount literals', () => {
     assert.match(boot, /^CC_UNION_MARK_PATH="\$CC_FUSE_MARK_PATH" \\$/m,
       'bootstrap.sh no longer hands the daemon CC_UNION_MARK_PATH — the mount refuses, or mounts '
       + 'and marks nobody');
-    const inst = await readFile(path.join(here, '..', 'src', 'instances.ts'), 'utf8');
-    assert.match(inst, /markPath: claudeCommand,/,
+    const inst = await readFile(path.join(here, '..', 'src', 'instances', 'remoteAttach.ts'), 'utf8');
+    assert.equal(inst.match(/markPath: claudeCommand,/g)?.length ?? 0, 1,
       'the single buildFusePlan construction site no longer points markPath at the resolved CLI '
-      + 'launch command');
+      + 'launch command, or there is more than one');
+    const host = await readFile(path.join(here, '..', 'src', 'instances.ts'), 'utf8');
+    assert.equal(host.match(/markPath: claudeCommand,/g)?.length ?? 0, 0,
+      'a second markPath construction site exists in src/instances.ts');
   });
 
   // A17 — PINS the mount options as LITERALS. Every one is load-bearing and
@@ -2809,7 +2812,7 @@ describe('the configuration-time containment refusal', () => {
   // : …` collapsed to the bare containment check, in EITHER clause.
   test('A20a: no override at all, and an override of /, are both accepted', async () => {
     const { buildFusePlan } = await import('../src/systems/fuse/plan.ts');
-    // PRODUCTION. `null` is what `src/instances.ts` passes when
+    // PRODUCTION. `null` is what `attachRemote` (src/instances/remoteAttach.ts) passes when
     // CC_FUSE_SOURCE_OVERRIDE_ROOT is unset, which is every ordinary spawn.
     const prod = buildFusePlan({ ...planArgs, sourceOverrideRoot: null });
     assert.equal(prod.sourceOverrideRoot, '', 'no override is recorded as no root, not as "/"');
@@ -3340,7 +3343,8 @@ describe('FuseSession lifecycle', () => {
 
   // T3 / B1 — PINS: the teardown latch is released by a successful prepare().
   // Rewind and prune tear a session down and relaunch it into the SAME run
-  // directory (instances.ts rewindToUserMessage / pruneSession), and a latch
+  // directory (rewindToUserMessage, src/instances/rewind.ts; pruneSession,
+  // src/instances/prune.ts), and a latch
   // that never reset made the second kill() a no-op: no unmounts, no abort, no
   // signals, and a root daemon plus a private mount surviving until restart.
   test('prepare() releases the teardown latch, so a relaunched session tears down again', async (t) => {

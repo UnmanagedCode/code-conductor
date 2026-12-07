@@ -645,7 +645,8 @@ describe('a worker session on a remote system', () => {
   // reads correctly, and does not reach the call site it was written for. The
   // unit A10 asserts `===` between a hand-built SessionRedirect and a hand-built
   // FusePlan, which is a claim about the two constructors and NOT about
-  // src/instances.ts — add a second `buildTierTable({...same input})` at the
+  // the production attach (`attachRemote`, src/instances/remoteAttach.ts) — add
+  // a second `buildTierTable({...same input})` at the
   // `buildFusePlan` call and every unit assertion still passes: two arrays equal
   // today, free to drift tomorrow, suite green.
   //
