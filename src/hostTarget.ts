@@ -49,7 +49,7 @@ export function parseHostTarget(body: Record<string, unknown>, op: string): Host
       throw invalid('remoteId must be a string');
     }
     // '' and absent both mean the provider's own default target, as on
-    // system_bash (addressedSystem, src/mcp/handlers.ts).
+    // system_bash (addressedSystem, src/mcp/handlers/systemTools.ts).
     const remoteId = body.remoteId === '' || body.remoteId === undefined ? null : body.remoteId as string | null;
     if (body.system === LOCAL_SYSTEM_ID && remoteId !== null) {
       throw invalid(`system '${LOCAL_SYSTEM_ID}' has no targets — remoteId must be absent`);
