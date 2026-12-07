@@ -698,7 +698,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // its end bumps no attention counter while awaitingUser state is still
   // tracked. Every turn start defaults to real (_setStatus); only
   // prompt({idleNudge}), clearContext() and a reseed under the latch mark one, and
-  // any real prompt() clears both flags.
+  // any real prompt() clears the turn's chain flag and the renewal latch.
   // `_renewalNudgeChain` is the pending renewal armed by a chain turn, latched at
   // each turn_end while renewalPending.
   _turnNudgeChain: boolean;
