@@ -2526,9 +2526,12 @@ describe('the mount literals', () => {
       'bootstrap.sh no longer hands the daemon CC_UNION_MARK_PATH — the mount refuses, or mounts '
       + 'and marks nobody');
     const inst = await readFile(path.join(here, '..', 'src', 'instances', 'remoteAttach.ts'), 'utf8');
-    assert.match(inst, /markPath: claudeCommand,/,
+    assert.equal(inst.match(/markPath: claudeCommand,/g)?.length ?? 0, 1,
       'the single buildFusePlan construction site no longer points markPath at the resolved CLI '
-      + 'launch command');
+      + 'launch command, or there is more than one');
+    const host = await readFile(path.join(here, '..', 'src', 'instances.ts'), 'utf8');
+    assert.equal(host.match(/markPath: claudeCommand,/g)?.length ?? 0, 0,
+      'a second markPath construction site exists in src/instances.ts');
   });
 
   // A17 — PINS the mount options as LITERALS. Every one is load-bearing and
