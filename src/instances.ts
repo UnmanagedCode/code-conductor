@@ -162,8 +162,7 @@ export { AUTO_RESUME_TEXT } from './overageResume.ts';
 // The subprocess handle an Instance launches through the injectable launcher
 // seam (default: RealClaudeLauncher → a raw ChildProcess; tests inject an
 // in-process fake). Structural — covers exactly the surface Instance.spawn()
-// consumes: pid, piped stdio, the 'exit'/'error'/'close' EventEmitter surface,
-// and kill(). Nullable streams match ChildProcess's own types; the real CLI
+// consumes. Nullable streams match ChildProcess's own types; the real CLI
 // always spawns with ['pipe','pipe','pipe'], so the nulls are unreachable on
 // the production path (guarded at the few call sites that touch them).
 interface LaunchedProc {
@@ -315,7 +314,7 @@ export type ResumeRef =
 // an ambiguity — the set here is of owning sessions, not of candidate strings.
 function decideSessionRef(owner: Map<string, string>, input: string): SessionRef {
   const exact = owner.get(input);
-  if (exact !== undefined) return { sessionId: exact }; // exact match always wins
+  if (exact !== undefined) return { sessionId: exact };
   const sessions = new Set<string>();
   for (const [candidate, publicId] of owner) {
     if (candidate.startsWith(input)) sessions.add(publicId);
@@ -548,8 +547,7 @@ export interface ForkPin {
   proc: LaunchedProc | null;
 }
 
-// The 409 a whole-session fork (Instance.forkAtTip) refuses with when the
-// source is not, or stopped being, between turns.
+// The 409 a whole-session fork (Instance.forkAtTip) refuses with.
 function forkNotBetweenTurns(): Error {
   return httpError(409, 'the whole session can only be forked between turns — '
     + 'wait for the running turn to end, or fork from a message');
@@ -697,14 +695,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   _renewing: boolean;
   // Idle-renewal nudge chain (src/idleRenewNudge.ts). A chain turn is the
   // nudge itself, or the `/clear` and reseed of a renewal a chain turn armed;
-  // its end bumps no attention counter (liveTurnEnds, lastTurnError, unread,
-  // liveAsks) while awaitingUser state is still tracked. Every turn start
-  // defaults to real (_setStatus); only prompt({idleNudge}), clearContext() and a
-  // reseed under the latch mark one, and any real prompt() clears both flags.
-  //   `_turnNudgeChain`        — the current turn is a chain turn.
-  //   `_lastTurnEndNudgeChain` — that flag, snapshotted at the last turn_end.
-  //   `_renewalNudgeChain`     — the pending renewal was armed by a chain turn,
-  //                              latched at each turn_end while renewalPending.
+  // its end bumps no attention counter while awaitingUser state is still
+  // tracked. Every turn start defaults to real (_setStatus); only
+  // prompt({idleNudge}), clearContext() and a reseed under the latch mark one, and
+  // any real prompt() clears both flags.
+  // `_renewalNudgeChain` is the pending renewal armed by a chain turn, latched at
+  // each turn_end while renewalPending.
   _turnNudgeChain: boolean;
   _lastTurnEndNudgeChain: boolean;
   _renewalNudgeChain: boolean;
@@ -1128,7 +1124,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._overageResetsAt = null;
     this._overageHandled = false;
     // True when this session was genuinely stopped MID-WORK by a direct interrupt.
-    // FIRST of the three resume-preamble selectors resolved by `overageResumeKind`
+    // A resume-preamble selector resolved by `overageResumeKind`
     // (src/overageResume.ts): this flag → AUTO_RESUME_TEXT ("continue where you left
     // off"); `_overageWasIdleParked` below → IDLE_PARKED_RESUME_TEXT; neither →
     // the softened queued-only line. Reset on (re)spawn; persisted across a
@@ -1136,7 +1132,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._overageWasStopped = false;
     // True when the overage stop found this session ALREADY IDLE: nothing of its own
     // was interrupted, so neither "continue where you left off" nor the queued-only
-    // line is true for it — it gets IDLE_PARKED_RESUME_TEXT. Third selector of the
+    // line is true for it — it gets IDLE_PARKED_RESUME_TEXT. A selector of the
     // resume preamble (src/overageResume.ts → overageResumeKind). Reset on (re)spawn;
     // persisted across a resume-restart.
     this._overageWasIdleParked = false;
@@ -1301,9 +1297,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._turnFirstReqCacheRead = null;
     this._turnFirstReqCacheCreation = null;
     this._turnMissDetected = false;
-    this._turnLastReqPrefix = null;    // running last-request prefix (read+creation) this turn
-    this._turnEvicted = 0;             // P_{N-1} - read_N when a cross-turn miss fires
-    this._prevTurnPrefix = null;       // P_{N-1}: prior turn's last-request full prefix
+    this._turnLastReqPrefix = null;
+    this._turnEvicted = 0;
+    this._prevTurnPrefix = null;
     this._prefixBaselineInvalid = false; // set by compaction/model-switch/rewind; consumed next turn
     // Post-construction fields the manager and later methods assign — declared
     // in the field block above, initialised here so they are definite from the
@@ -1391,8 +1387,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       pristine: this.pristine,
       conducted: this.conducted,
       callerInstanceId: this.callerInstanceId,
-      // Spawn-tree links (public sessionIds) — for a live conducted worker only; a
-      // dead instance and a hand-spawned session report null for both.
+      // Spawn-tree links (public sessionIds).
       rootSessionId: linked ? this.rootSessionId : null,
       parentSessionId: linked ? this.parentSessionId : null,
       awaitingUser: this._awaitingUser?.kind ?? null,
@@ -1489,12 +1484,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.emit('status', this.summary());
   }
 
-  // Update the cached custom session title and broadcast the new
-  // summary so all subscribed clients re-render the active header chip.
-  // Pass null/'' to clear. This only updates the in-memory mirror: the one
-  // store writer is applySessionTitle (the PUT route, MCP set_session_title,
-  // spawn_instance's `title` and forkAtUserMessage); the resume path's _hydrateTitle only reads the
-  // store into memory.
+  // In-memory mirror only: the one store writer is applySessionTitle; the resume
+  // path's _hydrateTitle only reads the store into memory.
   setTitle(title: string | null): void {
     const next = (typeof title === 'string' && title.trim()) ? title.trim() : null;
     if (this.title === next) return;
@@ -2049,6 +2040,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     const resolved = Number.isFinite(cw) ? cw : null;
     this.contextWindowTokens = resolved ?? (carryKnownWindow ? this.contextWindowTokens : null);
     this.acceptsMidTurnSteering = resolveMidTurnSteering({ backend: this.backend, model: this.model });
+    // Also resets the cache-read capability: whether calls report a read is a
+    // property of the {backend, model} pair.
     this._cacheEstimate.resetCapability();
   }
 
@@ -2421,7 +2414,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // teardown — clear it so this fresh launch's exit is judged on its own.
     this._killing = false;
     this._stopInterruptedTurn = false;
-    // Same for the stderr a launch's exit cause is cut from, and the cause itself.
     this._stderr = '';
     this.lastExit = null;
     this._spawnError = null;
@@ -3424,7 +3416,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!this.persistent && !this._exitSuppressed) this.emit('exit_archive', this._retireOnExit());
   }
 
-  // A pristine conductor leaves nothing behind; any other normal session is archived.
   _retireOnExit(): Promise<void> {
     return (this.pristine ? this._removePristineSession() : this._archiveSession()).catch(() => {});
   }
@@ -3764,7 +3755,6 @@ export class Instance extends EventEmitter implements InstanceLike {
 
   get lastTurnEndWasNudgeChain(): boolean { return this._lastTurnEndNudgeChain; }
 
-  // Whether the last live rate_limit_event put this session in overage at `now`.
   overageReportedNow(now: number): boolean { return now < this._overageReportedUntilMs; }
 
   // Refuse a destructive rewrite while ANY context rotation is in flight here.
@@ -3806,7 +3796,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // That contract is why prune's later MCP exposure needs no hub change.
   endRotation({ ok, comesUpIdle }: { ok: boolean; comesUpIdle: boolean }): void {
     const rotation = this._rotation;
-    if (!rotation) return; // never begun, or already closed — idempotent
+    if (!rotation) return;
     this._rotation = null;
     if (ok) {
       this.lastRotatedAt = Date.now();
@@ -4770,11 +4760,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   }
 
   // Is the tree rooted at `rootId` finished — the headless run's completion
-  // predicate (src/headless/runner.ts)? The root is live, idle, has ended at
-  // least one turn and holds no tool ask; and it and every session in its tree
-  // is idle with no turn still coming on it: no
-  // armed, held, in-flight or deferred wake as a caller (isIdleCaller), no
-  // target-side defer, no running background job. An exited or crashed session
+  // predicate (src/headless/runner.ts)? An exited or crashed session
   // does not block — its exit is itself a wake to its owner, which the owner's
   // isIdleCaller covers.
   //
@@ -5345,10 +5331,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       }
     }
 
-    // Optional worktree attachment:
-    //   worktree === true  → create a fresh worktree off the base's HEAD
-    //   worktree === '<existingName>' → spawn into the named existing worktree
-    //   omitted/null/false → normal spawn at proj.path
     let worktreeMeta: WorktreeMeta | null = null;
     let cwd = proj.path;
     // baseWorktree/name describe a worktree to be CREATED, so they are
