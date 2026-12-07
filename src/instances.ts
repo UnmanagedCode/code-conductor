@@ -1405,8 +1405,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // message_start.usage / context_usage.usage landed last (see the latch in
   // _emitUi — the two are mutually exclusive per message). The WS subscribe path
   // carries this on the snapshot frame so the client can seed its UsageTracker
-  // even when the tail holds no message_start — see the constructor comment for
-  // why the ring can't be trusted, and note context_usage is never retained at
+  // even when the tail holds no message_start — see the _lastContextUsage field
+  // comment for why the ring can't be trusted, and note context_usage is never retained at
   // all, so for that kind this field is the only carrier.
   get lastContextUsage(): Usage | null { return this._lastContextUsage; }
 
@@ -1624,7 +1624,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (next === 'turn') this._liveAsk.onTurnStart();
     // A new turn starts: clear the per-turn cache-miss capture so the next
     // message_start is treated as this turn's first request (see the
-    // constructor comment). Fires exactly once per turn start, for both
+    // _turnFirstReqCacheRead field comment). Fires exactly once per turn start, for both
     // prompt-initiated (prompt() → _setStatus) and unprompted (the CLI's
     // opener, or failing that message_start, flips idle→turn) turns.
     if (next === 'turn') {
@@ -2313,7 +2313,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // state (_prevTurnPrefix, _prefixBaselineInvalid) is NOT reset here: a
     // respawn goes through _wipeForResume, which sets _prefixBaselineInvalid so
     // the resumed session's first turn re-baselines via the fallback rule (see
-    // the constructor comment).
+    // the _turnFirstReqCacheRead field comment).
     this._turnFirstReqCacheRead = null;
     this._turnFirstReqCacheCreation = null;
     this._turnMissDetected = false;
