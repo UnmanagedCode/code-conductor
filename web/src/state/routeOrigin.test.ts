@@ -70,3 +70,21 @@ describe('a reload', () => {
     expect(fresh.routeStore.get().from).toBeNull();
   });
 });
+
+describe('an entry whose state changes under the same hash', () => {
+  // Pins: sync() follows the entry's state even when the hash is unchanged, so `from` goes to null when the state loses its origin and back to the origin when it gains one.
+  it('from follows the state with no hash change', () => {
+    history.replaceState({ ccView: 1, ccFrom: 'alpha' }, '', '/#plugin/beta/x');
+    syncRoute();
+    expect(routeStore.get().from).toBe('alpha');
+    history.replaceState({ ccView: 1 }, '', '/#plugin/beta/x');
+    syncRoute();
+    expect(routeStore.get().from).toBeNull();
+    history.replaceState({ ccView: 1, ccFrom: 'alpha' }, '', '/#plugin/beta/x');
+    syncRoute();
+    expect(routeStore.get().from).toBe('alpha');
+    history.replaceState(null, '', '/#plugin/beta/x');
+    syncRoute();
+    expect(routeStore.get().from).toBeNull();
+  });
+});
