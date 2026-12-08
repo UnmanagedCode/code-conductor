@@ -307,6 +307,37 @@ export interface SystemDirent {
   target: string | null;
 }
 
+// ONE ROUND TRIP FOR A WHOLE CHAIN OF DIRECTORIES — `readDirs`, what the
+// union's per-tool revalidation asks (src/systems/fuse/control.ts →
+// `ControlServer.revalidate`). Each request is answered on its own, in order,
+// and a failure at one path is that path's status rather than the call's.
+export interface ReadDirsRequest {
+  path: string;
+  // Report `path`'s own entry (`lstat`) and list nothing — asked for the next
+  // component of a directory too large to list.
+  statOnly?: boolean;
+}
+
+// What one request found. `self` is the path's own entry, never followed.
+//   ok          — a directory, and every child of it
+//   absent      — no entry at the path (ENOENT, or a non-directory component)
+//   notdir      — an entry that is not a directory; a symlink to one included
+//   over-fence  — a directory with more than READ_DIRS_MAX_ENTRIES children,
+//                 left unlisted
+//   unreadable  — the far side could not answer for this path; `code` says why
+//   stat-only   — the answer to a `statOnly` request; `stat` is null when absent
+export type ReadDirsResult =
+  | { path: string; status: 'ok'; self: SystemLstat; entries: SystemDirent[] }
+  | { path: string; status: 'absent' }
+  | { path: string; status: 'notdir'; self: SystemLstat }
+  | { path: string; status: 'over-fence'; self: SystemLstat }
+  | { path: string; status: 'unreadable'; code: SystemErrorCode }
+  | { path: string; status: 'stat-only'; stat: SystemLstat | null };
+
+// A directory with more children than this is answered `over-fence`. Counted
+// in entries rather than bytes so both implementations reach the same verdict.
+export const READ_DIRS_MAX_ENTRIES = 1000;
+
 export interface WriteFileOptions {
   // Write to a temp file and rename over the target, so a reader never sees a
   // torn write. Mirrors writeFileAtomic (src/projects.ts).
@@ -366,6 +397,9 @@ export interface System {
   // failure throws.
   lstat(p: string): Promise<SystemLstat | null>;
   readDir(p: string): Promise<SystemDirent[]>;
+  // Answers every request in order, each with its own status (`ReadDirsResult`);
+  // throws only when the call as a whole could not be made.
+  readDirs(reqs: readonly ReadDirsRequest[]): Promise<ReadDirsResult[]>;
   readlink(p: string): Promise<string>;
   // Create a symlink at `p`, REPLACING whatever entry is already there. The
   // target is not required to be absolute — it is the link's contents, read on

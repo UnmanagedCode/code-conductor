@@ -177,6 +177,21 @@ test('an unlistable mark lasts the TTL', () => {
   assert.equal(k.unlistable('/big'), false);
 });
 
+// PINS: an unlistable mark drops a listing of the directory issued BEFORE it —
+// that listing no longer describes the directory — and keeps one issued after
+// it, which a late mark must not replace.
+test('an unlistable mark drops an older listing of the directory and keeps a newer one', () => {
+  const { k } = rig();
+  k.recordListing(k.begin(), '/d', [{ name: 'a', ...file() }]);
+  k.markUnlistable(k.begin(), '/d');
+  assert.equal(statOf(k, '/d/a'), 'MISS', 'an older listing outlived the mark');
+
+  const early = k.begin();
+  k.recordListing(k.begin(), '/e', [{ name: 'a', ...file() }]);
+  k.markUnlistable(early, '/e');
+  assert.deepEqual(statOf(k, '/e/a'), file(), 'a late mark dropped a newer listing');
+});
+
 // PINS: the maps are swept of stale entries once they reach SWEEP_AT, so a long
 // session holds what it touched within one TTL, not everything it ever asked.
 test('stale entries are swept once the map reaches its bound', () => {

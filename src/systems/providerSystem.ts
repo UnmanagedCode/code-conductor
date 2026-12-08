@@ -36,13 +36,14 @@ import { NO_ADVERTISEMENT, validateAdvertisement, type MirrorAdvertisement } fro
 import { ProviderConnection, type ConnectionOptions, type Handshake } from './providerConnection.ts';
 import { ProviderShell, type ShellExecOptions, type ShellHost } from './providerShell.ts';
 import { closingTailMatches } from './shellFraming.ts';
-import { msFromFindStamp, requireAbsolute, typeBitsFor } from './system.ts';
+import { READ_DIRS_MAX_ENTRIES, msFromFindStamp, requireAbsolute, typeBitsFor } from './system.ts';
 import {
   InputGauge, TerminalSlots, assertDims, openCancelled, systemNoPty, toBuffer, validateTerminalSpec,
   type Terminal, type TerminalEnd, type TerminalHandlers, type TerminalSpec,
 } from './terminal.ts';
 import type {
-  ExecOptions, ExecResult, ExecSpec, PublishesRemoteChanges, RemoteChange, System, SystemDirent, SystemEntryKind, SystemLstat, SystemStat, WriteFileOptions,
+  ExecOptions, ExecResult, ExecSpec, PublishesRemoteChanges, ReadDirsRequest, ReadDirsResult, RemoteChange, System, SystemDirent,
+  SystemEntryKind, SystemLstat, SystemStat, WriteFileOptions,
 } from './system.ts';
 
 // Extra time cc waits for an `exit` frame past the deadline the provider was
@@ -915,10 +916,11 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   // far side's own environment, where a frame `env` would replace it — so the
   // command keeps the target's PATH and toolchain and still produces the
   // untranslated strerror() text classifyStderr matches on.
-  async #derive(what: string, argv: string[], cwd = '/'): Promise<ExecResult> {
+  async #derive(what: string, argv: string[], cwd = '/', maxBufferBytes?: number): Promise<ExecResult> {
     // Absolute paths only — the cwd is a placeholder, since the far side's
     // notion of "here" is not cc's.
-    const r = await this.#exec({ argv: ['env', 'LC_ALL=C', ...argv] }, { cwd, stdin: 'ignore' }, null);
+    const r = await this.#exec({ argv: ['env', 'LC_ALL=C', ...argv] },
+      { cwd, stdin: 'ignore', ...(maxBufferBytes === undefined ? {} : { maxBufferBytes }) }, null);
     if (r.timedOut) {
       throw new SystemError('ETIMEDOUT', `${what}: no answer within ${this.#defaultOpTimeoutMs}ms`);
     }
@@ -1020,6 +1022,24 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     const r = await this.#derive(`readDir '${p}'`, ['find', `${p}/.`, '-mindepth', '1', '-maxdepth', '1', '-printf', `${FIND_FIELDS}\\t%f\\n`]);
     if (r.code !== 0) throw execFailure(`readDir '${p}'`, r.code, r.stderr);
     return parseFindLines(r.stdout, p);
+  }
+
+  // ONE `exec` FOR THE WHOLE CHAIN (READ_DIRS_SCRIPT). Fenced at
+  // READ_DIRS_MAX_BYTES, because its output scales with what it lists: past
+  // the fence the call fails EFBIG rather than accumulate in cc.
+  async readDirs(reqs: readonly ReadDirsRequest[]): Promise<ReadDirsResult[]> {
+    for (const r of reqs) requireAbsolute('readDirs', 'path', r.path);
+    if (reqs.length === 0) return [];
+    const what = `readDirs ${JSON.stringify(reqs.map(r => r.path))}`;
+    const r = await this.#derive(what, [
+      'sh', '-c', READ_DIRS_SCRIPT, 'sh', READ_DIRS_FIELDS, String(READ_DIRS_MAX_ENTRIES),
+      ...reqs.map(q => `${q.statOnly ? 'S' : 'L'}${q.path}`),
+    ], '/', READ_DIRS_MAX_BYTES);
+    if (r.outputOverflowed) {
+      throw new SystemError('EFBIG', `${what}: output exceeded the ${READ_DIRS_MAX_BYTES}-byte fence`);
+    }
+    if (r.code !== 0) throw execFailure(what, r.code, r.stderr);
+    return parseReadDirs(r.stdout, reqs, what);
   }
 
   async readlink(p: string): Promise<string> {
@@ -1319,6 +1339,103 @@ function parseFindFields(f: string[], what: string): SystemLstat {
     // is not a thing — so the kind decides, not the emptiness.
     target: kind === 'symlink' ? f[4] : null,
   };
+}
+
+// THE `readDirs` DERIVATION. Records are NUL-terminated, and the two fields
+// that can hold any byte but NUL — the symlink target and the name — are each
+// a record of their own, so a tab or a newline in either is carried exactly
+// (where `readDir`'s line format must refuse them).
+//
+//   per entry      `%y\t%m\t%s\t%T@` NUL `%l` NUL `%f` NUL
+//   per request    `#r` · the path's own entry, if `find` could stat it ·
+//                  `#s<exit>` NUL `<stderr>` NUL · then, for a listed real
+//                  directory only, either `#o` (over the entry fence) or its
+//                  entries followed by `#l<exit>` NUL `<stderr>` NUL
+//
+// A marker can only stand where an entry's first record would, and that record
+// always opens with `find`'s kind letter, never `#`. `$1` is the `-printf`
+// format, `$2` the entry fence, and each further argument a request: `L` or
+// `S` (stat only) followed by the path. Each `find`'s stdout goes straight to
+// fd 3 (the script's stdout) while its stderr is captured for its marker.
+const READ_DIRS_FIELDS = '%y\\t%m\\t%s\\t%T@\\0%l\\0%f\\0';
+const READ_DIRS_SCRIPT = [
+  'F=$1; M=$2; shift 2; exec 3>&1',
+  'for a do',
+  '  p=${a#?}',
+  "  printf '#r\\0'",
+  '  e=$(find "$p" -maxdepth 0 -printf "$F" 2>&1 >&3); r=$?',
+  "  printf '#s%s\\0%s\\0' \"$r\" \"$e\"",
+  '  case $a in L*) ;; *) continue ;; esac',
+  '  [ "$r" = 0 ] && [ -d "$p" ] && [ ! -L "$p" ] || continue',
+  '  n=$(find "$p/." -mindepth 1 -maxdepth 1 -printf . 2>/dev/null | wc -c)',
+  "  if [ \"$n\" -gt \"$M\" ]; then printf '#o\\0'; continue; fi",
+  '  e=$(find "$p/." -mindepth 1 -maxdepth 1 -printf "$F" 2>&1 >&3); r=$?',
+  "  printf '#l%s\\0%s\\0' \"$r\" \"$e\"",
+  'done',
+].join('\n');
+
+// THE WIRE FENCE on one `readDirs`. A chain of directories at the entry fence
+// is a few hundred kilobytes; this is far above that and far below what
+// threatens cc's heap.
+export const READ_DIRS_MAX_BYTES = 4 * 1024 * 1024;
+
+export function parseReadDirs(stdout: string, reqs: readonly ReadDirsRequest[], what: string): ReadDirsResult[] {
+  const t = stdout.split('\0');
+  let i = 0;
+  const bad = (why: string): SystemError => new SystemError('EUNKNOWN', `${what}: unparseable output — ${why}`);
+  const entry = (): SystemDirent => {
+    if (i + 2 >= t.length) throw bad('a truncated entry');
+    const fixed = t[i].split('\t');
+    if (fixed.length !== FIND_FIELD_COUNT - 1) throw bad(`entry ${JSON.stringify(t[i])}`);
+    const out = { name: t[i + 2], ...parseFindFields([...fixed, t[i + 1]], what) };
+    i += 3;
+    return out;
+  };
+  const marker = (tag: string): { code: number; stderr: string } => {
+    if (!t[i]?.startsWith(tag) || i + 1 >= t.length) throw bad(`expected ${tag} at record ${i}`);
+    const code = Number(t[i].slice(tag.length));
+    const stderr = t[i + 1];
+    i += 2;
+    return { code, stderr };
+  };
+  const failure = (p: string, m: { code: number; stderr: string }) => execFailure(`readDirs '${p}'`, m.code, m.stderr).code;
+  const out: ReadDirsResult[] = [];
+  for (const { path: p, statOnly } of reqs) {
+    if (t[i] !== '#r') throw bad(`expected #r at record ${i}`);
+    i++;
+    const self = t[i]?.startsWith('#') ? null : entry();
+    const s = marker('#s');
+    // The listing block is present exactly when the script listed (or fenced)
+    // a real directory: the next record is then not the next request's `#r`
+    // nor the closing empty record.
+    let listing: { entries: SystemDirent[]; end: { code: number; stderr: string } } | 'over-fence' | null = null;
+    if (i < t.length - 1 && t[i] !== '#r') {
+      if (t[i] === '#o') { listing = 'over-fence'; i++; }
+      else {
+        const entries: SystemDirent[] = [];
+        while (i < t.length - 1 && !t[i].startsWith('#')) entries.push(entry());
+        listing = { entries, end: marker('#l') };
+      }
+    }
+    if (s.code !== 0 || self === null) {
+      const code = s.code !== 0 ? failure(p, s) : 'EUNKNOWN';
+      const absent = code === 'ENOENT' || code === 'ENOTDIR';
+      if (statOnly) out.push(absent ? { path: p, status: 'stat-only', stat: null } : { path: p, status: 'unreadable', code });
+      else out.push(absent ? { path: p, status: 'absent' } : { path: p, status: 'unreadable', code });
+      continue;
+    }
+    const st: SystemLstat = { kind: self.kind, size: self.size, mode: self.mode, mtimeMs: self.mtimeMs, target: self.target };
+    if (statOnly) { out.push({ path: p, status: 'stat-only', stat: st }); continue; }
+    if (st.kind !== 'dir') { out.push({ path: p, status: 'notdir', self: st }); continue; }
+    // A DIRECTORY THE SCRIPT DID NOT LIST changed kind between its two looks;
+    // nothing is known about its children.
+    if (listing === null) { out.push({ path: p, status: 'unreadable', code: 'EUNKNOWN' }); continue; }
+    if (listing === 'over-fence') { out.push({ path: p, status: 'over-fence', self: st }); continue; }
+    if (listing.end.code !== 0) { out.push({ path: p, status: 'unreadable', code: failure(p, listing.end) }); continue; }
+    out.push({ path: p, status: 'ok', self: st, entries: listing.entries });
+  }
+  if (i !== t.length - 1 || t[i] !== '') throw bad(`${t.length - 1 - i} records past the last request`);
+  return out;
 }
 
 // `find -printf '<FIND_FIELDS>\t%f\n'` output. A name or a symlink target

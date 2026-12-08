@@ -24,7 +24,7 @@ import { promises as fsp, constants as fsc, openSync, closeSync, writeSync } fro
 import { httpError } from '../../httpError.ts';
 import { withinPosix } from '../mirror.ts';
 import { resolveTierEntry, type TierEntry } from './tierTable.ts';
-import { isSourceError, type RemoteSource, type RemoteStat, type SourceError } from './remoteSource.ts';
+import { isSourceError, type RemoteChild, type RemoteSource, type RemoteStat, type SourceError } from './remoteSource.ts';
 import { RemoteKnowledge } from './remoteKnowledge.ts';
 import { MAX_FILE_BYTES } from '../protocol.ts';
 import { writeDivergedRecord } from './diverged.ts';
@@ -246,7 +246,7 @@ export class ControlServer {
   // `FETCH` or `DIRTY` would let `#shape` re-truncate the mirror copy to the
   // source's stale size while a writable handle held unpushed bytes, destroying
   // them, and the `DIRTY` would then push the mangled copy.
-  #inflight = new Map<string, Promise<Buffer>>();
+  #inflight = new Map<string, Promise<unknown>>();
   // Where a read-only mirror file's replacement is staged before its rename: a
   // sibling of the mirror, on its filesystem and cc-owned, so the union never
   // shows it.
@@ -489,11 +489,96 @@ export class ControlServer {
   }
 
   // EVERYTHING THIS SESSION KNOWS ABOUT THE REMOTE IS STALE — its own forwarded
-  // Bash just settled, and a command's paths are not known. Synchronous, so the
-  // caller can do it before the command's result reaches the CLI.
-  invalidateAll(): void {
+  // Bash just settled, and a command's paths are not known; or a revalidation
+  // could not finish (`why`, logged). Synchronous, so the caller can do it
+  // before the command's result reaches the CLI.
+  invalidateAll(why?: string): void {
+    if (why !== undefined) this.#opts.log?.(`cc-union control: everything this session knows is stale: ${why}`);
     this.#k.invalidateAll();
     this.#bumpEpoch();
+  }
+
+  // H — WHAT A FILE TOOL ABOUT TO TOUCH `p` IS SERVED IS RE-LEARNED FIRST, in
+  // ONE source call (`RemoteSource.readDirs`) over the WHOLE servable ancestor
+  // chain: every directory from the topmost `project`-tier ancestor down to
+  // `dirname(p)`. The whole chain, not only what K holds stale: a directory
+  // another writer created under a still-fresh ancestor is otherwise absent to
+  // this session for up to KNOWLEDGE_TTL_MS.
+  //
+  // A directory K marks unlistable is not listed; its child on the chain is
+  // answered by that child's own listing, which carries its own entry, and for
+  // `dirname(p)` itself `p` is asked for alone.
+  //
+  // The answers go into K under ONE ticket taken before the call, so anything
+  // invalidated while it was in flight discards them. Each listed directory is
+  // then applied to the mirror through the per-path queue (`#queued`), which is
+  // where every frame's own shaping runs and where a claimed child is left
+  // alone — and what is applied is K's view of it at that moment, never the raw
+  // answer, so a newer listing learned meanwhile is not rolled back. LAST, the
+  // daemon's epoch is bumped, so no cached answer of the daemon's contradicts
+  // what K now holds.
+  //
+  // Rejects when the source could not be asked; the caller then stales
+  // everything (`invalidateAll`), which keeps file tools exact at the cost of
+  // the walk asking again.
+  async revalidate(p: string): Promise<void> {
+    if (this.#closing || !this.#servable(p)) return;
+    const chain: string[] = [];
+    for (let d = path.posix.dirname(p); this.#servable(d); d = path.posix.dirname(d)) {
+      chain.unshift(d);
+      if (d === '/') break;
+    }
+    if (chain.length === 0) return;
+    const batch = this.#opts.source.readDirs;
+    if (batch === undefined) {
+      this.invalidateAll(`the source has no batch listing, so '${p}' cannot be revalidated in one call`);
+      return;
+    }
+    const reqs: Array<{ path: string; statOnly?: boolean }> = [];
+    chain.forEach((d, i) => {
+      if (!this.#k.unlistable(d)) reqs.push({ path: d });
+      else if (i === chain.length - 1) reqs.push({ path: p, statOnly: true });
+    });
+    const t = this.#k.begin();
+    const got = await batch.call(this.#opts.source, reqs);
+    if (isSourceError(got)) throw new Error(got.error);
+    const listed: string[] = [];
+    for (const r of got) {
+      switch (r.status) {
+        case 'listed':
+          this.#k.recordStat(t, r.path, r.self);
+          this.#k.recordListing(t, r.path, r.children);
+          listed.push(r.path);
+          break;
+        case 'over-fence':
+          this.#k.recordStat(t, r.path, r.self);
+          this.#k.markUnlistable(t, r.path);
+          break;
+        case 'stat-only':
+          this.#k.recordStat(t, r.path, r.stat);
+          break;
+        // Nothing it held about this path can be trusted now, so it is staled
+        // the way another writer's change would be, and the walk asks again.
+        case 'unreadable':
+          this.#opts.log?.(`cc-union control: revalidating '${p}': ${r.error}`);
+          this.#k.invalidatePaths([r.path]);
+          break;
+      }
+    }
+    await Promise.all(listed.map((d) => this.#queued(d, () => this.#applyKnown(d))));
+    this.#bumpEpoch();
+  }
+
+  // K's current listing of `d`, applied to the mirror as a LIST frame would.
+  // Never rejects: it runs in the per-path queue, and its failure is logged
+  // rather than handed to the frame queued behind it.
+  async #applyKnown(d: string): Promise<void> {
+    if (this.#closing) return;
+    const kids = this.#k.listing(d);
+    const dest = this.#mirrorPath(d);
+    if (kids === undefined || dest === null) return;
+    try { await this.#applyListing(d, dest, kids); }
+    catch (e) { this.#opts.log?.(`cc-union control: applying the revalidated listing of '${d}': ${String(e)}`); }
   }
 
   // The daemon's cache misses on every entry stored before this write. A
@@ -577,11 +662,18 @@ export class ControlServer {
   }
 
   #dispatch(req: ControlRequest): Promise<Buffer> {
-    const key = req.path;
+    return this.#queued(req.path, () => this.#handle(req));
+  }
+
+  // THE PER-PATH SERIALISATION every frame and every revalidation apply runs
+  // through: a job for `key` starts when the one before it for `key` has
+  // settled, WHICHEVER WAY — a job that rejected must not skip the next one,
+  // or a frame queued behind it would never be answered.
+  #queued<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prior = this.#inflight.get(key);
-    const run = (prior ?? Promise.resolve()).then(() => this.#handle(req));
+    const run = (prior ?? Promise.resolve()).then(() => fn(), () => fn());
     this.#inflight.set(key, run);
-    void run.finally(() => { if (this.#inflight.get(key) === run) this.#inflight.delete(key); });
+    void run.finally(() => { if (this.#inflight.get(key) === run) this.#inflight.delete(key); }).catch(() => {});
     return run;
   }
 
@@ -719,6 +811,12 @@ export class ControlServer {
       this.#k.recordListing(t, p, got);
       kids = got;
     }
+    return this.#applyListing(p, dest, kids);
+  }
+
+  // A listing of `p` made the mirror's: every servable child shaped, every
+  // entry the listing lacks removed, a claimed child left alone either way.
+  async #applyListing(p: string, dest: string, kids: readonly RemoteChild[] | null): Promise<Buffer> {
     if (kids === null) {
       if (this.#claimHeld(p)) return encodeReply(CCU_STATUS.READY, 0);
       await this.#unmirror(dest);
@@ -822,6 +920,13 @@ export class ControlServer {
       // A create over an EXISTING path reuses this stat as the one below: one
       // source stat per path per frame.
       st = self;
+    } else if (!forWrite) {
+      // A READ TAKES THE SOURCE'S STAT FROM K WHILE K IS FRESH. A file tool's
+      // read is exact because H re-learned its chain just before it
+      // (`revalidate`); anything else reads what this session knows, as its
+      // STATs do. The copy still happens only when the size or mtime moved.
+      const known = this.#k.lookup(p);
+      st = known.hit ? known.stat : await this.#sourceStat(p);
     } else {
       st = await this.#sourceStat(p);
     }

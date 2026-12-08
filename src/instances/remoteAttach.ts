@@ -151,7 +151,8 @@ export function attachRemote(this: InstanceManager, { redirectPlacement, mirrorI
       // would go stale. Both are why these are getters and not values.
       faultAt: (p) => inst._fuse?.controlServer?.faultAt(p) ?? null,
       settle: (p) => inst._fuse?.controlServer?.settle(p) ?? Promise.resolve(),
-      invalidateKnowledge: () => inst._fuse?.controlServer?.invalidateAll(),
+      invalidateKnowledge: (why) => inst._fuse?.controlServer?.invalidateAll(why),
+      revalidate: (p) => inst._fuse?.controlServer?.revalidate(p) ?? Promise.resolve(),
       // THE CLI'S HOST-ONLY OUTPUT DIRS: a Bash naming one is refused, and Read
       // reaches the tool-results ones. Lazy for the same reason as above — the
       // backing ids do not exist yet and rotate.

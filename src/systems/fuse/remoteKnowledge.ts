@@ -108,10 +108,14 @@ export class RemoteKnowledge {
   }
 
   // `dir` could not be listed (over the size fence, or the listing failed), so
-  // its children are asked for one path at a time until this goes stale.
+  // its children are asked for one path at a time until this goes stale. A
+  // listing of `dir` issued before this mark no longer describes it and is
+  // dropped, so it cannot answer a child the directory has gained since.
   markUnlistable(t: KnowledgeTicket, dir: string): void {
     if (!this.#admits(t, 'list', dir)) return;
     this.#unlistable.set(dir, { epoch: t.epoch, at: t.at, seq: t.seq });
+    const l = this.#listings.get(dir);
+    if (l !== undefined && l.seq < t.seq) this.#listings.delete(dir);
   }
 
   unlistable(dir: string): boolean {
