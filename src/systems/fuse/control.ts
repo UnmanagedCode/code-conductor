@@ -518,6 +518,12 @@ export class ControlServer {
   // daemon's epoch is bumped, so no cached answer of the daemon's contradicts
   // what K now holds.
   //
+  // A CHAIN THAT IS NOT ALL DIRECTORIES IS NOT COVERED by its listings: the
+  // kernel follows a symlinked ancestor to a target the lexical chain never
+  // names, and a non-directory has no children to record. Such an answer is
+  // neither recorded nor applied — the session takes the exact fallback,
+  // `invalidateAll`, and the walk asks again wherever it actually goes.
+  //
   // Rejects when the source could not be asked; the caller then stales
   // everything (`invalidateAll`), which keeps file tools exact at the cost of
   // the walk asking again.
@@ -542,6 +548,11 @@ export class ControlServer {
     const t = this.#k.begin();
     const got = await batch.call(this.#opts.source, reqs);
     if (isSourceError(got)) throw new Error(got.error);
+    const notDir = got.find((r) => r.status === 'notdir');
+    if (notDir !== undefined) {
+      this.invalidateAll(`'${notDir.path}' on the chain of '${p}' is not a directory`);
+      return;
+    }
     const listed: string[] = [];
     for (const r of got) {
       switch (r.status) {

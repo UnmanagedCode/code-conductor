@@ -34,13 +34,17 @@ export interface RemoteChild extends RemoteStat {
 export interface SourceError { error: string }
 
 // What one `readDirs` request found, in the source's own terms.
-//   listed      — `self` is the path's own entry (null: nothing there) and
-//                 `children` its children (null: not a listable directory)
+//   listed      — `self` is the path's own entry (null: nothing there, and
+//                 `children` is null) and `children` the directory's children
+//   notdir      — something other than a directory is there — a symlink to
+//                 one included, never followed; `self` is its entry (null: a
+//                 kind `RemoteStat` cannot carry)
 //   over-fence  — a directory too large to list; `self` is its own entry
 //   stat-only   — the answer to a `statOnly` request
 //   unreadable  — the source could not answer for this path
 export type RemoteDirAnswer =
   | { path: string; status: 'listed'; self: RemoteStat | null; children: RemoteChild[] | null }
+  | { path: string; status: 'notdir'; self: RemoteStat | null }
   | { path: string; status: 'over-fence'; self: RemoteStat | null }
   | { path: string; status: 'stat-only'; stat: RemoteStat | null }
   | { path: string; status: 'unreadable'; error: string };
@@ -165,7 +169,8 @@ export function localDirSource(root: string): RemoteSource {
         const self = await source.stat(p);
         if (isSourceError(self)) { out.push({ path: p, status: 'unreadable', error: self.error }); continue; }
         if (statOnly) { out.push({ path: p, status: 'stat-only', stat: self }); continue; }
-        if (self === null || self.kind !== 'dir') { out.push({ path: p, status: 'listed', self, children: null }); continue; }
+        if (self === null) { out.push({ path: p, status: 'listed', self, children: null }); continue; }
+        if (self.kind !== 'dir') { out.push({ path: p, status: 'notdir', self }); continue; }
         const abs = resolve(p) as string;
         const n = await fsp.readdir(abs).then((ns) => ns.length, () => 0);
         if (n > READ_DIRS_MAX_ENTRIES) { out.push({ path: p, status: 'over-fence', self }); continue; }

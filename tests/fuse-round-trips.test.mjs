@@ -113,18 +113,28 @@ async function binding(t) {
       // A Read, in kernel order. Answers the final status and the bytes the
       // union serves.
       async read(p) {
+        await s.hook(p);
+        return s.walk(path.relative(root, p).split(path.sep));
+      },
+      // The CLI's PreToolUse hook for a Read of `p`.
+      async hook(p) {
         const d = await redirect.preToolUse('Read', { file_path: p });
         assert.equal(d.decision, 'allow', `the Read of ${p} was refused`);
-        const rel = path.relative(root, p).split(path.sep);
+      },
+      // The kernel's walk from the mirror root along `rel` — the components it
+      // actually visits, a followed symlink's target included — then the FETCH.
+      async walk(rel) {
         let status = READY;
         for (let i = 0; i <= rel.length && status === READY; i++) {
           status = await frame(CCU_OP.STAT, path.join(root, ...rel.slice(0, i)));
         }
         if (status !== READY) return { status, bytes: null };
+        const p = path.join(root, ...rel);
         const fetched = await frame(CCU_OP.FETCH, p);
         assert.equal(fetched, READY, `the FETCH of ${p} answered ${fetched}`);
         return { status, bytes: await fs.readFile(mirrorPath(p), 'utf8') };
       },
+      mirrorPath,
       // The session's own Bash, forwarded and settled through the product path.
       bash: async (command) => {
         const r = await redirect.runForwarded(command, {});
@@ -225,6 +235,31 @@ test("another session's touch and rewrite reach a Read at once, through the hook
   assert.deepEqual(quiet, [], 'a background STAT inside the TTL asked the provider');
   assert.deepEqual(await s.read(fresh), { status: READY, bytes: 'theirs' });
   assert.deepEqual(await s.read(f), { status: READY, bytes: 'changed-by-them' });
+});
+
+// PINS THE OTHER-SESSION ROW THROUGH A SYMLINKED DIRECTORY: a Read of
+// `link/f.txt` — the hook naming the link, the kernel walking into its target
+// `real` — sees another session's rewrite and create under `real` at once,
+// though this session holds a fresh listing of `real` from before them, and
+// the mirror's `link` entry is still a symlink afterwards.
+test("another session's change under a symlinked directory reaches a Read through the link", async (t) => {
+  const b = await binding(t);
+  await fs.mkdir(path.join(b.root, 'real'));
+  await fs.writeFile(path.join(b.root, 'real/f.txt'), 'old');
+  await fs.symlink('real', path.join(b.root, 'link'));
+  const s = await b.session();
+  const other = await b.session();
+  assert.deepEqual(await s.read(path.join(b.root, 'real/f.txt')), { status: READY, bytes: 'old' });
+  assert.equal(await s.stat(path.join(b.root, 'real/new.txt')), ABSENT);
+  assert.equal(await s.stat(path.join(b.root, 'link')), READY);
+
+  await other.bash(`printf rewritten > '${path.join(b.root, 'real/f.txt')}' && printf n > '${path.join(b.root, 'real/new.txt')}'`);
+  await s.hook(path.join(b.root, 'link/f.txt'));
+  assert.ok((await fs.lstat(s.mirrorPath(path.join(b.root, 'link')))).isSymbolicLink(), "H removed the mirror's link");
+  assert.equal(await s.stat(path.join(b.root, 'link')), READY);
+  assert.deepEqual(await s.walk(['real', 'f.txt']), { status: READY, bytes: 'rewritten' });
+  await s.hook(path.join(b.root, 'link/new.txt'));
+  assert.deepEqual(await s.walk(['real', 'new.txt']), { status: READY, bytes: 'n' });
 });
 
 // THE MULTI-AGENT INVARIANT. N sessions share one binding; each runs its own

@@ -108,7 +108,7 @@ export function systemSource(system: System, opts: { log?: (line: string) => voi
         switch (r.status) {
           case 'ok': return { path: r.path, status: 'listed', self: asRemoteStat(r.self), children: kids(r.entries) };
           case 'absent': return { path: r.path, status: 'listed', self: null, children: null };
-          case 'notdir': return { path: r.path, status: 'listed', self: asRemoteStat(r.self), children: null };
+          case 'notdir': return { path: r.path, status: 'notdir', self: asRemoteStat(r.self) };
           case 'over-fence': return { path: r.path, status: 'over-fence', self: asRemoteStat(r.self) };
           case 'stat-only': return { path: r.path, status: 'stat-only', stat: r.stat === null ? null : asRemoteStat(r.stat) };
           case 'unreadable': return { path: r.path, status: 'unreadable', error: `readDirs '${r.path}': ${r.code}` };

@@ -668,6 +668,27 @@ test('readDirs agrees on every status, in request order, on both', async () => {
   assert.equal(a[8].stat, null);
 });
 
+// PINS THE ENTRY FENCE'S BOUNDARY: a directory holding exactly
+// READ_DIRS_MAX_ENTRIES children is `ok` and listed in full on both
+// implementations; one more child makes it `over-fence`, with no `entries`, on
+// both.
+test('readDirs: exactly READ_DIRS_MAX_ENTRIES children is listed in full, one more is over-fence, on both', async () => {
+  const [a, b] = await both(
+    async (root) => {
+      for (const [dir, n] of [['exact', READ_DIRS_MAX_ENTRIES], ['over', READ_DIRS_MAX_ENTRIES + 1]]) {
+        await fs.mkdir(path.join(root, dir));
+        for (let i = 0; i < n; i++) await fs.writeFile(path.join(root, dir, `e${i}`), '');
+      }
+    },
+    async (sys, root) => (await sys.readDirs([{ path: path.join(root, 'exact') }, { path: path.join(root, 'over') }]))
+      .map((r) => ({ status: r.status, entries: 'entries' in r ? r.entries.map((e) => e.name).sort() : null })),
+  );
+  assert.deepEqual(a, b);
+  assert.equal(a[0].status, 'ok');
+  assert.deepEqual(a[0].entries, Array.from({ length: READ_DIRS_MAX_ENTRIES }, (_, i) => `e${i}`).sort());
+  assert.deepEqual(a[1], { status: 'over-fence', entries: null });
+});
+
 // DERIVED FROM THE PROTOTYPE, NOT TRANSCRIBED. A member added to `System`
 // without a parity case fails HERE rather than shipping uncovered — which is
 // the failure mode a hand-maintained list of members has by construction.

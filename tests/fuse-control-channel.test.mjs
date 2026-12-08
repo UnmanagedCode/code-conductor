@@ -1962,6 +1962,39 @@ describe('remote knowledge — STAT and LIST from a fresh K', () => {
     });
   }
 
+  // PINS H THROUGH A SYMLINKED DIRECTORY: the kernel follows `link` to `real`,
+  // a directory H's lexical chain never names. After H for `link/…`, a STAT and
+  // a Read FETCH under `real` see what the source gained or rewrote since K's
+  // earlier fresh listing of `real`, and the mirror's `link` entry is still the
+  // symlink — a non-directory on the chain is never recorded as an empty
+  // directory nor applied to the mirror.
+  test('H through a symlinked directory: the target directory is not answered from an older listing, and the link survives', async () => {
+    await start();
+    try {
+      await fs.mkdir(at('/srv/app/real'));
+      await fs.writeFile(at('/srv/app/real/file.txt'), 'old');
+      await fs.symlink('real', at('/srv/app/link'));
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/link')).status, CCU_STATUS.READY);
+      assert.ok((await fs.lstat(inMirror('/srv/app/link'))).isSymbolicLink(), 'the premise: the link is mirrored as a link');
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/real/new.txt')).status, CCU_STATUS.ABSENT,
+        'the premise: K holds a fresh listing of real without new.txt');
+      assert.equal((await call(sock, CCU_OP.FETCH, 0, '/srv/app/real/file.txt')).status, CCU_STATUS.READY);
+      assert.equal(await fs.readFile(inMirror('/srv/app/real/file.txt'), 'utf8'), 'old');
+
+      await fs.writeFile(at('/srv/app/real/new.txt'), 'n');
+      await fs.writeFile(at('/srv/app/real/file.txt'), 'rewritten');
+      await server.revalidate('/srv/app/link/file.txt');
+
+      assert.ok((await fs.lstat(inMirror('/srv/app/link'))).isSymbolicLink(), "H removed the mirror's symlink entry");
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/link')).status, CCU_STATUS.READY);
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/real/new.txt')).status, CCU_STATUS.READY,
+        "a file created in the link's target was answered from the older listing");
+      assert.equal((await call(sock, CCU_OP.FETCH, 0, '/srv/app/real/file.txt')).status, CCU_STATUS.READY);
+      assert.equal(await fs.readFile(inMirror('/srv/app/real/file.txt'), 'utf8'), 'rewritten',
+        "a file rewritten in the link's target served its old bytes");
+    } finally { await stop(); }
+  });
+
   // PINS: H applies what it learned to the mirror — a child the source gained
   // is shaped, one it lost is removed — but a CLAIMED child is left alone, and
   // the daemon's epoch is bumped once K holds the answers.
