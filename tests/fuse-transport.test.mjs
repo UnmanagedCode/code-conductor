@@ -56,6 +56,18 @@ import { ControlServer, encodeRequest, CCU_OP, CCU_STATUS, CCU_FLAG_FOR_WRITE, C
 import { buildTierTable } from '../src/systems/fuse/tierTable.ts';
 import { tierFixtureInput } from './tierFixture.mjs';
 import { MAX_FILE_BYTES } from '../src/systems/protocol.ts';
+import { KNOWLEDGE_TTL_MS } from '../src/systems/fuse/remoteKnowledge.ts';
+
+// THE MISS PATH, EVERY FRAME. Each read of this clock moves a whole TTL on, so
+// nothing the control server records is fresh at its next frame and every case
+// here drives the source exactly as a cold session does — which is what lets a
+// case change the source between frames and expect the next one to see it.
+// What a FRESH entry answers is pinned in tests/fuse-remote-knowledge.test.mjs
+// and the knowledge describe of tests/fuse-control-channel.test.mjs.
+function neverFresh() {
+  let t = 0;
+  return () => (t += KNOWLEDGE_TTL_MS);
+}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RECORDER = path.join(HERE, 'recordingProvider.mjs');
@@ -491,7 +503,7 @@ async function rig(fn, { wrapSource = (s) => s } = {}) {
   let server, sock;
   try {
     await sys.connect();
-    server = await ControlServer.listen({
+    server = await ControlServer.listen({ now: neverFresh(),
       socketPath: path.join(box, 'control.sock'),
       mirror,
       source: wrapSource(systemSource(sys)),
@@ -691,6 +703,8 @@ describe('per-open revalidate — the mirror is not re-downloaded for nothing', 
     const wrapSource = (inner) => ({
       ...inner,
       stat: async (...a) => down ? { error: 'ETRANSPORT: injected' } : inner.stat(...a),
+      // A STAT miss asks by listing the parent first, so the outage covers it.
+      list: async (...a) => down ? { error: 'ETRANSPORT: injected' } : inner.list(...a),
     });
     await rig(async ({ src, mirror, call, wire }) => {
       const p = path.join(src, 'held.txt');

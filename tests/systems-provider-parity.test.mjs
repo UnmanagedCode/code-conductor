@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { LocalSystem } from '../src/systems/localSystem.ts';
-import { msFromNanos } from '../src/systems/system.ts';
+import { READ_DIRS_MAX_ENTRIES, msFromNanos } from '../src/systems/system.ts';
 import { CAPABILITY_CONFIGS, makeProviderSystem } from './referenceProviderHarness.mjs';
 import { rmrf } from './rmrf.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -593,6 +593,102 @@ test('a path that cannot resolve is ENAMETOOLONG or ELOOP on both, not EUNKNOWN 
   assert.equal(a.statMissing, null);
 });
 
+// PINS: `readDirs` answers every request in order, each with its own status,
+// and the two implementations agree on every status and every field — a real
+// directory (`ok`, its children with modes, sizes and link targets), a file
+// (`notdir`), a missing path and a path under a file (`absent`), a directory
+// cc cannot read (`unreadable`, EACCES), a symlink to a directory (`notdir`,
+// NOT followed), names and a link target holding a tab and a newline (carried
+// exactly), a directory past READ_DIRS_MAX_ENTRIES (`over-fence`, unlisted),
+// and `statOnly` requests (present, absent).
+test('readDirs agrees on every status, in request order, on both', async () => {
+  const [a, b] = await both(
+    async (root) => {
+      await fs.mkdir(path.join(root, 'dir/sub'), { recursive: true });
+      await fs.writeFile(path.join(root, 'dir/file'), 'contents\n');
+      await fs.chmod(path.join(root, 'dir/file'), 0o750);
+      await fs.symlink('../elsewhere', path.join(root, 'dir/link'));
+      await fs.writeFile(path.join(root, 'dir/tab\tname'), 't');
+      await fs.writeFile(path.join(root, 'dir/nl\nname'), 'n');
+      await fs.writeFile(path.join(root, 'dir/#looks-like-a-marker'), 'm');
+      await fs.symlink('odd\ttarget\nhere', path.join(root, 'dir/oddlink'));
+      await fs.mkdir(path.join(root, 'locked'));
+      await fs.writeFile(path.join(root, 'locked/kid'), 'x');
+      await fs.chmod(path.join(root, 'locked'), 0o000);
+      await fs.symlink('dir', path.join(root, 'dirlink'));
+      await fs.mkdir(path.join(root, 'big'));
+      for (let n = 0; n <= READ_DIRS_MAX_ENTRIES; n++) await fs.writeFile(path.join(root, 'big', `e${n}`), '');
+    },
+    async (sys, root) => {
+      const p = (rel) => path.join(root, rel);
+      const scrub = (x) => (x === null ? null : { ...x, mtimeMs: '<ms>' });
+      const got = await sys.readDirs([
+        { path: p('dir') }, { path: p('dir/file') }, { path: p('nope') }, { path: p('dir/file/x') },
+        { path: p('locked') }, { path: p('dirlink') }, { path: p('big') },
+        { path: p('dir/sub'), statOnly: true }, { path: p('nope'), statOnly: true },
+      ]);
+      await fs.chmod(p('locked'), 0o700);
+      return got.map((r) => ({
+        ...r,
+        path: r.path.split(root).join('<ROOT>'),
+        ...('self' in r ? { self: scrub(r.self) } : {}),
+        ...('stat' in r ? { stat: scrub(r.stat) } : {}),
+        ...('entries' in r ? { entries: r.entries.map(scrub).sort((x, y) => x.name.localeCompare(y.name)) } : {}),
+      }));
+    },
+  );
+  assert.deepEqual(a, b);
+
+  // …and the answers are the RIGHT ones, not merely the same wrong ones.
+  assert.deepEqual(a.map(r => r.status), [
+    'ok', 'notdir', 'absent', 'absent', process.getuid() === 0 ? 'ok' : 'unreadable', 'notdir', 'over-fence',
+    'stat-only', 'stat-only',
+  ]);
+  assert.deepEqual(a.map(r => r.path), [
+    '<ROOT>/dir', '<ROOT>/dir/file', '<ROOT>/nope', '<ROOT>/dir/file/x', '<ROOT>/locked', '<ROOT>/dirlink',
+    '<ROOT>/big', '<ROOT>/dir/sub', '<ROOT>/nope',
+  ]);
+  const dir = a[0];
+  assert.deepEqual(dir.entries.map(e => e.name).sort(),
+    ['#looks-like-a-marker', 'file', 'link', 'nl\nname', 'oddlink', 'sub', 'tab\tname'].sort());
+  const byName = Object.fromEntries(dir.entries.map(e => [e.name, e]));
+  assert.equal(byName.file.mode, 0o100750);
+  assert.equal(byName.file.size, 9);
+  assert.equal(byName.sub.kind, 'dir');
+  assert.equal(byName.link.target, '../elsewhere');
+  assert.equal(byName.oddlink.target, 'odd\ttarget\nhere');
+  assert.equal(dir.self.kind, 'dir');
+  assert.equal(a[1].self.kind, 'file');
+  if (process.getuid() !== 0) assert.equal(a[4].code, 'EACCES');
+  assert.equal(a[5].self.kind, 'symlink', 'a symlink to a directory is reported as the link, not followed');
+  assert.equal(a[5].self.target, 'dir');
+  assert.equal(a[6].self.kind, 'dir');
+  assert.equal('entries' in a[6], false, 'an over-fence directory is left unlisted');
+  assert.equal(a[7].stat.kind, 'dir');
+  assert.equal(a[8].stat, null);
+});
+
+// PINS THE ENTRY FENCE'S BOUNDARY: a directory holding exactly
+// READ_DIRS_MAX_ENTRIES children is `ok` and listed in full on both
+// implementations; one more child makes it `over-fence`, with no `entries`, on
+// both.
+test('readDirs: exactly READ_DIRS_MAX_ENTRIES children is listed in full, one more is over-fence, on both', async () => {
+  const [a, b] = await both(
+    async (root) => {
+      for (const [dir, n] of [['exact', READ_DIRS_MAX_ENTRIES], ['over', READ_DIRS_MAX_ENTRIES + 1]]) {
+        await fs.mkdir(path.join(root, dir));
+        for (let i = 0; i < n; i++) await fs.writeFile(path.join(root, dir, `e${i}`), '');
+      }
+    },
+    async (sys, root) => (await sys.readDirs([{ path: path.join(root, 'exact') }, { path: path.join(root, 'over') }]))
+      .map((r) => ({ status: r.status, entries: 'entries' in r ? r.entries.map((e) => e.name).sort() : null })),
+  );
+  assert.deepEqual(a, b);
+  assert.equal(a[0].status, 'ok');
+  assert.deepEqual(a[0].entries, Array.from({ length: READ_DIRS_MAX_ENTRIES }, (_, i) => `e${i}`).sort());
+  assert.deepEqual(a[1], { status: 'over-fence', entries: null });
+});
+
 // DERIVED FROM THE PROTOTYPE, NOT TRANSCRIBED. A member added to `System`
 // without a parity case fails HERE rather than shipping uncovered — which is
 // the failure mode a hand-maintained list of members has by construction.
@@ -610,6 +706,7 @@ const PARITY_CASES = {
   // (also 'a path that cannot resolve is ENAMETOOLONG or ELOOP on both, not EUNKNOWN on one')
   lstat: 'lstat, the widened readDir, readlink, symlink, removeEntry and writeFileBytes agree',
   readDir: 'lstat, the widened readDir, readlink, symlink, removeEntry and writeFileBytes agree',
+  readDirs: 'readDirs agrees on every status, in request order, on both',
   readlink: 'lstat, the widened readDir, readlink, symlink, removeEntry and writeFileBytes agree',
   // (also 'readlink of a non-symlink is EINVAL on both, not EUNKNOWN on one')
   symlink: 'lstat, the widened readDir, readlink, symlink, removeEntry and writeFileBytes agree',

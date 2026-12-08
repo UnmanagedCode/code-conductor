@@ -16,8 +16,8 @@
 
 import { promises as fsp } from 'node:fs';
 import { SystemError } from '../protocol.ts';
-import type { System, SystemLstat } from '../system.ts';
-import type { RemoteChild, RemoteSource, RemoteStat, SourceError } from './remoteSource.ts';
+import { publishesRemoteChanges, type System, type SystemDirent, type SystemLstat } from '../system.ts';
+import type { RemoteChild, RemoteDirAnswer, RemoteSource, RemoteStat, SourceError } from './remoteSource.ts';
 
 // The two codes that mean "the source genuinely has nothing at this path", and
 // the ONLY two. Named once so a reader can see the whole allow-list at a
@@ -48,6 +48,10 @@ export function systemSource(system: System, opts: { log?: (line: string) => voi
   const note = (line: string): void => opts.log?.(`cc-union source[${system.id}]: ${line}`);
 
   return {
+    ...(publishesRemoteChanges(system)
+      ? { onChange: (listener: (paths: readonly string[]) => void) => system.onRemoteChange((c) => listener(c.paths)) }
+      : {}),
+
     // ONE ROUND TRIP. `lstat` already folds ENOENT and ENOTDIR into `null`, so
     // an absence arrives here as a value and only a real failure throws.
     async stat(p) {
@@ -81,6 +85,35 @@ export function systemSource(system: System, opts: { log?: (line: string) => voi
         if (st !== null) out.push({ name: c.name, ...st });
       }
       return out;
+    },
+
+    // ONE `exec` FOR THE WHOLE CHAIN (`System.readDirs`). Each request keeps
+    // its own verdict; only a failure of the call itself is a SourceError.
+    async readDirs(reqs) {
+      let got;
+      try { got = await system.readDirs(reqs); }
+      catch (e) {
+        note(`readDirs failed: ${String(e)}`);
+        return reason('readDirs', reqs.map(r => r.path).join(' '), e);
+      }
+      const kids = (es: readonly SystemDirent[]): RemoteChild[] => {
+        const out: RemoteChild[] = [];
+        for (const c of es) {
+          const st = asRemoteStat(c);
+          if (st !== null) out.push({ name: c.name, ...st });
+        }
+        return out;
+      };
+      return got.map((r): RemoteDirAnswer => {
+        switch (r.status) {
+          case 'ok': return { path: r.path, status: 'listed', self: asRemoteStat(r.self), children: kids(r.entries) };
+          case 'absent': return { path: r.path, status: 'listed', self: null, children: null };
+          case 'notdir': return { path: r.path, status: 'notdir', self: asRemoteStat(r.self) };
+          case 'over-fence': return { path: r.path, status: 'over-fence', self: asRemoteStat(r.self) };
+          case 'stat-only': return { path: r.path, status: 'stat-only', stat: r.stat === null ? null : asRemoteStat(r.stat) };
+          case 'unreadable': return { path: r.path, status: 'unreadable', error: `readDirs '${r.path}': ${r.code}` };
+        }
+      });
     },
 
     async fetch(p, dest) {

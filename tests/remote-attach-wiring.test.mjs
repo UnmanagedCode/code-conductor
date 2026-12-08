@@ -172,6 +172,32 @@ describe('attachRemote, as the create path wires it', () => {
     assert.deepEqual(calls, [['faultAt', p], ['settle', p], ['faultAt', p]]);
   });
 
+  // PINS: the redirect's H and its fallback reach the instance's CURRENT control
+  // server: an allowed file tool calls its `revalidate` with the tool's path,
+  // and a revalidation that fails calls its `invalidateAll` with the reason.
+  test("the redirect's revalidate and invalidateKnowledge reach the instance's current control server", async () => {
+    const p = path.join(projPath, 'f.txt');
+    const calls = [];
+    const realFuse = inst._fuse;
+    inst._fuse = {
+      controlServer: {
+        faultAt: () => null,
+        settle: async () => {},
+        revalidate: async (q) => { calls.push(['revalidate', q]); throw new Error('the provider is gone'); },
+        invalidateAll: (why) => { calls.push(['invalidateAll', why]); },
+      },
+    };
+    try {
+      assert.equal((await inst._redirect.preToolUse('Read', { file_path: p })).decision, 'allow');
+    } finally {
+      inst._fuse = realFuse;
+    }
+    assert.equal(calls.length, 2, JSON.stringify(calls));
+    assert.deepEqual(calls[0], ['revalidate', p]);
+    assert.equal(calls[1][0], 'invalidateAll');
+    assert.match(calls[1][1], /failed: the provider is gone/);
+  });
+
   // PINS: each declared local root classifies as declared, with the
   // longest-prefix rule production uses (a plans dir inside a denied config
   // dir is reachable; the rest of that dir is not).

@@ -15,7 +15,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import path from 'node:path';
-import { promises as fs, openSync, closeSync, constants as fsConstants } from 'node:fs';
+import { promises as fs, openSync, closeSync, readFileSync, constants as fsConstants } from 'node:fs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { padPathTo, waitFor } from './helpers.mjs';
 import { ControlServer, encodeRequest, decodeRequests, encodeReply,
@@ -23,6 +23,18 @@ import { ControlServer, encodeRequest, decodeRequests, encodeReply,
 import { localDirSource } from '../src/systems/fuse/remoteSource.ts';
 import { buildTierTable } from '../src/systems/fuse/tierTable.ts';
 import { tierFixtureInput } from './tierFixture.mjs';
+import { KNOWLEDGE_TTL_MS } from '../src/systems/fuse/remoteKnowledge.ts';
+
+// THE MISS PATH, EVERY FRAME. Each read of this clock moves a whole TTL on, so
+// nothing the control server records is fresh at its next frame and every case
+// here drives the source exactly as a cold session does — which is what lets a
+// case change the source between frames and expect the next one to see it.
+// What a FRESH entry answers is pinned in tests/fuse-remote-knowledge.test.mjs
+// and the knowledge describe of tests/fuse-control-channel.test.mjs.
+function neverFresh() {
+  let t = 0;
+  return () => (t += KNOWLEDGE_TTL_MS);
+}
 
 const ENOENT = 2, EIO = 5, EACCES = 13;
 
@@ -83,7 +95,7 @@ describe('the control channel, cc side', () => {
     tiers = buildTierTable(tierFixtureInput({
       systemPath: '/srv/app', mirrorRoot: '/srv/app', exclude: ['/srv/app/secrets'],
     }));
-    server = await ControlServer.listen({
+    server = await ControlServer.listen({ now: neverFresh(),
       socketPath: sockPath, divergedRecord: `${sockPath}.diverged.json`, recoveredDir: `${sockPath}.recovered`, mirror, source: localDirSource(srcRoot), tiers,
       log: (l) => logs.push(l),
     });
@@ -304,7 +316,7 @@ describe('the control channel, cc side', () => {
       stat: async (q) => (failStat-- > 0 ? { error: 'EMFILE: too many open files' } : base.stat(q)),
       list: async (q) => (failList-- > 0 ? { error: 'EMFILE: too many open files' } : base.list(q)),
     };
-    const srv = await ControlServer.listen({
+    const srv = await ControlServer.listen({ now: neverFresh(),
       socketPath: path.join(box, 'flaky.sock'), divergedRecord: `${path.join(box, 'flaky.sock')}.diverged.json`, recoveredDir: `${path.join(box, 'flaky.sock')}.recovered`, mirror, source: flaky, tiers, log: () => {},
     });
     const c = await connect(srv.socketPath);
@@ -312,7 +324,10 @@ describe('the control channel, cc side', () => {
       await call(c, CCU_OP.FETCH, 0, p);                       // materialise it
       assert.equal(await fs.readFile(inMirror(p), 'utf8'), 'REAL\n');
 
-      failStat = 1;
+      // A STAT miss asks by LISTING the parent and falls back to the path's
+      // own stat when that fails, so the source cannot answer only when both
+      // fail.
+      failList = 1; failStat = 1;
       const r = await call(c, CCU_OP.STAT, 0, p);
       assert.equal(r.status, CCU_STATUS.REFUSED, 'a read error was reported as absence');
       assert.equal(r.err, EIO);
@@ -386,7 +401,7 @@ describe('the control channel, cc side', () => {
       ...base,
       push: async (src, q) => { started(); await held; pushed = true; return base.push(src, q); },
     };
-    const srv = await ControlServer.listen({
+    const srv = await ControlServer.listen({ now: neverFresh(),
       socketPath: path.join(box, 'slow.sock'), divergedRecord: `${path.join(box, 'slow.sock')}.diverged.json`, recoveredDir: `${path.join(box, 'slow.sock')}.recovered`, mirror, source: slow, tiers, log: () => {},
     });
     const c = await connect(srv.socketPath);
@@ -520,7 +535,7 @@ describe('the control channel, cc side', () => {
       // handler inspects, so it takes a different path out of the body.
       stat: async (q) => { if (boom-- > 0) throw new Error('EIO: source exploded'); return base.stat(q); },
     };
-    const srv = await ControlServer.listen({
+    const srv = await ControlServer.listen({ now: neverFresh(),
       socketPath: path.join(box, 'throwy.sock'), divergedRecord: `${path.join(box, 'throwy.sock')}.diverged.json`, recoveredDir: `${path.join(box, 'throwy.sock')}.recovered`, mirror, source: throwy, tiers, log: () => {},
     });
     const c = await connect(srv.socketPath);
@@ -788,7 +803,7 @@ describe('the control channel, cc side', () => {
       },
       async stat(q) { if (fetching && q === p) overlapped = true; return base.stat(q); },
     };
-    const s2 = await ControlServer.listen({
+    const s2 = await ControlServer.listen({ now: neverFresh(),
       socketPath: path.join(box, 'ctl2.sock'), divergedRecord: `${path.join(box, 'ctl2.sock')}.diverged.json`, recoveredDir: `${path.join(box, 'ctl2.sock')}.recovered`, mirror, source: slow, tiers, log: (l) => logs.push(l),
     });
     const c2 = await connect(s2.socketPath);
@@ -1012,7 +1027,7 @@ describe('the control socket binds and connects at any store-root depth', () => 
   // depth. Dies if either end addresses `socketPath` directly, and if close()
   // stops removing the real file.
   test('T7: ControlServer listens past sun_path, serves a real frame, and unlinks on close', async () => {
-    const server = await ControlServer.listen({
+    const server = await ControlServer.listen({ now: neverFresh(),
       socketPath: sockPath, divergedRecord: `${sockPath}.diverged.json`, recoveredDir: `${sockPath}.recovered`, mirror, source: localDirSource(srcRoot), tiers, log: () => {},
     });
     let dirfd = -1, sock;
@@ -1078,7 +1093,7 @@ describe('the control socket binds and connects at any store-root depth', () => 
     await fs.mkdir(mirror2, { recursive: true });
     const sockPath = path.join(live, 'control.sock');
 
-    const server = await ControlServer.listen({
+    const server = await ControlServer.listen({ now: neverFresh(),
       socketPath: sockPath, divergedRecord: `${sockPath}.diverged.json`, recoveredDir: `${sockPath}.recovered`, mirror: mirror2, source: localDirSource(box2), tiers, log: () => {},
     });
     await fs.stat(sockPath);
@@ -1139,7 +1154,7 @@ describe('read-only remote ancestors under a wide mirror root', {
     const tiers = buildTierTable(tierFixtureInput({ systemPath: '/root/cc', mirrorRoot: '/' }));
     const logs = [];
     const base = localDirSource(srcRoot);
-    const server = await ControlServer.listen({
+    const server = await ControlServer.listen({ now: neverFresh(),
       socketPath: path.join(box, 'control.sock'), divergedRecord: `${path.join(box, 'control.sock')}.diverged.json`, recoveredDir: `${path.join(box, 'control.sock')}.recovered`, mirror, source: wrap ? wrap(base) : base, tiers,
       log: (l) => logs.push(l),
     });
@@ -1542,5 +1557,558 @@ describe('read-only remote ancestors under a wide mirror root', {
       assert.equal((await fs.stat(mp)).ino, ino, 're-fetch replaced a writable file instead of overwriting it in place');
       assert.equal(await fs.readFile(mp, 'utf8'), 'alpha-changed-and-longer');
     } finally { await f.close(); }
+  });
+});
+
+// ── REMOTE KNOWLEDGE: what a fresh K answers without asking ────────────────
+//
+// The cases above run with a clock that makes every entry stale at its next
+// frame (`neverFresh`). These freeze the clock instead, so what the server
+// recorded is fresh, and count every source call — the remote round trips K
+// exists to save. The source is `localDirSource` behind a counter; the
+// subscription case adds an `onChange` of its own.
+describe('remote knowledge — STAT and LIST from a fresh K', () => {
+  let box, srcRoot, mirror, tiers, clock, calls, server, sock, published;
+  const at = (p) => path.join(srcRoot, p);
+  const inMirror = (p) => path.join(mirror, p);
+  const count = () => ({ ...calls });
+  const delta = (before) => Object.fromEntries(
+    Object.keys(calls).map(k => [k, calls[k] - before[k]]).filter(([, v]) => v !== 0));
+
+  async function start({ subscribe = false, wrap = (s) => s, epochPage } = {}) {
+    box = await mkdtemp('cc-ctl-k-');
+    srcRoot = path.join(box, 'remote');
+    mirror = path.join(box, 'mirror');
+    await fs.mkdir(path.join(srcRoot, 'srv', 'app', 'd'), { recursive: true });
+    await fs.mkdir(path.join(srcRoot, 'srv', 'app', 'e'), { recursive: true });
+    await fs.mkdir(mirror, { recursive: true });
+    tiers = buildTierTable(tierFixtureInput({ systemPath: '/srv/app', mirrorRoot: '/srv/app', exclude: [] }));
+    clock = { t: 0 };
+    calls = { stat: 0, list: 0, fetch: 0, push: 0, remove: 0, readDirs: 0 };
+    published = new Set();
+    const base = localDirSource(srcRoot);
+    const counted = {
+      stat: (p) => { calls.stat++; return base.stat(p); },
+      list: (p) => { calls.list++; return base.list(p); },
+      fetch: (p, d) => { calls.fetch++; return base.fetch(p, d); },
+      push: (s, p, o) => { calls.push++; return base.push(s, p, o); },
+      remove: (p) => { calls.remove++; return base.remove(p); },
+      readDirs: (r) => { calls.readDirs++; return base.readDirs(r); },
+      ...(subscribe ? { onChange: (l) => { published.add(l); return () => published.delete(l); } } : {}),
+    };
+    const sockPath = path.join(box, 'control.sock');
+    server = await ControlServer.listen({
+      socketPath: sockPath, divergedRecord: `${sockPath}.diverged.json`, recoveredDir: `${sockPath}.recovered`,
+      mirror, source: wrap(counted), tiers, log: () => {}, now: () => clock.t, epochPage,
+    });
+    sock = await connect(sockPath);
+  }
+  async function stop() { sock?.destroy(); await server?.close(); }
+
+  // PINS: a STAT miss under a servable parent is ONE `list` of the parent and
+  // no stat; the same path again within the TTL is NO source call — and the
+  // answer one tick before the TTL is still K's, at the TTL it asks again.
+  test('a STAT miss lists the parent once; the same STAT within T asks nothing', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      let c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), { list: 1 }, 'a miss is one listing of the parent');
+      assert.equal((await fs.stat(inMirror('/srv/app/d/a.txt'))).size, 2, 'and the path was shaped from it');
+
+      clock.t = KNOWLEDGE_TTL_MS - 1;
+      c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), {}, 'a STAT within T reached the source');
+
+      clock.t = KNOWLEDGE_TTL_MS;
+      c = count();
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt');
+      assert.deepEqual(delta(c), { list: 1 }, 'a STAT at T did not ask again');
+    } finally { await stop(); }
+  });
+
+  // PINS: the negative lookup — after one listing, an ABSENT sibling is
+  // answered ABSENT/ENOENT with no source call, and a stale mirror entry at it
+  // is removed just as a source answer would remove it.
+  test('an absent sibling after a LIST is ABSENT with no source call', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      assert.equal((await call(sock, CCU_OP.LIST, 0, '/srv/app/d')).status, CCU_STATUS.READY);
+      await fs.mkdir(path.dirname(inMirror('/srv/app/d/CLAUDE.md')), { recursive: true });
+      await fs.writeFile(inMirror('/srv/app/d/CLAUDE.md'), 'stale');
+      const c = count();
+      const r = await call(sock, CCU_OP.STAT, 0, '/srv/app/d/CLAUDE.md');
+      assert.equal(r.status, CCU_STATUS.ABSENT);
+      assert.equal(r.err, ENOENT);
+      assert.deepEqual(delta(c), {}, 'an absent sibling of a listed directory reached the source');
+      await assert.rejects(() => fs.lstat(inMirror('/srv/app/d/CLAUDE.md')), 'the stale mirror entry survived');
+    } finally { await stop(); }
+  });
+
+  // PINS: a LIST answered from a listing K learned through a child's STAT asks
+  // nothing — and still SHAPES every child into the mirror, which the STAT did
+  // not, since the daemon answers readdir from the mirror directory.
+  test('a LIST after a child STAT asks nothing and still shapes every child', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      await fs.writeFile(at('/srv/app/d/b.txt'), 'bbb');
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt');
+      const c = count();
+      assert.equal((await call(sock, CCU_OP.LIST, 0, '/srv/app/d')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), {}, 'a LIST with a fresh listing reached the source');
+      assert.deepEqual((await fs.readdir(inMirror('/srv/app/d'))).sort(), ['a.txt', 'b.txt']);
+      assert.equal((await fs.stat(inMirror('/srv/app/d/b.txt'))).size, 3);
+    } finally { await stop(); }
+  });
+
+  // PINS: a path whose parent is not project tier is asked by its OWN stat —
+  // nothing above the mirror root is cc's to list.
+  test('a STAT whose parent is not servable stats the path itself', async () => {
+    await start();
+    try {
+      const c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), { stat: 1 });
+      const c2 = count();
+      await call(sock, CCU_OP.STAT, 0, '/srv/app');
+      assert.deepEqual(delta(c2), {}, 'the single-path answer was not kept');
+    } finally { await stop(); }
+  });
+
+  // PINS: a parent whose listing FAILS is not a refusal of a child its own stat
+  // can answer: the STAT falls back to the path's stat, and its siblings are
+  // asked one at a time (no second listing) until the mark ages.
+  test('a failed parent listing falls back to the path stat and marks the parent unlistable', async () => {
+    let failList = true;
+    await start({ wrap: (s) => ({ ...s, list: (p) => (failList && p === '/srv/app/d' ? (calls.list++, { error: 'E2BIG: over the fence' }) : s.list(p)) }) });
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      await fs.writeFile(at('/srv/app/d/b.txt'), 'b');
+      let c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), { list: 1, stat: 1 });
+      c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/b.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), { stat: 1 }, 'an unlistable parent was listed again within T');
+      c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/nope')).status, CCU_STATUS.ABSENT);
+      assert.deepEqual(delta(c), { stat: 1 });
+      clock.t = KNOWLEDGE_TTL_MS;
+      failList = false;
+      c = count();
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/b.txt');
+      assert.deepEqual(delta(c), { list: 1 }, 'the unlistable mark outlived T');
+    } finally { await stop(); }
+  });
+
+  // PINS: `invalidateAll` sends the next STAT to the source — and the claim
+  // short-circuit still comes first, asking nothing for a claimed path.
+  test('invalidateAll sends the next STAT to the source; a claimed path still asks nothing', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      await fs.writeFile(at('/srv/app/d/held.txt'), 'h');
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt');
+      assert.equal((await call(sock, CCU_OP.FETCH, CCU_FLAG_FOR_WRITE, '/srv/app/d/held.txt')).status, CCU_STATUS.READY);
+      await fs.rm(at('/srv/app/d/a.txt'));
+      server.invalidateAll();
+      let c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/held.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), {}, 'a claimed STAT asked the source');
+      c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt')).status, CCU_STATUS.ABSENT,
+        'the STAT after invalidateAll answered from pre-bump knowledge');
+      assert.deepEqual(delta(c), { list: 1 });
+    } finally { await stop(); }
+  });
+
+  // PINS: `invalidatePaths([p])` stales p and its parent's listing and nothing
+  // else — a sibling directory's listing still answers.
+  test('invalidatePaths stales the path and its parent listing only', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      await fs.writeFile(at('/srv/app/e/z.txt'), 'z');
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt');
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/e/z.txt');
+      await fs.writeFile(at('/srv/app/d/new.txt'), 'n');
+      server.invalidatePaths(['/srv/app/d/new.txt']);
+      let c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/new.txt')).status, CCU_STATUS.READY,
+        "the invalidated path's parent listing still answered ABSENT");
+      assert.deepEqual(delta(c), { list: 1 });
+      c = count();
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/e/z.txt');
+      assert.deepEqual(delta(c), {}, "a sibling directory's listing was staled");
+    } finally { await stop(); }
+  });
+
+  // PINS: this session's OWN write is re-learned, not re-asked: after a push the
+  // STAT of the path costs nothing and answers the pushed size; after a
+  // declared removal it is ABSENT with no source call.
+  test("the session's own push and removal are recorded, not re-asked", async () => {
+    await start();
+    try {
+      const p = '/srv/app/d/w.txt';
+      await fs.writeFile(at(p), 'old');
+      assert.equal((await call(sock, CCU_OP.FETCH, CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
+      await fs.writeFile(inMirror(p), 'new-and-longer');
+      assert.equal((await call(sock, CCU_OP.DIRTY, 0, p)).status, CCU_STATUS.READY);
+      let c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, p)).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), {}, 'a STAT right after the push asked the source');
+      assert.equal((await fs.stat(inMirror(p))).size, 'new-and-longer'.length);
+
+      assert.equal((await call(sock, CCU_OP.FETCH, CCU_FLAG_FOR_WRITE, p)).status, CCU_STATUS.READY);
+      await fs.rm(inMirror(p));
+      assert.equal((await call(sock, CCU_OP.DIRTY, CCU_FLAG_REMOVED, p)).status, CCU_STATUS.READY);
+      c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, p)).status, CCU_STATUS.ABSENT);
+      assert.deepEqual(delta(c), {}, 'a STAT right after the removal asked the source');
+    } finally { await stop(); }
+  });
+
+  // PINS: a push stales the parent's listing in K, so a sibling the push did
+  // not name is asked again rather than answered from a pre-push listing.
+  test("the session's own push stales its parent's listing", async () => {
+    await start();
+    try {
+      const p = '/srv/app/d/w.txt';
+      await fs.writeFile(at(p), 'old');
+      assert.equal((await call(sock, CCU_OP.FETCH, CCU_FLAG_FOR_CREATE | CCU_FLAG_FOR_WRITE, '/srv/app/d/made.txt')).status, CCU_STATUS.READY);
+      await call(sock, CCU_OP.STAT, 0, p);
+      await fs.writeFile(inMirror('/srv/app/d/made.txt'), 'm');
+      assert.equal((await call(sock, CCU_OP.DIRTY, 0, '/srv/app/d/made.txt')).status, CCU_STATUS.READY);
+      const c = count();
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/other');
+      assert.deepEqual(delta(c), { list: 1 }, "the push left its parent's listing fresh");
+    } finally { await stop(); }
+  });
+
+  // PINS: the server subscribes to its source's change channel for its whole
+  // life — a published path stales what K knows about it — and drops the
+  // subscription on close.
+  test('a published change stales the path; close() unsubscribes', async () => {
+    await start({ subscribe: true });
+    try {
+      assert.equal(published.size, 1, 'the server did not subscribe');
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt');
+      await fs.rm(at('/srv/app/d/a.txt'));
+      for (const l of published) l(['/srv/app/d/a.txt']);
+      const c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt')).status, CCU_STATUS.ABSENT);
+      assert.deepEqual(delta(c), { list: 1 });
+    } finally { await stop(); }
+    assert.equal(published.size, 0, 'close() left the subscription attached');
+  });
+
+  // ── H and Read FETCH from K ─────────────────────────────────────────────
+  const READ = 0, FOR_WRITE = CCU_FLAG_FOR_WRITE;
+
+  // PINS: a Read FETCH within T takes the source's stat from K — 0 source
+  // stats — and copies nothing while K's size and mtime match the mirror's;
+  // when K learns a new mtime (here through H), the next Read FETCH copies
+  // once and still stats nothing.
+  test('a Read FETCH within T makes 0 source stats, and 1 fetch only when size or mtime moved', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      let c = count();
+      assert.equal((await call(sock, CCU_OP.FETCH, READ, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), { stat: 1, fetch: 1 }, 'a cold Read FETCH');
+      c = count();
+      assert.equal((await call(sock, CCU_OP.FETCH, READ, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), {}, 'a Read FETCH within T asked the source');
+      await fs.utimes(at('/srv/app/d/a.txt'), new Date(), new Date(Date.now() + 60_000));
+      await server.revalidate('/srv/app/d/a.txt');
+      c = count();
+      assert.equal((await call(sock, CCU_OP.FETCH, READ, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), { fetch: 1 }, 'a moved mtime K learned did not copy exactly once');
+    } finally { await stop(); }
+  });
+
+  // PINS: a WRITE FETCH keeps its exact source stat even when K is fresh.
+  test('a Write FETCH still makes 1 source stat', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      await call(sock, CCU_OP.FETCH, READ, '/srv/app/d/a.txt');
+      const c = count();
+      assert.equal((await call(sock, CCU_OP.FETCH, FOR_WRITE, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.equal(delta(c).stat, 1, 'a Write FETCH answered from K');
+    } finally { await stop(); }
+  });
+
+  // PINS: a change cc did not make is invisible to a Read FETCH within T until
+  // H runs — and after H the next Read FETCH serves the NEW bytes.
+  test('an external change, then H, then the next Read FETCH serves the new bytes', async () => {
+    await start();
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'old');
+      await call(sock, CCU_OP.FETCH, READ, '/srv/app/d/a.txt');
+      assert.equal(await fs.readFile(inMirror('/srv/app/d/a.txt'), 'utf8'), 'old');
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'new and longer');
+      await server.revalidate('/srv/app/d/a.txt');
+      assert.equal((await call(sock, CCU_OP.FETCH, READ, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.equal(await fs.readFile(inMirror('/srv/app/d/a.txt'), 'utf8'), 'new and longer');
+    } finally { await stop(); }
+  });
+
+  // PINS THE WHOLE-CHAIN RULE: a directory another writer created under an
+  // ancestor whose listing is still FRESH is ABSENT to this session until H —
+  // and H lists the fresh ancestor anyway, so afterwards both the directory
+  // and the file in it STAT READY with no further source call.
+  test('a directory another session created under a fresh ancestor is READY after H', async () => {
+    const asked = [];
+    await start({ wrap: (s) => ({ ...s, readDirs: (r) => { asked.push(r.map(q => q.path)); return s.readDirs(r); } }) });
+    try {
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/newdir')).status, CCU_STATUS.ABSENT);
+      await fs.mkdir(at('/srv/app/newdir'));
+      await fs.writeFile(at('/srv/app/newdir/f.txt'), 'f');
+      // A SIBLING ONLY THE FRESH ANCESTOR'S OWN LISTING CAN ANSWER — the new
+      // directory's listing carries its own entry, so it alone would not
+      // distinguish "the whole chain" from "only what K holds stale".
+      await fs.writeFile(at('/srv/app/sibling.txt'), 's');
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/newdir')).status, CCU_STATUS.ABSENT,
+        'the premise: the ancestor listing is fresh, so the new directory is unknown');
+      let c = count();
+      await server.revalidate('/srv/app/newdir/f.txt');
+      assert.deepEqual(delta(c), { readDirs: 1 }, 'H is one batch call');
+      assert.deepEqual(asked.at(-1), ['/srv/app', '/srv/app/newdir'], 'H skipped the fresh ancestor');
+      c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/newdir')).status, CCU_STATUS.READY);
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/newdir/f.txt')).status, CCU_STATUS.READY);
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/sibling.txt')).status, CCU_STATUS.READY,
+        'the fresh ancestor was not re-listed');
+      assert.deepEqual(delta(c), {}, 'H left the chain unknown');
+    } finally { await stop(); }
+  });
+
+  // PINS: H asks for exactly the servable chain, top-down, ending at the
+  // parent; a directory K marks unlistable is not listed, and when it is the
+  // parent the file is asked for alone; a path that is not project tier asks
+  // nothing.
+  test('H asks for the servable chain, skips an unlistable directory, and asks nothing off the project tier', async () => {
+    const seen = [];
+    let failList = false;
+    await start({ wrap: (s) => ({
+      ...s,
+      readDirs: (r) => { seen.push(r); return s.readDirs(r); },
+      list: (p) => (failList ? (calls.list++, { error: 'over the fence' }) : s.list(p)),
+    }) });
+    try {
+      await fs.mkdir(at('/srv/app/d/e'), { recursive: true });
+      await server.revalidate('/srv/app/d/e/f.txt');
+      assert.deepEqual(seen.at(-1), [{ path: '/srv/app' }, { path: '/srv/app/d' }, { path: '/srv/app/d/e' }]);
+      failList = true;
+      clock.t = KNOWLEDGE_TTL_MS;
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/e/f.txt');
+      await server.revalidate('/srv/app/d/e/f.txt');
+      assert.deepEqual(seen.at(-1), [{ path: '/srv/app' }, { path: '/srv/app/d' }, { path: '/srv/app/d/e/f.txt', statOnly: true }],
+        'the unlistable parent was listed, or its file was not asked for alone');
+      const n = seen.length;
+      await server.revalidate('/srv/other/x');
+      await server.revalidate('/srv/app');
+      assert.equal(seen.length, n, 'a path with no servable parent asked the source');
+    } finally { await stop(); }
+  });
+
+  // PINS: an `over-fence` answer marks the directory unlistable, so the next
+  // STAT of its child is the child's own stat, not a listing.
+  test('an over-fence directory is marked unlistable by H', async () => {
+    await start({ wrap: (s) => ({
+      ...s,
+      readDirs: async (r) => (await s.readDirs(r)).map(a => (a.path === '/srv/app/d'
+        ? { path: a.path, status: 'over-fence', self: a.self } : a)),
+    }) });
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      await server.revalidate('/srv/app/d/a.txt');
+      const c = count();
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt')).status, CCU_STATUS.READY);
+      assert.deepEqual(delta(c), { stat: 1 }, 'an over-fence directory was listed');
+    } finally { await stop(); }
+  });
+
+  // PINS H's EXACTNESS WHEN IT CANNOT LIST A DIRECTORY K ALREADY KNOWS: a chain
+  // directory with a fresh listing in K that H now finds `over-fence` or
+  // `unreadable` keeps no answer from that older listing — a child the source
+  // gained since is READY on the next STAT, from the source, not ABSENT from K.
+  for (const [label, answer] of [
+    ['over-fence', (a) => ({ path: a.path, status: 'over-fence', self: a.self })],
+    ['unreadable', (a) => ({ path: a.path, status: 'unreadable', error: 'EACCES: permission denied' })],
+  ]) {
+    test(`a directory H finds ${label} keeps no answer from its older listing`, async () => {
+      let refuse = false;
+      await start({ wrap: (s) => ({
+        ...s,
+        readDirs: async (r) => (await s.readDirs(r)).map(a => (refuse && a.path === '/srv/app/d' ? answer(a) : a)),
+      }) });
+      try {
+        await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+        assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/new.txt')).status, CCU_STATUS.ABSENT,
+          'the premise: K holds a fresh listing of d without new.txt');
+        await fs.writeFile(at('/srv/app/d/new.txt'), 'n');
+        refuse = true;
+        await server.revalidate('/srv/app/d/new.txt');
+        assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/d/new.txt')).status, CCU_STATUS.READY,
+          `a ${label} directory's older listing answered its new child`);
+      } finally { await stop(); }
+    });
+  }
+
+  // PINS H THROUGH A SYMLINKED DIRECTORY: the kernel follows `link` to `real`,
+  // a directory H's lexical chain never names. After H for `link/…`, a STAT and
+  // a Read FETCH under `real` see what the source gained or rewrote since K's
+  // earlier fresh listing of `real`, and the mirror's `link` entry is still the
+  // symlink — a non-directory on the chain is never recorded as an empty
+  // directory nor applied to the mirror.
+  test('H through a symlinked directory: the target directory is not answered from an older listing, and the link survives', async () => {
+    await start();
+    try {
+      await fs.mkdir(at('/srv/app/real'));
+      await fs.writeFile(at('/srv/app/real/file.txt'), 'old');
+      await fs.symlink('real', at('/srv/app/link'));
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/link')).status, CCU_STATUS.READY);
+      assert.ok((await fs.lstat(inMirror('/srv/app/link'))).isSymbolicLink(), 'the premise: the link is mirrored as a link');
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/real/new.txt')).status, CCU_STATUS.ABSENT,
+        'the premise: K holds a fresh listing of real without new.txt');
+      assert.equal((await call(sock, CCU_OP.FETCH, 0, '/srv/app/real/file.txt')).status, CCU_STATUS.READY);
+      assert.equal(await fs.readFile(inMirror('/srv/app/real/file.txt'), 'utf8'), 'old');
+
+      await fs.writeFile(at('/srv/app/real/new.txt'), 'n');
+      await fs.writeFile(at('/srv/app/real/file.txt'), 'rewritten');
+      await server.revalidate('/srv/app/link/file.txt');
+
+      assert.ok((await fs.lstat(inMirror('/srv/app/link'))).isSymbolicLink(), "H removed the mirror's symlink entry");
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/link')).status, CCU_STATUS.READY);
+      assert.equal((await call(sock, CCU_OP.STAT, 0, '/srv/app/real/new.txt')).status, CCU_STATUS.READY,
+        "a file created in the link's target was answered from the older listing");
+      assert.equal((await call(sock, CCU_OP.FETCH, 0, '/srv/app/real/file.txt')).status, CCU_STATUS.READY);
+      assert.equal(await fs.readFile(inMirror('/srv/app/real/file.txt'), 'utf8'), 'rewritten',
+        "a file rewritten in the link's target served its old bytes");
+    } finally { await stop(); }
+  });
+
+  // PINS: H applies what it learned to the mirror — a child the source gained
+  // is shaped, one it lost is removed — but a CLAIMED child is left alone, and
+  // the daemon's epoch is bumped once K holds the answers.
+  test('H shapes the mirror from the listing, leaves a claimed child alone, and bumps the epoch', async () => {
+    const { EPOCH_PAGE_BYTES } = await import('../src/systems/fuse/control.ts');
+    const pageDir = await mkdtemp('cc-ctl-h-epoch-');
+    const page = path.join(pageDir, 'epoch');
+    await fs.writeFile(page, Buffer.alloc(EPOCH_PAGE_BYTES));
+    await start({ epochPage: page });
+    try {
+      await fs.writeFile(at('/srv/app/d/gone.txt'), 'g');
+      await fs.writeFile(at('/srv/app/d/held.txt'), 'h');
+      await call(sock, CCU_OP.LIST, 0, '/srv/app/d');
+      assert.equal((await call(sock, CCU_OP.FETCH, FOR_WRITE, '/srv/app/d/held.txt')).status, CCU_STATUS.READY);
+      await fs.rm(at('/srv/app/d/gone.txt'));
+      await fs.rm(at('/srv/app/d/held.txt'));
+      await fs.writeFile(at('/srv/app/d/new.txt'), 'nnn');
+      const before = await fs.readFile(page, 'hex');
+      await server.revalidate('/srv/app/d/x');
+      assert.deepEqual((await fs.readdir(inMirror('/srv/app/d'))).sort(), ['held.txt', 'new.txt'],
+        'the listing was not applied, or a claimed child was removed');
+      assert.equal((await fs.stat(inMirror('/srv/app/d/new.txt'))).size, 3);
+      assert.notEqual(await fs.readFile(page, 'hex'), before, 'H did not bump the epoch');
+    } finally { await stop(); await fs.rm(pageDir, { recursive: true, force: true }); }
+  });
+
+  // PINS: an answer that arrives after an invalidation issued while it was in
+  // flight is discarded — K is not repopulated by it, and the mirror is not
+  // shaped from it.
+  test('a revalidation answer that lands after invalidateAll is discarded', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    await start({ wrap: (s) => ({ ...s, readDirs: async (r) => { const a = await s.readDirs(r); await gate; return a; } }) });
+    try {
+      await fs.writeFile(at('/srv/app/d/a.txt'), 'aa');
+      const h = server.revalidate('/srv/app/d/a.txt');
+      await waitFor(() => calls.readDirs === 1);
+      server.invalidateAll();
+      release();
+      await h;
+      const c = count();
+      await call(sock, CCU_OP.STAT, 0, '/srv/app/d/a.txt');
+      assert.deepEqual(delta(c), { list: 1 }, 'the late answer was stored, so the STAT asked nothing');
+    } finally { await stop(); }
+  });
+
+});
+
+describe('the epoch page — cc bumps it on its own invalidation, and only there', () => {
+  let box;
+  before(async () => { box = await mkdtemp('cc-ctl-epoch-'); });
+  after(async () => { await fs.rm(box, { recursive: true, force: true }); });
+
+  const listenAt = async (name, epochPage) => {
+    const sockPath = path.join(box, `${name}.sock`);
+    const server = await ControlServer.listen({
+      socketPath: sockPath, divergedRecord: `${sockPath}.diverged.json`, recoveredDir: `${sockPath}.recovered`,
+      mirror: box, source: localDirSource(box), tiers: [], log: () => {}, epochPage,
+    });
+    return { server, sockPath };
+  };
+  const page = async (name) => {
+    const { EPOCH_PAGE_BYTES } = await import('../src/systems/fuse/control.ts');
+    const p = path.join(box, `${name}.epoch`);
+    await fs.writeFile(p, Buffer.alloc(EPOCH_PAGE_BYTES), { mode: 0o600 });
+    return p;
+  };
+  const fdsAt = async (target) => {
+    const out = [];
+    for (const fd of await fs.readdir('/proc/self/fd')) {
+      const to = await fs.readlink(`/proc/self/fd/${fd}`).catch(() => null);
+      if (to === target) out.push(fd);
+    }
+    return out;
+  };
+
+  // PINS: `invalidateAll()` writes a NEW value into the page before it returns
+  // (read back synchronously, with no await between), and `invalidatePaths()`
+  // writes nothing — a path-scoped change reaches the daemon's cache by expiry,
+  // not by staling every entry of every tgid.
+  test('invalidateAll writes the page synchronously; invalidatePaths leaves it alone', async () => {
+    const p = await page('bump');
+    const { server } = await listenAt('bump', p);
+    try {
+      const zero = readFileSync(p).toString('hex');
+      server.invalidatePaths(['/srv/app/x', '/srv/app']);
+      assert.equal(readFileSync(p).toString('hex'), zero, 'a path-scoped invalidation bumped the page');
+      server.invalidateAll();
+      const one = readFileSync(p).toString('hex');
+      assert.notEqual(one, zero, 'invalidateAll returned without writing the page');
+      server.invalidateAll();
+      assert.notEqual(readFileSync(p).toString('hex'), one, 'a second invalidateAll wrote the same value');
+      assert.equal(one.length, zero.length, 'the bump changed the page size');
+    } finally { await server.close(); }
+  });
+
+  // PINS: a page `listen()` cannot open refuses the listen, and the refusal
+  // releases what `listen()` already made — the socket file is gone and the
+  // same path listens again.
+  test('an epoch page that cannot be opened refuses listen() and leaves no socket behind', async () => {
+    const missing = path.join(box, 'no-such.epoch');
+    await assert.rejects(() => listenAt('refused', missing), { code: 'ENOENT' });
+    await assert.rejects(() => fs.access(path.join(box, 'refused.sock')), 'the refused listen left its socket file');
+    const { server } = await listenAt('refused', await page('refused'));
+    await server.close();
+  });
+
+  // PINS: `close()` releases the page's fd — none of this process's fds still
+  // names the page after it.
+  test('close() releases the epoch page fd', async () => {
+    const p = await page('fd');
+    const { server } = await listenAt('fd', p);
+    assert.equal((await fdsAt(p)).length, 1, 'listen() did not hold exactly one fd on the page');
+    await server.close();
+    assert.deepEqual(await fdsAt(p), [], 'close() leaked the epoch page fd');
   });
 });

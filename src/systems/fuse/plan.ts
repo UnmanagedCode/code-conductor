@@ -220,6 +220,11 @@ export interface FusePlan {
   // /proc reaches the same socket at `/proc/<ccpid>/root/<rundir>/` today.
   // See `control.ts`'s header.
   controlSock: string;
+  // cc's EPOCH PAGE: a 4-byte counter the control server bumps whenever its
+  // knowledge of the remote goes stale, and the daemon maps read-only so its
+  // own cache misses across the bump (policy.h's cache header). Created 0600
+  // by `FuseSession.prepare()`; the daemon refuses to mount without it.
+  epochPath: string;
   // THE PATH WHOSE RESOLUTION MARKS A THREAD GROUP AS THE CLI — the launcher
   // binary, absolute, in the spelling the kernel will ask the union about. The
   // daemon refuses to mount without it: with no marking event no caller is ever
@@ -402,6 +407,7 @@ export function buildFusePlan(input: FusePlanInput): FusePlan {
     divergedRecordPath: path.join(rundir, DIVERGED_RECORD_NAME),
     recoveredDir: fuseRecoveredDir(fuseRunDirName(input.instanceId)),
     controlSock,
+    epochPath: path.join(rundir, 'epoch'),
     markPath: input.markPath,
     cwdInside: input.cwdInside,
     mountOpts: MOUNT_OPTS,

@@ -1084,6 +1084,15 @@ static inline int policy_is_marked_tid(pid_t tid)
  * and `#list` shapes the children without the directory's own attributes. The
  * op is in the entry MATCH and not in `cache_slot`'s hash, so both classes of
  * one path share a probe run. `cache_invalidate` clears both classes.
+ *
+ * THE SESSION EPOCH IS IN EVERY ENTRY, and a lookup misses on a mismatch. cc
+ * owns a 4-byte page (`$CC_UNION_EPOCH`, mapped read-only by `main`) and bumps
+ * it, synchronously, whenever everything it knows about the remote goes stale
+ * — the session's own Bash settled, or a pre-tool revalidation refreshed it —
+ * so no answer cached under the old epoch outlives that moment by up to a TTL.
+ * An entry carries the epoch read BEFORE its frame was sent: an answer cc
+ * computed before a bump and the daemon stored after it is stored as stale.
+ * Only equality is ever asked of the value, so its byte order is cc's choice.
  */
 #define CACHE_SLOTS  1024
 #define CACHE_TTL_MS 1000
@@ -1094,6 +1103,7 @@ struct centry {
 	char      *path;
 	int        err;        /* 0 = the mirror may serve it; else the errno */
 	long long  expires;
+	uint32_t   epoch;      /* `policy_epoch()` when the answer's frame was sent */
 };
 static struct centry     cache[CACHE_SLOTS];
 static pthread_mutex_t   cache_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1107,6 +1117,17 @@ static inline long long policy_real_now_ms(void)
 
 /* The clock, injected so the TTL is proven without sleeping. */
 static long long (*policy_clock)(void) = policy_real_now_ms;
+
+/* cc's epoch page, NULL until `main` maps it. */
+static const volatile uint32_t *policy_epoch_page = NULL;
+
+static inline uint32_t policy_real_epoch(void)
+{
+	return policy_epoch_page ? *policy_epoch_page : 0;
+}
+
+/* The epoch, injected like the clock so a bump is proven without a page. */
+static uint32_t (*policy_epoch)(void) = policy_real_epoch;
 
 static inline unsigned long policy_strhash(const char *s)
 {
@@ -1133,7 +1154,7 @@ static inline int cache_get(pid_t tgid, uint8_t op, const char *path, int *err)
 			break;
 		if (e->tgid != tgid || e->op != op || strcmp(e->path, path) != 0)
 			continue;
-		if (policy_clock() >= e->expires)
+		if (policy_clock() >= e->expires || e->epoch != policy_epoch())
 			break;
 		*err = e->err;
 		found = 1;
@@ -1163,7 +1184,7 @@ static inline int cache_get(pid_t tgid, uint8_t op, const char *path, int *err)
  * `expires` is explicit so a LIST's children can expire WITH the LIST entry.
  */
 static inline void cache_put_until(pid_t tgid, uint8_t op, const char *path, int err,
-                                   long long expires)
+                                   long long expires, uint32_t epoch)
 {
 	size_t slot = cache_slot(tgid, path), i;
 	struct centry *same = NULL, *dead = NULL, *empty = NULL;
@@ -1200,13 +1221,14 @@ static inline void cache_put_until(pid_t tgid, uint8_t op, const char *path, int
 		}
 		e->err = err;
 		e->expires = expires;
+		e->epoch = epoch;
 	}
 	pthread_mutex_unlock(&cache_mu);
 }
 
 static inline void cache_put(pid_t tgid, uint8_t op, const char *path, int err)
 {
-	cache_put_until(tgid, op, path, err, policy_clock() + CACHE_TTL_MS);
+	cache_put_until(tgid, op, path, err, policy_clock() + CACHE_TTL_MS, policy_epoch());
 }
 
 /*
@@ -1749,7 +1771,7 @@ static inline const char *policy_rel(const char *path)
  * AN OPTIMISATION, so every failure is silent: the child's STAT then just
  * sends its frame. A no-op while `policy_mirror_fd` is negative.
  */
-static inline void policy_prime_list(pid_t tgid, const char *dir, long long until)
+static inline void policy_prime_list(pid_t tgid, const char *dir, long long until, uint32_t epoch)
 {
 	DIR *d;
 	struct dirent *de;
@@ -1774,7 +1796,7 @@ static inline void policy_prime_list(pid_t tgid, const char *dir, long long unti
 		if (n < 0 || (size_t)n >= sizeof(child))
 			continue;
 		if (resolve_class(child, VIEW_CLI) == T_PROJECT)
-			cache_put_until(tgid, CCU_STAT, child, 0, until);
+			cache_put_until(tgid, CCU_STAT, child, 0, until, epoch);
 	}
 	closedir(d);
 }
@@ -2248,6 +2270,7 @@ static inline int policy_project_route(const char *op, const char *path, pid_t t
 {
 	pid_t tgid = policy_proc.tgid(tid);
 	int cached = 0, rc, pa;
+	uint32_t ep;
 
 	/*
 	 * FIRST, AND ON EVERY OP. `mark_of` re-reads field 22 and evicts a thread
@@ -2270,6 +2293,8 @@ static inline int policy_project_route(const char *op, const char *path, pid_t t
 		goto out;
 	}
 
+	/* READ BEFORE THE FRAME IS SENT — see the cache's header. */
+	ep = policy_epoch();
 	rc = fop ? ccu_call(fop, flags, path) : 0;
 	if (fop == (uint8_t)CCU_FETCH)
 		/*
@@ -2289,10 +2314,10 @@ static inline int policy_project_route(const char *op, const char *path, pid_t t
 	else if (fop) {
 		/* ONE expiry for the entry and everything it primes. */
 		long long until = policy_clock() + CACHE_TTL_MS;
-		cache_put_until(tgid, fop, path, rc, until);
+		cache_put_until(tgid, fop, path, rc, until, ep);
 		/* Only a LIST that REACHED cc: a cache hit jumped to `out` above. */
 		if (fop == (uint8_t)CCU_LIST && rc == 0)
-			policy_prime_list(tgid, path, until);
+			policy_prime_list(tgid, path, until, ep);
 	}
 	/* Three distinct reasons, because the event log is what the pin list is
 	 * DERIVED from and "the remote does not have it" is a different finding

@@ -11,14 +11,15 @@ import { hostPlatform, type Platform } from '../platform/index.ts';
 import type { MirrorAdvertisement } from './mirror.ts';
 import { SystemError, isSystemErrorCode } from './protocol.ts';
 import { probePtyHelper, spawnPty } from './ptyHost.ts';
-import { msFromNanos, requireAbsolute, typeBitsFor } from './system.ts';
+import { READ_DIRS_MAX_ENTRIES, msFromNanos, requireAbsolute, typeBitsFor } from './system.ts';
 import {
   InputGauge, LOCAL_TERMINAL_OPEN_TIMEOUT_MS, TerminalSlots, assertDims, openCancelled, ptyUnavailable, toBuffer,
   validateTerminalSpec,
   type Terminal, type TerminalEnd, type TerminalHandlers, type TerminalSpec,
 } from './terminal.ts';
 import type {
-  ExecOptions, ExecResult, ExecSpec, System, SystemDirent, SystemEntryKind, SystemLstat, SystemStat, WriteFileOptions,
+  ExecOptions, ExecResult, ExecSpec, ReadDirsRequest, ReadDirsResult, System, SystemDirent, SystemEntryKind,
+  SystemLstat, SystemStat, WriteFileOptions,
 } from './system.ts';
 import { errCode } from '../../shared/basics.ts';
 
@@ -233,6 +234,34 @@ export class LocalSystem implements System {
         target: s.isSymbolicLink() ? await fs.readlink(full) : null,
       };
     }));
+  }
+
+  // The same verdicts the wire derivation reaches, from the same questions:
+  // the path's own entry first, then its children. No byte fence — nothing
+  // crosses a wire here — but the same entry fence, so both say `over-fence`
+  // for the same directory.
+  async readDirs(reqs: readonly ReadDirsRequest[]): Promise<ReadDirsResult[]> {
+    for (const r of reqs) requireAbsolute('readDirs', 'path', r.path);
+    const unreadable = (p: string, e: unknown): ReadDirsResult => {
+      const c = errCode(e);
+      return { path: p, status: 'unreadable', code: isSystemErrorCode(c) ? c : 'EUNKNOWN' };
+    };
+    const out: ReadDirsResult[] = [];
+    for (const { path: p, statOnly } of reqs) {
+      let self: SystemLstat | null;
+      try { self = await this.lstat(p); } catch (e) { out.push(unreadable(p, e)); continue; }
+      if (statOnly) { out.push({ path: p, status: 'stat-only', stat: self }); continue; }
+      if (self === null) { out.push({ path: p, status: 'absent' }); continue; }
+      if (self.kind !== 'dir') { out.push({ path: p, status: 'notdir', self }); continue; }
+      try {
+        if ((await fs.readdir(p)).length > READ_DIRS_MAX_ENTRIES) {
+          out.push({ path: p, status: 'over-fence', self });
+          continue;
+        }
+        out.push({ path: p, status: 'ok', self, entries: await this.readDir(p) });
+      } catch (e) { out.push(unreadable(p, e)); }
+    }
+    return out;
   }
 
   async readlink(p: string): Promise<string> {

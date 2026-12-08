@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { withinPosix } from '../mirror.ts';
+import { READ_DIRS_MAX_ENTRIES } from '../system.ts';
 
 export interface RemoteStat {
   kind: 'file' | 'dir' | 'symlink';
@@ -31,6 +32,24 @@ export interface RemoteChild extends RemoteStat {
 // file: the handler reads "absent", removes the mirror entry, and the reconcile
 // then removes the source's.
 export interface SourceError { error: string }
+
+// What one `readDirs` request found, in the source's own terms.
+//   listed      — `self` is the path's own entry (null: nothing there, and
+//                 `children` is null) and `children` the directory's children
+//   notdir      — something other than a directory is there — a symlink to
+//                 one included, never followed; `self` is its entry (null: a
+//                 kind `RemoteStat` cannot carry)
+//   over-fence  — a directory too large to list; `self` is its own entry
+//   stat-only   — the answer to a `statOnly` request
+//   unreadable  — the source could not answer for this path
+export type RemoteDirAnswer =
+  | { path: string; status: 'listed'; self: RemoteStat | null; children: RemoteChild[] | null }
+  | { path: string; status: 'notdir'; self: RemoteStat | null }
+  | { path: string; status: 'over-fence'; self: RemoteStat | null }
+  | { path: string; status: 'stat-only'; stat: RemoteStat | null }
+  | { path: string; status: 'unreadable'; error: string };
+
+export interface RemoteDirRequest { path: string; statOnly?: boolean }
 
 export function isSourceError(x: unknown): x is SourceError {
   return typeof x === 'object' && x !== null && 'error' in x;
@@ -67,6 +86,18 @@ export interface RemoteSource {
   // mirror directory's own mode is never the answer — it always carries
   // cc's owner rwx.
   push(src: string, p: string, opts: { dirMode: number | null }): Promise<'ok' | { error: string }>;
+  // THE PATHS A WRITE THROUGH THE SAME SYSTEM HANDLE NAMED — any session's
+  // push, any caller's path-known write — so the control server can stale what
+  // it knows about them (remoteKnowledge.ts). Returns the unsubscribe. ABSENT on
+  // a source no other writer reaches through cc (`localDirSource`), which is
+  // what makes such a session's subscription a no-op.
+  onChange?(listener: (paths: readonly string[]) => void): () => void;
+  // ONE ROUND TRIP FOR A WHOLE CHAIN of directories (`System.readDirs`), each
+  // request answered on its own — what the per-tool revalidation asks
+  // (`ControlServer.revalidate`). A `SourceError` means the call as a whole
+  // could not be made. Optional: a source without it has no batch, and the
+  // revalidation then stales what the session knows instead.
+  readDirs?(reqs: readonly RemoteDirRequest[]): Promise<RemoteDirAnswer[] | SourceError>;
 }
 
 // ── THE DETERMINISTIC SOURCE ────────────────────────────────────────────────
@@ -125,10 +156,29 @@ export function localDirSource(root: string): RemoteSource {
     }
   };
 
-  return {
+  const source: RemoteSource = {
     async stat(p) {
       const abs = resolve(p);
       return abs === null ? { error: `'${p}' is outside the remote root` } : statAt(abs);
+    },
+    // The same verdicts `System.readDirs` reaches, from this source's own
+    // `stat` and `list`, under the same entry fence.
+    async readDirs(reqs) {
+      const out: RemoteDirAnswer[] = [];
+      for (const { path: p, statOnly } of reqs) {
+        const self = await source.stat(p);
+        if (isSourceError(self)) { out.push({ path: p, status: 'unreadable', error: self.error }); continue; }
+        if (statOnly) { out.push({ path: p, status: 'stat-only', stat: self }); continue; }
+        if (self === null) { out.push({ path: p, status: 'listed', self, children: null }); continue; }
+        if (self.kind !== 'dir') { out.push({ path: p, status: 'notdir', self }); continue; }
+        const abs = resolve(p) as string;
+        const n = await fsp.readdir(abs).then((ns) => ns.length, () => 0);
+        if (n > READ_DIRS_MAX_ENTRIES) { out.push({ path: p, status: 'over-fence', self }); continue; }
+        const children = await source.list(p);
+        if (isSourceError(children)) { out.push({ path: p, status: 'unreadable', error: children.error }); continue; }
+        out.push({ path: p, status: 'listed', self, children });
+      }
+      return out;
     },
     async list(p) {
       const abs = resolve(p);
@@ -228,4 +278,5 @@ export function localDirSource(root: string): RemoteSource {
       } catch (e) { return { error: (e as Error).message }; }
     },
   };
+  return source;
 }

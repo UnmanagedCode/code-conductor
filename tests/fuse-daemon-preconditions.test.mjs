@@ -44,6 +44,8 @@ describe('the daemon\'s env preconditions', { skip }, () => {
     process.env.PROJECTS_ROOT = dir;
     bin = await ensureUnionBinary();
     await fs.writeFile(path.join(dir, 'pins'), '');
+    await fs.writeFile(path.join(dir, 'epoch'), Buffer.alloc(4), { mode: 0o600 });
+    await fs.writeFile(path.join(dir, 'short-epoch'), Buffer.alloc(3));
   });
 
   after(() => {
@@ -61,6 +63,7 @@ describe('the daemon\'s env preconditions', { skip }, () => {
     // positive control below asserts.
     CC_UNION_CONTROL: path.join(dir, 'no-such-socket'),
     CC_UNION_CWD: '/srv/app',
+    CC_UNION_EPOCH: path.join(dir, 'epoch'),
   });
 
   // PINS: the pre-existing absence refusal, behaviourally for the first time —
@@ -103,5 +106,43 @@ describe('the daemon\'s env preconditions', { skip }, () => {
     assert.equal(r.code, 1, r.stderr);
     assert.match(r.stderr, /REFUSED — cannot connect to cc's control socket/, r.stderr);
     assert.doesNotMatch(r.stderr, /CC_UNION_MARK_PATH/, r.stderr);
+  });
+
+  // ── THE EPOCH PAGE ──────────────────────────────────────────────────────
+  //
+  // PINS: the daemon refuses to mount without cc's epoch page — absent, empty,
+  // a path with nothing at it, or a file too short to hold the counter — each
+  // by name, before the control socket is ever probed. Without the page a
+  // cached answer would outlive cc's own invalidation by up to the cache TTL.
+  const withMark = () => ({ ...baseEnv(), CC_UNION_MARK_PATH: '/usr/bin/claude' });
+  test('an absent CC_UNION_EPOCH refuses the mount', async () => {
+    const env = withMark();
+    delete env.CC_UNION_EPOCH;
+    const r = await run(bin, env);
+    assert.equal(r.code, 1, r.stderr);
+    assert.match(r.stderr, /REFUSED — CC_UNION_EPOCH is required/, r.stderr);
+    assert.doesNotMatch(r.stderr, /control socket/, r.stderr);
+  });
+
+  test('an empty CC_UNION_EPOCH refuses the mount', async () => {
+    const r = await run(bin, { ...withMark(), CC_UNION_EPOCH: '' });
+    assert.equal(r.code, 1, r.stderr);
+    assert.match(r.stderr, /REFUSED — CC_UNION_EPOCH is required/, r.stderr);
+  });
+
+  test('a CC_UNION_EPOCH with nothing at it refuses the mount', async () => {
+    const r = await run(bin, { ...withMark(), CC_UNION_EPOCH: path.join(dir, 'no-such-epoch') });
+    assert.equal(r.code, 1, r.stderr);
+    assert.match(r.stderr, /REFUSED — cannot open cc's epoch page at .*no-such-epoch: No such file/, r.stderr);
+    assert.doesNotMatch(r.stderr, /control socket/, r.stderr);
+  });
+
+  test('a CC_UNION_EPOCH shorter than the counter, or not a file, refuses the mount', async () => {
+    for (const p of [path.join(dir, 'short-epoch'), dir]) {
+      const r = await run(bin, { ...withMark(), CC_UNION_EPOCH: p });
+      assert.equal(r.code, 1, r.stderr);
+      assert.match(r.stderr, /REFUSED — cc's epoch page at .* is not a regular file of at least 4 bytes/, r.stderr);
+      assert.doesNotMatch(r.stderr, /control socket/, r.stderr);
+    }
   });
 });

@@ -36,7 +36,7 @@ import { httpError } from '../../httpError.ts';
 import { wrapLaunch, type LaunchWrap } from './wrap.ts';
 import { scanProcesses, membersOf, type ProcRow, type RawScan } from './procScan.ts';
 import { reclaimProcess, type OrphanReclaim } from './orphans.ts';
-import { ControlServer } from './control.ts';
+import { ControlServer, EPOCH_PAGE_BYTES } from './control.ts';
 import { type RemoteSource } from './remoteSource.ts';
 import type { UiEvent } from '../../../shared/uiEvent.ts';
 
@@ -1206,6 +1206,11 @@ export class FuseSession {
     // as root and appends, so a file cc did not create first would be
     // root-owned and teardown could not reclaim the tree without sudo.
     if (p.tracePath) await fsp.writeFile(p.tracePath, '');
+    // THE EPOCH PAGE, cc-owned and 0600 for the same reason, and FRESH per
+    // lifecycle: the daemon maps whatever is here when it starts, and the
+    // control server below writes the counter through it.
+    await fsp.rm(p.epochPath, { force: true });
+    await fsp.writeFile(p.epochPath, Buffer.alloc(EPOCH_PAGE_BYTES), { mode: 0o600 });
     // LISTENING BEFORE THE SPAWN, because the daemon probes the socket before
     // it mounts and refuses if it cannot connect. A relaunch into the same run
     // directory closes the previous server first — the socket path is the same
@@ -1221,6 +1226,7 @@ export class FuseSession {
       tiers: p.tiers,
       divergedRecord: p.divergedRecordPath,
       recoveredDir: p.recoveredDir,
+      epochPage: p.epochPath,
       log: (line) => this.#sinks.log?.warn(line),
     });
     const intent: FuseIntent = {

@@ -171,6 +171,11 @@ const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 // What ends a path token in a shell command, for #guardBash.
 const TOKEN_END = /[\s'"`;|&<>()]/;
 
+// THE BOUND ON H (`SessionRedirectOptions.revalidate`): how long a file tool's
+// PreToolUse waits for its chain to be re-learned before it allows the tool
+// anyway, having staled everything the session knows so the walk asks again.
+export const REVALIDATE_TIMEOUT_MS = 1000;
+
 const FORWARDER = path.join(path.dirname(new URL(import.meta.url).pathname), 'bashForwarder.ts');
 
 export interface SessionRedirectOptions {
@@ -197,6 +202,18 @@ export interface SessionRedirectOptions {
   // at all, and there is then no fault to report.
   faultAt?: (p: string) => Fault | null;
   settle?: (p: string) => Promise<void>;
+  // THIS SESSION'S OWN BASH JUST SETTLED, so everything the session's union
+  // knows about the remote is stale (`ControlServer.invalidateAll`). Called on
+  // every outcome, before the result is returned — and, with the reason, when
+  // `revalidate` could not finish. Optional for the same reason as the pair
+  // above.
+  invalidateKnowledge?: (why?: string) => void;
+  // H: re-learn what the union serves on `p`'s ancestor chain before a file
+  // tool touches it (`ControlServer.revalidate`). Awaited for at most
+  // REVALIDATE_TIMEOUT_MS; past that, or on a failure, the tool is allowed and
+  // `invalidateKnowledge` stales everything instead. Optional for the same
+  // reason as the pair above.
+  revalidate?: (p: string) => Promise<void>;
   // THE CLI'S OWN OUTPUT FILES, written on cc's host while Bash runs on the
   // system. Required, not optional: every production redirect has both, and an
   // optional pair would let a construction site skip the guard silently.
@@ -230,6 +247,8 @@ export class SessionRedirect {
   readonly #maxOutputBytes: number;
   readonly #faultAt: ((p: string) => Fault | null) | undefined;
   readonly #settle: ((p: string) => Promise<void>) | undefined;
+  readonly #invalidateKnowledge: ((why?: string) => void) | undefined;
+  readonly #revalidate: ((p: string) => Promise<void>) | undefined;
   readonly #sessionTmpDir: string;
   readonly #ownToolResultDirs: () => readonly string[];
 
@@ -267,6 +286,8 @@ export class SessionRedirect {
     this.#maxOutputBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     this.#faultAt = opts.faultAt;
     this.#settle = opts.settle;
+    this.#invalidateKnowledge = opts.invalidateKnowledge;
+    this.#revalidate = opts.revalidate;
     this.#sessionTmpDir = opts.sessionTmpDir;
     this.#ownToolResultDirs = opts.ownToolResultDirs;
   }
@@ -290,8 +311,43 @@ export class SessionRedirect {
     // left is whether the union serves that path to this session — which the
     // tier table answers, in memory.
     const key = FILE_TOOLS[toolName];
-    if (key !== undefined) return this.#classifyFile(toolName, key, toolInput);
+    if (key !== undefined) {
+      // H STARTS FIRST, so its one round trip runs while the in-memory checks
+      // below decide; a path the union does not serve asks the source nothing
+      // (`ControlServer.revalidate`), so a refused path costs no call.
+      const p = toolInput[key];
+      // A synchronous throw is a failure like a rejection: it reaches the same
+      // fallback rather than rejecting the hook.
+      let h: Promise<void> | undefined;
+      try { h = typeof p === 'string' && path.isAbsolute(p) ? this.#revalidate?.(p) : undefined; }
+      catch (e) { h = Promise.reject(e); }
+      // A refusal does not wait for it, and its outcome is nobody's to report.
+      h?.catch(() => {});
+      const verdict = this.#classifyFile(toolName, key, toolInput);
+      if (verdict.decision === 'allow' && h !== undefined) await this.#awaitRevalidate(h, p as string);
+      return verdict;
+    }
     return { decision: 'allow' };
+  }
+
+  // THE BOUNDED WAIT. Past REVALIDATE_TIMEOUT_MS, or when H failed, the tool is
+  // allowed regardless — and everything the session knows is staled first, so
+  // the walk the tool's own syscalls make asks the source again: slower, still
+  // exact. An answer that arrives later was issued before that invalidation and
+  // is discarded by K.
+  async #awaitRevalidate(h: Promise<void>, p: string): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), REVALIDATE_TIMEOUT_MS); });
+    try {
+      const outcome = await Promise.race([h.then(() => 'done' as const), late]);
+      if (outcome === 'late') {
+        this.#invalidateKnowledge?.(`revalidating '${p}' took longer than ${REVALIDATE_TIMEOUT_MS}ms`);
+      }
+    } catch (e) {
+      this.#invalidateKnowledge?.(`revalidating '${p}' failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   #classifyFile(toolName: string, key: string, toolInput: Record<string, unknown>): RedirectDecision {
@@ -536,6 +592,10 @@ export class SessionRedirect {
       // fires and the session controller would otherwise hold one per command
       // for the life of the session.
       for (const s of sources) s.removeEventListener('abort', relay);
+      // HOWEVER IT ENDED — a failed or aborted command may still have changed
+      // the tree — and BEFORE the result is returned, so the worker's next
+      // lookup after reading it is a miss rather than a pre-command answer.
+      this.#invalidateKnowledge?.();
     }
   }
 

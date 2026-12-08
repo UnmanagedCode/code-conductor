@@ -135,6 +135,9 @@
  *                                                             (required)
  *   CC_UNION_CWD         the CLI's cwd INSIDE the chroot, normalised — the
  *                        chain the floor and the overlay act on (required)
+ *   CC_UNION_EPOCH       cc's epoch page, at least 4 bytes, mapped read-only;
+ *                        a cache entry stored under another epoch is a miss
+ *                        (policy.h's cache header)                 (required)
  *   CC_UNION_MNT         the mountpoint, hidden implicitly (recursion guard)
  *   CC_UNION_TRACE       every path the kernel asks about, with caller identity
  *   CC_UNION_EVENTS      the policy event log — a `#` header line, then
@@ -158,6 +161,7 @@
 #include <pthread.h>
 #include <limits.h>
 #include <stdint.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -2091,6 +2095,48 @@ int main(int argc, char *argv[])
 				"absolute path (no '//', no trailing '/', no '.' or '..' "
 				"component)\n", cwd_path);
 		return 1;
+	}
+	/*
+	 * THE EPOCH PAGE IS WHAT MAKES cc's OWN INVALIDATION REACH THIS CACHE.
+	 * Without it a STAT or LIST answered before cc's knowledge went stale
+	 * would keep being served for up to CACHE_TTL_MS after — so the mount is
+	 * refused rather than run with a cache cc cannot clear. Mapped SHARED so
+	 * cc's writes to the file are what every later read sees; the fd is not
+	 * kept, the mapping holds the page.
+	 */
+	{
+		const char *ep = getenv("CC_UNION_EPOCH");
+		struct stat est;
+		void *page;
+		int efd;
+
+		if (!ep || !*ep) {
+			fprintf(stderr, "cc-union: REFUSED — CC_UNION_EPOCH is required; "
+					"without cc's epoch page a cached answer outlives "
+					"cc's own invalidation by up to the cache TTL\n");
+			return 1;
+		}
+		if ((efd = open(ep, O_RDONLY | O_CLOEXEC)) == -1 || fstat(efd, &est) != 0) {
+			fprintf(stderr, "cc-union: REFUSED — cannot open cc's epoch page at %s: %s\n",
+				ep, strerror(errno));
+			if (efd != -1) close(efd);
+			return 1;
+		}
+		if (!S_ISREG(est.st_mode) || est.st_size < (off_t)sizeof(uint32_t)) {
+			fprintf(stderr, "cc-union: REFUSED — cc's epoch page at %s is not a "
+					"regular file of at least %zu bytes\n", ep, sizeof(uint32_t));
+			close(efd);
+			return 1;
+		}
+		page = mmap(NULL, sizeof(uint32_t), PROT_READ, MAP_SHARED, efd, 0);
+		if (page == MAP_FAILED) {
+			fprintf(stderr, "cc-union: REFUSED — cannot map cc's epoch page at %s: %s\n",
+				ep, strerror(errno));
+			close(efd);
+			return 1;
+		}
+		close(efd);
+		policy_epoch_page = page;
 	}
 	if (pthread_key_create(&control_key, control_close) != 0) {
 		fprintf(stderr, "cc-union: REFUSED — could not create the control-socket key\n");

@@ -18,6 +18,7 @@ import { getEventListeners } from 'node:events';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 import os from 'node:os';
 import { freshProjectsRoot, rmrf, waitFor } from './helpers.mjs';
 import { bindRemoteSystem } from './remoteSystem.mjs';
@@ -684,4 +685,219 @@ test('G4: a tool-results dir added after construction is guarded on the next cal
   assert.equal((await r.preToolUse('Bash', { command: `cat ${token}` })).decision, 'allow');
   dirs.push(GUARD_RESULTS);
   assertHostOnlyRefusal(await r.preToolUse('Bash', { command: `cat ${token}` }), token, GUARD_RESULTS);
+});
+
+// PINS THE OWN-BASH INVALIDATION: a forwarded command's settle calls the
+// session's `invalidateKnowledge` exactly once on every outcome — success, a
+// non-zero exit, a command that broke its own framing, an abort — and before
+// `runForwarded` resolves, so the result never reaches the CLI ahead of it. A
+// file-tool decision does not call it.
+test('runForwarded invalidates the session knowledge once per command, on every outcome, before it resolves', async () => {
+  let n = 0;
+  const r = new SessionRedirect({
+    system: await systemById(remote.id, null, 'test'),
+    systemId: remote.id,
+    systemPath: remote.root,
+    ...redirectTierOptions({ systemPath: remote.root }),
+    ...redirectOutputOptions(),
+    forwarderUrl: 'http://127.0.0.1:1/api/instances/x/bash-forward',
+    emit: () => {},
+    invalidateKnowledge: () => { n++; },
+  });
+  const seenAtResolve = (p) => p.then((res) => ({ res, n }));
+  try {
+    const ok = await seenAtResolve(r.runForwarded('echo fine', {}));
+    assert.equal(ok.res.code, 0, ok.res.stderr);
+    assert.equal(ok.n, 1, 'a successful command did not invalidate before resolving');
+
+    const nonzero = await seenAtResolve(r.runForwarded('exit 3', {}));
+    assert.notEqual(nonzero.res.code, 0);
+    assert.equal(nonzero.n, 2, 'a failing command did not invalidate');
+
+    const broken = await seenAtResolve(r.runForwarded('exit', {}));
+    assert.notEqual(broken.res.code, 0, 'the premise: this command failed');
+    assert.equal(broken.n, 3, 'a command that broke its framing did not invalidate');
+
+    const ac = new AbortController();
+    const running = seenAtResolve(r.runForwarded('sleep 5', { signal: ac.signal }));
+    await new Promise(res => setTimeout(res, 120));
+    assert.equal(n, 3, 'invalidated while the command was still running');
+    ac.abort();
+    assert.equal((await running).n, 4, 'an aborted command did not invalidate');
+
+    await r.preToolUse('Read', { file_path: path.join(remote.root, 'ONLY-ON-SYSTEM.txt') });
+    await r.preToolUse('Bash', { command: 'true' });
+    assert.equal(n, 4, 'a hook decision invalidated');
+  } finally { await r.close(); }
+});
+
+// ── H: the per-tool revalidation, bounded ───────────────────────────────────
+//
+// A real ControlServer over a deterministic source, wired the way
+// `attachRemote` wires it: `revalidate` → `ControlServer.revalidate`,
+// `invalidateKnowledge` → `ControlServer.invalidateAll`. What the session KNOWS
+// is observed through STAT frames on its socket and the source calls they make.
+
+async function hSession({ readDirs } = {}) {
+  const { ControlServer, encodeRequest, CCU_OP, CCU_REPLY_LEN } = await import('../src/systems/fuse/control.ts');
+  const { localDirSource } = await import('../src/systems/fuse/remoteSource.ts');
+  const box = await mkdtemp('cc-redirect-h-');
+  const src = path.join(box, 'remote');
+  await fs.mkdir(path.join(src, 'srv/app/a/b'), { recursive: true });
+  await fs.writeFile(path.join(src, 'srv/app/a/b/f.txt'), 'f');
+  await fs.mkdir(path.join(box, 'mirror'));
+  const tier = redirectTierOptions({ systemPath: '/srv/app' });
+  const calls = { list: 0, readDirs: 0, asked: [] };
+  const base = localDirSource(src);
+  const source = {
+    ...base,
+    list: (p) => { calls.list++; return base.list(p); },
+    readDirs: (r) => { calls.readDirs++; calls.asked.push(r.map(q => q.path)); return (readDirs ?? base.readDirs)(r); },
+  };
+  const sockPath = path.join(box, 'control.sock');
+  const server = await ControlServer.listen({
+    socketPath: sockPath, divergedRecord: `${sockPath}.diverged.json`, recoveredDir: `${sockPath}.recovered`,
+    mirror: path.join(box, 'mirror'), source, tiers: tier.tiers, log: () => {},
+  });
+  const reasons = [];
+  const h = { pending: null };
+  const r = new SessionRedirect({
+    system: { execOneShot: async () => ({ code: 0, stdout: '', stderr: '' }) },
+    systemId: 'prod-box', systemPath: '/srv/app',
+    ...tier, ...redirectOutputOptions(),
+    forwarderUrl: 'http://127.0.0.1:1/api/instances/x/bash-forward',
+    emit: () => {},
+    revalidate: (p) => (h.pending = server.revalidate(p)),
+    invalidateKnowledge: (why) => { reasons.push(why); server.invalidateAll(why); },
+  });
+  const sock = await new Promise((res, rej) => {
+    const s = net.connect(sockPath, () => res(s));
+    s.once('error', rej);
+  });
+  const stat = (p) => new Promise((res) => {
+    let buf = Buffer.alloc(0);
+    const on = (c) => {
+      buf = Buffer.concat([buf, c]);
+      if (buf.length >= CCU_REPLY_LEN) { sock.off('data', on); res(buf[4]); }
+    };
+    sock.on('data', on);
+    sock.write(encodeRequest(CCU_OP.STAT, 0, p));
+  });
+  const close = async () => { sock.destroy(); await r.close(); await server.close(); await rmrf(box); };
+  Object.assign(h, { r, server, calls, reasons, stat, src, close });
+  return h;
+}
+
+// PINS: each file tool on a project-tier path makes EXACTLY ONE readDirs, over
+// the whole servable chain from the topmost project-tier ancestor down to the
+// file's parent — and is allowed.
+test('H: a project-tier file tool makes exactly one readDirs over the whole servable chain', async () => {
+  const h = await hSession();
+  try {
+    for (const tool of Object.keys(FILE_TOOLS)) {
+      const before = h.calls.readDirs;
+      const d = await h.r.preToolUse(tool, { [FILE_TOOLS[tool]]: '/srv/app/a/b/f.txt' });
+      assert.deepEqual(d, { decision: 'allow' }, tool);
+      assert.equal(h.calls.readDirs - before, 1, `${tool} made ${h.calls.readDirs - before} readDirs`);
+      assert.deepEqual(h.calls.asked.at(-1), ['/srv/app', '/srv/app/a', '/srv/app/a/b'], tool);
+    }
+  } finally { await h.close(); }
+});
+
+// PINS: a path the union does not serve — refused by the tier gate, allowed as
+// a host path, relative — and a tool that is not a file tool make NO readDirs,
+// and their decisions are unchanged by H.
+test('H: a non-project or refused path, and a non-file tool, make no readDirs', async () => {
+  const h = await hSession();
+  try {
+    for (const [tool, input, decision] of [
+      ['Read', { file_path: '/srv/other/x' }, 'deny'],
+      ['Read', { file_path: '/home/wk/.claude/settings.json' }, 'deny'],
+      ['Read', { file_path: '/store/attachments/app/up.png' }, 'allow'],
+      ['Write', { file_path: 'relative.txt' }, 'deny'],
+      ['Bash', { command: 'ls' }, 'allow'],
+    ]) {
+      const d = await h.r.preToolUse(tool, input);
+      assert.equal(d.decision, decision, `${tool} ${JSON.stringify(input)}`);
+    }
+    assert.equal(h.calls.readDirs, 0, `readDirs was called for ${JSON.stringify(h.calls.asked)}`);
+  } finally { await h.close(); }
+});
+
+// PINS THE BOUND AND THE EXACT FALLBACK. With a readDirs that does not answer,
+// preToolUse resolves `allow` AT REVALIDATE_TIMEOUT_MS on the clock — not a
+// tick before, and without staling the session early — and staled everything
+// the session knows, naming the timeout. When the late answer then lands it is
+// DISCARDED: a STAT of a path K held fresh before the tool asks the source
+// again (a fallback that left K fresh, or a late answer that was stored, would
+// each answer it from K).
+test('H: a revalidation that never answers allows at REVALIDATE_TIMEOUT_MS, stales K, and its late answer is discarded', async (t) => {
+  const { REVALIDATE_TIMEOUT_MS } = await import('../src/systems/toolRedirect.ts');
+  const { localDirSource } = await import('../src/systems/fuse/remoteSource.ts');
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  let answer;
+  const h = await hSession({ readDirs: async (r) => { const a = await answer(r); await gate; return a; } });
+  answer = localDirSource(h.src).readDirs;
+  const flush = () => new Promise((res) => setImmediate(res));
+  try {
+    assert.equal(await h.stat('/srv/app/a/b/f.txt'), 0 /* READY */);
+    const listed = h.calls.list;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let settled = null;
+    const p = h.r.preToolUse('Read', { file_path: '/srv/app/a/b/f.txt' }).then((d) => { settled = d; });
+    await flush();
+    t.mock.timers.tick(REVALIDATE_TIMEOUT_MS - 1);
+    await flush();
+    assert.equal(settled, null, 'preToolUse resolved before REVALIDATE_TIMEOUT_MS');
+    assert.equal(h.reasons.length, 0, 'the session was staled before the bound');
+    t.mock.timers.tick(1);
+    await p;
+    t.mock.timers.reset();
+    assert.deepEqual(settled, { decision: 'allow' }, 'a slow revalidation refused the tool');
+    assert.equal(h.reasons.length, 1);
+    assert.match(h.reasons[0], new RegExp(`took longer than ${REVALIDATE_TIMEOUT_MS}ms`));
+    assert.equal(h.calls.readDirs, 1);
+    // The late answer lands now, before any STAT re-learns the chain.
+    release();
+    await h.pending;
+    assert.equal(await h.stat('/srv/app/a/b/f.txt'), 0);
+    assert.equal(h.calls.list, listed + 1, 'K answered the STAT: the fallback left it fresh, or the late answer was stored');
+  } finally { t.mock.timers.reset(); release(); await h.close(); }
+});
+
+// PINS: a revalidation that FAILS still allows the tool, and stales everything
+// the session knows, naming the failure.
+test('H: a revalidation that fails still allows, and stales the session', async () => {
+  const h = await hSession({ readDirs: async () => ({ error: 'ETRANSPORT: the provider is gone' }) });
+  try {
+    assert.equal(await h.stat('/srv/app/a/b/f.txt'), 0);
+    const listed = h.calls.list;
+    assert.deepEqual(await h.r.preToolUse('Read', { file_path: '/srv/app/a/b/f.txt' }), { decision: 'allow' });
+    assert.equal(h.reasons.length, 1);
+    assert.match(h.reasons[0], /failed: ETRANSPORT: the provider is gone/);
+    await h.stat('/srv/app/a/b/f.txt');
+    assert.equal(h.calls.list, listed + 1, 'a failed revalidation left K fresh');
+  } finally { await h.close(); }
+});
+
+// PINS: a revalidation that throws SYNCHRONOUSLY is a failure like any other —
+// the tool is still allowed and the session is staled, naming it — never a
+// rejected hook.
+test('H: a revalidation that throws synchronously still allows, and stales the session', async () => {
+  const reasons = [];
+  const r = new SessionRedirect({
+    system: { execOneShot: async () => ({ code: 0, stdout: '', stderr: '' }) },
+    systemId: 'prod-box', systemPath: '/srv/app',
+    ...redirectTierOptions({ systemPath: '/srv/app' }), ...redirectOutputOptions(),
+    forwarderUrl: 'http://127.0.0.1:1/api/instances/x/bash-forward',
+    emit: () => {},
+    revalidate: () => { throw new Error('no control server method'); },
+    invalidateKnowledge: (why) => { reasons.push(why); },
+  });
+  try {
+    assert.deepEqual(await r.preToolUse('Read', { file_path: '/srv/app/f.txt' }), { decision: 'allow' });
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0], /failed: no control server method/);
+  } finally { await r.close(); }
 });

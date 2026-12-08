@@ -892,6 +892,7 @@ asked to run, and so the POSIX assumption is concrete.
 | `stat` | `env LC_ALL=C stat -L -c '%f %s %.3Y' -- <path>` — `-L` follows symlinks (matching `fs.stat`), `%f` is the raw mode so the kind comes from the type bits rather than a locale-dependent word |
 | `lstat` | `env LC_ALL=C find <path> -maxdepth 0 -printf '%y\t%m\t%s\t%T@\t%l\n'` — `-P` is `find`'s default, so `%y` of a symlink is `l` and `%l` is its target. ONE round trip for kind, permission bits, size, ms-precision mtime and the target. `ENOENT` **and `ENOTDIR`** resolve to `null` |
 | `readDir` | `env LC_ALL=C find <path>/. -mindepth 1 -maxdepth 1 -printf '%y\t%m\t%s\t%T@\t%l\t%f\n'` — the same five fields plus the **name last**, so one `exec` lists a directory rather than 1 + N. The trailing `/.` is what makes a **file** report `ENOTDIR` instead of an empty listing |
+| `readDirs` | `env LC_ALL=C sh -c READ_DIRS_SCRIPT sh <fields> READ_DIRS_MAX_ENTRIES L<dir>\|S<path>…` — ONE `exec` answering many paths, in request order: `L` asks for the path's own entry and, when it is a directory, its listing; `S` asks for the entry alone. Output is NUL-framed (below), so a tab or a newline in a name or a symlink target is carried exactly. The whole output is fenced at `READ_DIRS_MAX_BYTES`: past it the call fails `EFBIG` as a whole, never a clipped answer |
 | `readlink` | `env LC_ALL=C readlink -v -- <path>` — `-v` is what makes a failure say why; without it `readlink` exits 1 in silence and every failure classifies `EUNKNOWN`. A path that is not a symlink is `EINVAL`, distinct from `ENOENT` for one that is not there |
 | `symlink` | `env LC_ALL=C ln -sfnT -- <target> <path>` — `-f` REPLACES an existing entry, `-n` stops an existing symlink-to-directory at `<path>` swallowing the new link inside it, and **`-T` stops a REAL directory doing the same**: without it, `ln -sfn -- t d` on a directory `d` exits 0 having created `d/t`, a success reported having landed somewhere else. A directory at `<path>` is `EISDIR` — translated by the derivation rather than by §8's classifier, because `ln`'s wording carries no `strerror()` tail to match |
 | `removeEntry` | `env LC_ALL=C rm -d -- <path>` — ONE entry, non-recursively: unlinks a file or symlink, `rmdir`s an EMPTY directory, refuses a non-empty one `ENOTEMPTY`. An absent `<path>` **resolves**: the declared intent is "hold nothing here" |
@@ -918,6 +919,28 @@ only `writeFile` and `exec`:
 
 The staged file is unlinked before the command runs, so it outlives the call only
 when the provider dies between the `writeFile` and the wrapper's `rm`.
+
+**`readDirs`'s output.** Every token ends in a NUL. Per request, in order:
+`#r`; the path's own entry or nothing; `#s<rc>` and `find`'s stderr for it; then,
+for an `L` request on a directory that is not a symlink, either `#o` (more than
+`READ_DIRS_MAX_ENTRIES` entries — not listed) or its entries followed by
+`#l<rc>` and `find`'s stderr. An entry is three tokens: `%y\t%m\t%s\t%T@`, the
+target `%l`, the name `%f`. Each request resolves to one status (`ReadDirsResult`
+in `src/systems/system.ts`):
+
+| Status | When |
+|---|---|
+| `ok` | a directory, listed — its own entry and every child |
+| `absent` | `ENOENT` or `ENOTDIR` on the path |
+| `notdir` | the path is not a directory (a symlink to one included: never followed) |
+| `over-fence` | a directory past `READ_DIRS_MAX_ENTRIES` entries — its own entry, no listing |
+| `unreadable` | the path or its listing failed for any other reason, with the classified code |
+| `stat-only` | an `S` request — the entry, or `null` when absent |
+
+Output cc cannot attribute to a request — a missing `#r`, a truncated entry, a
+record past the last request — fails the call `EUNKNOWN`. `LocalSystem` answers
+the same statuses from `fs`, and `tests/systems-provider-parity.test.mjs` →
+"readDirs agrees on every status, in request order, on both" holds the two to it.
 
 **`find -printf '%m'` is permission bits alone**, so `lstat` and `readDir`
 reconstruct the file-type bits from `%y` and report the SAME full `mode` that
