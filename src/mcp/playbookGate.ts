@@ -40,8 +40,9 @@
 //
 // THE SECOND SCOPE: a bound worker's OWN calls (`checkWorkerTool`). The
 // PreToolUse hook's worker-tools entry (src/settings.ts) asks it on every tool
-// call of every session; the binding and the stage's `workerTools` are read
-// per call, so a move or a definition edit governs the next call. Answers
+// call of every session; the binding is read per call and the stage's
+// `workerTools` revalidated per call against a stat fingerprint
+// (loadPlaybooks), so a move or a definition edit governs the next call. Answers
 // `{deny: reason}` or `{deny: null}`; a match writes one `refused` row by the
 // worker at either level. Level = the parent conductor's (live, else folded,
 // else the Settings default). It FAILS OPEN — passes and warns — when the
@@ -52,7 +53,7 @@
 import {
   decide, loadToolIndex, loadInteractionTools, loadPlaybooks, normalizeToolName,
   resolveWorkerTool, workerToolDeniedReason, WORKER_TOOL_DENIED_IN_STAGE, normalizePlaybookEnforcement,
-  type Move, type Playbook, type PlaybookEnforcement, type RefusalCode, type LegalMoves,
+  type LoadResult, type Move, type Playbook, type PlaybookEnforcement, type RefusalCode, type LegalMoves,
 } from '../playbooks.ts';
 import {
   createEventLog, eventLogFile, readEventLog,
@@ -207,13 +208,20 @@ export function createPlaybookGate(
     return !!instances?.isSessionLive(sessionId);
   }
 
-  // Definitions are read PER CALL, never memoised for the process lifetime: a
-  // hand-authored playbook dropped into <orchStoreRoot>/playbooks/ takes effect
-  // without an orchestrator restart (src/playbooks.ts).
+  // Definitions are revalidated PER CALL against a stat fingerprint, never
+  // memoised for the process lifetime: a hand-authored playbook dropped into
+  // <orchStoreRoot>/playbooks/ takes effect on the next call, without an
+  // orchestrator restart (src/playbooks.ts → loadPlaybooks). Rejections are
+  // warned once per load result, so an invalid file warns once per edit rather
+  // than on every call of every worker.
+  let warnedFor: LoadResult | null = null;
   async function definitions(): Promise<Map<string, Playbook>> {
-    const { playbooks, errors } = await loadPlaybooks();
-    for (const e of errors) console.warn(`playbooks: '${e.id}' rejected at load: ${e.message}`);
-    return playbooks;
+    const loaded = await loadPlaybooks();
+    if (loaded !== warnedFor) {
+      warnedFor = loaded;
+      for (const e of loaded.errors) console.warn(`playbooks: '${e.id}' rejected at load: ${e.message}`);
+    }
+    return loaded.playbooks;
   }
 
   if (instances) attachSessionRecorder({ instances, record: append, projection: () => proj });
