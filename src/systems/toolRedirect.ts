@@ -316,7 +316,11 @@ export class SessionRedirect {
       // below decide; a path the union does not serve asks the source nothing
       // (`ControlServer.revalidate`), so a refused path costs no call.
       const p = toolInput[key];
-      const h = typeof p === 'string' && path.isAbsolute(p) ? this.#revalidate?.(p) : undefined;
+      // A synchronous throw is a failure like a rejection: it reaches the same
+      // fallback rather than rejecting the hook.
+      let h: Promise<void> | undefined;
+      try { h = typeof p === 'string' && path.isAbsolute(p) ? this.#revalidate?.(p) : undefined; }
+      catch (e) { h = Promise.reject(e); }
       // A refusal does not wait for it, and its outcome is nobody's to report.
       h?.catch(() => {});
       const verdict = this.#classifyFile(toolName, key, toolInput);

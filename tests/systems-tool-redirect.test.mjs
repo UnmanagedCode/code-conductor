@@ -880,3 +880,24 @@ test('H: a revalidation that fails still allows, and stales the session', async 
     assert.equal(h.calls.list, listed + 1, 'a failed revalidation left K fresh');
   } finally { await h.close(); }
 });
+
+// PINS: a revalidation that throws SYNCHRONOUSLY is a failure like any other —
+// the tool is still allowed and the session is staled, naming it — never a
+// rejected hook.
+test('H: a revalidation that throws synchronously still allows, and stales the session', async () => {
+  const reasons = [];
+  const r = new SessionRedirect({
+    system: { execOneShot: async () => ({ code: 0, stdout: '', stderr: '' }) },
+    systemId: 'prod-box', systemPath: '/srv/app',
+    ...redirectTierOptions({ systemPath: '/srv/app' }), ...redirectOutputOptions(),
+    forwarderUrl: 'http://127.0.0.1:1/api/instances/x/bash-forward',
+    emit: () => {},
+    revalidate: () => { throw new Error('no control server method'); },
+    invalidateKnowledge: (why) => { reasons.push(why); },
+  });
+  try {
+    assert.deepEqual(await r.preToolUse('Read', { file_path: '/srv/app/f.txt' }), { decision: 'allow' });
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0], /failed: no control server method/);
+  } finally { await r.close(); }
+});
