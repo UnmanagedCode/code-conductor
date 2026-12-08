@@ -153,7 +153,7 @@ describe('a sidebar-less shell', () => {
 
   it('renders the transcript list and pin columns at Full', () => {
     // Invariant: both transcript boxes follow the setting in effect, so they stay aligned with the composer box.
-    act(() => setSessionWidth(896));
+    act(() => { setSessionWidth(896); setSessionFull(false); });
     const { pin, scroll } = mount();
     const boxes = () => [scroll.firstElementChild, pin.querySelector(':scope > [data-session-width]')] as HTMLElement[];
     for (const b of boxes()) expect(b.dataset.sessionWidth, 'control: no focus').toBe('896');
