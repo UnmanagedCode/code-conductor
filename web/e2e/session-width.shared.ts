@@ -5,7 +5,7 @@ import { test, expect } from './harness/fixtures.ts';
 import { spawnSession } from './harness/api.ts';
 import { next } from './flows/ui.ts';
 import { bringTo, reveal, sendAll, tallPrompt } from './flows/stickyPin.ts';
-import { SESSION_WIDTH_GUTTER, SESSION_WIDTH_MIN, sessionWidthKey, sessionWidthLabel } from '../src/app/sessionWidthScale.ts';
+import { SESSION_WIDTH_DEFAULT, SESSION_WIDTH_GUTTER, SESSION_WIDTH_MIN, sessionWidthKey, sessionWidthLabel } from '../src/app/sessionWidthScale.ts';
 
 type Ctx = { page: Page; cc: Parameters<typeof spawnSession>[0] };
 type Setting = { width?: number; full?: boolean };
@@ -233,6 +233,10 @@ const mid = (r: { left: number; width: number }) => r.left + r.width / 2;
 async function onSessionPage(page: Page, cc: Ctx['cc'], name: string) {
   const { sessionId } = await spawnSession(cc, name);
   await page.goto(`/#session=${sessionId}`);
+  await expect(page.locator('#composer-input')).toBeEnabled();
+  // A fresh profile is Full (no handles); seed Normal so the handles exist.
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), ['code-conductor:session-column', JSON.stringify({ width: SESSION_WIDTH_DEFAULT, full: false })] as const);
+  await page.reload();
   await expect(page.locator('#composer-input')).toBeEnabled();
   await expect(sessionHandle(page, 'right')).toHaveCount(1);
 }

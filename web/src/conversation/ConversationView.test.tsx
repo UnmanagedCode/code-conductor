@@ -4,7 +4,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: () => {} }));
 
 import { setPageFocus } from '@shared/focus';
-import { setSessionWidth } from '@/app/sessionWidth';
+import { setSessionFull, setSessionWidth } from '@/app/sessionWidth';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { stickyPrompt } from '@/app/controller';
 import { ConversationView } from './ConversationView';
@@ -36,6 +36,7 @@ afterEach(() => {
 describe('pinned prompt', () => {
   // Invariant: the pin column has the transcript list's width cap and horizontal padding, so their content boxes (and the bubbles in them) coincide.
   it("the pin column carries the transcript list's horizontal padding inside its own width cap", () => {
+    act(() => { setSessionWidth(768); setSessionFull(false); });
     const { pin, scroll } = mount();
     show(PINNED);
     const list = scroll.firstElementChild as Element;

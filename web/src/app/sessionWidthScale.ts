@@ -11,12 +11,12 @@ export const SESSION_WIDTH_SNAPS = [
   { label: 'Normal', px: 768 },
   { label: 'Wide', px: 1024 },
 ] as const;
-/** The width when nothing is stored, and what a reset returns to: Normal. */
+/** The width stored when nothing is: it renders only once the user switches to Resizable (the default state is Full), and it is what a reset returns to: Normal. */
 export const SESSION_WIDTH_DEFAULT: number = SESSION_WIDTH_SNAPS[0].px;
 
 export type SessionWidthState = { width: number; full: boolean };
 
-const DEFAULT_STATE: SessionWidthState = { width: SESSION_WIDTH_DEFAULT, full: false };
+const DEFAULT_STATE: SessionWidthState = { width: SESSION_WIDTH_DEFAULT, full: true };
 
 /** The floor only: there is no fixed maximum. */
 export function clampSessionWidth(px: number): number {
@@ -63,7 +63,7 @@ export function sessionWidthCss(s: SessionWidthState): string {
   return s.full ? 'none' : `${s.width}px`;
 }
 
-/** The stored JSON shape; anything else reads as the default. */
+/** The stored JSON shape; anything else (including an absent key) reads as the default: Full, with the width at Normal. */
 export function parseSessionWidth(raw: string | null): SessionWidthState {
   try {
     const v: unknown = JSON.parse(raw ?? '');
