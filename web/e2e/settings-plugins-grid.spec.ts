@@ -4,7 +4,7 @@
 // on the shared cc is written.
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
-import { SESSION_WIDTH_MIN } from '../src/app/sessionWidthScale.ts';
+import { SESSION_WIDTH_DEFAULT, SESSION_WIDTH_MIN } from '../src/app/sessionWidthScale.ts';
 
 // Underscores and dots, not hyphens: CSS breaks a word at a hyphen, so only this form is unbreakable.
 const LONG = 'Extremely_Long_Unbreakable_Token_For_Layout_Testing.v2';
@@ -139,9 +139,9 @@ test.describe('Settings → Plugins grid', () => {
     expect(card.width, 'the lone card is narrower than half the grid').toBeLessThan(grid.width / 2);
   });
 
-  // The grid follows the Settings column: the default Normal width holds one column, whatever the screen.
-  test('the default Normal column holds one column of cards', async ({ page }) => {
-    await openPlugins(page, { viewport: { width: 1440, height: 900 }, sidebar: 288, rows: [1, 2, 3, 4].map((n) => row(n)), entries: [1, 2, 3, 4].map((n) => entry(n)) });
+  // The grid follows the Settings column: a Normal width holds one column, whatever the screen.
+  test('a Normal column holds one column of cards', async ({ page }) => {
+    await openPlugins(page, { viewport: { width: 1440, height: 900 }, sidebar: 288, column: { width: SESSION_WIDTH_DEFAULT, full: false }, rows: [1, 2, 3, 4].map((n) => row(n)), entries: [1, 2, 3, 4].map((n) => entry(n)) });
     await expect(cardsOf(page, 'Installed')).toHaveCount(4);
     expect(await columns(cardsOf(page, 'Installed'))).toBe(1);
     await showTab(page, 'Library');

@@ -13,27 +13,33 @@ beforeEach(() => {
 });
 
 describe('the session width setting', () => {
-  it('defaults to Normal width, not Full, on a fresh profile', async () => {
-    // Invariant: the default is Normal's px, not Full.
+  it('defaults to Full, keeping the Normal width, on a fresh profile', async () => {
+    // Invariant: a user who never chose gets Full, with the width kept at Normal for a later switch to Resizable.
+    expect((await fresh()).sessionWidthStore.get()).toEqual({ width: 768, full: true });
+  });
+
+  it('an explicit Resizable choice at Normal survives a reload', async () => {
+    // Invariant: the Full default applies only to an absent key; a stored Resizable 768 is read as stored.
+    localStorage.setItem(KEY, '{"width":768,"full":false}');
     expect((await fresh()).sessionWidthStore.get()).toEqual({ width: 768, full: false });
   });
 
   it('old or unknown stored values fall back to the default and never crash startup', async () => {
-    // Invariant: only the current key is read, and any unparseable, wrong-shaped or unreadable value under the current key reads as Resizable at Normal.
+    // Invariant: only the current key is read, and any unparseable, wrong-shaped or unreadable value under the current key reads as the default (Full, width at Normal).
     for (const old of ['wide', 'full', '{"width":1200,"full":true}']) {
       localStorage.clear();
-      localStorage.setItem('code-conductor:session-width', old); // a key the store never reads;
-      expect((await fresh()).sessionWidthStore.get(), `other key ${old}`).toEqual({ width: 768, full: false });
+      localStorage.setItem('code-conductor:session-width', old); // a key the store never reads
+      expect((await fresh()).sessionWidthStore.get(), `other key ${old}`).toEqual({ width: 768, full: true });
     }
     for (const garbage of ['', 'huge', '{"width":"wide","full":false}', '{"width":900}', '{"preset":"full"}']) {
       localStorage.clear();
       localStorage.setItem(KEY, garbage);
-      expect((await fresh()).sessionWidthStore.get(), `new key ${garbage}`).toEqual({ width: 768, full: false });
+      expect((await fresh()).sessionWidthStore.get(), `new key ${garbage}`).toEqual({ width: 768, full: true });
     }
     localStorage.clear();
     const spy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('denied'); });
     try {
-      expect((await fresh()).sessionWidthStore.get()).toEqual({ width: 768, full: false });
+      expect((await fresh()).sessionWidthStore.get()).toEqual({ width: 768, full: true });
     } finally {
       spy.mockRestore();
     }
@@ -60,6 +66,7 @@ describe('the session width setting', () => {
   it('Full never overwrites the width, across reloads', async () => {
     // Invariant: the custom width persists, and toggling Full leaves it untouched.
     let m = await fresh();
+    m.setSessionFull(false);
     m.setSessionWidth(896);
     m = await fresh();
     expect(m.sessionWidthStore.get()).toEqual({ width: 896, full: false });

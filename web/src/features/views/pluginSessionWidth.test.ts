@@ -34,7 +34,7 @@ describe('startPluginSessionWidth', () => {
   it('publishes the default for an unreadable stored value', async () => {
     // Invariant: parsing and clamping come from the setting's own module.
     await boot('garbage');
-    expect(published()).toBe('768px');
+    expect(published()).toBe('none');
   });
 
   it('republishes on every committed change', async () => {

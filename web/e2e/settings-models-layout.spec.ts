@@ -7,6 +7,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
 import { api } from './harness/api.ts';
+import { SESSION_WIDTH_DEFAULT } from '../src/app/sessionWidthScale.ts';
 
 // Single unbreakable tokens: a CUSTOM_ROLE_MAX-length role name and a long model id.
 const LONG_ROLE = 'Extremely-Long-Custom-Role-Name-For-Test';
@@ -47,7 +48,7 @@ const COLUMN_KEY = 'code-conductor:session-column';
 
 type Point = { viewport: number; sidebar: number | null; column?: { width: number } };
 const at = (p: Point) => `${p.viewport}px${p.sidebar === null ? '' : `, sidebar ${p.sidebar}`}${p.column ? `, column ${p.column.width}` : ''}`;
-// The one-line tier form needs a column of about 912px or more (the Models section's @min-[39rem]); Normal never reaches it.
+// The one-line tier form needs a column of about 912px or more (the Models section's @min-[39rem]); a seeded Normal column never reaches it.
 const WIDE_COLUMN_POINTS: Point[] = [
   { viewport: 1920, sidebar: 220, column: { width: 1024 } },
   { viewport: 1440, sidebar: 288, column: { width: 1024 } },
@@ -214,7 +215,8 @@ async function sweep(page: Page, visit: (p: Point) => Promise<void>): Promise<vo
   await routePluginRoles(page);
   await page.goto('/#settings/models');
   let seeded: number | null = null;
-  let seededColumn: number | null = null;
+  await seedColumn(page, SESSION_WIDTH_DEFAULT);
+  let seededColumn: number | null = SESSION_WIDTH_DEFAULT;
   for (const p of points()) {
     await page.setViewportSize({ width: p.viewport, height });
     if (p.sidebar !== null && p.sidebar !== seeded) {
@@ -326,7 +328,7 @@ test.describe('Settings → Models layout', () => {
     for (const c of cases) {
       await page.setViewportSize({ width: c.viewport, height });
       if (c.sidebar !== null) await seedSidebar(page, c.sidebar);
-      if (c.column) await seedColumn(page, c.column.width);
+      await seedColumn(page, c.column?.width ?? SESSION_WIDTH_DEFAULT);
       await settle(page, c);
       const { nav, section } = await page.evaluate(layout, EPS);
       if (c.form === 'beside') expect(nav.right, `${at(c)}: the nav's right edge vs the section's left`).toBeLessThanOrEqual(section.left + EPS);

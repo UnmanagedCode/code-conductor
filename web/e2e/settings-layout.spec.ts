@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
 import { api, installFakePlugin } from './harness/api.ts';
-import { SESSION_WIDTH_MIN } from '../src/app/sessionWidthScale.ts';
+import { SESSION_WIDTH_DEFAULT, SESSION_WIDTH_MIN } from '../src/app/sessionWidthScale.ts';
 
 // Underscores and dots, not hyphens: CSS breaks a word at a hyphen, so only this form is unbreakable.
 const LONG = 'Extremely_Long_Unbreakable_Token_For_Layout_Testing.v2';
@@ -28,7 +28,7 @@ const MEASURED = ['conventions', 'backends', 'account', 'voice', 'about'];
 
 type Point = { viewport: number; sidebar: number | null; column?: { width: number; full: boolean } };
 const at = (p: Point) => `${p.viewport}px${p.sidebar === null ? '' : `, sidebar ${p.sidebar}`}${p.column ? `, column ${p.column.full ? 'Full' : p.column.width}` : ''}`;
-// The viewport and sidebar points run at the default Normal width; COLUMN_POINTS adds the floor, Full and a Wide column.
+// The sidebar points (the sidebar-less narrow points sit below `md`, where the setting has no effect) run at a seeded Normal width; COLUMN_POINTS adds the floor, Full and a Wide column.
 const COLUMN_POINTS: Point[] = [
   { viewport: 1920, sidebar: 220, column: { width: SESSION_WIDTH_MIN, full: false } },
   { viewport: 1920, sidebar: 220, column: { width: SESSION_WIDTH_MIN, full: true } },
@@ -205,8 +205,8 @@ test.describe('Settings layout', () => {
       if ((p.sidebar !== null || p.column) && seed !== seeded) {
         await page.evaluate(([sk, w, ck, c]) => {
           localStorage.setItem(sk, w);
-          if (c) localStorage.setItem(ck, c); else localStorage.removeItem(ck);
-        }, [SIDEBAR_KEY, String(p.sidebar), COLUMN_KEY, p.column ? JSON.stringify(p.column) : ''] as const);
+          localStorage.setItem(ck, c);
+        }, [SIDEBAR_KEY, String(p.sidebar), COLUMN_KEY, JSON.stringify(p.column ?? { width: SESSION_WIDTH_DEFAULT, full: false })] as const);
         await page.reload();
         seeded = seed;
       }

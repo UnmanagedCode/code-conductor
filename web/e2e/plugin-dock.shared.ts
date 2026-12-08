@@ -739,6 +739,7 @@ export async function sessionHandleCoexistFlow({ page, cc }: Args): Promise<void
   // Invariant: at the session limit with the dock at its minimum, the session handles are physically disjoint from the dock handle, the sidebar handle and the scrollbar, and each grab moves only its own box.
   desktopOnly();
   await onSession(page, cc, 'coexist');
+  await setWidth(page, { width: 768 });
   await dockSplit(page, PLAIN);
   await dragHandle(page, DOCK_PANEL_DEFAULT_WIDTH - DOCK_PANEL_MIN_WIDTH);
   await expect(handle(page), 'fixture check: docked at the minimum').toHaveAttribute('aria-valuenow', String(DOCK_PANEL_MIN_WIDTH));
