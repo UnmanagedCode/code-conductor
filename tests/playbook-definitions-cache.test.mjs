@@ -12,8 +12,9 @@
 //   * coalescing: concurrent calls share at most two batches, and a call that
 //     starts after an edit never joins a batch that started before it;
 //   * a non-ENOENT stat error takes the full load rather than the cache;
-//   * time box: a revalidation that never settles is abandoned, and the next
-//     call gets a fresh one;
+//   * time box: a revalidation that never settles is abandoned; a call queued
+//     behind it, or arriving after it, gets a fresh one; and an abandoned batch
+//     that completes late never makes the cache serve older content;
 //   * the worker-tools gate warns a load-time rejection once per load result.
 //
 // The clock is pushed past RACY_WINDOW_MS for every test but the racy ones,
@@ -269,8 +270,55 @@ test('time box: a revalidation that never settles is abandoned, and a call queue
   assert.equal(descOf(await queued, 'alpha'), 'a');
 });
 
-test('time box: never shorter than the http hook timeout, so no check the CLI still waits on is abandoned', () => {
-  assert.ok(DEFINITIONS_REVALIDATE_TIMEOUT_MS >= HOOK_HTTP_TIMEOUT_S * 1000);
+test('time box: a call arriving after the box abandoned a batch starts a fresh revalidation', async () => {
+  await write('alpha', 'a');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const hung = mock.method(fsp, 'stat', () => new Promise(() => {}));
+  const stuck = loadPlaybooks();
+  await new Promise(r => setImmediate(r));
+  assert.ok(hung.mock.callCount() > 0, 'precondition: the batch is parked on stat');
+  mock.timers.tick(DEFINITIONS_REVALIDATE_TIMEOUT_MS);
+  await assert.rejects(stuck, /did not settle/);
+  hung.mock.restore();
+  mock.timers.reset(); // a real timer for the race below
+  const late = await Promise.race([
+    loadPlaybooks(),
+    new Promise(r => setTimeout(() => r('still queued behind the abandoned batch'), 2000).unref()),
+  ]);
+  assert.equal(descOf(late, 'alpha'), 'a');
+});
+
+test('time box: an abandoned batch that completes after a newer load never makes the next call see older content', async () => {
+  await write('alpha', 'a');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  // Only alpha's read is held, AFTER the real read: the abandoned batch holds
+  // pre-edit content, and its stamps were taken before that read.
+  const realRead = fsp.readFile.bind(fsp);
+  let open;
+  const gate = new Promise(r => { open = r; });
+  let alphaRead = false;
+  const held = mock.method(fsp, 'readFile', async (p, ...rest) => {
+    const r = await realRead(p, ...rest);
+    if (p === fileOf('alpha')) { alphaRead = true; await gate; }
+    return r;
+  });
+  const stuck = loadPlaybooks();
+  while (!alphaRead) await new Promise(r => setImmediate(r));
+  mock.timers.tick(DEFINITIONS_REVALIDATE_TIMEOUT_MS);
+  await assert.rejects(stuck, /did not settle/);
+  held.mock.restore();
+  await write('alpha', 'b');
+  assert.equal(descOf(await loadPlaybooks(), 'alpha'), 'b', 'the newer load');
+  open(); // the abandoned batch completes now, with pre-edit content and stamps
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  const fsSpy = spyFs();
+  assert.equal(descOf(await loadPlaybooks(), 'alpha'), 'b');
+  assert.ok(fsSpy.readFile.mock.callCount() > 0,
+    "precondition: the abandoned batch's late write replaced the cache, and its stale stamps forced a reload");
+});
+
+test('time box: strictly longer than the http hook timeout, so it fires only after the CLI stopped waiting', () => {
+  assert.ok(DEFINITIONS_REVALIDATE_TIMEOUT_MS > HOOK_HTTP_TIMEOUT_S * 1000);
 });
 
 // ── the worker-tools gate's rejection warnings ──────────────────────────────

@@ -956,13 +956,13 @@ async function loadFrom(plugins: { records: PluginPlaybookRecord[] } | { error: 
 // TIME BOX. A revalidation that has not settled after
 // DEFINITIONS_REVALIDATE_TIMEOUT_MS (an fs op that never returns) is abandoned:
 // its waiters reject, and the next call starts a fresh one instead of queuing
-// behind it for the life of the process. The box is no shorter than the http
-// hook timeout (HOOK_HTTP_TIMEOUT_S, src/settings.ts — not imported: settings.ts
-// reaches this module through toolResultNudges.ts), so it never fails a check
-// the CLI is still waiting on.
+// behind it for the life of the process. The box is strictly longer than the
+// http hook timeout (HOOK_HTTP_TIMEOUT_S, src/settings.ts — not imported:
+// settings.ts reaches this module through toolResultNudges.ts), so it fires
+// only after the CLI has stopped waiting on that check.
 
 export const RACY_WINDOW_MS = 2000;
-export const DEFINITIONS_REVALIDATE_TIMEOUT_MS = 660_000;
+export const DEFINITIONS_REVALIDATE_TIMEOUT_MS = 690_000;
 
 type Stamp = string; // `<path>=<ino>:<size>:<mtimeNs>:<ctimeNs>` or `<path>=ENOENT`
 interface Cached {
@@ -978,11 +978,14 @@ let running: Promise<LoadResult> | null = null;
 let queued: Promise<LoadResult> | null = null;
 let clock: () => number = Date.now;
 
-// Tests only: the wall clock RACY_WINDOW_MS is measured against, and a fresh
-// cache. `null` restores Date.now.
+// Tests only: the wall clock RACY_WINDOW_MS is measured against, a fresh
+// cache, and no revalidation running or queued (one a failed test left parked
+// is forgotten, not awaited). `null` restores Date.now.
 export function _setDefinitionsClockForTest(fn: (() => number) | null): void {
   clock = fn ?? Date.now;
   cached = null;
+  running = null;
+  queued = null;
 }
 
 // The stamp of one path, or null on a stat error other than ENOENT (the
