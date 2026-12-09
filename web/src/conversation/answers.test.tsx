@@ -37,10 +37,12 @@ afterEach(() => vi.unstubAllGlobals());
 const page = (live: ConversationModel, evs: any[]) => live.prependPage(live.renderPage(evs, null, null), live.leadingAssistantWrap);
 const unstamped = () => ({ kind: 'user_echo', userIndex: 4, text: formatUserQuestionAnswers([FRUIT], [{ kind: 'option', label: 'Banana', note: 'ripe ones only' }]) });
 const cardIn = (root: HTMLElement) => root.querySelector('[data-item="question"]') as HTMLElement;
+/** Markdown in an answer bubble outside its structured `[data-kind]` rows: the raw-text fallback, when shown. */
+const rawFallback = (bubble: HTMLElement) => [...bubble.querySelectorAll('.md')].filter((m) => !m.closest('[data-kind]'));
 const pressed = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>('[data-option][aria-pressed="true"]')].map((b) => b.dataset.option);
 
 describe('answer bubble', () => {
-  it('a single-question answer shows its header, the question, one chip and a head with no count, and no raw text', async () => {
+  it('a single-question answer shows its header, the question, one chip and a head with no count, and no raw text fallback', async () => {
     const { root } = await show([stamped([FRUIT], [{ kind: 'option', label: 'Apple' }])]);
     const bubble = root.querySelector('[data-item="user"]') as HTMLElement;
     expect(bubble.getAttribute('data-variant')).toBe('answer');
@@ -56,7 +58,9 @@ describe('answer bubble', () => {
     expect(rowText).toContain('Pick a fruit');
     expect([...rows[0].querySelectorAll('[data-choice]')].map((n) => n.textContent)).toEqual(['Apple']);
     expect(rows[0].querySelector('[data-note]')).toBeNull();
-    expect(bubble.querySelector('.md')).toBeNull();
+    // Invariant: the raw-text fallback is absent; the only markdown is each row's question text, inside its row.
+    expect(rows[0].querySelector('.md')?.textContent).toBe('Pick a fruit');
+    expect(rawFallback(bubble)).toEqual([]);
     expect(bubble.querySelector('[data-view="raw"]')).toBeNull();
     // Negative control: a header-less question's row carries its question text and no header.
     const bare = await show([stamped([SIZE], [{ kind: 'option', label: 'S' }])]);
@@ -200,7 +204,7 @@ describe('question card locking', () => {
     'a label holding a quote': [[QUOTE], [{ kind: 'option', label: 'say "hi"' }]],
   };
 
-  // Invariant: each hard-case answer renders one row per question with its kind, picks, custom text and note, and locks the card on those picks; a note-less row has no note.
+  // Invariant: each hard-case answer renders one row per question with its kind, picks, custom text and note, and locks the card on those picks; a note-less row has no note; no markdown sits outside the rows (the raw-text fallback is absent; each row's question markdown is expected).
   it('replay: every hard-case answer renders its exact rows and locks the card with its picks', async () => {
     for (const [name, [questions, answers]] of Object.entries(HARD_CASES)) {
       const live = new ConversationModel();
@@ -220,7 +224,7 @@ describe('question card locking', () => {
         if (a.note) expect(row.querySelector('[data-note]')?.textContent, `${name}: row ${i} note`).toContain(a.note);
         else expect(row.querySelector('[data-note]'), `${name}: row ${i} no note`).toBeNull();
       });
-      expect(bubble.querySelector('.md'), `${name}: no raw text fallback`).toBeNull();
+      expect(rawFallback(bubble), `${name}: no raw text fallback`).toEqual([]);
       const card = cardIn(r.root);
       expect(statusOf(card), `${name}: the card is locked`).toBe('Answered');
       for (let i = 0; i < answers.length; i++) {

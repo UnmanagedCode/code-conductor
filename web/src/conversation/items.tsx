@@ -194,7 +194,8 @@ function AnswerSummary({ answer }: { answer: NonNullable<UserNode['answer']> }) 
         const a = answer.answers![i];
         return (
           <div key={i} className="space-y-1" data-kind={a.kind}>
-            <div className="text-xs text-muted-foreground">{fieldText(q?.header) && <span className="mr-1 font-semibold uppercase">{fieldText(q.header)}</span>}{fieldText(q?.question) ?? ''}</div>
+            {fieldText(q?.header) && <div className="text-xs font-semibold text-muted-foreground uppercase">{fieldText(q.header)}</div>}
+            <Markdown text={fieldText(q?.question) ?? ''} className="text-xs leading-normal text-muted-foreground" />
             <div className="flex flex-wrap gap-1.5">
               {a.kind === 'option' && <span className="rounded-full bg-primary/12 px-2 py-0.5 text-sm text-primary" data-choice>{a.label}</span>}
               {a.kind === 'multi' && a.labels.map((l: string) => <span key={l} className="rounded-full bg-primary/12 px-2 py-0.5 text-sm text-primary" data-choice>{l}</span>)}

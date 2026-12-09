@@ -46,7 +46,7 @@
       "index": 0,
       "delta": {
        "type": "input_json_delta",
-       "partial_json": "{\"questions\":[{\"question\":\"Pick a QA fruit\",\"header\":\"Fruit\",\"multiSelect\":false,\"options\":[{\"label\":\"Apple\"},{\"label\":\"Banana\"}]},{\"question\":\"Pick a QA size\",\"header\":\"Size\",\"multiSelect\":false,\"options\":[{\"label\":\"S\"},{\"label\":\"L\"}]}]}"
+       "partial_json": "{\"questions\":[{\"question\":\"Pick a QA fruit\",\"header\":\"Fruit\",\"multiSelect\":false,\"options\":[{\"label\":\"Apple\",\"description\":\"Crisp and sweet, picked this week. See the [QA apple guide](https://example.com/qa-apple) for varieties.\"},{\"label\":\"Banana\"}]},{\"question\":\"Pick a QA size\",\"header\":\"Size\",\"multiSelect\":false,\"options\":[{\"label\":\"S\"},{\"label\":\"L\"}]}]}"
       }
      }
     },
@@ -71,7 +71,8 @@
          "multiSelect": false,
          "options": [
           {
-           "label": "Apple"
+           "label": "Apple",
+           "description": "Crisp and sweet, picked this week. See the [QA apple guide](https://example.com/qa-apple) for varieties."
           },
           {
            "label": "Banana"
