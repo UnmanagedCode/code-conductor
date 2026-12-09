@@ -33,7 +33,7 @@ export interface Question {
   header?: string;
   question?: string;
   multiSelect?: boolean;
-  options?: Array<{ label: string; description?: string }>;
+  options?: Array<{ label: string; description?: string; preview?: string }>;
 }
 
 // The per-question answer states formatUserQuestionAnswers consumes and

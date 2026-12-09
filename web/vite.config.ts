@@ -49,6 +49,10 @@ export default defineConfig({
             // imported and preloaded with the entry, which keeps the entry under build.test's chunk cap. React stays in
             // react-vendor through that group's higher priority, so this group's dependency capture cannot pull it in.
             { name: 'radix-vendor', test: /[\\/]node_modules[\\/](radix-ui|@radix-ui[\\/][^\\/]+)[\\/]/ },
+            // The lucide-react icons get their own chunk, statically imported and preloaded with the entry, which keeps the
+            // entry under build.test's chunk cap. Every icon imports React, which stays in react-vendor through that
+            // group's higher priority.
+            { name: 'lucide-vendor', test: /[\\/]node_modules[\\/]lucide-react[\\/]/ },
             // react-markdown and the unified ecosystem it pulls in (parser, GFM, mdast/hast, entity tables) get their
             // own chunk, also statically imported and preloaded with the entry.
             { name: 'markdown', test: MARKDOWN_PACKAGES },

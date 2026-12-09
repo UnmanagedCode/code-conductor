@@ -1,0 +1,132 @@
+{
+ "events": [
+  {
+   "type": "system",
+   "subtype": "init",
+   "session_id": "$SID",
+   "cwd": "$CWD",
+   "model": "claude-sonnet-4-6",
+   "permissionMode": "$MODE"
+  }
+ ],
+ "turns": [
+  {
+   "on": {
+    "type": "prompt",
+    "text": "QP-ASK"
+   },
+   "emit": [
+    {
+     "type": "stream_event",
+     "event": {
+      "type": "message_start",
+      "message": {
+       "id": "msg_qp",
+       "role": "assistant"
+      }
+     }
+    },
+    {
+     "type": "stream_event",
+     "event": {
+      "type": "content_block_start",
+      "index": 0,
+      "content_block": {
+       "type": "tool_use",
+       "id": "toolu_qp",
+       "name": "AskUserQuestion",
+       "input": {}
+      }
+     }
+    },
+    {
+     "type": "stream_event",
+     "event": {
+      "type": "content_block_delta",
+      "index": 0,
+      "delta": {
+       "type": "input_json_delta",
+       "partial_json": "{\"questions\":[{\"question\":\"Pick a QP layout\",\"header\":\"Layout\",\"multiSelect\":false,\"options\":[{\"label\":\"Apple\",\"description\":\"The tall one\",\"preview\":\"QP-LONG-TOP <b>raw</b> layout tree:\\nWIDE wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment\\n  node 01  |  value 007\\n    node 02  |  value 014\\n      node 03  |  value 021\\nnode 04  |  value 028\\n  node 05  |  value 035\\n    node 06  |  value 042\\n      node 07  |  value 049\\nnode 08  |  value 056\\n  node 09  |  value 063\\n    node 10  |  value 070\\n      node 11  |  value 077\\nnode 12  |  value 084\\n  node 13  |  value 091\\n    node 14  |  value 098\\n      node 15  |  value 105\\nnode 16  |  value 112\\n  node 17  |  value 119\\n    node 18  |  value 126\\n      node 19  |  value 133\\nnode 20  |  value 140\\n  node 21  |  value 147\\n    node 22  |  value 154\\n      node 23  |  value 161\\nnode 24  |  value 168\\n  node 25  |  value 175\\n    node 26  |  value 182\\n      node 27  |  value 189\\nnode 28  |  value 196\\n  node 29  |  value 203\\n    node 30  |  value 210\\n      node 31  |  value 217\\nnode 32  |  value 224\\n  node 33  |  value 231\\n    node 34  |  value 238\\n      node 35  |  value 245\\nnode 36  |  value 252\\n  node 37  |  value 259\\n    node 38  |  value 266\\n      node 39  |  value 273\\nnode 40  |  value 280\\n  node 41  |  value 287\\n    node 42  |  value 294\\n      node 43  |  value 301\\nnode 44  |  value 308\\n  node 45  |  value 315\\n    node 46  |  value 322\\n      node 47  |  value 329\\nnode 48  |  value 336\\n  node 49  |  value 343\\n    node 50  |  value 350\\n      node 51  |  value 357\\nnode 52  |  value 364\\n  node 53  |  value 371\\n    node 54  |  value 378\\n      node 55  |  value 385\\nnode 56  |  value 392\\n  node 57  |  value 399\\n    node 58  |  value 406\\n      node 59  |  value 413\\nnode 60  |  value 420\\n  node 61  |  value 427\\n    node 62  |  value 434\\n      node 63  |  value 441\\nnode 64  |  value 448\\n  node 65  |  value 455\\n  ^ caret aligned under node\\nQP-LONG-END\"},{\"label\":\"Banana\",\"preview\":\"+--------+--------+\\n| header | QP-MOCK|\\n+--------+--------+\\n|  body  |  side  |\\n+--------+--------+\"},{\"label\":\"Cherry\",\"description\":\"No preview\"}]}]}"
+      }
+     }
+    },
+    {
+     "type": "stream_event",
+     "event": {
+      "type": "content_block_stop",
+      "index": 0
+     }
+    },
+    {
+     "type": "control_request",
+     "request_id": "ct_qp",
+     "request": {
+      "subtype": "can_use_tool",
+      "tool_name": "AskUserQuestion",
+      "input": {
+       "questions": [
+        {
+         "question": "Pick a QP layout",
+         "header": "Layout",
+         "multiSelect": false,
+         "options": [
+          {
+           "label": "Apple",
+           "description": "The tall one",
+           "preview": "QP-LONG-TOP <b>raw</b> layout tree:\nWIDE wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment wide-line-segment\n  node 01  |  value 007\n    node 02  |  value 014\n      node 03  |  value 021\nnode 04  |  value 028\n  node 05  |  value 035\n    node 06  |  value 042\n      node 07  |  value 049\nnode 08  |  value 056\n  node 09  |  value 063\n    node 10  |  value 070\n      node 11  |  value 077\nnode 12  |  value 084\n  node 13  |  value 091\n    node 14  |  value 098\n      node 15  |  value 105\nnode 16  |  value 112\n  node 17  |  value 119\n    node 18  |  value 126\n      node 19  |  value 133\nnode 20  |  value 140\n  node 21  |  value 147\n    node 22  |  value 154\n      node 23  |  value 161\nnode 24  |  value 168\n  node 25  |  value 175\n    node 26  |  value 182\n      node 27  |  value 189\nnode 28  |  value 196\n  node 29  |  value 203\n    node 30  |  value 210\n      node 31  |  value 217\nnode 32  |  value 224\n  node 33  |  value 231\n    node 34  |  value 238\n      node 35  |  value 245\nnode 36  |  value 252\n  node 37  |  value 259\n    node 38  |  value 266\n      node 39  |  value 273\nnode 40  |  value 280\n  node 41  |  value 287\n    node 42  |  value 294\n      node 43  |  value 301\nnode 44  |  value 308\n  node 45  |  value 315\n    node 46  |  value 322\n      node 47  |  value 329\nnode 48  |  value 336\n  node 49  |  value 343\n    node 50  |  value 350\n      node 51  |  value 357\nnode 52  |  value 364\n  node 53  |  value 371\n    node 54  |  value 378\n      node 55  |  value 385\nnode 56  |  value 392\n  node 57  |  value 399\n    node 58  |  value 406\n      node 59  |  value 413\nnode 60  |  value 420\n  node 61  |  value 427\n    node 62  |  value 434\n      node 63  |  value 441\nnode 64  |  value 448\n  node 65  |  value 455\n  ^ caret aligned under node\nQP-LONG-END"
+          },
+          {
+           "label": "Banana",
+           "preview": "+--------+--------+\n| header | QP-MOCK|\n+--------+--------+\n|  body  |  side  |\n+--------+--------+"
+          },
+          {
+           "label": "Cherry",
+           "description": "No preview"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "on": {
+    "type": "control_response",
+    "request_id": "ct_qp",
+    "behavior": "deny"
+   },
+   "emit": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "toolu_qp",
+        "content": "Delivered \u2014 the user can see your request in the orchestrator UI now. The tool result is flagged as an error only because the reply arrives asynchronously; the tool worked. Do not repeat the call, do not answer or decide it yourself, and do not start other work. End your turn now with no further tool calls and wait for the user's reply; it arrives as a new message.",
+        "is_error": true
+       }
+      ]
+     }
+    },
+    {
+     "type": "stream_event",
+     "event": {
+      "type": "message_stop"
+     }
+    },
+    {
+     "type": "result",
+     "subtype": "success",
+     "stop_reason": "end_turn",
+     "duration_ms": 5,
+     "total_cost_usd": 0.0,
+     "is_error": false
+    }
+   ]
+  }
+ ]
+}

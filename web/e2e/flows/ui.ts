@@ -287,6 +287,12 @@ export interface Ui {
   cardStatus(card: Locator): Locator;
   /** The tab of question `i` on a multi-question card. */
   cardTab(card: Locator, i: number): Locator;
+  /** Option `label`'s Preview control (present only on an option with a preview). */
+  cardPreviewToggle(card: Locator, label: string): Locator;
+  /** The wide-screen preview pane beside the options; its `pre` is the preview text. */
+  cardPreviewPane(card: Locator): Locator;
+  /** Option `label`'s inline preview region below the wide breakpoint, present while open. */
+  cardInlinePreview(card: Locator, label: string): Locator;
   /** The answer bubble(s) a stamped echo renders. */
   answerBubble(page: Page): Locator;
   /** One entry per question row of an answer bubble. */
@@ -1028,6 +1034,9 @@ export const next: Ui = {
   cardSend: (card) => card.getByRole('button', { name: /^Send (all )?answers?$/ }),
   cardStatus: (card) => card.locator('[data-status]'),
   cardTab: (card, i) => card.locator(`[data-tab="${i}"]`),
+  cardPreviewToggle: (card, label) => card.locator(`[data-preview-toggle="${label}"]`),
+  cardPreviewPane: (card) => card.locator('[data-preview-pane]'),
+  cardInlinePreview: (card, label) => card.locator(`[data-preview-for="${label}"]`),
   answerBubble: (page) => page.locator('[data-item=user][data-variant=answer]'),
   answerRows: (bubble) => bubble.locator('[data-kind]').evaluateAll((es) => es.map((e) => ({
     kind: (e as HTMLElement).dataset.kind ?? '',
