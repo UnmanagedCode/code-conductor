@@ -275,6 +275,14 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     postClone: 'npm install',
     postPull: 'npm install',
   },
+  {
+    id: 'code-together',
+    name: 'Code Together',
+    description: 'Pair-programming with an agent on a small change: shape a spec in chat, review the worker\'s proposals in rounds, and land the result.',
+    repo: 'https://github.com/UnmanagedCode/code-together',
+    postClone: 'npm install',
+    postPull: 'npm install',
+  },
 ];
 
 // The plugin-host surface install()/update() read (see createPluginHost in
