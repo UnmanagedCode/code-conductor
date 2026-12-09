@@ -13,6 +13,7 @@ import { send } from '@shared/ws';
 import { appStore } from '@/state/app';
 import { routeStore, syncRoute } from '@/state/route';
 import { clickLink } from '@/test/linkClick';
+import type { ConversationModel, QuestionNode } from './model';
 import { flush } from './renderModel';
 import { CARD, CARD_RESULT, TURN_END, opt, sendBtn, show, stamped, statusOf } from './questionTestkit';
 
@@ -36,6 +37,8 @@ afterEach(() => {
   vi.mocked(send).mockClear();
 });
 
+/** The single question card's answers as its model holds them, independent of what the DOM last rendered. */
+const answersOf = (m: ConversationModel) => (m.items.find((i) => i.type === 'question') as QuestionNode).answers;
 const link = (scope: HTMLElement, name: string) => within(scope).getByRole('link', { name }) as HTMLAnchorElement;
 
 describe('links in the question card', () => {
@@ -69,15 +72,15 @@ describe('links in the question card', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  // Invariant: the cc view-link policy is live inside the card: a cc link becomes a same-tab hash anchor whose click opens the view in the app, without picking.
+  // Invariant: the cc view-link policy is live inside the card: a cc link becomes a same-tab hash anchor whose click opens the view in the app, and that click records no answer in the card's model (read from the model, since the card does not re-render once the view opens).
   it('a cc link in a description opens its view in the app', async () => {
-    const { card } = await show([CARD([Q({ options: [{ label: 'Apple', description: 'Change it in [Settings](http://cc.internal/#settings)' }] })])]);
+    const { m, card } = await show([CARD([Q({ options: [{ label: 'Apple', description: 'Change it in [Settings](http://cc.internal/#settings)' }] })])]);
     const a = link(card(), 'Settings');
     expect(a.getAttribute('href')).toBe('#settings');
     expect(a.hasAttribute('target')).toBe(false);
     expect(clickLink(a)).toBe(true);
     expect(routeStore.get().route).toMatchObject({ view: 'settings' });
-    expect(opt(card(), 'Apple').getAttribute('aria-pressed')).toBe('false');
+    expect(answersOf(m), 'the cc link click picked nothing').toEqual([{ kind: 'none' }]);
   });
 
   // Invariant: picking still works on an option whose description has a link, the button's name is exactly the label, and Send carries the label as the answer.
