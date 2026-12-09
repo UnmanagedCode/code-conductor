@@ -221,6 +221,42 @@ test('a two-question card stays open through a wake stub, locks on its answer wi
   await expectQaAnswerRows(ui, ui.answerBubble(page));
 });
 
+test('a link in an option description wins the hit test over the option: a click or tap on it opens the link and leaves the option unpicked, and one on the description\'s plain text picks it', async ({ page, cc, ui, uniq, hasTouch }) => {
+  // Invariant: the option's stretched hit layer sits under the description's links, so a link takes its own click (or a real tap, touch adjustment included) and opens in a new tab without picking; plain description text still picks the option.
+  const project = uniq('qa-link');
+  await createProject(cc, project);
+  await page.context().route('https://example.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>guide</title>' }));
+  await ui.open(page);
+  await ui.startSessionIn(page, project);
+  const card = await askCard(page, ui);
+  const apple = ui.cardOption(card, 'Apple');
+  const link = card.getByRole('link', { name: 'QA apple guide' });
+  await expect(link).toHaveAttribute('href', 'https://example.com/qa-apple');
+  // Centres of the link's first line box and of the description's first word ("Crisp"), both away from the label.
+  const points = await link.evaluate((a) => {
+    const centre = (r: DOMRect) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    const first = a.closest('.md')!.querySelector('p')!.firstChild!;
+    const range = document.createRange();
+    range.setStart(first, 0);
+    range.setEnd(first, 'Crisp'.length);
+    const linkAt = centre(a.getClientRects()[0]);
+    const hit = document.elementFromPoint(linkAt.x, linkAt.y);
+    return { link: linkAt, text: centre(range.getBoundingClientRect()), hitIsLink: !!hit && a.contains(hit) };
+  });
+  expect(points.hitIsLink, `elementFromPoint at the link's centre ${JSON.stringify(points.link)} is the anchor`).toBe(true);
+  const press = (at: { x: number; y: number }) => (hasTouch ? page.touchscreen.tap(at.x, at.y) : page.mouse.click(at.x, at.y));
+
+  const popup = page.context().waitForEvent('page');
+  await press(points.link);
+  const opened = await popup;
+  await expect.poll(() => opened.url(), 'the link opened in a new tab').toBe('https://example.com/qa-apple');
+  await opened.close();
+  expect(await ui.cardOptionPicked(apple), 'a link click or tap leaves the option unpicked').toBe(false);
+
+  await press(points.text);
+  await expect.poll(() => ui.cardOptionPicked(apple), `a ${hasTouch ? 'tap' : 'click'} on the description's plain text ${JSON.stringify(points.text)} picks the option`).toBe(true);
+});
+
 test('a mid-turn answer replayed from disk past an interleaved wake stub locks the card on the answered option, and the mid-turn note never shows', async ({ page, cc, ui, uniq }) => {
   // Invariant: the server's disk replay strips the mid-turn note, stamps the answer past an interleaved wake stub, and the card renders locked on the answered option.
   const project = uniq('qa-replay');

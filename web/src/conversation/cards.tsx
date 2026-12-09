@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { CheckIcon, ClipboardListIcon, MessageCircleQuestionIcon, PencilIcon, SendIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -100,6 +101,9 @@ export function PlanCard({ node, model }: { node: PlanNode; model: ConversationM
  */
 export const fieldText = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
+/** An option description: model prose through the transcript's Markdown, at the option's secondary text size. */
+const DESCRIPTION = 'text-xs leading-normal text-muted-foreground';
+
 export function QuestionCard({ node, model }: { node: QuestionNode; model: ConversationModel }) {
   const active = node.tab;
   const q = node.questions[active] ?? {};
@@ -111,6 +115,7 @@ export function QuestionCard({ node, model }: { node: QuestionNode; model: Conve
   const noteMode = answer.kind === 'option' || answer.kind === 'multi';
   const ended = useEnded();
   const viewOnly = useCardViewOnly();
+  const idBase = React.useId();
   const locked = node.submitted || ended;
   const status = node.answered ? 'Answered'
     : node.failedReason ? `Couldn't send: ${node.failedReason}`
@@ -161,7 +166,7 @@ export function QuestionCard({ node, model }: { node: QuestionNode; model: Conve
       <div className="space-y-3 px-4 py-3">
         <div>
           {header && <div className="mb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{header}{q.multiSelect && ' · select any'}</div>}
-          <div className="text-[15px] font-medium">{fieldText(q.question) ?? ''}</div>
+          <Markdown text={fieldText(q.question) ?? ''} className="font-medium" />
         </div>
         {viewOnly ? (
           <ul className="grid gap-2 sm:grid-cols-2">
@@ -171,7 +176,7 @@ export function QuestionCard({ node, model }: { node: QuestionNode; model: Conve
               return (
                 <li key={oi} className="flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left text-sm">
                   <span className="font-medium">{label}</span>
-                  {description && <span className="text-xs text-muted-foreground">{description}</span>}
+                  {description && <Markdown text={description} className={DESCRIPTION} />}
                 </li>
               );
             })}
@@ -182,22 +187,34 @@ export function QuestionCard({ node, model }: { node: QuestionNode; model: Conve
               const label = fieldText(opt.label) ?? `Option ${oi + 1}`;
               const description = fieldText(opt.description);
               const on = picked(opt.label ?? '');
+              const descId = `${idBase}-d${oi}`;
               return (
-                <button
+                <div
                   key={oi}
-                  type="button"
-                  disabled={locked}
-                  data-option={opt.label ?? ''}
-                  aria-pressed={on}
-                  onClick={() => model.questionPick(node, active, opt.label ?? '')}
                   className={cn(
-                    'flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors disabled:cursor-default',
+                    'relative flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors',
                     on ? 'border-primary bg-primary/8 ring-1 ring-primary/30' : 'hover:border-foreground/20 hover:bg-muted/50',
                   )}
                 >
-                  <span className="font-medium">{label}</span>
-                  {description && <span className="text-xs text-muted-foreground">{description}</span>}
-                </button>
+                  {/* The button's ::after covers the whole tile, so a click anywhere on it picks; the description's
+                      links sit above that layer, so a link click opens the link and never reaches the button. */}
+                  <button
+                    type="button"
+                    disabled={locked}
+                    data-option={opt.label ?? ''}
+                    aria-pressed={on}
+                    aria-describedby={description ? descId : undefined}
+                    onClick={() => model.questionPick(node, active, opt.label ?? '')}
+                    className="text-left font-medium outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 disabled:cursor-default"
+                  >
+                    {label}
+                  </button>
+                  {description && (
+                    <div id={descId} className="w-full">
+                      <Markdown text={description} className={cn(DESCRIPTION, '[&_a]:relative [&_a]:z-10')} />
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
