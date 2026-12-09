@@ -30,6 +30,7 @@ export const ANDROID_SPECS = [
   'paged-plan-card.spec.ts',
   'plugin-hidden.spec.ts',
   'plugin-topbar.spec.ts',
+  'question-preview.spec.ts',
   'reduced-motion.spec.ts',
   'session-restore.spec.ts',
   'session-submenus.spec.ts',

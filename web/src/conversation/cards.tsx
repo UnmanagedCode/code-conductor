@@ -11,8 +11,10 @@ import { send } from '@shared/ws';
 import { appStore, activeInstance } from '@/state/app';
 import { useStore } from '@/state/createStore';
 import { useSessionViewOnly } from '@/state/viewOnly';
+import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { ConversationModel, type PlanNode, type QuestionNode } from './model';
 import { BubbleBody } from './BubbleBody';
+import { InlinePreview, PreviewPane, PreviewToggle, optionPreview, useQuestionPreview, type QuestionPreview } from './questionPreview';
 
 /**
  * Deliver a card answer as a normal user turn, acked so a send that never
@@ -101,8 +103,23 @@ export function PlanCard({ node, model }: { node: PlanNode; model: ConversationM
  */
 export const fieldText = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
+/** An option's display label: its `label` string, or its position when that is missing. */
+const optionLabel = (opt: any, oi: number): string => fieldText(opt?.label) ?? `Option ${oi + 1}`;
+
 /** An option description: model prose through the transcript's Markdown, at the option's secondary text size. */
 const DESCRIPTION = 'text-xs leading-normal text-muted-foreground';
+
+/** An option tile's Preview control, and below the wide breakpoint its inline preview once opened. */
+function OptionPreview({ preview, opt, oi, label }: { preview: QuestionPreview; opt: any; oi: number; label: string }) {
+  if (!preview.mode || !preview.has(oi)) return null;
+  const on = preview.isOn(oi);
+  return (
+    <>
+      <PreviewToggle label={label} mode={preview.mode} on={on} controls={preview.regionId(oi)} onClick={() => preview.toggle(oi)} />
+      {preview.mode === 'inline' && on && <InlinePreview id={preview.regionId(oi)} label={label} text={optionPreview(opt)!} />}
+    </>
+  );
+}
 
 export function QuestionCard({ node, model }: { node: QuestionNode; model: ConversationModel }) {
   const active = node.tab;
@@ -117,6 +134,9 @@ export function QuestionCard({ node, model }: { node: QuestionNode; model: Conve
   const viewOnly = useCardViewOnly();
   const idBase = React.useId();
   const locked = node.submitted || ended;
+  const options: any[] = q.options ?? [];
+  const preview = useQuestionPreview(node, active, { viewOnly, wide: useMediaQuery(WIDE_QUERY) });
+  const paneOption = preview.paneIndex === null ? null : options[preview.paneIndex];
   const status = node.answered ? 'Answered'
     : node.failedReason ? `Couldn't send: ${node.failedReason}`
     : node.submitted ? 'Sending…'
@@ -168,57 +188,67 @@ export function QuestionCard({ node, model }: { node: QuestionNode; model: Conve
           {header && <div className="mb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{header}{q.multiSelect && ' · select any'}</div>}
           <Markdown text={fieldText(q.question) ?? ''} className="font-medium" />
         </div>
-        {viewOnly ? (
-          <ul className="grid gap-2 sm:grid-cols-2">
-            {(q.options ?? []).map((opt: any, oi: number) => {
-              const label = fieldText(opt.label) ?? `Option ${oi + 1}`;
-              const description = fieldText(opt.description);
-              return (
-                <li key={oi} className="flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left text-sm">
-                  <span className="font-medium">{label}</span>
-                  {description && <Markdown text={description} className={DESCRIPTION} />}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(q.options ?? []).map((opt: any, oi: number) => {
-              const label = fieldText(opt.label) ?? `Option ${oi + 1}`;
-              const description = fieldText(opt.description);
-              const on = picked(opt.label ?? '');
-              const descId = `${idBase}-d${oi}`;
-              return (
-                <div
-                  key={oi}
-                  className={cn(
-                    'relative flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors',
-                    on ? 'border-primary bg-primary/8 ring-1 ring-primary/30' : 'hover:border-foreground/20 hover:bg-muted/50',
-                  )}
-                >
-                  {/* The button's ::after covers the whole tile, so a click anywhere on it picks; the description's
-                      links sit above that layer, so a link click opens the link and never reaches the button. */}
-                  <button
-                    type="button"
-                    disabled={locked}
-                    data-option={opt.label ?? ''}
-                    aria-pressed={on}
-                    aria-describedby={description ? descId : undefined}
-                    onClick={() => model.questionPick(node, active, opt.label ?? '')}
-                    className="text-left font-medium outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 disabled:cursor-default"
-                  >
-                    {label}
-                  </button>
-                  {description && (
-                    <div id={descId} className="w-full">
-                      <Markdown text={description} className={cn(DESCRIPTION, '[&_a]:relative [&_a]:z-10')} />
+        {/* With a preview pane, the options form one column and the pane sits beside it once the card is wide
+            enough, else below it; without one, the options keep their two-column grid. */}
+        <div className="@container">
+          <div className={cn('grid gap-3', preview.mode === 'pane' && '@min-[40rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @min-[40rem]:items-start')}>
+            {viewOnly ? (
+              <ul className={cn('grid gap-2', preview.mode !== 'pane' && 'sm:grid-cols-2')}>
+                {options.map((opt: any, oi: number) => {
+                  const label = optionLabel(opt, oi);
+                  const description = fieldText(opt.description);
+                  return (
+                    <li key={oi} className="flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left text-sm">
+                      <span className="font-medium">{label}</span>
+                      {description && <Markdown text={description} className={DESCRIPTION} />}
+                      <OptionPreview preview={preview} opt={opt} oi={oi} label={label} />
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className={cn('grid gap-2', preview.mode !== 'pane' && 'sm:grid-cols-2')}>
+                {options.map((opt: any, oi: number) => {
+                  const label = optionLabel(opt, oi);
+                  const description = fieldText(opt.description);
+                  const on = picked(opt.label ?? '');
+                  const descId = `${idBase}-d${oi}`;
+                  return (
+                    <div
+                      key={oi}
+                      className={cn(
+                        'relative flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors',
+                        on ? 'border-primary bg-primary/8 ring-1 ring-primary/30' : 'hover:border-foreground/20 hover:bg-muted/50',
+                      )}
+                    >
+                      {/* The button's ::after covers the whole tile, so a click anywhere on it picks; the description's
+                          links and the Preview control sit above that layer, so clicking them never reaches the button. */}
+                      <button
+                        type="button"
+                        disabled={locked}
+                        data-option={opt.label ?? ''}
+                        aria-pressed={on}
+                        aria-describedby={description ? descId : undefined}
+                        onFocus={() => preview.show(oi)}
+                        onClick={() => { model.questionPick(node, active, opt.label ?? ''); preview.show(oi); }}
+                        className="text-left font-medium outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 disabled:cursor-default"
+                      >
+                        {label}
+                      </button>
+                      {description && (
+                        <div id={descId} className="w-full">
+                          <Markdown text={description} className={cn(DESCRIPTION, '[&_a]:relative [&_a]:z-10')} />
+                        </div>
+                      )}
+                      <OptionPreview preview={preview} opt={opt} oi={oi} label={label} />
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                  );
+                })}
+              </div>
+            )}
+            {paneOption && <PreviewPane label={optionLabel(paneOption, preview.paneIndex!)} text={optionPreview(paneOption)!} />}
           </div>
-        )}
+        </div>
         {!viewOnly && (
           <>
           <ProseInput
