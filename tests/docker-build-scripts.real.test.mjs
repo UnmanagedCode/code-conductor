@@ -73,16 +73,20 @@ async function build(name, ctx, buildScripts) {
 const imageId = async (tag) => (await docker(['image', 'inspect', '--format', '{{.Id}}', tag])).out.trim();
 const runIn = async (tag, script) => docker(['run', '--rm', '--entrypoint', 'sh', tag, '-c', script]);
 
+// node:test's per-test deadline (tests/run.mjs passes 60 s) is shorter than an
+// uncached build; every test here carries this one.
+const TIMEOUT = 900_000;
+
 const PROOF_SCRIPT = (label) => `#!/bin/sh\necho "${label} $CC_USER $CC_UID $CC_GID $CC_USER_HOME" >> /cc-proof\n`;
 
-test('docker build: the build-scripts stages', { skip: !ENABLED && 'set RUN_DOCKER_BUILD_SCRIPTS=1' }, async (t) => {
+test('docker build: the build-scripts stages', { skip: !ENABLED && 'set RUN_DOCKER_BUILD_SCRIPTS=1', timeout: TIMEOUT }, async (t) => {
   const buildx = await docker(['buildx', 'version']);
   t.diagnostic(buildx.code === 0 ? `builder: BuildKit (${buildx.out.trim()})` : 'builder: classic (no buildx plugin)');
 
   // Invariant: with BUILD_SCRIPTS=0 the image is the tooling image whether or
   // not a staging dir exists or holds scripts — the unselected stage never
   // reaches it, and a missing staging dir is not an error.
-  await t.test('BUILD_SCRIPTS=0: same image with no staging dir and with staged scripts', async () => {
+  await t.test('BUILD_SCRIPTS=0: same image with no staging dir and with staged scripts', { timeout: TIMEOUT }, async () => {
     const bare = await build('a-bare', context(null), 0);
     assert.equal(bare.code, 0, bare.out);
     const staged = await build('a-staged', context({ '10-marker.sh': '#!/bin/sh\ntouch /cc-marker\n' }), 0);
@@ -92,7 +96,7 @@ test('docker build: the build-scripts stages', { skip: !ENABLED && 'set RUN_DOCK
 
   // Invariant: BUILD_SCRIPTS=1 installs packages.txt and runs the scripts in
   // order, each with the account env.
-  await t.test('BUILD_SCRIPTS=1: packages installed, scripts run in order with the account env', async () => {
+  await t.test('BUILD_SCRIPTS=1: packages installed, scripts run in order with the account env', { timeout: TIMEOUT }, async () => {
     const r = await build('b', context({ 'packages.txt': 'tree\n', '20-second.sh': PROOF_SCRIPT('second'), '10-first.sh': PROOF_SCRIPT('first') }), 1);
     assert.equal(r.code, 0, r.out);
     const run = await runIn(r.tag, 'cat /cc-proof; command -v tree');
@@ -101,7 +105,7 @@ test('docker build: the build-scripts stages', { skip: !ENABLED && 'set RUN_DOCK
   });
 
   // Invariant: a failing script fails the build, naming the script and its code.
-  await t.test('a failing script fails the build, naming itself', async () => {
+  await t.test('a failing script fails the build, naming itself', { timeout: TIMEOUT }, async () => {
     const r = await build('c', context({ '10-ok.sh': '#!/bin/sh\ntrue\n', '20-fail.sh': '#!/bin/sh\nexit 3\n' }), 1);
     assert.notEqual(r.code, 0);
     assert.match(r.out, /20-fail\.sh exited 3/);
@@ -109,7 +113,7 @@ test('docker build: the build-scripts stages', { skip: !ENABLED && 'set RUN_DOCK
 
   // Invariant: editing a staged script rebuilds the step — the new output is
   // in the image, not a cached layer's.
-  await t.test('an edited script is re-run on the next build', async () => {
+  await t.test('an edited script is re-run on the next build', { timeout: TIMEOUT }, async () => {
     const r = await build('d', context({ 'packages.txt': 'tree\n', '10-first.sh': PROOF_SCRIPT('edited'), '20-second.sh': PROOF_SCRIPT('second') }), 1);
     assert.equal(r.code, 0, r.out);
     const run = await runIn(r.tag, 'cat /cc-proof');
