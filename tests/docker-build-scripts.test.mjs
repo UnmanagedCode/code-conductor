@@ -212,6 +212,35 @@ test('make: CC_BUILD_SCRIPTS_DIR empty → default, absolute as given, relative 
   assert.equal(f.flag([], { viaC: true, cwd: '/' }), '1', 'relative dir under make -C from /');
 });
 
+// Invariant: a CC_BUILD_SCRIPTS_DIR resolving to the filesystem root, however
+// spelled, never turns the apply flag on, and build/up/stage-build-scripts are
+// refused before anything runs (no stage written, compose never called);
+// goals that do not stage are unaffected.
+test('make: a CC_BUILD_SCRIPTS_DIR resolving to / is refused by the staging goals', { skip: !HAS_MAKE && 'no make' }, (t) => {
+  const f = makeFixture(t);
+  const out = path.join(f.dir, 'compose.log');
+  const stub = path.join(f.dir, 'compose-stub');
+  fs.writeFileSync(stub, `#!/bin/sh
+echo "$*" >> ${JSON.stringify(out)}
+`, { mode: 0o755 });
+  const staged = path.join(f.docker, '.staged-build-scripts');
+  const climb = path.relative(f.docker, '/');
+  for (const root of ['/', '//', '/.', '/x/..', climb]) {
+    const v = `CC_BUILD_SCRIPTS_DIR=${root}`;
+    assert.equal(f.flag([v]), '0', root);
+    for (const goal of ['build', 'up', 'stage-build-scripts']) {
+      const r = f.run([goal, v, `DOCKER_COMPOSE=${stub}`]);
+      assert.notEqual(r.status, 0, `${goal} ${root}`);
+      assert.match(r.stderr, /resolves to the filesystem root/);
+    }
+    assert.equal(fs.existsSync(staged), false, root);
+    assert.equal(fs.existsSync(out), false, `compose was not run (${root})`);
+    const down = f.run(['down', v, `DOCKER_COMPOSE=${stub}`]);
+    assert.equal(down.status, 0, down.stderr);
+    fs.rmSync(out);
+  }
+});
+
 // Invariant: staging mirrors the scripts dir into .staged-build-scripts/scripts
 // (symlinks dereferenced, subdirs kept), is rewritten each run, and leaves an
 // empty scripts dir when there is nothing to apply.

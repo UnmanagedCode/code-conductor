@@ -94,6 +94,17 @@ test('docker build: the build-scripts stages', { skip: !ENABLED && 'set RUN_DOCK
     assert.equal(await imageId(staged.tag), await imageId(bare.tag));
   });
 
+  // Invariant: with BUILD_SCRIPTS=0 a stale staging dir holding a package and
+  // a failing script applies nothing — the classic builder builds the
+  // unselected stage, whose RUN is then a no-op — and the image is the same.
+  await t.test('BUILD_SCRIPTS=0: a staged failing script neither runs nor fails the build', { timeout: TIMEOUT }, async () => {
+    const r = await build('e', context({ 'packages.txt': 'tree\n', '10-fail.sh': '#!/bin/sh\nexit 3\n' }), 0);
+    assert.equal(r.code, 0, r.out);
+    // Only the apply script prints these; the builder's echoed step headers never do.
+    assert.doesNotMatch(r.out, /build-scripts: running|FATAL \(build-scripts\)/);
+    assert.equal(await imageId(r.tag), await imageId(`${PREFIX}-a-bare`));
+  });
+
   // Invariant: BUILD_SCRIPTS=1 installs packages.txt and runs the scripts in
   // order, each with the account env.
   await t.test('BUILD_SCRIPTS=1: packages installed, scripts run in order with the account env', { timeout: TIMEOUT }, async () => {

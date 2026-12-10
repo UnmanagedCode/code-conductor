@@ -122,10 +122,11 @@ Bind-mount one host directory into the **running** conductor container — no co
 make PROJECT=/x/y/project mount    # from this directory; flags via ARGS= (e.g. ARGS=-r)
 make PROJECT=/x/y/project mount PERSIST=1   # live now AND from the next make up
 sudo python3 cc-mount.py [-r] [--container NAME | --pid PID] [--check] HOST-DIR
+python3 cc-mount.py --record FILE HOST-DIR   # what PERSIST=1 runs first: no root, no docker
 docker compose -f compose.yaml exec conductor ls /workspaces/<basename>   # verify
 ```
 
-`HOST-DIR` lands at `/workspaces/<basename>` (name derived from the given path, not its realpath); the container is found automatically via the `com.docker.compose.service=conductor` label, `--container`/`--pid` override that (`--pid` skips docker). Requires host root (CAP_SYS_ADMIN), Linux ≥ 5.2, Python 3; unprivileged `--check` diagnoses platform/kernel/docker/target without mounting. Non-zero exits: 2 bad usage · 3 container not found/running · 4 kernel < 5.2 or missing privilege · 5 target exists/missing.
+`HOST-DIR` lands at `/workspaces/<basename>` (name derived from the given path, not its realpath); the container is found automatically via the `com.docker.compose.service=conductor` label, `--container`/`--pid` override that (`--pid` skips docker). Requires host root (CAP_SYS_ADMIN), Linux ≥ 5.2, Python 3; unprivileged `--check` diagnoses platform/kernel/docker/target without mounting. `--record FILE` adds the same bind to compose file `FILE` instead of mounting — see "Persisting a mount". Non-zero exits: 2 bad usage, or (`--record`) an unparseable record file · 3 container not found/running · 4 kernel < 5.2 or missing privilege · 5 target exists/missing, or (`--record`) the target already recorded from another source.
 
 Notes:
 
@@ -186,7 +187,8 @@ Per-host additions to the image, kept out of git: `CC_BUILD_SCRIPTS_DIR` (defaul
 - **Nothing to apply** (no `packages.txt` and no `*.sh`, or no dir) builds the image with no extra layer.
 - **Rebuilds:** edit a script and run `make up` (always builds); the changed staged content re-runs the step.
 - **Staging:** the build context is `docker/` only, so `make build` / `make up` copy the dir into `docker/.staged-build-scripts/` (gitignored, rewritten every run, symlinks dereferenced) and pass `BUILD_SCRIPTS=1` to the build.
-- **Raw compose does not apply them:** run `make build`, then raw `docker compose … up -d` **without** `--build` (a raw `--build` rebuilds without them).
+- **Raw compose does not apply them:** run `make build`, then raw `docker compose … up -d` **without** `--build`. A raw `--build` rebuilds with `BUILD_SCRIPTS=0`, i.e. without them — even with a leftover `docker/.staged-build-scripts/`, whose scripts then neither run nor can fail the build.
+- **Refused:** a `CC_BUILD_SCRIPTS_DIR` resolving to the filesystem root (`/`, `//`, `/.`, …) fails `make build` / `make up` / `make stage-build-scripts` before anything runs.
 
 ## Docker from inside the container
 

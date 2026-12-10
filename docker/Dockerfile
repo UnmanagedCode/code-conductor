@@ -120,17 +120,22 @@ RUN if [ "$WITH_CLAUDE_CODE_PROXY" = "1" ]; then \
 # ── Host-local customization (docker/README.md → Customizing the image) ──
 # BUILD_SCRIPTS=1 only from the Makefile, when CC_BUILD_SCRIPTS_DIR holds a
 # packages.txt or *.sh, staged into .staged-build-scripts/. Stage -0 adds no
-# layer, so an empty dir builds exactly the tooling image; BuildKit skips the
-# stage not selected. The classic builder builds both, and the glob in the
-# COPY keeps a missing staging dir (raw compose, no Makefile) from failing it.
+# layer, so an empty dir builds exactly the tooling image. BuildKit skips the
+# stage not selected; the classic builder builds it anyway, so its RUN applies
+# nothing unless BUILD_SCRIPTS=1 — a stale staging dir under a raw-compose
+# build runs no script. The glob in the COPY keeps a missing staging dir (raw
+# compose, no Makefile) from failing it.
 FROM tooling AS build-scripts-0
 FROM tooling AS build-scripts-1
 ARG USER_NAME
 ARG USER_UID
 ARG USER_GID
+ARG BUILD_SCRIPTS
 COPY apply-build-scripts.sh .staged-build-script[s] /tmp/cc-build-scripts/
-RUN CC_USER="$USER_NAME" CC_UID="$USER_UID" CC_GID="$USER_GID" \
-    sh /tmp/cc-build-scripts/apply-build-scripts.sh /tmp/cc-build-scripts/scripts \
+RUN if [ "$BUILD_SCRIPTS" = "1" ]; then \
+      CC_USER="$USER_NAME" CC_UID="$USER_UID" CC_GID="$USER_GID" \
+      sh /tmp/cc-build-scripts/apply-build-scripts.sh /tmp/cc-build-scripts/scripts; \
+    fi \
  && rm -rf /tmp/cc-build-scripts /var/lib/apt/lists/*
 FROM build-scripts-${BUILD_SCRIPTS}
 

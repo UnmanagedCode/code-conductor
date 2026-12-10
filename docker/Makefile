@@ -43,10 +43,20 @@ COMPOSE_FILES = -f compose.yaml \
 # default; a relative path resolves against docker/; unquoted, no spaces.
 # The build context is docker/ only, so stage-build-scripts copies it into
 # BUILD_SCRIPTS_STAGE, and CC_BUILD_SCRIPTS_APPLY (always exported, 0 or 1)
-# reaches compose's BUILD_SCRIPTS build arg.
-BUILD_SCRIPTS_DIR := $(patsubst %/,%,$(or $(strip $(CC_BUILD_SCRIPTS_DIR)),build-scripts))
+# reaches compose's BUILD_SCRIPTS build arg. A value resolving to the
+# filesystem root (/, //, /., a ../ chain) would glob and copy the host root:
+# it never turns the flag on, and the goals that stage are refused at parse
+# time, before anything runs.
+BUILD_SCRIPTS_RAW := $(or $(strip $(CC_BUILD_SCRIPTS_DIR)),build-scripts)
+BUILD_SCRIPTS_DIR := $(patsubst %/,%,$(BUILD_SCRIPTS_RAW))
+BUILD_SCRIPTS_AT_ROOT := $(filter /,$(abspath $(BUILD_SCRIPTS_RAW)))
 BUILD_SCRIPTS_STAGE := .staged-build-scripts
-export CC_BUILD_SCRIPTS_APPLY := $(if $(wildcard $(BUILD_SCRIPTS_DIR)/packages.txt $(BUILD_SCRIPTS_DIR)/*.sh),1,0)
+export CC_BUILD_SCRIPTS_APPLY := $(if $(BUILD_SCRIPTS_AT_ROOT),0,$(if $(wildcard $(BUILD_SCRIPTS_DIR)/packages.txt $(BUILD_SCRIPTS_DIR)/*.sh),1,0))
+ifneq ($(BUILD_SCRIPTS_AT_ROOT),)
+ifneq ($(filter build up stage-build-scripts,$(MAKECMDGOALS)),)
+$(error CC_BUILD_SCRIPTS_DIR='$(CC_BUILD_SCRIPTS_DIR)' resolves to the filesystem root; point it at a dedicated directory (default: docker/build-scripts))
+endif
+endif
 
 ifneq ($(filter-out inside outside,$(CC_MOUNT)),)
 $(warning CC_MOUNT='$(CC_MOUNT)' is not one of: inside outside — treating it as outside)
