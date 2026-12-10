@@ -1,0 +1,17 @@
+# Persistent extra host binds for the conductor service — host-local, never
+# committed. Copy to compose.mounts.yaml, or let `make PROJECT=… mount
+# PERSIST=1` create it. The Makefile chains compose.mounts.yaml automatically
+# when it exists: after the built-in files, before CC_COMPOSE_EXTRA; raw
+# compose adds `-f compose.mounts.yaml` itself. Applied by `make up` (which
+# recreates the container); `make restart`/`make start` keep the existing
+# container's mounts. Short-syntax binds are recursive, and docker creates a
+# missing host dir root-owned — delete a stale line rather than leave it.
+services:
+  conductor:
+    volumes:
+      # What PERSIST=1 writes: the host dir at /workspaces/<basename>.
+      - "/srv/datasets:/workspaces/datasets"
+      # Read-only.
+      - "/srv/shared/manuals:/workspaces/manuals:ro"
+      # Custom target name + read-only.
+      - "/srv/team/reference-data:/workspaces/refdata:ro"

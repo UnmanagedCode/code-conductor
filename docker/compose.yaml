@@ -4,6 +4,8 @@
 #   docker compose -f compose.yaml -f compose.systems.yaml up -d --build
 # (that -f gives the RUNTIME half of CC_WITH_SYSTEMS=1 only; the flag must
 # still be set for the build half, which bakes the FUSE packages.)
+# A host's compose.mounts.yaml (persistent extra binds), when present, goes
+# after the built-in -f files and before the operator's own extras.
 # Do NOT mix raw compose with a COMPOSE_FILE env var — a -f flag silently
 # overrides COMPOSE_FILE, and keeping both spellings is the confusion this
 # avoids.
@@ -26,6 +28,9 @@ services:
         WITH_TAILSCALE:   ${CC_WITH_TAILSCALE:-0}
         WITH_OLLAMA:      ${CC_WITH_OLLAMA:-0}
         WITH_CLAUDE_CODE_PROXY: ${CC_WITH_CLAUDE_CODE_PROXY:-0}
+        # Set by the Makefile from CC_BUILD_SCRIPTS_DIR (docker/README.md →
+        # Customizing the image); raw compose leaves it 0.
+        BUILD_SCRIPTS: ${CC_BUILD_SCRIPTS_APPLY:-0}
     image: code-conductor:local
     init: true                       # tini: signal delivery + zombie reaping
     restart: unless-stopped

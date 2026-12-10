@@ -44,6 +44,7 @@ Older setups: `make DOCKER_COMPOSE=docker-compose up` (or an exported `DOCKER_CO
 | `CC_TZ` | `UTC` | Container timezone. |
 | `CC_BASE_IMAGE` | `node:24-trixie` | Docker base image (passed to the build as `BASE_IMAGE`). Must provide Node ≥ 24 (cc's engines requirement); the claude CLI installs via npm into the user-owned prefix `/opt/npm-global` on whatever base is chosen. An older base is fine **except** with `CC_WITH_CLAUDE_CODE_PROXY=1` — the proxy's prebuilt binary is dynamically linked and needs GLIBC ≥ 2.39 (`node:24-bookworm` ships 2.36, trixie 2.41). Second suite caveat: `docker-cli` exists from trixie onward only, so on bookworm/bullseye `CC_WITH_DOCKER=1` falls back to the bulkier `docker.io` — see the size table below. |
 | `CC_BASE_IMAGE_FILE` | *(empty)* | A Dockerfile the Makefile pre-builds into `code-conductor-base:local` and feeds to the service build as its base. Build context is the **directory containing** the file (that directory's own `.dockerignore` applies, not `docker/.dockerignore`); a relative path resolves against `docker/`. Setting it together with `CC_BASE_IMAGE` fails `make build`/`make up`. **Makefile only.** |
+| `CC_BUILD_SCRIPTS_DIR` | `build-scripts` (i.e. `docker/build-scripts/`, gitignored) | Host dir of build-time customization: an optional `packages.txt` plus `*.sh`, applied after every `CC_WITH_*` layer. Absolute, or relative to `docker/`; unquoted, no spaces; empty means the default. **Makefile only** (raw compose builds without it). See "Customizing the image". |
 | `CC_DOCKER_GID` | `${CC_GID}` | Gid of the **host** docker socket, added to `CC_USER`'s groups when `CC_WITH_DOCKER=1`. See "Docker from inside the container". |
 | `CC_COMPOSE_EXTRA` | *(empty)* | Extra compose file(s) chained **last**, so they override the built-in chain. Space-separated and **unquoted** (make keeps quote characters literally); paths relative to `docker/`. **Makefile only.** |
 | `CLAUDE_BIN` | *(empty)* | Alternative claude binary inside the container. Empty (and whitespace-only) means the stock `claude` on `$PATH`. |
@@ -61,7 +62,8 @@ Make variables: `CC_GPU`, `CC_MOUNT`, `DOCKER`, `DOCKER_COMPOSE`, `CC_REPO_TARGE
 | *(derived, no extra mount)* `<root>/.cc-home` | `$HOME` | `~/.claude` (credentials, transcripts, settings), `~/.claude.json`, `~/.gitconfig`, npm cache, `.ollama` model data, `.tailscale` (tailscaled state / node key). |
 | *(image, not a mount)* | `/opt/npm-global` | The claude CLI's npm global prefix, owned by `CC_UID:CC_GID`; `NPM_CONFIG_PREFIX` and `PATH` point at it. A rebuild replaces it. |
 | *(override file, chained by `CC_WITH_DOCKER=1`)* `/var/run/docker.sock` | `/var/run/docker.sock` | Optional: docker usable from inside the container. Containers you run from inside then get `HOST_PROJECTS_DIR` = the host path you set in `CC_PROJECTS_DIR` — use it as the `-v` source for their mounts (bind sources resolve on the HOST, not in this container). |
-| *(manual, post-boot)* any host dir | `/workspaces/<basename>` | One-off extra bind via `make PROJECT=… mount` (`docker/cc-mount.py`) — see "Mounting an extra host directory" below. Not visible to `docker inspect .Mounts`; gone on container restart. |
+| *(manual, post-boot)* any host dir | `/workspaces/<basename>` | One-off extra bind via `make PROJECT=… mount` (`docker/cc-mount.py`) — see "Mounting an extra host directory" below. Not visible to `docker inspect .Mounts`; gone on container restart unless recorded with `PERSIST=1`. |
+| *(host-local override, chained when present)* each source in `compose.mounts.yaml` | `/workspaces/<basename>`, or the entry's own target | Persistent extra binds, recorded by `make PROJECT=… mount PERSIST=1` or hand-edited (see `compose.mounts.example.yaml`). Applied at `make up`, and visible to `docker inspect .Mounts`. See "Persisting a mount". |
 
 No named volumes in the default path — everything durable sits on the two host bind mounts, so `docker compose down` keeps everything and the state is directly inspectable/backable.
 
@@ -118,17 +120,32 @@ Bind-mount one host directory into the **running** conductor container — no co
 
 ```bash
 make PROJECT=/x/y/project mount    # from this directory; flags via ARGS= (e.g. ARGS=-r)
+make PROJECT=/x/y/project mount PERSIST=1   # live now AND from the next make up
 sudo python3 cc-mount.py [-r] [--container NAME | --pid PID] [--check] HOST-DIR
+python3 cc-mount.py --record FILE HOST-DIR   # what PERSIST=1 runs first: no root, no docker
 docker compose -f compose.yaml exec conductor ls /workspaces/<basename>   # verify
 ```
 
-`HOST-DIR` lands at `/workspaces/<basename>` (name derived from the given path, not its realpath); the container is found automatically via the `com.docker.compose.service=conductor` label, `--container`/`--pid` override that (`--pid` skips docker). Requires host root (CAP_SYS_ADMIN), Linux ≥ 5.2, Python 3; unprivileged `--check` diagnoses platform/kernel/docker/target without mounting. Non-zero exits: 2 bad usage · 3 container not found/running · 4 kernel < 5.2 or missing privilege · 5 target exists/missing.
+`HOST-DIR` lands at `/workspaces/<basename>` (name derived from the given path, not its realpath); the container is found automatically via the `com.docker.compose.service=conductor` label, `--container`/`--pid` override that (`--pid` skips docker). Requires host root (CAP_SYS_ADMIN), Linux ≥ 5.2, Python 3; unprivileged `--check` diagnoses platform/kernel/docker/target without mounting. `--record FILE` adds the same bind to compose file `FILE` instead of mounting — see "Persisting a mount". Non-zero exits: 2 bad usage, or (`--record`) an unparseable record file · 3 container not found/running · 4 kernel < 5.2 or missing privilege · 5 target exists/missing, or (`--record`) the target already recorded from another source.
 
 Notes:
 
-- Invisible to `docker inspect .Mounts` and **gone on container restart** — re-run the command to restore; for a permanent bind, add it to compose instead.
+- Invisible to `docker inspect .Mounts` and **gone on container restart** — re-run the command to restore; for a permanent bind, add `PERSIST=1`.
 - Removal (the container has no SYS_ADMIN): host-side `sudo nsenter -t $(docker inspect --format '{{.State.Pid}}' <container>) -m umount /workspaces/<name>` — the empty mountpoint dir persists in the overlay afterwards.
 - The mounted dir is a sibling of the projects root → cc does not auto-adopt it: MCP `adopt_project({name, path: "/workspaces/<name>"})` or `POST /api/projects/external`.
+
+### Persisting a mount
+
+- **What `PERSIST=1` does:** first records `/x/y:/workspaces/<basename>` in `docker/compose.mounts.yaml` as the invoking user (`python3 cc-mount.py --record compose.mounts.yaml HOST-DIR` — no root, no docker; a missing file is created with a `services: conductor: volumes:` skeleton), then does the live mount under sudo.
+- **The record stands when the live mount fails** (no running container, target already mounted by the last `make up`): the bind applies from the next `make up` regardless. make still exits non-zero for the failed live mount. A bad `HOST-DIR` (exit 2) is refused by the record step, before sudo runs.
+- **Idempotent:** a re-run adds nothing; an entry with the same source and target, in any mode (e.g. a hand-added `:ro`), counts as recorded.
+- **Refusals, file untouched:** the same target from a different source, or a long-syntax entry for that target → exit 5. A file without a locatable `services: conductor: volumes:` block (a flow-form `volumes: []` included) → exit 2. A path containing `:` (compose's short syntax splits on it) → exit 2; add a long-syntax entry by hand.
+- **Ownership:** the file stays owned by whoever ran make — the record step never runs under sudo, an existing file is rewritten in place (owner, mode and inode kept), and a new file created by a `sudo make …` run is handed to `SUDO_UID:SUDO_GID`.
+- **When it applies:** `make up` (container recreation). `make restart` / `make start` keep the existing container's mounts.
+- **Recursive:** compose short-syntax binds are recursive whatever `ARGS=-r` says (that flag shapes only the live mount).
+- **Stale lines:** docker creates a missing host source dir root-owned at `up` — delete a line before deleting its dir.
+- **Hand edits are fine:** a custom target, `:ro`, long syntax — see `compose.mounts.example.yaml`. To remove a bind, delete its line, then `make up`.
+- **Chaining:** the Makefile chains the file when it exists, after `compose.yaml` / `compose.systems.yaml` / `compose.docker.yaml` / `compose.gpu.yaml` and before `CC_COMPOSE_EXTRA`; `make headless` runs get the binds too. Raw compose adds `-f compose.mounts.yaml` after the built-in files, e.g. `docker compose -f compose.yaml -f compose.mounts.yaml up -d`.
 
 ## Optional tooling
 
@@ -147,14 +164,31 @@ Baked at build time behind `ARG`s via the `CC_WITH_*` env vars (all default OFF 
 
 The Debian-package sizes are measured image deltas — `docker image inspect --format '{{.Size}}'` with and without the packages, on the base named in the row. The upstream-installer sizes (cloudflared, tailscale, ollama, claude-code-proxy) remain upstream estimates.
 
-Three override files, none chained by default, plus an operator-supplied tail:
+Three override files, none chained by default, a host-local mounts file chained when it exists, plus an operator-supplied tail:
 
 - `compose.docker.yaml` — `/var/run/docker.sock` + `group_add: [${CC_DOCKER_GID}]`. Chained automatically by the Makefile when `CC_WITH_DOCKER=1`; raw compose adds `-f compose.docker.yaml` itself.
 - `compose.systems.yaml` — `/dev/fuse` + `SYS_ADMIN` + `apparmor=unconfined` (the runtime deltas cc's Systems feature needs to run — ⚙ Settings → Systems / placing a project on another machine). Chained automatically by the Makefile when `CC_WITH_SYSTEMS=1`; raw compose adds `-f compose.systems.yaml` itself.
 - `compose.gpu.yaml` — `gpus: all`. Requires **nvidia-container-toolkit on the host**; ollama auto-detects CUDA devices when present, and falls back to CPU otherwise. Compose ≥ v2.30 (2024-09); the `deploy.resources.reservations.devices` / `driver: nvidia` spelling is in the file's comment for older compose.
+- `compose.mounts.yaml` — host-local persistent binds (gitignored), written by `make PROJECT=… mount PERSIST=1` or by hand. Chained after `compose.gpu.yaml` and before `CC_COMPOSE_EXTRA` whenever it exists — see "Persisting a mount".
 - `CC_COMPOSE_EXTRA` — the operator-supplied tail of the chain, appended after all of the above so it wins. **Makefile only**; raw compose passes its own `-f` list.
 
-Raw-compose equivalent, from this directory: `docker compose -f compose.yaml -f compose.systems.yaml up -d --build` — and with `CC_WITH_DOCKER=1`, add `-f compose.docker.yaml`. The `-f` supplies only the **runtime** half; `CC_WITH_SYSTEMS=1` / `CC_WITH_DOCKER=1` must still be set for the **build** half, or the image comes up with none of the corresponding packages in it.
+Raw-compose equivalent, from this directory: `docker compose -f compose.yaml -f compose.systems.yaml up -d --build` — and with `CC_WITH_DOCKER=1`, add `-f compose.docker.yaml`; with a `compose.mounts.yaml`, add `-f compose.mounts.yaml` after the built-in files. The `-f` supplies only the **runtime** half; `CC_WITH_SYSTEMS=1` / `CC_WITH_DOCKER=1` must still be set for the **build** half, or the image comes up with none of the corresponding packages in it.
+
+## Customizing the image
+
+Per-host additions to the image, kept out of git: `CC_BUILD_SCRIPTS_DIR` (default `docker/build-scripts/`, gitignored). Start from the committed example: `cp -r build-scripts.example build-scripts`.
+
+- **`packages.txt`** — one Debian package per line; `#` comments and blank lines allowed, CRLF tolerated. Installed with `apt-get install --no-install-recommends` before any script runs; needs an apt-based base image.
+- **`*.sh`** — run as root after `packages.txt`, in byte-wise lexical order (`LC_ALL=C`: `10-x.sh` before `2-y.sh`, uppercase before lowercase). The cwd is the scripts dir, so sibling files and subdirectories are usable; only top-level `*.sh` files run. The shebang picks the interpreter (none → `/bin/sh`); the exec bit is not needed.
+- **Script env:** `CC_USER`, `CC_UID`, `CC_GID`, and `CC_USER_HOME` (the account's passwd home). `HOME` stays root's, so root-run tools (`npm`, `pip`, `git config --global`) leave nothing root-owned in the user's home.
+- **Where to write:** at runtime `$HOME` is `CC_HOME_DIR` on the projects bind, not `CC_USER_HOME` — files a script writes under `CC_USER_HOME` are not under the runtime `$HOME`. Sessions see system-wide paths (`/etc`, `/usr/local`, `/opt`).
+- **Order:** after every `CC_WITH_*` layer, before the entrypoint copy. With `CC_BASE_IMAGE_FILE`, the chain is base pre-build → `CC_WITH_*` → these scripts.
+- **Failure** fails the build: `FATAL (build-scripts): <name> exited N`, or `FATAL (build-scripts): packages.txt …`. The first failure stops later scripts.
+- **Nothing to apply** (no `packages.txt` and no `*.sh`, or no dir) builds the image with no extra layer.
+- **Rebuilds:** edit a script and run `make up` (always builds); the changed staged content re-runs the step.
+- **Staging:** the build context is `docker/` only, so `make build` / `make up` copy the dir into `docker/.staged-build-scripts/` (gitignored, rewritten every run, symlinks dereferenced) and pass `BUILD_SCRIPTS=1` to the build.
+- **Raw compose does not apply them:** run `make build`, then raw `docker compose … up -d` **without** `--build`. A raw `--build` rebuilds with `BUILD_SCRIPTS=0`, i.e. without them — even with a leftover `docker/.staged-build-scripts/`, whose scripts then neither run nor can fail the build.
+- **Refused:** a `CC_BUILD_SCRIPTS_DIR` resolving to the filesystem root (`/`, `//`, `/.`, …) fails `make build` / `make up` / `make stage-build-scripts` before anything runs.
 
 ## Docker from inside the container
 
@@ -254,4 +288,8 @@ It is `docker compose run --rm -T conductor --prompt …` (`docker/headless.sh`)
 | Compose too old for `gpus: all` | Use the `deploy.resources.reservations.devices` spelling in `compose.gpu.yaml`'s comment. |
 | `create_host_path: false` unsupported | Compose ≥ 2.x required; `mkdir -p` the projects dir yourself — the entrypoint pre-flight covers either way. |
 | `cc-mount` exit 4 (`EPERM`) | Run it on the host with sudo — CAP_SYS_ADMIN is needed in the user namespace owning the container's mount namespace. |
+| `FATAL (build-scripts): <name> exited N` | That script in `CC_BUILD_SCRIPTS_DIR` failed during the build — fix it, then `make up`. |
+| `FATAL (build-scripts): packages.txt …` | A line with more than one package, or a package apt cannot install (or a non-apt base image). |
+| `cc-mount: … already binds …` exit 5 from `PERSIST=1` | `compose.mounts.yaml` already binds that target from another source (or in long syntax) — edit the file by hand. |
+| `cc-mount: … cannot find a services: conductor: volumes: block` exit 2 | `compose.mounts.yaml` has no block `--record` can locate — fix its shape (see `compose.mounts.example.yaml`). |
 | `cc-mount` exit 3 (no container) | No running container carries the `com.docker.compose.service=conductor` label — `make up` first, or pass `--container`/`--pid`. |

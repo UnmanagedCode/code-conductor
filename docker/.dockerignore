@@ -2,3 +2,7 @@
 .env
 # Host-side operator tool, not part of the image.
 cc-mount.py
+# Host-local files: they reach the image only through the Makefile's staging
+# copy (.staged-build-scripts/), if at all.
+build-scripts/
+compose.mounts.yaml

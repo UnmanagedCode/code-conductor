@@ -1,0 +1,5 @@
+# Debian packages baked into the image: one per line, `#` comments and blank
+# lines allowed. Installed with apt-get --no-install-recommends, before any
+# *.sh in this directory runs. Needs an apt-based base image.
+jq
+ripgrep   # `rg`, a fast grep

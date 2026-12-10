@@ -2,6 +2,7 @@
 """cc-mount — bind-mount one host directory into the running conductor container.
 
     sudo python3 cc-mount.py [-r] [--container NAME | --pid PID] [--check] HOST-DIR
+    python3 cc-mount.py --record FILE HOST-DIR
 
 Mounts HOST-DIR at /workspaces/<basename> in the running code-conductor
 container (found automatically via docker label
@@ -11,16 +12,21 @@ container's PID: detached open_tree -> setns -> move_mount. stdlib-only.
 Requires: Linux >= 5.2, root (CAP_SYS_ADMIN in the owning user namespace) on
 the host, Python 3.8+. The mount is invisible to `docker inspect .Mounts` and
 does not survive a container restart (removal: the host-side nsenter
-one-liner in docker/README.md). Exits: 2 bad usage · 3 container/pid not
-resolved · 4 kernel < 5.2 or missing privilege · 5 target exists/missing;
+one-liner in docker/README.md); `--record FILE` (what `make … mount PERSIST=1`
+runs, as the invoking user) instead adds the same bind to compose file FILE,
+applied from the next `make up` — no root, no docker. Exits: 2 bad usage or
+an unparseable record file · 3 container/pid not resolved · 4 kernel < 5.2 or
+missing privilege · 5 target exists/missing, or a conflicting recorded target;
 --check: 0 all pass, 1 failed checks.
 """
 
 import argparse
 import ctypes
 import errno
+import json
 import os
 import platform
+import re
 import stat
 import subprocess
 import sys
@@ -361,6 +367,191 @@ def run_check(args):
     return 0
 
 
+# ── --record: the bind persisted in a compose override file ──────────────
+# A line-oriented edit of one block, `services: conductor: volumes:`, so the
+# script stays stdlib-only (no YAML library). Anything it cannot locate or
+# parse is refused with the file untouched.
+_SERVICES_RE = re.compile(r"^services:\s*(#.*)?$")
+_CONDUCTOR_RE = re.compile(r"^(\s+)conductor:\s*(#.*)?$")
+_VOLUMES_RE = re.compile(r"^(\s+)volumes:\s*(#.*)?$")
+_LONG_TARGET_RE = re.compile(r"^\s*(?:-\s+)?target:\s*(.*)$")
+_MAPPING_KEY_RE = re.compile(r"^[A-Za-z_][\w-]*:(\s|$)")
+_RECORD_HEADER = (
+    "# Host-local persistent binds for the conductor service (written by"
+    " `make PROJECT=... mount PERSIST=1`).\n"
+    "# Chained by the Makefile when present; never committed; see"
+    " compose.mounts.example.yaml.\n"
+)
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _inert(line):
+    """Blank or comment-only: never ends a block, never an insertion anchor."""
+    stripped = line.strip()
+    return stripped == "" or stripped.startswith("#")
+
+
+def _scalar(text, path, lineno):
+    """The value of one YAML scalar at the start of `text`: double-quoted (a
+    JSON string is one), single-quoted ('' is a quote), or plain up to ` #`."""
+    text = text.strip()
+    if text.startswith('"'):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(text)
+        except ValueError:
+            fail(EX_USAGE, "%s line %d: cannot parse the double-quoted value %r"
+                 % (path, lineno, text))
+        return value
+    if text.startswith("'"):
+        out, i = [], 1
+        while i < len(text):
+            if text[i] == "'":
+                if text[i + 1:i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                return "".join(out)
+            out.append(text[i])
+            i += 1
+        fail(EX_USAGE, "%s line %d: unterminated single-quoted value %r" % (path, lineno, text))
+    return re.sub(r"\s+#.*$", "", text).strip()
+
+
+def record_bind(path, text, src, target):
+    """`text` (compose file FILE's content) with "<src>:<target>" appended to
+    services.conductor.volumes, or None when that exact bind is already there.
+    Refuses (EX_USAGE) a file with no locatable block and (EX_TARGET) a target
+    already bound in any other form."""
+    lines = text.split("\n")
+    where = "%s: cannot find a services: conductor: volumes: block" % path
+    hand = '; add `- "%s:%s"` under it by hand' % (src, target)
+    services = next((i for i, l in enumerate(lines) if _SERVICES_RE.match(l)), None)
+    if services is None:
+        fail(EX_USAGE, where + hand)
+    conductor = None
+    for i in range(services + 1, len(lines)):
+        if not _inert(lines[i]) and _indent(lines[i]) == 0:
+            break
+        m = _CONDUCTOR_RE.match(lines[i])
+        if m:
+            conductor, c_ind = i, len(m.group(1))
+            break
+    if conductor is None:
+        fail(EX_USAGE, where + hand)
+    volumes = None
+    for i in range(conductor + 1, len(lines)):
+        if not _inert(lines[i]) and _indent(lines[i]) <= c_ind:
+            break
+        m = _VOLUMES_RE.match(lines[i])
+        if m and len(m.group(1)) > c_ind:
+            volumes, v_ind = i, len(m.group(1))
+            break
+    if volumes is None:
+        fail(EX_USAGE, where + hand)
+
+    # The block: blank/comment lines, lines deeper than `volumes:`, and `- `
+    # items at its own indent (YAML allows a sequence there).
+    end, last, item_ind = volumes + 1, volumes, None
+    while end < len(lines):
+        line = lines[end]
+        ind, stripped = _indent(line), line.strip()
+        is_item = stripped == "-" or stripped.startswith("- ")
+        if not (_inert(line) or ind > v_ind or (ind == v_ind and is_item)):
+            break
+        if not _inert(line):
+            last = end
+            if is_item and item_ind is None:
+                item_ind = ind
+        end += 1
+    if item_ind is None:
+        item_ind = v_ind + 2
+
+    for i in range(volumes + 1, end):
+        line = lines[i]
+        if _inert(line):
+            continue
+        m = _LONG_TARGET_RE.match(line)
+        if m:
+            if _scalar(m.group(1), path, i + 1).rstrip("/") == target:
+                fail(EX_TARGET, "%s already has a long-syntax entry for %s; edit that"
+                     " file by hand" % (path, target))
+            continue
+        stripped = line.strip()
+        if _indent(line) != item_ind or not stripped.startswith("-"):
+            continue
+        value = stripped[1:].strip()
+        if value == "" or _MAPPING_KEY_RE.match(value):
+            continue
+        parts = _scalar(value, path, i + 1).replace("$$", "$").split(":")
+        have_src, have_dst = (parts[0], parts[1]) if len(parts) > 1 else (None, parts[0])
+        if have_dst.rstrip("/") != target:
+            continue
+        if have_src is not None and have_src.rstrip("/") == src:
+            return None
+        fail(EX_TARGET, "%s already binds %s from %s; edit that file by hand"
+             % (path, target, have_src if have_src is not None else "an anonymous volume"))
+
+    item = " " * item_ind + "- " + json.dumps((src + ":" + target).replace("$", "$$"))
+    return "\n".join(lines[:last + 1] + [item] + lines[last + 1:])
+
+
+def new_file_owner(euid, environ):
+    """(uid, gid) a newly created record file is handed to: the sudo caller's,
+    when running as root under sudo; None otherwise (it stays the writer's)."""
+    if euid != 0 or not environ.get("SUDO_UID"):
+        return None
+    try:
+        uid = int(environ["SUDO_UID"])
+        gid = int(environ.get("SUDO_GID") or -1)
+    except ValueError:
+        return None
+    return uid, gid
+
+
+def run_record(args):
+    validate_host_dir(args.host_dir)
+    target = "/workspaces/" + target_name(args.host_dir)
+    src = args.host_dir.rstrip("/")
+    if ":" in src or "\n" in src:
+        fail(EX_USAGE, "host dir %r contains ':' or a newline, which compose's short"
+             " syntax cannot carry; add a long-syntax entry to %s by hand"
+             % (args.host_dir, args.record))
+    path = args.record
+    try:
+        # Rewritten in place, never replaced: the inode, owner, mode and any
+        # symlink stay as they are, whoever runs this.
+        fh = open(path, "r+", encoding="utf-8", newline="")
+    except FileNotFoundError:
+        body = record_bind(path, _RECORD_HEADER + "services:\n  conductor:\n    volumes:\n",
+                           src, target)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except OSError as exc:
+            fail(EX_USAGE, "cannot create %s: %s" % (path, exc))
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
+            owner = new_file_owner(os.geteuid(), os.environ)
+            if owner is not None:
+                os.fchown(out.fileno(), *owner)
+            out.write(body)
+    except OSError as exc:
+        fail(EX_USAGE, "cannot open %s: %s" % (path, exc))
+    else:
+        with fh:
+            body = record_bind(path, fh.read(), src, target)
+            if body is None:
+                print("cc-mount: %s already binds %s at %s" % (path, src, target))
+                return 0
+            fh.seek(0)
+            fh.write(body)
+            fh.truncate()
+    print("cc-mount: recorded %s:%s in %s — applied from the next `make up`"
+          % (src, target, path))
+    return 0
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="cc-mount",
@@ -376,6 +567,9 @@ def parse_args(argv):
     parser.add_argument("--check", action="store_true",
                         help="report the environment (platform, kernel, docker, host dir,"
                         " target) without mounting")
+    parser.add_argument("--record", metavar="FILE",
+                        help="record HOST-DIR's bind in compose file FILE instead of"
+                        " mounting; no root needed")
     parser.add_argument("host_dir", metavar="HOST-DIR",
                         help="host directory to mount (lands at /workspaces/<basename>)")
     args = parser.parse_args(argv)
@@ -383,11 +577,15 @@ def parse_args(argv):
         parser.error("--container and --pid are mutually exclusive")
     if args.pid is not None and args.pid <= 0:
         parser.error("--pid must be a positive PID (got %d)" % args.pid)
+    if args.record is not None and args.check:
+        parser.error("--record and --check are mutually exclusive")
     return args
 
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.record is not None:
+        return run_record(args)
     if args.check:
         return run_check(args)
     if sys.platform != "linux" or NUMBERS is None:
@@ -405,7 +603,8 @@ def main(argv=None):
         raise
     print("cc-mount: %s mounted at %s in %s (container pid %d)"
           % (args.host_dir, target, label, pid))
-    print("cc-mount: not visible to `docker inspect .Mounts`; gone on container restart")
+    print("cc-mount: not visible to `docker inspect .Mounts`; gone on container restart"
+          " (record it with `make PROJECT=... mount PERSIST=1`)")
     return 0
 
 

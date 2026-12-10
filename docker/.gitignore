@@ -1,2 +1,8 @@
 # Local compose env — host paths and settings; never commit it.
 .env
+# Host-local persistent binds written by `make … mount PERSIST=1`.
+/compose.mounts.yaml
+# Host-local build-time customization (CC_BUILD_SCRIPTS_DIR's default).
+/build-scripts/
+# The Makefile's copy of CC_BUILD_SCRIPTS_DIR inside the build context.
+/.staged-build-scripts/
