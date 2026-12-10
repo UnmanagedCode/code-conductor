@@ -11,12 +11,18 @@
 # takes the docker.io fallback arm below: ~109 MB on node:24-bookworm
 # against ~11 MB for docker-cli on node:24-trixie.
 ARG BASE_IMAGE=node:24-trixie
-FROM ${BASE_IMAGE}
-
 # ── The account the container runs as (compose's `user:`) ────────────────
+# Global so every stage that re-declares them shares these defaults.
 ARG USER_NAME=node
 ARG USER_UID=1000
 ARG USER_GID=1000
+# 1 selects the build-scripts-1 stage below; set by the Makefile only.
+ARG BUILD_SCRIPTS=0
+FROM ${BASE_IMAGE} AS tooling
+
+ARG USER_NAME
+ARG USER_UID
+ARG USER_GID
 # Declared here, not with the other WITH_* flags below, because setup-user.sh
 # writes the sudoers rule and must run after the package is in place. Defaults
 # ON: cc's Systems feature needs `sudo -n` (src/systems/fuse/preflight.ts).
@@ -110,6 +116,23 @@ ARG WITH_CLAUDE_CODE_PROXY=0
 # cc's backends feature (docs/models.md → Backends) — see docker/README.md → Auth.
 RUN if [ "$WITH_CLAUDE_CODE_PROXY" = "1" ]; then \
       curl -fsSL https://raw.githubusercontent.com/raine/claude-code-proxy/main/scripts/install.sh | bash; fi
+
+# ── Host-local customization (docker/README.md → Customizing the image) ──
+# BUILD_SCRIPTS=1 only from the Makefile, when CC_BUILD_SCRIPTS_DIR holds a
+# packages.txt or *.sh, staged into .staged-build-scripts/. Stage -0 adds no
+# layer, so an empty dir builds exactly the tooling image; BuildKit skips the
+# stage not selected. The classic builder builds both, and the glob in the
+# COPY keeps a missing staging dir (raw compose, no Makefile) from failing it.
+FROM tooling AS build-scripts-0
+FROM tooling AS build-scripts-1
+ARG USER_NAME
+ARG USER_UID
+ARG USER_GID
+COPY apply-build-scripts.sh .staged-build-script[s] /tmp/cc-build-scripts/
+RUN CC_USER="$USER_NAME" CC_UID="$USER_UID" CC_GID="$USER_GID" \
+    sh /tmp/cc-build-scripts/apply-build-scripts.sh /tmp/cc-build-scripts/scripts \
+ && rm -rf /tmp/cc-build-scripts /var/lib/apt/lists/*
+FROM build-scripts-${BUILD_SCRIPTS}
 
 COPY entrypoint.sh /usr/local/bin/cc-entrypoint
 RUN chmod 0755 /usr/local/bin/cc-entrypoint

@@ -254,3 +254,18 @@ test('make headless exports UI to the run', { skip: !HAS_MAKE && 'no make' }, as
   assert.equal(s.status, 0, s.stderr);
   assert.deepEqual(s.argv.slice(s.argv.indexOf('conductor') + 1), ['--prompt', 'hi', '--ui', 'interact']);
 });
+
+// Invariant: make headless exports the same -f chain as `make up`, so a
+// present compose.mounts.yaml (persisted binds) reaches the run, after the
+// built-in files and before CC_COMPOSE_EXTRA; an absent one adds nothing.
+test('make headless chains compose.mounts.yaml when present, before CC_COMPOSE_EXTRA', { skip: !HAS_MAKE && 'no make' }, async (t) => {
+  const f = fixture(t);
+  const vars = ['CC_COMPOSE_EXTRA=x.yaml', `CC_PROJECTS_DIR=${f.main}`, `CC_HEADLESS_PROJECTS_DIR=${f.run}`, 'PROMPT=hi'];
+  const without = f.make({ vars });
+  assert.equal(without.status, 0, without.stderr);
+  assert.deepEqual(without.argv.slice(0, 4), ['-f', 'compose.yaml', '-f', 'x.yaml']);
+  fs.writeFileSync(path.join(f.dir, 'docker', 'compose.mounts.yaml'), 'services: {}\n');
+  const withFile = f.make({ vars });
+  assert.equal(withFile.status, 0, withFile.stderr);
+  assert.deepEqual(withFile.argv.slice(0, 6), ['-f', 'compose.yaml', '-f', 'compose.mounts.yaml', '-f', 'x.yaml']);
+});

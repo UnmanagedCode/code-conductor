@@ -25,13 +25,28 @@ CC_MOUNT ?= outside     # outside | inside — where the cc checkout binds (see 
 # overrides are visible at recipe time; an ifeq at parse time would miss them.
 # CC_WITH_SYSTEMS=1 and CC_WITH_DOCKER=1 each chain their override from here —
 # one flag per feature turns on BOTH the tooling build and the runtime deltas.
+# MOUNTS_FILE — the host-local persistent binds `make … mount PERSIST=1`
+# records (gitignored) — is chained after the built-in files when it exists.
+# Its clause carries its own leading space and sits on the gpu line, so an
+# absent file adds zero bytes: `headless` exports this expansion verbatim.
 # CC_COMPOSE_EXTRA comes LAST so an operator's own files win over the chain;
 # it is a space-separated, unquoted list of paths relative to docker/.
+MOUNTS_FILE = compose.mounts.yaml
 COMPOSE_FILES = -f compose.yaml \
   $(if $(filter 1,$(CC_WITH_SYSTEMS)),-f compose.systems.yaml) \
   $(if $(filter 1,$(CC_WITH_DOCKER)),-f compose.docker.yaml) \
-  $(if $(filter 1,$(CC_GPU)),-f compose.gpu.yaml) \
+  $(if $(filter 1,$(CC_GPU)),-f compose.gpu.yaml)$(if $(wildcard $(MOUNTS_FILE)), -f $(MOUNTS_FILE)) \
   $(foreach f,$(CC_COMPOSE_EXTRA),-f $(f))
+
+# CC_BUILD_SCRIPTS_DIR: host dir of build-time customization (packages.txt +
+# *.sh, see docker/README.md → Customizing the image). Empty means the
+# default; a relative path resolves against docker/; unquoted, no spaces.
+# The build context is docker/ only, so stage-build-scripts copies it into
+# BUILD_SCRIPTS_STAGE, and CC_BUILD_SCRIPTS_APPLY (always exported, 0 or 1)
+# reaches compose's BUILD_SCRIPTS build arg.
+BUILD_SCRIPTS_DIR := $(patsubst %/,%,$(or $(strip $(CC_BUILD_SCRIPTS_DIR)),build-scripts))
+BUILD_SCRIPTS_STAGE := .staged-build-scripts
+export CC_BUILD_SCRIPTS_APPLY := $(if $(wildcard $(BUILD_SCRIPTS_DIR)/packages.txt $(BUILD_SCRIPTS_DIR)/*.sh),1,0)
 
 ifneq ($(filter-out inside outside,$(CC_MOUNT)),)
 $(warning CC_MOUNT='$(CC_MOUNT)' is not one of: inside outside — treating it as outside)
@@ -70,7 +85,7 @@ endif
 ifneq ($(CC_BASE_IMAGE),)
 export CC_BASE_IMAGE
 endif
-.PHONY: build up down logs restart start stop mount login login/tailscale login/ollama base-image headless
+.PHONY: build up down logs restart start stop mount login login/tailscale login/ollama base-image stage-build-scripts headless
 
 # No-op unless CC_BASE_IMAGE_FILE is set. $(error) inside a recipe expands only
 # when that recipe is about to run, so the conflict is fatal for build/up and
@@ -83,7 +98,15 @@ endif
 	$(DOCKER) build -f $(CC_BASE_IMAGE_FILE) -t $(CC_BASE_IMAGE_TAG) $(dir $(CC_BASE_IMAGE_FILE))
 endif
 
-build: base-image
+# Always rewritten, so a script deleted from CC_BUILD_SCRIPTS_DIR leaves the
+# stage too; -L dereferences symlinked scripts that point outside docker/.
+stage-build-scripts:
+	rm -rf $(BUILD_SCRIPTS_STAGE) && mkdir -p $(BUILD_SCRIPTS_STAGE)/scripts
+ifeq ($(CC_BUILD_SCRIPTS_APPLY),1)
+	cp -RL "$(BUILD_SCRIPTS_DIR)/." $(BUILD_SCRIPTS_STAGE)/scripts/
+endif
+
+build: base-image stage-build-scripts
 	$(DOCKER_COMPOSE) $(COMPOSE_FILES) build
 
 # Mirrors compose.yaml's `${CC_BIND:-127.0.0.1}:${CC_PORT:-8787}:8787` port
@@ -94,7 +117,7 @@ CC_BIND ?= 127.0.0.1
 CC_PORT ?= 8787
 CC_URL_HOST = $(if $(filter 0.0.0.0,$(CC_BIND)),127.0.0.1,$(CC_BIND))
 
-up: base-image
+up: base-image stage-build-scripts
 	$(DOCKER_COMPOSE) $(COMPOSE_FILES) up -d --build
 	@echo "Reachable at: http://$(CC_URL_HOST):$(CC_PORT)$(if $(filter 0.0.0.0,$(CC_BIND)), (published on 0.0.0.0 — all interfaces),)"
 
@@ -116,12 +139,17 @@ stop:
 	$(DOCKER_COMPOSE) $(COMPOSE_FILES) stop conductor
 
 # Bind-mount a host directory into the RUNNING conductor container (no
-# restart): make PROJECT=/x/y/project [ARGS=-r] mount. Needs host root, so
-# the recipe sudo's; removal is the host-side nsenter one-liner in
-# docker/README.md.
+# restart): make PROJECT=/x/y/project [ARGS=-r] [PERSIST=1] mount. Needs host
+# root, so the live mount runs under sudo; removal is the host-side nsenter
+# one-liner in docker/README.md. PERSIST=1 first records the bind in
+# MOUNTS_FILE as the invoking user (cc-mount.py --record, no root, no docker),
+# applied from the next `make up` — kept even when the live mount then fails.
 mount:
 ifndef PROJECT
 	$(error PROJECT is required: make PROJECT=/path/to/dir mount)
+endif
+ifeq ($(PERSIST),1)
+	python3 cc-mount.py --record $(MOUNTS_FILE) "$(PROJECT)"
 endif
 	sudo python3 cc-mount.py "$(PROJECT)" $(ARGS)
 
