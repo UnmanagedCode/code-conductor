@@ -266,8 +266,8 @@ describe('with a sidebar', () => {
     await endHost();
   });
 
-  it('control: with a sidebar the session title is never a switcher', async () => {
-    // Invariant (non-goal guard): sidebar mode keeps the switcher in the sidebar and the title a plain heading.
+  it('control: with a sidebar the session title is never a switcher; the sidebar holds the Apps button', async () => {
+    // Invariant (non-goal guard): the `header` slot exists only without a sidebar; with one, the sidebar's Apps button is the entry point and the title a plain heading.
     await mountApp();
     expect(placement()).toEqual(['sidebar']);
     expect(headerH1()?.textContent).toBe(TITLE);

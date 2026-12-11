@@ -17,7 +17,7 @@ vi.mock('@/app/sessionActions', () => ({
   persistSession: vi.fn(),
   removeWorktree: vi.fn(),
 }));
-vi.mock('@/features/views/AppSwitcher', () => ({ AppSwitcher: () => null }));
+vi.mock('@/features/views/AppSwitcher', () => ({ AppsButton: () => null }));
 vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
 vi.mock('@/ui/feedback', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 

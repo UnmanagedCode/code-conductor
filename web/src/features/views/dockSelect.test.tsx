@@ -216,6 +216,18 @@ describe('a pick over a covering view', () => {
   });
 });
 
+describe('Escape after a pick from the sidebar button', () => {
+  it('Escape after a switching pick from the sidebar button in full collapses to the rail', async () => {
+    // Invariant: a switching pick from the sidebar's Apps button leaves focus in the plugin column, so the full view's Escape collapses it as after a pick from the bar.
+    await mountApp();
+    await pickApp('alpha', { from: 'sidebar' });
+    expect(mode(), 'fixture check: full').toBe('full');
+    await escape();
+    expect(mode()).toBe('rail');
+    expect(location.hash).toBe(ANCHOR);
+  });
+});
+
 describe('a pick while a full view shows', () => {
   it('with split remembered, a pick from a linked full view opens the next plugin full, replacing the entry', async () => {
     // Invariant (F4): a switch while a full view shows stays full, even with split remembered.

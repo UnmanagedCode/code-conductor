@@ -553,11 +553,14 @@ export const next: Ui = {
     await next.openSwitcher(page);
     await page.locator(`[data-app-id="${id}"]`).click();
     await expect(page).toHaveURL(new RegExp(`#plugin/${escapeRe(id)}/`));
+    // Guards the menu's exit animation: the sidebar button sits outside the plugin column, so its menu can still be fading (and still mounted) when the next step opens the bar's menu, and two `[data-app-id]` entries then match.
+    await expect(page.getByRole('menu')).toHaveCount(0);
   },
   async leavePlugin(page) {
     await next.openSwitcher(page);
     await page.getByRole('menuitemradio', { name: 'Conductor' }).click();
     await expect(page).not.toHaveURL(/#plugin\//);
+    await expect(page.getByRole('menu')).toHaveCount(0);
   },
   async openConductor(page, sessionId) {
     await next.lens(page, 'conductors');

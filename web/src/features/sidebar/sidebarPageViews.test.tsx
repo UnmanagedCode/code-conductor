@@ -1,5 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
-// Pins A3 (full-page destinations — Settings, Costs, commit history, the app switcher's plugin entries, plugins' ⋮ items —
+// Pins A3 (full-page destinations — Settings, Costs, commit history, the Switch app button's plugin entries, plugins' ⋮ items —
 // are hidden without `hostViews=1`, and with it each posts `openView` with its exact route and navigates nowhere locally)
 // and A4's theme option (`themeToggle=0` hides the toggle; shown by default).
 import '@/test/browserHash';
@@ -97,9 +97,15 @@ describe('with hostViews=1 (A3 on)', () => {
     expect(slot && within(slot).getByRole('button', { name: 'Commit history' })).toBeTruthy();
   });
 
-  it('the app switcher lists the plugin and a pick is handed over, docking nothing', async () => {
+  it('the header\'s Switch app button lists the plugin and a pick is handed over, docking nothing', async () => {
+    // Invariant: the embed contract: the named Switch app button sits beside a static title, Conductor is checked, a pick posts openView and neither navigates nor docks here.
     const push = vi.spyOn(history, 'pushState');
     const { host } = await open('?view=sidebar&hostViews=1');
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1.textContent, 'the title is static').toContain('Code Conductor');
+    expect(h1.querySelector('button'), 'the title holds no button').toBeNull();
+    expect(document.querySelectorAll('[data-app-switcher]'), 'exactly one Switch app button').toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Switch app' }).closest('[data-sidebar]'), 'in the sidebar header').not.toBeNull();
     const menu = await openSwitcher();
     const [conductor] = menu.querySelectorAll('[role="menuitemradio"]');
     expect(conductor?.getAttribute('aria-checked'), 'Conductor is the checked entry').toBe('true');

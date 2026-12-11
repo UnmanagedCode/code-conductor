@@ -17,7 +17,7 @@ test('a handle drag crossing the iframe resizes and stops at both limits, and a 
 test('the dock and sidebar handles resize from the keyboard', keyboardFlow);
 test('a window too narrow for any split shows the plugin full-screen without writing, Escape gives the rail and a session pick collapses it again, keeping the split selected and remembered; a narrower window clamps split; widening restores the stored width', narrowWindowFlow);
 test('Collapse parks the split as a rail at the edge, widening the session, keeps the page live and scrolled, and Expand restores the width; a reload keeps the rail', collapseFlow);
-test('the bar\'s switcher never squeezes or covers its controls with a long name at the dock\'s floor, and the page holds one switcher in every mode', barSwitcherFitsFlow);
+test('the bar\'s switcher never squeezes or covers its controls with a long name at the dock\'s floor, and the sidebar holds one Switch app button in every mode while the strip\'s switcher joins it only in split and full', barSwitcherFitsFlow);
 test('a reload restores the split plugin at its width and the page\'s own route, checked in the switcher, off the URL', persistFlow);
 test('a session width holds beside the dock', sessionWidthFlow);
 test('a docked plugin page fills the side pane whatever the session width, and the full view follows the setting', dockWidthFlow);

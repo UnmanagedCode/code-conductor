@@ -1,5 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
-// The app switcher in the sidebar header, as the app mounts it: there only once
+// The app switcher (the sidebar header's Apps button, and the bar's title switcher), as the app mounts it: there only once
 // a plugin contributes a frontend, its entries, which one is current, the mark a
 // resident keep-alive plugin carries, and the way back to Conductor.
 import '@/test/browserHash';
@@ -19,7 +19,7 @@ vi.mock('@/features/dialogs/DialogsHost', () => ({ DialogsHost: () => null }));
 
 import { notifyPluginsChanged } from '@/features/settings/pluginsSignal';
 import { openCommits } from './api';
-import { ACTIVE, checkedApps, closeSwitcher, endHost, entryId, go, keepRow, mountApp, net, openSwitcher, pickApp, plainRow, postRoute, resetHost, residentFrame, sharedFrame, sidebar, standInWindow, switcher, switcherEntries, viewOpen } from './test/pluginHost';
+import { ACTIVE, checkedApps, closeSwitcher, endHost, entryId, go, keepRow, mountApp, net, openSwitcher, pickApp, plainRow, postRoute, resetHost, residentFrame, sharedFrame, sidebar, sidebarApps, standInWindow, switcherEntries, titleSwitcher, viewOpen } from './test/pluginHost';
 import { settle } from '@/test/settle';
 
 beforeEach(() => resetHost());
@@ -38,20 +38,22 @@ async function labels(): Promise<Record<string, string>> {
 
 describe('the app switcher', () => {
   it('is absent while no enabled plugin contributes a frontend, appears once one does, and goes again once none does', async () => {
+    // Invariant: an app arriving or leaving toggles the sidebar's Apps button and never the title: the h1 is there, alone, in every phase.
     net.catalog = [{ id: 'x', name: 'X', enabled: true, hasFrontend: false }, { id: 'y', name: 'Y', enabled: false, hasFrontend: true }];
     await mountApp();
     expect(net.calls, 'fixture check: the catalog was read').toContain('GET /api/plugins');
-    expect(switcher()).toBeNull();
-    expect(titles().length, 'a plain title in its place').toBe(1);
+    expect(sidebarApps()).toBeNull();
+    expect(titles().length, 'the title').toBe(1);
     net.catalog = [app('y', 'Y')];
     await act(async () => { notifyPluginsChanged(undefined); });
     await settle();
-    expect(switcher(), 'a plugin with a frontend brings the switcher').not.toBeNull();
+    expect(sidebarApps(), 'a plugin with a frontend brings the button').not.toBeNull();
+    expect(titles().length, 'the title is not replaced').toBe(1);
     net.catalog = [];
     await act(async () => { notifyPluginsChanged(undefined); });
     await settle();
-    expect(switcher(), 'gone once none does').toBeNull();
-    expect(titles().length, 'and the plain title is back').toBe(1);
+    expect(sidebarApps(), 'gone once none does').toBeNull();
+    expect(titles().length, 'and the title is still the one').toBe(1);
   });
 
   it('offers Conductor and each enabled plugin with a frontend, and marks exactly one entry current, following every switch both ways', async () => {
@@ -110,26 +112,26 @@ describe('the app switcher', () => {
   });
 
   it('shows the open plugin\'s nav label, not its name, on the trigger itself', async () => {
-    // Invariant: while a plugin whose navLabel differs from its name is current, the switcher trigger shows the navLabel.
+    // Invariant: while a plugin whose navLabel differs from its name is current, the bar's title switcher shows the navLabel.
     net.catalog = [app('ka', 'Keep Plugin', { navLabel: 'Keeper' }), app('pl', 'Plain')];
     net.status = { ka: keepRow(), pl: plainRow() };
     await mountApp();
-    expect(switcher()!.textContent, 'fixture check: on Conductor the trigger reads the sidebar title, so its text renders').toBeTruthy();
+    expect(titleSwitcher(), 'fixture check: on Conductor there is no title switcher').toBeNull();
     await go('#plugin/ka/');
     expect(location.hash, 'fixture check: the plugin is open').toBe('#plugin/ka/');
-    const text = switcher()!.textContent ?? '';
+    const text = titleSwitcher()!.textContent ?? '';
     expect(text, 'the trigger reads the nav label').toContain('Keeper');
     expect(text, 'and not the name').not.toContain('Keep Plugin');
   });
 
   it('shows the open plugin\'s name on the trigger when it has no nav label', async () => {
-    // Invariant: while a plugin with no navLabel is current, the switcher trigger shows its name, never blank.
+    // Invariant: while a plugin with no navLabel is current, the bar's title switcher shows its name, never blank.
     net.catalog = [app('ka', 'Keep Plugin', { navLabel: 'Keeper' }), app('pl', 'Plain')];
     net.status = { ka: keepRow(), pl: plainRow() };
     await mountApp();
     await go('#plugin/pl/');
     expect(location.hash, 'fixture check: the plugin is open').toBe('#plugin/pl/');
-    expect(switcher()!.textContent, 'the trigger reads the name').toContain('Plain');
+    expect(titleSwitcher()!.textContent, 'the trigger reads the name').toContain('Plain');
   });
 
   it('a plugin dropped from the switcher while its view is open leaves Conductor as the one current entry', async () => {

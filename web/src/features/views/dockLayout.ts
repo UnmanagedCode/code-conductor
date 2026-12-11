@@ -1,7 +1,7 @@
 // The plugin column's mode, derived from the route, the breakpoint, the dock
 // selection and the room the main row leaves: hidden, a split beside the
 // transcript, a rail (the split collapsed to a strip), or full (the whole row);
-// and where the one app switcher shows for a mode. DOM-free (no JSX, no `@/` imports) so
+// and where the app switchers show for a mode. DOM-free (no JSX, no `@/` imports) so
 // the e2e suite imports its constants as well.
 
 /** The drag and key floor. */
@@ -17,11 +17,17 @@ export type DockMode = 'hidden' | 'split' | 'rail' | 'full';
 
 export type SwitcherSlot = 'pane' | 'sidebar' | 'drawer' | 'header';
 
-/** Where the one app switcher shows: the column's bar while it shows a plugin at split or full width; else, with no sidebar (focus mode), the session header's title; else the sidebar copy of the current breakpoint (the rail has no room for it). */
-export function switcherSlot(mode: DockMode, desktop: boolean, sidebarless: boolean): SwitcherSlot {
-  if (mode === 'split' || mode === 'full') return 'pane';
-  if (sidebarless) return 'header';
-  return desktop ? 'sidebar' : 'drawer';
+/**
+ * Where the app switchers render, in two families:
+ * - the title switcher, at most one: the column's bar (`pane`) while it shows a plugin at split or full width; else, with no sidebar (focus mode), the session header's title (`header`); none beside a sidebar in the hidden mode or the rail;
+ * - the sidebar's Apps button, in every mode whenever a sidebar mounts: the desktop column's (`sidebar`) or the phone drawer's (`drawer`), whichever the breakpoint renders.
+ */
+export function switcherSlots(mode: DockMode, desktop: boolean, sidebarless: boolean): SwitcherSlot[] {
+  const slots: SwitcherSlot[] = [];
+  if (mode === 'split' || mode === 'full') slots.push('pane');
+  else if (sidebarless) slots.push('header');
+  if (!sidebarless) slots.push(desktop ? 'sidebar' : 'drawer');
+  return slots;
 }
 
 /** The widest panel that leaves the transcript its floor in a main row `available` px wide. */

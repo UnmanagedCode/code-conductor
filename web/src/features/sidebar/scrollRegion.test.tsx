@@ -24,7 +24,7 @@ vi.mock('@/app/sessionActions', () => ({
   persistSession: vi.fn(),
   removeWorktree: vi.fn(),
 }));
-vi.mock('@/features/views/AppSwitcher', () => ({ AppSwitcher: () => null }));
+vi.mock('@/features/views/AppSwitcher', () => ({ AppsButton: () => null }));
 vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
 
 const { AppSidebar } = await import('./AppSidebar');

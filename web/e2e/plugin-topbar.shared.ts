@@ -58,7 +58,7 @@ async function longLabel(page: Page) {
   });
 }
 
-// Invariant: below md the view has a bar with the drawer button and the app switcher (even with a long name), and Close plugin, each hit at its centre; the frame starts under it, nothing covers the frame's top-left corner, and the drawer then holds a static title, not a second switcher.
+// Invariant: below md the view has a bar with the drawer button and the app switcher (even with a long name), and Close plugin, each hit at its centre; the frame starts under it, nothing covers the frame's top-left corner, and the drawer then holds a static title and the Apps button.
 /** Drawer viewports: the bar, the frame under it, an uncovered corner, and the button opens the drawer. */
 export async function barAboveFrameFlow({ page }: Ctx): Promise<void> {
   test.skip(isDesktop(), 'a desktop has no phone top bar');
@@ -104,8 +104,9 @@ export async function barAboveFrameFlow({ page }: Ctx): Promise<void> {
   await test.info().attach('plugin-view', { path: shot, contentType: 'image/png' });
   await drawerOpensFrom(page, menu);
   await expect(openDrawerRoot(page).getByRole('heading', { level: 1 }), 'the drawer\'s title is static').toHaveText('Code Conductor');
-  await expect(page.locator('[data-app-switcher]'), 'one switcher in the page').toHaveCount(1);
-  await expect(v.locator('[data-app-switcher]'), 'and it is the bar\'s').toHaveCount(1);
+  await expect(page.locator('[data-app-switcher]'), 'the bar\'s switcher and the drawer\'s Apps button').toHaveCount(2);
+  await expect(v.locator('[data-app-switcher]'), 'one of them the bar\'s').toHaveCount(1);
+  await expect(openDrawerRoot(page).locator('[data-app-switcher]'), 'and one the drawer\'s').toHaveCount(1);
 }
 
 // Invariant: while the plugin fails to start, the start overlay sits below the bar and the drawer button stays tappable.

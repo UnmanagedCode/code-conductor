@@ -81,8 +81,8 @@ describe('plugin navigation and the drawer on a phone', () => {
   });
   afterEach(() => { happyDOM().setViewport(prev); });
 
-  it('entering a plugin from the drawer closes it; while the plugin is full the drawer has no switcher, and a switch or Conductor from the bar leaves the drawer closed', async () => {
-    // Invariant: entering from the drawer closes it, the full view's switcher is the bar's alone, and the bar's moves never open the drawer.
+  it('entering a plugin from the drawer closes it; while the plugin is full the drawer holds the Apps button, whose switching pick closes it, and the bar\'s moves leave it closed', async () => {
+    // Invariant: entering from the drawer closes it; the reopened drawer's Apps button works in full (the shown plugin checked, a static title) and a switching pick closes the drawer; the bar's moves never open it.
     render(<App />);
     await settle();
 
@@ -92,12 +92,19 @@ describe('plugin navigation and the drawer on a phone', () => {
     expect(uiStore.get().sidebarOpen, 'entering').toBe(false);
 
     await openDrawer();
-    expect(within(drawer()!).queryByRole('button', { name: 'Switch app' }), 'reopened while full: the drawer has no switcher').toBeNull();
-    await act(async () => { uiStore.set({ sidebarOpen: false }); });
+    const button = within(drawer()!).queryByRole('button', { name: 'Switch app' });
+    expect(button, 'reopened while full: the drawer holds the Apps button').not.toBeNull();
+    expect(drawer()!.querySelector('h1')!.textContent, 'the drawer\'s title is static').toBe('Code Conductor');
+    await act(async () => { button!.focus(); fireEvent.keyDown(button!, { key: 'ArrowDown' }); });
     await settle();
+    expect(screen.getByRole('menuitemradio', { name: /Alpha/ }).getAttribute('aria-checked'), 'the shown plugin is checked').toBe('true');
+    await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: /Beta/ })); });
+    await settle();
+    expect(location.hash, 'switched from the drawer').toBe('#plugin/beta/');
+    expect(uiStore.get().sidebarOpen, 'a switching pick closes the drawer').toBe(false);
 
-    await pickApp(bar(), /Beta/);
-    expect(location.hash, 'switched').toBe('#plugin/beta/');
+    await pickApp(bar(), /Alpha/);
+    expect(location.hash, 'switched').toBe('#plugin/alpha/');
     expect(uiStore.get().sidebarOpen, 'switching').toBe(false);
 
     await pickApp(bar(), /Conductor/);
