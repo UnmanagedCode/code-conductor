@@ -24,7 +24,7 @@ vi.mock('@/features/dialogs/DialogsHost', () => ({ DialogsHost: () => null }));
 import { uiStore } from '@/app/ui';
 import { notifyPluginsChanged } from '@/features/settings/pluginsSignal';
 import { openCommits } from './api';
-import { ACTIVE, checkedApps, checkedNow, closeSwitcher, column, DOCK_CATALOG, dockSplit, emitWidth, endHost, entryId, go, keepRow, mountApp, net, pickApp, plainRow, pluginView, pressColumn, resetHost, sidebar, stubResizeObserver, switcherEntries } from './test/pluginHost';
+import { ACTIVE, checkedApps, checkedNow, closeSwitcher, column, DOCK_CATALOG, dockSplit, emitWidth, endHost, entryId, go, keepRow, mountApp, net, pickApp, plainRow, pluginView, pressColumn, resetHost, sidebar, sidebarApps, stubResizeObserver, switcherEntries } from './test/pluginHost';
 import { settle } from '@/test/settle';
 import { DOCK_PANEL_MIN_WIDTH, DOCK_TRANSCRIPT_MIN_WIDTH } from './dockLayout';
 import { dockStore, readDockState, setDockCollapsed } from './dock';
@@ -352,6 +352,31 @@ describe('a pick from the sidebar button', () => {
     expect(dockStore.get().id).toBe('alpha');
     expect(location.hash).toBe(hash);
     expect(history.length).toBe(length);
+  });
+
+  it('a switching pick moves focus into the plugin column: the bar\'s title switcher, in full and in split', async () => {
+    // Invariant: after a pick that changes the shown plugin the focus is the bar's title-switcher trigger (inside the column), not the sidebar button, in both pane states.
+    await mountApp();
+    await pickApp('alpha', fromSidebar);
+    expect(mode(), 'fixture check: full').toBe('full');
+    expect(document.activeElement, 'full').toBe(paneSwitcher());
+    await pressColumn('Dock to side');
+    await settle();
+    expect(mode(), 'fixture check: split').toBe('split');
+    await pickApp('beta', fromSidebar);
+    expect(dockStore.get().id, 'fixture check: swapped').toBe('beta');
+    expect(document.activeElement, 'split').toBe(paneSwitcher());
+  });
+
+  it('Conductor and the already-checked entry hand focus back to the sidebar button', async () => {
+    // Invariant: only a pick that changes the shown plugin moves focus to the column; Conductor (the dock closes) and a no-op pick keep Radix's hand-back to the button.
+    await mountApp();
+    await dockSplit('alpha');
+    await pickApp('alpha', fromSidebar);
+    expect(document.activeElement, 'the checked entry').toBe(sidebarApps());
+    await pickApp('conductor', fromSidebar);
+    expect(mode(), 'fixture check: closed').toBe('hidden');
+    expect(document.activeElement, 'Conductor').toBe(sidebarApps());
   });
 
   it.each([

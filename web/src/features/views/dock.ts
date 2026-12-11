@@ -90,7 +90,7 @@ routeStore.subscribe(() => {
   }
 });
 
-/** The plugin column's mode, published by PluginView from dockLayout: `App` hides the main slot while it is 'full' (the full view, or a split too narrow to fit), and the app switcher's slots place the one switcher by it. */
+/** The plugin column's mode, published by PluginView from dockLayout: `App` hides the main slot while it is 'full' (the full view, or a split too narrow to fit), and the app switchers' slots place the title switcher and the sidebar's Apps button by it. */
 export const dockModeStore = createStore<{ mode: DockMode }>({ mode: 'hidden' });
 
 /** The plugin the column shows beside the session (split, rail, or a split too narrow to fit), else null (hidden, the full view, below md); PluginView publishes it from dockLayout. */

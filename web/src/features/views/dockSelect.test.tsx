@@ -33,9 +33,8 @@ const WIDE = 1100;
 const GAMMA = { id: 'gamma', name: 'Gamma', enabled: true, hasFrontend: true, frontendKeepAlive: false, state: 'ready' };
 
 /** Escape, as the user presses it with nothing else open. */
-/** Escape from the page's chrome: focus on the body, as when the user last acted on the page itself (a pick from the sidebar's Apps button leaves focus on that button, outside the column, where the full view's Escape does not collapse). */
 async function escape() {
-  await act(async () => { (document.activeElement as HTMLElement | null)?.blur(); fireEvent.keyDown(window, { key: 'Escape' }); });
+  await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
   await settle();
 }
 async function select(id: string, opts: SelectOptions = {}) {
@@ -214,6 +213,18 @@ describe('a pick over a covering view', () => {
     expectSplit('the pick');
     expect(dockStore.get().id).toBe('gamma');
     expect(await checkedNow()).toEqual(['gamma']);
+  });
+});
+
+describe('Escape after a pick from the sidebar button', () => {
+  it('Escape after a switching pick from the sidebar button in full collapses to the rail', async () => {
+    // Invariant: a switching pick from the sidebar's Apps button leaves focus in the plugin column, so the full view's Escape collapses it as after a pick from the bar.
+    await mountApp();
+    await pickApp('alpha', { from: 'sidebar' });
+    expect(mode(), 'fixture check: full').toBe('full');
+    await escape();
+    expect(mode()).toBe('rail');
+    expect(location.hash).toBe(ANCHOR);
   });
 });
 

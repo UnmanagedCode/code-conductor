@@ -553,7 +553,7 @@ export const next: Ui = {
     await next.openSwitcher(page);
     await page.locator(`[data-app-id="${id}"]`).click();
     await expect(page).toHaveURL(new RegExp(`#plugin/${escapeRe(id)}/`));
-    // The menu's exit animation and the focus hand-back to the trigger (which a persistent sidebar button, unlike a title, gets) end before the next step.
+    // Guards the menu's exit animation: the sidebar button sits outside the plugin column, so its menu can still be fading (and still mounted) when the next step opens the bar's menu, and two `[data-app-id]` entries then match.
     await expect(page.getByRole('menu')).toHaveCount(0);
   },
   async leavePlugin(page) {

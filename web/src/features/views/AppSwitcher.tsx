@@ -69,7 +69,7 @@ const keepFilterFocus = (filterRef: React.RefObject<HTMLInputElement | null>) =>
 const APP_ITEM = '[role="menuitemradio"][data-app-id]';
 
 /** The menu's body: the filter, Conductor, then the sections. Mounted by Radix per open, so the filter starts empty each time. */
-function AppsMenuBody({ s, filterRef }: { s: Switcher; filterRef: React.RefObject<HTMLInputElement | null> }) {
+function AppsMenuBody({ s, filterRef, switched }: { s: Switcher; filterRef: React.RefObject<HTMLInputElement | null>; switched: React.RefObject<boolean> }) {
   const { apps, current, currentId, live, desktop } = s;
   const [query, setQuery] = React.useState('');
   const { pins, recents } = useStore(appPrefsStore, (p) => p);
@@ -104,7 +104,7 @@ function AppsMenuBody({ s, filterRef }: { s: Switcher; filterRef: React.RefObjec
     e.stopPropagation();
     filterRef.current?.focus();
   };
-  const select = (p: PluginRow) => { if (currentId !== p.id) { recordRecentApp(p.id); selectApp(p.id, desktop); } };
+  const select = (p: PluginRow) => { if (currentId !== p.id) { switched.current = true; recordRecentApp(p.id); selectApp(p.id, desktop); } };
   const onAppKeyDown = (e: React.KeyboardEvent, p: PluginRow) => {
     if (!(e.altKey && e.code === 'KeyP') || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
@@ -184,12 +184,15 @@ function AppsMenuBody({ s, filterRef }: { s: Switcher; filterRef: React.RefObjec
 }
 
 /** The dropdown around a trigger `children`: the filter, Conductor, then the apps by section. */
-function SwitcherMenu({ s, align = 'start', hint, open, onOpenChange, triggerProps, children }: {
-  s: Switcher; align?: 'start' | 'end'; /** A tooltip on the trigger. */ hint?: string; open?: boolean; onOpenChange?: (open: boolean) => void;
+function SwitcherMenu({ s, align = 'start', hint, focusColumnOnSwitch, open, onOpenChange, triggerProps, children }: {
+  s: Switcher; align?: 'start' | 'end'; /** A tooltip on the trigger. */ hint?: string;
+  /** After a pick that changes the shown plugin, focus goes to the plugin column's title switcher instead of back to the trigger, which sits outside the column (where the full view's Escape does not collapse). */
+  focusColumnOnSwitch?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void;
   triggerProps?: React.ComponentProps<typeof DropdownMenuTrigger>; children: React.ReactNode;
 }) {
   const filterRef = React.useRef<HTMLInputElement>(null);
   const coarse = useMediaQuery(COARSE_QUERY);
+  const switched = React.useRef(false);
   const trigger = <DropdownMenuTrigger asChild {...triggerProps}>{children}</DropdownMenuTrigger>;
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -200,8 +203,15 @@ function SwitcherMenu({ s, align = 'start', hint, open, onOpenChange, triggerPro
         // No top padding: the filter's sticky wrapper brings its own, so it covers the whole strip above the filter while content scrolls.
         // A touch device keeps Radix's focus on the content: focusing the filter would raise the on-screen keyboard. Focus moves inside the content, so the trap still arms.
         onOpenAutoFocus={(e) => { if (!coarse) { e.preventDefault(); filterRef.current?.focus(); } }}
+        onCloseAutoFocus={(e) => {
+          const moved = switched.current;
+          switched.current = false;
+          if (!focusColumnOnSwitch || !moved) return;
+          const target = document.querySelector<HTMLElement>('[data-plugin-column] [data-app-switcher]');
+          if (target) { e.preventDefault(); target.focus(); }
+        }}
       >
-        <AppsMenuBody s={s} filterRef={filterRef} />
+        <AppsMenuBody s={s} filterRef={filterRef} switched={switched} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -235,7 +245,7 @@ export function AppsButton({ slot }: { slot: 'sidebar' | 'drawer' }) {
   const s = useSwitcher(slot);
   if (!s) return null;
   return (
-    <SwitcherMenu s={s} align="end" hint="Switch app">
+    <SwitcherMenu s={s} align="end" hint="Switch app" focusColumnOnSwitch>
       <Button variant="ghost" size="icon-sm" aria-label="Switch app" data-app-switcher className="text-muted-foreground hover:text-foreground">
         <LayoutGridIcon />
       </Button>
