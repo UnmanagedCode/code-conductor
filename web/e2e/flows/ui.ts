@@ -553,11 +553,14 @@ export const next: Ui = {
     await next.openSwitcher(page);
     await page.locator(`[data-app-id="${id}"]`).click();
     await expect(page).toHaveURL(new RegExp(`#plugin/${escapeRe(id)}/`));
+    // The menu's exit animation and the focus hand-back to the trigger (which a persistent sidebar button, unlike a title, gets) end before the next step.
+    await expect(page.getByRole('menu')).toHaveCount(0);
   },
   async leavePlugin(page) {
     await next.openSwitcher(page);
     await page.getByRole('menuitemradio', { name: 'Conductor' }).click();
     await expect(page).not.toHaveURL(/#plugin\//);
+    await expect(page.getByRole('menu')).toHaveCount(0);
   },
   async openConductor(page, sessionId) {
     await next.lens(page, 'conductors');
