@@ -1,10 +1,11 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
-// Where the one app switcher shows, as the app mounts it: the plugin column's
-// bar while the column shows a plugin at split or full width, else the sidebar
-// copy of the current breakpoint (the desktop column, or the phone drawer). Every
-// copy is counted in the DOM, CSS-hidden ones included, since happy-dom applies
-// no stylesheet. Also: a pick from the bar keeps the column's mode, nothing
-// listed leaves plain titles, and the plugin column alone reads the catalog.
+// Where the app switchers show, as the app mounts them: the sidebar's Apps button
+// in every layout state (the desktop column's, or the phone drawer's while it is
+// open), plus the title switcher in the plugin column's bar while the column shows
+// a plugin at split or full width. Every copy is counted in the DOM, CSS-hidden
+// ones included, since happy-dom applies no stylesheet. Also: a pick from either
+// entry point keeps the column's mode, nothing listed leaves plain titles and no
+// button, and the plugin column alone reads the catalog.
 import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, within } from '@testing-library/react';
@@ -23,7 +24,7 @@ vi.mock('@/features/dialogs/DialogsHost', () => ({ DialogsHost: () => null }));
 import { uiStore } from '@/app/ui';
 import { notifyPluginsChanged } from '@/features/settings/pluginsSignal';
 import { openCommits } from './api';
-import { ACTIVE, checkedApps, closeSwitcher, column, DOCK_CATALOG, dockSplit, emitWidth, endHost, entryId, go, keepRow, mountApp, net, pickApp, plainRow, pluginView, pressColumn, resetHost, sidebar, stubResizeObserver, switcherEntries } from './test/pluginHost';
+import { ACTIVE, checkedApps, checkedNow, closeSwitcher, column, DOCK_CATALOG, dockSplit, emitWidth, endHost, entryId, go, keepRow, mountApp, net, pickApp, plainRow, pluginView, pressColumn, resetHost, sidebar, stubResizeObserver, switcherEntries } from './test/pluginHost';
 import { settle } from '@/test/settle';
 import { DOCK_PANEL_MIN_WIDTH, DOCK_TRANSCRIPT_MIN_WIDTH } from './dockLayout';
 import { dockStore, readDockState, setDockCollapsed } from './dock';
@@ -36,12 +37,12 @@ const WIDE = 1100;
 const drawer = () => document.querySelector('[data-slot="sheet-content"]') as HTMLElement | null;
 /** Every switcher trigger in the DOM, CSS-hidden copies included. */
 const switchers = () => [...document.querySelectorAll<HTMLElement>('[data-app-switcher]')];
-/** Where each switcher sits: the plugin column's bar, the phone drawer, or the desktop sidebar. */
+/** Where each switcher sits: the plugin column's bar (the title switcher), or the Apps button in the phone drawer or the desktop sidebar. */
 const placement = () => switchers().map((el) => (
   el.closest('[data-view="plugin"] header') ? 'pane'
     : el.closest('[data-slot="sheet-content"]') ? 'drawer'
       : el.closest('[data-sidebar]') ? 'sidebar' : 'elsewhere'
-));
+)).sort();
 const paneSwitcher = () => pluginView().querySelector<HTMLElement>('header [data-app-switcher]');
 /** The level-1 headings' text in `scope`. */
 const h1s = (scope: HTMLElement) => [...scope.querySelectorAll('h1')].map((h) => h.textContent);
@@ -72,9 +73,9 @@ async function pickFromBar(id: string) {
   await settle();
 }
 
-/** In a pane state: the one switcher is the bar's, it reads `label`, and the sidebar's title is the static app name. */
+/** In a pane state: the bar's title switcher reads `label`, the sidebar's Apps button is there too, and the sidebar's title is the static app name. */
 function expectInPane(what: string, label: string) {
-  expect(placement(), `${what}: one switcher, in the bar`).toEqual(['pane']);
+  expect(placement(), `${what}: the bar's switcher and the sidebar's button`).toEqual(['pane', 'sidebar']);
   expect(paneSwitcher()?.textContent ?? '', `${what}: the bar's switcher reads the plugin`).toContain(label);
   expect(h1s(sidebar()), `${what}: the sidebar's title is static`).toEqual(['Code Conductor']);
 }
@@ -94,9 +95,9 @@ afterEach(async () => {
   await endHost();
 });
 
-describe('one switcher, by layout state, on desktop', () => {
-  it('on a session it is the sidebar\'s; with the drawer open across a live crossing of md it moves to the drawer and back', async () => {
-    // Invariant: both sidebar copies follow the live breakpoint query, not the value at mount: above md the desktop sidebar's alone, below md the open drawer's alone.
+describe('the switchers, by layout state, on desktop', () => {
+  it('on a session the Apps button is the sidebar\'s; with the drawer open across a live crossing of md it moves to the drawer and back', async () => {
+    // Invariant: both Apps button copies follow the live breakpoint query, not the value at mount: above md the desktop sidebar's alone, below md the open drawer's alone, one copy at a time.
     let wide = true;
     const listeners = new Set<() => void>();
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -121,34 +122,38 @@ describe('one switcher, by layout state, on desktop', () => {
     expect(placement(), 'crossed back above md').toEqual(['sidebar']);
   });
 
-  it('in the full view it is the bar\'s', async () => {
-    // Invariant: the full view's bar holds the one switcher, reading the plugin; the sidebar title goes static.
+  it('in the full view the bar adds its title switcher to the sidebar\'s button', async () => {
+    // Invariant: the full view's bar holds a title switcher reading the plugin, beside the sidebar's permanent Apps button; the sidebar title stays static.
     await mountApp();
     await pickApp('beta');
     expect(mode(), 'fixture check: full').toBe('full');
     expectInPane('full', 'Beta');
   });
 
-  it('in split it is the bar\'s', async () => {
-    // Invariant: the split's bar holds the one switcher, reading the docked plugin.
+  it('in split the bar adds its title switcher to the sidebar\'s button', async () => {
+    // Invariant: the split's bar holds a title switcher reading the docked plugin, beside the sidebar's Apps button.
     await mountApp();
     await dockSplit('alpha');
     expect(mode(), 'fixture check: split').toBe('split');
     expectInPane('split', 'Alpha');
   });
 
-  it('in the rail it is the sidebar\'s, and the hidden bar keeps a plain title', async () => {
-    // Invariant: the rail's section is inert and invisible, so the switcher goes back to the sidebar, which still reads the docked plugin.
+  it('in the rail the sidebar holds the Apps button and its title stays static, with the docked plugin checked', async () => {
+    // Invariant: the rail's section is inert and invisible, so only the sidebar's button shows; its title is never retitled to the docked plugin, and the button checks the same entry the bar did.
     await mountApp();
     await dockSplit('alpha');
     await pressColumn('Collapse plugin dock');
     expect(mode(), 'fixture check: rail').toBe('rail');
     expect(placement(), 'rail').toEqual(['sidebar']);
-    expect(switchers()[0]?.textContent ?? '', 'the sidebar\'s switcher reads the docked plugin').toContain('Alpha');
+    const h1 = sidebar().querySelector('h1')!;
+    expect(h1.textContent, 'the sidebar title reads the app name').toBe('Code Conductor');
+    expect(h1.textContent, 'never the docked plugin').not.toContain('Alpha');
+    expect(h1.querySelector('button'), 'the title holds no button').toBeNull();
     expect(paneH1s(), 'the bar\'s title is a plain heading').toEqual(['Alpha']);
+    expect(await checkedNow({ from: 'sidebar' }), 'the button checks the docked plugin').toEqual(['alpha']);
   });
 
-  it('in a split too narrow to fit (shown full) it is the bar\'s', async () => {
+  it('in a split too narrow to fit (shown full) the bar holds a title switcher', async () => {
     // Invariant: the placement follows the mode, not the measured width: a forced-full split is a pane state.
     stubResizeObserver();
     await mountApp();
@@ -160,8 +165,8 @@ describe('one switcher, by layout state, on desktop', () => {
     expectInPane('forced full', 'Alpha');
   });
 
-  it('with Commits covering a split it is the sidebar\'s', async () => {
-    // Invariant: a view that hides the column takes the switcher back to the sidebar.
+  it('with Commits covering a split only the sidebar\'s button shows', async () => {
+    // Invariant: a view that hides the column takes the title switcher away and leaves the sidebar's Apps button.
     await mountApp();
     await dockSplit('alpha');
     await act(async () => { openCommits('p'); });
@@ -172,7 +177,7 @@ describe('one switcher, by layout state, on desktop', () => {
   });
 });
 
-describe('one switcher, by layout state, on a phone', () => {
+describe('the switchers, by layout state, on a phone', () => {
   let prev = { width: 0, height: 0 };
   beforeEach(() => {
     prev = { width: window.innerWidth, height: window.innerHeight };
@@ -180,22 +185,22 @@ describe('one switcher, by layout state, on a phone', () => {
   });
   afterEach(() => { happyDOM().setViewport(prev); });
 
-  it('on a session the open drawer holds the only one, the CSS-hidden desktop aside none', async () => {
-    // Invariant: below md the hidden-mode switcher is the drawer's alone.
+  it('on a session the open drawer holds the only Apps button, the CSS-hidden desktop aside none', async () => {
+    // Invariant: below md the Apps button is the open drawer's alone; a closed drawer is unmounted.
     await mountApp();
     expect(placement(), 'drawer closed: no switcher in the page').toEqual([]);
     await openDrawer();
     expect(placement(), 'drawer open').toEqual(['drawer']);
   });
 
-  it('in the full view the bar holds it, and opening the drawer adds none: its title is static', async () => {
-    // Invariant: the phone's full view puts the switcher in the bar, and the drawer then reads a static "Code Conductor".
+  it('in the full view the bar holds the title switcher, and the open drawer adds its Apps button under a static title', async () => {
+    // Invariant: the phone's full view puts the title switcher in the bar; the drawer, once open, holds the Apps button and reads a static "Code Conductor".
     await mountApp();
     await go('#plugin/beta/');
     expect(mode(), 'fixture check: full').toBe('full');
     expect(placement(), 'full').toEqual(['pane']);
     await openDrawer();
-    expect(placement(), 'full, the drawer open').toEqual(['pane']);
+    expect(placement(), 'full, the drawer open').toEqual(['drawer', 'pane']);
     expect(h1s(drawer()!), 'the drawer\'s title').toEqual(['Code Conductor']);
   });
 
@@ -273,12 +278,103 @@ describe('a pick from the bar', () => {
   });
 });
 
+describe('a pick from the sidebar button', () => {
+  const fromSidebar = { from: 'sidebar' } as const;
+
+  it('in split swaps the docked plugin and stays split, with no route or history change', async () => {
+    // Invariant: the button's pick is selectApp as the bar's is: in split only the dock selection changes.
+    await mountApp();
+    await dockSplit('alpha');
+    const hash = location.hash;
+    const length = history.length;
+    await pickApp('beta', fromSidebar);
+    expect(mode()).toBe('split');
+    expect(dockStore.get().id).toBe('beta');
+    expect(location.hash).toBe(hash);
+    expect(history.length).toBe(length);
+  });
+
+  it('in the rail expands to a split on the picked plugin', async () => {
+    // Invariant: a pick from the rail's only switcher un-collapses the column onto the picked plugin, route untouched.
+    await mountApp();
+    await dockSplit('alpha');
+    await pressColumn('Collapse plugin dock');
+    const hash = location.hash;
+    await pickApp('beta', fromSidebar);
+    expect(mode()).toBe('split');
+    expect(dockStore.get().id).toBe('beta');
+    expect(location.hash).toBe(hash);
+  });
+
+  it('in the full view opens the picked plugin full, replacing the entry', async () => {
+    // Invariant: a button pick in full stays full and costs no history entry.
+    await mountApp();
+    await pickApp('alpha');
+    const length = history.length;
+    await pickApp('beta', fromSidebar);
+    expect(location.hash).toBe('#plugin/beta/');
+    expect(mode()).toBe('full');
+    expect(history.length).toBe(length);
+  });
+
+  it('Conductor ends the split and keeps the remembered mode', async () => {
+    // Invariant: the button's Conductor is exitToConductor: nothing docked, the session's anchor, the remembered mode untouched.
+    await mountApp();
+    await dockSplit('alpha');
+    const remembered = dockStore.get().mode;
+    await pickApp('conductor', fromSidebar);
+    expect(mode()).toBe('hidden');
+    expect(location.hash).toBe(ANCHOR);
+    expect(dockStore.get().id).toBeNull();
+    expect(dockStore.get().mode).toBe(remembered);
+  });
+
+  it('Conductor leaves the full view for the session and keeps the remembered mode', async () => {
+    // Invariant: the button's Conductor leaves the full view for the active session's anchor.
+    await mountApp();
+    await pickApp('beta');
+    const remembered = dockStore.get().mode;
+    await pickApp('conductor', fromSidebar);
+    expect(mode()).toBe('hidden');
+    expect(location.hash).toBe(ANCHOR);
+    expect(dockStore.get().id).toBeNull();
+    expect(dockStore.get().mode).toBe(remembered);
+  });
+
+  it('picking the checked entry changes nothing', async () => {
+    // Invariant: the already-shown plugin's entry is a no-op, as in the bar.
+    await mountApp();
+    await dockSplit('alpha');
+    const hash = location.hash;
+    const length = history.length;
+    await pickApp('alpha', fromSidebar);
+    expect(mode()).toBe('split');
+    expect(dockStore.get().id).toBe('alpha');
+    expect(location.hash).toBe(hash);
+    expect(history.length).toBe(length);
+  });
+
+  it.each([
+    ['split', async () => { await dockSplit('alpha'); }, ['alpha']],
+    ['the full view', async () => { await pickApp('beta'); }, ['beta']],
+    ['the rail', async () => { await dockSplit('alpha'); await pressColumn('Collapse plugin dock'); }, ['alpha']],
+    ['an unlisted plugin\'s full view', async () => { await go('#plugin/zeta/'); }, ['conductor']],
+  ] as const)('in %s its checked entry is the bar\'s', async (_state, setup, want) => {
+    // Invariant: both entry points read one shownApp: the button checks what the bar checks (the bar's menu is absent in the rail, where the button's is the reference).
+    await mountApp();
+    await setup();
+    expect(await checkedNow({ from: 'sidebar' })).toEqual(want);
+    if (paneSwitcher()) expect(await checkedNow({ from: 'title' })).toEqual(want);
+  });
+});
+
 describe('nothing listed', () => {
-  it('on a session there is no switcher and the sidebar title is plain', async () => {
-    // Invariant: with no listed app neither slot renders a switcher.
+  it('on a session there is no Apps button or title switcher and the sidebar title is plain', async () => {
+    // Invariant: with no listed app neither family renders: no Apps button, no title switcher.
     net.catalog = [];
     await mountApp();
     expect(placement()).toEqual([]);
+    expect(sidebar().querySelector('[aria-label="Switch app"]'), 'no Apps button').toBeNull();
     expect(h1s(sidebar())).toEqual(['Code Conductor']);
   });
 
@@ -308,7 +404,7 @@ describe('nothing listed', () => {
 
 describe('the bar\'s switcher', () => {
   it('the catalog is read once at boot by the plugin column, and not again on entering the full view, docking or opening the phone drawer', async () => {
-    // Invariant: the plugin column reads /api/plugins once on mount (whatever plugin changes were announced before it), and no switcher copy reads it: not the bar's, not the sidebar's, not the drawer's.
+    // Invariant: the plugin column reads /api/plugins once on mount (whatever plugin changes were announced before it), and no switcher copy reads it: not the bar's, not the sidebar's Apps button, not the drawer's.
     await mountApp();
     const reads = () => net.calls.filter((c) => c === 'GET /api/plugins').length;
     expect(reads(), 'boot').toBe(1);
@@ -339,7 +435,7 @@ describe('the bar\'s switcher', () => {
     await mountApp();
     await go('#plugin/zeta/');
     expect(mode(), 'fixture check: full').toBe('full');
-    expect(placement(), 'one switcher, in the bar').toEqual(['pane']);
+    expect(placement(), 'the bar\'s switcher and the sidebar\'s button').toEqual(['pane', 'sidebar']);
     expect(paneSwitcher()?.textContent ?? '').toContain('zeta');
     const menu = await openBarSwitcher();
     expect(checkedApps(menu)).toEqual(['conductor']);

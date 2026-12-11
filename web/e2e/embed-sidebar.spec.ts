@@ -99,6 +99,15 @@ for (const width of [220, 300, 560]) for (const variant of PAGES) {
         expect(lb.x + lb.width, 'the label ends before the menu button').toBeLessThanOrEqual(mb.x);
         expect(Math.abs(lb.y + lb.height / 2 - (mb.y + mb.height / 2)), 'the label is level with the menu button').toBeLessThanOrEqual(1);
       }
+      if (variant.search.includes('hostViews')) {
+        await expect(f.getByRole('button', { name: 'Switch app', exact: true }), 'exactly one Switch app button').toHaveCount(1);
+        const h1 = f.getByRole('heading', { level: 1 });
+        await expect(h1, 'the title is static').toHaveText('Code Conductor');
+        await expect(h1.locator('button'), 'the title holds no button').toHaveCount(0);
+        const hb = (await h1.boundingBox())!;
+        const mark = (await h1.locator('svg').first().boundingBox())!;
+        expect(mark.x >= hb.x - 0.5 && mark.x + mark.width <= hb.x + hb.width + 0.5, 'the wordmark lies inside the title box (scaled, not cut)').toBe(true);
+      }
       if (width === 220) {
         const bad = await violations(frame, true, '[data-sidebar]');
         expect(bad, bad.join('\n')).toEqual([]);

@@ -1,6 +1,6 @@
-// The plugin column's mode rules and the plugin on screen, one per test, the split limit at its boundary, and where the app switcher shows.
+// The plugin column's mode rules and the plugin on screen, one per test, the split limit at its boundary, and where the app switchers show.
 import { describe, expect, it } from 'vitest';
-import { canCollapseFullView, canSplit, DOCK_PANEL_MIN_WIDTH, DOCK_TRANSCRIPT_MIN_WIDTH, dockLayout, type DockMode, maxPanel, shownApp, switcherSlot } from './dockLayout';
+import { canCollapseFullView, canSplit, DOCK_PANEL_MIN_WIDTH, DOCK_TRANSCRIPT_MIN_WIDTH, dockLayout, type DockMode, maxPanel, shownApp, switcherSlots } from './dockLayout';
 
 /** The narrowest main row a split fits in. */
 const SPLIT_MIN_ROW = DOCK_PANEL_MIN_WIDTH + DOCK_TRANSCRIPT_MIN_WIDTH;
@@ -149,31 +149,31 @@ describe('shownApp', () => {
   });
 });
 
-describe('switcherSlot', () => {
+describe('switcherSlots', () => {
   it.each([
-    ['hidden', true, false, 'sidebar'],
-    ['hidden', false, false, 'drawer'],
-    ['rail', true, false, 'sidebar'],
-    ['rail', false, false, 'drawer'],
-    ['split', true, false, 'pane'],
-    ['split', false, false, 'pane'],
-    ['full', true, false, 'pane'],
-    ['full', false, false, 'pane'],
-    ['hidden', true, true, 'header'],
-    ['hidden', false, true, 'header'],
-    ['rail', true, true, 'header'],
-    ['rail', false, true, 'header'],
-    ['split', true, true, 'pane'],
-    ['split', false, true, 'pane'],
-    ['full', true, true, 'pane'],
-    ['full', false, true, 'pane'],
-  ] as const)('%s on desktop=%s sidebarless=%s shows it in the %s', (mode, desktop, sidebarless, slot) => {
-    // Invariant: the switcher is in the pane exactly when the column's bar is reachable and shows a plugin (split or full); else, with a sidebar, the current breakpoint's sidebar copy, and with none, the session header's title.
-    expect(switcherSlot(mode, desktop, sidebarless)).toBe(slot);
+    ['hidden', true, false, ['sidebar']],
+    ['hidden', false, false, ['drawer']],
+    ['rail', true, false, ['sidebar']],
+    ['rail', false, false, ['drawer']],
+    ['split', true, false, ['pane', 'sidebar']],
+    ['split', false, false, ['pane', 'drawer']],
+    ['full', true, false, ['pane', 'sidebar']],
+    ['full', false, false, ['pane', 'drawer']],
+    ['hidden', true, true, ['header']],
+    ['hidden', false, true, ['header']],
+    ['rail', true, true, ['header']],
+    ['rail', false, true, ['header']],
+    ['split', true, true, ['pane']],
+    ['split', false, true, ['pane']],
+    ['full', true, true, ['pane']],
+    ['full', false, true, ['pane']],
+  ] as const)('%s on desktop=%s sidebarless=%s renders %j', (mode, desktop, sidebarless, slots) => {
+    // Invariant: the slot set is the title switcher (the pane at split or full; the header with no sidebar otherwise; none beside a sidebar) plus, whenever a sidebar mounts, the Apps button of the current breakpoint.
+    expect(switcherSlots(mode, desktop, sidebarless)).toEqual(slots);
   });
 
-  it('every dockLayout input places it in one slot whatever room the main row leaves: never in the desktop sidebar below md, never in the header with a sidebar, never in a sidebar slot without one', () => {
-    // Invariant: the placement never depends on the measured width (so the published mode is enough), a phone never places it in the CSS-hidden aside, and the header slot exists exactly where no sidebar can mount and the bar shows no plugin.
+  it('every dockLayout input gives one slot set whatever room the main row leaves, with the title and button families kept apart', () => {
+    // Invariant: the placement never depends on the measured width; exactly one sidebar slot renders iff a sidebar mounts (the drawer below md, never the CSS-hidden desktop aside); the pane renders iff split or full; the header iff no sidebar and no pane; never both title slots.
     const ids = [null, 'alpha', 'gone'] as const;
     const rooms = [null, SPLIT_MIN_ROW - 1, 1100] as const;
     const modes = new Set<DockMode>();
@@ -186,16 +186,17 @@ describe('switcherSlot', () => {
                 const placed = rooms.map((available) => {
                   const { mode } = dockLayout(input({ view, routePluginId, dockId, collapsed, desktop, available }));
                   modes.add(mode);
-                  return { mode, slot: switcherSlot(mode, desktop, sidebarless) };
+                  return { mode, slots: switcherSlots(mode, desktop, sidebarless) };
                 });
-                const slots = new Set(placed.map((p) => p.slot));
                 const where = JSON.stringify({ view, routePluginId, dockId, collapsed, desktop, sidebarless });
-                expect(slots.size, `one slot for every room: ${where}`).toBe(1);
-                if (!desktop) expect(slots.has('sidebar'), `below md never the desktop sidebar: ${where}`).toBe(false);
-                for (const { mode, slot } of placed) {
+                expect(new Set(placed.map((p) => p.slots.join())).size, `one slot set for every room: ${where}`).toBe(1);
+                for (const { mode, slots } of placed) {
                   const barShows = mode === 'split' || mode === 'full';
-                  expect(slot === 'header', `header iff sidebarless and the bar shows no plugin: ${where}`).toBe(sidebarless && !barShows);
-                  if (sidebarless) expect(['sidebar', 'drawer'].includes(slot), `no sidebar slot without a sidebar: ${where}`).toBe(false);
+                  const sidebarSlots = slots.filter((x) => x === 'sidebar' || x === 'drawer');
+                  expect(sidebarSlots, `one sidebar slot iff a sidebar mounts, the drawer below md: ${where}`).toEqual(sidebarless ? [] : [desktop ? 'sidebar' : 'drawer']);
+                  expect(slots.includes('pane'), `pane iff the bar shows a plugin: ${where}`).toBe(barShows);
+                  expect(slots.includes('header'), `header iff no sidebar and no pane: ${where}`).toBe(sidebarless && !barShows);
+                  expect(slots.includes('pane') && slots.includes('header'), `never two title switchers: ${where}`).toBe(false);
                 }
               }
     expect([...modes].sort(), 'fixture check: the sweep reaches every mode').toEqual(['full', 'hidden', 'rail', 'split']);

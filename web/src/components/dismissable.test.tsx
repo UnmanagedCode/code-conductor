@@ -18,7 +18,7 @@ vi.mock('@/app/sessionActions', () => ({
 vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
 
 const { AppSidebar } = await import('@/features/sidebar/AppSidebar');
-const { AppSwitcher } = await import('@/features/views/AppSwitcher');
+const { AppsButton } = await import('@/features/views/AppSwitcher');
 const { catalogStore } = await import('@/features/views/plugins');
 const { UsageChip } = await import('@/features/session/UsageChip');
 const { SessionHeader } = await import('@/features/session/SessionHeader');
@@ -83,11 +83,11 @@ describe('popovers and menus dismiss on an outside press and on Escape', () => {
     });
   });
 
-  it('a modal dropdown menu (the app switcher)', async () => {
-    // Invariant: the Conductor / plugin switcher closes on a press outside and on Escape.
+  it('a modal dropdown menu (the sidebar\'s Apps button)', async () => {
+    // Invariant: the sidebar's Conductor / plugin Apps menu closes on a press outside and on Escape.
     catalogStore.set({ apps: [{ id: 'fake-plugin', name: 'Fake', enabled: true, hasFrontend: true }] });
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ rows: [{ id: 'fake-plugin', name: 'Fake', enabled: true, hasFrontend: true }] }) })));
-    wrap(<AppSwitcher slot="sidebar" title="Code Conductor" fallback={null} />);
+    wrap(<AppsButton slot="sidebar" />);
     const trigger = () => screen.getByRole('button', { name: 'Switch app' });
     await settle();
     await dismissesOnOutsidePressAndEscape({

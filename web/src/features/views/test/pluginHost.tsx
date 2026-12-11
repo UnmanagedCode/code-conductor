@@ -206,24 +206,42 @@ export function emitWidth(px: number) {
   });
 }
 
-// ── the app switcher (a Radix DropdownMenu: the plugin column's bar, the sidebar, the drawer, or in focus mode a top-level session's title, the `header` slot) ──
+// ── the app switchers (Radix DropdownMenus in two families: the title switcher, the plugin column's bar (`pane`) or in focus mode a top-level session's title (`header`); and the sidebar's Apps button, in the desktop column or the phone drawer) ──
 
 /** The sidebar column outside the phone drawer. */
 export const sidebar = () => [...document.querySelectorAll('[data-sidebar]')].find((e) => !e.closest('[data-slot="sheet-content"]')) as HTMLElement;
-/** The one app switcher's trigger wherever it shows, CSS-hidden copies counted (happy-dom applies no stylesheet); asserts there is at most one. */
-export const switcher = () => {
-  const all = document.querySelectorAll<HTMLElement>('[data-app-switcher]');
-  expect(all.length, 'at most one app switcher in the page').toBeLessThanOrEqual(1);
+/** Every switcher trigger in the page, CSS-hidden copies counted (happy-dom applies no stylesheet). */
+const triggers = () => [...document.querySelectorAll<HTMLElement>('[data-app-switcher]')];
+/** The sidebar's Apps button (the desktop column's or the open drawer's), or null; asserts there is at most one in the page. */
+export const sidebarApps = () => {
+  const all = triggers().filter((t) => t.closest('[data-sidebar]'));
+  expect(all.length, 'at most one sidebar Apps button in the page').toBeLessThanOrEqual(1);
   return all[0] ?? null;
 };
+/** The title switcher (the bar's or the focus session header's), or null; asserts there is at most one in the page. */
+export const titleSwitcher = () => {
+  const all = triggers().filter((t) => !t.closest('[data-sidebar]'));
+  expect(all.length, 'at most one title switcher in the page').toBeLessThanOrEqual(1);
+  return all[0] ?? null;
+};
+/** The app switcher's trigger wherever it shows: the title switcher if there is one, else the sidebar's Apps button. Asserts at most one of each family. */
+export const switcher = () => {
+  const title = titleSwitcher();
+  const button = sidebarApps();
+  return title ?? button;
+};
 
-/** Opens the switcher's menu (focus + ArrowDown, as Radix opens on a keyboard press) and returns it, wherever the one switcher shows (the bar, the sidebar, the drawer, or in focus mode a top-level session's title); with none in the page it opens the drawer first (a phone's switcher on a session lives there). While it is open Radix hides the rest from role queries. */
-export async function openSwitcher(): Promise<HTMLElement> {
-  if (!switcher() && !uiStore.get().sidebarOpen) {
+/** Which family a trigger is taken from: the sidebar's Apps button, or the title switcher; unset, the title switcher if any. */
+export type SwitcherFrom = { from?: 'sidebar' | 'title' };
+const triggerFrom = (o?: SwitcherFrom) => (o?.from === 'sidebar' ? sidebarApps() : o?.from === 'title' ? titleSwitcher() : switcher());
+
+/** Opens a switcher's menu (focus + ArrowDown, as Radix opens on a keyboard press) and returns it. Unset `from` takes the title switcher, else the Apps button; with the wanted trigger absent from the page it opens the drawer first (a phone's Apps button on a session lives there). While it is open Radix hides the rest from role queries. */
+export async function openSwitcher(o?: SwitcherFrom): Promise<HTMLElement> {
+  if (!triggerFrom(o) && o?.from !== 'title' && !uiStore.get().sidebarOpen) {
     await act(async () => { uiStore.set({ sidebarOpen: true }); });
     await settle();
   }
-  const trigger = switcher();
+  const trigger = triggerFrom(o);
   expect(trigger, 'the app switcher').not.toBeNull();
   await act(async () => { trigger!.focus(); fireEvent.keyDown(trigger!, { key: 'ArrowDown' }); });
   await settle();
@@ -240,15 +258,15 @@ export const entryId = (e: HTMLElement) => e.getAttribute('data-app-id') ?? 'con
 /** The ids of the entries marked current. */
 export const checkedApps = (menu: HTMLElement) => switcherEntries(menu).filter((e) => e.getAttribute('aria-checked') === 'true').map(entryId);
 /** The ids of the checked entries, read by opening and closing the menu. */
-export async function checkedNow(): Promise<string[]> {
-  const menu = await openSwitcher();
+export async function checkedNow(o?: SwitcherFrom): Promise<string[]> {
+  const menu = await openSwitcher(o);
   const out = checkedApps(menu);
   await closeSwitcher();
   return out;
 }
-/** Picks the entry `id` ('conductor' for Conductor) from the switcher. */
-export async function pickApp(id: string) {
-  const menu = await openSwitcher();
+/** Picks the entry `id` ('conductor' for Conductor) from the switcher (`from` as for `openSwitcher`). */
+export async function pickApp(id: string, o?: SwitcherFrom) {
+  const menu = await openSwitcher(o);
   const entry = switcherEntries(menu).find((e) => entryId(e) === id);
   expect(entry, `the switcher's "${id}" entry`).toBeTruthy();
   await act(async () => { fireEvent.click(entry!); });

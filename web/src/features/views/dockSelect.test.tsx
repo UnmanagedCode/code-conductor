@@ -33,8 +33,9 @@ const WIDE = 1100;
 const GAMMA = { id: 'gamma', name: 'Gamma', enabled: true, hasFrontend: true, frontendKeepAlive: false, state: 'ready' };
 
 /** Escape, as the user presses it with nothing else open. */
+/** Escape from the page's chrome: focus on the body, as when the user last acted on the page itself (a pick from the sidebar's Apps button leaves focus on that button, outside the column, where the full view's Escape does not collapse). */
 async function escape() {
-  await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
+  await act(async () => { (document.activeElement as HTMLElement | null)?.blur(); fireEvent.keyDown(window, { key: 'Escape' }); });
   await settle();
 }
 async function select(id: string, opts: SelectOptions = {}) {

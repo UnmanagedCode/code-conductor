@@ -19,7 +19,7 @@ import { themeStore, toggleTheme } from '@/app/theme';
 import { conductStore, startConducting } from '@/features/dialogs/conduct';
 import { openAdoptProjectDialog, openNewProjectDialog, openWorkspaceDialog } from '@/features/dialogs/api';
 import { openCosts, openSettings } from '@/features/views/api';
-import { AppSwitcher } from '@/features/views/AppSwitcher';
+import { AppsButton } from '@/features/views/AppSwitcher';
 import { NotifyToggle } from '@/features/notifications/NotifyToggle';
 import { TopicSwitcher, scopeHeading } from '@/features/topics/TopicSwitcher';
 import { cn } from '@/lib/utils';
@@ -58,7 +58,7 @@ function HeaderButton({ label, onClick, children }: { label: string; onClick: ()
 }
 
 /** The header's title: the outlined wordmark, its text kept for headings and screen readers. */
-const TITLE = <><Wordmark className="mb-0.5 block h-3 w-auto" /><span className="sr-only">Code Conductor</span></>;
+const TITLE = <><Wordmark className="mb-0.5 block h-3 w-auto max-w-full" /><span className="sr-only">Code Conductor</span></>;
 
 function liveSummary(n: number) {
   if (n === 0) return 'All quiet';
@@ -113,19 +113,12 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
     >
       <div className="flex items-center gap-1 px-3 pt-[max(env(safe-area-inset-top,0px),1rem)] pb-3">
         <TopicSwitcher topics={m.topics} scope={m.scope} counts={m.counts} />
-        <AppSwitcher
-          slot={mobile ? 'drawer' : 'sidebar'}
-          title={title}
-          subtitle={subtitle}
-          className="hover:bg-sidebar-accent"
-          fallback={(
-            <div className="ml-1 min-w-0 flex-1 leading-tight">
-              <h1 className="truncate text-sm font-semibold tracking-tight">{title}</h1>
-              <div className="truncate text-[11px] text-muted-foreground">{subtitle}</div>
-            </div>
-          )}
-        />
+        <div className="ml-1 min-w-0 flex-1 leading-tight">
+          <h1 className="truncate text-sm font-semibold tracking-tight">{title}</h1>
+          <div className="truncate text-[11px] text-muted-foreground">{subtitle}</div>
+        </div>
         <NotifyToggle />
+        <AppsButton slot={mobile ? 'drawer' : 'sidebar'} />
         {!viewOnly && hostViews && (
           <HeaderButton label={route.view === 'settings' ? 'Close settings' : 'Settings'} onClick={toggleSettings}>
             <SettingsIcon />

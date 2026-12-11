@@ -20,7 +20,7 @@ vi.mock('@shared/capabilities', () => ({
   loadCapabilities: vi.fn(async () => ({ remoteSystems: true, voice: true, fuseUnion: true })),
   capabilities: () => null,
 }));
-vi.mock('@/features/views/AppSwitcher', () => ({ AppSwitcher: () => null }));
+vi.mock('@/features/views/AppSwitcher', () => ({ AppsButton: () => null }));
 vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';

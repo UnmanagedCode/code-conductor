@@ -23,7 +23,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 |---|---|---|---|
 | `view` | `sidebar` | — | selects the sidebar page |
 | `lenses` | comma list of `conductors`, `projects` | `conductors,projects` | Unknown tokens are ignored; if no valid token remains, the default applies. **One lens:** no lens tabs (the lens's name stands in their place as a plain label beside `≡`), and `/` cannot switch lens. **Projects included:** the filter bar and `/` (focus the filter) work as usual. **Both:** the page opens on the user's stored lens choice, and switching lenses is not saved. |
-| `hostViews` | `1` | off | **On:** shows the full-page destinations (Settings, Costs, commit history, the app switcher's plugin entries, plugins' ⋮ menu items), and activating one sends `openView`. **Off:** they are hidden and the header shows the plain cc title; a project or worktree row's commit-history slot keeps its width, so row text does not move. |
+| `hostViews` | `1` | off | **On:** shows the full-page destinations (Settings, Costs, commit history, the header's **Switch app** button (the Apps menu's plugin entries), plugins' ⋮ menu items), and activating one sends `openView`. **Off:** they are hidden and the header shows the plain cc title and no **Switch app** button; a project or worktree row's commit-history slot keeps its width, so row text does not move. |
 | `themeToggle` | `0` | on | `0` hides cc's light/dark toggle. |
 
 **Page options (both pages)** (other values fall back to the default):

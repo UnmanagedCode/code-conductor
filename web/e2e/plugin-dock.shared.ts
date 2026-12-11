@@ -586,29 +586,35 @@ async function barFits(page: Page, what: string, labels: string[]) {
 }
 
 export async function barSwitcherFitsFlow({ page, cc }: Args): Promise<void> {
-  // Invariant: the one switcher never squeezes or covers the strip's controls, even with a long name at the dock's floor, and the page holds one switcher in every mode.
+  // Invariant: the bar's switcher never squeezes or covers the strip's controls, even with a long name at the dock's floor; the sidebar holds one Switch app button in every mode, the strip's switcher joins it in split and full only, and the sidebar title stays static.
   desktopOnly();
   await longLabel(page);
   await onSession(page, cc, 'bar-switcher');
-  const switchers = page.locator('[data-app-switcher]');
-  await expect(switchers, 'hidden: one switcher').toHaveCount(1);
+  const sidebarButton = desktopSidebar(page).locator('[data-app-switcher]');
+  const barSwitchers = column(page).locator('[data-app-switcher]');
+  await expect(sidebarButton, 'hidden: one sidebar button').toHaveCount(1);
+  await expect(barSwitchers, 'hidden: none in the strip').toHaveCount(0);
 
   await dockSplit(page, PLAIN);
   await dragHandle(page, DOCK_PANEL_DEFAULT_WIDTH);
   await expect(handle(page), 'fixture check: docked at the floor').toHaveAttribute('aria-valuenow', String(DOCK_PANEL_MIN_WIDTH));
-  await expect(switchers, 'split: one switcher').toHaveCount(1);
+  await expect(sidebarButton, 'split: one sidebar button').toHaveCount(1);
+  await expect(barSwitchers, 'split: one in the strip').toHaveCount(1);
   await barFits(page, 'split at the floor', ['Expand to full view', 'Collapse plugin dock']);
 
   await header(page).getByRole('button', { name: 'Collapse plugin dock', exact: true }).click();
   await expect(column(page)).toHaveAttribute('data-dock-mode', 'rail');
-  await expect(switchers, 'rail: one switcher').toHaveCount(1);
-  await expect(desktopSidebar(page).getByRole('button', { name: 'Switch app' }), 'rail: it is the sidebar\'s').toBeVisible();
+  await expect(sidebarButton, 'rail: one sidebar button').toHaveCount(1);
+  await expect(barSwitchers, 'rail: none in the strip').toHaveCount(0);
+  await expect(desktopSidebar(page).getByRole('button', { name: 'Switch app' }), 'rail: the sidebar\'s button shows').toBeVisible();
+  await expect(desktopSidebar(page).getByRole('heading', { level: 1 }), 'rail: the sidebar title is static').toHaveText('Code Conductor');
   await column(page).getByRole('button', { name: 'Expand plugin dock', exact: true }).click();
   await expect(column(page)).toHaveAttribute('data-dock-mode', 'split');
 
   await toggle(page, 'Expand to full view').click();
   await expect(column(page)).toHaveAttribute('data-dock-mode', 'full');
-  await expect(switchers, 'full: one switcher').toHaveCount(1);
+  await expect(sidebarButton, 'full: one sidebar button').toHaveCount(1);
+  await expect(barSwitchers, 'full: one in the strip').toHaveCount(1);
   await barFits(page, 'full', ['Dock to side', 'Collapse plugin dock']);
 }
 

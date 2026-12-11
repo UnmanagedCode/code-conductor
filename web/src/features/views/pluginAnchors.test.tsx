@@ -38,14 +38,19 @@ beforeEach(() => {
 afterEach(() => { cleanup(); pluginFrames.leave(); vi.unstubAllGlobals(); });
 
 describe('where the plugin surfaces live', () => {
-  it('puts the app switcher in the sidebar and the plugin view in the main area, not in the sidebar', async () => {
-    // Invariant: the switcher is reachable from the sidebar header; the plugin view is a sibling of the sidebar in the main region.
+  it('puts the Apps button in the sidebar header and the plugin view in the main area, not in the sidebar', async () => {
+    // Invariant: the entry point is a header button beside a static title (not inside the h1); the plugin view is a sibling of the sidebar in the main region.
+
     catalogStore.set({ apps: APPS });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ rows: APPS }))));
     render(<App />);
     await settle();
     const sidebar = document.querySelector('[data-sidebar]') as HTMLElement;
-    expect(within(sidebar).getByRole('button', { name: 'Switch app' })).toBeTruthy();
+    const button = within(sidebar).getByRole('button', { name: 'Switch app' });
+    const h1 = sidebar.querySelector('h1')!;
+    expect(h1.textContent, 'the title is static').toBe('Code Conductor');
+    expect(h1.contains(button), 'the button is not inside the title').toBe(false);
+    expect(button.parentElement, 'a sibling control in the header row').toBe(h1.parentElement!.parentElement);
     const view = document.querySelector('[data-view="plugin"]') as HTMLElement;
     expect(view).not.toBeNull();
     expect(sidebar.contains(view)).toBe(false);

@@ -1,16 +1,18 @@
 // The switcher between Code Conductor and plugin frontends. Its menu is a filter, Conductor, then the apps
 // by section (appMenu.ts: Pinned, Recent, one group per plugin category, Other; pins and recents in appPrefs.ts).
-// One switcher shows at a time,
-// in the slot switcherSlot names for the column's mode (dockModeStore), the
-// breakpoint and whether a sidebar mounts: the plugin column's bar while it shows
-// a plugin at split or full width; else the desktop sidebar's or the phone
-// drawer's header; else, with no sidebar (focus mode), the session header's title.
+// Two families of entry point, in the slots switcherSlots names for the column's
+// mode (dockModeStore), the breakpoint and whether a sidebar mounts:
+// - the sidebar's Apps button (AppsButton), in every mode whenever a sidebar mounts:
+//   the desktop column's or the phone drawer's header;
+// - at most one title switcher: the plugin column's bar while it shows a plugin at
+//   split or full width, else, with no sidebar (focus mode), the session header's title.
 // Every other slot, and every slot until an enabled plugin contributes a frontend,
-// renders its plain title. The catalog is read by the plugin column (PluginView),
+// renders its plain title (or, for the button, nothing). The catalog is read by the plugin column (PluginView),
 // never here. A plugin with a resident (keep-alive) frame is labelled "(running)":
 // its page keeps going — possibly with the microphone open — while you're elsewhere.
 import * as React from 'react';
-import { ChevronDownIcon, ChevronsUpDownIcon, PinIcon } from 'lucide-react';
+import { ChevronDownIcon, ChevronsUpDownIcon, LayoutGridIcon, PinIcon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -23,8 +25,9 @@ import { useSidebarPage } from '@/state/embed';
 import { closeSidebarOnMobile } from '@/app/ui';
 import { COARSE_QUERY, useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { cn } from '@/lib/utils';
+import { Hint } from '@/features/sidebar/rows';
 import { appLabel, catalogStore, pluginFrames, residentSignal, RESIDENT_SUFFIX, type PluginRow } from './plugins';
-import { shownApp, switcherSlot, type SwitcherSlot } from './dockLayout';
+import { shownApp, switcherSlots, type SwitcherSlot } from './dockLayout';
 import { closeToConductor, dockModeStore, dockStore, selectApp } from './dock';
 import { PluginIcon } from './PluginIcon';
 import { buildAppMenu } from './appMenu';
@@ -41,7 +44,7 @@ export function exitToConductor() {
 
 type Switcher = { apps: PluginRow[]; current: PluginRow | null; currentId: string | null; live: Set<string>; desktop: boolean };
 
-/** The switcher's state while `slot` is the one switcher's slot and a plugin contributes a frontend, else null. */
+/** The switcher's state while `slot` is one of the slots that render a switcher and a plugin contributes a frontend, else null. */
 function useSwitcher(slot: SwitcherSlot): Switcher | null {
   const apps = useStore(catalogStore, (s) => s.apps);
   const route = useRoute();
@@ -53,7 +56,7 @@ function useSwitcher(slot: SwitcherSlot): Switcher | null {
   useSignal(residentSignal);
   // The sidebar page lists the plugins' entries only when it hands full-page destinations to the host; nothing is shown or docked in it, so no entry is checked.
   if (page) return apps.length && page.hostViews && slot === 'sidebar' ? { apps, current: null, currentId: null, live: new Set(), desktop } : null;
-  if (!apps.length || switcherSlot(mode, desktop, sidebarless) !== slot) return null;
+  if (!apps.length || !switcherSlots(mode, desktop, sidebarless).includes(slot)) return null;
   const currentId = shownApp({ desktop, view: route.view, routePluginId: route.pluginId, catalogIds: apps.map((p) => p.id), dockId });
   return { apps, current: apps.find((p) => p.id === currentId) ?? null, currentId, live: new Set(pluginFrames.residentIds()), desktop };
 }
@@ -181,17 +184,18 @@ function AppsMenuBody({ s, filterRef }: { s: Switcher; filterRef: React.RefObjec
 }
 
 /** The dropdown around a trigger `children`: the filter, Conductor, then the apps by section. */
-function SwitcherMenu({ s, open, onOpenChange, triggerProps, children }: {
-  s: Switcher; open?: boolean; onOpenChange?: (open: boolean) => void;
+function SwitcherMenu({ s, align = 'start', hint, open, onOpenChange, triggerProps, children }: {
+  s: Switcher; align?: 'start' | 'end'; /** A tooltip on the trigger. */ hint?: string; open?: boolean; onOpenChange?: (open: boolean) => void;
   triggerProps?: React.ComponentProps<typeof DropdownMenuTrigger>; children: React.ReactNode;
 }) {
   const filterRef = React.useRef<HTMLInputElement>(null);
   const coarse = useMediaQuery(COARSE_QUERY);
+  const trigger = <DropdownMenuTrigger asChild {...triggerProps}>{children}</DropdownMenuTrigger>;
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild {...triggerProps}>{children}</DropdownMenuTrigger>
+      {hint ? <Hint label={hint}>{trigger}</Hint> : trigger}
       <DropdownMenuContent
-        align="start"
+        align={align}
         className="w-56 max-w-(--radix-dropdown-menu-content-available-width) pt-0"
         // No top padding: the filter's sticky wrapper brings its own, so it covers the whole strip above the filter while content scrolls.
         // A touch device keeps Radix's focus on the content: focusing the filter would raise the on-screen keyboard. Focus moves inside the content, so the trap still arms.
@@ -203,9 +207,9 @@ function SwitcherMenu({ s, open, onOpenChange, triggerProps, children }: {
   );
 }
 
-/** The Conductor ↔ plugin dropdown in `slot` while it is the one switcher's slot and a plugin contributes a frontend, else `fallback` (the slot's plain title). */
-export function AppSwitcher({ slot, title, subtitle, fallback, className }: {
-  slot: SwitcherSlot; title: React.ReactNode; subtitle?: React.ReactNode; fallback: React.ReactNode; className?: string;
+/** The Conductor ↔ plugin dropdown as a title in the column's bar (the `pane` slot) while it is a switcher slot and a plugin contributes a frontend, else `fallback` (the plain title). */
+export function AppSwitcher({ slot, title, fallback, className }: {
+  slot: 'pane'; title: React.ReactNode; fallback: React.ReactNode; className?: string;
 }) {
   const s = useSwitcher(slot);
   if (!s) return <>{fallback}</>;
@@ -219,10 +223,22 @@ export function AppSwitcher({ slot, title, subtitle, fallback, className }: {
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold tracking-tight">{s.current ? appLabel(s.current) : title}</span>
-          {subtitle && <span className="block truncate text-[11px] text-muted-foreground">{subtitle}</span>}
         </span>
         <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
+    </SwitcherMenu>
+  );
+}
+
+/** The sidebar header's Apps button (the `sidebar` or `drawer` slot): the same menu, in every dock state, while a plugin contributes a frontend; nothing otherwise. Its menu opens aligned to the button's right edge, over the sidebar. */
+export function AppsButton({ slot }: { slot: 'sidebar' | 'drawer' }) {
+  const s = useSwitcher(slot);
+  if (!s) return null;
+  return (
+    <SwitcherMenu s={s} align="end" hint="Switch app">
+      <Button variant="ghost" size="icon-sm" aria-label="Switch app" data-app-switcher className="text-muted-foreground hover:text-foreground">
+        <LayoutGridIcon />
+      </Button>
     </SwitcherMenu>
   );
 }
