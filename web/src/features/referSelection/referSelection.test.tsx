@@ -1,0 +1,291 @@
+// Refer to selection as the real SessionView renders it: the button's gating, its one PUT, its dismissals, the
+// touch press race and the refusal toasts. happy-dom lays nothing out, so Range rects and the wrapper's rect are stubbed.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+
+vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: () => {}, send: vi.fn() }));
+
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { appStore } from '@/state/app';
+import { conversation } from '@/app/controller';
+import { setUiMode, setInstanceSessionLookup } from '@shared/viewOnly';
+import { setFocus } from '@shared/focus';
+import { SERVER_UNREACHABLE_MESSAGE } from '@shared/http';
+import type { Instance } from '@/state/types';
+import type { UiEvent } from '@shared/uiEvent';
+import { routeFetch, type RoutedCall } from '@/test/routeFetch';
+import { settle } from '@/test/settle';
+import { ToastHost } from '@/ui/feedback';
+import { text, tool } from '@/conversation/testkit';
+import { flush } from '@/conversation/renderModel';
+import { SessionView } from '@/features/session/SessionView';
+import { SELECTION_CHIP_TITLE } from './refer';
+
+type R = { left: number; top: number; right: number; bottom: number };
+const IN_VIEW: R[] = [{ left: 50, top: 200, right: 300, bottom: 220 }];
+const OUT_OF_VIEW: R[] = [{ left: 50, top: 5000, right: 300, bottom: 5020 }];
+let rects: R[] = IN_VIEW;
+
+const inst = (over: Partial<Instance> = {}): Instance => ({
+  id: 'A', project: 'proj-A', status: 'idle', displayStatus: 'idle', sessionId: 'sess-A', mode: 'plan',
+  model: 'claude-opus-5-5', backend: 'claude', effort: 'high', contextWindowTokens: 200_000, ...over,
+});
+function show(opts: { instance?: Instance; ended?: boolean } = {}) {
+  const i = opts.instance ?? inst();
+  appStore.set({
+    connection: 'open', everDropped: false, activeId: i.id, sidebarStatus: null, projects: [], workspaces: [], conductSessions: [],
+    conductorSpawns: {}, instances: opts.ended ? [] : [i], ended: opts.ended ? { ...i, ended: { source: 'session', worktreeName: null } } : null,
+  });
+  return render(<TooltipProvider><SessionView /><ToastHost /></TooltipProvider>);
+}
+async function feed(events: UiEvent[]) {
+  act(() => { for (const ev of events) conversation.apply(ev); });
+  await flush();
+}
+const pane = () => document.querySelector('[data-conversation]') as HTMLElement;
+const sel = () => document.getSelection()!;
+const button = () => screen.queryAllByRole('button', { name: 'Refer to selection' });
+/** The text node holding `needle` under `root`. */
+function textNode(root: Element, needle: string): Text {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (n.nodeValue?.includes(needle)) return n as Text;
+  throw new Error(`no text node with "${needle}"`);
+}
+/** Selects `needle` inside the text node that holds it. */
+async function selectWord(root: Element, needle: string) {
+  const n = textNode(root, needle);
+  const at = n.nodeValue!.indexOf(needle);
+  sel().setBaseAndExtent(n, at, n, at + needle.length);
+  await settle();
+}
+const puts = (calls: RoutedCall[]) => calls.filter((c) => c.method === 'PUT');
+
+let calls: RoutedCall[];
+beforeEach(() => {
+  rects = IN_VIEW;
+  vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(() => rects as unknown as DOMRectList);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const wrapper = !!this.querySelector(':scope > [data-conversation]');
+    return (wrapper ? { left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600, x: 0, y: 0 } : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
+  });
+  calls = routeFetch({});
+});
+afterEach(() => {
+  cleanup();
+  sel().removeAllRanges();
+  conversation.clear();
+  setUiMode('full');
+  setFocus(null);
+  setInstanceSessionLookup(null);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('Refer to selection', () => {
+  // Invariant: a selection in each kind of transcript content (prose, a code block, an expanded tool result, a sub-agent's text) shows exactly one button.
+  it('appears for a selection in prose, a code block, a tool result and a sub-agent conversation', async () => {
+    show();
+    await feed([
+      ...text('m1', 0, 'PROSE-WORDS here\n\n```\nCODE-WORDS()\n```'),
+      ...tool('m1', 1, 'tuB', 'Bash', { result: 'RESULT-WORDS' }),
+      { kind: 'tool_use_start', msgId: 'm1', blockIdx: 2, toolUseId: 'tuA', name: 'Agent' },
+      { kind: 'tool_use', msgId: 'm1', blockIdx: 2, toolUseId: 'tuA', name: 'Agent', input: { description: 'sub' } },
+      { kind: 'assistant_message', msgId: 'ms', blockIdx: 0, parentToolUseId: 'tuA', message: { content: [{ type: 'text', text: 'SUB-WORDS' }] } },
+    ]);
+    await selectWord(pane(), 'PROSE-WORDS');
+    expect(button()).toHaveLength(1);
+    await selectWord(pane(), 'CODE-WORDS');
+    expect(button()).toHaveLength(1);
+    // Open whatever is still folded: a running group may already be open, and a click would close it.
+    for (const t of ['[data-group-trigger]', '[data-tool-trigger]']) {
+      for (const el of document.querySelectorAll(t)) if (el.getAttribute('aria-expanded') === 'false') fireEvent.click(el);
+      await flush();
+    }
+    for (const d of document.querySelectorAll<HTMLDetailsElement>('[data-tool-result]')) { d.open = true; await flush(); }
+    await selectWord(pane(), 'RESULT-WORDS');
+    expect(button()).toHaveLength(1);
+    await selectWord(pane(), 'SUB-WORDS');
+    expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: a press makes one PUT to the shown session's chip route with the fixed title and the selection's exact text; the button goes, the selection stays.
+  it('a press puts the verbatim selection on that session\'s chip and leaves the selection', async () => {
+    show();
+    await feed([...text('m1', 0, 'first block'), ...text('m1', 1, 'second block')]);
+    const a = textNode(pane(), 'first block');
+    const b = textNode(pane(), 'second block');
+    sel().setBaseAndExtent(a, 6, b, 6);
+    const data = sel().toString();
+    expect(a.parentElement, 'fixture check: the selection spans two blocks').not.toBe(b.parentElement);
+    await settle();
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls).map((c) => [c.url, c.body])).toEqual([['/api/sessions/sess-A/chip', { title: SELECTION_CHIP_TITLE, data }]]);
+    expect(button()).toHaveLength(0);
+    expect(sel().toString()).toBe(data);
+  });
+
+  // Invariant: a press on a new selection sends a new PUT with the new text (the server replaces the pending chip).
+  it('a second press on a different selection sends a second PUT', async () => {
+    show();
+    await feed(text('m1', 0, 'alpha beta gamma'));
+    await selectWord(pane(), 'alpha');
+    fireEvent.click(button()[0]);
+    await settle();
+    await selectWord(pane(), 'gamma');
+    expect(button()).toHaveLength(1);
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls).map((c) => c.body.data)).toEqual(['alpha', 'gamma']);
+  });
+
+  // Invariant: after a press the same selection does not bring the button back; a changed selection does.
+  it('stays hidden for the pressed selection until its endpoints change', async () => {
+    show();
+    await feed(text('m1', 0, 'alpha beta gamma'));
+    await selectWord(pane(), 'alpha');
+    fireEvent.click(button()[0]);
+    await settle();
+    document.dispatchEvent(new Event('selectionchange'));
+    await settle();
+    expect(button()).toHaveLength(0);
+    await selectWord(pane(), 'beta');
+    expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: a collapsed or whitespace-only selection offers nothing.
+  it('is absent for a collapsed or whitespace-only selection', async () => {
+    show();
+    await feed(text('m1', 0, 'word   gap'));
+    const n = textNode(pane(), 'word');
+    sel().setBaseAndExtent(n, 2, n, 2);
+    await settle();
+    expect(button()).toHaveLength(0);
+    sel().setBaseAndExtent(n, 4, n, 7);
+    await settle();
+    expect(sel().toString().trim(), 'fixture check: whitespace only').toBe('');
+    expect(button()).toHaveLength(0);
+  });
+
+  // Invariant: a selection reaching outside the transcript (the header, the ended banner, the composer, the pinned prompt) does not count.
+  it('is absent when the selection leaves the transcript', async () => {
+    show();
+    await feed(text('m1', 0, 'inside words'));
+    const inside = textNode(pane(), 'inside');
+    const header = document.querySelector('header') ?? document.body;
+    const outsideNodes = [
+      textNode(header, 'proj-A'),
+      ...[...document.querySelectorAll('[data-pinned-prompt]')].map((p) => p.firstChild as Node),
+    ].filter(Boolean);
+    expect(outsideNodes.length, 'fixture check: something outside to select into').toBeGreaterThan(0);
+    for (const out of outsideNodes) {
+      sel().setBaseAndExtent(inside, 0, out, 0);
+      await settle();
+      expect(button()).toHaveLength(0);
+    }
+    const composerBox = document.getElementById('composer-input')!;
+    sel().setBaseAndExtent(inside, 0, composerBox, 0);
+    await settle();
+    expect(button()).toHaveLength(0);
+  });
+
+  // Invariant: a pane with no live session (ended, or an exited/crashed instance) has no button.
+  it('is absent for an ended pane and for an exited instance', async () => {
+    const r = show({ ended: true });
+    await feed(text('m1', 0, 'ended words'));
+    await selectWord(pane(), 'ended');
+    expect(button()).toHaveLength(0);
+    r.unmount();
+    conversation.clear();
+    show({ instance: inst({ status: 'exited', displayStatus: 'exited' }) });
+    await feed(text('m1', 0, 'exited words'));
+    await selectWord(pane(), 'exited');
+    expect(button()).toHaveLength(0);
+  });
+
+  // Invariant: the UI-mode rule of the Composer: none under view, none under interact for another session, shown under interact for the focused one.
+  it('follows the UI mode: absent under view and for an unfocused session under interact, shown for the focused one', async () => {
+    setInstanceSessionLookup((id) => appStore.get().instances.find((i) => i.id === id)?.sessionId ?? null);
+    setUiMode('view');
+    let r = show();
+    await feed(text('m1', 0, 'mode words'));
+    await selectWord(pane(), 'mode');
+    expect(button()).toHaveLength(0);
+    r.unmount();
+    setUiMode('interact');
+    setFocus({ sessionId: 'sess-other' });
+    r = show();
+    await selectWord(pane(), 'mode');
+    expect(button()).toHaveLength(0);
+    r.unmount();
+    setFocus({ sessionId: 'sess-A' });
+    show();
+    await selectWord(pane(), 'mode');
+    expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: while a mouse button is held the button stays hidden; releasing it shows the button for the selection made.
+  it('waits for the mouse button to come up', async () => {
+    show();
+    await feed(text('m1', 0, 'drag words here'));
+    fireEvent.pointerDown(pane(), { pointerType: 'mouse' });
+    await selectWord(pane(), 'drag');
+    expect(button()).toHaveLength(0);
+    fireEvent.pointerUp(pane(), { pointerType: 'mouse' });
+    await settle();
+    expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: clearing the selection removes the button; so does the selection scrolling out of the pane, and scrolling back restores it.
+  it('dismisses on a cleared selection and on scrolling the selection out of view, and returns with it', async () => {
+    show();
+    await feed(text('m1', 0, 'scroll words here'));
+    await selectWord(pane(), 'scroll');
+    expect(button()).toHaveLength(1);
+    rects = OUT_OF_VIEW;
+    fireEvent.scroll(pane());
+    await settle();
+    expect(button()).toHaveLength(0);
+    rects = IN_VIEW;
+    fireEvent.scroll(pane());
+    await settle();
+    expect(button()).toHaveLength(1);
+    sel().removeAllRanges();
+    await settle();
+    expect(button()).toHaveLength(0);
+  });
+
+  // Invariant: a touch press that clears the selection before its click neither unmounts the button nor changes the text sent.
+  it('survives a selection cleared mid-press and sends the captured text', async () => {
+    show();
+    await feed(text('m1', 0, 'touch words here'));
+    await selectWord(pane(), 'touch');
+    fireEvent.pointerDown(button()[0], { pointerType: 'touch' });
+    sel().removeAllRanges();
+    await settle();
+    expect(button()).toHaveLength(1);
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls).map((c) => c.body.data)).toEqual(['touch']);
+  });
+
+  // Invariant: a refusal shows the server's own message in an error toast; a dead server shows the unreachable message.
+  it('shows the server message on a refusal and the unreachable message on a network failure', async () => {
+    show();
+    await feed(text('m1', 0, 'refuse words here'));
+    for (const [answer, message] of [
+      [{ status: 404, json: { code: 'SESSION_NOT_LIVE', error: "no live session 'sess-A'" } }, "no live session 'sess-A'"],
+      [{ status: 400, json: { code: 'INVALID_ARGUMENT', error: 'data is longer than the limit' } }, 'data is longer than the limit'],
+      [new TypeError('fetch failed'), SERVER_UNREACHABLE_MESSAGE],
+    ] as const) {
+      routeFetch({ 'PUT /api/sessions/sess-A/chip': () => answer });
+      sel().removeAllRanges();
+      await settle();
+      await selectWord(pane(), 'refuse');
+      fireEvent.click(button()[0]);
+      await settle();
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(screen.getAllByText('Could not refer to the selection').length).toBeGreaterThan(0);
+    }
+  });
+});

@@ -4,6 +4,8 @@
 // session drops everything, and the new session's snapshot refills it — so a
 // stale chip is never shown. The composer reads it and never clears it locally:
 // the server's `chip: null` frame (after a send or a ×) clears it on every client.
+// It also owns the client calls of the chip route (`putContextChip`, `deleteContextChip`):
+// the composer's ×, the plugin bridge and the transcript's Refer to selection share them.
 import { bus } from '@shared/ws';
 import { apiFetch } from '@shared/http';
 import type { ContextChip } from '@shared/wireRows';
@@ -35,10 +37,27 @@ export function startContextChips(): () => void {
   return () => { ac.abort(); off(); };
 }
 
+const chipUrl = (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/chip`;
+
+/** PUT the session's chip, replacing a pending one. Throws on any refusal; the server validates. */
+export function putContextChip(sessionId: string, chip: { title: unknown; data: unknown }, init?: RequestInit): Promise<unknown> {
+  return apiFetch(chipUrl(sessionId), {
+    ...init,
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: chip.title, data: chip.data }),
+  });
+}
+
+/** DELETE the session's chip, only while `rev` is the one the server holds when given. Throws on any refusal. */
+export function deleteContextChip(sessionId: string, rev?: number, init?: RequestInit): Promise<unknown> {
+  return apiFetch(`${chipUrl(sessionId)}${rev === undefined ? '' : `?rev=${rev}`}`, { ...init, method: 'DELETE' });
+}
+
 /** The ×: clears the chip only while `rev` is still the one the server holds. */
 export async function clearContextChip(sessionId: string, rev: number): Promise<void> {
   try {
-    await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/chip?rev=${rev}`, { method: 'DELETE' });
+    await deleteContextChip(sessionId, rev);
   } catch (e) {
     toast.error('Could not remove the context', e instanceof Error ? e.message : String(e));
   }

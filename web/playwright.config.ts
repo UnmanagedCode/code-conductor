@@ -32,6 +32,7 @@ export const ANDROID_SPECS = [
   'plugin-topbar.spec.ts',
   'question-preview.spec.ts',
   'reduced-motion.spec.ts',
+  'refer-selection.spec.ts',
   'session-restore.spec.ts',
   'session-submenus.spec.ts',
   'session-width.spec.ts',
