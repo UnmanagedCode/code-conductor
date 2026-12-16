@@ -92,10 +92,16 @@ describe('what the items do', () => {
   });
 
   it('Delete topic… confirms with the conductor count (live, parked and inactive), naming the inactive, and sends DELETE only on confirm', async () => {
-    // Invariant: the confirm names how many conductors move to Other and how many of them are inactive (the ones the
-    // header count leaves out); cancelling sends nothing.
-    withDoc({ topics: [A, B, C], members: { l: { topic: B.id, parked: false }, p: { topic: B.id, parked: true }, i: { topic: B.id, parked: false } } });
-    seed({ instances: [conductor('l'), conductor('p')], conductSessions: [{ sessionId: 'i', lastActivity: 1 }] });
+    // Invariant: the confirm names how many of this topic's conductors move to Other and how many of them are inactive,
+    // counting only this topic's (other topics' and Other's inactive conductors, parked or not, are left out); cancelling sends nothing.
+    withDoc({ topics: [A, B, C], members: {
+      l: { topic: B.id, parked: false }, p: { topic: B.id, parked: true }, i: { topic: B.id, parked: false },
+      ai: { topic: A.id, parked: false }, ap: { topic: A.id, parked: true },
+    } });
+    seed({
+      instances: [conductor('l'), conductor('p')],
+      conductSessions: [{ sessionId: 'i', lastActivity: 1 }, { sessionId: 'ai', lastActivity: 2 }, { sessionId: 'ap', lastActivity: 3 }, { sessionId: 'oi', lastActivity: 4 }],
+    });
     await renderSidebar();
     await pickRowMenuItem(head(B.id), MENU, 'Delete topic…');
     const confirm = screen.getByRole('dialog', { name: 'Delete topic "Beta"?' });
