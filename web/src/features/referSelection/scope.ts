@@ -21,3 +21,8 @@ export function sameRanges(a: readonly Range[], b: readonly Range[]): boolean {
     r.startContainer === b[i].startContainer && r.startOffset === b[i].startOffset
     && r.endContainer === b[i].endContainer && r.endOffset === b[i].endOffset);
 }
+
+/** The one gate for showing and pressing: `target` only while the session is eligible and is the one the target was captured for. */
+export function liveTarget<T extends { sessionId: string }>(target: T | null, eligible: boolean, sessionId: string | null): T | null {
+  return target && eligible && target.sessionId === sessionId ? target : null;
+}

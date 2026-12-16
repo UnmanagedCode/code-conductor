@@ -19,7 +19,8 @@ import { ToastHost } from '@/ui/feedback';
 import { text, tool } from '@/conversation/testkit';
 import { flush } from '@/conversation/renderModel';
 import { SessionView } from '@/features/session/SessionView';
-import { REFER_GAP_PX } from './placement';
+import { REFER_EDGE_MARGIN_PX, REFER_GAP_PX } from './placement';
+import { selectInstance } from '@/app/controller';
 
 type R = { left: number; top: number; right: number; bottom: number };
 const IN_VIEW: R[] = [{ left: 50, top: 200, right: 300, bottom: 220 }];
@@ -315,37 +316,50 @@ describe('Refer to selection', () => {
     // Centred on the line's right end (300), 120 wide, below the line's bottom (220) by the gap; minus the origin.
     expect(el.style.left).toBe(`${300 - 60 - 30}px`);
     expect(el.style.top).toBe(`${220 + REFER_GAP_PX - 40}px`);
+    // Near the wrapper's bottom nothing fits below, so the button goes above the line by its measured height (32): the top depends on it.
+    rects = [{ left: 50, top: 600, right: 300, bottom: 620 }];
+    await selectWord(pane(), 'words');
+    const flipped = button()[0];
+    expect(flipped.style.top).toBe(`${600 - REFER_GAP_PX - 32 - 40}px`);
+    expect(flipped.style.left).toBe(`${REFER_EDGE_MARGIN_PX}px`);
   });
 
-  // Invariant: a session switch with the button showing leaves no button for the session just left, and a press can never PUT to it.
-  it('after switching the active session never puts to the one left', async () => {
+  // Invariant: after the app's own session switch the left session gets no PUT: nothing is offered until a new selection, and a press then goes to the new session only.
+  it('after switching the active session the only PUT goes to the new session', async () => {
     show();
     await feed(text('m1', 0, 'switch words here'));
     await selectWord(pane(), 'switch');
-    const old = button()[0];
+    expect(button()).toHaveLength(1);
     act(() => {
-      const b = inst({ id: 'B', sessionId: 'sess-B', project: 'proj-B' });
-      appStore.set({ ...appStore.get(), activeId: 'B', instances: [inst(), b] });
+      appStore.set({ ...appStore.get(), instances: [inst(), inst({ id: 'B', sessionId: 'sess-B', project: 'proj-B' })] });
+      selectInstance('B');
     });
-    fireEvent.click(old);
     await settle();
-    for (const el of button()) fireEvent.click(el);
+    expect(button(), 'the left session\'s button is gone with its transcript').toHaveLength(0);
+    expect(puts(calls)).toEqual([]);
+    await feed(text('m2', 0, 'second session words'));
+    await selectWord(pane(), 'second');
+    fireEvent.click(button()[0]);
     await settle();
-    expect(puts(calls).every((c) => c.url === '/api/sessions/sess-B/chip')).toBe(true);
+    expect(puts(calls).map((c) => [c.url, c.body.data])).toEqual([['/api/sessions/sess-B/chip', 'second']]);
   });
 
-  // Invariant: flipping to view mode with the button showing removes it and a press on the old node sends nothing.
-  it('under a flip to view mode the button goes and a press sends nothing', async () => {
+  // Invariant: flipping to view mode removes the button and nothing is sent; returning to full mode with the selection still there offers it again and a press sends exactly one PUT.
+  it('under a flip to view mode nothing is sent, and back in full mode a press sends once', async () => {
     setInstanceSessionLookup((id) => appStore.get().instances.find((i) => i.id === id)?.sessionId ?? null);
     show();
     await feed(text('m1', 0, 'view words here'));
     await selectWord(pane(), 'view');
-    const old = button()[0];
+    expect(button()).toHaveLength(1);
     act(() => { setUiMode('view'); });
-    expect(button()).toHaveLength(0);
-    fireEvent.click(old);
     await settle();
-    expect(puts(calls)).toHaveLength(0);
+    expect(button()).toHaveLength(0);
+    expect(puts(calls)).toEqual([]);
+    act(() => { setUiMode('full'); });
+    await settle();
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls).map((c) => [c.url, c.body.data])).toEqual([['/api/sessions/sess-A/chip', 'view']]);
   });
 
   // Invariant: a qualifying selection already present when the session becomes eligible shows the button without a new selection event.

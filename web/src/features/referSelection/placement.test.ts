@@ -75,12 +75,17 @@ describe('placeReferButton', () => {
     expect(touch.top - mouse.top).toBe(REFER_TOUCH_GAP_PX - REFER_GAP_PX);
   });
 
-  // Invariant: bounds that cannot hold the button (too narrow with margins, or too short) hide it rather than place it outside.
-  it('returns null when the bounds are smaller than the button', () => {
-    const lines = [line(10, 100, 50)];
-    expect(place(lines, { bounds: { left: 0, top: 0, right: button.width + 2 * REFER_EDGE_MARGIN_PX - 1, bottom: 600 } })).toBeNull();
-    expect(place(lines, { bounds: { left: 0, top: 0, right: 400, bottom: button.height - 1 } })).toBeNull();
-    expect(place(lines, { bounds: { left: 0, top: 0, right: button.width + 2 * REFER_EDGE_MARGIN_PX, bottom: button.height + 200 } })).not.toBeNull();
+  // Invariant: bounds that cannot hold the button (too narrow with margins, or too short) hide it even with a line inside them;
+  // bounds exactly as big as the button still place it.
+  it('returns null when the bounds are smaller than the button, with a line inside them', () => {
+    const lines = [line(10, 0, 50)];
+    const narrow = (right: number): Rect => ({ left: 0, top: 0, right, bottom: 600 });
+    const short = (bottom: number): Rect => ({ left: 0, top: 0, right: 400, bottom });
+    const minWidth = button.width + 2 * REFER_EDGE_MARGIN_PX;
+    expect(place(lines, { bounds: narrow(minWidth - 1) })).toBeNull();
+    expect(place(lines, { bounds: narrow(minWidth) })).not.toBeNull();
+    expect(place(lines, { bounds: short(button.height - 1) })).toBeNull();
+    expect(place(lines, { bounds: short(button.height) })).toEqual({ left: expect.any(Number), top: 0 });
   });
 
   // Invariant: with the first line scrolled out and the last at the bottom edge, the button goes above the first VISIBLE line,

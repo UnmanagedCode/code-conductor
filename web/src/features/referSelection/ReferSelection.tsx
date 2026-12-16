@@ -8,7 +8,7 @@ import { appStore, activeInstance } from '@/state/app';
 import { useSessionViewOnly } from '@/state/viewOnly';
 import { isLiveStatus } from '@shared/conductors';
 import { REFER_EDGE_MARGIN_PX, REFER_GAP_PX, REFER_TOUCH_GAP_PX, placeReferButton, type Rect } from './placement';
-import { sameRanges, scopedSelection } from './scope';
+import { liveTarget, sameRanges, scopedSelection } from './scope';
 import { referSelection } from './refer';
 
 /** What the button was shown for: captured when it appears, so a press that clears the selection still sends it. */
@@ -126,7 +126,7 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
   }, [eligible, sessionId, pane, reposition]);
 
   // The effect's cleanup clears `target` a commit after a gate or session change: this render must not outlive it.
-  if (!target || !eligible || target.sessionId !== sessionId) return null;
+  if (!liveTarget(target, eligible, sessionId)) return null;
   return (
     <Button
       ref={btnRef}
@@ -137,9 +137,9 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
       // A desktop press keeps the selection and the focus where they are.
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
-        const t = targetRef.current;
+        const t = liveTarget(targetRef.current, eligible, sessionId);
         pressing.current = false;
-        if (!t || t.sessionId !== sessionId) return;
+        if (!t) return;
         pressed.current = t.ranges;
         setTarget(null);
         void referSelection(t.sessionId, t.text);
