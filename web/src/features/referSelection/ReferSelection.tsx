@@ -16,14 +16,26 @@ type Target = { text: string; sessionId: string; ranges: Range[]; touch: boolean
 
 const rectOf = (r: { left: number; top: number; right: number; bottom: number }): Rect => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 
-/** The wrapper's rect narrowed to the visual viewport (pinch zoom, the soft keyboard). */
-function boundsOf(wrapper: Element): Rect {
-  const w = rectOf(wrapper.getBoundingClientRect());
+/**
+ * Where the button may be: the scroll pane's content box (a classic scrollbar's track is outside it), narrowed to the
+ * visual viewport (pinch zoom, the soft keyboard) and below the sticky pinned prompt while that is shown.
+ */
+function boundsOf(pane: HTMLElement, wrapper: Element): Rect {
+  const p = rectOf(pane.getBoundingClientRect());
+  const left = p.left + pane.clientLeft;
+  const top = p.top + pane.clientTop;
   const vv = window.visualViewport;
   const v: Rect = vv
     ? { left: vv.offsetLeft, top: vv.offsetTop, right: vv.offsetLeft + vv.width, bottom: vv.offsetTop + vv.height }
     : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-  return { left: Math.max(w.left, v.left), top: Math.max(w.top, v.top), right: Math.min(w.right, v.right), bottom: Math.min(w.bottom, v.bottom) };
+  const pin = wrapper.querySelector<HTMLElement>('[data-pinned-prompt]');
+  const pinBottom = pin && !pin.hidden ? pin.getBoundingClientRect().bottom : -Infinity;
+  return {
+    left: Math.max(left, v.left),
+    top: Math.max(top, v.top, pinBottom),
+    right: Math.min(left + pane.clientWidth, v.right),
+    bottom: Math.min(top + pane.clientHeight, v.bottom),
+  };
 }
 
 export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | null> }) {
@@ -45,12 +57,13 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
   const reposition = React.useCallback(() => {
     const t = targetRef.current;
     const btn = btnRef.current;
-    const wrapper = pane.current?.parentElement;
-    if (!t || !btn || !wrapper) return;
+    const scroller = pane.current;
+    const wrapper = scroller?.parentElement;
+    if (!t || !btn || !scroller || !wrapper) return;
     const lines = t.ranges.flatMap((r) => Array.from(r.getClientRects(), rectOf));
     const at = placeReferButton({
       lines,
-      bounds: boundsOf(wrapper),
+      bounds: boundsOf(scroller, wrapper),
       button: { width: btn.offsetWidth, height: btn.offsetHeight },
       gap: t.touch ? REFER_TOUCH_GAP_PX : REFER_GAP_PX,
       margin: REFER_EDGE_MARGIN_PX,
@@ -132,7 +145,7 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
       ref={btnRef}
       size="sm"
       variant="secondary"
-      className="absolute z-20 select-none shadow-md"
+      className="absolute z-20 select-none shadow-md transition-none"
       style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden' }}
       // A desktop press keeps the selection and the focus where they are.
       onMouseDown={(e) => e.preventDefault()}

@@ -21,12 +21,16 @@ import { flush } from '@/conversation/renderModel';
 import { SessionView } from '@/features/session/SessionView';
 import { REFER_EDGE_MARGIN_PX, REFER_GAP_PX } from './placement';
 import { selectInstance } from '@/app/controller';
+import { pinStore } from '@/conversation/stickyPrompt';
 
 type R = { left: number; top: number; right: number; bottom: number };
 const IN_VIEW: R[] = [{ left: 50, top: 200, right: 300, bottom: 220 }];
 const OUT_OF_VIEW: R[] = [{ left: 50, top: 5000, right: 300, bottom: 5020 }];
 let rects: R[] = IN_VIEW;
 let wrapperRect: R = { left: 0, top: 0, right: 400, bottom: 600 };
+/** The pane's clientWidth/clientHeight when a test narrows them below its rect (a classic scrollbar); null = the rect's size. */
+let paneClient: { w: number; h: number } | null = null;
+let pinRect: R | null = null;
 
 const inst = (over: Partial<Instance> = {}): Instance => ({
   id: 'A', project: 'proj-A', status: 'idle', displayStatus: 'idle', sessionId: 'sess-A', mode: 'plan',
@@ -66,10 +70,21 @@ let calls: RoutedCall[];
 beforeEach(() => {
   rects = IN_VIEW;
   wrapperRect = { left: 0, top: 0, right: 400, bottom: 600 };
+  paneClient = null;
+  pinRect = null;
   vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(() => rects as unknown as DOMRectList);
+  const zero = { left: 0, top: 0, right: 0, bottom: 0 };
+  const full = (r: R) => ({ ...r, width: r.right - r.left, height: r.bottom - r.top, x: r.left, y: r.top }) as DOMRect;
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const wrapper = !!this.querySelector(':scope > [data-conversation]');
-    return (wrapper ? { ...wrapperRect, width: wrapperRect.right - wrapperRect.left, height: wrapperRect.bottom - wrapperRect.top, x: wrapperRect.left, y: wrapperRect.top } : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
+    if (this.hasAttribute('data-conversation') || this.querySelector(':scope > [data-conversation]')) return full(wrapperRect);
+    if (this.hasAttribute('data-pinned-prompt')) return full(pinRect ?? zero);
+    return full(zero);
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-conversation') ? (paneClient?.w ?? wrapperRect.right - wrapperRect.left) : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-conversation') ? (paneClient?.h ?? wrapperRect.bottom - wrapperRect.top) : 0;
   });
   calls = routeFetch({});
 });
@@ -77,6 +92,7 @@ afterEach(() => {
   cleanup();
   sel().removeAllRanges();
   conversation.clear();
+  pinStore.set({ pin: { kind: 'hidden' } });
   setUiMode('full');
   setFocus(null);
   setInstanceSessionLookup(null);
@@ -371,5 +387,35 @@ describe('Refer to selection', () => {
     act(() => { appStore.set({ ...appStore.get(), instances: [inst()] }); });
     await settle();
     expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: the button stays inside the pane's content box: a classic scrollbar (clientWidth < the rect's width) is never covered.
+  it('clamps to the pane content box, not the border box a scrollbar sits in', async () => {
+    paneClient = { w: 385, h: 600 };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    rects = [{ left: 300, top: 200, right: 399, bottom: 220 }];
+    show();
+    await feed(text('m1', 0, 'edge words here'));
+    await selectWord(pane(), 'edge');
+    // Centring on 399 would reach 459: it clamps to content right (385) − margin − width.
+    expect(button()[0].style.left).toBe(`${385 - REFER_EDGE_MARGIN_PX - 120}px`);
+  });
+
+  // Invariant: while the sticky pinned prompt is shown its bottom is the placement's top bound, so a flip never lands on it (here the bottom-edge fallback applies instead).
+  it('keeps clear of a shown pinned prompt', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    rects = [{ left: 50, top: 170, right: 300, bottom: 190 }, { left: 50, top: 578, right: 300, bottom: 598 }];
+    show();
+    await feed(text('m1', 0, 'pin words here'));
+    await selectWord(pane(), 'pin');
+    expect(button()[0].style.top, 'precondition: without a pin the button flips above the first line').toBe(`${170 - REFER_GAP_PX - 32}px`);
+    pinRect = { left: 0, top: 0, right: 400, bottom: 150 };
+    act(() => { pinStore.set({ pin: { kind: 'status', text: 'pinned' } }); });
+    fireEvent.scroll(pane());
+    await settle();
+    // Above the first line would be 130 < 150: nothing fits above or below, so the bottom edge.
+    expect(button()[0].style.top).toBe(`${600 - 32}px`);
   });
 });

@@ -82,6 +82,10 @@ test('the button sits below a mid-paragraph selection, inside the screen and the
   await scrollSelectionTo(page, (await pane(page).boundingBox())!.height / 2);
   const button = referButton(page);
   await expect(button).toBeVisible();
+  // Position must never animate: a transition on left/top flies the button in and lags it behind a scroll. Asserted on the
+  // computed property, not on a no-retry geometry read, which would race the one-frame follow and flake.
+  const transitioned = await button.evaluate((el) => getComputedStyle(el).transitionProperty);
+  expect(transitioned).not.toMatch(/\b(all|left|top)\b/);
   // The button follows the scroll one frame later: assert on a settled pair of reads.
   await expect(async () => {
     const box = await insideViewportAndPane(page, button);
