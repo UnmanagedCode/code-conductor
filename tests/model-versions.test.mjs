@@ -157,11 +157,12 @@ describe('managed backends + default bindings', () => {
     assert.deepEqual(DEFAULT_TIER_BACKEND.fast, { backend: 'claude', model: 'claude-haiku-5-5' });
   });
 
-  test('DEFAULT_ROLE_BINDING binds every built-in role to the powerful tier', () => {
+  test('DEFAULT_ROLE_BINDING binds reviewer to the fast tier and every other built-in role to powerful', () => {
+    assert.deepEqual(DEFAULT_ROLE_BINDING.reviewer, { kind: 'tier', tier: 'fast' });
     for (const r of ROLES) {
       const b = DEFAULT_ROLE_BINDING[r.role];
-      assert.deepEqual(b, { kind: 'tier', tier: 'powerful' });
-      assert.ok(isKnownTier(b.tier));
+      assert.ok(isKnownTier(b.tier), `${r.role} -> unknown tier ${b.tier}`);
+      if (r.role !== 'reviewer') assert.deepEqual(b, { kind: 'tier', tier: 'powerful' }, `${r.role} default`);
     }
   });
 });

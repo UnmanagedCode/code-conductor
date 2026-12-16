@@ -399,8 +399,8 @@ explicit `--model` or refuses. Refusal codes are documented with the endpoint in
 at — **or** a concrete `{backend, model}`. The two are told apart by
 `kind === 'tier'`; a tier reference names no backend, so it keeps `kind`.
 
-- **Built-in**: `ROLES` (the seed role list in `src/modelVersions.ts`), each defaulting to the `powerful`
-  tier (`DEFAULT_ROLE_BINDING`). The Conduct button spawns via the Conductor role; built-in
+- **Built-in**: `ROLES` (the seed role list in `src/modelVersions.ts`), each defaulting to the tier
+  reference `DEFAULT_ROLE_BINDING` names for it. The Conduct button spawns via the Conductor role; built-in
   playbook stages pin the Planner and Reviewer roles, and `playbooks/*.json` names which.
 - **User-custom**: `models.customRoles: [name]`, name-only (the name is the
   display), matching `^[A-Za-z][A-Za-z0-9-]*$` (≤40) and case-insensitively disjoint
