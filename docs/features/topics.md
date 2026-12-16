@@ -13,10 +13,10 @@ User-named groups of top-level conductors, and a per-browser **scope** that narr
 ### Scope
 
 - **Values** — `all` (every topic), `other`, or a topic id. Per browser in `localStorage` `code-conductor:topic-scope`; a garbage value or unavailable storage reads **All**. A scope naming a topic the document no longer lists (deleted, or from another server) falls back to **All** and is rewritten. **Other** reads as **All** (and is rewritten) while no topic exists, since it would hold exactly what All holds; it is a scope again once a topic exists (`resolveScope`).
-- **What it narrows** — the needs-you strip (entries whose scope is the active one) and the Conductors lens (that scope's section and its own Inactive conductors). The Projects lens is not scoped.
+- **What it narrows** — the needs-you strip (entries whose scope is the active one) and the Conductors lens (that scope's section, its Parked and Inactive groups included). The Projects lens is not scoped.
 - **What it does not narrow** — OS notifications and the notifier's population (scope and park are view filters only), and the header counts' `all` total.
 - **Conduct adopts it** — `🎼 Conduct` under a topic scope sends `topic` with its spawn (`POST /api/instances`, [rest-instances.md](../protocol/rest-instances.md)), so the new conductor is filed there; under All or Other it sends none and the conductor lands in Other.
-- **Reveal switches it** — a selection (or a host's `activeSession`, [embedding.md](../embedding.md)) that the scope hides switches the scope: to the conductor's own topic for a conductor or any of its workers, to **Other** for a hand-spawned session. It also opens the topic section and, for a parked conductor, its Parked group. A scope that already shows the session stays.
+- **Reveal switches it** — a selection (or a host's `activeSession`, [embedding.md](../embedding.md)) that the scope hides switches the scope: to the conductor's own topic for a conductor or any of its workers, to **Other** for a hand-spawned session. It also opens the conductor's own topic section and, in it, its Parked group for a parked conductor or its Inactive group for an unparked non-live one. A scope that already shows the session stays.
 
 ### The header switcher
 
@@ -39,10 +39,11 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
 ### Sections in the Conductors lens
 
 - **No topic yet** — the list is flat, exactly as without topics.
-- **On All** — one section per topic in display order, an empty one included, then **Other** when it holds a conductor. Under a topic or Other, only that section; a scope with no conductor at all shows `No conductors in this topic · tap Conduct` under its header.
-- **Header** (`data-topic-head`, a `SectionHeader`, [sidebar-tree.md → Lists](sidebar-tree.md#lists)) — one toggle (`data-section-toggle`, `aria-expanded`) spanning the caret, the topic's colour bar, the name and the conductor count (live + parked); then the `<n> waiting · <n> running` roll-up (`data-topic-rollup`), each part only while non-zero and nothing while both are zero, on the rows' right gutter. Other's header is built the same way. Collapsing hides the section's conductors; the collapsed set persists per browser under `code-conductor:topics-collapsed`.
-- **Parked (n)** — a section header at the end of a section (one `data-section-toggle`), closed by default (per page, not persisted), holding the section's parked conductors, live or not, newest activity first.
-- **Inactive (n)** — still one section at the bottom, under its own section header, holding the unparked non-live conductors in scope; a parked one is in Parked instead.
+- **On All** — one section per topic in display order, an empty one included, then **Other** when it holds any conductor, an inactive one included. Under a topic or Other, only that section; a scope with no conductor at all shows `No conductors in this topic · tap Conduct` under its header.
+- **Header** (`data-topic-head`, a `SectionHeader`, [sidebar-tree.md → Lists](sidebar-tree.md#lists)) — one toggle (`data-section-toggle`, `aria-expanded`) spanning the caret, the topic's colour bar, the name and the conductor count (live + parked + inactive: everything listed under it); then the `<n> waiting · <n> running` roll-up (`data-topic-rollup`), each part only while non-zero and nothing while both are zero, on the rows' right gutter. Other's header is built the same way. Collapsing hides the section's conductors; the collapsed set persists per browser under `code-conductor:topics-collapsed`.
+- **Parked (n)** — a section header after the section's live conductors (`data-parked=<scope key>`, one `data-section-toggle`), closed by default (per page, not persisted), holding the section's parked conductors, live or not, newest activity first.
+- **Inactive (n)** — a section header after Parked, at the end of each section (`data-conductors-inactive=<scope key>`, one `data-section-toggle`), closed by default and opened per section (per page, not persisted), holding the section's unparked non-live conductors; a parked one is in Parked instead. With no topic, the one headerless section carries the only Inactive group.
+- **Order in a section** — its live conductors, then Parked, then Inactive.
 
 ### Menus
 
@@ -56,7 +57,7 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
   | **Archive session** | a conductor that is not live | the archive of [sessions.md → Close](sessions.md) |
 
   No pick opens the conductor.
-- **Topic menu** (⋮ on a topic section header, overlay mode over the roll-up, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming the conductors in the Inactive group that the header count leaves out, appears only when there are any).
+- **Topic menu** (⋮ on a topic section header, overlay mode over the roll-up, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming how many of them sit in its Inactive group, appears only when there are any).
 - **Topic dialog** — **New topic** (from the switcher) or **Edit topic <name>**: a name field and a colour swatch group; a new topic starts on the first colour no topic uses. Edit sends only the changed fields, and nothing when none changed. A refusal (`TOPIC_NAME_TAKEN`, …) shows in the form. Creating a topic makes it the active scope.
 
 ### Drag

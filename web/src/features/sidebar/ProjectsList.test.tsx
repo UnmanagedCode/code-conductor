@@ -93,7 +93,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], otherProjectsCollapsed: false, expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], otherProjectsCollapsed: false, expandedConductors: [], openInactive: [], filter: '' });
   uiStore.set({ lens: 'projects' });
   seed();
   closeDialog('workspace');

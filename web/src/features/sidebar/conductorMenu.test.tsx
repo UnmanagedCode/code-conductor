@@ -41,7 +41,7 @@ beforeEach(() => {
   localStorage.clear();
   selectInstance.mockReset();
   resumeSession.mockReset();
-  sidebarStore.set({ expandedConductors: [], inactiveOpen: true, collapsedTopics: [], openParked: [] });
+  sidebarStore.set({ expandedConductors: [], openInactive: ['other'], collapsedTopics: [], openParked: [] });
   uiStore.set({ lens: 'conductors' });
   scopeStore.set({ scope: 'all' });
   setTopicsDoc({ topics: [A, B], members: {} });

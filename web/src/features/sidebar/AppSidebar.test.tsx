@@ -60,7 +60,7 @@ beforeEach(() => {
   resumeSession.mockReset();
   removeWorktree.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], openInactive: [], filter: '' });
   uiStore.set({ lens: 'conductors' });
   seed();
 });

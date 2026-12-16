@@ -11,7 +11,7 @@ import { uiStore } from '@/app/ui';
 import { emit } from '@/app/events';
 import { chooseOption } from '@/test/radixSelect';
 import {
-  A, ALPHA, B, FLEET_UI, blockOf, conductorRowOf, disk, el, fleet, projectRowOf, rowOf, sectionLead, sectionLeadFleet, seed, seedFleet, treeOf, worker, wt,
+  A, ALPHA, B, FLEET_UI, blockOf, conductor, conductorRowOf, disk, el, fleet, projectRowOf, rowOf, sectionLead, sectionLeadFleet, seed, seedFleet, treeOf, worker, wt,
   type Fleet,
 } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
@@ -120,7 +120,7 @@ beforeEach(() => {
   loadSessions.mockReset().mockImplementation((...a: any[]) => Promise.resolve(DISK[a[1] ? `${a[0]}:${a[1]}` : a[0]] ?? []));
   invalidateSessions();
   resetLensScroll();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], otherProjectsCollapsed: false, inactiveOpen: false, filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], otherProjectsCollapsed: false, openInactive: [], filter: '', collapsedTopics: [], openParked: [], ...FLEET_UI });
   setTopicsDoc({ topics: [], members: {} });
   scopeStore.set({ scope: 'all' });
   // An empty selection first: the reveal's module memory starts from "nothing selected".
@@ -144,7 +144,7 @@ describe('Conductors lens', () => {
     expect(treeRowOf(A, 'wa-solo2')?.hasAttribute('data-active')).toBe(false);
     expect(caretOf(B).getAttribute('aria-expanded')).toBe('false');
     expect(treeRows(B)).toBe(0);
-    expect(sidebarStore.get().inactiveOpen).toBe(false);
+    expect(sidebarStore.get().openInactive).toEqual([]);
     select('i-wb-main');
     expect(sidebarStore.get().expandedConductors).toEqual([A, B]);
     expect(treeRowOf(B, 'wb-main')?.getAttribute('data-active')).toBe('true');
@@ -235,7 +235,7 @@ describe('Conductors lens', () => {
     await settle();
     select('i-h-hand');
     expect(sidebarStore.get().expandedConductors).toEqual([]);
-    expect(sidebarStore.get().inactiveOpen).toBe(false);
+    expect(sidebarStore.get().openInactive).toEqual([]);
     expect(caretOf(A).getAttribute('aria-expanded')).toBe('false');
     expect(caretOf(B).getAttribute('aria-expanded')).toBe('false');
     select('i-wa-solo1');
@@ -357,7 +357,27 @@ describe('topic scope and sections', () => {
     expect(conductorRowOf(A).getAttribute('data-active')).toBe('true');
     act(() => revealSession('D'));
     expect(sidebarStore.get().openParked).toEqual([T1.id, T2.id]);
-    expect(sidebarStore.get().inactiveOpen).toBe(false);
+    expect(sidebarStore.get().openInactive).toEqual([]);
+  });
+
+  it("an inactive conductor opens its own section's Inactive group and its collapsed section, selected or known only from disk", async () => {
+    // Invariant: the reveal opens the Inactive group of the conductor's own topic section (no other), and that section when collapsed.
+    setTopicsDoc({ ...filed(), members: { ...filed().members, X: { topic: T2.id, parked: false }, D: { topic: T1.id, parked: false } } });
+    sidebarStore.set({ collapsedTopics: [T2.id] });
+    const f = fleet();
+    f.instances.push(conductor('X', { status: 'exited' }));
+    seedFleet(f);
+    act(() => appStore.set({ conductSessions: [{ sessionId: 'D', lastActivity: 1 } as any] }));
+    renderSidebar();
+    await settle();
+    select('i-X');
+    expect(sidebarStore.get().openInactive).toEqual([T2.id]);
+    expect(sidebarStore.get().collapsedTopics).toEqual([]);
+    expect(conductorRowOf('X').getAttribute('data-active')).toBe('true');
+    act(() => revealSession('D'));
+    expect(sidebarStore.get().openInactive).toEqual([T2.id, T1.id]);
+    expect(sidebarStore.get().openParked).toEqual([]);
+    expect(document.querySelector(`[data-conductors-inactive="${T1.id}"] [data-conductor="D"]`)).not.toBeNull();
   });
 
   it("a collapsed topic section holding the selection opens", async () => {

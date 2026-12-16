@@ -46,7 +46,7 @@ beforeEach(() => {
   localStorage.clear();
   removeWorktree.mockReset();
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], openInactive: [], filter: '' });
   uiStore.set({ lens: 'projects' });
 });
 afterEach(() => {

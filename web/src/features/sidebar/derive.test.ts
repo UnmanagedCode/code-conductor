@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   filterOptions, filterProjects, filterShows, groupProjects, hasHandSession, isRunningDot, mergeLive, placeParts, revealTarget,
-  projectOpenOf, rollupOf, rollupTitle, sessionsTotal, topicParts,
+  projectOpenOf, rollupOf, rollupTitle, sessionsTotal, topicParts, topicReveal,
 } from './derive';
 import { deriveConductors } from '@shared/conductors';
 
@@ -175,15 +175,32 @@ describe('revealTarget', () => {
     const w = inst({ sessionId: 'w', project: 'api', worktree: { worktreeName: 'wt1' }, rootSessionId: 'cond', conducted: true });
     const conductors = deriveConductors({ conductRows: [], instances: [inst({ sessionId: 'cond', project: '.conduct' }), w] });
     const t = revealTarget({ ...NO_TOPICS, inst: w, instances: [w], projects, conductors, filter: '' });
-    expect(t).toMatchObject({ workspace: 'Acme', projectRow: 'api', worktreeRow: 'api:wt1', treeRows: ['cond|api', 'cond|api:wt1'], conductor: 'cond', leads: [], inactive: false, filter: null });
+    expect(t).toMatchObject({ workspace: 'Acme', projectRow: 'api', worktreeRow: 'api:wt1', treeRows: ['cond|api', 'cond|api:wt1'], conductor: 'cond', leads: [], inactive: null, filter: null });
   });
   it('opens Inactive for a worker of a dead conductor; a selected conductor opens no bubble', () => {
     const c = inst({ sessionId: 'cond', project: '.conduct', status: 'exited' });
     const w = inst({ sessionId: 'w', project: 'api', rootSessionId: 'cond', conducted: true });
     const instances = [c, w];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ ...NO_TOPICS, inst: w, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'cond', inactive: true });
-    expect(revealTarget({ ...NO_TOPICS, inst: c, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: null, inactive: true, projectRow: null, treeRows: [] });
+    expect(revealTarget({ ...NO_TOPICS, inst: w, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'cond', inactive: 'other' });
+    expect(revealTarget({ ...NO_TOPICS, inst: c, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: null, inactive: 'other', projectRow: null, treeRows: [] });
+  });
+  it('an inactive conductor filed in a topic opens that topic\'s Inactive group; a parked one opens Parked, never Inactive', () => {
+    // Invariant: RevealTarget.inactive names the conductor's own topic section, and is null for a parked or a live conductor.
+    const T = { id: 't_tttt', name: 'T', color: 'blue' };
+    const c = inst({ sessionId: 'cond', project: '.conduct', status: 'exited' });
+    const p = inst({ sessionId: 'park', project: '.conduct', status: 'exited' });
+    const l = inst({ sessionId: 'live', project: '.conduct' });
+    const instances = [c, p, l];
+    const conductors = deriveConductors({ conductRows: [], instances });
+    const topics = { topics: [T], members: { cond: { topic: T.id, parked: false }, park: { topic: T.id, parked: true }, live: { topic: T.id, parked: false } } };
+    const at = { topics, scope: 'all', instances, projects, conductors, filter: '' as const };
+    expect(revealTarget({ ...at, inst: c })).toMatchObject({ topicSection: T.id, inactive: T.id, parked: null });
+    expect(revealTarget({ ...at, inst: p })).toMatchObject({ topicSection: T.id, inactive: null, parked: T.id });
+    expect(revealTarget({ ...at, inst: l })).toMatchObject({ topicSection: T.id, inactive: null, parked: null });
+    expect(topicReveal('cond', topics, 'all', true)).toMatchObject({ inactive: T.id, parked: null });
+    expect(topicReveal('park', topics, 'all', true)).toMatchObject({ inactive: null, parked: T.id });
+    expect(topicReveal('cond', topics, 'all', false).inactive).toBeNull();
   });
   it('selecting a section lead expands its lead\'s tree; a top-level conductor opens no bubble', () => {
     // Invariant: a conducted .conduct session reveals as a worker of its lead; a non-conducted one is a conductor and reveals nothing.
@@ -192,7 +209,7 @@ describe('revealTarget', () => {
     const SL = inst({ sessionId: 'SL', project: '.conduct', conducted: true, rootSessionId: 'L' });
     const instances = [L, SL, H];
     const conductors = deriveConductors({ conductRows: [], instances });
-    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', inactive: false, projectRow: null, treeRows: [], workspace: null, filter: null });
+    expect(revealTarget({ ...NO_TOPICS, inst: SL, instances, projects, conductors, filter: '' })).toMatchObject({ conductor: 'L', inactive: null, projectRow: null, treeRows: [], workspace: null, filter: null });
     expect(revealTarget({ ...NO_TOPICS, inst: L, instances, projects, conductors, filter: '' }).conductor).toBeNull();
     expect(revealTarget({ ...NO_TOPICS, inst: H, instances, projects, conductors, filter: '' }).conductor).toBeNull();
   });

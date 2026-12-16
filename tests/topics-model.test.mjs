@@ -17,7 +17,7 @@ const live = (sid, at) => ({ id: `i-${sid}`, project: '.conduct', sessionId: sid
 const dead = (sid, at) => ({ sessionId: sid, lastActivity: at });
 const split = (liveRows, diskRows = []) => deriveConductors({ instances: liveRows, conductRows: diskRows });
 const sidsOf = (rows) => rows.map(r => r.sessionId);
-const shape = (g) => g.sections.map(s => ({ key: s.key, live: sidsOf(s.live), parked: sidsOf(s.parked) }));
+const shape = (g) => g.sections.map(s => ({ key: s.key, live: sidsOf(s.live), parked: sidsOf(s.parked), inactive: sidsOf(s.inactive) }));
 
 test('normalizeTopicName trims, collapses inner whitespace, and refuses empty, over-long and non-string names', () => {
   assert.equal(normalizeTopicName('  cc   side\tbar '), 'cc side bar');
@@ -76,9 +76,9 @@ test('groupConductors on All: topic order then Other last, an empty topic keeps 
   const s = split([live('a1', 5), live('o1', 4), live('b1', 3)]);
   const d = doc([B, A], { a1: { topic: A.id, parked: false }, b1: { topic: B.id, parked: false } });
   assert.deepEqual(shape(groupConductors(s, d, 'all')), [
-    { key: B.id, live: ['b1'], parked: [] },
-    { key: A.id, live: ['a1'], parked: [] },
-    { key: 'other', live: ['o1'], parked: [] },
+    { key: B.id, live: ['b1'], parked: [], inactive: [] },
+    { key: A.id, live: ['a1'], parked: [], inactive: [] },
+    { key: 'other', live: ['o1'], parked: [], inactive: [] },
   ]);
   const empty = doc([A, B], { a1: { topic: A.id, parked: false } });
   assert.deepEqual(shape(groupConductors(split([live('a1', 1)]), empty, 'all')).map(x => x.key), [A.id, B.id],
@@ -87,30 +87,40 @@ test('groupConductors on All: topic order then Other last, an empty topic keeps 
 
 test('groupConductors with no topics returns exactly one Other section', () => {
   const g = groupConductors(split([]), doc([]), 'all');
-  assert.deepEqual(shape(g), [{ key: 'other', live: [], parked: [] }]);
+  assert.deepEqual(shape(g), [{ key: 'other', live: [], parked: [], inactive: [] }]);
 });
 
-test('groupConductors: parked live and parked inactive conductors go to Parked, newest first; Inactive lists only the unparked', () => {
-  const s = split([live('pl', 2), live('l', 9)], [dead('pi', 7), dead('i', 1)]);
-  const d = doc([A], { pl: { topic: A.id, parked: true }, pi: { topic: A.id, parked: true } });
+test('groupConductors with no topics: the one Other section carries every unparked inactive conductor', () => {
+  const s = split([live('l', 9)], [dead('i1', 5), dead('i2', 3), dead('p', 4)]);
+  const g = groupConductors(s, doc([], { p: { topic: null, parked: true } }), 'all');
+  assert.deepEqual(shape(g), [{ key: 'other', live: ['l'], parked: ['p'], inactive: ['i1', 'i2'] }]);
+});
+
+test('groupConductors: parked live and parked inactive conductors go to Parked, newest first, never to Inactive; each section holds its own unparked inactive', () => {
+  const s = split([live('pl', 2), live('l', 9)], [dead('pi', 7), dead('ai', 5), dead('i', 1)]);
+  const d = doc([A], { pl: { topic: A.id, parked: true }, pi: { topic: A.id, parked: true }, ai: { topic: A.id, parked: false } });
   const g = groupConductors(s, d, 'all');
   assert.deepEqual(shape(g), [
-    { key: A.id, live: [], parked: ['pi', 'pl'] },
-    { key: 'other', live: ['l'], parked: [] },
+    { key: A.id, live: [], parked: ['pi', 'pl'], inactive: ['ai'] },
+    { key: 'other', live: ['l'], parked: [], inactive: ['i'] },
   ]);
-  assert.deepEqual(sidsOf(g.inactive), ['i']);
+  assert.equal('inactive' in g, false, 'no list-wide inactive group remains');
 });
 
-test('groupConductors under a scope returns only that section and only its inactive conductors', () => {
+test('groupConductors on All: an Other holding only inactive conductors still has a section', () => {
+  const s = split([live('a1', 5)], [dead('oi', 2)]);
+  const d = doc([A], { a1: { topic: A.id, parked: false } });
+  assert.deepEqual(shape(groupConductors(s, d, 'all')), [
+    { key: A.id, live: ['a1'], parked: [], inactive: [] },
+    { key: 'other', live: [], parked: [], inactive: ['oi'] },
+  ]);
+});
+
+test('groupConductors under a scope returns only that section, carrying only its own inactive conductors', () => {
   const s = split([live('a1', 5), live('o1', 4)], [dead('ai', 3), dead('oi', 2)]);
   const d = doc([A, B], { a1: { topic: A.id, parked: false }, ai: { topic: A.id, parked: false } });
-  const ga = groupConductors(s, d, A.id);
-  assert.deepEqual(shape(ga), [{ key: A.id, live: ['a1'], parked: [] }]);
-  assert.deepEqual(sidsOf(ga.inactive), ['ai']);
-  const go = groupConductors(s, d, 'other');
-  assert.deepEqual(shape(go), [{ key: 'other', live: ['o1'], parked: [] }]);
-  assert.deepEqual(sidsOf(go.inactive), ['oi']);
-  const gb = groupConductors(s, d, B.id);
-  assert.deepEqual(shape(gb), [{ key: B.id, live: [], parked: [] }], 'an empty scoped topic still has its section');
-  assert.deepEqual(gb.inactive, []);
+  assert.deepEqual(shape(groupConductors(s, d, A.id)), [{ key: A.id, live: ['a1'], parked: [], inactive: ['ai'] }]);
+  assert.deepEqual(shape(groupConductors(s, d, 'other')), [{ key: 'other', live: ['o1'], parked: [], inactive: ['oi'] }]);
+  assert.deepEqual(shape(groupConductors(s, d, B.id)), [{ key: B.id, live: [], parked: [], inactive: [] }],
+    'an empty scoped topic still has its section');
 });

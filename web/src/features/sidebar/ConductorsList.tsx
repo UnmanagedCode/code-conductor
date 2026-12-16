@@ -12,7 +12,7 @@ import { resumeSession } from '@/app/sessionActions';
 import { selectInstance } from '@/app/controller';
 import { CONDUCT_PROJECT } from '@shared/conductors';
 import { chipsOf, placeKeyOf, rollupOf, topicParts, treeRowKeyOf, wtName } from './derive';
-import { setConductorOpen, setParkedOpen, setTopicOpen, setTreeRowOpen, sidebarStore, useSidebarUi } from './state';
+import { setConductorOpen, setInactiveOpen, setParkedOpen, setTopicOpen, setTreeRowOpen, useSidebarUi } from './state';
 import { Dot, dotTitle, ProjectRow, rowName, SessionRow, WorktreeHead } from './rows';
 import { Chevron, PlaceRollUp, RollUp, SectionHeader, TimeBadge, TreeKids, TreeRow, type TreeKid } from './tree';
 import { ConductorMenu, hasConductorMenu } from './ConductorMenu';
@@ -228,7 +228,7 @@ function TopicMenu({ m, section }: { m: SidebarModel; section: Section }) {
   const list = m.topics.topics;
   const i = list.findIndex((t) => t.id === section.key);
   const topic = list[i];
-  const inactive = countInactive(m, topic.id);
+  const inactive = section.inactive.length;
   return (
     <RowMenu label="Topic menu">
       <DropdownMenuItem onSelect={() => openTopicDialog(topic.id)}><PencilIcon />Edit topic…</DropdownMenuItem>
@@ -242,17 +242,13 @@ function TopicMenu({ m, section }: { m: SidebarModel; section: Section }) {
   );
 }
 
-/** The unparked inactive conductors filed under `topicId`: the Inactive group lists them, not the section. */
-const countInactive = (m: SidebarModel, topicId: string) =>
-  m.conductors.inactive.filter((c) => m.topics.members[c.sessionId]?.topic === topicId && !m.topics.members[c.sessionId]?.parked).length;
-
 /** A topic section's header: its caret, colour bar, name, conductor count and waiting · running roll-up, and a topic's ⋮. */
 function TopicSectionHeader({ m, section, open }: { m: SidebarModel; section: Section; open: boolean }) {
   const viewOnly = useViewOnly();
   const topic = m.topics.topics.find((t) => t.id === section.key);
   const name = topic?.name ?? 'Other';
   const counts = m.counts[section.key] ?? { waiting: 0, running: 0 };
-  const n = section.live.length + section.parked.length;
+  const n = section.live.length + section.parked.length + section.inactive.length;
   const drop = useTopicDrop(section.key);
   return (
     <SectionHeader
@@ -276,11 +272,12 @@ function TopicSectionHeader({ m, section, open }: { m: SidebarModel; section: Se
 /** The quiet label of a header over a sub-list: `Inactive (n)`, `Parked (n)`. */
 const SUBLIST_LABEL = 'min-w-0 truncate text-[11px] font-semibold tracking-wider text-muted-foreground uppercase';
 
-/** One topic section: its live conductors, then its Parked group (closed by default). Headerless when no topic exists. */
+/** One topic section: its live conductors, then its Parked group, then its Inactive group (both closed by default). Headerless when no topic exists. */
 function TopicSectionBlock({ m, section, headed, emptyNote }: { m: SidebarModel; section: Section; headed: boolean; emptyNote: boolean }) {
   const ui = useSidebarUi();
   const open = !headed || !ui.collapsedTopics.includes(section.key);
   const parkedOpen = ui.openParked.includes(section.key);
+  const inactiveOpen = ui.openInactive.includes(section.key);
   const body = (
     <>
       <TreeKids depth={-1} items={rootBlocks(m, section.live, ui.expandedConductors)} />
@@ -292,6 +289,16 @@ function TopicSectionBlock({ m, section, headed, emptyNote }: { m: SidebarModel;
             label={<span className={SUBLIST_LABEL}>Parked ({section.parked.length})</span>}
           />
           {parkedOpen && <TreeKids depth={-1} items={rootBlocks(m, section.parked, ui.expandedConductors)} />}
+        </div>
+      )}
+      {section.inactive.length > 0 && (
+        <div data-conductors-inactive={section.key}>
+          <SectionHeader
+            open={inactiveOpen}
+            onToggle={() => setInactiveOpen(section.key, !inactiveOpen)}
+            label={<span className={SUBLIST_LABEL}>Inactive ({section.inactive.length})</span>}
+          />
+          {inactiveOpen && <TreeKids depth={-1} items={rootBlocks(m, section.inactive, ui.expandedConductors)} />}
         </div>
       )}
       {emptyNote && <div className="px-3 py-4 text-center text-sm text-muted-foreground" data-conductors-empty>No conductors in this topic · tap Conduct</div>}
@@ -307,30 +314,19 @@ function TopicSectionBlock({ m, section, headed, emptyNote }: { m: SidebarModel;
 }
 
 export function ConductorsList({ m }: { m: SidebarModel }) {
-  const ui = useSidebarUi();
-  const { live, inactive: allInactive } = m.conductors;
-  if (live.length === 0 && allInactive.length === 0) {
+  const { live, inactive } = m.conductors;
+  if (live.length === 0 && inactive.length === 0) {
     return <div className="px-3 py-6 text-center text-sm text-muted-foreground" data-conductors-empty>No conductors yet · tap Conduct</div>;
   }
-  const { sections, inactive } = m.groups;
+  const { sections } = m.groups;
   const headed = m.topics.topics.length > 0;
-  // Scoped to one section with nothing in it or in its Inactive: say so under its header.
-  const scopedEmpty = m.scope !== ALL_SCOPE && inactive.length === 0 && sections.every((s) => s.live.length + s.parked.length === 0);
+  // Scoped to one section with nothing in it, its Parked or its Inactive: say so under its header.
+  const scopedEmpty = m.scope !== ALL_SCOPE && sections.every((s) => s.live.length + s.parked.length + s.inactive.length === 0);
   return (
     <div data-conductor-list>
       {sections.map((s) => (
         <TopicSectionBlock key={s.key} m={m} section={s} headed={headed} emptyNote={scopedEmpty} />
       ))}
-      {inactive.length > 0 && (
-        <div className="mt-2" data-conductors-inactive>
-          <SectionHeader
-            open={ui.inactiveOpen}
-            onToggle={() => sidebarStore.set({ inactiveOpen: !ui.inactiveOpen })}
-            label={<span className={SUBLIST_LABEL}>Inactive ({inactive.length})</span>}
-          />
-          {ui.inactiveOpen && <TreeKids depth={-1} items={rootBlocks(m, inactive, ui.expandedConductors)} />}
-        </div>
-      )}
     </div>
   );
 }
