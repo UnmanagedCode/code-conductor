@@ -579,6 +579,7 @@ describe('backend registry data model', () => {
   });
 
   test('resolveRoleBackend: tier binding follows the tier (incl. dead-custom revert)', async () => {
+    assert.deepEqual(resolveRoleBackend('reviewer'), getTierBackend('fast'));
     await setRoleBinding('reviewer', { backend: 'claude', model: 'claude-opus-4-7' });
     assert.deepEqual(resolveRoleBackend('reviewer'), { backend: 'claude', model: 'claude-opus-4-7' });
 

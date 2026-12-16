@@ -200,10 +200,10 @@ export const ROLES: readonly Role[] = [
   { role: 'planner',   label: 'Planner' },
 ];
 
-// Default role → binding. Every role points at the `powerful` tier out of the box.
+// Default role → binding: each built-in role's tier reference out of the box.
 export const DEFAULT_ROLE_BINDING: Record<RoleName, TierBinding> = {
   conductor: { kind: 'tier', tier: 'powerful' },
-  reviewer:  { kind: 'tier', tier: 'powerful' },
+  reviewer:  { kind: 'tier', tier: 'fast' },
   planner:   { kind: 'tier', tier: 'powerful' },
 };
 
