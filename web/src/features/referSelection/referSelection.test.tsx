@@ -31,6 +31,8 @@ let wrapperRect: R = { left: 0, top: 0, right: 400, bottom: 600 };
 /** The pane's clientWidth/clientHeight when a test narrows them below its rect (a classic scrollbar); null = the rect's size. */
 let paneClient: { w: number; h: number } | null = null;
 let pinRect: R | null = null;
+/** The pane's clientLeft/clientTop (its borders); 0 unless a test sets them. */
+let paneBorder = { l: 0, t: 0 };
 
 const inst = (over: Partial<Instance> = {}): Instance => ({
   id: 'A', project: 'proj-A', status: 'idle', displayStatus: 'idle', sessionId: 'sess-A', mode: 'plan',
@@ -72,6 +74,7 @@ beforeEach(() => {
   wrapperRect = { left: 0, top: 0, right: 400, bottom: 600 };
   paneClient = null;
   pinRect = null;
+  paneBorder = { l: 0, t: 0 };
   vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(() => rects as unknown as DOMRectList);
   const zero = { left: 0, top: 0, right: 0, bottom: 0 };
   const full = (r: R) => ({ ...r, width: r.right - r.left, height: r.bottom - r.top, x: r.left, y: r.top }) as DOMRect;
@@ -80,6 +83,8 @@ beforeEach(() => {
     if (this.hasAttribute('data-pinned-prompt')) return full(pinRect ?? zero);
     return full(zero);
   });
+  vi.spyOn(HTMLElement.prototype, 'clientLeft', 'get').mockImplementation(function (this: HTMLElement) { return this.hasAttribute('data-conversation') ? paneBorder.l : 0; });
+  vi.spyOn(HTMLElement.prototype, 'clientTop', 'get').mockImplementation(function (this: HTMLElement) { return this.hasAttribute('data-conversation') ? paneBorder.t : 0; });
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
     return this.hasAttribute('data-conversation') ? (paneClient?.w ?? wrapperRect.right - wrapperRect.left) : 0;
   });
@@ -417,5 +422,30 @@ describe('Refer to selection', () => {
     await settle();
     // Above the first line would be 130 < 150: nothing fits above or below, so the bottom edge.
     expect(button()[0].style.top).toBe(`${600 - 32}px`);
+  });
+
+  // Invariant: the bounds are the pane's content box on all four sides: clientLeft/clientTop move the left and top
+  // edges, and clientHeight (not the rect's height) is the bottom, while the output stays relative to the wrapper's origin.
+  it('uses the pane content box on all four sides', async () => {
+    wrapperRect = { left: 30, top: 40, right: 430, bottom: 640 };
+    paneBorder = { l: 5, t: 3 };
+    paneClient = { w: 380, h: 500 }; // content box: x 35..415, y 43..543
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    show();
+    await feed(text('m1', 0, 'box words here and there'));
+    // Left edge: centring on x=100 reaches 40, so it clamps to content left (35) + margin, then minus the wrapper origin.
+    rects = [{ left: 50, top: 200, right: 100, bottom: 220 }];
+    await selectWord(pane(), 'box');
+    expect(button()[0].style.left).toBe(`${35 + REFER_EDGE_MARGIN_PX - 30}px`);
+    expect(button()[0].style.top).toBe(`${220 + REFER_GAP_PX - 40}px`);
+    // Bottom edge: below would end at 580, past content bottom 543 (the border box reaches 640), so it flips above.
+    rects = [{ left: 50, top: 520, right: 300, bottom: 540 }];
+    await selectWord(pane(), 'words');
+    expect(button()[0].style.top).toBe(`${520 - REFER_GAP_PX - 32 - 40}px`);
+    // Top edge: above the first line would start at 40, inside the border box but above content top 43: the bottom edge instead.
+    rects = [{ left: 50, top: 80, right: 300, bottom: 100 }, { left: 50, top: 520, right: 300, bottom: 540 }];
+    await selectWord(pane(), 'here');
+    expect(button()[0].style.top).toBe(`${543 - 32 - 40}px`);
   });
 });
