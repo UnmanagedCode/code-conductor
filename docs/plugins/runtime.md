@@ -63,6 +63,7 @@ Plugin frontends include `<script src="../../pluginBridge.js"></script>` as a bl
 
 **Context chips.**
 - One pending chip per live session, held on the instance (`ContextChipSlot`, `src/contextChip.ts`); `PUT` always replaces it (no ownership check) and bumps its `rev`. The bridge calls and a plugin backend's REST calls are the same route ([protocol/rest.md](../protocol/rest.md) → `/api/sessions/:sid/chip`).
+- The setters are the bridge, a plugin backend's REST call and cc's own transcript **Refer to selection** ([features/conversation.md](../features/conversation.md)), all on that route, so a plugin's chip can be replaced by the human's selection and the other way round.
 - Only the human composer's Send consumes it: the `prompt` frame carries `chip: <rev>` ([protocol/websocket.md](../protocol/websocket.md)). `ccBridge.sendPrompt`, the plan and question cards, MCP `send_prompt` and a Send to the owner never do, so the chip stays pending through them.
 - The session ending (a dead status outside a relaunch window) or a cc restart drops it; rewind, prune and a restart model switch keep it.
 

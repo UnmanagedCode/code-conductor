@@ -17,6 +17,7 @@ import { userActionsForStatus, type ConversationModel } from './model';
 import type { RenderCtx } from './tools';
 import { cn } from '@/lib/utils';
 import { TRANSCRIPT_PLACEHOLDER } from './placeholder';
+import { ReferSelection } from '@/features/referSelection/ReferSelection';
 
 /** Side padding of the transcript list and the sticky-pin column. Each carries it inside its own width cap, so their content boxes, and the user bubbles in them, line up. */
 const TRANSCRIPT_PAD_X = 'px-3 md:px-6';
@@ -321,6 +322,7 @@ export function ConversationView({ empty }: { empty?: React.ReactNode }) {
           ) : null}
         </div>
       </div>
+      <ReferSelection pane={scrollRef} />
       {!nearBottom && (
         <Button
           size="icon-sm"

@@ -1,8 +1,10 @@
 // The bridge's `setChip` / `clearChip` calls (docs/plugins/runtime.md → Bridge
 // protocol): the plugin page's side of PUT / DELETE /api/sessions/:sid/chip, the
 // route a plugin backend calls through CONDUCTOR_URL. The chip itself — one
-// pending per live session, shown in the composer — lives on the server.
-import { ApiError, NetworkError, apiFetch } from '@shared/http';
+// pending per live session, shown in the composer — lives on the server. The client
+// calls are the ones cc's own Refer to selection shares (`contextChipStore.ts`).
+import { ApiError, NetworkError } from '@shared/http';
+import { deleteContextChip, putContextChip } from '@/features/composer/contextChipStore';
 import { ViewOnlyError } from '@shared/viewOnly';
 
 /** Bound on the request, so a hung server cannot leave a plugin's promise open. */
@@ -25,16 +27,15 @@ function codeOf(e: unknown): string {
 
 export async function handleChipCall(d: { type: string; sessionId?: unknown; title?: unknown; data?: unknown }): Promise<ChipResult> {
   if (typeof d.sessionId !== 'string' || !d.sessionId) return { ok: false, code: 'INVALID_ARGUMENT' };
-  const url = `/api/sessions/${encodeURIComponent(d.sessionId)}/chip`;
-  const init: RequestInit = d.type === 'setChip'
-    ? { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: d.title, data: d.data }) }
-    : { method: 'DELETE' };
+  const sessionId = d.sessionId;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(new ChipTimeout()), CHIP_TIMEOUT_MS);
   try {
     // apiFetch may not honour the signal in every path, so the timeout also races the request.
     await Promise.race([
-      apiFetch(url, { ...init, signal: ctl.signal }),
+      d.type === 'setChip'
+        ? putContextChip(sessionId, { title: d.title, data: d.data }, { signal: ctl.signal })
+        : deleteContextChip(sessionId, undefined, { signal: ctl.signal }),
       new Promise<never>((_, reject) => ctl.signal.addEventListener('abort', () => reject(new ChipTimeout()))),
     ]);
     return { ok: true };
