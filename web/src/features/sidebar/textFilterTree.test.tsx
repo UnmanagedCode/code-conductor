@@ -48,7 +48,7 @@ function world(extraInstances: any[] = []) {
   });
   sidebarStore.set({
     collapsedProjects: ['api', 'web'], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: ['Acme'], otherProjectsCollapsed: false,
-    expandedConductors: [], inactiveOpen: false, filter: '',
+    expandedConductors: [], openInactive: [], filter: '',
   });
 }
 const calls = () => routeFetch({
@@ -398,7 +398,7 @@ describe('the conductor scope and a section lead', () => {
   it("a lead's scope and a query still find a session in a project only its section lead's worker is in", async () => {
     // Invariant: the text search's project scope under a conductor filter is filterProjects — chip projects plus the projects of the owner's root-owned live instances — so a section lead's worker's project matches with no spawn history.
     seed(sectionLeadFleet());
-    sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: 'L' });
+    sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], openInactive: [], filter: 'L' });
     routeFetch({ 'GET /api/projects/alpha/sessions': rowsRoute([]), 'GET /api/projects/beta/sessions': rowsRoute([]) });
     renderSidebar();
     await search('sw');

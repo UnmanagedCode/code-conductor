@@ -77,34 +77,32 @@ export function conductorScope(doc: TopicsDoc, sid: string): Scope {
   return topicOf(doc, sid) ?? OTHER_SCOPE;
 }
 
-export type TopicSection = { key: Scope; live: LiveConductorRow[]; parked: ConductorRow[] };
-export type ConductorGroups = { sections: TopicSection[]; inactive: ConductorRow[] };
+export type TopicSection = { key: Scope; live: LiveConductorRow[]; parked: ConductorRow[]; inactive: ConductorRow[] };
+export type ConductorGroups = { sections: TopicSection[] };
 
 const byActivityDesc = (a: ConductorRow, b: ConductorRow) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0);
 
 // The Conductors list's sections, in topic order with Other last. Each holds
-// its live unparked conductors and its parked ones (live or not, newest
-// first). `inactive` is the unparked inactive conductors in scope. On All every
-// topic has a section, even an empty one, and Other has one only when it holds
-// a conductor or no topic exists; under any other scope only that scope's
+// its live unparked conductors, its parked ones (live or not, newest first)
+// and its unparked inactive ones (in the split's order). On All every topic
+// has a section, even an empty one, and Other has one only when it holds a
+// conductor or no topic exists; under any other scope only that scope's
 // section is returned.
 export function groupConductors(split: ConductorsSplit, doc: TopicsDoc, scope: Scope): ConductorGroups {
   const sc = resolveScope(doc, scope);
   const keys = [...doc.topics.map(t => t.id), OTHER_SCOPE];
-  const byKey = new Map<Scope, TopicSection>(keys.map(key => [key, { key, live: [], parked: [] }]));
-  const inactive: ConductorRow[] = [];
-  const inScope = (sid: string) => sc === ALL_SCOPE || conductorScope(doc, sid) === sc;
+  const byKey = new Map<Scope, TopicSection>(keys.map(key => [key, { key, live: [], parked: [], inactive: [] }]));
   for (const c of split.live) {
     const s = byKey.get(conductorScope(doc, c.sessionId))!;
     (isParked(doc, c.sessionId) ? s.parked : s.live).push(c);
   }
   for (const c of split.inactive) {
-    if (isParked(doc, c.sessionId)) byKey.get(conductorScope(doc, c.sessionId))!.parked.push(c);
-    else if (inScope(c.sessionId)) inactive.push(c);
+    const s = byKey.get(conductorScope(doc, c.sessionId))!;
+    (isParked(doc, c.sessionId) ? s.parked : s.inactive).push(c);
   }
   for (const s of byKey.values()) s.parked.sort(byActivityDesc);
   let sections = [...byKey.values()];
   if (sc !== ALL_SCOPE) sections = sections.filter(s => s.key === sc);
-  else if (doc.topics.length > 0) sections = sections.filter(s => s.key !== OTHER_SCOPE || s.live.length + s.parked.length > 0);
-  return { sections, inactive };
+  else if (doc.topics.length > 0) sections = sections.filter(s => s.key !== OTHER_SCOPE || s.live.length + s.parked.length + s.inactive.length > 0);
+  return { sections };
 }

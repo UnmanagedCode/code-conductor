@@ -59,11 +59,12 @@ export type SidebarUi = {
   otherProjectsCollapsed: boolean;
   /** Conductor blocks expanded into their tree. */
   expandedConductors: string[];
-  inactiveOpen: boolean;
   /** Conductors-list topic sections the user collapsed, by scope key (open by default; persisted). */
   collapsedTopics: string[];
   /** Topic sections whose Parked group is open, by scope key (closed by default). */
   openParked: string[];
+  /** Topic sections whose Inactive group is open, by scope key (closed by default; not persisted). */
+  openInactive: string[];
   filter: Filter;
 };
 
@@ -75,9 +76,9 @@ export const sidebarStore = createStore<SidebarUi>({
   expandedWorkspaces: loadList(WORKSPACES_EXPANDED_KEY),
   otherProjectsCollapsed: loadFlag(OTHER_COLLAPSED_KEY),
   expandedConductors: [],
-  inactiveOpen: false,
   collapsedTopics: loadList(TOPICS_COLLAPSED_KEY),
   openParked: [],
+  openInactive: [],
   filter: '',
 });
 
@@ -118,6 +119,9 @@ export function setTopicOpen(key: string, open: boolean) {
 }
 export function setParkedOpen(key: string, open: boolean) {
   sidebarStore.set((s) => ({ openParked: toggleIn(s.openParked, key, open) }));
+}
+export function setInactiveOpen(key: string, open: boolean) {
+  sidebarStore.set((s) => ({ openInactive: toggleIn(s.openInactive, key, open) }));
 }
 export function setConductorOpen(sid: string, open: boolean) {
   sidebarStore.set((s) => ({ expandedConductors: toggleIn(s.expandedConductors, sid, open) }));

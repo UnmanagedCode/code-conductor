@@ -250,7 +250,8 @@ export type RevealTarget = {
   conductor: string | null;
   /** The live section leads on the selection's spawn chain below `conductor`, root-first: each block nests in the one before. */
   leads: string[];
-  inactive: boolean;
+  /** The topic section whose Inactive group holds the conductor. */
+  inactive: Scope | null;
   filter: Filter | null;
   /** The topic scope to switch to when the current one hides the holder: its conductor's scope, or Other for a hand session. */
   scope: Scope | null;
@@ -260,14 +261,19 @@ export type RevealTarget = {
   parked: Scope | null;
 };
 
-/** Where a top-level conductor sits under topics: the scope to switch to when `scope` hides it, its section, and its Parked group. */
-export function topicReveal(conductorSid: string, topics: TopicsDoc, scope: Scope): Pick<RevealTarget, 'scope' | 'topicSection' | 'parked'> {
+/**
+ * Where a top-level conductor sits under topics: the scope to switch to when `scope` hides it, its section, and its Parked
+ * group, or its Inactive group when `inactive` (a parked conductor sits in Parked, never under Inactive).
+ */
+export function topicReveal(conductorSid: string, topics: TopicsDoc, scope: Scope, inactive: boolean): Pick<RevealTarget, 'scope' | 'topicSection' | 'parked' | 'inactive'> {
   const own = conductorScope(topics, conductorSid);
   const current = resolveScope(topics, scope);
+  const parked = isParked(topics, conductorSid);
   return {
     scope: current !== ALL_SCOPE && current !== own ? own : null,
     topicSection: own,
-    parked: isParked(topics, conductorSid) ? own : null,
+    parked: parked ? own : null,
+    inactive: inactive && !parked ? own : null,
   };
 }
 
@@ -275,15 +281,13 @@ export function topicReveal(conductorSid: string, topics: TopicsDoc, scope: Scop
 export function revealTarget({ inst, instances, projects, conductors, filter, topics, scope }: {
   inst: Instance; instances: Instance[]; projects: Project[]; conductors: ConductorsSplit; filter: Filter; topics: TopicsDoc; scope: Scope;
 }): RevealTarget {
-  const t: RevealTarget = { workspace: null, projectRow: null, worktreeRow: null, treeRows: [], conductor: null, leads: [], inactive: false, scope: null, topicSection: null, parked: null, filter: null };
+  const t: RevealTarget = { workspace: null, projectRow: null, worktreeRow: null, treeRows: [], conductor: null, leads: [], inactive: null, scope: null, topicSection: null, parked: null, filter: null };
   const isConductor = isTopLevelConductor(inst);
   const conductorSid = isConductor ? inst.sessionId : inst.rootSessionId;
   const inInactive = conductors.inactive.some((c) => c.sessionId === conductorSid);
   if (conductorSid && (inInactive || conductors.live.some((c) => c.sessionId === conductorSid))) {
     if (!isConductor) t.conductor = conductorSid;
-    Object.assign(t, topicReveal(conductorSid, topics, scope));
-    // A parked conductor sits in its section's Parked group, never under Inactive.
-    if (inInactive && !t.parked) t.inactive = true;
+    Object.assign(t, topicReveal(conductorSid, topics, scope, inInactive));
   } else if (!inst.conducted) {
     // A hand-spawned session is Other: a topic scope hides its strip entry.
     const current = resolveScope(topics, scope);

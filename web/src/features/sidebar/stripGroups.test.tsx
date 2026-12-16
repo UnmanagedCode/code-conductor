@@ -54,7 +54,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], openInactive: [], filter: '' });
   uiStore.set({ lens: 'conductors' });
   location.hash = '';
   seed();
@@ -235,7 +235,7 @@ describe('what an entry says', () => {
 describe('opening from the strip', () => {
   it('a click selects the live instance with a user gesture and never resumes a session', async () => {
     // Invariant: an entry click selects its live instance; the resume spy, proven live by an inactive conductor row, records nothing from the strip.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       projects: [proj('p')],
       conductSessions: [{ sessionId: 'D', title: 'Done', lastActivity: 1 }],

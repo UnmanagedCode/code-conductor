@@ -49,7 +49,7 @@ beforeEach(() => {
   selectInstance.mockReset();
   stubMediaFeatures({ hover: 'hover', pointer: 'fine', 'any-pointer': 'fine', width: 1024 });
   calls = routeFetch({ 'GET /api/topics': () => ({ json: DOC }), 'PUT /api/topics/members/': () => ({ json: { member: null } }) });
-  sidebarStore.set({ expandedConductors: [], inactiveOpen: true, collapsedTopics: [], openParked: [] });
+  sidebarStore.set({ expandedConductors: [], openInactive: ['other'], collapsedTopics: [], openParked: [] });
   uiStore.set({ lens: 'conductors' });
   scopeStore.set({ scope: 'all' });
   setTopicsDoc(DOC);

@@ -39,7 +39,7 @@ function withDoc(doc: TopicsDoc) { serverDoc = doc; setTopicsDoc(doc); }
 
 beforeEach(() => {
   localStorage.clear();
-  sidebarStore.set({ expandedConductors: [], inactiveOpen: true, collapsedTopics: [], openParked: [] });
+  sidebarStore.set({ expandedConductors: [], openInactive: ['other'], collapsedTopics: [], openParked: [] });
   uiStore.set({ lens: 'conductors' });
   scopeStore.set({ scope: 'all' });
   dialogStore.set({ topic: null });

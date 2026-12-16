@@ -73,9 +73,9 @@ describe('activeSession (A7)', () => {
 
   it('opens the Inactive group for an inactive conductor', async () => {
     const page = await mountPage('?view=sidebar', { f: fleet() });
-    expect(sidebarStore.get().inactiveOpen).toBe(false);
+    expect(sidebarStore.get().openInactive).toEqual([]);
     await activeSession(page, 'D');
-    expect(sidebarStore.get().inactiveOpen).toBe(true);
+    expect(sidebarStore.get().openInactive).toEqual(['other']);
     expect(conductorActive('D')).toBe(true);
   });
 

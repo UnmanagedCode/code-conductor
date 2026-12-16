@@ -5,6 +5,7 @@
 // hand 3), so an inverted owner predicate cannot hide behind equal totals.
 import { appStore } from '@/state/app';
 import { conductorColor } from '@shared/conductorColor';
+import { OTHER_SCOPE } from '@shared/topics';
 import type { SpawnedProject } from '@shared/conductors';
 import type { SidebarUi } from '@/features/sidebar/state';
 
@@ -125,9 +126,9 @@ export const conductorOpenOf = (sid: string) => conductorRowOf(sid).querySelecto
 export const conductorDotOf = (sid: string) => conductorRowOf(sid).querySelector('[data-dot]') as HTMLElement;
 export const stripEntryOf = (sid: string) => el(`[data-strip-entry="${sid}"] > button`);
 
-// Conductors lens: a conductor's expanded tree and the Inactive group
+// Conductors lens: a conductor's expanded tree and a topic section's Inactive group (the one Other section's with no topics)
 export const treeOf = (sid: string) => blockOf(sid).querySelector('[data-conductor-tree]') as HTMLElement | null;
-export const inactiveGroup = () => document.querySelector('[data-conductors-inactive]') as HTMLElement | null;
+export const inactiveGroup = (key: string = OTHER_SCOPE) => document.querySelector(`[data-conductors-inactive="${key}"]`) as HTMLElement | null;
 
 // Needs-you strip: its groups and their entries in order, a group's head counts, an entry's label, × and auto-resume badge
 export const stripGroups = () => [...document.querySelectorAll('[data-strip-group]')].map((g) => g.getAttribute('data-strip-group'));

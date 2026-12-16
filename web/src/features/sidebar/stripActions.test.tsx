@@ -54,7 +54,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], openInactive: [], filter: '' });
   uiStore.set({ lens: 'conductors' });
   location.hash = '';
   seed();
@@ -132,7 +132,7 @@ describe("a strip × closes through closeSession with the entry's facts and neve
 
   it('a live persistent conductor', async () => {
     // Invariant: the close payload names the conductor's .conduct place, its live instance and its titled preview; no disk row makes it synthetic.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       projects: [proj('p')],
       conductSessions: [{ sessionId: 'D', title: 'Done', lastActivity: 1 }],

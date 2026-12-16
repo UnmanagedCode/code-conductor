@@ -78,14 +78,14 @@ describe('a conductors-lens row (A5)', () => {
   });
 
   it('an inactive conductor with a dead listed instance opens as its own root', async () => {
-    const page = await open('?view=sidebar', { ui: { inactiveOpen: true } });
+    const page = await open('?view=sidebar', { ui: { openInactive: ['other'] } });
     await click(conductorOpenOf('D'));
     expect(opened(page)).toEqual([{ sessionId: 'D', rootSessionId: 'D' }]);
     expectNoLocalEffect(page);
   });
 
   it('an inactive disk-only conductor opens as its own root, resuming nothing', async () => {
-    const page = await open('?view=sidebar', { ui: { inactiveOpen: true }, routes: spawner('X', { conducted: false, parentSessionId: null, rootSessionId: null }) });
+    const page = await open('?view=sidebar', { ui: { openInactive: ['other'] }, routes: spawner('X', { conducted: false, parentSessionId: null, rootSessionId: null }) });
     await click(conductorOpenOf('X'));
     expect(opened(page)).toEqual([{ sessionId: 'X', rootSessionId: 'X' }]);
     expect(spawnerCalls(page)).toEqual(['/api/sessions/X/spawner']);

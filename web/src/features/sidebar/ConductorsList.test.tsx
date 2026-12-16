@@ -47,7 +47,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], inactiveOpen: false, filter: '', ...FLEET_UI });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedConductors: [], openInactive: [], filter: '', ...FLEET_UI });
   uiStore.set({ lens: 'conductors' });
   seed();
 });
@@ -59,7 +59,7 @@ afterEach(() => {
 describe('Conductors-lens conductor rows', () => {
   it('a row click selects a live conductor with a gesture, opens a dead one by its instance and resumes a disk-only one in .conduct, and a caret click does none of these', async () => {
     // Invariant: a live conductor selects with a gesture, a dead instance opens by its instanceId, a disk-only conductor resumes in .conduct, and the caret only expands.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       instances: [conductor('ca', { title: 'Live A' }), conductor('cx', { status: 'crashed', title: 'Crashed X' })],
       conductSessions: [{ sessionId: 'cd', title: 'Disk D', lastActivity: 1 }],
@@ -82,7 +82,7 @@ describe('Conductors-lens conductor rows', () => {
 
   it("a conductor block carries its own conductor's colour", async () => {
     // Invariant: each block, active or inactive, is coloured by its own sid, so the three colours are pairwise distinct.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       instances: [conductor(A, { title: ALPHA }), conductor(B, { persistent: true, firstPrompt: BRAVO })],
       conductSessions: [{ sessionId: 'cd', title: 'Disk D', lastActivity: 1 }],
@@ -97,7 +97,7 @@ describe('Conductors-lens conductor rows', () => {
 
   it("an Inactive conductor's colour bar is faded with its block, and a live conductor's is not", async () => {
     // Invariant: the bar the list draws for a block (TreeKids) follows the block's own fade: dimmed exactly for a conductor that is not live (docs/features/sessions.md → Conductor colour).
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       instances: [conductor(A, { title: ALPHA })],
       conductSessions: [{ sessionId: 'cd', title: 'Disk D', lastActivity: 1 }],
@@ -141,7 +141,7 @@ describe('Conductors-lens conductor rows', () => {
 
   it("a live conductor's dot is marked needs-you and titled by the ask, and an exited or disk-only conductor is never marked", async () => {
     // Invariant: the needs-you mark appears only on a live conductor with an ask, keeps the run-state dot and names the ask.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       instances: [
         conductor('ci', { awaitingUser: 'plan', awaitingUserSource: 'tool' }),
@@ -211,7 +211,7 @@ describe('Conductors-lens conductor rows', () => {
 
   it('a conductor row pills its unread turn marks from a live instance or its .conduct row, and a read conductor has no pill', async () => {
     // Invariant: the pill shows turnEndSeq − viewedSeq, from the instance when live and from the .conduct row when not.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       instances: [conductor('ca', { turnEndSeq: 2, viewedSeq: 0 }), conductor('cb', { turnEndSeq: 1, viewedSeq: 1 })],
       conductSessions: [

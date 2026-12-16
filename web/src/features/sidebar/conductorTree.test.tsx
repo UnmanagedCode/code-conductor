@@ -75,7 +75,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], openInactive: [], filter: '' });
   uiStore.set({ lens: 'conductors' });
   viewStore.set({ review: null, commits: null });
   location.hash = '';
@@ -138,7 +138,7 @@ describe('conductor chips', () => {
 
   it('a live conductor with only spawned projects shows idle chips and no placeholder, and an inactive conductor shows its spawned projects as idle chips', async () => {
     // Invariant: spawn history alone fills the chips, for a live conductor and for one under Inactive.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       projects: [proj('p'), proj('q')],
       instances: [conductor('A')],
@@ -350,7 +350,7 @@ describe('expanded conductor tree', () => {
 
   it('an inactive conductor with only idle chips expands into its registered idle projects, with no worker rows', async () => {
     // Invariant: an inactive conductor's tree is its registered spawned projects, newest spawn first.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       projects: [proj('p'), proj('q')],
       conductSessions: [{ sessionId: 'D', title: 'Done', lastActivity: 1 }],

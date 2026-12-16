@@ -1,5 +1,5 @@
 // The Conductors list's topic sections: headers only once a topic exists, topic order with Other last, the
-// roll-up, persisted collapse, the Parked group, Inactive without the parked, and the scoped list.
+// roll-up, persisted collapse, each section's Parked and Inactive groups, and the scoped list.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -25,14 +25,20 @@ const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvi
 const sectionKeys = () => [...document.querySelectorAll('[data-topic-section]')].map((s) => s.getAttribute('data-topic-section'));
 const sectionOf = (key: string) => el(`[data-topic-section="${key}"]`);
 const sidsIn = (node: Element | null) => [...(node?.querySelectorAll('[data-conductor]') ?? [])].map((b) => b.getAttribute('data-conductor'));
-/** The conductors a section lists outside its Parked group. */
-const liveSidsOf = (key: string) => sidsIn(sectionOf(key)).filter((sid) => !sectionOf(key).querySelector(`[data-parked] [data-conductor="${sid}"]`));
+/** The conductors a section lists outside its Parked and Inactive groups. */
+const liveSidsOf = (key: string) => sidsIn(sectionOf(key))
+  .filter((sid) => !sectionOf(key).querySelector(`:is([data-parked], [data-conductors-inactive]) [data-conductor="${sid}"]`));
 const parkedToggle = (key: string) => el(`[data-parked="${key}"] > [data-tree-row] [data-section-toggle]`);
+const inactiveToggle = (key: string) => el(`[data-conductors-inactive="${key}"] > [data-tree-row] [data-section-toggle]`);
+/** A section's own groups, in DOM order: 'live' for each root conductor block outside a group, then 'parked' and 'inactive'. */
+const groupOrderOf = (key: string) => [...sectionOf(key).querySelectorAll('[data-conductor], [data-parked], [data-conductors-inactive]')]
+  .filter((n) => n.matches('[data-parked], [data-conductors-inactive]') || !n.parentElement?.closest('[data-conductor], [data-parked], [data-conductors-inactive]'))
+  .map((n) => (n.matches('[data-parked]') ? 'parked' : n.matches('[data-conductors-inactive]') ? 'inactive' : 'live'));
 const headToggle = (key: string) => el(`[data-topic-head="${key}"] [data-section-toggle]`);
 
 beforeEach(() => {
   localStorage.clear();
-  sidebarStore.set({ expandedConductors: [], inactiveOpen: true, collapsedTopics: [], openParked: [] });
+  sidebarStore.set({ expandedConductors: [], collapsedTopics: [], openParked: [], openInactive: [] });
   uiStore.set({ lens: 'conductors' });
   scopeStore.set({ scope: 'all' });
   setTopicsDoc({ topics: [], members: {} });
@@ -106,9 +112,12 @@ describe('sections', () => {
 
 describe('Parked and Inactive', () => {
   it('Parked is closed by default and holds the parked live and inactive conductors; Inactive lists only the unparked', async () => {
-    // Invariant: a parked conductor, live or not, sits in its section's Parked group; Inactive excludes it.
-    setTopicsDoc({ topics: [A], members: { pl: { topic: A.id, parked: true }, pi: { topic: A.id, parked: true } } });
-    seed({ instances: [conductor('pl', { createdAt: 1 }), conductor('l')], conductSessions: [{ sessionId: 'pi', lastActivity: 5 }, { sessionId: 'i', lastActivity: 2 }] });
+    // Invariant: a parked conductor, live or not, sits in its section's Parked group; each section's Inactive excludes it.
+    setTopicsDoc({ topics: [A], members: { pl: { topic: A.id, parked: true }, pi: { topic: A.id, parked: true }, ai: { topic: A.id, parked: false } } });
+    seed({
+      instances: [conductor('pl', { createdAt: 1 }), conductor('l')],
+      conductSessions: [{ sessionId: 'pi', lastActivity: 5 }, { sessionId: 'ai', lastActivity: 3 }, { sessionId: 'i', lastActivity: 2 }],
+    });
     renderSidebar();
     await settle();
     expect(parkedToggle(A.id).getAttribute('aria-expanded')).toBe('false');
@@ -116,24 +125,70 @@ describe('Parked and Inactive', () => {
     expect(sidsIn(el(`[data-parked="${A.id}"]`))).toEqual([]);
     fireEvent.click(parkedToggle(A.id));
     expect(sidsIn(el(`[data-parked="${A.id}"]`))).toEqual(['pi', 'pl']);
-    expect(sidsIn(inactiveGroup())).toEqual(['i']);
+    fireEvent.click(inactiveToggle(A.id));
+    fireEvent.click(inactiveToggle('other'));
+    expect(sidsIn(inactiveGroup(A.id))).toEqual(['ai']);
+    expect(sidsIn(inactiveGroup('other'))).toEqual(['i']);
+  });
+
+  it('each section lists live, then Parked, then Inactive, each Inactive group closed by default and toggled on its own', async () => {
+    // Invariant: a section's order is live, Parked, Inactive; Inactive starts closed, opens per section, and never holds a parked conductor.
+    setTopicsDoc({ topics: [A], members: { a: { topic: A.id, parked: false }, ap: { topic: A.id, parked: true }, ai: { topic: A.id, parked: false } } });
+    seed({
+      instances: [conductor('a'), conductor('o')],
+      conductSessions: [{ sessionId: 'ap', lastActivity: 4 }, { sessionId: 'ai', lastActivity: 3 }, { sessionId: 'oi', lastActivity: 2 }],
+    });
+    renderSidebar();
+    await settle();
+    expect(groupOrderOf(A.id)).toEqual(['live', 'parked', 'inactive']);
+    expect(groupOrderOf('other')).toEqual(['live', 'inactive']);
+    expect(inactiveToggle(A.id).textContent).toContain('Inactive (1)');
+    expect(inactiveToggle(A.id).getAttribute('aria-expanded')).toBe('false');
+    expect(inactiveToggle('other').getAttribute('aria-expanded')).toBe('false');
+    expect(sidsIn(inactiveGroup(A.id))).toEqual([]);
+    fireEvent.click(inactiveToggle(A.id));
+    expect(inactiveToggle(A.id).getAttribute('aria-expanded')).toBe('true');
+    expect(sidsIn(inactiveGroup(A.id))).toEqual(['ai']);
+    expect(inactiveToggle('other').getAttribute('aria-expanded')).toBe('false');
+    expect(sidsIn(inactiveGroup('other'))).toEqual([]);
+    fireEvent.click(inactiveToggle('other'));
+    fireEvent.click(parkedToggle(A.id));
+    expect(sidsIn(inactiveGroup('other'))).toEqual(['oi']);
+    expect([...document.querySelectorAll('[data-conductors-inactive] [data-conductor="ap"]')]).toEqual([]);
+    expect(sidsIn(el(`[data-parked="${A.id}"]`))).toEqual(['ap']);
+  });
+
+  it('an Other section holding only inactive conductors renders on All, and every header counts live + parked + inactive', async () => {
+    // Invariant: Other shows on All when its only conductors are inactive; data-topic-count is live + parked + inactive.
+    setTopicsDoc({ topics: [A], members: { a: { topic: A.id, parked: false }, ap: { topic: A.id, parked: true }, ai: { topic: A.id, parked: false } } });
+    seed({ instances: [conductor('a')], conductSessions: [{ sessionId: 'ap', lastActivity: 4 }, { sessionId: 'ai', lastActivity: 3 }, { sessionId: 'oi', lastActivity: 2 }] });
+    renderSidebar();
+    await settle();
+    expect(sectionKeys()).toEqual([A.id, 'other']);
+    expect(el(`[data-topic-head="${A.id}"] [data-topic-count]`).textContent).toBe('3');
+    expect(el('[data-topic-head="other"] [data-topic-count]').textContent).toBe('1');
+    fireEvent.click(inactiveToggle('other'));
+    expect(sidsIn(inactiveGroup('other'))).toEqual(['oi']);
   });
 });
 
 describe('a scoped list', () => {
   it('shows only the scope\'s section and its own inactive conductors', async () => {
-    // Invariant: a topic scope narrows the Conductors list to that topic, Inactive included.
+    // Invariant: a topic scope narrows the Conductors list to that topic, its Inactive group included, and no other section's Inactive shows.
     setTopicsDoc({ topics: [A, B], members: { a: { topic: A.id, parked: false }, ai: { topic: A.id, parked: false } } });
     seed({ instances: [conductor('a'), conductor('o')], conductSessions: [{ sessionId: 'ai', lastActivity: 2 }, { sessionId: 'oi', lastActivity: 1 }] });
+    sidebarStore.set({ openInactive: [A.id, 'other'] });
     renderSidebar();
     await settle();
     act(() => setScope(A.id));
     expect(sectionKeys()).toEqual([A.id]);
-    expect(sidsIn(inactiveGroup())).toEqual(['ai']);
+    expect(sidsIn(inactiveGroup(A.id))).toEqual(['ai']);
+    expect(inactiveGroup('other')).toBeNull();
     act(() => setScope('other'));
     expect(sectionKeys()).toEqual(['other']);
     expect(liveSidsOf('other')).toEqual(['o']);
-    expect(sidsIn(inactiveGroup())).toEqual(['oi']);
+    expect(sidsIn(inactiveGroup('other'))).toEqual(['oi']);
+    expect(inactiveGroup(A.id)).toBeNull();
   });
 
   it('an empty topic says so under its header', async () => {
@@ -146,5 +201,17 @@ describe('a scoped list', () => {
     act(() => setScope(B.id));
     expect(sectionKeys()).toEqual([B.id]);
     expect(el(`[data-topic-section="${B.id}"] [data-conductors-empty]`)?.textContent).toBe('No conductors in this topic · tap Conduct');
+  });
+
+  it('a scope whose conductors are all inactive shows its Inactive group and no empty-topic note', async () => {
+    // Invariant: scopedEmpty counts a section's inactive conductors, so an inactive-only topic is not called empty.
+    setTopicsDoc({ topics: [A, B], members: { a: { topic: A.id, parked: false }, bi: { topic: B.id, parked: false } } });
+    seed({ instances: [conductor('a')], conductSessions: [{ sessionId: 'bi', lastActivity: 1 }] });
+    renderSidebar();
+    await settle();
+    act(() => setScope(B.id));
+    expect(sectionKeys()).toEqual([B.id]);
+    expect(inactiveToggle(B.id).textContent).toContain('Inactive (1)');
+    expect(el('[data-conductors-empty]')).toBeNull();
   });
 });

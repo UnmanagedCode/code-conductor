@@ -61,7 +61,7 @@ beforeEach(() => {
   persistSession.mockReset();
   loadSessions.mockReset().mockResolvedValue([]);
   invalidateSessions();
-  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], inactiveOpen: false, filter: '' });
+  sidebarStore.set({ collapsedProjects: [], openedProjects: [], collapsedTreeRows: [], expandedWorktrees: [], expandedWorkspaces: [], expandedConductors: [], openInactive: [], filter: '' });
   uiStore.set({ lens: 'conductors' });
   seed();
 });
@@ -69,7 +69,7 @@ beforeEach(() => {
 describe('Inactive group', () => {
   it('Inactive (n) is a collapsed group after the live conductors, listing them newest first once opened', async () => {
     // Invariant: every non-live conductor, disk-only or dead instance, sits in one group after the live ones, collapsed until opened (a fresh page starts collapsed), newest activity first.
-    expect(FRESH.inactiveOpen).toBe(false);
+    expect(FRESH.openInactive).toEqual([]);
     seed({
       conductSessions: [{ sessionId: 'old', title: 'Old', lastActivity: 100 }, { sessionId: 'mid', title: 'Mid', lastActivity: 500 }],
       instances: [conductor('X', { title: 'Exited', status: 'exited', createdAt: 300 }), conductor('L', { title: 'Live' })],
@@ -89,7 +89,7 @@ describe('Inactive group', () => {
 
   it('an archived conductor is in no group, and only archived conductors leave no group and the empty state', async () => {
     // Invariant: archived .conduct rows never render; with nothing else, the lens shows its empty state.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       conductSessions: [{ sessionId: 'T', title: 'Archived one', archived: true, lastActivity: 5 }, { sessionId: 'D', title: 'Kept', lastActivity: 1 }],
       instances: [conductor('L', { title: 'Live' })],
@@ -143,7 +143,7 @@ describe('Inactive group', () => {
 describe('archive on an inactive conductor, in its menu', () => {
   it('a live conductor row has no close item, an inactive one has the archive item and keeps its unread pill, and the worker tree has none', async () => {
     // Invariant: only a not-live conductor's menu offers a close, and it is the archive; no conductor row carries an inline close; the unread pill stays either way; the tree offers none.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       projects: [proj('proj')],
       conductSessions: [{ sessionId: 'D', lastActivity: 1, turnEndSeq: 2 }],
@@ -165,7 +165,7 @@ describe('archive on an inactive conductor, in its menu', () => {
 
   it("the archive item closes an inactive conductor through closeSession with the conductor's facts, and never selects or resumes", async () => {
     // Invariant: each archive hands closeSession its own conductor's place, instance, status, persistent flag, shown label and whether a transcript is listed.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       conductSessions: [{ sessionId: 'D', title: 'Disk', lastActivity: 3 }, { sessionId: 'B', lastActivity: 1 }],
       instances: [
@@ -187,7 +187,7 @@ describe('archive on an inactive conductor, in its menu', () => {
 
   it('the archive item reads the freshest conductor after a re-render, on the same menu trigger', async () => {
     // Invariant: the menu trigger survives a re-render and the archive closes with the conductor as it is at pick time.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({ conductSessions: [{ sessionId: 'A', lastActivity: 1 }] });
     renderSidebar();
     await settle();
@@ -200,7 +200,7 @@ describe('archive on an inactive conductor, in its menu', () => {
 
   it('a conductor that dies gains the archive item under Inactive, and the archive refresh leaves the empty state', async () => {
     // Invariant: death moves the conductor under Inactive with an archive item; once the archive's refresh lands, nothing is left.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({ instances: [conductor('A', { title: 'Alpha' })] });
     renderSidebar();
     await settle();
@@ -336,7 +336,7 @@ describe('Make persistent on a conductor row, in its menu', () => {
 
   it('no Make persistent for a live persistent, exited, crashed or disk-only conductor, and only the not-live ones offer the archive', async () => {
     // Invariant: Make persistent needs live and normal together; a close item appears exactly for the conductors that are not live.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({
       conductSessions: [{ sessionId: 'D', lastActivity: 1 }],
       instances: [conductor('T'), conductor('P', { persistent: true }), conductor('E', { status: 'exited' }), conductor('C', { status: 'crashed' })],
@@ -351,7 +351,7 @@ describe('Make persistent on a conductor row, in its menu', () => {
 
   it('Make persistent follows liveness, not kind: of two normal conductors only the live one offers it, and the dead one archives instead', async () => {
     // Invariant: a normal conductor whose instance exited is not live, so its menu has no Make persistent and its close is the archive.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({ instances: [conductor('L', {}), conductor('X', { status: 'exited' })] });
     renderSidebar();
     await settle();
@@ -408,7 +408,7 @@ describe('Make persistent on a conductor row, in its menu', () => {
 
   it('a normal conductor dying loses Make persistent as it moves to Inactive', async () => {
     // Invariant: an exited normal conductor sits under Inactive with the archive item and no Make persistent.
-    sidebarStore.set({ inactiveOpen: true });
+    sidebarStore.set({ openInactive: ['other'] });
     seed({ instances: [conductor('A')] });
     renderSidebar();
     await settle();
