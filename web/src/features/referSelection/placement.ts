@@ -24,11 +24,13 @@ export type PlaceInput = {
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
 
 /**
- * The button's top-left, or null when no part of the selection is inside `bounds`. In order: below the last visible
+ * The button's top-left, or null when no part of the selection is inside `bounds` or the bounds cannot hold the button
+ * (narrower than it plus both margins, or shorter than it). In order: below the last visible
  * line, above the first visible line, and, when the selection fills the bounds vertically, on the bounds' bottom edge
  * (the one case it covers selected text: nowhere is free).
  */
 export function placeReferButton({ lines, bounds, button, gap, margin }: PlaceInput): { left: number; top: number } | null {
+  if (bounds.right - bounds.left < button.width + 2 * margin || bounds.bottom - bounds.top < button.height) return null;
   const visible = lines.filter((r) => r.bottom > bounds.top && r.top < bounds.bottom && r.right > bounds.left && r.left < bounds.right);
   if (visible.length === 0) return null;
   const first = visible.reduce((a, b) => (b.top < a.top ? b : a));

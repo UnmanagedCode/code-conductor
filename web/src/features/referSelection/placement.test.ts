@@ -74,4 +74,21 @@ describe('placeReferButton', () => {
     const touch = place(lines, { gap: REFER_TOUCH_GAP_PX })!;
     expect(touch.top - mouse.top).toBe(REFER_TOUCH_GAP_PX - REFER_GAP_PX);
   });
+
+  // Invariant: bounds that cannot hold the button (too narrow with margins, or too short) hide it rather than place it outside.
+  it('returns null when the bounds are smaller than the button', () => {
+    const lines = [line(10, 100, 50)];
+    expect(place(lines, { bounds: { left: 0, top: 0, right: button.width + 2 * REFER_EDGE_MARGIN_PX - 1, bottom: 600 } })).toBeNull();
+    expect(place(lines, { bounds: { left: 0, top: 0, right: 400, bottom: button.height - 1 } })).toBeNull();
+    expect(place(lines, { bounds: { left: 0, top: 0, right: button.width + 2 * REFER_EDGE_MARGIN_PX, bottom: button.height + 200 } })).not.toBeNull();
+  });
+
+  // Invariant: with the first line scrolled out and the last at the bottom edge, the button goes above the first VISIBLE line,
+  // neither via the off-screen line nor the bottom-edge fallback.
+  it('flips above the first visible line when the first line is off-screen', () => {
+    const lines = [line(50, -50, 300), line(50, 560, 300), line(50, 578, 300)];
+    const p = place(lines)!;
+    expect(p.top).toBe(560 - REFER_GAP_PX - button.height);
+    expect(p.top).not.toBe(bounds.bottom - button.height);
+  });
 });

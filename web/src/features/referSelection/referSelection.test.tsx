@@ -19,12 +19,13 @@ import { ToastHost } from '@/ui/feedback';
 import { text, tool } from '@/conversation/testkit';
 import { flush } from '@/conversation/renderModel';
 import { SessionView } from '@/features/session/SessionView';
-import { SELECTION_CHIP_TITLE } from './refer';
+import { REFER_GAP_PX } from './placement';
 
 type R = { left: number; top: number; right: number; bottom: number };
 const IN_VIEW: R[] = [{ left: 50, top: 200, right: 300, bottom: 220 }];
 const OUT_OF_VIEW: R[] = [{ left: 50, top: 5000, right: 300, bottom: 5020 }];
 let rects: R[] = IN_VIEW;
+let wrapperRect: R = { left: 0, top: 0, right: 400, bottom: 600 };
 
 const inst = (over: Partial<Instance> = {}): Instance => ({
   id: 'A', project: 'proj-A', status: 'idle', displayStatus: 'idle', sessionId: 'sess-A', mode: 'plan',
@@ -63,10 +64,11 @@ const puts = (calls: RoutedCall[]) => calls.filter((c) => c.method === 'PUT');
 let calls: RoutedCall[];
 beforeEach(() => {
   rects = IN_VIEW;
+  wrapperRect = { left: 0, top: 0, right: 400, bottom: 600 };
   vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(() => rects as unknown as DOMRectList);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const wrapper = !!this.querySelector(':scope > [data-conversation]');
-    return (wrapper ? { left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600, x: 0, y: 0 } : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
+    return (wrapper ? { ...wrapperRect, width: wrapperRect.right - wrapperRect.left, height: wrapperRect.bottom - wrapperRect.top, x: wrapperRect.left, y: wrapperRect.top } : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
   });
   calls = routeFetch({});
 });
@@ -120,7 +122,7 @@ describe('Refer to selection', () => {
     await settle();
     fireEvent.click(button()[0]);
     await settle();
-    expect(puts(calls).map((c) => [c.url, c.body])).toEqual([['/api/sessions/sess-A/chip', { title: SELECTION_CHIP_TITLE, data }]]);
+    expect(puts(calls).map((c) => [c.url, c.body])).toEqual([['/api/sessions/sess-A/chip', { title: 'Selected from this conversation', data }]]);
     expect(button()).toHaveLength(0);
     expect(sel().toString()).toBe(data);
   });
@@ -287,5 +289,73 @@ describe('Refer to selection', () => {
       expect(await screen.findByText(message)).toBeTruthy();
       expect(screen.getAllByText('Could not refer to the selection').length).toBeGreaterThan(0);
     }
+  });
+
+  // Invariant: the PUT carries the selection exactly, leading and trailing whitespace kept.
+  it('sends an untrimmed selection verbatim', async () => {
+    show();
+    await feed(text('m1', 0, 'lead  padded  tail'));
+    const n = textNode(pane(), 'lead');
+    sel().setBaseAndExtent(n, 4, n, 14);
+    await settle();
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls).map((c) => c.body.data)).toEqual(['  padded  ']);
+  });
+
+  // Invariant: the button's left/top are in the wrapper's coordinate space: the placement minus the wrapper's origin, with the measured button size.
+  it('positions relative to the wrapper origin using the measured button size', async () => {
+    wrapperRect = { left: 30, top: 40, right: 430, bottom: 640 };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    show();
+    await feed(text('m1', 0, 'origin words here'));
+    await selectWord(pane(), 'origin');
+    const el = button()[0];
+    // Centred on the line's right end (300), 120 wide, below the line's bottom (220) by the gap; minus the origin.
+    expect(el.style.left).toBe(`${300 - 60 - 30}px`);
+    expect(el.style.top).toBe(`${220 + REFER_GAP_PX - 40}px`);
+  });
+
+  // Invariant: a session switch with the button showing leaves no button for the session just left, and a press can never PUT to it.
+  it('after switching the active session never puts to the one left', async () => {
+    show();
+    await feed(text('m1', 0, 'switch words here'));
+    await selectWord(pane(), 'switch');
+    const old = button()[0];
+    act(() => {
+      const b = inst({ id: 'B', sessionId: 'sess-B', project: 'proj-B' });
+      appStore.set({ ...appStore.get(), activeId: 'B', instances: [inst(), b] });
+    });
+    fireEvent.click(old);
+    await settle();
+    for (const el of button()) fireEvent.click(el);
+    await settle();
+    expect(puts(calls).every((c) => c.url === '/api/sessions/sess-B/chip')).toBe(true);
+  });
+
+  // Invariant: flipping to view mode with the button showing removes it and a press on the old node sends nothing.
+  it('under a flip to view mode the button goes and a press sends nothing', async () => {
+    setInstanceSessionLookup((id) => appStore.get().instances.find((i) => i.id === id)?.sessionId ?? null);
+    show();
+    await feed(text('m1', 0, 'view words here'));
+    await selectWord(pane(), 'view');
+    const old = button()[0];
+    act(() => { setUiMode('view'); });
+    expect(button()).toHaveLength(0);
+    fireEvent.click(old);
+    await settle();
+    expect(puts(calls)).toHaveLength(0);
+  });
+
+  // Invariant: a qualifying selection already present when the session becomes eligible shows the button without a new selection event.
+  it('shows the button for a pre-existing selection once the session turns eligible', async () => {
+    show({ instance: inst({ status: 'exited', displayStatus: 'exited' }) });
+    await feed(text('m1', 0, 'early words here'));
+    await selectWord(pane(), 'early');
+    expect(button()).toHaveLength(0);
+    act(() => { appStore.set({ ...appStore.get(), instances: [inst()] }); });
+    await settle();
+    expect(button()).toHaveLength(1);
   });
 });

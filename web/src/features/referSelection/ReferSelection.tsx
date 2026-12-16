@@ -97,6 +97,8 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
       }
     };
 
+    // A selection already there when the session becomes eligible counts at once.
+    evaluate();
     document.addEventListener('selectionchange', evaluate);
     document.addEventListener('pointerdown', onDown, true);
     window.addEventListener('pointerup', onUp, true);
@@ -123,7 +125,8 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
     };
   }, [eligible, sessionId, pane, reposition]);
 
-  if (!target) return null;
+  // The effect's cleanup clears `target` a commit after a gate or session change: this render must not outlive it.
+  if (!target || !eligible || target.sessionId !== sessionId) return null;
   return (
     <Button
       ref={btnRef}
@@ -136,7 +139,7 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
       onClick={() => {
         const t = targetRef.current;
         pressing.current = false;
-        if (!t) return;
+        if (!t || t.sessionId !== sessionId) return;
         pressed.current = t.ranges;
         setTarget(null);
         void referSelection(t.sessionId, t.text);
