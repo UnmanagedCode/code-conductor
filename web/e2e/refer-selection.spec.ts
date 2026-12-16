@@ -55,23 +55,45 @@ async function insideViewportAndPane(page: Page, button: Locator): Promise<Box> 
   return box;
 }
 
-/** A tall spacer before the transcript, so the reply can be scrolled to any height in the pane. */
+/**
+ * Tall spacers before and after the transcript, so the reply can be scrolled to any height in the pane. The transcript follows its
+ * tail: the spacer's growth makes it write `scrollTop` to the bottom from a resize callback, so wait until that write has
+ * landed (the pane is at its bottom, and stays there over two frames) before the test positions anything.
+ */
 async function makeScrollable(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const spacer = document.createElement('div');
-    spacer.style.height = '3000px';
-    document.querySelector('[data-conversation] > div')!.prepend(spacer);
+    const list = document.querySelector('[data-conversation] > div')!;
+    const spacer = () => { const d = document.createElement('div'); d.style.height = '3000px'; return d; };
+    // Room on both sides: a short reply otherwise sits at the content's end and cannot be scrolled up into the pane.
+    list.prepend(spacer());
+    list.append(spacer());
   });
+  await page.waitForFunction(() => new Promise<boolean>((resolve) => {
+    const el = document.querySelector('[data-conversation]')!;
+    const atBottom = () => el.scrollHeight - el.clientHeight - el.scrollTop < 2 && el.scrollTop > 1000;
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(atBottom())));
+  }));
 }
 
-/** Scrolls the pane so the selection's last line ends `fromBottom` px above the pane's bottom edge (a negative one puts it below). */
+/**
+ * Scrolls the pane so the selection's last line ends `fromBottom` px above the pane's bottom edge (a negative one puts it
+ * below), then waits two frames and asserts that position is the one in effect, so a late follow-to-bottom write fails here
+ * rather than as a misplaced button.
+ */
 async function scrollSelectionTo(page: Page, fromBottom: number): Promise<void> {
+  const lastLineGap = () => page.evaluate(() => {
+    const el = document.querySelector('[data-conversation]')!;
+    const rects = [...document.getSelection()!.getRangeAt(0).getClientRects()];
+    return el.getBoundingClientRect().bottom - Math.max(...rects.map((r) => r.bottom));
+  });
   await page.evaluate((fromBottom) => {
     const el = document.querySelector('[data-conversation]')!;
     const rects = [...document.getSelection()!.getRangeAt(0).getClientRects()];
     const lastBottom = Math.max(...rects.map((r) => r.bottom));
     el.scrollTop += lastBottom - (el.getBoundingClientRect().bottom - fromBottom);
   }, fromBottom);
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  expect(Math.abs((await lastLineGap()) - fromBottom), 'the scroll position set is the one in effect').toBeLessThan(2);
 }
 
 test('the button sits below a mid-paragraph selection, inside the screen and the pane, covering none of its lines', async ({ page, cc }) => {
