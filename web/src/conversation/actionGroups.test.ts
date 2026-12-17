@@ -380,4 +380,51 @@ describe('a mid-turn prompt (steer)', () => {
       expect(users(m)).toHaveLength(1);
     }
   });
+  // Invariant: a tool whose input is still streaming (no tool_use yet) is live, so a steer leaves its run open.
+  it('holds a run whose tool input is still streaming', () => {
+    const m = new ConversationModel();
+    feed(m, [{ kind: 'tool_use_start', msgId: 'm1', blockIdx: 0, toolUseId: 'tu1', name: 'Bash' }]);
+    expect((onlyGroup(m).children[0] as ToolNode).status).toBe('streaming');
+    m.apply(steer);
+    expect(onlyGroup(m).open).toBe(true);
+    feed(m, [{ kind: 'tool_use', msgId: 'm1', blockIdx: 0, toolUseId: 'tu1', name: 'Bash', input: { command: 'x' } }]);
+    expect(groupsOf(assistants(m)[0])).toHaveLength(1);
+  });
+
+  // Invariant: a running sub-agent is left untouched by an outer steer even when its own run has nothing live
+  // (its last tool has a result and it is between messages).
+  it("leaves a running sub-agent's idle run open", () => {
+    const m = new ConversationModel();
+    feed(m, [
+      ...tool('m1', 0, 'A', 'Agent', { result: null, input: { description: 'survey' } }),
+      { kind: 'assistant_message', msgId: 's1', blockIdx: 0, parentToolUseId: 'A', message: { content: [{ type: 'tool_use', id: 'sr1', name: 'Read', input: {} }] } },
+      toolResult({ toolUseId: 'sr1', content: 'ok', parentToolUseId: 'A' } as any),
+    ]);
+    const agent = onlyGroup(m).children[0] as ToolNode;
+    const sub = assistants(agent.sub!).flatMap(groupsOf)[0];
+    expect((sub.children[0] as ToolNode).status, 'fixture check: nothing live in the sub-agent').toBe('done');
+    expect(agent.status).toBe('running');
+    m.apply(steer);
+    expect(sub.open).toBe(true);
+  });
+
+  // Invariant: a hold set only by a running sub-agent's live run (the outer wrap has no open run of its own,
+  // as after a compaction folded it mid-Agent) still makes the outer model's next new message fold the sub's run.
+  it("a sub-agent's held run folds when the outer model's next message starts, with no outer run open", () => {
+    const m = new ConversationModel();
+    feed(m, [
+      ...tool('m1', 0, 'A', 'Agent', { result: null, input: { description: 'survey' } }),
+      { kind: 'assistant_message', msgId: 's1', blockIdx: 0, parentToolUseId: 'A', message: { content: [{ type: 'tool_use', id: 'sr1', name: 'Read', input: {} }] } },
+    ]);
+    m.apply({ kind: 'compaction', trigger: 'auto', preTokens: 1, postTokens: 1, durationMs: 1 });
+    feed(m, [{ kind: 'assistant_message', msgId: 's1', blockIdx: 1, parentToolUseId: 'A', message: { content: [{ type: 'tool_use', id: 'sb1', name: 'Bash', input: {} }] } }]);
+    const agent = groupsOf(assistants(m)[0])[0].children[0] as ToolNode;
+    expect(assistants(m)[0].openGroup, 'fixture check: the outer wrap has no open run').toBeNull();
+    const live = assistants(agent.sub!).flatMap(groupsOf).at(-1)!;
+    expect(live.open, 'fixture check: the sub-agent has a live run').toBe(true);
+    m.apply(steer);
+    expect(live.open, 'held through the steer').toBe(true);
+    feed(m, text('m2', 0, 'answer'));
+    expect(live.open).toBe(false);
+  });
 });
