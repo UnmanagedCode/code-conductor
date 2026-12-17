@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { mkdtemp, mkdtempSync } from './tmpRegistry.mjs';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createSupervisor } from '../src/plugins/supervisor.ts';
+import { hostPlatform } from '../src/platform/index.ts';
 import { allocatePort, pidAlive, tcpOpen, waitForPort } from '../src/plugins/ports.ts';
 import { FAKE_PLUGIN_DIR, waitFor } from './plugin-helpers.mjs';
 import { hasMarker } from './procTree.mjs';
@@ -866,4 +867,70 @@ test('a healthPath child that never becomes healthy has its output in the crash 
   assert.equal(rt.status, 'crashed');
   assert.match(rt.error, /readiness not confirmed/);
   assert.match(rt.error, /STARTUP-OUTPUT-MARKER/);
+});
+
+// ── the start's abort signal (registry stop ownership) ──────────────────────
+
+// PINS: no spawn once the start's signal has fired — whether it fired before start() was called or while the port
+// was being allocated — and start() rejects.
+test('an aborted start spawns nothing', async (t) => {
+  for (const [name, arm] of [
+    ['aborted before start()', (ac) => { ac.abort(); return {}; }],
+    ['aborted during port allocation', (ac) => ({ _allocatePort: async () => { ac.abort(); return allocatePort(); } })],
+  ]) {
+    await t.test(name, async () => {
+      const ac = new AbortController();
+      let spawns = 0;
+      const sup = createSupervisor({ ...arm(ac), _spawn: () => { spawns++; throw new Error('spawned after abort'); } });
+      await assert.rejects(
+        sup.start({ id: 'fake-plugin', manifest: manifest({ start: 'node crash.mjs' }), cwd: FAKE_PLUGIN_DIR, log: tmpLog(), signal: ac.signal }),
+        /start of 'fake-plugin' was abandoned/,
+      );
+      assert.equal(spawns, 0);
+    });
+  }
+});
+
+// A `git` that records its call and then never answers, put on the PATH of
+// headSha's execFile through the platform's `spawnOptions('child')`.
+function hangingGitPlatform() {
+  const dir = mkdtempSync('sup-git-');
+  const marker = path.join(dir, 'called');
+  writeFileSync(path.join(dir, 'git'), `#!/bin/sh\ntouch '${marker}'\nexec sleep 30\n`, { mode: 0o755 });
+  const platform = Object.assign(Object.create(hostPlatform), {
+    spawnOptions: (role) => role === 'child'
+      ? { ...hostPlatform.spawnOptions(role), env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` } }
+      : hostPlatform.spawnOptions(role),
+  });
+  return { platform, called: () => existsSync(marker) };
+}
+
+// PINS: `git rev-parse HEAD` is bounded — a git that never answers costs the start its timeout, not the start; the
+// start proceeds with a null head.
+test('a hung git costs the start only the headSha timeout', async () => {
+  const git = hangingGitPlatform();
+  const sup = createSupervisor({ platform: git.platform, _headShaTimeoutMs: 200 });
+  const rec = await withDeadline(
+    sup.start({ id: 'fake-plugin', manifest: manifest({ start: 'node crash.mjs' }), cwd: FAKE_PLUGIN_DIR, log: tmpLog() }),
+    SETTLE_DEADLINE, 'TIMED OUT',
+  );
+  assert.notEqual(rec, 'TIMED OUT', 'start() waited on git past its timeout');
+  assert.ok(git.called(), 'the hanging git stand-in was the one run');
+  assert.equal(rec.gitHead, null);
+});
+
+// PINS: the start's signal ends a hung `git rev-parse HEAD` — start() rejects promptly and its child is stopped.
+test('aborting a start during a hung git ends it at once', async () => {
+  const git = hangingGitPlatform();
+  const pids = [];
+  const sup = createSupervisor({ platform: git.platform, _headShaTimeoutMs: 60_000, _afterSpawn: (_id, pid) => { pids.push(pid); } });
+  const ac = new AbortController();
+  const starting = sup.start({ id: 'fake-plugin', manifest: manifest({ start: 'node server.mjs', healthPath: '/health' }), cwd: FAKE_PLUGIN_DIR, log: tmpLog(), signal: ac.signal })
+    .then(() => 'RESOLVED', e => e);
+  await waitFor(git.called, { label: 'git was called' });
+  ac.abort();
+  const result = await withDeadline(starting, SETTLE_DEADLINE, 'TIMED OUT');
+  assert.notEqual(result, 'TIMED OUT', 'the abort did not end the git wait');
+  assert.match(String(result?.message), /start of 'fake-plugin' was abandoned/);
+  await waitFor(() => !pidAlive(pids[0]), { label: 'the child was stopped' });
 });

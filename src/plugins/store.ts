@@ -122,6 +122,9 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
   // Non-ENOENT load failures from THIS load pass — surfaced on GET /api/plugins so
   // a user whose plugins came back disabled learns why, and where the old file went.
   let loadNotices: Array<{ file: string; reason: string; backup: string | null }> = [];
+  // The notice a failed rollback raised, while tools.json still disagrees with
+  // memory; dropped by the next write of the committed state that lands.
+  let staleToolsNotice: { file: string; reason: string; backup: string | null } | null = null;
 
   const registryFile = (): string => path.join(orchStoreRoot(), 'plugins', 'registry.json');
   const runtimeFile = (): string => path.join(orchStoreRoot(), 'plugins', 'runtime.json');
@@ -179,6 +182,7 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
     // Reset first: a projectsRoot() swap or a retry after a failed init must
     // start clean, not inherit the previous pass's notices.
     loadNotices = [];
+    staleToolsNotice = null;
     const registry = await loadJson(registryFile(), {});
     persisted = { plugins: dict(isRecord(registry) && isRecord(registry.plugins) ? registry.plugins : {}) };
     const runtime = await loadJson(runtimeFile(), {});
@@ -310,22 +314,30 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
 
   const writeTools = (state: ReportedTools) => _writeToolsFile(toolsFile(), JSON.stringify(state, null, 2) + '\n');
 
-  // Puts tools.json back to the committed state after an unowned write. Tried
-  // twice; a second failure leaves the file holding a set no start committed —
-  // memory stays right, the next tools.json write replaces the file, and until
-  // then a notice on GET /api/plugins says so (a cc restart before that write
-  // would list the file's set).
+  function toolsFileCurrent(): void {
+    if (!staleToolsNotice) return;
+    loadNotices = loadNotices.filter(n => n !== staleToolsNotice);
+    staleToolsNotice = null;
+  }
+
+  // Puts tools.json back to the committed state after an unowned write. A
+  // failed write is retried; if the retry fails too, the file holds a set no
+  // start committed — memory stays right, and a notice on GET /api/plugins says
+  // so until a later write of the committed state lands (a cc restart before
+  // that would list the file's set).
   async function rollbackTools(id: string): Promise<void> {
     let last: unknown;
     for (let tryNo = 1; tryNo <= 2; tryNo++) {
-      try { await writeTools(reported); return; }
+      try { await writeTools(reported); toolsFileCurrent(); return; }
       catch (e) { last = e; console.warn(`plugins: tools.json rollback write ${tryNo}/2 failed: ${errMsg(e)}`); }
     }
-    loadNotices.push({
+    if (staleToolsNotice) loadNotices = loadNotices.filter(n => n !== staleToolsNotice);
+    staleToolsNotice = {
       file: 'tools.json',
-      reason: `${id}: the set of a start that was stopped is still on disk (rollback failed: ${errMsg(last)}); the next tools.json write replaces it`,
+      reason: `${id}: tools.json holds the set of a start that was stopped (rollback failed: ${errMsg(last)}); cleared once a later tools.json write lands`,
       backup: null,
-    });
+    };
+    loadNotices.push(staleToolsNotice);
   }
 
   // The cache commit, all or nothing under `owns`: the caller's start still owns
@@ -340,7 +352,8 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
       if (!owns()) return false;
       const next: ReportedTools = dict(reported);
       next[id] = { tools: tools.map(t => ({ ...t })), reportedAt: new Date().toISOString() };
-      try { await writeTools(next); }
+      let written = false;
+      try { await writeTools(next); written = true; }
       catch (e) { console.warn(`plugins: tools.json write failed: ${errMsg(e)}`); }
       await _afterToolsWrite?.(id);
       if (!owns()) {
@@ -348,6 +361,7 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
         return false;
       }
       reported = next;
+      if (written) toolsFileCurrent();
       return true;
     };
     const committed = toolsSaving.then(run);

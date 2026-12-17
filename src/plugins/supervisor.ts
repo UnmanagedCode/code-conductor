@@ -86,7 +86,8 @@ export interface StartedChild {
 // ORDERING rather than by racing a real `bash -lc node` boot against a wall
 // clock (see docs/testing.md on the 400 ms window). `_afterSpawn` runs once per
 // spawned child, after it is in the child table and stoppable through the start's
-// signal — the window a test parks a start in.
+// signal — the window a test parks a start in. `_headShaTimeoutMs` bounds
+// `git rev-parse HEAD` per start.
 export function createSupervisor({
   onExit,
   onChildExit,
@@ -95,6 +96,7 @@ export function createSupervisor({
   _settleMs = SPAWN_SETTLE_MS,
   _spawn = spawn,
   _afterSpawn,
+  _headShaTimeoutMs = HEAD_SHA_TIMEOUT_MS,
   platform = hostPlatform,
 }: {
   onExit?: (id: string, runtime: ChildRuntime) => void;
@@ -104,6 +106,7 @@ export function createSupervisor({
   _settleMs?: number;
   _spawn?: typeof spawn;
   _afterSpawn?: (id: string, pid: number) => void | Promise<void>;
+  _headShaTimeoutMs?: number;
   platform?: Platform;
 } = {}) {
   // id → { proc, pgid, status, error, output }. Children adopted after a
@@ -266,7 +269,7 @@ export function createSupervisor({
         },
       );
     }
-    const gitHead = await headSha(cwd, platform, signal);
+    const gitHead = await headSha(cwd, platform, { signal, timeoutMs: _headShaTimeoutMs });
     throwIfAborted(id, signal);
     return { pid: c.proc.pid ?? 0, pgid: c.proc.pid ?? 0, port, startedAt: c.startedAt, gitHead };
   }
@@ -342,9 +345,12 @@ function throwIfAborted(id: string, signal: AbortSignal | undefined): void {
 // HEAD sha of the checkout the child was started from (staleness display).
 // Null on any failure — a plugin dir need not be a git repo — including the
 // timeout and `signal`: a start never waits on git without bound.
-export function headSha(cwd: string, platform: Platform, signal?: AbortSignal): Promise<string | null> {
+export function headSha(
+  cwd: string, platform: Platform,
+  { signal, timeoutMs = HEAD_SHA_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('git', ['-C', cwd, 'rev-parse', 'HEAD'], { ...platform.spawnOptions('child'), timeout: HEAD_SHA_TIMEOUT_MS, signal }, (err, stdout) => {
+    execFile('git', ['-C', cwd, 'rev-parse', 'HEAD'], { ...platform.spawnOptions('child'), timeout: timeoutMs, signal }, (err, stdout) => {
       resolve(err ? null : stdout.trim());
     });
   });

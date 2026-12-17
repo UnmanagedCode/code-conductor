@@ -352,6 +352,11 @@ test('commitReportedTools: a rollback that fails twice raises a notice', async (
     assert.match(notes[0].reason, /^dyn: /);
     assert.match(notes[0].reason, /write 4 refused/);
     assert.equal(notes[0].backup, null);
+
+    // PINS (round 3, B4): the next tools.json write that lands makes the file match memory again, and clears the notice.
+    assert.equal(await store.commitReportedTools('other', [reported('c')], () => true), true);
+    assert.deepEqual((await readJson(toolsFile())).dyn.tools, [reported('a')]);
+    assert.deepEqual(store.notices().filter(n => n.file === 'tools.json'), []);
   } finally { await env.restore(); }
 });
 
