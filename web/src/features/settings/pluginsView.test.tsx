@@ -22,6 +22,7 @@ const CAUGHT_UP: LibraryEntry = { ...BEHIND, updateAvailable: false };
 const CURRENT: LibraryEntry = { id: 'current', name: 'Current', repo: 'https://example.test/current', installed: true, installedAs: 'current', updateAvailable: false };
 const WIDGET: LibraryEntry = { id: 'tool-x', name: 'Widget', description: 'Pastes things', repo: 'https://example.test/tool-x', installed: false, installedAs: null, updateAvailable: false };
 const PL: PluginRow = { id: 'pl', name: 'Pl', project: 'pl', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] };
+const WIDGET_ROW: PluginRow = { id: 'tool-x', name: 'Widget', project: 'other', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] };
 const OFF: PluginRow = { id: 'off', name: 'Off', project: 'off', state: 'stopped', enabled: false, hasBackend: true, localOnly: [] };
 
 let rows: PluginRow[];
@@ -52,6 +53,11 @@ const finish = (s: Stream) => act(async () => { s.push({ type: 'result', ok: tru
 const entry = (id: string) => document.querySelector(`[data-entry="${id}"]`) as HTMLElement | null;
 const entryIds = () => Array.from(document.querySelectorAll('[data-entry]')).map((e) => e.getAttribute('data-entry'));
 const libLine = () => (Array.from(screen.getByTestId('library-list').parentElement!.children).find((el) => el.getAttribute('role') === 'status') as HTMLElement | undefined)?.textContent ?? '';
+const rowIds = () => Array.from(document.querySelectorAll('[data-plugin]')).map((e) => e.getAttribute('data-plugin'));
+const installedLine = () => (Array.from(screen.getByTestId('plugin-list').parentElement!.children).find((el) => el.getAttribute('role') === 'status') as HTMLElement | undefined)?.textContent ?? '';
+const installedFilter = () => screen.getByRole('searchbox', { name: 'Filter installed' }) as HTMLInputElement;
+const typeInstalled = (q: string) => fireEvent.change(installedFilter(), { target: { value: q } });
+const installedEmpty = () => document.querySelector('[data-installed-empty]') as HTMLElement | null;
 const tab = (name: RegExp) => screen.getByRole('tab', { name });
 const filterInput = () => screen.getByRole('searchbox', { name: 'Filter library' }) as HTMLInputElement;
 const showInstalledSwitch = () => screen.getByRole('switch', { name: 'Show installed' });
@@ -276,6 +282,100 @@ describe('Plugins → Library filter', () => {
     showTab('library');
     await waitFor(() => expect(libLine()).toBe('No library entries.'));
     expect(empty()).toBeNull();
+  });
+});
+
+describe('Plugins → Installed filter', () => {
+  // Pins the field set (name, id), the normalisation, the status wording, and that the tab chip ignores the filter.
+  it('filters installed plugins by name and id, case-insensitively, names the hidden count on the status line, and clearing restores every row', async () => {
+    rows = [PL, OFF, WIDGET_ROW];
+    wrap();
+    await waitFor(() => expect(rowIds()).toEqual(['pl', 'off', 'tool-x']));
+    expect(installedLine()).toBe('3 plugins');
+    typeInstalled('WIDGET');
+    expect(rowIds()).toEqual(['tool-x']);
+    expect(installedLine()).toBe('3 plugins · showing 1 of 3');
+    expect(tab(/^Installed/).textContent).toMatch(/Installed\s*3$/);
+    typeInstalled('  tool-x ');
+    expect(rowIds()).toEqual(['tool-x']);
+    typeInstalled('other'); // the project is not searched
+    expect(rowIds()).toEqual([]);
+    typeInstalled('');
+    expect(rowIds()).toEqual(['pl', 'off', 'tool-x']);
+    expect(installedLine()).toBe('3 plugins');
+  });
+
+  // Pins the no-match state (a non-status notice, grid stays mounted) and its way out.
+  it('a query matching no installed plugin says so, and Clear search restores the list', async () => {
+    rows = [PL, WIDGET_ROW];
+    wrap();
+    await waitFor(() => expect(rowIds()).toEqual(['pl', 'tool-x']));
+    typeInstalled('zzz');
+    expect(rowIds()).toEqual([]);
+    const block = installedEmpty()!;
+    expect(block.getAttribute('data-installed-empty')).toBe('no-match');
+    expect(block.textContent).toContain('zzz');
+    expect(block.getAttribute('role')).toBeNull();
+    expect(screen.getByTestId('plugin-list')).toBeTruthy();
+    fireEvent.click(within(block).getByRole('button', { name: 'Clear search' }));
+    expect(installedFilter().value).toBe('');
+    expect(rowIds()).toEqual(['pl', 'tool-x']);
+    expect(installedEmpty()).toBeNull();
+  });
+
+  // Pins that an action note owns the status line unchanged: the filter's `showing X of N` suffix never rides on it.
+  it('an action note shows on the status line without the showing suffix while the filter hides rows', async () => {
+    rows = [PL, WIDGET_ROW];
+    let release!: () => void;
+    const body = new ReadableStream<Uint8Array>({ start(c) { release = () => { c.enqueue(new TextEncoder().encode('{"ok":true}')); c.close(); }; } });
+    serve({ 'POST /api/plugins/rescan': () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }) });
+    wrap();
+    await waitFor(() => expect(rowIds()).toEqual(['pl', 'tool-x']));
+    typeInstalled('wid');
+    expect(installedLine()).toBe('2 plugins · showing 1 of 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Rescan' }));
+    await waitFor(() => expect(installedLine()).toBe('Rescanning…'));
+    expect(rowIds()).toEqual(['tool-x']);
+    await act(async () => release());
+    await waitFor(() => expect(installedLine()).toBe('2 plugins · showing 1 of 2'));
+  });
+
+  // Pins that the block appears only when the filter emptied the list.
+  it('no installed plugins shows no empty-state block, only its status line', async () => {
+    rows = [];
+    wrap();
+    await waitFor(() => expect(installedLine()).toMatch(/^No plugins found\./));
+    expect(installedEmpty()).toBeNull();
+  });
+
+  // Pins per-pane independence and that both queries persist in the module store.
+  it('the Installed and Library queries are independent and both survive a section switch and a Settings reopen', async () => {
+    rows = [PL, WIDGET_ROW];
+    library = [SHARE, WIDGET];
+    openAt('#settings/plugins');
+    await loaded();
+    typeInstalled('wid');
+    expect(rowIds()).toEqual(['tool-x']);
+    showTab('library');
+    await screen.findByTestId('library-list');
+    expect(filterInput().value).toBe('');
+    expect(entryIds()).toEqual(['code-share', 'tool-x']);
+    typeQuery('share');
+    expect(entryIds()).toEqual(['code-share']);
+
+    const expectKept = async () => {
+      await waitFor(() => expect(filterInput().value).toBe('share'));
+      showTab('installed');
+      await screen.findByTestId('plugin-list');
+      expect(installedFilter().value).toBe('wid');
+      expect(rowIds()).toEqual(['tool-x']);
+      showTab('library');
+    };
+    await switchTo('archived');
+    await switchTo('plugins');
+    await expectKept();
+    await leaveAndReenter('plugins');
+    await expectKept();
   });
 });
 

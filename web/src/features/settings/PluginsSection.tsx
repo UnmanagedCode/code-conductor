@@ -13,7 +13,7 @@ import { ApiError } from '@shared/http';
 import { json, post, errText, streamAction, capLog } from './api';
 import { notifyPluginsChanged, type PluginsChange } from './pluginsSignal';
 import {
-  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, updatableEntries, updateChange, updateWarning, visibleLibrary,
+  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
   type LibraryEntry, type PluginRow, type UpdateResult,
 } from './pluginLogic';
 import { createStore, useStore } from '@/state/createStore';
@@ -30,7 +30,7 @@ const PENDING_LABEL: Record<PluginAction, string> = {
   restart: 'Restarting…', disable: 'Disabling…', version: 'Switching…', autostart: 'Saving…',
 };
 
-type PluginsView = { tab: 'installed' | 'library'; query: string; showInstalled: boolean };
+type PluginsView = { tab: 'installed' | 'library'; query: string; showInstalled: boolean; installedQuery: string };
 type Line = { text: string; error?: boolean } | null;
 type ProjectWorktrees = { name: string; worktrees?: { worktreeName?: string }[] };
 type PluginsState = {
@@ -52,13 +52,13 @@ type PluginsState = {
   busyEntry: { id: string; label: string } | null;
   updatingAll: string | null;
   restartingAll: string | null;
-  /** The selected tab and the Library filter; kept for the page's lifetime, never touched by a load or a reset. */
+  /** The selected tab, the Library filter and the Installed filter; kept for the page's lifetime, never touched by a load or a reset. */
   view: PluginsView;
 };
 const PLUGINS0: PluginsState = {
   rows: null, worktrees: {}, library: null, loaded: { text: 'Loading…' }, libLoaded: { text: 'Loading…' },
   note: null, libNote: null, libTail: '', live: {}, busy: false, acting: null, busyEntry: null, updatingAll: null, restartingAll: null,
-  view: { tab: 'installed', query: '', showInstalled: false },
+  view: { tab: 'installed', query: '', showInstalled: false, installedQuery: '' },
 };
 
 // The section's lists, status lines, output and running action live at module
@@ -287,13 +287,29 @@ function CountChip({ n, title }: { n: number | null; title?: string }) {
   return n === null ? null : <span className="rounded-full bg-background/60 px-1.5 text-xs text-muted-foreground tabular-nums" title={title}>{n}</span>;
 }
 
+function FilterInput({ label, placeholder, value, onChange }: { label: string; placeholder: string; value: string; onChange: (v: string) => void }) {
+  return <Input type="search" aria-label={label} placeholder={placeholder} className="min-w-0 flex-1 basis-48" value={value} onChange={(e) => onChange(e.target.value)} />;
+}
+
+/** A dashed notice under a list. Carries no `role="status"`: the card's `Status` is the list's status line. */
+function EmptyNotice({ text, children, ...data }: { text: string; children?: React.ReactNode; [k: `data-${string}`]: string | null }) {
+  return (
+    <div {...data} className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
+      <span className="min-w-0 break-words">{text}</span>
+      {children}
+    </div>
+  );
+}
+
 export function PluginsSection() {
   const { rows, worktrees, library, loaded, libLoaded, note, libNote, libTail, live, acting, busyEntry, view } = useStore(pluginsStore, (s) => s);
   const { updatable, progress: updatingAll, locked, run: runUpdateAll } = useUpdateAllPlugins();
   const restartable = useStore(pluginsStore, (s) => restartableRows(s.rows).length);
   const restartingAll = useStore(pluginsStore, (s) => s.restartingAll);
   React.useEffect(() => { void loadPlugins(false); }, []);
-  const status = note ?? loaded;
+  const shownRows = visibleRows(rows, view.installedQuery);
+  const status = note ?? (loaded && !loaded.error && rows && shownRows.length < rows.length ? { text: withShowing(loaded.text, shownRows.length, rows.length) } : loaded);
+  const installedEmpty = !!rows?.length && !shownRows.length;
   const shown = visibleLibrary(library, view, busyEntry?.id ?? null);
   const libStatus = libNote ?? libLoaded ?? (library ? { text: libraryLine(library, shown.length) } : null);
   // A hidden installed entry the query matches: what Show installed would add to a no-match list.
@@ -330,8 +346,11 @@ export function PluginsSection() {
         }
       >
         <Status text={status?.text} tone={status?.error ? 'error' : 'muted'} />
+        <div className="flex flex-wrap items-center gap-3" data-installed-filter>
+          <FilterInput label="Filter installed" placeholder="Search name" value={view.installedQuery} onChange={(installedQuery) => setView({ installedQuery })} />
+        </div>
         <div className={CARD_GRID} data-testid="plugin-list">
-          {(rows || []).map((row) => {
+          {shownRows.map((row) => {
             const localOnly = Array.isArray(row.localOnly) ? row.localOnly : [];
             const contribs = contributions(row);
             return (
@@ -425,6 +444,11 @@ export function PluginsSection() {
             );
           })}
         </div>
+        {installedEmpty && (
+          <EmptyNotice data-installed-empty="no-match" text={`No installed plugins match "${view.installedQuery.trim()}".`}>
+            <Button size="sm" variant="outline" onClick={() => setView({ installedQuery: '' })}>Clear search</Button>
+          </EmptyNotice>
+        )}
       </SettingsCard>
         </TabsContent>
 
@@ -440,14 +464,7 @@ export function PluginsSection() {
       >
         <Status text={libStatus?.text} tone={libStatus?.error ? 'error' : 'muted'} />
         <div className="flex flex-wrap items-center gap-3" data-library-filter>
-          <Input
-            type="search"
-            aria-label="Filter library"
-            placeholder="Search name or description"
-            className="min-w-0 flex-1 basis-48"
-            value={view.query}
-            onChange={(e) => setView({ query: e.target.value })}
-          />
+          <FilterInput label="Filter library" placeholder="Search name or description" value={view.query} onChange={(query) => setView({ query })} />
           <Label className="text-xs font-normal text-muted-foreground">
             <Switch checked={view.showInstalled} aria-label="Show installed" data-library-show-installed onCheckedChange={(v) => setView({ showInstalled: v })} />
             Show installed
@@ -479,13 +496,13 @@ export function PluginsSection() {
           ))}
         </div>
         {emptyKind && (
-          <div data-library-empty={emptyKind} className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
-            <span className="min-w-0 break-words">
-              {emptyKind === 'all-installed' ? 'Every library plugin is installed and up to date.' : `No library plugins match "${view.query.trim()}".`}
-            </span>
+          <EmptyNotice
+            data-library-empty={emptyKind}
+            text={emptyKind === 'all-installed' ? 'Every library plugin is installed and up to date.' : `No library plugins match "${view.query.trim()}".`}
+          >
             {emptyKind === 'no-match' && <Button size="sm" variant="outline" onClick={() => setView({ query: '' })}>Clear search</Button>}
             {(emptyKind === 'all-installed' || hiddenMatch) && <Button size="sm" variant="outline" onClick={() => setView({ showInstalled: true })}>Show installed</Button>}
-          </div>
+          </EmptyNotice>
         )}
         {libTail && (
           <details open className="rounded-lg border"><summary className="cursor-pointer px-3 py-2 text-xs font-medium">Install output</summary><LogBox text={libTail} className="rounded-none" /></details>

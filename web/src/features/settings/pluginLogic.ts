@@ -93,12 +93,24 @@ export function hookWarning(name: string, verb: string, hookLabel: string, hook?
   return { text: `${verb} ${name}, but its ${hookLabel} command failed`, tail: hook.tail };
 }
 
-/** The Library filter's text match: name, description or id, case-insensitive; an empty query matches everything. */
-export function matchesLibraryQuery(e: LibraryEntry, q: string): boolean {
+/** A list filter's text match over the fields it searches: case-insensitive substring of the trimmed query; an empty query matches everything. */
+export function matchesQuery(fields: (string | undefined)[], q: string): boolean {
   const needle = q.trim().toLowerCase();
   if (!needle) return true;
-  return [e.name, e.description ?? '', e.id].some((f) => f.toLowerCase().includes(needle));
+  return fields.some((f) => (f ?? '').toLowerCase().includes(needle));
 }
+
+/** The Library filter's text match: name, description or id, case-insensitive; an empty query matches everything. */
+export const matchesLibraryQuery = (e: LibraryEntry, q: string): boolean => matchesQuery([e.name, e.description, e.id], q);
+
+/** The Installed filter's text match: name or id (a row has no description). */
+export const matchesInstalledQuery = (r: PluginRow, q: string): boolean => matchesQuery([r.name, r.id], q);
+
+/** The rows the Installed list renders, in list order. */
+export const visibleRows = (rows: PluginRow[] | null, q: string): PluginRow[] => (rows || []).filter((r) => matchesInstalledQuery(r, q));
+
+/** A list's status line while a filter may hide entries: names the filter only while it hides something. */
+export const withShowing = (base: string, shown: number, total: number): string => (shown < total ? `${base} · showing ${shown} of ${total}` : base);
 
 /** Show installed OFF hides only installed entries that are up to date; the entry an action runs on always stays. */
 export const libraryEntryShown = (e: LibraryEntry, showInstalled: boolean, busyId: string | null): boolean =>
@@ -114,7 +126,7 @@ export const visibleLibrary = (entries: LibraryEntry[] | null, v: LibraryView, b
 export function libraryLine(entries: LibraryEntry[], shown: number): string {
   const n = entries.length;
   const base = `${n} in library · ${entries.filter((e) => e.installed).length} installed`;
-  return shown < n ? `${base} · showing ${shown} of ${n}` : base;
+  return withShowing(base, shown, n);
 }
 
 /** The Library tab's count: entries not yet installed. */

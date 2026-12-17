@@ -3,7 +3,7 @@ import {
   describeBinding, defaultClaudeModel, envFromText, envToText, firstModelForBackend, fmtCtxTokens, launchFromText, modelsForBackend,
   parseCtxTokens, type ModelsPayload,
 } from './models/logic';
-import { availableCount, contributions, exitSummary, hookWarning, libraryEntryShown, libraryLine, matchesLibraryQuery, metaBits, updateChange, updateWarning, visibleLibrary, type LibraryEntry, type PluginRow } from './pluginLogic';
+import { availableCount, contributions, exitSummary, hookWarning, libraryEntryShown, libraryLine, matchesInstalledQuery, matchesLibraryQuery, metaBits, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow } from './pluginLogic';
 import { playbookOptions, ENFORCEMENT_LABELS } from './ConventionsSection';
 import { describeAuth } from './ClaudeLogin';
 import { describeUpdate } from './AboutSection';
@@ -220,6 +220,24 @@ describe('library filter logic', () => {
     expect(libraryLine(list, 3)).toBe('3 in library · 2 installed');
     expect(libraryLine(list, 1)).toBe('3 in library · 2 installed · showing 1 of 3');
     expect(libraryLine(list, 0)).toMatch(/showing 0 of 3$/);
+  });
+
+  it('matchesInstalledQuery matches name and id, ignores case and surrounding space; an empty query matches all', () => {
+    const r = (id: string, name: string): PluginRow => ({ id, name, project: 'other', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] });
+    const w = r('tool-x', 'Widget');
+    expect(matchesInstalledQuery(w, 'WID')).toBe(true);
+    expect(matchesInstalledQuery(w, '  tool-x  ')).toBe(true);
+    expect(matchesInstalledQuery(w, 'nothing')).toBe(false);
+    expect(matchesInstalledQuery(w, 'other')).toBe(false); // project is not searched
+    expect(matchesInstalledQuery(w, '')).toBe(true);
+    expect(matchesInstalledQuery(w, '   ')).toBe(true);
+    expect(visibleRows([r('a', 'Alpha x'), r('b', 'Beta'), r('c-x', 'Gamma')], 'x').map((x) => x.id)).toEqual(['a', 'c-x']);
+    expect(visibleRows(null, '')).toEqual([]);
+  });
+
+  it("withShowing adds 'showing X of N' only when X < N", () => {
+    expect(withShowing('3 plugins', 3, 3)).toBe('3 plugins');
+    expect(withShowing('3 plugins', 1, 3)).toBe('3 plugins · showing 1 of 3');
   });
 
   it('availableCount counts the entries not yet installed', () => {
