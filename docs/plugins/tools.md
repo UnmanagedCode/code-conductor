@@ -25,14 +25,14 @@ Core tools carry the same field on their registry entry (`src/mcp/tools.ts`) and
 
 - **Hidden:** a tool outside the caller's audience is absent from `tools/list` (both formats), `GET /mcp/<sessionId>/tools` and `describe_tools`.
 - **Refused:** calling it anyway is `TOOL_UNAVAILABLE_TO_CALLER` — JSON-RPC `-32602`, REST `403`, and in `run_code` a refusal of the whole program from the pre-check (a computed `cc.call` gets the `403` as a `ConductorError` at runtime). The child is never contacted.
-- **Bridge race guard:** the handler re-reads the active checkout's manifest, so a plugin update that narrows a tool's audience between composition and forward refuses the call (a tool error, `isError:true` / REST `200`).
-- A session's kind never changes during its life, so the CLI's spawn-time snapshot of `tools/list` stays correct.
+- **Bridge race guard:** the handler re-reads the active tool set (the active checkout's manifest, or the set a [dynamic-tools](#dynamic-tools-reported-by-the-backend) backend last reported), so a plugin update that narrows a tool's audience between composition and forward refuses the call (a tool error, `isError:true` / REST `200`).
+- A session's kind never changes during its life, so the CLI's spawn-time snapshot of `tools/list` stays correct as far as audience goes. The snapshot does not follow a [dynamic-tools](#dynamic-tools-reported-by-the-backend) plugin's set when a later start changes it: cc never sends `notifications/tools/list_changed`.
 - **Audience steers which tools a managed session is offered; it is not an access-control boundary — `/mcp` has no auth, and an anonymous caller, or anyone calling as a session's public id, can reach any tool. Enforce real authorization in the plugin backend (its request carries `caller.sessionId`).**
 - The manifest's `mcp.scope` is still tolerated and read nowhere.
 
 ## Typed plugin tools (both formats)
 
-**JSON visibility.** A tool is served in JSON format (`/mcp?format=json`, the REST alias, `run_code` scripts) **only if** its manifest entry declares an `outputSchema`. A tool without one is text-only: it is absent from the JSON `tools/list` and from `GET /mcp/tools`, and a JSON call to it is refused `TOOL_UNAVAILABLE_IN_FORMAT` (JSON-RPC error `-32602`, REST `404`) **without contacting the child**. A tool whose manifest stops declaring its `outputSchema` between the tool set's composition and the forward is refused by the bridge instead, as a tool error with the same code (JSON-RPC `result` with `isError:true`, REST `200` + the refusal object); the tool is never forwarded. Text format lists and calls every tool. A `run_code` program calls a typed tool as `cc.<ns>.<tool>(args)` ([code-mode.md → The script API](../code-mode.md#the-script-api)); a result no tool can return goes through a `runCode` member instead ([manifest.md](manifest.md) → `runCode`).
+**JSON visibility.** A tool is served in JSON format (`/mcp?format=json`, the REST alias, `run_code` scripts) **only if** its manifest entry (or its entry in a [tools report](#dynamic-tools-reported-by-the-backend)) declares an `outputSchema`. A tool without one is text-only: it is absent from the JSON `tools/list` and from `GET /mcp/tools`, and a JSON call to it is refused `TOOL_UNAVAILABLE_IN_FORMAT` (JSON-RPC error `-32602`, REST `404`) **without contacting the child**. A tool whose manifest stops declaring its `outputSchema` between the tool set's composition and the forward is refused by the bridge instead, as a tool error with the same code (JSON-RPC `result` with `isError:true`, REST `200` + the refusal object); the tool is never forwarded. Text format lists and calls every tool. A `run_code` program calls a typed tool as `cc.<ns>.<tool>(args)` ([code-mode.md → The script API](../code-mode.md#the-script-api)); a result no tool can return goes through a `runCode` member instead ([manifest.md](manifest.md) → `runCode`).
 
 1. **The request.** Every forward carries `format: "text" | "json"`. Build only the view asked for.
 2. **Reply shapes — exactly one per format, no combined bodies.**
@@ -86,6 +86,38 @@ Core tools carry the same field on their registry entry (`src/mcp/tools.ts`) and
 
    A JSON call answers `structuredContent: {items:[{id, title}, …]}` plus one text block holding that JSON; a text call answers one raw block of lines.
 
+## Dynamic tools (reported by the backend)
+
+A plugin whose tool set depends on runtime state declares `mcp.toolsEndpoint` instead of `mcp.tools`; its backend reports the set at each start. Everything else about a tool — namespacing, `audience`, `outputSchema` and the JSON gating, argument validation before forwarding, reply validation (`PLUGIN_REPLY_INVALID`), `run_code` exposure — is identical to a static tool.
+
+**Manifest.** `mcp` takes exactly one of `tools` (static) or `toolsEndpoint` (dynamic); both, or neither, makes the plugin `invalid` ([manifest.md](manifest.md) → `mcp`). `toolsEndpoint` is a `'/'`-led backend path under the `handles[].endpoint` path rule.
+
+**Wire contract.**
+
+| | |
+|---|---|
+| Request | `GET http://127.0.0.1:$PORT<toolsEndpoint>`, sent by cc once per start, after the backend is ready — and once per adoption after a cc restart (below). Never on a tool call or a `tools/list`. |
+| Reply | HTTP `200`, JSON `{"tools": [ … ]}`. `tools` is the only key allowed. |
+| Entries | The keys and rules of a static `mcp.tools[]` entry (`validateToolsReport`, `src/plugins/manifest.ts`), plus: a name equal to one of this plugin's `runCode.members[].name` is refused. |
+| Empty set | `{"tools": []}` is valid: cached, and the plugin lists no tools. Its backend, frontend and `handles` still run. |
+| Size cap | `TOOLS_REPORT_MAX_BYTES` (`src/plugins/toolsReport.ts`): a `content-length` over it is refused before the body is read, and the streamed byte count is enforced regardless. |
+| Timeout | `mcp.timeoutMs` (the tool-call timeout; default and cap in [manifest.md](manifest.md) → `mcp`). |
+
+**Lifecycle.**
+
+- **Ready only after the report.** The start stays `starting` until the report is accepted and cached; calls and proxied requests arriving meanwhile wait for it, then run against the new set.
+- **Fixed for the start's lifetime.** The set changes only at the next start (Start, Restart, a version switch, a lazy start after a stop or crash). cc advertises no `listChanged` capability and never sends `notifications/tools/list_changed`.
+- **A rejected report fails the start** — a non-`200`, a body that is not JSON, over the cap, a timeout, an unreachable backend, or an entry breaking the rules. The backend is stopped, the row goes `failed` (no crash backoff: retrying a bad report cannot help), its crash tail reads `tools report rejected: <reason>`, and the start answers `502`. The previously cached set is kept and still listed. Start or re-enable is the retry.
+- **A stop wins.** A Stop, Restart or Disable landing while the report is in flight leaves the plugin `stopped` (not `failed`), writes no cache, and the waiting start answers `409` (`plugin '<id>' was stopped while starting`).
+- **Listed while stopped.** The last accepted set is cached per plugin id in `<store>/plugins/tools.json` ([runtime.md](runtime.md) → store files) and listed while the backend is stopped, across cc restarts; a call to one of its tools starts the backend lazily, as for a static tool.
+- **First enable.** Enabling a dynamic plugin cc holds no cached set for starts its backend once to learn the set (the one exception to enable being start-neutral); a plugin with a cached set enables without starting. A failed learning start never fails the enable — the row shows the state and tail. Until a set is received, an enabled plugin that is not starting carries the warning `mcp tools are reported by the backend and none have been received yet — start the backend to list them`.
+- **After a cc restart.** An adopted dynamic backend is asked again **in the background**: `tools/list` returns at once with the cached set, the row shows `starting`, and a call or proxied request waits for the refresh (bounded by `mcp.timeoutMs`) and then runs against the refreshed set. A rejected refresh fails the plugin as above.
+
+**Caveats.**
+
+- The cached set is stale until the next start — including after a version switch made while the backend is stopped, which lists the previous version's set until it starts.
+- A session keeps the `tools/list` it read at spawn; a set a later start changes reaches only sessions spawned after it.
+
 ## Plugin-compliance checklist
 
 1. `conductor.plugin.json` at the repo root (schema above); keep `id` stable.
@@ -100,3 +132,4 @@ Core tools carry the same field on their registry entry (`src/mcp/tools.ts`) and
 10. A UI follows the host contract in [docs/plugin-ui.md](../plugin-ui.md): relative URLs, cc's theme followed live, cc's session width followed through `--cc-session-width` if the page caps its width, servable after the Library entry's `postClone`/`postPull` hook has run. Stack, build tool and tests are the plugin's own.
 11. A `runCode` module has its dependencies installed in the **active** checkout (a worktree with no `node_modules` resolves from ancestor directories), and hands large or binary output back as a **file path**: have the backend write the bytes under `$CONDUCTOR_PLUGIN_DATA_DIR` and return the path, since a plan-mode child cannot write files.
 12. A member that returns interactive objects ships a skill for them and names it in the member's `description`; `outputSchema` is documentation only and is never checked against what the member returns.
+13. A `toolsEndpoint` backend answers its report fast and from state it has at readiness (the start waits on it), keeps it under `TOOLS_REPORT_MAX_BYTES`, and keeps a set it reported valid for the whole run — the set is re-read only at the next start ([Dynamic tools](#dynamic-tools-reported-by-the-backend)).

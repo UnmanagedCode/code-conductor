@@ -245,6 +245,7 @@ A backend's output and the way each run ended are kept by cc, not by the process
 | `logs/<id>/backend.log` | stdout+stderr of the current run, one append-mode file |
 | `logs/<id>/backend.prev.log` | the previous run's file (one generation) |
 | `exits.json` | `{<id>: ExitRecord[]}`, newest first, `EXIT_HISTORY` per id (`src/plugins/store.ts`); independent of `runtime.json`, so a later start overwriting the runtime record loses nothing |
+| `tools.json` | `{<id>: {tools, reportedAt}}` — the last tool set each dynamic-tools backend reported, listed while it is stopped ([tools.md → Dynamic tools](tools.md#dynamic-tools-reported-by-the-backend)); kept across disable and a rejected report (`src/plugins/store.ts`) |
 
 - **No pipe.** cc opens `backend.log` (`O_APPEND`) and passes it as the child's fds 1 and 2, then closes its own copy. A backend adopted after a cc restart therefore keeps writing the same file; a direct `process.stdout.write` cannot die on a dead pipe.
 - **Rotation:** once per `start()` (not per EADDRINUSE retry), `backend.log` becomes `backend.prev.log`, overwriting the older one. A child stopped by cc but still in its SIGTERM grace when the next start rotates writes its last lines into `backend.prev.log` (the descriptor follows the file).

@@ -24,9 +24,10 @@ Building a plugin's UI (the host contract, security advisories, an optional refe
 
 - [REST — `/api/plugins`](plugins/rest.md#rest--apiplugins)
 
-## [tools.md](plugins/tools.md) — MCP forwarding, tool audience, typed tools, the compliance checklist
+## [tools.md](plugins/tools.md) — MCP forwarding, tool audience, typed tools, dynamic tools, the compliance checklist
 
 - [Plugin MCP forwarding — child wire contract (pinned)](plugins/tools.md#plugin-mcp-forwarding--child-wire-contract-pinned)
 - [Tool audience](plugins/tools.md#tool-audience)
 - [Typed plugin tools (both formats)](plugins/tools.md#typed-plugin-tools-both-formats)
+- [Dynamic tools (reported by the backend)](plugins/tools.md#dynamic-tools-reported-by-the-backend)
 - [Plugin-compliance checklist](plugins/tools.md#plugin-compliance-checklist)
