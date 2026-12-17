@@ -384,3 +384,28 @@ test('registry, runtime and exits maps: prototype keys never reach a reader', as
     }
   } finally { await env.restore(); }
 });
+
+// PINS (round 4): a later rollback whose write lands also makes the file match memory again, and clears the
+// rollback-failure notice — not only a later owned commit.
+test('commitReportedTools: a later successful rollback clears the rollback-failure notice', async () => {
+  const env = await makePluginRoot();
+  try {
+    let owner = true;
+    // Write 1: owned commit; 2: unowned commit; 3, 4: its rollback and retry (refused); 5: a second unowned
+    // commit; 6: its rollback (lands).
+    const writes = failingWrites([3, 4]);
+    const store = createPluginStore({ onRegistryChange() {}, _afterToolsWrite: () => { owner = false; }, _writeToolsFile: writes.write });
+    await store.load();
+    assert.equal(await store.commitReportedTools('dyn', [reported('a')], () => true), true);
+    owner = true;
+    assert.equal(await store.commitReportedTools('dyn', [reported('b')], () => owner), false);
+    assert.equal(store.notices().filter(n => n.file === 'tools.json').length, 1, 'the notice is raised');
+
+    owner = true;
+    assert.equal(await store.commitReportedTools('dyn', [reported('c')], () => owner), false);
+    assert.equal(writes.calls, 6, 'the second rollback wrote once and landed');
+    assert.deepEqual(store.reportedTools('dyn'), [reported('a')]);
+    assert.deepEqual((await readJson(toolsFile())).dyn.tools, [reported('a')], 'the file matches memory');
+    assert.deepEqual(store.notices().filter(n => n.file === 'tools.json'), [], 'the notice is cleared');
+  } finally { await env.restore(); }
+});
