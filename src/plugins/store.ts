@@ -77,7 +77,12 @@ export interface PluginStoreDeps {
   // leaves the signal sent. Signalling from the one save path rather than at
   // each mutator's call site is what makes the set provably complete.
   onRegistryChange: () => void;
+  // Test seam: runs inside commitReportedTools after tools.json is written and
+  // before the commit re-checks ownership.
+  _afterToolsWrite?: (id: string) => void | Promise<void>;
 }
+
+type ReportedTools = Record<string, { tools: PluginMcpTool[]; reportedAt: string }>;
 
 // A plugin's data dir. Recomputed per call (follows `PROJECTS_ROOT`) and absolute
 // even for a relative root. The id is slug-guarded here so traversal-safety does
@@ -87,15 +92,17 @@ export function pluginDataDir(id: string): string {
   return path.resolve(orchStoreRoot(), 'plugins', 'data', id);
 }
 
-export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
+export function createPluginStore({ onRegistryChange, _afterToolsWrite }: PluginStoreDeps) {
   let persisted: { plugins: Record<string, PersistedPluginRecord> } = { plugins: {} };
   let runtimeRecords: Record<string, RuntimeRecord> = {};
   let exitRecords: Record<string, ExitRecord[]> = {};
   // exits.json saves chain: concurrent writeFileAtomic renames could land out of
   // order, and the file must end up carrying the newest state.
   let exitsSaving: Promise<void> = Promise.resolve();
-  let reported: Record<string, { tools: PluginMcpTool[]; reportedAt: string }> = {};
-  // tools.json saves chain, for the same reason as exits.json's.
+  // Null-prototype, and keyed only by valid plugin ids: no key reaches or
+  // resolves to an inherited Object member.
+  let reported: ReportedTools = Object.create(null);
+  // tools.json commits chain, for the same reason as exits.json's saves.
   let toolsSaving: Promise<void> = Promise.resolve();
 
   // Non-ENOENT load failures from THIS load pass — surfaced on GET /api/plugins so
@@ -166,16 +173,19 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
   }
 
   // Every stored set is re-validated as a report: one that no longer passes
-  // (hand-edited, or a rule tightened since) is dropped for its id alone, with
-  // a notice — the plugin then lists nothing until its next start.
-  function sanitizeReportedTools(raw: unknown): Record<string, { tools: PluginMcpTool[]; reportedAt: string }> {
+  // (hand-edited, or a rule tightened since), or a key that is not a plugin id,
+  // is dropped for that key alone, with a notice — the plugin then lists
+  // nothing until its next start.
+  function sanitizeReportedTools(raw: unknown): ReportedTools {
+    const out: ReportedTools = Object.create(null);
     if (!isRecord(raw)) {
       loadNotices.push({ file: 'tools.json', reason: 'not an object keyed by plugin id; ignored', backup: null });
-      return {};
+      return out;
     }
-    const out: Record<string, { tools: PluginMcpTool[]; reportedAt: string }> = {};
     for (const [id, v] of Object.entries(raw)) {
-      const checked = isRecord(v) ? validateToolsReport({ tools: v.tools }, []) : { errors: ['not an object {tools, reportedAt}'] };
+      const checked = !isSlug(id) ? { errors: ['not a plugin id'] }
+        : isRecord(v) ? validateToolsReport({ tools: v.tools }, [])
+        : { errors: ['not an object {tools, reportedAt}'] };
       if ('errors' in checked) {
         loadNotices.push({ file: 'tools.json', reason: `${id}: ${checked.errors[0]}; dropped`, backup: null });
         continue;
@@ -280,17 +290,37 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
 
   // ── tools.json ──────────────────────────────────────────────────────
   function reportedTools(id: string): PluginMcpTool[] | undefined {
-    return reported[id]?.tools.map(t => ({ ...t }));
+    return Object.hasOwn(reported, id) ? reported[id].tools.map(t => ({ ...t })) : undefined;
   }
 
-  // Never rejects: the in-memory set is valid and already in use, so a failed
-  // write is warned, naming its file.
-  async function setReportedTools(id: string, tools: PluginMcpTool[]): Promise<void> {
-    reported[id] = { tools: tools.map(t => ({ ...t })), reportedAt: new Date().toISOString() };
-    const next = toolsSaving.catch(() => {}).then(() => writeFileAtomic(toolsFile(), JSON.stringify(reported, null, 2) + '\n'));
-    toolsSaving = next;
-    try { await next; }
-    catch (e) { console.warn(`plugins: tools.json write failed: ${errMsg(e)}`); }
+  const writeTools = (state: ReportedTools) => writeFileAtomic(toolsFile(), JSON.stringify(state, null, 2) + '\n');
+
+  // The cache commit, all or nothing under `owns`: the caller's start still owns
+  // the plugin. Checked before the write and again after it — a commit `owns`
+  // stopped holding meanwhile puts the file back and leaves memory untouched,
+  // so a Stop that lands before the commit completes never changes the cache.
+  // Memory changes only on a committed set. Never rejects: a failed write is
+  // warned, naming its file, and the set still commits in memory (valid, and in
+  // use). Commits are serialized through the tools.json save chain.
+  function commitReportedTools(id: string, tools: PluginMcpTool[], owns: () => boolean): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      if (!owns()) return false;
+      const next: ReportedTools = Object.assign(Object.create(null), reported);
+      next[id] = { tools: tools.map(t => ({ ...t })), reportedAt: new Date().toISOString() };
+      try { await writeTools(next); }
+      catch (e) { console.warn(`plugins: tools.json write failed: ${errMsg(e)}`); }
+      await _afterToolsWrite?.(id);
+      if (!owns()) {
+        try { await writeTools(reported); }
+        catch (e) { console.warn(`plugins: tools.json rollback write failed: ${errMsg(e)}`); }
+        return false;
+      }
+      reported = next;
+      return true;
+    };
+    const committed = toolsSaving.then(run);
+    toolsSaving = committed.then(() => {}, () => {});
+    return committed;
   }
 
   // Variant for the two passive death paths (a supervisor exit event, a dead pid
@@ -330,7 +360,7 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
     get, has, isEnabled, autoStart, entries, upsert, setEnabled, setAutoStart, setActiveVersion,
     runtimeRecord, runtimeIds, recordStart, clearRuntime, clearRuntimeDetached, adopt,
     exits, recordExit,
-    reportedTools, setReportedTools,
+    reportedTools, commitReportedTools,
     notices,
   };
 }

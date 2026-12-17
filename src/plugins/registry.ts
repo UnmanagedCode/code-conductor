@@ -9,7 +9,7 @@ import {
   readManifest, dynamicToolsEndpoint,
   type PluginManifest, type ReadManifestResult, type ManifestSource, type ResolvedPluginMcp,
 } from './manifest.ts';
-import { fetchToolsReport } from './toolsReport.ts';
+import { fetchToolsReport, isToolsReportUnreachable } from './toolsReport.ts';
 import { httpError } from '../httpError.ts';
 import { hostPlatform, type Platform } from '../platform/index.ts';
 import { createSupervisor, httpOk, type ChildRuntime, type ChildExitInfo } from './supervisor.ts';
@@ -50,6 +50,14 @@ import { errCode, errMsg } from '../../shared/basics.ts';
 // backend is stopped. docs/plugins/tools.md → "Dynamic tools (reported by the
 // backend)" is the contract.
 //
+// Stop ownership: a Stop, Disable or stopAll takes the plugin over from any
+// start in flight (`preempt`). Each start attempt captures the plugin's start
+// generation; preempt bumps it, aborts the attempt's report fetch and retires
+// its promise from the dedupe slot. A superseded attempt never writes status,
+// tail, runtime record or tool cache again, and the next start waits for it to
+// settle before spawning. Restart and a version switch do not preempt: they
+// wait for the in-flight start, then stop and start.
+//
 // Restart semantics: adopt, don't drain. Children are detached process
 // groups, so they survive the conductor's self-respawn; init() re-adopts
 // any recorded child whose pid is alive and answering, else clears the
@@ -65,6 +73,10 @@ const CRASH_LIMIT = 3;
 const CRASH_WINDOW_MS = 60_000;
 const BACKOFF_UNIT_MS = 1000;   // backoff = min(2^n, BACKOFF_CAP_UNITS) * unit
 const BACKOFF_CAP_UNITS = 30;
+// How long a report fetch that lost its connection waits for the spawned
+// backend's exit event before reading the failure as a rejected report rather
+// than a crash.
+const REPORT_EXIT_GRACE_MS = 2000;
 // Exported so server.ts can reuse the same literal for the conductor's own
 // boot-time self-seed instead of duplicating it.
 export const WORKSPACE_AUTO_ASSIGN = 'CC-Dev';
@@ -127,6 +139,12 @@ interface RuntimeState {
   crashTimes: number[];
   backoffUntil: number;
   startPromise: Promise<PluginRow | null> | null;
+  // Stop ownership (see the header): the start generation preempt() bumps, the
+  // current attempt's abort controller, and the superseded attempts a new
+  // start waits out.
+  gen: number;
+  abort: AbortController | null;
+  draining: Promise<void>;
   tail: string | null;
   adopted: boolean;
   // Last passive touch that saw the pid alive (in memory only: a boot-time
@@ -149,6 +167,12 @@ export function createPluginHost(opts: {
   _logMaxBytes?: number;
   _logKeepBytes?: number;
   _logCheckMinMs?: number;
+  // Test seams at the points a Stop can land inside a dynamic-tools start.
+  _seams?: {
+    beforeToolsCommit?: (id: string) => void | Promise<void>;
+    afterToolsWrite?: (id: string) => void | Promise<void>;
+    afterRejectStop?: (id: string) => void | Promise<void>;
+  };
   platform?: Platform;
 } = {}) {
   const {
@@ -159,6 +183,7 @@ export function createPluginHost(opts: {
     _logMaxBytes = LOG_MAX_BYTES,
     _logKeepBytes = LOG_KEEP_BYTES,
     _logCheckMinMs = LOG_CHECK_MIN_MS,
+    _seams = {},
     platform = hostPlatform,
   } = opts;
   // Discovery catalog: rebuilt by rescan(). `entries` keeps every
@@ -189,7 +214,7 @@ export function createPluginHost(opts: {
   const contributions = createContributions({ ensureInit, contributingEntries, resolvePlacement, discoveryDegraded, lookupEntry });
   // Persisted state, loaded by init(). Every registry.json write signals the
   // contributions cache from the store's single save path.
-  const store = createPluginStore({ onRegistryChange: () => contributions.noteRegistryChange() });
+  const store = createPluginStore({ onRegistryChange: () => contributions.noteRegistryChange(), _afterToolsWrite: _seams.afterToolsWrite });
 
   const supervisor = createSupervisor({
     onExit: handleChildExit,
@@ -203,7 +228,7 @@ export function createPluginHost(opts: {
 
   function runtimeState(id: string): RuntimeState {
     let s = rt.get(id);
-    if (!s) { s = { status: 'stopped', crashTimes: [], backoffUntil: 0, startPromise: null, tail: null, adopted: false, lastAliveAt: null, lastLogCheck: 0, trimming: false }; rt.set(id, s); }
+    if (!s) { s = { status: 'stopped', crashTimes: [], backoffUntil: 0, startPromise: null, gen: 0, abort: null, draining: Promise.resolve(), tail: null, adopted: false, lastAliveAt: null, lastLogCheck: 0, trimming: false }; rt.set(id, s); }
     return s;
   }
 
@@ -369,50 +394,116 @@ export function createPluginHost(opts: {
   function refreshAdoptedTools(id: string, rec: RuntimeRecord, manifest: PluginManifest): void {
     const s = runtimeState(id);
     s.status = 'starting';
+    const attempt = newAttempt(id, false);
     const p = (async () => {
-      await learnTools(id, rec, manifest);
+      await learnTools(id, rec, manifest, attempt);
+      if (!attempt.owns()) throw supersededError(id);
       s.status = 'ready';
       s.tail = null;
       return describe(id);
     })();
-    s.startPromise = p;
-    p.finally(() => { if (s.startPromise === p) s.startPromise = null; }).catch(() => {});
+    installStart(s, p, attempt);
     p.catch(e => console.warn(`plugins: refreshing ${id}'s tools after adoption failed: ${errMsg(e)}`));
   }
 
+  // ── stop ownership ──────────────────────────────────────────────────
+  interface StartAttempt {
+    // This attempt still owns the plugin: no Stop, Disable or stopAll since it began.
+    owns: () => boolean;
+    signal: AbortSignal;
+    // cc spawned this backend (it has an exit event), as opposed to adopting it.
+    spawned: boolean;
+  }
+
+  function newAttempt(id: string, spawned: boolean): StartAttempt & { ac: AbortController } {
+    const s = runtimeState(id);
+    const gen = s.gen;
+    const ac = new AbortController();
+    s.abort = ac;
+    return { owns: () => rt.get(id) === s && s.gen === gen, signal: ac.signal, spawned, ac };
+  }
+
+  // The dedupe slot holds `p` until it settles — and only `p`: a preempt may
+  // have retired it and a newer start taken the slot.
+  function installStart(s: RuntimeState, p: Promise<PluginRow | null>, attempt: { ac: AbortController }): void {
+    s.startPromise = p;
+    p.finally(() => {
+      if (s.startPromise === p) s.startPromise = null;
+      if (s.abort === attempt.ac) s.abort = null;
+    }).catch(() => {});
+  }
+
+  function supersededError(id: string): Error {
+    return httpError(409, `plugin '${id}' was stopped while starting`);
+  }
+
+  // A Stop, Disable or stopAll takes the plugin over: the in-flight start, if
+  // any, is superseded — its report fetch aborted, its promise out of the
+  // dedupe slot (a new start waits for it to settle, then spawns afresh).
+  function preempt(id: string): void {
+    const s = runtimeState(id);
+    s.gen++;
+    s.abort?.abort();
+    s.abort = null;
+    if (s.startPromise) {
+      const old = s.startPromise;
+      s.draining = Promise.all([s.draining, old.then(() => {}, () => {})]).then(() => {});
+      s.startPromise = null;
+    }
+  }
+
   // Ask a dynamic-tools backend that just became ready (spawned, or adopted)
-  // for its tool set, and cache it. Every exit checks the runtime record still
-  // names the pid this start is for: a Stop, Restart or Disable that landed
-  // meanwhile owns the status, so this throws 409 and writes nothing more. A
-  // rejected report is deterministic — retrying cannot help — so it is
-  // `failed`, not a crash with backoff: the backend is stopped, the reason
-  // becomes the crash tail, and the previously cached set is kept.
-  async function learnTools(id: string, rec: RuntimeRecord, manifest: PluginManifest): Promise<void> {
+  // for its tool set, and commit it to the cache. Outcomes, checked against
+  // the attempt's ownership at every resumption:
+  //  - preempted (Stop, Disable, stopAll): 409, and nothing more is written —
+  //    not status, not tail, not the cache (the commit is all or nothing under
+  //    ownership, see commitReportedTools);
+  //  - the spawned backend exited on its own: a crash, already recorded by
+  //    handleChildExit with its tail — 502, never read as a stop or a bad report;
+  //  - a rejected report: deterministic, so `failed` rather than a crash with
+  //    backoff — the backend is stopped, the reason becomes the tail, the cached
+  //    set is kept, 502.
+  async function learnTools(id: string, rec: RuntimeRecord, manifest: PluginManifest, attempt: StartAttempt): Promise<void> {
     const endpoint = dynamicToolsEndpoint(manifest);
     if (!endpoint || !manifest.mcp) return;
-    const stillThisStart = () => store.runtimeRecord(id)?.pid === rec.pid;
-    const stoppedMeanwhile = () => httpError(409, `plugin '${id}' was stopped while starting`);
+    // Only handleChildExit clears this start's record while the attempt owns the plugin.
+    const exitedOnItsOwn = () => store.runtimeRecord(id)?.pid !== rec.pid;
+    const crashed = () => httpError(502, `plugin '${id}' failed to start`, { tail: runtimeState(id).tail });
     let tools;
     try {
       tools = await fetchToolsReport({
-        port: rec.port, endpoint, timeoutMs: manifest.mcp.timeoutMs,
+        port: rec.port, endpoint, timeoutMs: manifest.mcp.timeoutMs, signal: attempt.signal,
         runCodeMemberNames: (manifest.runCode?.members ?? []).map(m => m.name),
       });
     } catch (e) {
-      if (!stillThisStart()) throw stoppedMeanwhile();
+      if (!attempt.owns()) throw supersededError(id);
+      // A broken connection may be the backend dying: its socket can close
+      // before its exit event lands, so give that event the chance to decide.
+      const exited = attempt.spawned && isToolsReportUnreachable(e) && !exitedOnItsOwn() ? supervisor.exited(id) : null;
+      if (exited) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([exited, new Promise(resolve => { timer = setTimeout(resolve, REPORT_EXIT_GRACE_MS); })]);
+        clearTimeout(timer);
+        if (!attempt.owns()) throw supersededError(id);
+      }
+      if (exitedOnItsOwn()) throw crashed();
       const reason = errMsg(e);
       const tail = `tools report rejected: ${reason}`;
       console.warn(`plugins: ${id}'s ${tail}`);
       await stopInternal(id);
+      await _seams.afterRejectStop?.(id);
+      if (!attempt.owns()) throw supersededError(id);
       const s = runtimeState(id);
       s.status = 'failed';
       s.tail = tail;
       throw httpError(502, `plugin '${id}' failed to start: its tools report was rejected — ${reason}`, { tail });
     }
-    if (!stillThisStart()) throw stoppedMeanwhile();
-    await store.setReportedTools(id, tools);
-    // The save awaited a write: a Stop landing in it must not be flipped back to ready.
-    if (!stillThisStart()) throw stoppedMeanwhile();
+    if (!attempt.owns()) throw supersededError(id);
+    if (exitedOnItsOwn()) throw crashed();
+    await _seams.beforeToolsCommit?.(id);
+    if (!await store.commitReportedTools(id, tools, attempt.owns)) throw supersededError(id);
+    if (!attempt.owns()) throw supersededError(id);
+    if (exitedOnItsOwn()) throw crashed();
   }
 
   // The tool set a plugin serves now: its manifest's static list, or the set
@@ -664,6 +755,7 @@ export function createPluginHost(opts: {
   async function disable(id: string): Promise<PluginRow | null> {
     await ensureInit();
     if (!store.has(id)) throw httpError(404, `plugin '${id}' has no registry entry`);
+    preempt(id);
     await stopInternal(id);
     await store.setEnabled(id, false);
     return describe(id);
@@ -675,7 +767,12 @@ export function createPluginHost(opts: {
   function doStart(id: string): Promise<PluginRow | null> {
     const s = runtimeState(id);
     if (s.startPromise) return s.startPromise;
-    s.startPromise = (async () => {
+    const attempt = newAttempt(id, true);
+    const p = (async () => {
+      // A superseded start settles before this one spawns: the two never run
+      // the supervisor for one id at once.
+      await s.draining;
+      if (!attempt.owns()) throw supersededError(id);
       contributions.invalidate();
       const entry = requireEnabled(id);
       // BUCKET 3. A plugin backend is a long-lived process started in the
@@ -709,6 +806,7 @@ export function createPluginHost(opts: {
       contributions.noteRegistryChange();
       const backend = result.manifest.backend;
       if (!backend) throw httpError(400, `plugin '${id}' has no backend to start`);
+      if (!attempt.owns()) throw supersededError(id);
 
       s.status = 'starting';
       s.adopted = false;
@@ -732,6 +830,7 @@ export function createPluginHost(opts: {
       let rec;
       try { rec = await supervisor.start({ id, manifest: { backend }, cwd, env, log: backendLogPaths(id) }); }
       catch (e) {
+        if (!attempt.owns()) throw supersededError(id);
         // The spawn itself failed (e.g. the host shell cannot be resolved):
         // the same failure as a backend that never became ready.
         const tail = e instanceof Error ? e.message : String(e);
@@ -739,9 +838,15 @@ export function createPluginHost(opts: {
         recordCrash(id, tail);
         throw httpError(502, `plugin '${id}' failed to start`, { tail });
       }
+      if (!attempt.owns()) {
+        // A stop that landed during the spawn found no record to kill.
+        supervisor.stop({ id, pgid: rec.pgid });
+        throw supersededError(id);
+      }
       await store.recordStart(id, rec);
 
-      const settled = await waitSettled(id);
+      const settled = await waitSettled(id, attempt);
+      if (!attempt.owns()) throw supersededError(id);
       if (settled.status !== 'ready') {
         await store.clearRuntime(id);
         const tail = settled.error ?? settled.output?.slice(-2000) ?? '';
@@ -749,13 +854,14 @@ export function createPluginHost(opts: {
         throw httpError(502, `plugin '${id}' failed to start`, { tail });
       }
       // Still `starting` until the tools report is in: callers keep waiting on this promise.
-      if (dynamicToolsEndpoint(result.manifest)) await learnTools(id, rec, result.manifest);
+      if (dynamicToolsEndpoint(result.manifest)) await learnTools(id, rec, result.manifest, attempt);
+      if (!attempt.owns()) throw supersededError(id);
       s.status = 'ready';
       s.tail = null;
       return describe(id);
     })();
-    s.startPromise.finally(() => { s.startPromise = null; }).catch(() => {});
-    return s.startPromise;
+    installStart(s, p, attempt);
+    return p;
   }
 
   // Persists the boot-time auto-start flag and nothing else: it starts and
@@ -803,9 +909,11 @@ export function createPluginHost(opts: {
   }
 
   // Poll the supervisor runtime until readiness settles one way or the other.
-  async function waitSettled(id: string, { timeoutMs = 35_000 }: { timeoutMs?: number } = {}): Promise<ChildRuntime | { status: 'crashed'; error: string; output?: string }> {
+  async function waitSettled(id: string, attempt: StartAttempt, { timeoutMs = 35_000 }: { timeoutMs?: number } = {}): Promise<ChildRuntime | { status: 'crashed'; error: string; output?: string }> {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
+      // The caller re-checks ownership; a superseded start stops polling at once.
+      if (!attempt.owns()) return { status: 'crashed', error: 'superseded' };
       const r = supervisor.runtime(id);
       if (!r) return { status: 'crashed', error: 'child record vanished' };
       if (r.status !== 'starting') return r;
@@ -825,26 +933,37 @@ export function createPluginHost(opts: {
     return doStart(id);
   }
 
+  // Kills the backend and drops its record, then reports `stopped` — all
+  // synchronously, before any persistence is awaited, so no caller can see a
+  // stopped backend as `starting` or `ready`. Ownership is the caller's:
+  // stop/disable/stopAll preempt first; restart and a version switch wait for
+  // the in-flight start instead.
   async function stopInternal(id: string): Promise<void> {
     const rec = store.runtimeRecord(id);
     const s = runtimeState(id);
+    const wasAdopted = s.adopted;
+    const lastAliveAt = s.lastAliveAt;
+    let cleared: Promise<void> | null = null;
     if (rec) {
       supervisor.stop({ id, pgid: rec.pgid });
-      await store.clearRuntime(id);
-      // An adopted child has no exit event to carry this; a spawned one's does.
-      if (s.adopted) {
-        await store.recordExit(id, {
-          pid: rec.pid, startedAt: rec.startedAt, at: new Date().toISOString(), how: 'stopped',
-          code: null, signal: null, stopRequested: true, lastAliveAt: s.lastAliveAt,
-        });
-      }
+      cleared = store.clearRuntime(id); // drops the record synchronously, then writes
     }
     if (s.status !== 'failed') s.status = 'stopped';
+    if (!rec) return;
+    await cleared;
+    // An adopted child has no exit event to carry this; a spawned one's does.
+    if (wasAdopted) {
+      await store.recordExit(id, {
+        pid: rec.pid, startedAt: rec.startedAt, at: new Date().toISOString(), how: 'stopped',
+        code: null, signal: null, stopRequested: true, lastAliveAt,
+      });
+    }
   }
 
   async function stop(id: string): Promise<PluginRow | null> {
     await ensureInit();
     if (!byId.get(id) && !store.has(id)) throw httpError(404, `unknown plugin '${id}'`);
+    preempt(id);
     await stopInternal(id);
     return describe(id);
   }
@@ -1144,7 +1263,10 @@ export function createPluginHost(opts: {
   // the await when init never ran is just as correct as awaiting it.
   async function stopAll(): Promise<void> {
     try { if (initPromise) await initPromise; } catch { /* init failed; stop whatever was already recorded */ }
-    for (const id of store.runtimeIds()) {
+    // Every id with a record or a runtime state: a start still before its
+    // spawn has no record yet, and must not spawn after this.
+    for (const id of new Set([...rt.keys(), ...store.runtimeIds()])) {
+      preempt(id);
       try { await stopInternal(id); } catch { /* best-effort */ }
     }
   }

@@ -65,7 +65,7 @@ async function scenario(fn, { timeoutMs = 10_000, manifest } = {}) {
   const hosts = [];
   try {
     const dir = await env.addPluginProject(PROJECT, { manifest: manifest ?? await dynManifest({ timeoutMs }) });
-    await fn({ env, dir, mk: () => { const h = createPluginHost(); hosts.push(h); return h; } });
+    await fn({ env, dir, mk: (opts) => { const h = createPluginHost(opts); hosts.push(h); return h; } });
   } finally {
     for (const h of hosts.reverse()) await h.stopAll().catch(() => {});
     await env.restore();
@@ -134,6 +134,7 @@ test('a rejected tools report fails the start and keeps the cached set', async t
     ['HTTP 404', (dir) => removeReport(dir), /tools report answered HTTP 404/],
     ['not JSON', (dir) => writeReport(dir, { rawBody: 'nope' }), /tools report is not JSON/],
     ['a schema-invalid tool', (dir) => writeReport(dir, { body: { tools: [tool('bad name')] } }), /tools report invalid: .*'tools\[0\]\.name'/],
+    ['a redirect, not followed', (dir) => writeReport(dir, { status: 302, location: '/tools-elsewhere', body: { tools: SET_B } }), /tools report answered HTTP 302/],
     ['over the byte cap, declared', (dir) => writeReport(dir, { bytes: TOOLS_REPORT_MAX_BYTES + 1 }), /tools report exceeds TOOLS_REPORT_MAX_BYTES/],
     ['over the byte cap, streamed', (dir) => writeReport(dir, { bytes: TOOLS_REPORT_MAX_BYTES + 1, chunked: true }), /tools report exceeds TOOLS_REPORT_MAX_BYTES/],
     ['held past mcp.timeoutMs', (dir) => writeReport(dir, { hold: true, body: { tools: SET_B } }), /tools report timed out after/, { timeoutMs: 400 }],
@@ -406,8 +407,7 @@ test('a stop during the tools report: 409 for the starter, stopped, nothing cach
   const err = await starting;
   assert.equal(err?.statusCode, 409, String(err));
   assert.match(err.message, /was stopped while starting/);
-  // enable resolves (its row is a snapshot taken whenever its start settled); the state is the stop's.
-  assert.equal((await enabling).enabled, true);
+  assert.equal((await enabling).state, 'stopped', 'a completed stop is never followed by a starting row');
   assert.equal((await host.status(ID)).state, 'stopped');
   assert.equal(ID in await readToolsJson(), false);
 }));
@@ -427,3 +427,124 @@ test('concurrent starts share one report fetch', () => scenario(async ({ dir, mk
   await Promise.all([a, b]);
   assert.equal(await hits(port), 1);
 }));
+
+// ── Stop ownership ──────────────────────────────────────────────────────────
+// A Stop, Disable or stopAll takes ownership of the plugin from any start in
+// flight. The superseded attempt changes nothing after that — not the status,
+// not the cache — and stops being the start a new caller joins.
+
+// PINS (A1): a stop during a held report retires that start; a fresh start() spawns a new backend instead of joining
+// the dead attempt (the old backend ignores SIGTERM, so its held response is still deliverable afterwards).
+test('a stop during a held report: a fresh start() starts the backend', () => scenario(async ({ dir, mk }) => {
+  await writeReport(dir, { hold: true, ignoreTerm: true, body: { tools: SET_A } });
+  const host = mk();
+  const enabling = host.enable(ID);
+  const oldPort = await portOf(host);
+  await waitHits(oldPort, 1);
+  await host.stop(ID);
+  assert.equal((await host.status(ID)).state, 'stopped');
+
+  await writeReport(dir, { body: { tools: SET_B } });
+  const starting = host.start(ID);
+  await release(oldPort).catch(() => {});
+  const row = await starting;
+  assert.equal(row.state, 'ready');
+  assert.notEqual(row.port, oldPort, 'a new backend');
+  assert.deepEqual(toolNames(host), names(SET_B));
+  await enabling;
+}));
+
+// PINS (A1, adopt side): a stop during the adoption refresh retires it; a fresh start() starts a new backend.
+test('a stop during the adoption refresh: a fresh start() starts the backend', () => scenario(async ({ dir, mk }) => {
+  await writeReport(dir, { body: { tools: SET_A } });
+  const host1 = mk();
+  await host1.enable(ID);
+  const oldPort = host1.runtimeInfo(ID).port;
+  const before = await hits(oldPort);
+  await writeReport(dir, { hold: true, ignoreTerm: true, body: { tools: SET_B } });
+
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const host2 = mk();
+    await host2.init();
+    await waitHits(oldPort, before + 1);
+    await host2.stop(ID);
+    await writeReport(dir, { body: { tools: SET_B } });
+    const starting = host2.start(ID);
+    await release(oldPort).catch(() => {});
+    const row = await starting;
+    assert.equal(row.state, 'ready');
+    assert.notEqual(row.port, oldPort);
+    assert.deepEqual(toolNames(host2), names(SET_B));
+  } finally {
+    console.warn = origWarn;
+  }
+}));
+
+// PINS (success-path guards + cache decision): a report that arrived, but whose commit a Stop preempted — before the
+// commit, or while tools.json is being written — is not cached, in memory or on disk; the starter gets 409, stopped.
+test('a stop landing at the tools commit: 409, stopped, cache unchanged', async t => {
+  for (const seam of ['beforeToolsCommit', 'afterToolsWrite']) {
+    await t.test(seam, () => scenario(async ({ dir, mk }) => {
+      let hook = null;
+      await writeReport(dir, { body: { tools: SET_A } });
+      const host = mk({ _seams: { [seam]: async () => { const h = hook; hook = null; await h?.(); } } });
+      await host.enable(ID);
+      await writeReport(dir, { body: { tools: SET_B } });
+      hook = () => host.stop(ID);
+
+      const err = await host.restart(ID).then(() => null, e => e);
+      assert.equal(err?.statusCode, 409, String(err));
+      assert.match(err.message, /was stopped while starting/);
+      assert.equal(hook, null, 'the seam ran');
+      assert.equal((await host.status(ID)).state, 'stopped');
+      assert.deepEqual(toolNames(host), names(SET_A), 'in memory: unchanged');
+      assert.deepEqual((await readToolsJson())[ID].tools.map(x => x.name), SET_A.map(x => x.name), 'on disk: unchanged');
+    }));
+  }
+});
+
+// PINS (A3): a Stop landing while a rejected report's own stop runs wins — 409 and stopped, never failed/502.
+test('a stop during the rejection path\'s own stop: 409, stopped, not failed', () => scenario(async ({ dir, mk }) => {
+  let hook = null;
+  await writeReport(dir, { body: { tools: SET_A } });
+  const host = mk({ _seams: { afterRejectStop: async () => { const h = hook; hook = null; await h?.(); } } });
+  await host.enable(ID);
+  await removeReport(dir);
+  hook = () => host.stop(ID);
+
+  const err = await host.restart(ID).then(() => null, e => e);
+  assert.equal(hook, null, 'the seam ran');
+  assert.equal(err?.statusCode, 409, String(err));
+  const row = await host.status(ID);
+  assert.equal(row.state, 'stopped');
+  assert.doesNotMatch(row.crashTail ?? '', /tools report rejected/);
+}));
+
+// PINS (A2): a spawned child that exits while its report is held is a crash — 502 "failed to start", `crashed`, the
+// child's exit in the tail — never a user stop (409) or a rejected report, whichever of the socket close and the exit
+// event cc sees first.
+test('a child crash during a held report is a crash, every time', async t => {
+  for (const round of [1, 2, 3]) {
+    await t.test(`round ${round}`, () => scenario(async ({ dir, mk }) => {
+      await writeReport(dir, { body: { tools: SET_A } });
+      const host = mk();
+      const first = await host.enable(ID);
+      await writeReport(dir, { hold: true, body: { tools: SET_B } });
+      const restarting = host.restart(ID).then(() => null, e => e);
+      const port = await waitFor(() => { const p = host.runtimeInfo(ID).port; return p !== first.port && p; }, { label: 'the new backend' });
+      await waitHits(port, 1);
+      await backend(port, '/exit?code=3');
+
+      const err = await restarting;
+      assert.equal(err?.statusCode, 502, String(err));
+      assert.match(err.message, /failed to start/);
+      assert.doesNotMatch(err.message, /tools report was rejected/);
+      const row = await host.status(ID);
+      assert.equal(row.state, 'crashed');
+      assert.match(row.crashTail, /exited \(code=3/);
+      assert.deepEqual(toolNames(host), names(SET_A), 'the cache is kept');
+    }));
+  }
+});

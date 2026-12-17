@@ -36,6 +36,9 @@ interface ChildRecord {
   logOffset: number;
   startedAt: string;
   stopRequested: boolean;
+  // Settles once the child's exit (or spawn error) has been handled, onExit included.
+  exited: Promise<void>;
+  markExited: () => void;
 }
 
 export interface ChildRuntime {
@@ -143,9 +146,11 @@ export function createSupervisor({
         env: { ...inherited, ...env, PORT: String(port), CONDUCTOR_PLUGIN_ID: id },
         stdio: ['ignore', fh.fd, fh.fd],
       });
+      let markExited = () => {};
+      const exited = new Promise<void>(resolve => { markExited = resolve; });
       c = {
         proc, pgid: proc.pid ?? 0, status: 'starting', error: null, output: '',
-        logOffset, startedAt: new Date().toISOString(), stopRequested: false,
+        logOffset, startedAt: new Date().toISOString(), stopRequested: false, exited, markExited,
       };
       // Listeners go on in the same tick as the spawn: a child that exits at once
       // must not do so before anyone listens, which the awaited close below allows.
@@ -168,10 +173,12 @@ export function createSupervisor({
       else if (c.status === 'ready') { c.status = 'exited'; c.error = `exited (code=${code}, signal=${signal})`; }
       onChildExit?.(id, { pid: proc.pid ?? 0, startedAt: c.startedAt, code, signal, at, stopRequested: c.stopRequested });
       if (children.get(id) === c) onExit?.(id, { status: c.status, error: c.error, output: c.output });
+      c.markExited();
     });
     proc.on('error', (e) => {
       settle(c, 'crashed', e.message);
       if (children.get(id) === c) onExit?.(id, { status: c.status, error: c.error, output: c.output });
+      c.markExited();
     });
   }
 
@@ -273,7 +280,13 @@ export function createSupervisor({
     killProcessGroup(pgid, { graceMs: GRACE_MS, platform });
   }
 
-  return { start, stop, runtime };
+  // The current child's exit, settled once it has been handled (onExit
+  // included); null when cc spawned no child under this id or stopped it.
+  function exited(id: string): Promise<void> | null {
+    return children.get(id)?.exited ?? null;
+  }
+
+  return { start, stop, runtime, exited };
 }
 
 // Any HTTP response counts — "the server answered", not "2xx".

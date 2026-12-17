@@ -194,21 +194,21 @@ test('a wrong-shaped exits.json is dropped per id with a notice, never thrown at
 const toolsFile = () => path.join(orchStoreRoot(), 'plugins', 'tools.json');
 const reported = (name) => ({ name, description: `tool ${name}`, inputSchema: { type: 'object' }, audience: 'all' });
 
-// PINS: setReportedTools persists {<id>: {tools, reportedAt}} and a fresh store's load() serves the same set back.
-test('tools.json envelope after setReportedTools, and a fresh store loads the same set', async () => {
+// PINS: commitReportedTools persists {<id>: {tools, reportedAt}} and a fresh store's load() serves the same set back.
+test('tools.json envelope after commitReportedTools, and a fresh store loads the same set', async () => {
   const env = await makePluginRoot();
   try {
     const store = createPluginStore({ onRegistryChange() {} });
     await store.load();
     assert.equal(store.reportedTools('dyn'), undefined, 'nothing reported yet');
-    await store.setReportedTools('dyn', [reported('a'), reported('b')]);
+    assert.equal(await store.commitReportedTools('dyn', [reported('a'), reported('b')], () => true), true);
     const onDisk = await readJson(toolsFile());
     assert.deepEqual(Object.keys(onDisk), ['dyn']);
     assert.deepEqual(Object.keys(onDisk.dyn).sort(), ['reportedAt', 'tools']);
     assert.deepEqual(onDisk.dyn.tools, [reported('a'), reported('b')]);
     assert.ok(!Number.isNaN(Date.parse(onDisk.dyn.reportedAt)), 'reportedAt is a timestamp');
     // An empty set is a set: kept, distinct from "none reported".
-    await store.setReportedTools('empty', []);
+    await store.commitReportedTools('empty', [], () => true);
 
     const fresh = createPluginStore({ onRegistryChange() {} });
     await fresh.load();
@@ -259,8 +259,50 @@ test('reportedTools returns a copy', async () => {
   try {
     const store = createPluginStore({ onRegistryChange() {} });
     await store.load();
-    await store.setReportedTools('dyn', [reported('a')]);
+    await store.commitReportedTools('dyn', [reported('a')], () => true);
     store.reportedTools('dyn').push(reported('b'));
     assert.deepEqual(store.reportedTools('dyn'), [reported('a')]);
+  } finally { await env.restore(); }
+});
+
+// PINS: a tools.json key that is not a plugin id (`__proto__`) is dropped with a notice and never becomes the
+// map's prototype; an id naming an inherited Object member (`constructor`) reads as "none reported".
+test('tools.json: prototype keys never reach the map', async () => {
+  const env = await makePluginRoot();
+  try {
+    await fs.mkdir(path.dirname(toolsFile()), { recursive: true });
+    const entry = { tools: [reported('a')], reportedAt: '2026-01-01T00:00:00.000Z' };
+    await fs.writeFile(toolsFile(), `{"__proto__": ${JSON.stringify(entry)}, "good": ${JSON.stringify(entry)}}`);
+    const store = createPluginStore({ onRegistryChange() {} });
+    await store.load();
+    assert.deepEqual(store.reportedTools('good'), [reported('a')]);
+    for (const id of ['__proto__', 'tools', 'reportedAt', 'constructor', 'toString', 'hasOwnProperty']) {
+      assert.equal(store.reportedTools(id), undefined, id);
+    }
+    assert.ok(store.notices().some(n => n.file === 'tools.json' && n.reason.startsWith('__proto__: ')), JSON.stringify(store.notices()));
+  } finally { await env.restore(); }
+});
+
+// PINS: a commit is all or nothing under its ownership predicate — refused up front it writes nothing; lost while
+// tools.json is written, the file is put back and memory keeps the previous set.
+test('commitReportedTools: no ownership, no change — in memory or on disk', async () => {
+  const env = await makePluginRoot();
+  try {
+    let owner = true;
+    const store = createPluginStore({ onRegistryChange() {}, _afterToolsWrite: () => { owner = false; } });
+    await store.load();
+    assert.equal(await store.commitReportedTools('dyn', [reported('a')], () => true), true);
+    const before = await fs.readFile(toolsFile(), 'utf8');
+
+    assert.equal(await store.commitReportedTools('dyn', [reported('b')], () => false), false);
+    assert.deepEqual(store.reportedTools('dyn'), [reported('a')]);
+    assert.equal(await fs.readFile(toolsFile(), 'utf8'), before);
+
+    owner = true;
+    let checks = 0;
+    assert.equal(await store.commitReportedTools('dyn', [reported('c')], () => { checks++; return owner; }), false);
+    assert.equal(checks, 2, 'owned before the write, lost after it');
+    assert.deepEqual(store.reportedTools('dyn'), [reported('a')]);
+    assert.deepEqual((await readJson(toolsFile())).dyn.tools, [reported('a')]);
   } finally { await env.restore(); }
 });

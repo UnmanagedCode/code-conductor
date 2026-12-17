@@ -22,10 +22,13 @@ function readBody(req) {
 
 // GET /tools: the dynamic tools report. Re-reads ./tools-report.json (in the
 // plugin checkout, the backend's cwd) on every request:
-//   { status = 200, body, rawBody, bytes, chunked, hold }
+//   { status = 200, location, body, rawBody, bytes, chunked, hold, ignoreTerm }
 // `rawBody` is sent verbatim; `bytes: n` sends {"tools":[]} space-padded to n
-// bytes; `chunked` sends it without a content-length; `hold` parks the reply
-// until GET /tools-release. A missing file answers 404.
+// bytes; `chunked` sends it without a content-length; `location` adds that
+// header (GET /tools-elsewhere answers a valid empty report); `hold` parks the
+// reply until GET /tools-release; `ignoreTerm` makes the process ignore SIGTERM
+// from then on, so a stop leaves it running through the kill grace. A missing
+// file answers 404.
 let toolsHits = 0;
 let mcpHits = 0;
 const parked = [];
@@ -35,14 +38,15 @@ function sendToolsReport(res, spec) {
   if (spec.rawBody !== undefined) text = spec.rawBody;
   else if (spec.bytes !== undefined) text = '{"tools":[]}'.padEnd(spec.bytes, ' ');
   else text = JSON.stringify(spec.body);
+  const headers = { 'content-type': 'application/json', ...(spec.location ? { location: spec.location } : {}) };
   if (spec.chunked) {
-    res.writeHead(spec.status ?? 200, { 'content-type': 'application/json' });
+    res.writeHead(spec.status ?? 200, headers);
     const half = Math.floor(text.length / 2);
     res.write(text.slice(0, half));
     res.end(text.slice(half));
     return;
   }
-  res.writeHead(spec.status ?? 200, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(text)) });
+  res.writeHead(spec.status ?? 200, { ...headers, 'content-length': String(Buffer.byteLength(text)) });
   res.end(text);
 }
 
@@ -57,8 +61,14 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: 'no tools-report.json' }));
       return;
     }
+    if (spec.ignoreTerm && process.listenerCount('SIGTERM') === 0) process.on('SIGTERM', () => {});
     if (spec.hold) parked.push(() => sendToolsReport(res, spec));
     else sendToolsReport(res, spec);
+    return;
+  }
+  if (url.pathname === '/tools-elsewhere') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"tools":[]}');
     return;
   }
   if (url.pathname === '/tools-hits') {
