@@ -323,6 +323,23 @@ describe('Plugins → Installed filter', () => {
     expect(installedEmpty()).toBeNull();
   });
 
+  // Pins that an action note owns the status line unchanged: the filter's `showing X of N` suffix never rides on it.
+  it('an action note shows on the status line without the showing suffix while the filter hides rows', async () => {
+    rows = [PL, WIDGET_ROW];
+    let release!: () => void;
+    const body = new ReadableStream<Uint8Array>({ start(c) { release = () => { c.enqueue(new TextEncoder().encode('{"ok":true}')); c.close(); }; } });
+    serve({ 'POST /api/plugins/rescan': () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }) });
+    wrap();
+    await waitFor(() => expect(rowIds()).toEqual(['pl', 'tool-x']));
+    typeInstalled('wid');
+    expect(installedLine()).toBe('2 plugins · showing 1 of 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Rescan' }));
+    await waitFor(() => expect(installedLine()).toBe('Rescanning…'));
+    expect(rowIds()).toEqual(['tool-x']);
+    await act(async () => release());
+    await waitFor(() => expect(installedLine()).toBe('2 plugins · showing 1 of 2'));
+  });
+
   // Pins that the block appears only when the filter emptied the list.
   it('no installed plugins shows no empty-state block, only its status line', async () => {
     rows = [];
