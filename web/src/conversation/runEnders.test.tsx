@@ -1,5 +1,5 @@
 // What ends a machinery run and what does not: a compaction folds the run and the
-// open run of a sub-agent; a prompt reaches a sub-agent's run too; a process exit
+// open run of a sub-agent; a prompt sent while a sub-agent still runs leaves its run open; a process exit
 // folds the run whatever its exit code; a note the turn survives leaves the run open
 // and still collecting; and the reader's clicks inside an open group are clicks on
 // what they hit, never on the group, so the run's end still folds it.
@@ -36,15 +36,25 @@ describe('run-enders', () => {
     expect(g.open).toBe(false);
   });
 
-  it("a prompt reaches a sub-agent's open run and folds it, as a turn's end does", () => {
-    for (const closer of [{ kind: 'user_echo', text: 'next prompt', userIndex: 1 }, { kind: 'turn_end', subtype: 'success' }] as UiEvent[]) {
-      const m = runningSubAgent();
-      const [sub] = subGroups(m);
-      expect(groupText(sub), `${closer.kind}: fixture check: the sub-agent's own run`).toBe('1 action · Read');
-      expect(sub.open, `${closer.kind}: precondition: open while the sub-agent runs`).toBe(true);
-      m.apply(closer);
-      expect(sub.open, closer.kind).toBe(false);
-    }
+  it("a turn's end folds a sub-agent's open run; a mid-turn prompt leaves it open while the Agent call runs, and the next message folds it", () => {
+    const m0 = runningSubAgent();
+    const [sub0] = subGroups(m0);
+    expect(sub0.open, 'precondition: open while the sub-agent runs').toBe(true);
+    m0.apply({ kind: 'turn_end', subtype: 'success' } as UiEvent);
+    expect(sub0.open, 'turn_end').toBe(false);
+
+    const m = runningSubAgent();
+    const [sub] = subGroups(m);
+    const outer = onlyGroup(m);
+    expect(groupText(sub), 'fixture check: the sub-agent\'s own run').toBe('1 action · Read');
+    m.apply({ kind: 'user_echo', text: 'next prompt', userIndex: 1 });
+    expect(sub.open, 'sub-agent run stays open').toBe(true);
+    expect(outer.open, 'outer run stays open').toBe(true);
+    feed(m, [toolResult({ toolUseId: 'A', content: 'done' })]);
+    expect(outer.open, 'still open across the API gap').toBe(true);
+    feed(m, text('m2', 0, 'the answer'));
+    expect(outer.open, 'the next message folds the outer run').toBe(false);
+    expect(sub.open, 'and the sub-agent run').toBe(false);
   });
 
   it("a compaction folds a sub-agent's open run, and the sub-agent's later work opens a new one beside it", () => {
@@ -122,5 +132,23 @@ describe("the reader's clicks inside an open group", () => {
     await flush();
     expect(g.open).toBe(false);
     expect(groupTrigger.getAttribute('data-state')).toBe('closed');
+  });
+});
+
+describe('a mid-turn prompt on the rendered page', () => {
+  // Invariant: the rendered stack, not just the model flag, stays expanded through a steer and folds when the next message starts.
+  it('keeps the stack trigger open until the next message', async () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash', { result: null }));
+    const { root } = renderModel(m);
+    await flush();
+    const trigger = () => root.querySelector('[data-group-trigger]') as HTMLElement;
+    expect(trigger().getAttribute('data-state'), 'precondition').toBe('open');
+    act(() => { m.apply({ kind: 'user_echo', text: 'steer', userIndex: 1 }); });
+    await flush();
+    expect(trigger().getAttribute('data-state')).toBe('open');
+    act(() => { feed(m, [toolResult({ toolUseId: 'tu1', content: 'ok' }), ...text('m2', 0, 'answer')]); });
+    await flush();
+    expect(trigger().getAttribute('data-state')).toBe('closed');
   });
 });

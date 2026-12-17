@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { ConversationModel, type GroupNode, type ToolNode } from './model';
-import { assistants, feed, groupsOf, groupText, text, thinking, tool, toolResult, turnEnd } from './testkit';
+import { assistants, feed, groupsOf, groupText, replayLines, serverModules, shape, text, thinking, tool, toolResult, turnEnd, users } from './testkit';
 
 const twoRunFeed = () => [
   ...thinking('m1', 0),
@@ -251,5 +251,133 @@ describe('action groups', () => {
       ]);
       expect(groupText(onlyGroup(m))).toBe('2 actions · tool_result, Bash · 1 error');
     });
+  });
+});
+
+describe('a mid-turn prompt (steer)', () => {
+  const steer = { kind: 'user_echo', text: 'steer', userIndex: 1 } as const;
+  const wrapGroup = (m: ConversationModel) => groupsOf(assistants(m)[0])[0];
+  let S: Awaited<ReturnType<typeof serverModules>>;
+  beforeAll(async () => { S = await serverModules(); });
+
+  // Invariant: a steer never folds a run with a running call; the run folds when the model's next message
+  // starts, below the prompt.
+  it('leaves a run with a pending tool open, through the result, until the next message starts', () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash', { result: null }));
+    const g = onlyGroup(m);
+    m.apply(steer);
+    expect(g.open).toBe(true);
+    expect(assistants(m)[0].openGroup).toBe(g);
+    feed(m, [toolResult({ toolUseId: 'tu1', content: 'ok' })]);
+    expect(g.open).toBe(true);
+    feed(m, thinking('m2', 0));
+    expect(g.open).toBe(false);
+    expect(shape(m)).toEqual(['assistant', 'user', 'assistant']);
+    expect(groupsOf(assistants(m)[1])[0].open).toBe(true);
+  });
+
+  // Invariant: blocks of the in-flight message join the held run, as on replay.
+  it('keeps one run when the steered message continues after its thinking', () => {
+    const m = new ConversationModel();
+    feed(m, [
+      { kind: 'thinking_start', msgId: 'm1', blockIdx: 0 },
+      { kind: 'thinking_delta', msgId: 'm1', blockIdx: 0, text: 'pondering' },
+    ]);
+    m.apply(steer);
+    expect(onlyGroup(m).open).toBe(true);
+    feed(m, [{ kind: 'thinking_end', msgId: 'm1', blockIdx: 0 }, ...tool('m1', 1, 'tu1', 'Read')]);
+    expect(groupsOf(assistants(m)[0])).toHaveLength(1);
+    expect(onlyGroup(m).children.map((c) => c.type)).toEqual(['thinking', 'tool']);
+  });
+
+  // Invariant: liveness follows the active thinking block, not `finalized` (redacted thinking never finalizes).
+  it('holds a run whose active thinking is redacted', () => {
+    const m = new ConversationModel();
+    feed(m, [
+      { kind: 'thinking_start', msgId: 'm1', blockIdx: 0 },
+      { kind: 'thinking_redacted', msgId: 'm1', blockIdx: 0 } as any,
+    ]);
+    m.apply(steer);
+    expect(onlyGroup(m).open).toBe(true);
+  });
+
+  // Invariant: the ordinary prose rule still ends a held run.
+  it('folds a held run on prose in its own bubble', () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash', { result: null }));
+    m.apply(steer);
+    feed(m, [toolResult({ toolUseId: 'tu1', content: 'ok' }), ...text('m1', 1, 'prose')]);
+    expect(onlyGroup(m).open).toBe(false);
+  });
+
+  // Invariant: a hold never outlives the turn or the process.
+  for (const [name, ender] of [
+    ['turn_end', turnEnd()],
+    ['soft_interrupted', { kind: 'system', subtype: 'soft_interrupted', data: { text: 'user interrupt' } }],
+    ['exit', { kind: 'system', subtype: 'exit', data: { code: 1 } }],
+  ] as [string, any][]) {
+    it(`${name} folds a held run`, () => {
+      const m = new ConversationModel();
+      feed(m, tool('m1', 0, 'tu1', 'Bash', { result: null }));
+      m.apply(steer);
+      expect(onlyGroup(m).open).toBe(true);
+      m.apply(ender);
+      expect(onlyGroup(m).open).toBe(false);
+    });
+  }
+
+  // Invariant: outside a live run, the prompt folds as before; with no group at all it is just a bubble.
+  it('folds a run with nothing live at once, and tolerates having no run', () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash'));
+    m.apply(steer);
+    expect(onlyGroup(m).open).toBe(false);
+    const empty = new ConversationModel();
+    feed(empty, text('m1', 0, 'hi'));
+    empty.apply(steer);
+    expect(shape(empty)).toEqual(['assistant', 'user']);
+  });
+
+  // Invariant: auto-fold never overrides the user's own open/close choice.
+  it("never overrides the reader's choice, closed or open", () => {
+    const a = new ConversationModel();
+    feed(a, tool('m1', 0, 'tu1', 'Bash', { result: null }));
+    const ga = onlyGroup(a);
+    a.setGroupOpen(ga, false);
+    a.apply(steer);
+    expect(ga.open, 'stays closed through the steer').toBe(false);
+    feed(a, [toolResult({ toolUseId: 'tu1', content: 'ok' }), ...thinking('m2', 0)]);
+    expect(ga.open).toBe(false);
+
+    const b = new ConversationModel();
+    feed(b, tool('m1', 0, 'tu1', 'Bash'));
+    const gb = onlyGroup(b);
+    b.setGroupOpen(gb, true);
+    b.apply(steer);
+    feed(b, thinking('m2', 0));
+    expect(gb.open).toBe(true);
+  });
+
+  // Invariant: a reload renders a steered turn the same way live did.
+  it('replays to the same shape as live: one folded run above the prompt, the answer below', () => {
+    const live = new ConversationModel();
+    feed(live, tool('m1', 0, 'tu1', 'Bash', { result: null }));
+    live.apply(steer);
+    feed(live, [toolResult({ toolUseId: 'tu1', content: 'ok' }), ...text('m2', 0, 'answer')]);
+
+    const replayed = new ConversationModel();
+    replayLines(replayed, S.replayPersistedLine, [
+      { type: 'assistant', uuid: 'a1', message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'x' } }] } },
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }] } },
+      { type: 'attachment', uuid: 'q1', attachment: { type: 'queued_command', prompt: [{ type: 'text', text: 'steer' }] } },
+      { type: 'assistant', uuid: 'a2', message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: 'answer' }] } },
+    ]);
+    for (const m of [live, replayed]) {
+      expect(shape(m)).toEqual(['assistant', 'user', 'assistant']);
+      expect(groupsOf(assistants(m)[0])).toHaveLength(1);
+      expect(wrapGroup(m).open).toBe(false);
+      expect(users(m)).toHaveLength(1);
+    }
   });
 });
