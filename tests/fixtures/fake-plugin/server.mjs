@@ -22,9 +22,13 @@ function readBody(req) {
 
 // GET /tools: the dynamic tools report. Re-reads ./tools-report.json (in the
 // plugin checkout, the backend's cwd) on every request:
-//   { status = 200, location, body, rawBody, bytes, chunked, hold, ignoreTerm }
+//   { status = 200, location, body, rawBody, bytes, declaredBytes, chunked, hold,
+//     ignoreTerm, breakConnection }
 // `rawBody` is sent verbatim; `bytes: n` sends {"tools":[]} space-padded to n
-// bytes; `chunked` sends it without a content-length; `location` adds that
+// bytes; `declaredBytes: n` declares a content-length of n but sends only
+// {"tools":[]} and then drops the connection; `breakConnection` drops the
+// connection without answering; `chunked` sends the body without a
+// content-length; `location` adds that
 // header (GET /tools-elsewhere answers a valid empty report); `hold` parks the
 // reply until GET /tools-release; `ignoreTerm` makes the process ignore SIGTERM
 // from then on, so a stop leaves it running through the kill grace. A missing
@@ -34,6 +38,12 @@ let mcpHits = 0;
 const parked = [];
 
 function sendToolsReport(res, spec) {
+  if (spec.declaredBytes !== undefined) {
+    res.writeHead(spec.status ?? 200, { 'content-type': 'application/json', 'content-length': String(spec.declaredBytes) });
+    res.write('{"tools":[]}');
+    setTimeout(() => res.socket?.destroy(), 50);
+    return;
+  }
   let text;
   if (spec.rawBody !== undefined) text = spec.rawBody;
   else if (spec.bytes !== undefined) text = '{"tools":[]}'.padEnd(spec.bytes, ' ');
@@ -62,6 +72,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (spec.ignoreTerm && process.listenerCount('SIGTERM') === 0) process.on('SIGTERM', () => {});
+    if (spec.breakConnection) { req.socket.destroy(); return; }
     if (spec.hold) parked.push(() => sendToolsReport(res, spec));
     else sendToolsReport(res, spec);
     return;

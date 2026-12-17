@@ -34,6 +34,10 @@ import { errCode, errMsg, isRecord } from '../../shared/basics.ts';
 // The file paths are FUNCTIONS, recomputed per call: `orchStoreRoot()` follows
 // `PROJECTS_ROOT`, which swaps between test roots (the host's init memo is
 // keyed on the same thing).
+//
+// Every id-keyed map is null-prototype and read through `own()`: a key read
+// from a file, or an id naming an Object member (`constructor`, `__proto__`),
+// never reaches or resolves to an inherited member.
 
 export interface PersistedPluginRecord {
   project: string;
@@ -80,9 +84,20 @@ export interface PluginStoreDeps {
   // Test seam: runs inside commitReportedTools after tools.json is written and
   // before the commit re-checks ownership.
   _afterToolsWrite?: (id: string) => void | Promise<void>;
+  // Test seam: the tools.json writer (default writeFileAtomic).
+  _writeToolsFile?: (file: string, text: string) => Promise<void>;
 }
 
 type ReportedTools = Record<string, { tools: PluginMcpTool[]; reportedAt: string }>;
+
+// A null-prototype copy of `src`'s own entries.
+function dict<T>(src: object = {}): Record<string, T> {
+  return Object.assign(Object.create(null) as Record<string, T>, src);
+}
+
+function own<T>(map: Record<string, T>, id: string): T | undefined {
+  return Object.hasOwn(map, id) ? map[id] : undefined;
+}
 
 // A plugin's data dir. Recomputed per call (follows `PROJECTS_ROOT`) and absolute
 // even for a relative root. The id is slug-guarded here so traversal-safety does
@@ -92,16 +107,15 @@ export function pluginDataDir(id: string): string {
   return path.resolve(orchStoreRoot(), 'plugins', 'data', id);
 }
 
-export function createPluginStore({ onRegistryChange, _afterToolsWrite }: PluginStoreDeps) {
-  let persisted: { plugins: Record<string, PersistedPluginRecord> } = { plugins: {} };
-  let runtimeRecords: Record<string, RuntimeRecord> = {};
-  let exitRecords: Record<string, ExitRecord[]> = {};
+export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeToolsFile = writeFileAtomic }: PluginStoreDeps) {
+  let persisted: { plugins: Record<string, PersistedPluginRecord> } = { plugins: dict() };
+  let runtimeRecords: Record<string, RuntimeRecord> = dict();
+  let exitRecords: Record<string, ExitRecord[]> = dict();
   // exits.json saves chain: concurrent writeFileAtomic renames could land out of
   // order, and the file must end up carrying the newest state.
   let exitsSaving: Promise<void> = Promise.resolve();
-  // Null-prototype, and keyed only by valid plugin ids: no key reaches or
-  // resolves to an inherited Object member.
-  let reported: ReportedTools = Object.create(null);
+  // Keyed only by valid plugin ids, besides being null-prototype.
+  let reported: ReportedTools = dict();
   // tools.json commits chain, for the same reason as exits.json's saves.
   let toolsSaving: Promise<void> = Promise.resolve();
 
@@ -165,9 +179,10 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite }: Plugin
     // Reset first: a projectsRoot() swap or a retry after a failed init must
     // start clean, not inherit the previous pass's notices.
     loadNotices = [];
-    persisted = (await loadJson(registryFile(), { plugins: {} })) as { plugins: Record<string, PersistedPluginRecord> };
-    if (typeof persisted?.plugins !== 'object' || persisted.plugins === null) persisted = { plugins: {} };
-    runtimeRecords = (await loadJson(runtimeFile(), {})) as Record<string, RuntimeRecord>;
+    const registry = await loadJson(registryFile(), {});
+    persisted = { plugins: dict(isRecord(registry) && isRecord(registry.plugins) ? registry.plugins : {}) };
+    const runtime = await loadJson(runtimeFile(), {});
+    runtimeRecords = dict(isRecord(runtime) ? runtime : {});
     exitRecords = sanitizeExits(await loadJson(exitsFile(), {}));
     reported = sanitizeReportedTools(await loadJson(toolsFile(), {}));
   }
@@ -177,7 +192,7 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite }: Plugin
   // is dropped for that key alone, with a notice — the plugin then lists
   // nothing until its next start.
   function sanitizeReportedTools(raw: unknown): ReportedTools {
-    const out: ReportedTools = Object.create(null);
+    const out: ReportedTools = dict();
     if (!isRecord(raw)) {
       loadNotices.push({ file: 'tools.json', reason: 'not an object keyed by plugin id; ignored', backup: null });
       return out;
@@ -200,9 +215,9 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite }: Plugin
   function sanitizeExits(raw: unknown): Record<string, ExitRecord[]> {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       loadNotices.push({ file: 'exits.json', reason: 'not an object keyed by plugin id; ignored', backup: null });
-      return {};
+      return dict();
     }
-    const out: Record<string, ExitRecord[]> = {};
+    const out: Record<string, ExitRecord[]> = dict();
     let dropped = 0;
     for (const [id, v] of Object.entries(raw)) {
       const list = Array.isArray(v) ? v : [];
@@ -216,15 +231,15 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite }: Plugin
 
   // ── registry.json ───────────────────────────────────────────────────
   function get(id: string): PersistedPluginRecord | undefined {
-    const rec = persisted.plugins[id];
+    const rec = own(persisted.plugins, id);
     return rec ? { ...rec } : undefined;
   }
 
-  function has(id: string): boolean { return persisted.plugins[id] !== undefined; }
+  function has(id: string): boolean { return own(persisted.plugins, id) !== undefined; }
 
-  function isEnabled(id: string): boolean { return persisted.plugins[id]?.enabled === true; }
+  function isEnabled(id: string): boolean { return own(persisted.plugins, id)?.enabled === true; }
 
-  function autoStart(id: string): boolean { return persisted.plugins[id]?.autoStart === true; }
+  function autoStart(id: string): boolean { return own(persisted.plugins, id)?.autoStart === true; }
 
   function entries(): Array<[string, PersistedPluginRecord]> {
     return Object.entries(persisted.plugins).map(([id, rec]) => [id, { ...rec }]);
@@ -236,21 +251,21 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite }: Plugin
   }
 
   async function setEnabled(id: string, enabled: boolean): Promise<void> {
-    const rec = persisted.plugins[id];
+    const rec = own(persisted.plugins, id);
     if (!rec) return;
     rec.enabled = enabled;
     await saveRegistry();
   }
 
   async function setAutoStart(id: string, on: boolean): Promise<void> {
-    const rec = persisted.plugins[id];
+    const rec = own(persisted.plugins, id);
     if (!rec) return;
     rec.autoStart = on;
     await saveRegistry();
   }
 
   async function setActiveVersion(id: string, v: ManifestSource): Promise<void> {
-    const rec = persisted.plugins[id];
+    const rec = own(persisted.plugins, id);
     if (!rec) return;
     rec.activeVersion = v;
     await saveRegistry();
@@ -258,7 +273,7 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite }: Plugin
 
   // ── runtime.json ────────────────────────────────────────────────────
   function runtimeRecord(id: string): RuntimeRecord | undefined {
-    const rec = runtimeRecords[id];
+    const rec = own(runtimeRecords, id);
     return rec ? { ...rec } : undefined;
   }
 
@@ -276,43 +291,60 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite }: Plugin
 
   // ── exits.json ──────────────────────────────────────────────────────
   function exits(id: string): ExitRecord[] {
-    return (exitRecords[id] ?? []).map(r => ({ ...r }));
+    return (own(exitRecords, id) ?? []).map(r => ({ ...r }));
   }
 
   // Never rejects: callers are detached (an exit event, a passive probe) or on a
   // path that must not fail for want of a history write, so a failed write is
   // warned here, naming its file.
   async function recordExit(id: string, rec: ExitRecord): Promise<void> {
-    exitRecords[id] = [{ ...rec }, ...(exitRecords[id] ?? [])].slice(0, EXIT_HISTORY);
+    exitRecords[id] = [{ ...rec }, ...(own(exitRecords, id) ?? [])].slice(0, EXIT_HISTORY);
     try { await saveExits(); }
     catch (e) { console.warn(`plugins: exits.json write failed: ${errMsg(e)}`); }
   }
 
   // ── tools.json ──────────────────────────────────────────────────────
   function reportedTools(id: string): PluginMcpTool[] | undefined {
-    return Object.hasOwn(reported, id) ? reported[id].tools.map(t => ({ ...t })) : undefined;
+    return own(reported, id)?.tools.map(t => ({ ...t }));
   }
 
-  const writeTools = (state: ReportedTools) => writeFileAtomic(toolsFile(), JSON.stringify(state, null, 2) + '\n');
+  const writeTools = (state: ReportedTools) => _writeToolsFile(toolsFile(), JSON.stringify(state, null, 2) + '\n');
+
+  // Puts tools.json back to the committed state after an unowned write. Tried
+  // twice; a second failure leaves the file holding a set no start committed —
+  // memory stays right, the next tools.json write replaces the file, and until
+  // then a notice on GET /api/plugins says so (a cc restart before that write
+  // would list the file's set).
+  async function rollbackTools(id: string): Promise<void> {
+    let last: unknown;
+    for (let tryNo = 1; tryNo <= 2; tryNo++) {
+      try { await writeTools(reported); return; }
+      catch (e) { last = e; console.warn(`plugins: tools.json rollback write ${tryNo}/2 failed: ${errMsg(e)}`); }
+    }
+    loadNotices.push({
+      file: 'tools.json',
+      reason: `${id}: the set of a start that was stopped is still on disk (rollback failed: ${errMsg(last)}); the next tools.json write replaces it`,
+      backup: null,
+    });
+  }
 
   // The cache commit, all or nothing under `owns`: the caller's start still owns
   // the plugin. Checked before the write and again after it — a commit `owns`
-  // stopped holding meanwhile puts the file back and leaves memory untouched,
-  // so a Stop that lands before the commit completes never changes the cache.
-  // Memory changes only on a committed set. Never rejects: a failed write is
-  // warned, naming its file, and the set still commits in memory (valid, and in
-  // use). Commits are serialized through the tools.json save chain.
+  // stopped holding meanwhile leaves memory untouched and puts the file back
+  // (rollbackTools). Memory changes only on a committed set. Never rejects: a
+  // failed write is warned, naming its file, and the set still commits in
+  // memory (valid, and in use). Commits are serialized through the tools.json
+  // save chain.
   function commitReportedTools(id: string, tools: PluginMcpTool[], owns: () => boolean): Promise<boolean> {
     const run = async (): Promise<boolean> => {
       if (!owns()) return false;
-      const next: ReportedTools = Object.assign(Object.create(null), reported);
+      const next: ReportedTools = dict(reported);
       next[id] = { tools: tools.map(t => ({ ...t })), reportedAt: new Date().toISOString() };
       try { await writeTools(next); }
       catch (e) { console.warn(`plugins: tools.json write failed: ${errMsg(e)}`); }
       await _afterToolsWrite?.(id);
       if (!owns()) {
-        try { await writeTools(reported); }
-        catch (e) { console.warn(`plugins: tools.json rollback write failed: ${errMsg(e)}`); }
+        await rollbackTools(id);
         return false;
       }
       reported = next;

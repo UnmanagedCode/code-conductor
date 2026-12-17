@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createPluginHost } from '../src/plugins/registry.ts';
 import { createPluginStore } from '../src/plugins/store.ts';
 import { pidAlive } from '../src/plugins/ports.ts';
-import { orchStoreRoot } from '../src/projects.ts';
+import { orchStoreRoot, writeFileAtomic } from '../src/projects.ts';
 import { makePluginRoot } from './plugin-helpers.mjs';
 
 // Characterization pin for the ON-DISK envelopes of the two persisted files
@@ -304,5 +304,78 @@ test('commitReportedTools: no ownership, no change — in memory or on disk', as
     assert.equal(checks, 2, 'owned before the write, lost after it');
     assert.deepEqual(store.reportedTools('dyn'), [reported('a')]);
     assert.deepEqual((await readJson(toolsFile())).dyn.tools, [reported('a')]);
+  } finally { await env.restore(); }
+});
+
+// A tools.json writer whose calls fail by number (1-based), for the rollback paths.
+const failingWrites = (failOn) => {
+  const w = { calls: 0 };
+  w.write = (file, text) => (failOn.includes(++w.calls) ? Promise.reject(new Error(`write ${w.calls} refused`)) : writeFileAtomic(file, text));
+  return w;
+};
+
+// PINS (round 2, A3): a failed rollback write is retried — once it lands, the file holds the owned set again and no
+// notice is raised.
+test('commitReportedTools: a failed rollback write is retried', async () => {
+  const env = await makePluginRoot();
+  try {
+    let owner = true;
+    // Write 1: the owned commit; 2: the unowned commit; 3: its rollback (refused); 4: the retry.
+    const writes = failingWrites([3]);
+    const store = createPluginStore({ onRegistryChange() {}, _afterToolsWrite: () => { owner = false; }, _writeToolsFile: writes.write });
+    await store.load();
+    assert.equal(await store.commitReportedTools('dyn', [reported('a')], () => true), true);
+    owner = true;
+    assert.equal(await store.commitReportedTools('dyn', [reported('b')], () => owner), false);
+    assert.deepEqual(store.reportedTools('dyn'), [reported('a')]);
+    assert.equal(writes.calls, 4, 'the refused rollback was retried once');
+    assert.deepEqual((await readJson(toolsFile())).dyn.tools, [reported('a')], 'the retry put the file back');
+    assert.deepEqual(store.notices().filter(n => n.file === 'tools.json'), []);
+  } finally { await env.restore(); }
+});
+
+// PINS (round 2, A3): a rollback that fails twice is surfaced as a tools.json notice naming the plugin; memory keeps
+// the owned set and the commit still reports false.
+test('commitReportedTools: a rollback that fails twice raises a notice', async () => {
+  const env = await makePluginRoot();
+  try {
+    let owner = true;
+    const store = createPluginStore({ onRegistryChange() {}, _afterToolsWrite: () => { owner = false; }, _writeToolsFile: failingWrites([3, 4]).write });
+    await store.load();
+    assert.equal(await store.commitReportedTools('dyn', [reported('a')], () => true), true);
+    owner = true;
+    assert.equal(await store.commitReportedTools('dyn', [reported('b')], () => owner), false);
+    assert.deepEqual(store.reportedTools('dyn'), [reported('a')], 'memory keeps the owned set');
+    assert.deepEqual((await readJson(toolsFile())).dyn.tools, [reported('b')], 'the file still holds the unowned set');
+    const notes = store.notices().filter(n => n.file === 'tools.json');
+    assert.equal(notes.length, 1, JSON.stringify(notes));
+    assert.match(notes[0].reason, /^dyn: /);
+    assert.match(notes[0].reason, /write 4 refused/);
+    assert.equal(notes[0].backup, null);
+  } finally { await env.restore(); }
+});
+
+// PINS (round 2, D): an id naming an inherited Object member reads as absent from every persisted map, and a
+// `__proto__` key in a store file never becomes a map's prototype.
+test('registry, runtime and exits maps: prototype keys never reach a reader', async () => {
+  const env = await makePluginRoot();
+  try {
+    const rec = { project: 'p', enabled: true, activeVersion: { type: 'main' }, autoStart: true };
+    const run = { pid: 1, pgid: 1, port: 1, startedAt: 'a', gitHead: null };
+    await fs.mkdir(path.dirname(registryFile()), { recursive: true });
+    await fs.writeFile(registryFile(), `{"plugins": {"__proto__": ${JSON.stringify(rec)}, "good": ${JSON.stringify(rec)}}}`);
+    await fs.writeFile(runtimeFile(), `{"__proto__": ${JSON.stringify(run)}}`);
+    await fs.writeFile(exitsFile(), `{"__proto__": [${JSON.stringify(exitRec(1))}]}`);
+    const store = createPluginStore({ onRegistryChange() {} });
+    await store.load();
+    assert.equal(store.get('good')?.project, 'p');
+    for (const id of ['constructor', 'toString', 'hasOwnProperty', 'project', 'pid', 'length', 'map']) {
+      assert.equal(store.get(id), undefined, `get(${id})`);
+      assert.equal(store.has(id), false, `has(${id})`);
+      assert.equal(store.isEnabled(id), false, `isEnabled(${id})`);
+      assert.equal(store.autoStart(id), false, `autoStart(${id})`);
+      assert.equal(store.runtimeRecord(id), undefined, `runtimeRecord(${id})`);
+      assert.deepEqual(store.exits(id), [], `exits(${id})`);
+    }
   } finally { await env.restore(); }
 });

@@ -52,11 +52,15 @@ import { errCode, errMsg } from '../../shared/basics.ts';
 //
 // Stop ownership: a Stop, Disable or stopAll takes the plugin over from any
 // start in flight (`preempt`). Each start attempt captures the plugin's start
-// generation; preempt bumps it, aborts the attempt's report fetch and retires
-// its promise from the dedupe slot. A superseded attempt never writes status,
-// tail, runtime record or tool cache again, and the next start waits for it to
-// settle before spawning. Restart and a version switch do not preempt: they
-// wait for the in-flight start, then stop and start.
+// generation; preempt bumps it, fires the attempt's abort signal and retires
+// its promise from the dedupe slot. The signal stops a child the supervisor
+// has spawned but not yet returned, and ends every wait the attempt is in (the
+// settle window, `git rev-parse`, the report fetch, the exit grace), so a
+// superseded attempt settles promptly. `owns()` is checked after every await
+// and before any visible write: a superseded attempt never writes status, tail,
+// crash record, runtime record, the entry's manifest or tool cache again, and
+// the next start waits for it to settle before spawning. Restart and a version
+// switch do not preempt: they wait for the in-flight start, then stop and start.
 //
 // Restart semantics: adopt, don't drain. Children are detached process
 // groups, so they survive the conductor's self-respawn; init() re-adopts
@@ -167,8 +171,13 @@ export function createPluginHost(opts: {
   _logMaxBytes?: number;
   _logKeepBytes?: number;
   _logCheckMinMs?: number;
-  // Test seams at the points a Stop can land inside a dynamic-tools start.
+  _reportExitGraceMs?: number;
+  // Test seams at the points a Stop can land inside a start. Each is awaited
+  // there, except exitGraceStarted, which runs as the exit grace begins.
   _seams?: {
+    afterReadManifest?: (id: string) => void | Promise<void>;
+    afterCrashClear?: (id: string) => void | Promise<void>;
+    exitGraceStarted?: (id: string) => void | Promise<void>;
     beforeToolsCommit?: (id: string) => void | Promise<void>;
     afterToolsWrite?: (id: string) => void | Promise<void>;
     afterRejectStop?: (id: string) => void | Promise<void>;
@@ -183,6 +192,7 @@ export function createPluginHost(opts: {
     _logMaxBytes = LOG_MAX_BYTES,
     _logKeepBytes = LOG_KEEP_BYTES,
     _logCheckMinMs = LOG_CHECK_MIN_MS,
+    _reportExitGraceMs = REPORT_EXIT_GRACE_MS,
     _seams = {},
     platform = hostPlatform,
   } = opts;
@@ -481,9 +491,19 @@ export function createPluginHost(opts: {
       // before its exit event lands, so give that event the chance to decide.
       const exited = attempt.spawned && isToolsReportUnreachable(e) && !exitedOnItsOwn() ? supervisor.exited(id) : null;
       if (exited) {
+        // Ends on the exit, the grace timer, or a Stop (the attempt's signal).
         let timer: NodeJS.Timeout | undefined;
-        await Promise.race([exited, new Promise(resolve => { timer = setTimeout(resolve, REPORT_EXIT_GRACE_MS); })]);
+        let onAbort = () => {};
+        const stopped = new Promise<void>(resolve => {
+          onAbort = resolve;
+          if (attempt.signal.aborted) resolve();
+          else attempt.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        const grace = new Promise<void>(resolve => { timer = setTimeout(resolve, _reportExitGraceMs); });
+        Promise.resolve(_seams.exitGraceStarted?.(id)).catch(err => console.warn(`plugins: exitGraceStarted seam failed: ${errMsg(err)}`));
+        await Promise.race([exited, grace, stopped]);
         clearTimeout(timer);
+        attempt.signal.removeEventListener('abort', onAbort);
         if (!attempt.owns()) throw supersededError(id);
       }
       if (exitedOnItsOwn()) throw crashed();
@@ -790,10 +810,13 @@ export function createPluginHost(opts: {
         );
       }
       const cwd = await resolveCwd(entry);
+      if (!attempt.owns()) throw supersededError(id);
       // Re-read the manifest from the active checkout — contributions follow
       // the running version, and a checkout that stopped being this plugin
       // must not start under its id.
       const result = await readManifest(await resolveSystem(entry.project), cwd);
+      await _seams.afterReadManifest?.(id);
+      if (!attempt.owns()) throw supersededError(id);
       if (!result) throw httpError(400, `no ${path.basename(cwd)}/conductor.plugin.json in the active checkout`);
       if ('errors' in result) throw httpError(400, `manifest in active checkout is invalid: ${result.errors.join('; ')}`);
       if (result.manifest.id !== id) throw httpError(400, `manifest id '${result.manifest.id}' in active checkout does not match plugin '${id}'`);
@@ -806,7 +829,6 @@ export function createPluginHost(opts: {
       contributions.noteRegistryChange();
       const backend = result.manifest.backend;
       if (!backend) throw httpError(400, `plugin '${id}' has no backend to start`);
-      if (!attempt.owns()) throw supersededError(id);
 
       s.status = 'starting';
       s.adopted = false;
@@ -828,18 +850,20 @@ export function createPluginHost(opts: {
         } : {}),
       };
       let rec;
-      try { rec = await supervisor.start({ id, manifest: { backend }, cwd, env, log: backendLogPaths(id) }); }
+      try { rec = await supervisor.start({ id, manifest: { backend }, cwd, env, log: backendLogPaths(id), signal: attempt.signal }); }
       catch (e) {
         if (!attempt.owns()) throw supersededError(id);
         // The spawn itself failed (e.g. the host shell cannot be resolved):
         // the same failure as a backend that never became ready.
         const tail = e instanceof Error ? e.message : String(e);
         await store.clearRuntime(id);
+        await _seams.afterCrashClear?.(id);
+        if (!attempt.owns()) throw supersededError(id);
         recordCrash(id, tail);
         throw httpError(502, `plugin '${id}' failed to start`, { tail });
       }
       if (!attempt.owns()) {
-        // A stop that landed during the spawn found no record to kill.
+        // A stop that landed after supervisor.start returned found no record to kill.
         supervisor.stop({ id, pgid: rec.pgid });
         throw supersededError(id);
       }
@@ -849,6 +873,8 @@ export function createPluginHost(opts: {
       if (!attempt.owns()) throw supersededError(id);
       if (settled.status !== 'ready') {
         await store.clearRuntime(id);
+        await _seams.afterCrashClear?.(id);
+        if (!attempt.owns()) throw supersededError(id);
         const tail = settled.error ?? settled.output?.slice(-2000) ?? '';
         recordCrash(id, tail);
         throw httpError(502, `plugin '${id}' failed to start`, { tail });

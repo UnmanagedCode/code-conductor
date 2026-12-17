@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import express from 'express';
 import { createPluginHost } from '../src/plugins/registry.ts';
 import { pidAlive } from '../src/plugins/ports.ts';
@@ -51,6 +52,12 @@ const portOf = (host) => waitFor(() => host.runtimeInfo(ID).port, { label: 'a re
 const hits = async (port) => (await backend(port, '/tools-hits')).hits;
 const waitHits = (port, n) => waitFor(async () => (await hits(port)) >= n, { label: `${n} /tools hit(s)` });
 const release = (port) => backend(port, '/tools-release');
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+};
 
 const settledFlag = (p) => {
   const flag = { settled: false };
@@ -135,7 +142,8 @@ test('a rejected tools report fails the start and keeps the cached set', async t
     ['not JSON', (dir) => writeReport(dir, { rawBody: 'nope' }), /tools report is not JSON/],
     ['a schema-invalid tool', (dir) => writeReport(dir, { body: { tools: [tool('bad name')] } }), /tools report invalid: .*'tools\[0\]\.name'/],
     ['a redirect, not followed', (dir) => writeReport(dir, { status: 302, location: '/tools-elsewhere', body: { tools: SET_B } }), /tools report answered HTTP 302/],
-    ['over the byte cap, declared', (dir) => writeReport(dir, { bytes: TOOLS_REPORT_MAX_BYTES + 1 }), /tools report exceeds TOOLS_REPORT_MAX_BYTES/],
+    // Declares one byte over the cap but sends a short body and drops the connection: only the header check refuses it.
+    ['over the byte cap, declared', (dir) => writeReport(dir, { declaredBytes: TOOLS_REPORT_MAX_BYTES + 1 }), /tools report exceeds TOOLS_REPORT_MAX_BYTES/],
     ['over the byte cap, streamed', (dir) => writeReport(dir, { bytes: TOOLS_REPORT_MAX_BYTES + 1, chunked: true }), /tools report exceeds TOOLS_REPORT_MAX_BYTES/],
     ['held past mcp.timeoutMs', (dir) => writeReport(dir, { hold: true, body: { tools: SET_B } }), /tools report timed out after/, { timeoutMs: 400 }],
   ];
@@ -548,3 +556,157 @@ test('a child crash during a held report is a crash, every time', async t => {
     }));
   }
 });
+
+// PINS (round 2, C): a broken report connection to a spawned backend that stays alive is a rejected report once the
+// exit grace runs out — 502 naming the unreachable report, `failed`, the backend stopped — never a hang.
+test('a broken report connection from a live backend is rejected after the exit grace', () => scenario(async ({ dir, mk }) => {
+  await writeReport(dir, { body: { tools: SET_A } });
+  const host = mk({ _reportExitGraceMs: 200 });
+  const first = await host.enable(ID);
+  await writeReport(dir, { breakConnection: true });
+
+  const err = await host.restart(ID).then(() => null, e => e);
+  assert.equal(err?.statusCode, 502, String(err));
+  assert.match(err.message, /its tools report was rejected — tools report unreachable/);
+  const row = await host.status(ID);
+  assert.equal(row.state, 'failed');
+  assert.match(row.crashTail, /^tools report rejected: tools report unreachable/);
+  const pidB = await waitFor(async () => (await host.status(ID)).exits.find(e => e.pid !== first.pid)?.pid, { label: 'the rejected run exited' });
+  assert.equal(pidAlive(pidB), false, 'the live backend was stopped');
+  assert.deepEqual(toolNames(host), names(SET_A));
+}));
+
+// PINS (round 2, C): a Stop during the exit grace ends the wait at once — 409 and `stopped` while the backend (which
+// ignores SIGTERM) is still alive, so the wait ended on the stop, not on the backend's exit or the grace timer.
+test('a stop during the exit grace: 409 at once, stopped', () => scenario(async ({ dir, mk }) => {
+  let hook = null;
+  await writeReport(dir, { body: { tools: SET_A } });
+  const host = mk({ _reportExitGraceMs: 60_000, _seams: { exitGraceStarted: async () => { const h = hook; hook = null; await h?.(); } } });
+  await host.enable(ID);
+  await writeReport(dir, { breakConnection: true, ignoreTerm: true });
+  let pid = null;
+  hook = async () => { pid = (await host.status(ID)).pid; await host.stop(ID); };
+
+  const err = await host.restart(ID).then(() => null, e => e);
+  assert.equal(err?.statusCode, 409, String(err));
+  assert.match(err.message, /was stopped while starting/);
+  assert.ok(pid, 'the seam ran');
+  assert.equal(pidAlive(pid), true, 'the backend has not exited yet: the stop ended the wait');
+  const row = await host.status(ID);
+  assert.equal(row.state, 'stopped');
+  assert.doesNotMatch(row.crashTail ?? '', /tools report rejected/);
+}));
+
+// PINS (round 2, S4): a reported tool whose name is also a runCode member of the plugin is a rejected report, end to
+// end — the start fails and the reason names the collision.
+test('a reported tool colliding with a runCode member fails the start', async () => {
+  const manifest = { ...await dynManifest({ timeoutMs: 10_000 }), runCode: { module: 'server.mjs', members: [{ name: 'echo', description: 'd', inputSchema: { type: 'object' } }] } };
+  await scenario(async ({ dir, mk }) => {
+    await writeReport(dir, { body: { tools: SET_A } });
+    const host = mk();
+    const row = await host.enable(ID);
+    assert.equal(row.state, 'failed');
+    assert.match(row.crashTail, /^tools report rejected: tools report invalid: .*'echo' is also a runCode member/);
+    assert.deepEqual(toolNames(host), []);
+  }, { manifest });
+});
+
+// PINS (round 2, S7): an empty reported set is a received set — a stopped plugin that cached `[]` has no
+// tools-pending warning.
+test('a stopped plugin with a cached empty set has no tools-pending warning', () => scenario(async ({ dir, mk }) => {
+  await writeReport(dir, { body: { tools: [] } });
+  const host = mk();
+  assert.equal((await host.enable(ID)).state, 'ready');
+  const row = await host.stop(ID);
+  assert.equal(row.state, 'stopped');
+  assert.equal(row.warnings.includes(TOOLS_PENDING), false, JSON.stringify(row.warnings));
+}));
+
+// PINS (round 2, A1): a start superseded after it re-read the manifest installs nothing from that read — 409, and
+// the row keeps the manifest it had.
+test('a stop after the manifest re-read: 409, the entry keeps its manifest', () => scenario(async ({ dir, mk }) => {
+  let hook = null;
+  await writeReport(dir, { body: { tools: SET_A } });
+  const host = mk({ _seams: { afterReadManifest: async () => { const h = hook; hook = null; await h?.(); } } });
+  await host.enable(ID);
+  await host.stop(ID);
+  const file = path.join(dir, 'conductor.plugin.json');
+  await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, 'utf8')), name: 'Renamed' }));
+  hook = () => host.stop(ID);
+
+  const err = await host.start(ID).then(() => null, e => e);
+  assert.equal(hook, null, 'the seam ran');
+  assert.equal(err?.statusCode, 409, String(err));
+  const row = await host.status(ID);
+  assert.equal(row.state, 'stopped');
+  assert.equal(row.name, 'Dynamic', 'the superseded read was not installed');
+}));
+
+// PINS (round 2, A1): a start superseded after a failed spawn has cleared its record records no crash — 409,
+// `stopped`, no crash tail — on both failure branches.
+test('a stop after a failed start clears its record: 409, stopped, no crash recorded', async t => {
+  const cases = [
+    ['the backend exits before readiness', async (dir) => {
+      const file = path.join(dir, 'conductor.plugin.json');
+      const m = JSON.parse(await fs.readFile(file, 'utf8'));
+      await fs.writeFile(file, JSON.stringify({ ...m, backend: { ...m.backend, start: 'node crash.mjs' } }));
+    }],
+    ['the spawn itself throws', async (_dir, ctl) => { ctl.refuse = true; }],
+  ];
+  for (const [name, breakStart] of cases) {
+    await t.test(name, () => scenario(async ({ dir, mk }) => {
+      let hook = null;
+      const ctl = { refuse: false };
+      await writeReport(dir, { body: { tools: SET_A } });
+      const host = mk({
+        _seams: { afterCrashClear: async () => { const h = hook; hook = null; await h?.(); } },
+        _supervisorOpts: { _spawn: (...a) => { if (ctl.refuse) throw new Error('spawn refused'); return spawn(...a); } },
+      });
+      await host.enable(ID);
+      await host.stop(ID);
+      await breakStart(dir, ctl);
+      hook = () => host.stop(ID);
+
+      const err = await host.start(ID).then(() => null, e => e);
+      assert.equal(hook, null, 'the seam ran');
+      assert.equal(err?.statusCode, 409, String(err));
+      const row = await host.status(ID);
+      assert.equal(row.state, 'stopped');
+      assert.equal(row.crashTail, null, 'no crash recorded');
+    }));
+  }
+});
+
+// PINS (round 2, A2 + S2/S3): a Stop landing while the supervisor is between the spawn and its return kills the child
+// at once; a fresh start() neither joins the retired attempt's 409 nor spawns before it settles, and the retired
+// attempt cannot stop the newer child.
+test('a stop in the spawn window: the child dies at once, a fresh start waits and then spawns its own', () => scenario(async ({ dir, mk }) => {
+  await writeReport(dir, { body: { tools: SET_A } });
+  const pids = [];
+  let gate = null;
+  const host = mk({ _supervisorOpts: { _afterSpawn: async (_id, pid) => { pids.push(pid); const g = gate; if (g) await g.promise; } } });
+  await host.enable(ID);
+  await host.stop(ID);
+
+  const parked = gate = deferred();
+  const first = host.start(ID).then(() => null, e => e);
+  const oldPid = await waitFor(() => pids[1], { label: 'the second spawn' });
+  await host.stop(ID);
+  await waitFor(() => !pidAlive(oldPid), { label: 'the parked child was killed by the stop' });
+  gate = null;
+
+  const fresh = host.start(ID);
+  const freshFlag = settledFlag(fresh);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(freshFlag.settled, false, 'the fresh start waits for the retired attempt');
+  assert.equal(pids.length, 2, 'and spawns nothing meanwhile');
+
+  parked.resolve();
+  const err = await first;
+  assert.equal(err?.statusCode, 409, String(err));
+  const row = await fresh;
+  assert.equal(row.state, 'ready');
+  assert.equal(pids.length, 3);
+  assert.equal(row.pid, pids[2]);
+  assert.ok(pidAlive(pids[2]), 'the retired attempt did not stop the newer child');
+}));
