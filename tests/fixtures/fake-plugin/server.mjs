@@ -4,9 +4,11 @@
 // a 500 route (transport-failure mapping), a /headers route that sets each
 // query param as a response header, a hand-rolled WS echo, an env
 // dump, and the pinned child-MCP contract (HTTP 200 for every well-formed
-// tool invocation with {result} or {error}; non-200 = transport failure).
+// tool invocation with {result} or {error}; non-200 = transport failure), and a
+// scriptable dynamic tools report (GET /tools, driven by ./tools-report.json).
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const PORT = Number(process.env.PORT ?? 0); // standalone-runnable: defaults its own (ephemeral) port
 
@@ -18,8 +20,64 @@ function readBody(req) {
   });
 }
 
+// GET /tools: the dynamic tools report. Re-reads ./tools-report.json (in the
+// plugin checkout, the backend's cwd) on every request:
+//   { status = 200, body, rawBody, bytes, chunked, hold }
+// `rawBody` is sent verbatim; `bytes: n` sends {"tools":[]} space-padded to n
+// bytes; `chunked` sends it without a content-length; `hold` parks the reply
+// until GET /tools-release. A missing file answers 404.
+let toolsHits = 0;
+let mcpHits = 0;
+const parked = [];
+
+function sendToolsReport(res, spec) {
+  let text;
+  if (spec.rawBody !== undefined) text = spec.rawBody;
+  else if (spec.bytes !== undefined) text = '{"tools":[]}'.padEnd(spec.bytes, ' ');
+  else text = JSON.stringify(spec.body);
+  if (spec.chunked) {
+    res.writeHead(spec.status ?? 200, { 'content-type': 'application/json' });
+    const half = Math.floor(text.length / 2);
+    res.write(text.slice(0, half));
+    res.end(text.slice(half));
+    return;
+  }
+  res.writeHead(spec.status ?? 200, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(text)) });
+  res.end(text);
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  if (url.pathname === '/tools') {
+    toolsHits++;
+    let spec;
+    try { spec = JSON.parse(readFileSync('tools-report.json', 'utf8')); }
+    catch {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'no tools-report.json' }));
+      return;
+    }
+    if (spec.hold) parked.push(() => sendToolsReport(res, spec));
+    else sendToolsReport(res, spec);
+    return;
+  }
+  if (url.pathname === '/tools-hits') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ hits: toolsHits }));
+    return;
+  }
+  if (url.pathname === '/tools-release') {
+    const n = parked.length;
+    parked.splice(0).forEach(send => send());
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ released: n }));
+    return;
+  }
+  if (url.pathname === '/mcp-hits') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ hits: mcpHits }));
+    return;
+  }
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, plugin: 'fake-plugin' }));
@@ -134,6 +192,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/api/mcp' && req.method === 'POST') {
+    mcpHits++;
     let body;
     try { body = JSON.parse((await readBody(req)).toString('utf8')); }
     catch {
@@ -155,6 +214,10 @@ const server = http.createServer(async (req, res) => {
       setTimeout(() => reply({ result: { slept: ms } }), ms);
       return;
     }
+    if (body.tool === 'typed') {
+      return reply(body.format === 'json' ? { structured: { ok: true } } : { text: 'ok' });
+    }
+    if (body.tool === 'typed-bad') return reply({ structured: { ok: 'no' } });
     if (body.tool === 'transport-bug') {
       res.writeHead(500, { 'content-type': 'text/plain' });
       res.end('deliberate 500 from the mcp endpoint');

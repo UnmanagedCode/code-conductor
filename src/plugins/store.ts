@@ -2,10 +2,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { orchStoreRoot, writeFileAtomic } from '../projects.ts';
 import { isSlug } from '../identifiers.ts';
-import type { ManifestSource } from './manifest.ts';
-import { errCode, errMsg } from '../../shared/basics.ts';
+import { validateToolsReport, type ManifestSource, type PluginMcpTool } from './manifest.ts';
+import { errCode, errMsg, isRecord } from '../../shared/basics.ts';
 
-// The plugin host's persistence collaborator: the three JSON files under
+// The plugin host's persistence collaborator: the four JSON files under
 // `<orchStoreRoot()>/plugins/`, the corrupt-file preservation policy, the
 // load notices that policy produces, and the adopt pass that prunes stale
 // runtime records.
@@ -15,6 +15,11 @@ import { errCode, errMsg } from '../../shared/basics.ts';
 //   exits.json     {<id>: ExitRecord[]}  newest first, EXIT_HISTORY per id. Independent
 //                  of runtime.json, so the next start overwriting a runtime record
 //                  loses no exit.
+//   tools.json     {<id>: {tools: PluginMcpTool[], reportedAt}}  the last tool set a
+//                  dynamic-tools plugin's backend reported (src/plugins/toolsReport.ts),
+//                  listed while the backend is stopped. Its own file, not a registry.json
+//                  field: a report is not a registry change, and an absent file is the
+//                  fresh-install state.
 //   data/<id>/     plugin-owned; handed to that plugin's backend as
 //                  CONDUCTOR_PLUGIN_DATA_DIR (`pluginDataDir`), never read or
 //                  written by the store. It sits under its own `data/` subdir
@@ -89,6 +94,9 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
   // exits.json saves chain: concurrent writeFileAtomic renames could land out of
   // order, and the file must end up carrying the newest state.
   let exitsSaving: Promise<void> = Promise.resolve();
+  let reported: Record<string, { tools: PluginMcpTool[]; reportedAt: string }> = {};
+  // tools.json saves chain, for the same reason as exits.json's.
+  let toolsSaving: Promise<void> = Promise.resolve();
 
   // Non-ENOENT load failures from THIS load pass — surfaced on GET /api/plugins so
   // a user whose plugins came back disabled learns why, and where the old file went.
@@ -97,8 +105,9 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
   const registryFile = (): string => path.join(orchStoreRoot(), 'plugins', 'registry.json');
   const runtimeFile = (): string => path.join(orchStoreRoot(), 'plugins', 'runtime.json');
   const exitsFile = (): string => path.join(orchStoreRoot(), 'plugins', 'exits.json');
+  const toolsFile = (): string => path.join(orchStoreRoot(), 'plugins', 'tools.json');
 
-  // Backs registry.json, runtime.json and exits.json, deliberately: carving out a
+  // Backs every file the store reads, deliberately: carving out a
   // registry-only variant would need an extra parameter for no benefit, and each
   // notice names its own file.
   async function loadJson(file: string, fallback: unknown): Promise<unknown> {
@@ -142,8 +151,9 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
     return next;
   }
 
-  // Registry first, then runtime, then exits — the adopt pass reads the first
-  // two, and a corrupt registry.json must produce its notice before runtime.json's.
+  // Registry first, then runtime, then exits, then tools — the adopt pass reads
+  // the first two, and a corrupt registry.json must produce its notice before
+  // runtime.json's.
   async function load(): Promise<void> {
     // Reset first: a projectsRoot() swap or a retry after a failed init must
     // start clean, not inherit the previous pass's notices.
@@ -152,6 +162,27 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
     if (typeof persisted?.plugins !== 'object' || persisted.plugins === null) persisted = { plugins: {} };
     runtimeRecords = (await loadJson(runtimeFile(), {})) as Record<string, RuntimeRecord>;
     exitRecords = sanitizeExits(await loadJson(exitsFile(), {}));
+    reported = sanitizeReportedTools(await loadJson(toolsFile(), {}));
+  }
+
+  // Every stored set is re-validated as a report: one that no longer passes
+  // (hand-edited, or a rule tightened since) is dropped for its id alone, with
+  // a notice — the plugin then lists nothing until its next start.
+  function sanitizeReportedTools(raw: unknown): Record<string, { tools: PluginMcpTool[]; reportedAt: string }> {
+    if (!isRecord(raw)) {
+      loadNotices.push({ file: 'tools.json', reason: 'not an object keyed by plugin id; ignored', backup: null });
+      return {};
+    }
+    const out: Record<string, { tools: PluginMcpTool[]; reportedAt: string }> = {};
+    for (const [id, v] of Object.entries(raw)) {
+      const checked = isRecord(v) ? validateToolsReport({ tools: v.tools }, []) : { errors: ['not an object {tools, reportedAt}'] };
+      if ('errors' in checked) {
+        loadNotices.push({ file: 'tools.json', reason: `${id}: ${checked.errors[0]}; dropped`, backup: null });
+        continue;
+      }
+      out[id] = { tools: checked.tools, reportedAt: isRecord(v) && typeof v.reportedAt === 'string' ? v.reportedAt : '' };
+    }
+    return out;
   }
 
   // A hand-edited or damaged exits.json must not throw at every reader of a
@@ -247,6 +278,21 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
     catch (e) { console.warn(`plugins: exits.json write failed: ${errMsg(e)}`); }
   }
 
+  // ── tools.json ──────────────────────────────────────────────────────
+  function reportedTools(id: string): PluginMcpTool[] | undefined {
+    return reported[id]?.tools.map(t => ({ ...t }));
+  }
+
+  // Never rejects: the in-memory set is valid and already in use, so a failed
+  // write is warned, naming its file.
+  async function setReportedTools(id: string, tools: PluginMcpTool[]): Promise<void> {
+    reported[id] = { tools: tools.map(t => ({ ...t })), reportedAt: new Date().toISOString() };
+    const next = toolsSaving.catch(() => {}).then(() => writeFileAtomic(toolsFile(), JSON.stringify(reported, null, 2) + '\n'));
+    toolsSaving = next;
+    try { await next; }
+    catch (e) { console.warn(`plugins: tools.json write failed: ${errMsg(e)}`); }
+  }
+
   // Variant for the two passive death paths (a supervisor exit event, a dead pid
   // noticed by a probe): the record is dropped synchronously and a failed write
   // is warned rather than thrown. The returned promise settles when the write
@@ -284,6 +330,7 @@ export function createPluginStore({ onRegistryChange }: PluginStoreDeps) {
     get, has, isEnabled, autoStart, entries, upsert, setEnabled, setAutoStart, setActiveVersion,
     runtimeRecord, runtimeIds, recordStart, clearRuntime, clearRuntimeDetached, adopt,
     exits, recordExit,
+    reportedTools, setReportedTools,
     notices,
   };
 }

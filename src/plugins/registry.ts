@@ -6,9 +6,10 @@ import {
   readProjectRecord, writeProjectMeta, addWorkspace,
 } from '../projects.ts';
 import {
-  readManifest,
-  type PluginManifest, type PluginMcp, type ReadManifestResult, type ManifestSource,
+  readManifest, dynamicToolsEndpoint,
+  type PluginManifest, type ReadManifestResult, type ManifestSource, type ResolvedPluginMcp,
 } from './manifest.ts';
+import { fetchToolsReport } from './toolsReport.ts';
 import { httpError } from '../httpError.ts';
 import { hostPlatform, type Platform } from '../platform/index.ts';
 import { createSupervisor, httpOk, type ChildRuntime, type ChildExitInfo } from './supervisor.ts';
@@ -33,7 +34,7 @@ import { errCode, errMsg } from '../../shared/basics.ts';
 // own the rest:
 // src/plugins/contributions.ts (conventions/roles/playbooks/claudePlugin roots, and the
 // caches behind them) and src/plugins/store.ts (the persisted registry.json /
-// runtime.json / exits.json, their load-notice policy, and the adopt pass) — the
+// runtime.json / exits.json / tools.json, their load-notice policy, and the adopt pass) — the
 // matching public members point straight at them. A backend's stdout+stderr is a
 // per-plugin log file (src/plugins/backendLog.ts), and every exit cc can observe
 // is recorded durably in exits.json.
@@ -41,6 +42,13 @@ import { errCode, errMsg } from '../../shared/basics.ts';
 // activeVersion = {type:'main'} | {type:'worktree', name} — drives the
 // supervisor cwd; the manifest is re-read from the active checkout on
 // every start (id must match).
+//
+// Dynamic MCP tools (a manifest with `mcp.toolsEndpoint`): every start asks
+// the backend for its tool set once it is ready, and counts as `ready` only
+// once that report is accepted and cached in tools.json (learnTools). The set
+// is fixed for the start's lifetime; the cached set is what lists while the
+// backend is stopped. docs/plugins/tools.md → "Dynamic tools (reported by the
+// backend)" is the contract.
 //
 // Restart semantics: adopt, don't drain. Children are detached process
 // groups, so they survive the conductor's self-respawn; init() re-adopts
@@ -341,10 +349,79 @@ export function createPluginHost(opts: {
     });
     for (const id of adopted) {
       const s = runtimeState(id);
-      s.status = 'ready';
       s.adopted = true;
       s.lastAliveAt = new Date().toISOString();
+      const manifest = byId.get(id)?.manifest;
+      const rec = store.runtimeRecord(id);
+      if (manifest && rec && dynamicToolsEndpoint(manifest)) refreshAdoptedTools(id, rec, manifest);
+      else s.status = 'ready';
     }
+  }
+
+  // An adopted dynamic-tools backend is asked for its set again — in the
+  // BACKGROUND. ensureInit gates every tools/list (core tools included), so a
+  // hung backend must never hold it: init() returns at once and the cached set
+  // lists meanwhile. The refresh IS the plugin's start: status `starting`, its
+  // promise installed as `startPromise`, so ensureStarted callers (tool calls,
+  // proxied requests) wait for it through doStart's dedupe and then run against
+  // the refreshed set; autoStartAll, restart and setActiveVersion already treat
+  // `starting` that way.
+  function refreshAdoptedTools(id: string, rec: RuntimeRecord, manifest: PluginManifest): void {
+    const s = runtimeState(id);
+    s.status = 'starting';
+    const p = (async () => {
+      await learnTools(id, rec, manifest);
+      s.status = 'ready';
+      s.tail = null;
+      return describe(id);
+    })();
+    s.startPromise = p;
+    p.finally(() => { if (s.startPromise === p) s.startPromise = null; }).catch(() => {});
+    p.catch(e => console.warn(`plugins: refreshing ${id}'s tools after adoption failed: ${errMsg(e)}`));
+  }
+
+  // Ask a dynamic-tools backend that just became ready (spawned, or adopted)
+  // for its tool set, and cache it. Every exit checks the runtime record still
+  // names the pid this start is for: a Stop, Restart or Disable that landed
+  // meanwhile owns the status, so this throws 409 and writes nothing more. A
+  // rejected report is deterministic — retrying cannot help — so it is
+  // `failed`, not a crash with backoff: the backend is stopped, the reason
+  // becomes the crash tail, and the previously cached set is kept.
+  async function learnTools(id: string, rec: RuntimeRecord, manifest: PluginManifest): Promise<void> {
+    const endpoint = dynamicToolsEndpoint(manifest);
+    if (!endpoint || !manifest.mcp) return;
+    const stillThisStart = () => store.runtimeRecord(id)?.pid === rec.pid;
+    const stoppedMeanwhile = () => httpError(409, `plugin '${id}' was stopped while starting`);
+    let tools;
+    try {
+      tools = await fetchToolsReport({
+        port: rec.port, endpoint, timeoutMs: manifest.mcp.timeoutMs,
+        runCodeMemberNames: (manifest.runCode?.members ?? []).map(m => m.name),
+      });
+    } catch (e) {
+      if (!stillThisStart()) throw stoppedMeanwhile();
+      const reason = errMsg(e);
+      const tail = `tools report rejected: ${reason}`;
+      console.warn(`plugins: ${id}'s ${tail}`);
+      await stopInternal(id);
+      const s = runtimeState(id);
+      s.status = 'failed';
+      s.tail = tail;
+      throw httpError(502, `plugin '${id}' failed to start: its tools report was rejected — ${reason}`, { tail });
+    }
+    if (!stillThisStart()) throw stoppedMeanwhile();
+    await store.setReportedTools(id, tools);
+    // The save awaited a write: a Stop landing in it must not be flipped back to ready.
+    if (!stillThisStart()) throw stoppedMeanwhile();
+  }
+
+  // The tool set a plugin serves now: its manifest's static list, or the set
+  // its backend last reported (none before the first report).
+  function effectiveMcp(id: string, manifest: PluginManifest): ResolvedPluginMcp | null {
+    const mcp = manifest.mcp;
+    if (!mcp) return null;
+    if ('tools' in mcp) return mcp;
+    return { endpoint: mcp.endpoint, timeoutMs: mcp.timeoutMs, tools: store.reportedTools(id) ?? [] };
   }
 
   async function probeAnswers(port: number, manifest: PluginManifest | null | undefined): Promise<boolean> {
@@ -573,6 +650,13 @@ export function createPluginHost(opts: {
     // Manual re-enable is the recovery path out of `failed`.
     const s = runtimeState(id);
     if (s.status === 'failed' || s.status === 'crashed') { s.status = 'stopped'; s.crashTimes = []; s.backoffUntil = 0; }
+    // The one exception to enable being start-neutral: a dynamic-tools plugin
+    // cc holds no reported set for starts once, so its tools list from the
+    // first tools/list on. A failed learning start never fails the enable —
+    // the row carries the state and the tail.
+    if (dynamicToolsEndpoint(entry.manifest) && !store.reportedTools(id) && entry.system === LOCAL_SYSTEM_ID) {
+      await start(id).catch(e => console.warn(`plugins: learning ${id}'s tools on enable failed: ${errMsg(e)}`));
+    }
     await autoAssignToCcDev(entry.project);
     return describe(id);
   }
@@ -664,6 +748,8 @@ export function createPluginHost(opts: {
         recordCrash(id, tail);
         throw httpError(502, `plugin '${id}' failed to start`, { tail });
       }
+      // Still `starting` until the tools report is in: callers keep waiting on this promise.
+      if (dynamicToolsEndpoint(result.manifest)) await learnTools(id, rec, result.manifest);
       s.status = 'ready';
       s.tail = null;
       return describe(id);
@@ -833,6 +919,9 @@ export function createPluginHost(opts: {
     // Pure, no I/O — hoisting it out of the staleness branch it used to sit in
     // costs nothing; the git spawn itself stays behind that branch, in row.ts.
     const cwd = versionCwd(activeVersion, worktreeMeta, entry.dir);
+    const status = id ? runtimeState(id).status : 'stopped';
+    const toolsPending = !!id && store.isEnabled(id) && !!dynamicToolsEndpoint(entry.manifest)
+      && !store.reportedTools(id) && status !== 'ready' && status !== 'starting';
     return buildPluginRow({
       entry,
       reg: id ? store.get(id) ?? null : null,
@@ -842,6 +931,7 @@ export function createPluginHost(opts: {
       activeVersion,
       cwd,
       platform,
+      toolsPending,
     });
   }
 
@@ -966,9 +1056,11 @@ export function createPluginHost(opts: {
   // hands it narrow accessors over its own state.
   const mcpBridge = createMcpBridge({
     instances,
-    listMcpPlugins: () => [...byId.values()].filter((e): e is PluginEntry & { id: string; manifest: PluginManifest & { mcp: PluginMcp } } =>
-      e.discoveryState === 'ok' && typeof e.id === 'string' && e.manifest !== null && e.manifest.mcp != null
-        && store.isEnabled(e.id)),
+    listMcpPlugins: () => [...byId.values()]
+      .filter((e): e is PluginEntry & { id: string; manifest: PluginManifest } =>
+        e.discoveryState === 'ok' && typeof e.id === 'string' && e.manifest !== null && e.manifest.mcp != null
+          && store.isEnabled(e.id))
+      .map(e => ({ id: e.id, mcp: effectiveMcp(e.id, e.manifest) })),
     ensureStarted,
     portFor: (id: string) => store.runtimeRecord(id)?.port ?? null,
     reportUpstreamFailure,

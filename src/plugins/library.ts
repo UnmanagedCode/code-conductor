@@ -20,9 +20,12 @@ import { errCode, errMsg } from '../../shared/basics.ts';
 // clones the repo into `<projectsRoot>/.plugins/<name>` and REGISTERS it as an
 // ordinary project — a plugin's row carries no kind flag and is shape-identical
 // to any other — then enables the freshly-discovered
-// plugin by default (its conventions go active immediately). Enabling is
-// start-neutral — a backend starts lazily on first use — so install never
-// launches a process; an invalid/conflicting manifest is left disabled.
+// plugin by default (its conventions go active immediately), after its
+// postClone hook ran. Enabling is start-neutral — a backend starts lazily on
+// first use — except for a plugin whose MCP tools are reported by its backend
+// and which has no cached set yet: enabling it starts the backend once to learn
+// them, which is why the enable waits for postClone's dependencies. An
+// invalid/conflicting manifest is left disabled.
 //
 // Catalog layers, applied in order — the LAST entry applied for an id wins:
 //   1. DEFAULT_ENTRIES (omitted when settings `plugins.builtinLibrary` is false)
@@ -638,14 +641,23 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
       throw e;
     }
 
+    if (pluginHost) await pluginHost.rescan();
+
+    // The clone succeeded and is already discoverable — a postClone failure
+    // is reported, not fatal, and the clone is NOT rolled back (unlike a
+    // failed clone above). The documented retry path is Update, which reruns
+    // postPull (code-playwright sets both to the identical command).
+    const postClone = await runHook(entry.postClone, target, (text) => onChunk?.('hook', text));
+
     // A freshly installed plugin defaults to enabled (its conventions become
-    // active immediately). enable() is start-neutral — backends start lazily on
-    // first use — so this never launches a process at install time. Only a
-    // cleanly-discovered plugin is auto-enabled; an invalid/conflicting manifest
-    // is left for the user to resolve. Best-effort: a failure here doesn't undo
-    // the successful clone.
+    // active immediately), whatever postClone's outcome. enable() is
+    // start-neutral — backends start lazily on first use — EXCEPT for a
+    // dynamic-tools plugin with no cached tool set, which it starts once to
+    // learn its tools; that start needs the dependencies postClone installs, so
+    // the enable comes after the hook. Only a cleanly-discovered plugin is
+    // auto-enabled; an invalid/conflicting manifest is left for the user to
+    // resolve. Best-effort: a failure here doesn't undo the successful clone.
     if (pluginHost) {
-      await pluginHost.rescan();
       try {
         const row = (await pluginHost.list()).find(r => r.project === name && r.state === 'discovered');
         if (row?.id) await pluginHost.enable(row.id);
@@ -653,12 +665,6 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
         onChunk?.('hook', `\n[auto-enable skipped: ${errMsg(e)}]\n`);
       }
     }
-
-    // The clone succeeded and is already discoverable — a postClone failure
-    // is reported, not fatal, and the clone is NOT rolled back (unlike a
-    // failed clone above). The documented retry path is Update, which reruns
-    // postPull (code-playwright sets both to the identical command).
-    const postClone = await runHook(entry.postClone, target, (text) => onChunk?.('hook', text));
     return { id, name, project: name, path: target, postClone };
   }
 

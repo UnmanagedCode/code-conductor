@@ -189,3 +189,78 @@ test('a wrong-shaped exits.json is dropped per id with a notice, never thrown at
     assert.ok(store.notices().some(n => n.file === 'exits.json'), 'the drop is reported');
   } finally { await env.restore(); }
 });
+
+// tools.json {<id>: {tools, reportedAt}} — the last tools set each dynamic plugin's backend reported.
+const toolsFile = () => path.join(orchStoreRoot(), 'plugins', 'tools.json');
+const reported = (name) => ({ name, description: `tool ${name}`, inputSchema: { type: 'object' }, audience: 'all' });
+
+// PINS: setReportedTools persists {<id>: {tools, reportedAt}} and a fresh store's load() serves the same set back.
+test('tools.json envelope after setReportedTools, and a fresh store loads the same set', async () => {
+  const env = await makePluginRoot();
+  try {
+    const store = createPluginStore({ onRegistryChange() {} });
+    await store.load();
+    assert.equal(store.reportedTools('dyn'), undefined, 'nothing reported yet');
+    await store.setReportedTools('dyn', [reported('a'), reported('b')]);
+    const onDisk = await readJson(toolsFile());
+    assert.deepEqual(Object.keys(onDisk), ['dyn']);
+    assert.deepEqual(Object.keys(onDisk.dyn).sort(), ['reportedAt', 'tools']);
+    assert.deepEqual(onDisk.dyn.tools, [reported('a'), reported('b')]);
+    assert.ok(!Number.isNaN(Date.parse(onDisk.dyn.reportedAt)), 'reportedAt is a timestamp');
+    // An empty set is a set: kept, distinct from "none reported".
+    await store.setReportedTools('empty', []);
+
+    const fresh = createPluginStore({ onRegistryChange() {} });
+    await fresh.load();
+    assert.deepEqual(fresh.reportedTools('dyn'), [reported('a'), reported('b')]);
+    assert.deepEqual(fresh.reportedTools('empty'), []);
+    assert.equal(fresh.reportedTools('other'), undefined);
+  } finally { await env.restore(); }
+});
+
+// PINS: a corrupt tools.json is moved aside as .corrupt with a notice, like the other store files.
+test('a corrupt tools.json is preserved as .corrupt and reported as a notice', async () => {
+  const env = await makePluginRoot();
+  try {
+    await fs.mkdir(path.dirname(toolsFile()), { recursive: true });
+    await fs.writeFile(toolsFile(), '{not json');
+    const store = createPluginStore({ onRegistryChange() {} });
+    await store.load();
+    assert.equal(await fs.readFile(`${toolsFile()}.corrupt`, 'utf8'), '{not json');
+    assert.equal(store.reportedTools('dyn'), undefined);
+    assert.equal(store.notices().some(n => n.file === 'tools.json' && n.backup), true);
+  } finally { await env.restore(); }
+});
+
+// PINS: an id whose stored set fails report validation is dropped with a notice naming it; the other ids are kept.
+test('a malformed tools.json entry is dropped with a notice while the others are kept', async () => {
+  const env = await makePluginRoot();
+  try {
+    await fs.mkdir(path.dirname(toolsFile()), { recursive: true });
+    await fs.writeFile(toolsFile(), JSON.stringify({
+      good: { tools: [reported('a')], reportedAt: '2026-01-01T00:00:00.000Z' },
+      bad: { tools: [{ name: 'bad name', description: 'd', inputSchema: { type: 'object' } }], reportedAt: 'x' },
+      shapeless: 7,
+    }));
+    const store = createPluginStore({ onRegistryChange() {} });
+    await store.load();
+    assert.deepEqual(store.reportedTools('good'), [reported('a')]);
+    assert.equal(store.reportedTools('bad'), undefined);
+    assert.equal(store.reportedTools('shapeless'), undefined);
+    const notes = store.notices().filter(n => n.file === 'tools.json');
+    assert.ok(notes.some(n => n.reason.startsWith('bad: ') && n.reason.endsWith('; dropped') && n.backup === null), JSON.stringify(notes));
+    assert.ok(notes.some(n => n.reason.startsWith('shapeless: ')), JSON.stringify(notes));
+  } finally { await env.restore(); }
+});
+
+// PINS: reportedTools hands out a copy — mutating it does not change the stored set.
+test('reportedTools returns a copy', async () => {
+  const env = await makePluginRoot();
+  try {
+    const store = createPluginStore({ onRegistryChange() {} });
+    await store.load();
+    await store.setReportedTools('dyn', [reported('a')]);
+    store.reportedTools('dyn').push(reported('b'));
+    assert.deepEqual(store.reportedTools('dyn'), [reported('a')]);
+  } finally { await env.restore(); }
+});

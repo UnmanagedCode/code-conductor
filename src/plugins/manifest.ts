@@ -111,10 +111,24 @@ export interface PluginMcpTool {
   audience: ToolAudience;
 }
 
-export interface PluginMcp {
+interface PluginMcpBase {
   endpoint: string;
   timeoutMs: number;
-  tools: PluginMcpTool[];
+}
+
+// Exactly one tool source: the static `tools` list, or `toolsEndpoint` — a
+// backend path cc asks for the set once per start (docs/plugins/tools.md →
+// "Dynamic tools (reported by the backend)").
+export type PluginMcp = PluginMcpBase & ({ tools: PluginMcpTool[] } | { toolsEndpoint: string });
+
+// The tool set a plugin serves right now: the manifest's static list, or the
+// set its backend last reported. What the MCP bridge consumes.
+export type ResolvedPluginMcp = PluginMcpBase & { tools: PluginMcpTool[] };
+
+// The backend path a dynamic-tools manifest names, else null.
+export function dynamicToolsEndpoint(m: PluginManifest | null | undefined): string | null {
+  const mcp = m?.mcp;
+  return mcp && 'toolsEndpoint' in mcp ? mcp.toolsEndpoint : null;
 }
 
 export interface PluginMenuItem {
@@ -369,7 +383,9 @@ function validateRunCode(value: unknown, mcp: PluginMcp | null, errors: string[]
   if (!Array.isArray(rec.members) || rec.members.length === 0) {
     errors.push("'runCode.members' is required (non-empty array)");
   } else {
-    const toolNames = new Set((mcp?.tools ?? []).map(t => t.name));
+    // A dynamic manifest has no static names; a reported set is checked
+    // against these members when it arrives (validateToolsReport).
+    const toolNames = new Set((mcp && 'tools' in mcp ? mcp.tools : []).map(t => t.name));
     const seen = new Set<string>();
     rec.members.forEach((m, i) => {
       const label = `runCode.members[${i}]`;
@@ -829,7 +845,7 @@ function validateMcp(m: unknown, backend: PluginBackend | null, errors: string[]
   const rec = m as Record<string, unknown>;
   if (!backend) errors.push("'mcp' requires 'backend'");
   for (const k of Object.keys(rec)) {
-    if (!['endpoint', 'scope', 'timeoutMs', 'tools'].includes(k)) errors.push(`unknown key 'mcp.${k}'`);
+    if (!['endpoint', 'scope', 'timeoutMs', 'tools', 'toolsEndpoint'].includes(k)) errors.push(`unknown key 'mcp.${k}'`);
   }
   if (typeof rec.endpoint !== 'string' || !rec.endpoint.startsWith('/')) {
     errors.push("'mcp.endpoint' is required and must be a path starting with '/'");
@@ -849,50 +865,93 @@ function validateMcp(m: unknown, backend: PluginBackend | null, errors: string[]
       timeoutMs = Math.min(rec.timeoutMs as number, MCP_TIMEOUT_CAP);
     }
   }
+  const base = { endpoint: typeof rec.endpoint === 'string' ? rec.endpoint : '/', timeoutMs };
+  if (rec.tools !== undefined && rec.toolsEndpoint !== undefined) {
+    errors.push("'mcp.tools' and 'mcp.toolsEndpoint' are mutually exclusive — declare one");
+    return { ...base, tools: [] };
+  }
+  if (rec.toolsEndpoint !== undefined) {
+    if (!isPluginPath(rec.toolsEndpoint)) {
+      errors.push(`'mcp.toolsEndpoint' must be a '/'-led path on the backend (${PATH_RULE})`);
+      return { ...base, toolsEndpoint: '/' };
+    }
+    return { ...base, toolsEndpoint: rec.toolsEndpoint };
+  }
+  if (rec.tools === undefined) {
+    errors.push("'mcp' needs exactly one of 'tools' (static) or 'toolsEndpoint' (reported by the backend)");
+    return { ...base, tools: [] };
+  }
+  return { ...base, tools: validateToolList(rec.tools, 'mcp.tools', errors, { allowEmpty: false }) };
+}
+
+// One tool list, static (`mcp.tools`) or reported by a backend (`tools`): the
+// same rules for both, errors labelled under `label`. A static list must be
+// non-empty; a reported one may be empty.
+function validateToolList(list: unknown, label: string, errors: string[], { allowEmpty }: { allowEmpty: boolean }): PluginMcpTool[] {
   const tools: PluginMcpTool[] = [];
-  if (!Array.isArray(rec.tools) || rec.tools.length === 0) {
-    errors.push("'mcp.tools' is required (non-empty array)");
-  } else {
-    const seen = new Set<string>();
+  if (!Array.isArray(list) || (!allowEmpty && list.length === 0)) {
+    errors.push(`'${label}' is required (${allowEmpty ? 'array' : 'non-empty array'})`);
+    return tools;
+  }
+  const seen = new Set<string>();
+  list.forEach((t, i) => {
+    if (typeof t !== 'object' || t === null) { errors.push(`'${label}[${i}]' must be an object`); return; }
+    const tool = t as Record<string, unknown>;
+    for (const k of Object.keys(tool)) {
+      if (!['name', 'description', 'inputSchema', 'outputSchema', 'audience'].includes(k)) errors.push(`unknown key '${label}[${i}].${k}'`);
+    }
+    if (typeof tool.name !== 'string' || !TOOL_NAME_RE.test(tool.name)) {
+      errors.push(`'${label}[${i}].name' is required and must match ^[a-zA-Z0-9_-]+$`);
+    } else if (seen.has(tool.name)) {
+      errors.push(`duplicate tool name '${tool.name}'`);
+    } else {
+      seen.add(tool.name);
+    }
+    if (typeof tool.description !== 'string' || tool.description.trim() === '') {
+      errors.push(`'${label}[${i}].description' is required (non-empty string)`);
+    }
+    checkSchemaSubset(tool.inputSchema, `${label}[${i}].inputSchema`, errors);
+    const outputSchema = checkOutputSchema(tool.outputSchema, `${label}[${i}].outputSchema`, errors);
+    // An invalid audience refuses the plugin: falling back to `all` would
+    // widen a tool its author meant to restrict.
+    let audience: ToolAudience = 'all';
+    if (tool.audience !== undefined) {
+      if (TOOL_AUDIENCES.includes(tool.audience as ToolAudience)) audience = tool.audience as ToolAudience;
+      else errors.push(`'${label}[${i}].audience' must be one of: ${TOOL_AUDIENCES.join(', ')}`);
+    }
+    tools.push({
+      name: typeof tool.name === 'string' ? tool.name : '',
+      description: typeof tool.description === 'string' ? tool.description : '',
+      inputSchema: tool.inputSchema,
+      ...(outputSchema ? { outputSchema } : {}),
+      audience,
+    });
+  });
+  return tools;
+}
+
+// A backend's tools report: `{"tools": [ … ]}` and nothing else, each entry
+// held to the static `mcp.tools[]` rules, an empty list allowed. A name equal
+// to one of the plugin's runCode members is refused — the report-time half of
+// validateRunCode's check, which cannot see a dynamic set at manifest time.
+export function validateToolsReport(body: unknown, runCodeMemberNames: readonly string[]): { tools: PluginMcpTool[] } | { errors: string[] } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return { errors: ['tools report must be a JSON object {"tools": [...]}'] };
+  }
+  const rec = body as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const k of Object.keys(rec)) {
+    if (k !== 'tools') errors.push(`unknown key '${k}'`);
+  }
+  const tools = validateToolList(rec.tools, 'tools', errors, { allowEmpty: true });
+  if (Array.isArray(rec.tools)) {
+    const members = new Set(runCodeMemberNames);
     rec.tools.forEach((t, i) => {
-      if (typeof t !== 'object' || t === null) { errors.push(`'mcp.tools[${i}]' must be an object`); return; }
-      const tool = t as Record<string, unknown>;
-      for (const k of Object.keys(tool)) {
-        if (!['name', 'description', 'inputSchema', 'outputSchema', 'audience'].includes(k)) errors.push(`unknown key 'mcp.tools[${i}].${k}'`);
-      }
-      if (typeof tool.name !== 'string' || !TOOL_NAME_RE.test(tool.name)) {
-        errors.push(`'mcp.tools[${i}].name' is required and must match ^[a-zA-Z0-9_-]+$`);
-      } else if (seen.has(tool.name)) {
-        errors.push(`duplicate tool name '${tool.name}'`);
-      } else {
-        seen.add(tool.name);
-      }
-      if (typeof tool.description !== 'string' || tool.description.trim() === '') {
-        errors.push(`'mcp.tools[${i}].description' is required (non-empty string)`);
-      }
-      checkSchemaSubset(tool.inputSchema, `mcp.tools[${i}].inputSchema`, errors);
-      const outputSchema = checkOutputSchema(tool.outputSchema, `mcp.tools[${i}].outputSchema`, errors);
-      // An invalid audience refuses the plugin: falling back to `all` would
-      // widen a tool its author meant to restrict.
-      let audience: ToolAudience = 'all';
-      if (tool.audience !== undefined) {
-        if (TOOL_AUDIENCES.includes(tool.audience as ToolAudience)) audience = tool.audience as ToolAudience;
-        else errors.push(`'mcp.tools[${i}].audience' must be one of: ${TOOL_AUDIENCES.join(', ')}`);
-      }
-      tools.push({
-        name: typeof tool.name === 'string' ? tool.name : '',
-        description: typeof tool.description === 'string' ? tool.description : '',
-        inputSchema: tool.inputSchema,
-        ...(outputSchema ? { outputSchema } : {}),
-        audience,
-      });
+      const name = (t as { name?: unknown } | null)?.name;
+      if (typeof name === 'string' && members.has(name)) errors.push(`'tools[${i}].name' '${name}' is also a runCode member of this plugin`);
     });
   }
-  return {
-    endpoint: typeof rec.endpoint === 'string' ? rec.endpoint : '/',
-    timeoutMs,
-    tools,
-  };
+  return errors.length > 0 ? { errors } : { tools };
 }
 
 // A tool's optional `outputSchema`: inside the strict output subset core's

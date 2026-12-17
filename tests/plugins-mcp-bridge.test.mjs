@@ -45,12 +45,10 @@ async function withChild(body, fn, { tool = {} } = {}) {
     instances: { anyForSession: () => undefined },
     listMcpPlugins: () => [{
       id: PLUGIN_ID,
-      manifest: {
-        mcp: {
-          endpoint: '/api/mcp',
-          timeoutMs: 5000,
-          tools: [{ name: 'run', description: 'test tool', inputSchema: { type: 'object' }, audience: 'all', ...tool }],
-        },
+      mcp: {
+        endpoint: '/api/mcp',
+        timeoutMs: 5000,
+        tools: [{ name: 'run', description: 'test tool', inputSchema: { type: 'object' }, audience: 'all', ...tool }],
       },
     }],
     ensureStarted: async () => {},
