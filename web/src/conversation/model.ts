@@ -306,6 +306,11 @@ export class ConversationModel {
   private endedTasks = new Set<string>();
   private activeWrap: AssistantNode | null = null;
   private activeThinkingKey: string | null = null;
+  /**
+   * A mid-turn prompt left a live run open. The next message this model starts renders below that
+   * prompt, so it closes the run instead of continuing it.
+   */
+  private heldLiveRun = false;
   /** First assistant wrap before any segment-closer: the merge target for a page spliced above. */
   leadingAssistantWrap: AssistantNode | null = null;
   private sawSegmentCloser = false;
@@ -425,6 +430,7 @@ export class ConversationModel {
     this.planNodes.clear();
     this.activeWrap = null;
     this.activeThinkingKey = null;
+    this.heldLiveRun = false;
     this.leadingAssistantWrap = null;
     this.sawSegmentCloser = false;
     this.orphanChildEvents.clear();
@@ -847,6 +853,7 @@ export class ConversationModel {
       this.messageWraps.set(key, this.activeWrap);
       return this.activeWrap;
     }
+    if (this.heldLiveRun) this.closeAllActionGroups();
     const w = this.make<AssistantNode>({ type: 'assistant', children: [], view: 'rendered', planText: null, openGroup: null }, this);
     this.pushRoot(w);
     this.messageWraps.set(key, w);
@@ -882,13 +889,28 @@ export class ConversationModel {
     this.touch(g);
   }
 
-  private closeAllActionGroups() {
-    for (const w of new Set(this.messageWraps.values())) this.closeGroup(w);
-    for (const [id, sub] of this.subConvs) if (!this.hostsBackgroundRun(id)) sub.closeAllActionGroups();
+  /** A run is live while a call in it has no result yet or the model is still thinking in it. */
+  private groupIsLive(g: GroupNode): boolean {
+    const active = this.activeThinkingKey ? this.blocksByKey.get(this.activeThinkingKey) : null;
+    return g.children.some((c) => c === active || (c.type === 'tool' && (c.status === 'streaming' || c.status === 'running')));
   }
 
-  private closeAssistantSegment() {
-    this.closeAllActionGroups();
+  /** `keepLive` (a mid-turn prompt) leaves runs that are still working open, and a running sub-agent's. */
+  private closeAllActionGroups(keepLive = false) {
+    if (!keepLive) this.heldLiveRun = false;
+    for (const w of new Set(this.messageWraps.values())) {
+      if (keepLive && w.openGroup && this.groupIsLive(w.openGroup)) { this.heldLiveRun = true; continue; }
+      this.closeGroup(w);
+    }
+    for (const [id, sub] of this.subConvs) {
+      if (this.hostsBackgroundRun(id)) continue;
+      if (keepLive && sub.host && (sub.host.status === 'streaming' || sub.host.status === 'running')) { this.heldLiveRun = true; continue; }
+      sub.closeAllActionGroups(keepLive);
+    }
+  }
+
+  private closeAssistantSegment(keepLive = false) {
+    this.closeAllActionGroups(keepLive);
     this.activeWrap = null;
     this.sawSegmentCloser = true;
   }
@@ -1224,7 +1246,7 @@ export class ConversationModel {
       this.items.splice(this.items.indexOf(compactionBelow), 1);
       this.items.push(compactionBelow);
     }
-    this.closeAssistantSegment();
+    this.closeAssistantSegment(true);
   }
 
   // ── Compaction ────────────────────────────────────────────────────────
