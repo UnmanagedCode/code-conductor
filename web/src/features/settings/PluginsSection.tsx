@@ -52,7 +52,7 @@ type PluginsState = {
   busyEntry: { id: string; label: string } | null;
   updatingAll: string | null;
   restartingAll: string | null;
-  /** The selected tab and the Library filter; kept for the page's lifetime, never touched by a load or a reset. */
+  /** The selected tab, the Library filter and the Installed filter; kept for the page's lifetime, never touched by a load or a reset. */
   view: PluginsView;
 };
 const PLUGINS0: PluginsState = {

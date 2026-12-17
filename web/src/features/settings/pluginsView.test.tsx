@@ -22,7 +22,7 @@ const CAUGHT_UP: LibraryEntry = { ...BEHIND, updateAvailable: false };
 const CURRENT: LibraryEntry = { id: 'current', name: 'Current', repo: 'https://example.test/current', installed: true, installedAs: 'current', updateAvailable: false };
 const WIDGET: LibraryEntry = { id: 'tool-x', name: 'Widget', description: 'Pastes things', repo: 'https://example.test/tool-x', installed: false, installedAs: null, updateAvailable: false };
 const PL: PluginRow = { id: 'pl', name: 'Pl', project: 'pl', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] };
-const WIDGET_ROW: PluginRow = { id: 'tool-x', name: 'Widget', project: 'widget', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] };
+const WIDGET_ROW: PluginRow = { id: 'tool-x', name: 'Widget', project: 'other', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] };
 const OFF: PluginRow = { id: 'off', name: 'Off', project: 'off', state: 'stopped', enabled: false, hasBackend: true, localOnly: [] };
 
 let rows: PluginRow[];
@@ -298,6 +298,8 @@ describe('Plugins → Installed filter', () => {
     expect(tab(/^Installed/).textContent).toMatch(/Installed\s*3$/);
     typeInstalled('  tool-x ');
     expect(rowIds()).toEqual(['tool-x']);
+    typeInstalled('other'); // the project is not searched
+    expect(rowIds()).toEqual([]);
     typeInstalled('');
     expect(rowIds()).toEqual(['pl', 'off', 'tool-x']);
     expect(installedLine()).toBe('3 plugins');

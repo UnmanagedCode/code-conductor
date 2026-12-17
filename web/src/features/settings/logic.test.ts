@@ -223,11 +223,12 @@ describe('library filter logic', () => {
   });
 
   it('matchesInstalledQuery matches name and id, ignores case and surrounding space; an empty query matches all', () => {
-    const r = (id: string, name: string): PluginRow => ({ id, name, project: id, state: 'stopped', enabled: true, hasBackend: true, localOnly: [] });
+    const r = (id: string, name: string): PluginRow => ({ id, name, project: 'other', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] });
     const w = r('tool-x', 'Widget');
     expect(matchesInstalledQuery(w, 'WID')).toBe(true);
     expect(matchesInstalledQuery(w, '  tool-x  ')).toBe(true);
     expect(matchesInstalledQuery(w, 'nothing')).toBe(false);
+    expect(matchesInstalledQuery(w, 'other')).toBe(false); // project is not searched
     expect(matchesInstalledQuery(w, '')).toBe(true);
     expect(matchesInstalledQuery(w, '   ')).toBe(true);
     expect(visibleRows([r('a', 'Alpha x'), r('b', 'Beta'), r('c-x', 'Gamma')], 'x').map((x) => x.id)).toEqual(['a', 'c-x']);
