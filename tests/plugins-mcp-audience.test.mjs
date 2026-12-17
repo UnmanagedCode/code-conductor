@@ -56,7 +56,7 @@ before(async () => {
   };
   const bridge = createMcpBridge({
     instances: { anyForSession: id => sessions[id] },
-    listMcpPlugins: () => [{ id: 'aud', manifest: validated.manifest }],
+    listMcpPlugins: () => [{ id: 'aud', mcp: validated.manifest.mcp }],
     ensureStarted: async () => {},
     portFor: () => child.address().port,
     reportUpstreamFailure: () => {},

@@ -1,12 +1,13 @@
-// MCP tool forwarding — turns each enabled plugin's manifest-declared tools
-// into entries shaped exactly like the core tools in src/mcp/tools.ts
+// MCP tool forwarding — turns each enabled plugin's effective tools (the
+// manifest's static list, or the set its backend last reported —
+// docs/plugins/tools.md → "Dynamic tools (reported by the backend)") into entries shaped exactly like the core tools in src/mcp/tools.ts
 // (`{name, description, inputSchema, outputSchema?, handler}`), namespaced
 // `<plugin-id>__<tool>`. The MCP server composes them per request via
 // pluginHost.toolsFor(), which returns every enabled plugin's tools each with
 // its `audience` (disabled plugins' tools are simply absent, so tools/call
 // refuses them as unknown with zero extra code). The server filters per caller
 // with `audienceAdmits` (src/mcp/toolAudience.ts); the handler re-checks
-// the active manifest. A tool
+// the active set. A tool
 // without an `outputSchema` is text-only: the server leaves it out of json
 // format (src/mcp/server.ts composeTools).
 //
@@ -32,7 +33,7 @@ import { textPayload, textResult } from '../mcp/content.ts';
 import { validate } from '../mcp/jsonSchemaSubset.ts';
 import type { McpFormat } from '../mcp/limits.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
-import type { PluginMcp } from './manifest.ts';
+import type { ResolvedPluginMcp } from './manifest.ts';
 import { audienceAdmits, type CallerKind, type ToolAudience } from '../mcp/toolAudience.ts';
 import { isRecord } from '../../shared/basics.ts';
 
@@ -57,7 +58,7 @@ function replyInvalid(reason: string): Error {
 
 export interface McpBridgeDeps {
   instances: InstanceManagerLike | null | undefined;
-  listMcpPlugins: () => Array<{ id: string; manifest: { mcp: PluginMcp | null } }>;
+  listMcpPlugins: () => Array<{ id: string; mcp: ResolvedPluginMcp | null }>;
   ensureStarted: (pluginId: string) => Promise<void>;
   portFor: (pluginId: string) => number | null;
   reportUpstreamFailure: (pluginId: string) => void;
@@ -76,7 +77,7 @@ export function createMcpBridge({ instances, listMcpPlugins, ensureStarted, port
   function toolsFor() {
     const out: Array<{ name: string; description: string; inputSchema: unknown; outputSchema?: unknown; audience: ToolAudience; handler: (args: unknown, ctx: HandlerCtx) => Promise<unknown> }> = [];
     for (const entry of listMcpPlugins()) {
-      const mcp = entry.manifest.mcp;
+      const mcp = entry.mcp;
       if (!mcp) continue;
       for (const t of mcp.tools) {
         out.push({
@@ -96,9 +97,10 @@ export function createMcpBridge({ instances, listMcpPlugins, ensureStarted, port
     const where = `plugin '${pluginId}' tool '${toolName}'`;
     return async (args: unknown, ctx: HandlerCtx): Promise<unknown> => {
       await ensureStarted(pluginId); // lazy start on first tool call
-      // Manifest of the ACTIVE checkout — ensureStarted re-read it.
+      // The ACTIVE checkout's set — ensureStarted re-read the manifest, and a
+      // dynamic plugin's start re-learned its reported tools.
       const entry = listMcpPlugins().find(e => e.id === pluginId);
-      const mcp = entry?.manifest.mcp;
+      const mcp = entry?.mcp;
       if (!mcp) throw httpError(500, `plugin '${pluginId}' no longer declares mcp`);
       // The ACTIVE checkout's declaration of this tool: one that narrowed its
       // audience since the server composed the list refuses the caller, and one

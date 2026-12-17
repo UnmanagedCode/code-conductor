@@ -25,7 +25,11 @@
     "scope": "project",         // TOLERATED AND DROPPED — accepted only because code-hub's shipped
                                 //   manifest declares it; the value is read nowhere, not normalized,
                                 //   and not enum-checked.
-    "timeoutMs": 30000,         // per-call cap, clamped to `MCP_TIMEOUT_CAP` (`src/plugins/manifest.ts`)
+    "timeoutMs": 30000,         // per-call cap (also bounds a tools report), clamped to `MCP_TIMEOUT_CAP` (`src/plugins/manifest.ts`)
+    // EXACTLY ONE of "tools" (static) or "toolsEndpoint" (reported by the backend at each start):
+    // "toolsEndpoint": "/api/tools",  // '/'-led backend path (the handles[].endpoint path rule); cc GETs it
+    //                                 //   after readiness, reply {"tools": [ … ]} with the entries below — see
+    //                                 //   "Dynamic tools (reported by the backend)" in docs/plugins/tools.md
     "tools": [{ "name": "...", "description": "...", "inputSchema": { "type": "object", ... },
                 "outputSchema": { "type": "object", ... },  // outputSchema OPTIONAL — required for the tool to
                                 //   exist in JSON format, so also to be callable from a run_code program
@@ -62,7 +66,7 @@
                                 // `cc.<ns>.<name>(args)`, served by one ES module (see `runCode` below)
     "module": "run-code/index.mjs",  // REQUIRED: relative path, no leading '/' or '..', ending .mjs or .js; must exist at manifest load
     "members": [                // REQUIRED, non-empty; each entry is exactly these four keys
-      { "name": "connect",      // REQUIRED: ^[A-Za-z_][A-Za-z0-9_]*$, not "then", unique, not one of THIS plugin's mcp.tools names
+      { "name": "connect",      // REQUIRED: ^[A-Za-z_][A-Za-z0-9_]*$, not "then", unique, not one of THIS plugin's mcp.tools names, or reported tools (checked at report time)
         "description": "…",     // REQUIRED non-empty string
         "inputSchema": { "type": "object", "properties": {} },  // REQUIRED, the mcp tool inputSchema rules
         "outputSchema": { "type": "object", "properties": {}, "additionalProperties": false } }  // OPTIONAL, the mcp tool outputSchema rules
@@ -266,7 +270,7 @@ const worktree = q.get('ccWorktree'); // null for a project item
 
 **Scaffold delivery (conductor-directive, no persistence).** At project creation the picked conventions that carry a `scaffold` facet have their directive texts composed **in selection order** into one framed orchestrator-guidance block (`Project "<name>" was created with these setup steps…`) that `create_project` (MCP) / `POST /api/projects` (REST) **RETURN** under a `scaffold` field (empty/omitted when none). Nothing is persisted and nothing touches the spawn path. The conductor folds the returned `scaffold` into its **first** `send_prompt` to the project's first worker (see `create_project`'s description); the web UI's New project / Add project dialogs only show it read-only on their confirm pane — nothing delivers it to a session, so the user carries it into the project's first prompt. The scaffold facet has **no `scope` field** by design: it fires at *project creation*, so it is inherently project-scoped — workspaces and the conductor aren't "created", so there is no scaffold trigger for them. *(Future work: persist a lightweight pending-scaffold the conductor can pick up for UI-created projects.)*
 
-Unknown top-level keys are rejected, and so are unknown keys in an `mcp.tools[]` entry. A tool `audience` outside `TOOL_AUDIENCES` (`src/mcp/toolAudience.ts`) makes the plugin `invalid`. Every `inputSchema` must stay inside the conductor's `validateArgs` subset — a **flat** `type:"object"` schema (per-property `type`/`enum`/`minLength`/`maxLength`/`pattern`/`minimum`/`maximum`/`items.type`; boolean `additionalProperties` accepted and ignored). `$ref`/`oneOf`/`anyOf`/`allOf`/`not` and nested object `properties` are rejected at manifest load, so an unvalidatable schema can never register. An optional `outputSchema` must stay inside the strict output subset (`checkSchema` in `src/mcp/jsonSchemaSubset.ts`) with a root `type: "object"` — see [Typed plugin tools](tools.md#typed-plugin-tools-both-formats); outside it, the manifest is invalid. Invalid ⇒ state `invalid`, listed with errors, never startable.
+Unknown top-level keys are rejected, and so are unknown keys in an `mcp.tools[]` entry. `mcp` takes exactly one of `tools` and `toolsEndpoint`: both is `'mcp.tools' and 'mcp.toolsEndpoint' are mutually exclusive — declare one`, neither is `'mcp' needs exactly one of 'tools' (static) or 'toolsEndpoint' (reported by the backend)`, and a `toolsEndpoint` breaking the path rule is `'mcp.toolsEndpoint' must be a '/'-led path on the backend (…)`. A static `tools` must be non-empty (`'mcp.tools' is required (non-empty array)`); a reported set may be empty ([tools.md → Dynamic tools](tools.md#dynamic-tools-reported-by-the-backend)). A tool `audience` outside `TOOL_AUDIENCES` (`src/mcp/toolAudience.ts`) makes the plugin `invalid`. Every `inputSchema` must stay inside the conductor's `validateArgs` subset — a **flat** `type:"object"` schema (per-property `type`/`enum`/`minLength`/`maxLength`/`pattern`/`minimum`/`maximum`/`items.type`; boolean `additionalProperties` accepted and ignored). `$ref`/`oneOf`/`anyOf`/`allOf`/`not` and nested object `properties` are rejected at manifest load, so an unvalidatable schema can never register. An optional `outputSchema` must stay inside the strict output subset (`checkSchema` in `src/mcp/jsonSchemaSubset.ts`) with a root `type: "object"` — see [Typed plugin tools](tools.md#typed-plugin-tools-both-formats); outside it, the manifest is invalid. Invalid ⇒ state `invalid`, listed with errors, never startable.
 
 Child env:
 

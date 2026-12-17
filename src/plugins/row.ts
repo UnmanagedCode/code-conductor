@@ -3,6 +3,10 @@ import type { Platform } from '../platform/index.ts';
 import type { ExitRecord } from './store.ts';
 import { claudePluginPaths, type PluginManifest, type ManifestSource } from './manifest.ts';
 
+// The warning an enabled dynamic-tools plugin carries while cc holds no
+// reported set for it and no start is under way to learn one.
+export const TOOLS_PENDING_WARNING = 'mcp tools are reported by the backend and none have been received yet — start the backend to list them';
+
 // The PluginRow view-model: the projection GET /api/plugins serializes verbatim
 // and web/src/features/settings/PluginsSection.tsx + the app switcher
 // (web/src/features/views/plugins.ts) read field by field.
@@ -83,9 +87,11 @@ export interface PluginRowInput {
   cwd: string;
   // The registry's platform, which reads the checkout's HEAD.
   platform: Platform;
+  // Enabled, dynamic tools, no reported set cached, and not ready/starting.
+  toolsPending: boolean;
 }
 
-export async function buildPluginRow({ entry, reg, runtime, record, exits, activeVersion, cwd, platform }: PluginRowInput): Promise<PluginRow> {
+export async function buildPluginRow({ entry, reg, runtime, record, exits, activeVersion, cwd, platform, toolsPending }: PluginRowInput): Promise<PluginRow> {
   const id = entry.id;
   const hasBackend = !!entry.manifest?.backend;
   let state: string;
@@ -147,7 +153,7 @@ export async function buildPluginRow({ entry, reg, runtime, record, exits, activ
     gitHead: record?.gitHead ?? null,
     stale,
     errors: entry.errors ?? [],
-    warnings: entry.discoveryState === 'ok' ? entry.warnings : [],
+    warnings: entry.discoveryState === 'ok' ? [...entry.warnings, ...(toolsPending ? [TOOLS_PENDING_WARNING] : [])] : [],
     crashTail: runtime?.tail ?? null,
     exits,
   };

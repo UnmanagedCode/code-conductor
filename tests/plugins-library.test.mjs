@@ -630,6 +630,54 @@ test('install(): runs postClone after a successful clone + rescan', async () => 
   }
 });
 
+// PINS: install enables the discovered plugin only AFTER postClone ran — enabling a
+// dynamic-tools plugin may start its backend, which needs the hook's dependencies.
+test('install(): order is rescan → postClone → list → enable', async () => {
+  const env = await makePluginRoot();
+  try {
+    await dropOwnEntry({ postClone: 'npm install', postPull: 'npm install' });
+    const log = [];
+    const stubHost = {
+      rescan: async () => { log.push('rescan'); },
+      list: async () => { log.push('list'); return [{ id: OWN_ID, project: OWN_PROJECT, state: 'discovered' }]; },
+      enable: async () => { log.push('enable'); },
+    };
+    const lib = createPluginLibrary({
+      pluginHost: stubHost,
+      _cloneImpl: async (url, destDir) => { await fs.mkdir(destDir, { recursive: true }); return { code: 0, stdout: '', stderr: '' }; },
+      _runHookImpl: async () => { log.push('hook'); return { code: 0, output: '' }; },
+    });
+    await lib.install(OWN_ID);
+    assert.deepEqual(log, ['rescan', 'hook', 'list', 'enable']);
+  } finally {
+    await env.restore();
+  }
+});
+
+// PINS: a failing postClone still enables the discovered plugin — the enabled state an install leaves is unchanged by the reorder.
+test('install(): a failing postClone still enables the discovered plugin', async () => {
+  const env = await makePluginRoot();
+  try {
+    await dropOwnEntry({ postClone: 'npm install', postPull: 'npm install' });
+    const enabled = [];
+    const stubHost = {
+      rescan: async () => {},
+      list: async () => [{ id: OWN_ID, project: OWN_PROJECT, state: 'discovered' }],
+      enable: async (id) => { enabled.push(id); },
+    };
+    const lib = createPluginLibrary({
+      pluginHost: stubHost,
+      _cloneImpl: async (url, destDir) => { await fs.mkdir(destDir, { recursive: true }); return { code: 0, stdout: '', stderr: '' }; },
+      _runHookImpl: async () => ({ code: 1, output: 'npm ERR! boom' }),
+    });
+    const result = await lib.install(OWN_ID);
+    assert.equal(result.postClone.ok, false);
+    assert.deepEqual(enabled, [OWN_ID]);
+  } finally {
+    await env.restore();
+  }
+});
+
 test('install(): postClone failure keeps the clone on disk and resolves (not rejects) with ok:false + tail', async () => {
   const env = await makePluginRoot();
   try {

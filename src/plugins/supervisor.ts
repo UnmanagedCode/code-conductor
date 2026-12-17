@@ -22,6 +22,7 @@ const READY_TIMEOUT_MS = 30000;
 const OUTPUT_CAP = GROUP_OUTPUT_CAP; // per-plugin crash-tail
 const EADDRINUSE_RETRIES = 3;
 const SPAWN_SETTLE_MS = 400;  // window to catch a fast EADDRINUSE crash before committing to this attempt's port
+const HEAD_SHA_TIMEOUT_MS = 5000;
 
 export type ChildStatus = 'starting' | 'ready' | 'crashed' | 'exited';
 
@@ -36,6 +37,9 @@ interface ChildRecord {
   logOffset: number;
   startedAt: string;
   stopRequested: boolean;
+  // Settles once the child's exit (or spawn error) has been handled, onExit included.
+  exited: Promise<void>;
+  markExited: () => void;
 }
 
 export interface ChildRuntime {
@@ -51,6 +55,9 @@ export interface SupervisorStartInput {
   env?: Record<string, string>;
   // The backend's stdout+stderr file, and where the previous run's goes.
   log: BackendLogPaths;
+  // Abandons the start: no spawn after it fires, and a child already spawned is
+  // stopped at once (start() then rejects).
+  signal?: AbortSignal;
 }
 
 // Every observed exit of a spawned child, whatever settled it: the durable
@@ -77,7 +84,10 @@ export interface StartedChild {
 // determinism: `_spawn` lets a test stand in a child that settles on
 // `process.nextTick`, so the settle-window branch under test is decided by
 // ORDERING rather than by racing a real `bash -lc node` boot against a wall
-// clock (see docs/testing.md on the 400 ms window).
+// clock (see docs/testing.md on the 400 ms window). `_afterSpawn` runs once per
+// spawned child, after it is in the child table and stoppable through the start's
+// signal — the window a test parks a start in. `_headShaTimeoutMs` bounds
+// `git rev-parse HEAD` per start.
 export function createSupervisor({
   onExit,
   onChildExit,
@@ -85,6 +95,8 @@ export function createSupervisor({
   _readyTimeoutMs = READY_TIMEOUT_MS,
   _settleMs = SPAWN_SETTLE_MS,
   _spawn = spawn,
+  _afterSpawn,
+  _headShaTimeoutMs = HEAD_SHA_TIMEOUT_MS,
   platform = hostPlatform,
 }: {
   onExit?: (id: string, runtime: ChildRuntime) => void;
@@ -93,6 +105,8 @@ export function createSupervisor({
   _readyTimeoutMs?: number;
   _settleMs?: number;
   _spawn?: typeof spawn;
+  _afterSpawn?: (id: string, pid: number) => void | Promise<void>;
+  _headShaTimeoutMs?: number;
   platform?: Platform;
 } = {}) {
   // id → { proc, pgid, status, error, output }. Children adopted after a
@@ -121,7 +135,7 @@ export function createSupervisor({
     c.error = error;
   }
 
-  async function spawnChild({ id, manifest, cwd, env, log }: SupervisorStartInput, port: number): Promise<ChildRecord> {
+  async function spawnChild({ id, manifest, cwd, env, log, signal }: SupervisorStartInput, port: number): Promise<ChildRecord> {
     const { command, args, options } = platform.commandFor({ shell: manifest.backend.start });
     // An outer cc's CONDUCTOR_MCP_URL / CONDUCTOR_URL and session identity
     // (this server running as some cc's worker) must never reach a plugin: only
@@ -136,6 +150,7 @@ export function createSupervisor({
     let c: ChildRecord;
     try {
       const logOffset = (await fh.stat()).size;
+      throwIfAborted(id, signal);
       const proc = _spawn(command, args, {
         ...options,
         ...platform.spawnOptions('daemon'),
@@ -143,9 +158,11 @@ export function createSupervisor({
         env: { ...inherited, ...env, PORT: String(port), CONDUCTOR_PLUGIN_ID: id },
         stdio: ['ignore', fh.fd, fh.fd],
       });
+      let markExited = () => {};
+      const exited = new Promise<void>(resolve => { markExited = resolve; });
       c = {
         proc, pgid: proc.pid ?? 0, status: 'starting', error: null, output: '',
-        logOffset, startedAt: new Date().toISOString(), stopRequested: false,
+        logOffset, startedAt: new Date().toISOString(), stopRequested: false, exited, markExited,
       };
       // Listeners go on in the same tick as the spawn: a child that exits at once
       // must not do so before anyone listens, which the awaited close below allows.
@@ -168,21 +185,23 @@ export function createSupervisor({
       else if (c.status === 'ready') { c.status = 'exited'; c.error = `exited (code=${code}, signal=${signal})`; }
       onChildExit?.(id, { pid: proc.pid ?? 0, startedAt: c.startedAt, code, signal, at, stopRequested: c.stopRequested });
       if (children.get(id) === c) onExit?.(id, { status: c.status, error: c.error, output: c.output });
+      c.markExited();
     });
     proc.on('error', (e) => {
       settle(c, 'crashed', e.message);
       if (children.get(id) === c) onExit?.(id, { status: c.status, error: c.error, output: c.output });
+      c.markExited();
     });
   }
 
-  // Resolve once the child settles (crashes) or `ms` elapses, whichever
-  // first — only used to decide whether an early death was an EADDRINUSE
-  // race worth retrying on a new port.
-  function raceSettle(c: ChildRecord, ms: number): Promise<void> {
+  // Resolve once the child settles (crashes), `ms` elapses or the start is
+  // abandoned, whichever first — only used to decide whether an early death was
+  // an EADDRINUSE race worth retrying on a new port.
+  function raceSettle(c: ChildRecord, ms: number, signal?: AbortSignal): Promise<void> {
     const deadline = Date.now() + ms;
     return new Promise((resolve) => {
       const tick = () => {
-        if (c.status !== 'starting' || Date.now() >= deadline) return resolve();
+        if (c.status !== 'starting' || Date.now() >= deadline || signal?.aborted) return resolve();
         setTimeout(tick, 20);
       };
       tick();
@@ -193,41 +212,66 @@ export function createSupervisor({
   // and updates the in-memory runtime status. If the fresh child dies almost
   // immediately with EADDRINUSE (the allocated port got claimed before this
   // bind), retry on a new port a bounded number of times.
+  //
+  // `signal` owns the whole call: checked before every spawn, and from the
+  // moment a child exists until start() returns, its firing stops that child.
+  // Every wait in here is bounded and ends early on it, so an abandoned start
+  // settles promptly — the caller's next start waits for exactly that.
   async function start(input: SupervisorStartInput): Promise<StartedChild> {
-    const { id, manifest, cwd, env, log } = input;
+    const { id, signal } = input;
     // Once per start, not per EADDRINUSE attempt: a retry appends to the same run's log.
-    await rotateBackendLog(log);
+    await rotateBackendLog(input.log);
+    throwIfAborted(id, signal);
     let port = await _allocatePort();
     for (let attempt = 1; ; attempt++) {
-      const c = await spawnChild({ id, manifest, cwd, env, log }, port);
+      throwIfAborted(id, signal);
+      const c = await spawnChild(input, port);
       children.set(id, c);
-
-      await raceSettle(c, _settleMs);
-
-      const isPortRace = c.status === 'crashed' && /EADDRINUSE/.test(c.error ?? '');
-      if (isPortRace && attempt <= EADDRINUSE_RETRIES) {
-        console.error(`[plugins] ${id}: port ${port} was claimed before bind (attempt ${attempt}/${EADDRINUSE_RETRIES}) — retrying on a new port`);
-        port = await _allocatePort();
-        continue;
+      const stopChild = () => { if (children.get(id) === c) stop({ id, pgid: c.pgid }); };
+      if (signal?.aborted) stopChild();
+      else signal?.addEventListener('abort', stopChild, { once: true });
+      try {
+        const started = await settleChild(input, c, port, attempt);
+        if (started === 'retry') { port = await _allocatePort(); continue; }
+        return started;
+      } finally {
+        signal?.removeEventListener('abort', stopChild);
       }
-      if (isPortRace) {
-        console.error(`[plugins] ${id}: still hitting EADDRINUSE after ${EADDRINUSE_RETRIES} retries — giving up`);
-      }
-
-      if (c.status === 'starting') {
-        detectReady(manifest, port, c, log).then(
-          () => settle(c, 'ready'),
-          // Only `readyWhen` reads the log while polling: refresh here so a child that
-          // stayed alive but never became healthy still reports what it printed.
-          async (e) => {
-            await refreshOutput(c, log);
-            settle(c, 'crashed', `${(e as Error).message}\n${c.output.slice(-2000)}`);
-          },
-        );
-      }
-      const gitHead = await headSha(cwd, platform);
-      return { pid: c.proc.pid ?? 0, pgid: c.proc.pid ?? 0, port, startedAt: c.startedAt, gitHead };
     }
+  }
+
+  // The rest of one spawn attempt: the settle window, readiness in the
+  // background, the checkout's HEAD.
+  async function settleChild(input: SupervisorStartInput, c: ChildRecord, port: number, attempt: number): Promise<StartedChild | 'retry'> {
+    const { id, manifest, cwd, log, signal } = input;
+    if (_afterSpawn) await _afterSpawn(id, c.proc.pid ?? 0);
+    throwIfAborted(id, signal);
+    await raceSettle(c, _settleMs, signal);
+    throwIfAborted(id, signal);
+
+    const isPortRace = c.status === 'crashed' && /EADDRINUSE/.test(c.error ?? '');
+    if (isPortRace && attempt <= EADDRINUSE_RETRIES) {
+      console.error(`[plugins] ${id}: port ${port} was claimed before bind (attempt ${attempt}/${EADDRINUSE_RETRIES}) — retrying on a new port`);
+      return 'retry';
+    }
+    if (isPortRace) {
+      console.error(`[plugins] ${id}: still hitting EADDRINUSE after ${EADDRINUSE_RETRIES} retries — giving up`);
+    }
+
+    if (c.status === 'starting') {
+      detectReady(manifest, port, c, log).then(
+        () => settle(c, 'ready'),
+        // Only `readyWhen` reads the log while polling: refresh here so a child that
+        // stayed alive but never became healthy still reports what it printed.
+        async (e) => {
+          await refreshOutput(c, log);
+          settle(c, 'crashed', `${(e as Error).message}\n${c.output.slice(-2000)}`);
+        },
+      );
+    }
+    const gitHead = await headSha(cwd, platform, { signal, timeoutMs: _headShaTimeoutMs });
+    throwIfAborted(id, signal);
+    return { pid: c.proc.pid ?? 0, pgid: c.proc.pid ?? 0, port, startedAt: c.startedAt, gitHead };
   }
 
   // ONE poll for all three readiness modes — the branch picks the predicate,
@@ -273,7 +317,13 @@ export function createSupervisor({
     killProcessGroup(pgid, { graceMs: GRACE_MS, platform });
   }
 
-  return { start, stop, runtime };
+  // The current child's exit, settled once it has been handled (onExit
+  // included); null when cc spawned no child under this id or stopped it.
+  function exited(id: string): Promise<void> | null {
+    return children.get(id)?.exited ?? null;
+  }
+
+  return { start, stop, runtime, exited };
 }
 
 // Any HTTP response counts — "the server answered", not "2xx".
@@ -288,11 +338,19 @@ export function httpOk(port: number, path: string): Promise<boolean> {
   });
 }
 
+function throwIfAborted(id: string, signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new Error(`start of '${id}' was abandoned`);
+}
+
 // HEAD sha of the checkout the child was started from (staleness display).
-// Null on any failure — a plugin dir need not be a git repo.
-export function headSha(cwd: string, platform: Platform): Promise<string | null> {
+// Null on any failure — a plugin dir need not be a git repo — including the
+// timeout and `signal`: a start never waits on git without bound.
+export function headSha(
+  cwd: string, platform: Platform,
+  { signal, timeoutMs = HEAD_SHA_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('git', ['-C', cwd, 'rev-parse', 'HEAD'], { ...platform.spawnOptions('child') }, (err, stdout) => {
+    execFile('git', ['-C', cwd, 'rev-parse', 'HEAD'], { ...platform.spawnOptions('child'), timeout: timeoutMs, signal }, (err, stdout) => {
       resolve(err ? null : stdout.trim());
     });
   });

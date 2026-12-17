@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { validateManifest, readManifest, claudePluginPaths, MENU_ITEMS_MAX, MENU_LABEL_MAX, MENU_PATH_MAX } from '../src/plugins/manifest.ts';
+// Namespace import: validateToolsReport is reached through it, so the file loads before that export exists.
+import * as manifestModule from '../src/plugins/manifest.ts';
 import { PLUGIN_ICONS } from '../shared/pluginIcons.ts';
 import { readFixtureManifest } from './plugin-helpers.mjs';
 import { localSystem } from '../src/systems/registry.ts';
@@ -904,4 +906,98 @@ test('inputSchema: an uncompilable pattern is refused under the property path (m
   assert.ok(m.some(e => e.startsWith("'runCode.members[0].inputSchema.properties.a.pattern'")), JSON.stringify(m));
   const t = validateManifest(base({ backend: { start: 'x' }, mcp: { endpoint: '/m', tools: [{ name: 't', description: 'd', inputSchema: bad }] } })).errors ?? [];
   assert.ok(t.some(e => e.startsWith("'mcp.tools[0].inputSchema.properties.a.pattern'")), JSON.stringify(t));
+});
+
+// ── Dynamic tools: mcp.toolsEndpoint and the backend's tools report ──────────
+
+const dynMcp = (extra = {}) => ({ endpoint: '/api/mcp', toolsEndpoint: '/tools', ...extra });
+const dynErrs = (mcp) => validateManifest(base({ backend: { start: 'x' }, mcp })).errors ?? [];
+
+// PINS: a toolsEndpoint-only mcp is the dynamic opt-in form; it normalizes with toolsEndpoint and no `tools` key.
+test('mcp.toolsEndpoint alone validates; the normalized mcp carries it and no tools key', () => {
+  const r = validateManifest(base({ backend: { start: 'x' }, mcp: dynMcp({ timeoutMs: 500 }) }));
+  assert.equal(r.errors, undefined, JSON.stringify(r.errors));
+  assert.deepEqual(r.manifest.mcp, { endpoint: '/api/mcp', timeoutMs: 500, toolsEndpoint: '/tools' });
+  assert.equal('tools' in r.manifest.mcp, false);
+});
+
+// PINS: static tools and toolsEndpoint are mutually exclusive.
+test('mcp.tools together with mcp.toolsEndpoint is invalid', () => {
+  const errs = dynErrs(dynMcp({ tools: [{ name: 't', description: 'd', inputSchema: { type: 'object' } }] }));
+  assert.ok(errs.includes("'mcp.tools' and 'mcp.toolsEndpoint' are mutually exclusive — declare one"), JSON.stringify(errs));
+});
+
+// PINS: an mcp with neither tools nor toolsEndpoint is invalid, naming both forms.
+test('mcp with neither tools nor toolsEndpoint is invalid', () => {
+  const errs = dynErrs({ endpoint: '/api/mcp' });
+  assert.ok(errs.includes("'mcp' needs exactly one of 'tools' (static) or 'toolsEndpoint' (reported by the backend)"), JSON.stringify(errs));
+});
+
+// PINS: toolsEndpoint follows the plugin path rule (the handles[].endpoint rule).
+test('mcp.toolsEndpoint must be a plugin path', async t => {
+  for (const bad of ['tools', '/a/../b', '/a?b', '', 7]) {
+    await t.test(JSON.stringify(bad), () => {
+      const errs = dynErrs(dynMcp({ toolsEndpoint: bad }));
+      assert.ok(errs.some(e => e.startsWith("'mcp.toolsEndpoint' must be a '/'-led path on the backend")), JSON.stringify(errs));
+    });
+  }
+});
+
+// PINS: the static form is unchanged — no toolsEndpoint key, and an empty static list is still refused with the same message.
+test('static mcp.tools is unchanged: no toolsEndpoint key, and an empty list is still refused', async () => {
+  const r = validateManifest(await readFixtureManifest());
+  assert.deepEqual(Object.keys(r.manifest.mcp).sort(), ['endpoint', 'timeoutMs', 'tools']);
+  const errs = dynErrs({ endpoint: '/m', tools: [] });
+  assert.ok(errs.includes("'mcp.tools' is required (non-empty array)"), JSON.stringify(errs));
+});
+
+const goodTool = (extra = {}) => ({ name: 't', description: 'd', inputSchema: { type: 'object' }, ...extra });
+
+// PINS: a report is held to every rule a static mcp.tools[] entry is, plus the runCode-member collision.
+test('validateToolsReport refuses what a static tool list refuses, and a runCode collision', async t => {
+  const OUT = { type: 'object', properties: { ok: { type: 'boolean' } }, additionalProperties: false };
+  const cases = [
+    ['a non-object body', [], /tools report must be a JSON object/],
+    ['null body', null, /tools report must be a JSON object/],
+    ['tools not an array', { tools: {} }, /'tools' is required \(array\)/],
+    ['an extra top-level key', { tools: [], more: 1 }, /unknown key 'more'/],
+    ['a bad name', { tools: [goodTool({ name: 'bad name' })] }, /'tools\[0\]\.name'/],
+    ['a duplicate name', { tools: [goodTool(), goodTool()] }, /duplicate tool name 't'/],
+    ['an empty description', { tools: [goodTool({ description: ' ' })] }, /'tools\[0\]\.description'/],
+    ['an inputSchema using oneOf', { tools: [goodTool({ inputSchema: { type: 'object', oneOf: [] } })] }, /'tools\[0\]\.inputSchema' uses unsupported 'oneOf'/],
+    ['an outputSchema with a non-object root', { tools: [goodTool({ outputSchema: { type: 'array', items: { type: 'string' } } })] }, /'tools\[0\]\.outputSchema/],
+    ['an outputSchema without additionalProperties', { tools: [goodTool({ outputSchema: { type: 'object', properties: {} } })] }, /'tools\[0\]\.outputSchema'/],
+    ['a bad audience', { tools: [goodTool({ audience: 'everyone' })] }, /'tools\[0\]\.audience' must be one of/],
+    ['an unknown tool key', { tools: [goodTool({ extra: 1 })] }, /unknown key 'tools\[0\]\.extra'/],
+    ['a runCode member collision', { tools: [goodTool({ name: 'shared' })] }, /'tools\[0\]\.name' 'shared' is also a runCode member of this plugin/],
+  ];
+  for (const [name, body, re] of cases) {
+    await t.test(name, () => {
+      const r = manifestModule.validateToolsReport(body, ['shared']);
+      assert.ok(r.errors, `${name}: refused`);
+      assert.equal(r.tools, undefined);
+      assert.ok(r.errors.some(e => re.test(e)), JSON.stringify(r.errors));
+    });
+  }
+  await t.test('a valid typed tool passes alongside', () => {
+    const r = manifestModule.validateToolsReport({ tools: [goodTool({ outputSchema: OUT })] }, ['shared']);
+    assert.equal(r.errors, undefined, JSON.stringify(r.errors));
+    assert.deepEqual(r.tools[0].outputSchema, OUT);
+  });
+});
+
+// PINS: an empty report is valid (the empty-set decision), and an omitted audience normalizes to `all`.
+test('validateToolsReport: an empty set is valid; an omitted audience normalizes to all', () => {
+  assert.deepEqual(manifestModule.validateToolsReport({ tools: [] }, []), { tools: [] });
+  const r = manifestModule.validateToolsReport({ tools: [goodTool(), goodTool({ name: 'c', audience: 'conductor' })] }, []);
+  assert.deepEqual(r.tools.map(t => t.audience), ['all', 'conductor']);
+});
+
+// PINS: with a dynamic manifest the manifest-time runCode collision check has no static names, so a member named anything validates.
+test('runCode members validate against a dynamic mcp (no static names to collide with)', () => {
+  const r = validateManifest(base({
+    backend: { start: 'x' }, mcp: dynMcp(),
+    runCode: { module: 'rc.mjs', members: [{ name: 'echo', description: 'd', inputSchema: { type: 'object' } }] },
+  }));
+  assert.equal(r.errors, undefined, JSON.stringify(r.errors));
 });
