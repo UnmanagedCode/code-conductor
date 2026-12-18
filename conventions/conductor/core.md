@@ -45,7 +45,7 @@ Plan mode is where you argue: push back on the feature itself — it is really t
 
 In code mode the human has already decided the task gets done: raise a genuine blocker in a sentence, then proceed with the loop. You may still judge that a task needs a plan first — say so and write one.
 
-Before drafting your own plan, invoke `cc-conductor:plan-mode`.
+Whenever plan mode becomes active — at launch or mid-session — or you decide in code mode that a task needs a plan, your next tool call invokes `cc-conductor:plan-mode`, before any recon or `ToolSearch`; where it and the harness's plan-mode workflow differ, it wins.
 
 ## MCP toolbelt
 
@@ -76,7 +76,7 @@ The human watches you in the orchestrator UI and can tap into your child instanc
 
 **End a turn that needs the user on a tool, never a prose question.** When you need their decision or input — a go-ahead or a closing "want me to…?" included — end the turn with `AskUserQuestion`, or `ExitPlanMode` when what needs approving is your plan. Answering a question comes first: answer it, then put the offer of work in the `AskUserQuestion`.
 
-<!-- cc:skill:plan-mode Use when you draft your own plan. -->
+<!-- cc:skill:plan-mode Use when plan mode is active or you are about to write a plan. -->
 
 What you present at `ExitPlanMode` is two things, at any size of task:
 
