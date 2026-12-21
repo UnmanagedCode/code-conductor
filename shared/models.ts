@@ -40,8 +40,8 @@ export type ModelsCatalog = {
 // default tier bindings before the boot fetch resolves.
 const DEFAULT_VERSIONS = {
   fable: 'claude-fable-5-2',
-  sonnet: 'claude-sonnet-5-5',
-  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
   haiku: 'claude-haiku-5-5',
 };
 
@@ -49,8 +49,8 @@ const DEFAULT_VERSIONS = {
 // shipped catalog's per-version `label` field once loadModelVersions() resolves.
 const DEFAULT_VERSION_LABELS: Record<string, string> = {
   'claude-fable-5-2': 'Fable 5.2',
-  'claude-sonnet-5-5': 'Sonnet 5.5',
-  'claude-opus-5-5': 'Opus 5.5',
+  'claude-sonnet-5-6': 'Sonnet 5.6',
+  'claude-opus-5-6': 'Opus 5.6',
   'claude-haiku-5-5': 'Haiku 5.5',
 };
 
