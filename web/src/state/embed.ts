@@ -4,6 +4,8 @@
 import { useSyncExternalStore } from 'react';
 import { focusState, subscribeFocus } from '@shared/focus';
 import { LINK_KINDS, type LinkKind } from '@shared/linkKinds';
+import { parseProjectsScope, projectInScope, type ProjectsScope } from '@shared/projectsScope';
+import type { Project } from '@/state/types';
 import { createStore } from './createStore';
 
 export type EmbedLens = 'conductors' | 'projects';
@@ -15,10 +17,13 @@ export interface SidebarOptions {
   hostViews: boolean;
   /** Whether cc's light/dark toggle shows. */
   themeToggle: boolean;
+  /** The Projects lens's host scope from the URL; null when absent or invalid. */
+  projectsScope: ProjectsScope | null;
 }
 
 export const EMBED_VIEW_PARAM = 'view';
 export const SIDEBAR_VIEW = 'sidebar';
+export const PROJECTS_SCOPE_PARAM = 'projectsScope';
 const ALL_LENSES: readonly EmbedLens[] = ['conductors', 'projects'];
 
 /** The sidebar options of a `location.search`, or null when it does not select the sidebar page. Unknown values fall back to their default. */
@@ -31,7 +36,13 @@ export function parseEmbedOptions(search: string): SidebarOptions | null {
     lenses: picked.length > 0 ? picked : ALL_LENSES,
     hostViews: q.get('hostViews') === '1',
     themeToggle: q.get('themeToggle') !== '0',
+    projectsScope: scopeOfParam(q.get(PROJECTS_SCOPE_PARAM)),
   };
+}
+
+function scopeOfParam(raw: string | null): ProjectsScope | null {
+  if (raw === null) return null;
+  try { return parseProjectsScope(JSON.parse(raw)); } catch { return null; }
 }
 
 /** The link kinds a `location.search`'s `hostOpens` names (either embed page), in LINK_KINDS order; unknown tokens are ignored. */
@@ -40,11 +51,28 @@ export function parseHostOpens(search: string): readonly LinkKind[] {
   return (Object.keys(LINK_KINDS) as LinkKind[]).filter((k) => named.has(k));
 }
 
-const embedStore = createStore<{ options: SidebarOptions | null; framed: boolean; hostOpens: readonly LinkKind[] }>({ options: null, framed: false, hostOpens: [] });
+const embedStore = createStore<{ options: SidebarOptions | null; framed: boolean; hostOpens: readonly LinkKind[]; projectsScope: ProjectsScope | null }>({ options: null, framed: false, hostOpens: [], projectsScope: null });
 
 /** Records the page's embed options, whether it is framed, and its `hostOpens` kinds; main.tsx calls it (through readPageEmbed) before the first render. */
 export function setPageEmbed(options: SidebarOptions | null, framed: boolean, hostOpens: readonly LinkKind[]): void {
-  embedStore.set({ options, framed, hostOpens });
+  embedStore.set({ options, framed, hostOpens, projectsScope: options?.projectsScope ?? null });
+}
+
+/** Replaces the Projects lens's host scope (null clears it); in memory only. */
+export function setProjectsScope(scope: ProjectsScope | null): void {
+  embedStore.set({ projectsScope: scope });
+}
+
+/** The Projects lens's host scope while this page is the sidebar page, else null. */
+export function projectsScope(): ProjectsScope | null {
+  return sidebarPage() ? embedStore.get().projectsScope : null;
+}
+
+/** Whether `p` is listed under `scope`; every project is when there is none. */
+export function inProjectsScope(p: Project, scope: ProjectsScope | null): boolean {
+  if (!scope) return true;
+  const paths = Array.isArray(p.worktrees) ? p.worktrees.map((w) => w.worktreePath).filter((s): s is string => typeof s === 'string') : [];
+  return projectInScope(p, paths, scope);
 }
 
 /** The options when this page is the sidebar page: framed, `?view=sidebar`, and no focus in effect (a focus wins). Null otherwise. */
@@ -84,3 +112,4 @@ export const useThemeToggleShown = (): boolean => {
   const shown = () => sidebarPage()?.themeToggle ?? true;
   return useSyncExternalStore(subscribeEmbed, shown, shown);
 };
+export const useProjectsScope = (): ProjectsScope | null => useSyncExternalStore(subscribeEmbed, projectsScope, projectsScope);

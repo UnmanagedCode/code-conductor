@@ -13,12 +13,14 @@ import { fleet, seedFleet, type Fleet } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
 import { sidebarStore, invalidateSessions } from '../state';
 import { hostActiveStore, startSidebarHost } from '../hostActive';
+import { startProjectsScopeHost } from '../hostScope';
 import { revealSession } from '../reveal';
 import { resetTextFilter } from '../textFilterState';
 import { startPristineWatch } from '@/app/pristine';
 import { startViewedMarker } from '@/app/viewedMarker';
 
 let stopHost: (() => void) | null = null;
+let stopScopeHost: (() => void) | null = null;
 let watch: AbortController | null = null;
 let viewedStarted = false;
 
@@ -46,6 +48,7 @@ export async function mountPage(search: string, { f = fleet(), activeId = null, 
   resetTextFilter();
   revealSession(null); // a reveal still pending from the last test is dropped
   stopHost = startSidebarHost();
+  stopScopeHost = startProjectsScopeHost();
   // The two observers that would tell the server a session is shown: started, so "nothing was sent" can actually fail.
   watch = new AbortController();
   startPristineWatch(watch.signal);
@@ -60,6 +63,8 @@ export function endPage(): void {
   cleanup();
   stopHost?.();
   stopHost = null;
+  stopScopeHost?.();
+  stopScopeHost = null;
   revealSession(null);
   watch?.abort();
   watch = null;

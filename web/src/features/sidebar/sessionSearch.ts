@@ -6,6 +6,7 @@
 // session; importing the module installs its subscriptions.
 import { createStore, useStore } from '@/state/createStore';
 import { appStore } from '@/state/app';
+import { inProjectsScope, projectsScope, subscribeEmbed } from '@/state/embed';
 import { on } from '@/app/events';
 import type { Project } from '@/state/types';
 import { filterOwner, placeKeyOf, type Filter } from './derive';
@@ -81,8 +82,11 @@ export const searchCovers = (key: string) => active() && held.get(key)?.fp === c
 /** A key whose load is still in progress (the loader's own, a released one, or the tree's) gets no second request: its settle re-plans it. */
 const busy = (key: string) => inFlight.has(key) || sessionsStatus(key) === 'loading';
 
+/** The projects the host's Projects-lens scope lists: the only ones a search loads sessions for. */
+const searchable = () => appStore.get().projects.filter((p) => inProjectsScope(p, projectsScope()));
+
 const planNow = () => planLoads({
-  projects: appStore.get().projects,
+  projects: searchable(),
   filter: sidebarStore.get().filter,
   attempted,
   skip: (key) => busy(key) || queue.some((q) => q.key === key),
@@ -188,19 +192,23 @@ export function resetSessionSearch() {
 }
 
 let prevFilter = sidebarStore.get().filter;
-/** A scope change during an active search: drop queued loads the new scope cannot show, then plan for it. */
+let prevHostScope = projectsScope();
+/** A scope change (owner filter or host scope) during an active search: drop queued loads the new scope cannot show, then plan for it. */
 function onScopeChange() {
   const filter = sidebarStore.get().filter;
-  if (filter === prevFilter) return;
+  const hostScope = projectsScope();
+  if (filter === prevFilter && hostScope === prevHostScope) return;
   prevFilter = filter;
+  prevHostScope = hostScope;
   if (!active() || !started) return;
-  const shown = new Set(planLoads({ projects: appStore.get().projects, filter, attempted: new Map() }).map((p) => p.key));
+  const shown = new Set(planLoads({ projects: searchable(), filter, attempted: new Map() }).map((p) => p.key));
   queue = queue.filter((q) => shown.has(q.key));
   replan();
 }
 
 textFilterStore.subscribe(onQueryChange);
 sidebarStore.subscribe(onScopeChange);
+subscribeEmbed(onScopeChange);
 appStore.subscribe(() => { if (active() && started) replan(); });
 sessionsSignal.subscribe(() => { if (active() && started) replan(); });
 on('sessionsStale', (place) => {

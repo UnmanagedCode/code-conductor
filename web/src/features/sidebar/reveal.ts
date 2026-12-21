@@ -3,10 +3,11 @@
 // a section lead's block in it, the project and worktree rows of its tree, its topic section and its Parked or Inactive group) and switches a filter or a
 // topic scope that hides it — once per selection, so a
 // group the user collapses afterwards stays collapsed. A selection whose
-// instance isn't listed yet (a resume in flight) is revealed when it appears.
+// instance isn't listed yet (a resume in flight) is revealed when it appears. A project the host's Projects-lens scope
+// hides is never revealed: none of its groups open and no filter is cleared for it.
 import { ApiError, apiFetch } from '@shared/http';
 import { appStore } from '@/state/app';
-import { lensAllowed } from '@/state/embed';
+import { inProjectsScope, lensAllowed, projectsScope } from '@/state/embed';
 import { on } from '@/app/events';
 import { refreshProjects } from '@/app/controller';
 import { deriveConductors, isLiveStatus } from '@shared/conductors';
@@ -51,7 +52,7 @@ function revealInstance(inst: Instance) {
   generation++;
   const { instances, projects, conductSessions } = appStore.get();
   const conductors = deriveConductors({ conductRows: conductSessions, instances });
-  const t = revealTarget({ inst, instances, projects, conductors, filter: sidebarStore.get().filter, topics: topicsStore.get().doc, scope: scopeStore.get().scope });
+  const t = revealTarget({ inst, instances, projects: projects.filter((p) => inProjectsScope(p, projectsScope())), conductors, filter: sidebarStore.get().filter, topics: topicsStore.get().doc, scope: scopeStore.get().scope });
   applyTopicReveal(t);
   if (t.workspace) setWorkspaceOpen(t.workspace, true);
   else if (t.projectRow) setOtherProjectsOpen(true);
@@ -116,6 +117,7 @@ function tryRevealSession() {
   // On a cold sidebar the project list has not landed: stay pending, the list's arrival retries.
   const listed = appStore.get().projects.find((p) => p.name === project);
   if (!listed) return;
+  if (!inProjectsScope(listed, projectsScope())) { pendingSid = null; diskTarget = null; return; }
   pendingSid = null;
   diskTarget = null;
   const mine = ++generation;

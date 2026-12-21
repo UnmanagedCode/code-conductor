@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ChevronRightIcon, FoldersIcon, LayersIcon, LoaderCircleIcon, PencilIcon, ServerOffIcon } from 'lucide-react';
 import { useSignal } from '@/state/createStore';
+import { inProjectsScope, useProjectsScope } from '@/state/embed';
 import { stageText, worktreeOwnership } from '@shared/conductors';
 import { cn } from '@/lib/utils';
 import type { Instance, Project, Worktree } from '@/state/types';
@@ -270,13 +271,18 @@ export function ProjectItem({ ctx, project: p, banded }: { ctx: Ctx; project: Pr
   );
 }
 
-export function ProjectsList({ m }: { m: SidebarModel }) {
+export function ProjectsList({ m: full }: { m: SidebarModel }) {
+  const hostScope = useProjectsScope();
+  const m = React.useMemo(() => (hostScope ? { ...full, projects: full.projects.filter((p) => inProjectsScope(p, hostScope)) } : full), [full, hostScope]);
   const ui = useSidebarUi();
   const tf = useProjectsTextFilter(m, ui);
   const searching = useSearchPending();
   const ctx = { m, ui, tf };
-  if (m.projects.length === 0) {
+  if (full.projects.length === 0) {
     return <div className="px-3 py-6 text-center text-sm text-muted-foreground">No projects yet</div>;
+  }
+  if (hostScope && m.projects.length === 0) {
+    return <div data-host-scope-empty className="px-3 py-6 text-center text-sm text-muted-foreground">No projects in this window</div>;
   }
   const owner = filterOwner(ui.filter);
   const ownedProjects = owner ? filterProjects(owner, m.instances, m.spawns, m.registered) : new Set<string>();
@@ -285,7 +291,7 @@ export function ProjectsList({ m }: { m: SidebarModel }) {
     ? tf.match.projects.has(p.name)
     : scopeShowsProject({ ...scope, project: p, direct: m.directByProject.get(p.name) ?? [], ownedProjects }));
   const { groups, unassigned } = groupProjects({
-    projects: m.projects, workspaces: m.workspaces, visible, filtering: !!ui.filter || tf.active,
+    projects: m.projects, workspaces: m.workspaces, visible, filtering: !!ui.filter || tf.active || hostScope !== null,
     keep: (w) => !ui.filter && !!tf.match?.workspaces.has(w),
   });
   const hl = tf.active ? tf.tokens : undefined;

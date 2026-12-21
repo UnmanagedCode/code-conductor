@@ -25,6 +25,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | `lenses` | comma list of `conductors`, `projects` | `conductors,projects` | Unknown tokens are ignored; if no valid token remains, the default applies. **One lens:** no lens tabs (the lens's name stands in their place as a plain label beside `≡`), and `/` cannot switch lens. **Projects included:** the filter bar and `/` (focus the filter) work as usual. **Both:** the page opens on the user's stored lens choice, and switching lenses is not saved. |
 | `hostViews` | `1` | off | **On:** shows the full-page destinations (Settings, Costs, commit history, the header's **Switch app** button (the Apps menu's plugin entries), plugins' ⋮ menu items), and activating one sends `openView`. **Off:** they are hidden and the header shows the plain cc title and no **Switch app** button; a project or worktree row's commit-history slot keeps its width, so row text does not move. |
 | `themeToggle` | `0` | on | `0` hides cc's light/dark toggle. |
+| `projectsScope` | `encodeURIComponent(JSON.stringify({system, remoteId, paths}))` | off | Scopes the Projects lens to the host's window ([Projects-lens host scope](#projects-lens-host-scope)). A value that is not JSON, or that `parseProjectsScope` refuses, is treated as absent (no scope) and logs one console warning. |
 
 **Page options (both pages)** (other values fall back to the default):
 
@@ -40,10 +41,11 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 |---|---|---|---|---|
 | `openSession` | cc → host | sidebar | `sessionId: string`, `rootSessionId: string` | The user activates any session row: a conductor, section lead, worker, project session, Strip entry, or inactive or disk-only session. Also sent when Conduct or a New session dialog has created a session. cc does nothing else: no select and no resume. |
 | `openView` | cc → host | sidebar with `hostViews=1` | `route: string`, a cc URL fragment: `#settings`, `#settings/<section>`, `#costs`, `#commits/<project>`, `#commits/<project>/<worktree>` (both segments `encodeURIComponent`-encoded), or `#plugin/<id>/<subpath>`. Appending it to a cc page URL opens that view. | The user activates a full-page destination. |
-| `activeSession` | host → cc | sidebar | `sessionId: string \| null` | Tells cc which session the host's focused tab shows. cc highlights every row that the lens(es) the page shows list for that session id, with the normal active-row style. In the Conductors lens that is the conductor row and the rows of its section leads and workers; in the Projects lens it is the session's row in its project or worktree group; a Strip entry carrying the session is highlighted in either. Once such a row is listed, cc also expands what holds it (the conductor, the section lead, the Inactive group of its topic section for an inactive conductor, switching a topic scope that hides it to the conductor's own topic or Other and opening its topic section and Parked group; or, for a session known only from disk, its workspace, its Worktrees group when it ran in a worktree, and its Sessions group, clearing an owner filter or a typed Projects-lens query that hides it) and scrolls it into view; a host message that arrives before the project list has loaded takes effect when the list arrives. A session no shown lens lists (for example an exited worker on a Conductors-only page) has nothing to highlight, and nothing happens. `null` clears the highlight. Nothing else happens: no select, no "viewed" mark. |
+| `activeSession` | host → cc | sidebar | `sessionId: string \| null` | Tells cc which session the host's focused tab shows. cc highlights every row that the lens(es) the page shows list for that session id, with the normal active-row style. In the Conductors lens that is the conductor row and the rows of its section leads and workers; in the Projects lens it is the session's row in its project or worktree group; a Strip entry carrying the session is highlighted in either. Once such a row is listed, cc also expands what holds it (the conductor, the section lead, the Inactive group of its topic section for an inactive conductor, switching a topic scope that hides it to the conductor's own topic or Other and opening its topic section and Parked group; or, for a session known only from disk, its workspace, its Worktrees group when it ran in a worktree, and its Sessions group, clearing an owner filter or a typed Projects-lens query that hides it) and scrolls it into view; a host message that arrives before the project list has loaded takes effect when the list arrives. A session no shown lens lists (for example an exited worker on a Conductors-only page) has nothing to highlight, and nothing happens. `null` clears the highlight. Nothing else happens: no select, no "viewed" mark. A session whose project the host scope hides is never revealed in the Projects lens: none of its groups open and no owner filter or typed query is cleared for it; its Conductors-lens rows are revealed as usual. |
 | `sessionShown` | cc → host | focus (framed) | `sessionId: string`, `rootSessionId: string` | Sent once the page shows its first session, then whenever the shown session changes: topbar Back to … / Alt+↑, the Workers panel, browser Back, or `showSession`. It is not repeated for the same session, except as the answer to `showSession`. |
 | `linkOpen` | cc → host | either, only with `hostOpens` naming the link's kind | `reqId: string` (`^[A-Za-z0-9_-]+$`, unique per page load), `verb: 'open'`, `kind: string` (a kind `hostOpens` named), `label: string` (what cc's toast would show), `target`: the resolved link, a `FileTarget` (`shared/linkKinds.ts`) for `file`: `project`, `worktree`, `system`, `remoteId`, `root`, `path` (relative to `root` when `project` is set, else absolute), `absPath`, `line`, `endLine`, `col`, `endCol` | A link of that kind is followed anywhere in the page: a transcript link, a plugin pane or the dock (`openLink`), or an `#open/` hash the page loaded at. Sent after cc resolves the link (`POST /api/links/resolve`). See [Link opening](#link-opening). |
 | `linkOpenResult` | host → cc | either, only with `hostOpens` | `reqId: string` (the `linkOpen` it answers), `result: 'handled' \| 'declined'` | `handled` ends the dispatch: cc stays where it is, with no picker and no toast. `declined` sends the link on to cc's plugins at once. An answer whose `reqId` is unknown or already settled is ignored. |
+| `projectsScope` | host → cc | sidebar | `scope: {system, remoteId, paths} \| null` | Replaces the Projects lens's host scope ([Projects-lens host scope](#projects-lens-host-scope)); `null` clears it. Takes effect at once; nothing else happens. |
 | `showSession` | host → cc | focus (framed) | `sessionId: string` | Switches the page in place and keeps it in focus mode. A live session is selected with a new history entry, as the topbar does. A session that is not live opens read-only with its Resume button, as a focus page's load does; it is never resumed by this message. Always followed by `sessionShown`, which is re-sent when that session is already shown. For an unknown session nothing changes and no `sessionShown` is sent. |
 
 - **`rootSessionId`** is the top-level session of the tree, meaning the topmost ancestor that is not `conducted`. It equals `sessionId` for a top-level session. If a conducted session's recorded lineage is broken (an ancestor's record was removed), cc reports the session itself.
@@ -61,19 +63,50 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
   - `event.source === window.parent`;
   - `event.origin` equals that same resolved parent origin;
   - `data.cc === 1`;
-  - `data.type` is one the current page accepts (sidebar: `activeSession`; focus: `showSession`; either, only with `hostOpens`: `linkOpenResult`);
-  - every field is well-formed: `sessionId` is a session-id string (or `null` for `activeSession`); `reqId` matches `^[A-Za-z0-9_-]+$` and `result` is `handled` or `declined`.
+  - `data.type` is one the current page accepts (sidebar: `activeSession`, `projectsScope`; focus: `showSession`; either, only with `hostOpens`: `linkOpenResult`);
+  - every field is well-formed: `sessionId` is a session-id string (or `null` for `activeSession`); `reqId` matches `^[A-Za-z0-9_-]+$` and `result` is `handled` or `declined`; `scope` is `null` or passes `parseProjectsScope` (`shared/projectsScope.ts`).
 - **Framing is the gate.** cc's own responses allow only same-origin framing (`Content-Security-Policy: frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`), and cc does not widen that. A same-origin host page works as is. A cross-origin host must reach cc through a proxy it controls that admits its origin in `frame-ancestors`.
-- **What messages can do.** They carry only ids and route fragments: no transcript text, no tokens. The one exception is `linkOpen`, which carries a resolved link target (absolute paths, project, worktree and System names, a line range), and only to a host whose page URL opted in with `hostOpens`. An incoming message can only highlight a row, switch which session is shown, or end or continue a pending link dispatch (`linkOpenResult`). It can never open, spawn, resume, prompt, navigate or change settings.
+- **What messages can do.** They carry only ids and route fragments: no transcript text, no tokens. The one exception is `linkOpen`, which carries a resolved link target (absolute paths, project, worktree and System names, a line range), and only to a host whose page URL opted in with `hostOpens`. An incoming message can only highlight a row, set the Projects lens's host scope (which only narrows what the Projects lens lists, or with `null` returns it to the full list), switch which session is shown, or end or continue a pending link dispatch (`linkOpenResult`). It can never open, spawn, resume, prompt, navigate or change settings.
 - **`linkOpen` from a plugin.** A plugin page served on cc's own origin can script cc's page and so make it send `linkOpen` for a link of its choosing. That is no more than its supported `openLink` bridge message already does; the host should treat every `linkOpen` as a request to open that file, nothing more.
 - **What a host should do:** accept only `event.source === iframe.contentWindow && event.origin === <cc's origin>`, and post with `targetOrigin = <cc's origin>`.
 
 **Timing.**
 
-- cc starts listening before its frame's `load` event. Send `activeSession` / `showSession` after `load`, and again after **every** `load`: cc reloads itself after a restart or an update.
+- cc starts listening before its frame's `load` event. Send `activeSession` / `showSession` after `load`, and again after **every** `load`: cc reloads itself after a restart or an update. Send `projectsScope` after every `load` too, unless the frame URL carries the current scope.
 - Install your listener before setting the frame's `src`, because `sessionShown` can arrive before `load`.
 - A conductor fresh from Conduct is *pristine*: it is unlisted until its first prompt, and the server reaps it after a grace period if no page views it. Open a focus page for it promptly; that page counts as a viewer.
 - Suggested routing: one focus page per `rootSessionId`. Send an `openSession` for a tree that already has a page to that page as `showSession`.
+
+### Projects-lens host scope
+
+A host window works on one System and a few folders, but the Projects lens lists every project cc knows. A **host scope** narrows the lens to the projects that belong to the window. Set it with the `projectsScope` URL option, and replace or clear it in place with the `projectsScope` message.
+
+| Field | Value |
+|---|---|
+| `system` | A non-empty string: a System registry id (`local` for cc's own machine). |
+| `remoteId` | `null` (the provider's default target, and always for `local`) or a non-empty string. The key is required. |
+| `paths` | An array of non-empty strings: absolute paths in cc's terms. May be empty. |
+
+Unknown fields are ignored. In the message, `scope: null` clears the scope, so the Projects lens lists everything again.
+
+**Matching** (`projectInScope`, `shared/projectsScope.ts`), per project:
+
+1. `project.system === scope.system` and `project.remoteId === scope.remoteId`, compared exactly, `null` equal to `null`.
+2. If `paths` is empty, step 1 decides.
+3. Otherwise the project's **places** are its `path` and each of its worktrees' `worktreePath`; empty strings are skipped, so a degraded row (`path: ''`) never matches a path. The project matches when some place and some scope path are equal, or one lies under the other.
+4. Paths compare as lists of segments: split on `/` or `\`, empty segments dropped, each segment compared exactly and case-sensitively. So `/a/b` and `/a/bc` never match, trailing and repeated separators do not matter, and a scope path of `/` (no segments) matches every project on that System. cc does no other path mapping: the host sends paths in cc's terms (a lower-cased `c:` drive letter does not match `C:`).
+5. A matched project is listed whole: all its worktrees and sessions. A window opened on a worktree or on a folder inside one lists that worktree's project.
+
+**Effects.**
+
+- Only the Projects lens's project list is narrowed. A workspace band with no in-scope project is hidden, and a scope that matches nothing shows a "No projects in this window" note.
+- The typed query and the owner filter apply on top of the scope, and a typed query loads session lists only for in-scope projects. Nothing in cc's UI clears or widens the scope: Clear filter, `/` and switching lens leave it.
+- Not affected: the Conductors lens, the Strip, the `lenses` and `hostViews` options.
+- The scope is in effect only while the page is the sidebar page; anywhere else the option and the message are ignored.
+
+**Malformed.** An invalid URL option is treated as absent (no scope, full lens) with one console warning. An invalid message is silently ignored (Trust rules → Incoming) and the scope in effect stays.
+
+**Reload.** A scope set by message lives in memory only; a page cc reloads (after a restart or an update) keeps only the URL's scope. Keep the current scope in the frame URL, or re-send `projectsScope` after every `load` (Timing).
 
 ### Link opening
 
@@ -96,14 +129,16 @@ A host that opens files itself (an editor framing cc) declares it with `hostOpen
 |---|---|
 | `shared/sessionId.ts` | `isSessionId`: the session-id rule, shared by the server's path guard and the message validator |
 | `shared/conductors.ts` | `rootSessionOf`: the top-level session of a tree |
-| `web/src/state/embed.ts` | `parseEmbedOptions`, `sidebarPage()` (framed, `view=sidebar`, no focus), `lensAllowed`, `hostViewsShown` and their hooks; `parseHostOpens` and `hostOpensKinds()` (the declared kinds while framed in either mode, else none); `subscribeEmbed` |
+| `shared/projectsScope.ts` | `ProjectsScope`, `parseProjectsScope` (the URL option's and the message's validator), `projectInScope` (the matching rule) |
+| `web/src/state/embed.ts` | `parseEmbedOptions`, `sidebarPage()` (framed, `view=sidebar`, no focus), `lensAllowed`, `hostViewsShown` and their hooks; `projectsScope()`, `setProjectsScope`, `inProjectsScope`, `useProjectsScope` (the host scope, null outside the sidebar page); `parseHostOpens` and `hostOpensKinds()` (the declared kinds while framed in either mode, else none); `subscribeEmbed` |
 | `web/src/app/hostChannel.ts` | `readPageEmbed`, `resolveParentOrigin`, `postToHost`, `parseHostMessage`, `onHostMessage`, `startHostChannel`; imports no controller |
 | `web/src/app/sessionRoot.ts` | `resolveRootSessionId`: a listed instance's root, else `GET /api/sessions/:sid/spawner` |
 | `web/src/app/sessionHandoff.ts` | `handOffInstance` / `handOffSession`: the `openSession` post, a later hand-off overtaking an earlier one |
 | `web/src/app/controller.ts`, `web/src/app/sessionActions.ts` | the chokepoint: `selectInstance`, `openEndedSession`, `resumeSessionByAnchor` and `resumeSession` hand a user's pick to the host in the sidebar page and do nothing else there; `resumeSessionByAnchor` takes `push` |
 | `web/src/app/focusHost.ts` | `startFocusHost`: the `sessionShown` publisher and the `showSession` handler |
 | `web/src/features/sidebar/SidebarPage.tsx` | the page body; `App.tsx` mounts it instead of the shell |
-| `web/src/features/sidebar/hostActive.ts`, `reveal.ts` | the `activeSession` highlight (its own store, never `appStore.activeId`) and `revealSession` |
+| `web/src/features/sidebar/hostActive.ts`, `reveal.ts` | the `activeSession` highlight (its own store, never `appStore.activeId`) and `revealSession`; `reveal.ts` skips a project the host scope hides |
+| `web/src/features/sidebar/hostScope.ts` | `startProjectsScopeHost`: applies `projectsScope` messages. `ProjectsList.tsx` lists only in-scope projects and `sessionSearch.ts` loads sessions only for them |
 | `web/src/features/links/embedLinkHost.ts` | `startEmbedLinkHost`: fills the link host slot (`hostSlot.ts`) while `hostOpensKinds()` is non-empty and empties it otherwise; posts `linkOpen` and settles each request by its `reqId` from `linkOpenResult`, or as a decline at `LINK_HOST_TIMEOUT_MS`. `main.tsx` starts it before `consumeOpenHash`, so a link in the page's starting URL reaches the host |
 | `web/src/features/views/api.ts` | in the sidebar page every opener posts `openView` (with `hostViews=1`) instead of navigating |
 | `web/src/state/route.ts` | `#commits/<project>[/<worktree>]`, the addressable commit history `openView` carries |
@@ -115,15 +150,17 @@ A host that opens files itself (an editor framing cc) declares it with `hostOpen
 
 | Test | Covers |
 |---|---|
-| `web/src/state/embed.test.ts` | the URL options, `hostOpens` included, and when the sidebar page is active and `hostOpens` takes effect |
-| `web/src/app/hostChannel.test.ts` | the trust rules: origin resolution, explicit `targetOrigin`, incoming filters, no listener outside the two modes; `linkOpen` / `linkOpenResult` only with `hostOpens`, and `linkOpenResult`'s field rules |
+| `web/src/state/embed.test.ts` | the URL options, `hostOpens` and `projectsScope` included, and when the sidebar page is active and `hostOpens` takes effect |
+| `web/src/app/hostChannel.test.ts` | the trust rules: origin resolution, explicit `targetOrigin`, incoming filters, no listener outside the two modes; `linkOpen` / `linkOpenResult` only with `hostOpens`, and `linkOpenResult`'s field rules; the `projectsScope` message and option warning |
 | `web/src/features/links/embedLinkHost.test.ts` | link opening: the `linkOpen` post, `handled` / `declined` / no answer, each ignored answer, a superseded request, both pages, and dispatch unchanged without the declaration |
 | `web/src/app/sessionRoot.test.ts` | the root resolver |
 | `web/src/features/sidebar/sidebarPage.test.tsx`, `sidebarPageLens.test.tsx`, `sidebarPageViews.test.tsx` | the page's layout, the `lenses` option, `hostViews` / `themeToggle` |
 | `web/src/features/sidebar/sidebarPageOpen.test.tsx`, `sidebarPageSpawn.test.tsx` | `openSession` per row kind, ordering, Conduct and the New session dialogs |
-| `web/src/features/sidebar/hostActive.test.tsx` | `activeSession` |
+| `web/src/features/sidebar/hostActive.test.tsx` | `activeSession`, including a project the host scope hides |
 | `web/src/app/focusHost.test.tsx` | `sessionShown` and `showSession` |
 | `web/src/features/views/commitsRoute.test.tsx` | the commit-history route |
+| `web/src/features/sidebar/sidebarPageScope.test.tsx` | the host scope in the Projects lens: option and message, matching, bands, empty note, filters on top, Conductors lens untouched, session search confined |
+| `tests/projects-scope.test.mjs` | `parseProjectsScope` and `projectInScope` |
 | `tests/conductors-derive.test.mjs`, `tests/session-id.test.mjs` | `rootSessionOf`, `isSessionId` |
 | `web/e2e/embed-sidebar.spec.ts` | geometry at 220 / 300 / 560 px and every menu and dialog at 220 px, the topic switcher, Conductor menu, its Move to topic submenu and the New topic dialog included |
 | `web/e2e/sidebar-topics.spec.ts` | the topic switcher's popover (desktop) and bottom sheet (phone), and the Conductor menu with its Move to topic submenu inside the viewport |
