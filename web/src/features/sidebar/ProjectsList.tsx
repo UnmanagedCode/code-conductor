@@ -292,7 +292,8 @@ export function ProjectsList({ m: full }: { m: SidebarModel }) {
     : scopeShowsProject({ ...scope, project: p, direct: m.directByProject.get(p.name) ?? [], ownedProjects }));
   const { groups, unassigned } = groupProjects({
     projects: m.projects, workspaces: m.workspaces, visible, filtering: !!ui.filter || tf.active || hostScope !== null,
-    keep: (w) => !ui.filter && !!tf.match?.workspaces.has(w),
+    // A name hit keeps a member-less band only unscoped: under a host scope a band with no in-scope project is hidden.
+    keep: (w) => !hostScope && !ui.filter && !!tf.match?.workspaces.has(w),
   });
   const hl = tf.active ? tf.tokens : undefined;
   return (

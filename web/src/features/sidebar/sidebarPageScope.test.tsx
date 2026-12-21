@@ -3,15 +3,17 @@
 // projects (whole, with their worktrees and sessions) in the Projects lens; the typed and owner filters apply on top; the
 // Conductors lens and a typed query's session loads are untouched or confined to the scope.
 import '@/test/browserHash';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent } from '@testing-library/react';
 
 vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: vi.fn(), send: vi.fn() }));
 vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => null }));
 
 import { fleet as baseFleet, proj, wt, disk, type Fleet } from '@/test/sidebarFleet';
+import { held } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { setQuery } from './textFilterState';
+import { resetSessionSearch } from './sessionSearch';
 import { endPage, mountPage } from './test/sidebarPage';
 
 afterEach(endPage);
@@ -132,6 +134,20 @@ describe('Projects-lens host scope', () => {
     expect(listed(), 'a query never widens the scope').toEqual([]);
   });
 
+  it('a workspace-name query keeps a member-less band only without a scope', async () => {
+    await mount('?view=sidebar');
+    act(() => { setQuery('empty'); });
+    await settle();
+    expect(bands(), 'control: unscoped, the name hit keeps the empty workspace').toContain('Empty');
+    endPage();
+    await mount(scoped(local('/w')));
+    for (const q of ['beta', 'empty']) {
+      act(() => { setQuery(q); });
+      await settle();
+      expect(bands(), `${q}: no in-scope project, no band`).toEqual([]);
+    }
+  });
+
   it('an owner filter applies on top of the scope', async () => {
     const f = baseFleet();
     f.projects[0] = { ...f.projects[0], path: '/in/solo' };
@@ -166,5 +182,55 @@ describe('Projects-lens host scope', () => {
       expect(page.calls.some((c) => c.url.startsWith('/api/projects/wtp/')), 'precondition: the loader runs for in-scope places').toBe(true);
       expect(page.calls.filter((c) => c.url.startsWith('/api/projects/other/'))).toEqual([]);
     } finally { vi.useRealTimers(); }
+  });
+
+  describe('a host scope change during a typed query', () => {
+    beforeEach(resetSessionSearch); // the loader's attempted-places memory is module state
+    const N = 6;
+    const names = Array.from({ length: N }, (_, i) => `q${i + 1}`);
+    const fleetOf = (): Fleet => ({
+      projects: names.map((n) => proj(n, { path: `/w/${n}`, sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })),
+      workspaces: [], instances: [], conductSessions: [], conductorSpawns: {},
+    });
+    const sessionCalls = (page: { calls: { url: string }[] }) => page.calls.map((c) => c.url).filter((u) => /^\/api\/projects\/q\d\/sessions/.test(u));
+    const sendScope = async (page: { host: { deliver(d: unknown): void } }, scope: unknown) => {
+      page.host.deliver({ cc: 1, type: 'projectsScope', scope });
+      await act(async () => {});
+      await settle();
+    };
+    const mountClosed = (search: string, routes: Record<string, () => any>) => mountPage(search, { f: fleetOf(), lens: 'projects', routes, ui: { collapsedProjects: names } });
+
+    it('a narrowing message drops loads still queued for projects it hides', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const gate = held<{ json: unknown }>();
+        const page = await mountClosed(scoped(local('/w')), { 'GET /api/projects/q': () => gate.answer });
+        act(() => { setQuery('work'); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(sessionCalls(page), 'precondition: the loader is capped, so the last projects wait in the queue').toHaveLength(4);
+        await sendScope(page, local('/w/q1'));
+        gate.release({ json: [] });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        await settle();
+        expect(sessionCalls(page).filter((u) => /q[56]/.test(u)), 'queued loads for hidden projects never start').toEqual([]);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('a widening or null message plans loads for the projects it newly lists', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const page = await mountClosed(scoped(local('/w/q1')), { 'GET /api/projects/q': () => ({ json: [] }) });
+        act(() => { setQuery('work'); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        await settle();
+        expect(sessionCalls(page).every((u) => u.includes('/q1/')), 'precondition: only q1 is loaded').toBe(true);
+        await sendScope(page, local('/w/q2'));
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(sessionCalls(page).some((u) => u.includes('/q2/')), 'a replacing scope loads the newly listed project').toBe(true);
+        await sendScope(page, null);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(sessionCalls(page).some((u) => u.includes('/q6/')), 'null lists everything, so everything loads').toBe(true);
+      } finally { vi.useRealTimers(); }
+    });
   });
 });

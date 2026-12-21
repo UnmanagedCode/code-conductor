@@ -25,7 +25,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | `lenses` | comma list of `conductors`, `projects` | `conductors,projects` | Unknown tokens are ignored; if no valid token remains, the default applies. **One lens:** no lens tabs (the lens's name stands in their place as a plain label beside `≡`), and `/` cannot switch lens. **Projects included:** the filter bar and `/` (focus the filter) work as usual. **Both:** the page opens on the user's stored lens choice, and switching lenses is not saved. |
 | `hostViews` | `1` | off | **On:** shows the full-page destinations (Settings, Costs, commit history, the header's **Switch app** button (the Apps menu's plugin entries), plugins' ⋮ menu items), and activating one sends `openView`. **Off:** they are hidden and the header shows the plain cc title and no **Switch app** button; a project or worktree row's commit-history slot keeps its width, so row text does not move. |
 | `themeToggle` | `0` | on | `0` hides cc's light/dark toggle. |
-| `projectsScope` | `encodeURIComponent(JSON.stringify({system, remoteId, paths}))` | off | Scopes the Projects lens to the host's window ([Projects-lens host scope](#projects-lens-host-scope)). A value that is not JSON, or that `parseProjectsScope` refuses, is treated as absent (no scope) and logs one console warning. |
+| `projectsScope` | `encodeURIComponent(JSON.stringify({system, remoteId, paths}))` | off | Scopes the Projects lens to the host's window ([Projects-lens host scope](#projects-lens-host-scope)). A value that is not JSON, or that `parseProjectsScope` refuses, is treated as absent (no scope); on the sidebar page it also logs one console warning. |
 
 **Page options (both pages)** (other values fall back to the default):
 
@@ -94,12 +94,12 @@ Unknown fields are ignored. In the message, `scope: null` clears the scope, so t
 1. `project.system === scope.system` and `project.remoteId === scope.remoteId`, compared exactly, `null` equal to `null`.
 2. If `paths` is empty, step 1 decides.
 3. Otherwise the project's **places** are its `path` and each of its worktrees' `worktreePath`; empty strings are skipped, so a degraded row (`path: ''`) never matches a path. The project matches when some place and some scope path are equal, or one lies under the other.
-4. Paths compare as lists of segments: split on `/` or `\`, empty segments dropped, each segment compared exactly and case-sensitively. So `/a/b` and `/a/bc` never match, trailing and repeated separators do not matter, and a scope path of `/` (no segments) matches every project on that System. cc does no other path mapping: the host sends paths in cc's terms (a lower-cased `c:` drive letter does not match `C:`).
+4. Paths compare as lists of segments: split on `/` or `\`, empty segments dropped, each segment compared exactly and case-sensitively. So `/a/b` and `/a/bc` never match, trailing and repeated separators do not matter, and a scope path of `/` (no segments) matches every project on that System that has a place (its path or a worktree path); a degraded row with no places never matches. cc does no other path mapping: the host sends paths in cc's terms (a lower-cased `c:` drive letter does not match `C:`).
 5. A matched project is listed whole: all its worktrees and sessions. A window opened on a worktree or on a folder inside one lists that worktree's project.
 
 **Effects.**
 
-- Only the Projects lens's project list is narrowed. A workspace band with no in-scope project is hidden, and a scope that matches nothing shows a "No projects in this window" note.
+- Only the Projects lens's project list is narrowed. A workspace band with no in-scope project is hidden, and a scope that matches nothing shows a "No projects in this window" note when cc has projects but none is in scope (with no projects at all it is "No projects yet"). A typed workspace-name query does not bring back a band with no in-scope project.
 - The typed query and the owner filter apply on top of the scope, and a typed query loads session lists only for in-scope projects. Nothing in cc's UI clears or widens the scope: Clear filter, `/` and switching lens leave it.
 - Not affected: the Conductors lens, the Strip, the `lenses` and `hostViews` options.
 - The scope is in effect only while the page is the sidebar page; anywhere else the option and the message are ignored.

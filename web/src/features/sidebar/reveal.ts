@@ -139,10 +139,11 @@ function tryRevealSession() {
 /** Loads the revealed disk session's place, lets a text query that hides its row give way, and scrolls to it. */
 function finishDiskReveal(sid: string, project: string, worktree: string | null) {
   const listed = appStore.get().projects.find((p) => p.name === project);
-  if (!listed) return;
+  // The host scope may have narrowed while the project list was re-read: a hidden project loads and clears nothing.
+  if (!listed || !inProjectsScope(listed, projectsScope())) return;
   const mine = generation;
   void ensureSessions(project, worktree).then(() => {
-    if (mine !== generation) return;
+    if (mine !== generation || !inProjectsScope(listed, projectsScope())) return;
     // A text query gives way only when it hides this row: the tree matches a row on its workspace, project, worktree,
     // branch and label together (searchTree), so a query that still matches leaves the user's search alone.
     const tokens = tokensOf(textFilterStore.get().query);
