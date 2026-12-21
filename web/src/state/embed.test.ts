@@ -2,7 +2,7 @@
 // the page is the sidebar page: framed, ?view=sidebar and no focus (A10 unframed → ordinary UI; a page or server focus wins).
 import { afterEach, describe, expect, it } from 'vitest';
 import { setFocus, setPageFocus } from '@shared/focus';
-import { hostOpensKinds, hostViewsShown, lensAllowed, parseEmbedOptions, parseHostOpens, setPageEmbed, sidebarPage } from './embed';
+import { hostOpensKinds, hostViewsShown, lensAllowed, parseEmbedOptions, parseHostOpens, projectsScope, setPageEmbed, setProjectsScope, sidebarPage } from './embed';
 
 afterEach(() => { setPageEmbed(null, false, []); setFocus(null); setPageFocus(null); });
 
@@ -13,8 +13,8 @@ describe('parseEmbedOptions', () => {
     expect(parseEmbedOptions('?focus=s1')).toBeNull();
   });
 
-  it('defaults: both lenses, no host views, theme toggle on', () => {
-    expect(parseEmbedOptions('?view=sidebar')).toEqual({ lenses: ['conductors', 'projects'], hostViews: false, themeToggle: true });
+  it('defaults: both lenses, no host views, theme toggle on, no host scope', () => {
+    expect(parseEmbedOptions('?view=sidebar')).toEqual({ lenses: ['conductors', 'projects'], hostViews: false, themeToggle: true, projectsScope: null });
   });
 
   it.each([
@@ -38,7 +38,7 @@ describe('parseEmbedOptions', () => {
   });
 
   it('ignores parameters it does not know', () => {
-    expect(parseEmbedOptions('?theme=dark&view=sidebar&x=1')).toEqual({ lenses: ['conductors', 'projects'], hostViews: false, themeToggle: true });
+    expect(parseEmbedOptions('?theme=dark&view=sidebar&x=1')).toEqual({ lenses: ['conductors', 'projects'], hostViews: false, themeToggle: true, projectsScope: null });
   });
 });
 
@@ -120,5 +120,37 @@ describe('hostOpensKinds', () => {
     setPageFocus(null);
     setPageEmbed(null, true, ['file']);
     expect(hostOpensKinds()).toEqual([]);
+  });
+});
+
+describe('projectsScope', () => {
+  const scoped = (v: unknown) => `?view=sidebar&projectsScope=${encodeURIComponent(typeof v === 'string' ? v : JSON.stringify(v))}`;
+  const ok = { system: 'box', remoteId: null, paths: ['/w/a'] };
+
+  it('is parsed from the URL\'s JSON', () => {
+    expect(parseEmbedOptions(scoped(ok))?.projectsScope).toEqual(ok);
+    expect(parseEmbedOptions('?view=sidebar')?.projectsScope).toBeNull();
+  });
+
+  it('an invalid option is ignored, as if absent', () => {
+    expect(parseEmbedOptions(scoped('{not json'))?.projectsScope).toBeNull();
+    expect(parseEmbedOptions(scoped({ system: 'box', paths: [] }))?.projectsScope, 'remoteId is required').toBeNull();
+    expect(parseEmbedOptions(scoped({ ...ok, paths: [1] }))?.projectsScope).toBeNull();
+  });
+
+  it('projectsScope() is null outside the sidebar page: unframed, or a focus page', () => {
+    const options = parseEmbedOptions(scoped(ok));
+    setPageEmbed(options, true, []);
+    expect(projectsScope()).toEqual(ok);
+    setProjectsScope(null);
+    expect(projectsScope()).toBeNull();
+    setProjectsScope(ok);
+    setPageEmbed(options, false, []);
+    setProjectsScope(ok);
+    expect(projectsScope(), 'unframed').toBeNull();
+    setPageEmbed(options, true, []);
+    setProjectsScope(ok);
+    setPageFocus({ sessionId: 's1' });
+    expect(projectsScope(), 'a focus wins').toBeNull();
   });
 });

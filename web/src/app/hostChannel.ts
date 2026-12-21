@@ -3,13 +3,15 @@
 // own window and origin with an accepted type and well-formed fields. Imports no controller: handlers register here.
 import { focusState, subscribeFocus } from '@shared/focus';
 import { isSessionId } from '@shared/sessionId';
+import { parseProjectsScope, type ProjectsScope } from '@shared/projectsScope';
 import type { FileTarget, LinkKind, LinkVerb } from '@shared/linkKinds';
-import { hostOpensKinds, parseEmbedOptions, parseHostOpens, setPageEmbed, sidebarPage } from '@/state/embed';
+import { PROJECTS_SCOPE_PARAM, hostOpensKinds, parseEmbedOptions, parseHostOpens, setPageEmbed, sidebarPage } from '@/state/embed';
 import { uiStore } from '@/app/ui';
 
 /** The messages a host sends cc; the page that accepts each is in `acceptedNow`. */
 export type HostMessage =
   | { type: 'activeSession'; sessionId: string | null }
+  | { type: 'projectsScope'; scope: ProjectsScope | null }
   | { type: 'showSession'; sessionId: string }
   | { type: 'linkOpenResult'; reqId: string; result: LinkOpenResult };
 export type HostMessageType = HostMessage['type'];
@@ -38,6 +40,9 @@ export function readPageEmbed(): void {
   setPageEmbed(options, isFramed(), parseHostOpens(location.search));
   const only = options && options.lenses.length === 1 ? options.lenses[0] : null;
   if (only && sidebarPage()) uiStore.set({ lens: only });
+  if (options && !options.projectsScope && new URLSearchParams(location.search).has(PROJECTS_SCOPE_PARAM) && sidebarPage()) {
+    console.warn('embedding: projectsScope is not a valid scope; the Projects lens is not scoped');
+  }
 }
 
 /** The parent's origin: what the browser reports (an opaque `null` is unknown, never a reason to look further), else, only where the browser reports no ancestors, the parent's own when it is readable (same-origin), else null. */
@@ -78,9 +83,14 @@ export function postToHost<T extends keyof OutgoingMessages>(type: T, fields: Ou
 /** The typed message in `data` when it is the cc:1 envelope of one of `accepted` with well-formed fields, else null. */
 export function parseHostMessage(data: unknown, accepted: readonly HostMessageType[]): HostMessage | null {
   if (typeof data !== 'object' || data === null) return null;
-  const d = data as { cc?: unknown; type?: unknown; sessionId?: unknown; reqId?: unknown; result?: unknown };
+  const d = data as { cc?: unknown; type?: unknown; sessionId?: unknown; reqId?: unknown; result?: unknown; scope?: unknown };
   if (d.cc !== 1 || !accepted.includes(d.type as HostMessageType)) return null;
   if (d.type === 'activeSession') return d.sessionId === null || isSessionId(d.sessionId) ? { type: 'activeSession', sessionId: d.sessionId } : null;
+  if (d.type === 'projectsScope') {
+    if (d.scope === null) return { type: 'projectsScope', scope: null };
+    const scope = parseProjectsScope(d.scope);
+    return scope ? { type: 'projectsScope', scope } : null;
+  }
   if (d.type === 'showSession') return isSessionId(d.sessionId) ? { type: 'showSession', sessionId: d.sessionId } : null;
   if (d.type === 'linkOpenResult') {
     return isLinkReqId(d.reqId) && LINK_OPEN_RESULTS.includes(d.result) ? { type: 'linkOpenResult', reqId: d.reqId, result: d.result as LinkOpenResult } : null;
@@ -89,7 +99,7 @@ export function parseHostMessage(data: unknown, accepted: readonly HostMessageTy
 }
 
 type Handler<T extends HostMessageType> = (msg: Extract<HostMessage, { type: T }>) => void;
-const handlers: { [T in HostMessageType]: Set<Handler<T>> } = { activeSession: new Set(), showSession: new Set(), linkOpenResult: new Set() };
+const handlers: { [T in HostMessageType]: Set<Handler<T>> } = { activeSession: new Set(), projectsScope: new Set(), showSession: new Set(), linkOpenResult: new Set() };
 
 /** Registers `fn` for a host message type; returns the unregister. */
 export function onHostMessage<T extends HostMessageType>(type: T, fn: Handler<T>): () => void {
@@ -107,7 +117,7 @@ function outgoingNow(): readonly (keyof OutgoingMessages)[] {
 /** The types the page in its current mode accepts: the sidebar page's, a focus page's, none otherwise; plus `linkOpenResult` while the page declares `hostOpens`. */
 function acceptedNow(): readonly HostMessageType[] {
   const links: HostMessageType[] = hostOpensKinds().length > 0 ? ['linkOpenResult'] : [];
-  if (sidebarPage()) return ['activeSession', ...links];
+  if (sidebarPage()) return ['activeSession', 'projectsScope', ...links];
   return focusState() !== null ? ['showSession', ...links] : [];
 }
 

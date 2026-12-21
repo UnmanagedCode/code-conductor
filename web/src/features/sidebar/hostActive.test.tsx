@@ -11,7 +11,7 @@ vi.mock('@/features/notifications/NotifyToggle', () => ({ NotifyToggle: () => nu
 
 import { send } from '@shared/ws';
 import { appStore } from '@/state/app';
-import { proj, wt, conductor, el, hand, rowOf, sectionLeadFleet, stripEntryOf, worker, type Fleet } from '@/test/sidebarFleet';
+import { fleet as baseFleet, proj, wt, conductor, el, hand, rowOf, sectionLeadFleet, stripEntryOf, worker, type Fleet } from '@/test/sidebarFleet';
 import { held } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { endPage, mountPage, type Page } from './test/sidebarPage';
@@ -136,6 +136,91 @@ describe('activeSession (A7)', () => {
     page.host.deliver({ cc: 1, type: 'activeSession', sessionId: 'LW' }, { origin: 'https://evil.example' });
     await settle();
     expect(document.querySelector('[data-active="true"]')).toBeNull();
+  });
+});
+
+describe('the host\'s Projects-lens scope hides a project (rule 6)', () => {
+  const scoped = (paths: string[]) => `?view=sidebar&projectsScope=${encodeURIComponent(JSON.stringify({ system: 'local', remoteId: null, paths }))}`;
+
+  it('a live session in a project the scope hides opens its conductor but no Projects-lens row', async () => {
+    const page = await mountPage(scoped(['/p/main']), { f: baseFleet(), lens: 'projects', ui: { filter: 'hand' } });
+    await activeSession(page, 'wa-solo1');
+    expect(sidebarStore.get().expandedConductors).toContain('cond-a');
+    expect(sidebarStore.get().expandedWorkspaces).toEqual([]);
+    expect(sidebarStore.get().expandedWorktrees).toEqual([]);
+    expect(sidebarStore.get().filter, 'the owner filter stays').toBe('hand');
+  });
+
+  const diskFleet = (): Fleet => ({
+    projects: [proj('solo', { workspace: 'Acme', isGitRepo: true, worktrees: [wt('solo-a', { sessions: { count: 1, lastActivity: 1 } })] })],
+    workspaces: ['Acme'], instances: [conductor('cond-a'), worker('wa-other', 'cond-a', 'other')], conductSessions: [], conductorSpawns: {},
+  });
+  const routes = {
+    'GET /api/sessions/DISK1/locate': () => ({ json: { project: 'solo', worktreeName: 'solo-a', archived: false } }),
+    'GET /api/projects/solo/worktrees/solo-a/sessions': () => ({ json: [{ sessionId: 'DISK1', firstPrompt: 'exited worker', lastActivity: 1 }] }),
+    'GET /api/projects/solo/sessions': () => ({ json: [] }),
+    'GET /api/projects': () => ({ json: diskFleet().projects }),
+  };
+
+  it.each(['hand', 'cond-a'])('a disk session in a project the scope hides is not revealed: no group opens, and neither a typed query nor the %s filter is cleared', async (filter) => {
+    const page = await mountPage(scoped(['/elsewhere']), { f: { ...diskFleet(), projects: [proj('solo', { workspace: 'Acme', isGitRepo: true, worktrees: [wt('solo-a')] }), proj('other', { path: '/elsewhere/other' })] }, lens: 'projects', routes, ui: { filter } });
+    act(() => { setQuery('exited'); });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(sidebarStore.get().expandedWorkspaces).toEqual([]);
+    expect(sidebarStore.get().expandedWorktrees).toEqual([]);
+    expect(sidebarStore.get().filter).toBe(filter);
+    expect(textFilterStore.get().query).toBe('exited');
+  });
+
+  const narrow = async (page: Page, paths: string[]) => {
+    page.host.deliver({ cc: 1, type: 'projectsScope', scope: { system: 'local', remoteId: null, paths } });
+    await act(async () => {});
+    await settle();
+  };
+
+  it('a scope that narrows while the session list loads stops the reveal: the typed query is not cleared', async () => {
+    const list = held<{ json: unknown }>();
+    const page = await mountPage(scoped(['/p/solo']), {
+      f: diskFleet(), lens: 'projects',
+      routes: { ...routes, 'GET /api/projects/solo/worktrees/solo-a/sessions': () => list.answer },
+    });
+    act(() => { setQuery('zzznomatch'); });
+    await activeSession(page, 'DISK1');
+    await narrow(page, ['/elsewhere']);
+    list.release({ json: [{ sessionId: 'DISK1', firstPrompt: 'exited worker', lastActivity: 1 }] });
+    await settle();
+    expect(textFilterStore.get().query).toBe('zzznomatch');
+  });
+
+  it('a scope that narrows while the project list is re-read loads no session list for the hidden project', async () => {
+    const reread = held<{ json: unknown }>();
+    const stale = (): Fleet => ({ ...diskFleet(), projects: [proj('late', { isGitRepo: false })] });
+    const page = await mountPage(scoped(['/p/late']), {
+      f: stale(), lens: 'projects',
+      routes: {
+        'GET /api/sessions/LATE1/locate': () => ({ json: { project: 'late', worktreeName: null, archived: false } }),
+        'GET /api/projects/late/sessions': () => ({ json: [{ sessionId: 'LATE1', firstPrompt: 'host-named', lastActivity: 1 }] }),
+        'GET /api/projects': () => reread.answer,
+      },
+    });
+    act(() => { setQuery('zzznomatch'); });
+    await activeSession(page, 'LATE1');
+    await narrow(page, ['/elsewhere']);
+    reread.release({ json: [proj('late', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })] });
+    await settle();
+    expect(page.calls.filter((c) => c.url.startsWith('/api/projects/late/sessions'))).toEqual([]);
+    expect(textFilterStore.get().query).toBe('zzznomatch');
+  });
+
+  it('a project inside the scope is still revealed, and a hiding typed query still gives way', async () => {
+    const page = await mountPage(scoped(['/p/solo']), { f: diskFleet(), lens: 'projects', routes });
+    act(() => { setQuery('zzznomatch'); });
+    await activeSession(page, 'DISK1');
+    await settle();
+    expect(sidebarStore.get().expandedWorkspaces).toContain('Acme');
+    expect(sidebarStore.get().expandedWorktrees).toContain('solo:solo-a');
+    expect(textFilterStore.get().query).toBe('');
   });
 });
 

@@ -244,3 +244,41 @@ describe('parseHostMessage: linkOpenResult', () => {
     expect(parseHostMessage({ cc: 1, type: 'linkOpenResult', ...fields }, accepted)).toBeNull();
   });
 });
+
+describe('projectsScope host message', () => {
+  const scope = { system: 'box', remoteId: null, paths: ['/w/a'] };
+
+  it('is accepted on the sidebar page and ignored on a focus page', () => {
+    const got: unknown[] = [];
+    const off = onHostMessage('projectsScope', (m) => got.push(m));
+    frameAs('?view=sidebar').deliver({ cc: 1, type: 'projectsScope', scope });
+    expect(got).toEqual([{ type: 'projectsScope', scope }]);
+    unframe();
+    got.length = 0;
+    frameAs('?focus=root-1').deliver({ cc: 1, type: 'projectsScope', scope });
+    off();
+    expect(got).toEqual([]);
+  });
+
+  it('parseHostMessage carries a valid scope or null; a malformed scope is refused', () => {
+    const accepted = ['projectsScope'] as const;
+    expect(parseHostMessage({ cc: 1, type: 'projectsScope', scope: { ...scope, extra: 1 } }, accepted)).toEqual({ type: 'projectsScope', scope });
+    expect(parseHostMessage({ cc: 1, type: 'projectsScope', scope: null }, accepted)).toEqual({ type: 'projectsScope', scope: null });
+    expect(parseHostMessage({ cc: 1, type: 'projectsScope' }, accepted), 'no scope field').toBeNull();
+    expect(parseHostMessage({ cc: 1, type: 'projectsScope', scope: { system: 'box', paths: [] } }, accepted), 'remoteId missing').toBeNull();
+    expect(parseHostMessage({ cc: 1, type: 'projectsScope', scope: 'x' }, accepted)).toBeNull();
+  });
+
+  it('readPageEmbed warns once for an invalid projectsScope option, and not for a valid or absent one', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    frameAs('?view=sidebar&projectsScope=%7Bnope');
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('projectsScope'))).toHaveLength(1);
+    unframe();
+    warn.mockClear();
+    frameAs(`?view=sidebar&projectsScope=${encodeURIComponent(JSON.stringify(scope))}`);
+    unframe();
+    frameAs('?view=sidebar');
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('projectsScope'))).toEqual([]);
+    warn.mockRestore();
+  });
+});

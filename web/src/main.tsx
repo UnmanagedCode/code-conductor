@@ -22,6 +22,7 @@ import { readPageFocus } from '@/app/focus';
 import { readPageEmbed, startHostChannel } from '@/app/hostChannel';
 import { startFocusHost } from '@/app/focusHost';
 import { startSidebarHost } from '@/features/sidebar/hostActive';
+import { startProjectsScopeHost } from '@/features/sidebar/hostScope';
 import { consumeOpenHash } from '@/features/links/bootHash';
 import { startEmbedLinkHost } from '@/features/links/embedLinkHost';
 
@@ -58,3 +59,4 @@ startViewportFollow();
 startHostChannel();
 startFocusHost();
 startSidebarHost();
+startProjectsScopeHost();
