@@ -130,6 +130,8 @@ test('claudeContextWindowTokens reports one capacity per version, null when unkn
   assert.equal(claudeContextWindowTokens('claude-haiku-5-5[1m]'), 1_000_000);
   assert.equal(claudeContextWindowTokens('claude-sonnet-5'), 1_000_000);
   assert.equal(claudeContextWindowTokens('claude-sonnet-5-5'), 1_000_000);
+  assert.equal(claudeContextWindowTokens('claude-opus-5-6'), 1_000_000);
+  assert.equal(claudeContextWindowTokens('claude-sonnet-5-6'), 1_000_000);
   assert.equal(claudeContextWindowTokens('claude-opus-4-8'), 1_000_000);
   assert.equal(claudeContextWindowTokens('claude-fable-5'), 1_000_000);
   // Tolerates the launch tag on the way in.

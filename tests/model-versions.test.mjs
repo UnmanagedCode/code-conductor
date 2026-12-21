@@ -42,10 +42,18 @@ describe('catalog well-formedness', () => {
     // well-formedness check above.
     assert.deepEqual(DEFAULT_VERSIONS, {
       fable: 'claude-fable-5-2',
-      opus: 'claude-opus-5-5',
-      sonnet: 'claude-sonnet-5-5',
+      opus: 'claude-opus-5-6',
+      sonnet: 'claude-sonnet-5-6',
       haiku: 'claude-haiku-5-5',
     });
+  });
+
+  test('the opus and sonnet families list their 5.6 row first, native 1M, with no launch tag', () => {
+    // The 5.6 row is the family default and is served ahead of the 5.5 row; a
+    // launchTag would make it spawn tagged rather than bare on its native window.
+    const family = name => MODEL_FAMILIES.find(f => f.family === name);
+    assert.deepEqual(family('opus').versions[0], { id: 'claude-opus-5-6', label: 'Opus 5.6', contextWindow: 1_000_000 });
+    assert.deepEqual(family('sonnet').versions[0], { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', contextWindow: 1_000_000 });
   });
 });
 
@@ -60,6 +68,8 @@ describe('canonicalizeModel — launch-tag policy', () => {
     assert.equal(canonicalizeModel('claude-sonnet-5', CLAUDE_BACKEND_ID), 'claude-sonnet-5');
     assert.equal(canonicalizeModel('claude-sonnet-5-5', CLAUDE_BACKEND_ID), 'claude-sonnet-5-5');
     assert.equal(canonicalizeModel('claude-haiku-5-5', CLAUDE_BACKEND_ID), 'claude-haiku-5-5');
+    assert.equal(canonicalizeModel('claude-opus-5-6', CLAUDE_BACKEND_ID), 'claude-opus-5-6');
+    assert.equal(canonicalizeModel('claude-sonnet-5-6', CLAUDE_BACKEND_ID), 'claude-sonnet-5-6');
   });
 
   test('returns a substitution-backend id BYTE-EXACT, even when [1m]-suffixed', () => {
@@ -122,13 +132,16 @@ describe('known-* guards and defaultVersion', () => {
   test('isKnownVersion / isKnownClaudeModel / defaultVersion', () => {
     assert.ok(isKnownVersion('sonnet', 'claude-sonnet-5'));
     assert.ok(isKnownVersion('sonnet', 'claude-sonnet-5-5'));
+    assert.ok(isKnownVersion('sonnet', 'claude-sonnet-5-6'));
+    assert.ok(isKnownVersion('opus', 'claude-opus-5-6'));
     assert.ok(!isKnownVersion('sonnet', 'claude-opus-5'));
     assert.ok(isKnownClaudeModel('claude-opus-4-7'));
     assert.ok(!isKnownClaudeModel('ollama'));
     assert.equal(defaultVersion('haiku'), 'claude-haiku-5-5');
     assert.ok(isKnownVersion('haiku', 'claude-haiku-5-5'));
     assert.ok(isKnownVersion('haiku', 'claude-haiku-4-5'));
-    assert.equal(defaultVersion('sonnet'), 'claude-sonnet-5-5');
+    assert.equal(defaultVersion('sonnet'), 'claude-sonnet-5-6');
+    assert.equal(defaultVersion('opus'), 'claude-opus-5-6');
     assert.equal(defaultVersion('nope'), null);
   });
 });
