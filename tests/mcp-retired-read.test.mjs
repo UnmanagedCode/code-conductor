@@ -17,7 +17,7 @@ import { promises as fs } from 'node:fs';
 import { bootServer, api, waitFor, instForSession, seedSessionJsonl, driveTurn } from './helpers.mjs';
 import { OPEN_LEASE } from './playbook-fixtures.mjs';
 import { orchStoreRoot, localPlace} from '../src/projects.ts';
-import { MCP_RESULT_CHAR_BUDGET } from '../src/mcp/content.ts';
+import { MCP_RESULT_CHAR_BUDGET } from '../src/toolContent.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO_WS = path.join(__dirname, 'fixtures', 'scenario-ws.json');

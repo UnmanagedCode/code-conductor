@@ -1,7 +1,7 @@
 // Pins the contract audit finding F6 called its worst case: plugins/manifest's
 // ALLOWED_PROP_KEYS used to re-encode BY HAND the keyword list mcp/server's
 // checkConstraints enforces, so adding a keyword to one silently broke the
-// other. Both now derive from VALIDATED_CONSTRAINT_KEYS in mcp/argValidation.ts.
+// other. Both now derive from VALIDATED_CONSTRAINT_KEYS in src/argValidation.ts.
 //
 // The point of this file is that it is NOT a set-equality tautology. Asserting
 // `ALLOWED_PROP_KEYS === new Set([...VALIDATED, ...DESCRIPTIVE])` would only
@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validateArgs, VALIDATED_CONSTRAINT_KEYS, DESCRIPTIVE_PROP_KEYS, ALLOWED_PROP_KEYS,
-} from '../src/mcp/argValidation.ts';
+} from '../src/argValidation.ts';
 import { validateManifest } from '../src/plugins/manifest.ts';
 
 // For each declared keyword: a property schema using it, and an argument value

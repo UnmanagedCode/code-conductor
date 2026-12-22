@@ -1,10 +1,10 @@
 // The half of code mode the child process loads: the `cc` object a run_code
 // program sees, and the serialization of its outcome. The child must pull in no
-// server module: only the leaf modules limits.ts and ../mcp/argValidation.ts,
+// server module: only the leaf modules limits.ts and ../argValidation.ts,
 // and Node built-ins.
 
 import { pathToFileURL } from 'node:url';
-import { validateArgs } from '../mcp/argValidation.ts';
+import { validateArgs } from '../argValidation.ts';
 import { RUN_RESULT_CAP, RUN_ERROR_MESSAGE_CAP, RUN_ERROR_FIELD_CAP, cutChars, cutResult } from './limits.ts';
 import { isRecord } from '../../shared/basics.ts';
 

@@ -7,7 +7,7 @@ import { enumerateAllRemotes, enumerateSystemRemotes } from '../../systems/remot
 import { withinPosix } from '../../systems/mirror.ts';
 import { transferFile } from '../../systems/transfer.ts';
 import type { ExecResult, ExecSpec, System } from '../../systems/system.ts';
-import { textPayload, textResult, dualResult, type DualResult, utf8Prefix } from '../content.ts';
+import { textPayload, textResult, dualResult, type DualResult, utf8Prefix } from '../../toolContent.ts';
 import { TEXT_LIMITS } from '../limits.ts';
 import { renderRemoteEnumeration } from '../readRenderers.ts';
 import { httpError } from '../../httpError.ts';

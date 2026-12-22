@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, instForSession, freshProjectsRoot, rmrf, seedSessionJsonl, driveTurn } from './helpers.mjs';
 import { localPlace } from '../src/projects.ts';
 import { MSG_TEXT_CAP } from '../src/mcp/messageReconstruction.ts';
-import { MCP_RESULT_CHAR_BUDGET } from '../src/mcp/content.ts';
+import { MCP_RESULT_CHAR_BUDGET } from '../src/toolContent.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(__dirname, 'fixtures', 'narration');

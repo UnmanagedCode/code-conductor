@@ -13,8 +13,8 @@ import http from 'node:http';
 import express from 'express';
 import { createMcpBridge } from '../src/plugins/mcpBridge.ts';
 import { buildMcpRouter } from '../src/mcp/server.ts';
-import { isTextPayload, isTextResult } from '../src/mcp/content.ts';
-import { validate } from '../src/mcp/jsonSchemaSubset.ts';
+import { isTextPayload, isTextResult } from '../src/toolContent.ts';
+import { validate } from '../src/jsonSchemaSubset.ts';
 import { JSON_ECHO_CAP } from '../src/mcp/limits.ts';
 import { REFUSAL_SCHEMA } from '../src/mcp/outputSchemas.ts';
 

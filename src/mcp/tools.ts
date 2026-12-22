@@ -11,7 +11,7 @@ import * as h from './handlers.ts';
 import { EFFORT_LEVELS, DEFAULT_EFFORT } from '../effortLevels.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
 import type { PlatformCapabilities } from '../platform/platform.ts';
-import { audienceAdmits, type CallerKind, type ToolAudience } from './toolAudience.ts';
+import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudience.ts';
 
 import { MODES as VALID_MODES } from '../sessionModes.ts';
 // The heartbeat window's single source: its default IS the schema ceiling, so
@@ -93,7 +93,7 @@ interface Tool {
   // (src/mcp/outputSchemas.ts). Listed in JSON format only.
   outputSchema: Record<string, unknown>;
   handler(args: unknown, ctx: ToolCtx): Promise<unknown>;
-  // Which sessions are offered the tool (./toolAudience.ts). Required, so a new
+  // Which sessions are offered the tool (../toolAudience.ts). Required, so a new
   // core tool cannot compile without a decision. `conductor` iff the tool spawns,
   // drives, lands or retires a session, or mutates the project/workspace registry.
   audience: ToolAudience;

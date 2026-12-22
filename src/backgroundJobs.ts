@@ -12,7 +12,7 @@
 // Instance closes by clearing on exit and on (re)spawn. Wire shapes and the
 // lifecycle table: docs/protocol/ws-events.md → "Background Bash jobs".
 
-import { trunc } from './mcp/textRender.ts';
+import { trunc } from './textRender.ts';
 import { humanizeDuration } from './duration.ts';
 import { isDeadStatus } from './instanceStatus.ts';
 import type { BackgroundJob } from '../shared/wireRows.ts';

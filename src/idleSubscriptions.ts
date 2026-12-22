@@ -62,7 +62,7 @@
 // emission go through the owning InstanceManager passed in at construction.
 
 import { buildRecentMessages } from './mcp/handlers.ts';
-import { flattenPayload } from './mcp/content.ts';
+import { flattenPayload } from './toolContent.ts';
 import { humanizeDuration } from './duration.ts';
 import { backgroundJobsNote } from './backgroundJobs.ts';
 import { buildWakeStub, markPlainStub } from '../shared/wakeCallback.ts';

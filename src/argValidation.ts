@@ -1,4 +1,4 @@
-import { isRecord, asRecord } from '../../shared/basics.ts';
+import { isRecord, asRecord } from '../shared/basics.ts';
 // MCP tools/call argument validation — and the keyword vocabulary it enforces.
 //
 // Extracted from mcp/server.ts so the vocabulary lives WITH its enforcer, and so

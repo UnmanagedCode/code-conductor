@@ -42,7 +42,7 @@ function unwrap(result) {
   assert.ok(Array.isArray(result.content));
   return JSON.parse(result.content[0].text);
 }
-// list_projects' whole result is a plain-text rendering (src/mcp/content.ts
+// list_projects' whole result is a plain-text rendering (src/toolContent.ts
 // textResult). A project's workspace shows on its own line, and only when set.
 function workspaceOf(result, project) {
   assert.ok(Array.isArray(result.content));

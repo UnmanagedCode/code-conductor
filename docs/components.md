@@ -84,8 +84,8 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/fragmentCatalog.ts`](components/store.md#srcfragmentcatalogts)
 - [`src/identifiers.ts`](components/store.md#srcidentifiersts)
 - [`src/codeMode/`](components/store.md#srccodemode)
-- [`src/mcp/argValidation.ts`](components/store.md#srcmcpargvalidationts)
-- [`src/mcp/jsonSchemaSubset.ts`](components/store.md#srcmcpjsonschemasubsetts)
+- [`src/argValidation.ts`](components/store.md#srcargvalidationts)
+- [`src/jsonSchemaSubset.ts`](components/store.md#srcjsonschemasubsetts)
 - [`src/sessionOneShot.ts`](components/store.md#srcsessiononeshotts)
 
 ## [platform.md](components/platform.md) — the host-OS seam and shared helpers

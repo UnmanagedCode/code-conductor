@@ -6,7 +6,7 @@
 // pluginHost.toolsFor(), which returns every enabled plugin's tools each with
 // its `audience` (disabled plugins' tools are simply absent, so tools/call
 // refuses them as unknown with zero extra code). The server filters per caller
-// with `audienceAdmits` (src/mcp/toolAudience.ts); the handler re-checks
+// with `audienceAdmits` (src/toolAudience.ts); the handler re-checks
 // the active set. A tool
 // without an `outputSchema` is text-only: the server leaves it out of json
 // format (src/mcp/server.ts composeTools).
@@ -29,12 +29,12 @@
 // Any other body is PLUGIN_REPLY_INVALID (HTTP-500-coded, logged).
 import { httpError } from '../httpError.ts';
 import { humanizeDuration } from '../duration.ts';
-import { textPayload, textResult } from '../mcp/content.ts';
-import { validate } from '../mcp/jsonSchemaSubset.ts';
+import { textPayload, textResult } from '../toolContent.ts';
+import { validate } from '../jsonSchemaSubset.ts';
 import type { McpFormat } from '../mcp/limits.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
 import type { ResolvedPluginMcp } from './manifest.ts';
-import { audienceAdmits, type CallerKind, type ToolAudience } from '../mcp/toolAudience.ts';
+import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudience.ts';
 import { isRecord } from '../../shared/basics.ts';
 
 // A plugin's own error code: an upper-snake identifier, cc's codes included.

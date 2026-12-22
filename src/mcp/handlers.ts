@@ -48,7 +48,7 @@ import { isKnownFamily, isKnownTier, defaultVersion, familyOf, CLAUDE_BACKEND_ID
 import { getTierBackend, resolveRoleBackend, isResolvableRole, backendsForModel, defaultSpawnBinding, getDefaultSpawnTier, getLandingRenewNudge } from '../appSettings.ts';
 import {
   textPayload, textResult, dualResult, payloadChars,
-} from './content.ts';
+} from '../toolContent.ts';
 import { TEXT_LIMITS, type FormatLimits, type McpFormat } from './limits.ts';
 import {
   renderProjects, renderWorktrees, renderSessions, renderSession,
@@ -70,7 +70,7 @@ import { isDeadStatus } from '../instanceStatus.ts';
 import { publicIdFor } from '../sessionLineage.ts';
 import { applySessionTitle, TITLE_SCHEMA } from '../sessionTitles.ts';
 import { getTitle } from '../sessionStore.ts';
-import { validateArgs } from './argValidation.ts';
+import { validateArgs } from '../argValidation.ts';
 import { buildRenewRequest, renewalDeferredBy } from '../sessionRenew.ts';
 import { getInst, getInstOrDisk, notLiveRefusal, type SoftRefusal } from './sessionLookup.ts';
 import { findSendTarget, deliver } from './workerSend.ts';
@@ -1333,7 +1333,7 @@ export async function renewSession(
 
 // Prune a worker's context (the MCP face of Instance.pruneSession). The defaults
 // live HERE, not on the schema — schema `default` is documentation only (see
-// src/mcp/argValidation.ts), the same split as get_transcript's `limit = 200`.
+// src/argValidation.ts), the same split as get_transcript's `limit = 200`.
 export async function pruneSession(
   { sessionId, keepLatestTurns = 1, pruneThinking = true, inputMode = 'truncate' }:
   { sessionId: string; keepLatestTurns?: number; pruneThinking?: boolean; inputMode?: 'truncate' | 'minimal' },
@@ -2123,7 +2123,7 @@ async function selectRecentMessages(
 // Core of get_recent_messages, split out so the idle-wake callback can fold the
 // SAME content a default get_recent_messages call returns into its stub without
 // re-deriving the selection/bonding logic. `getRecentMessages` wraps this in a
-// textPayload; the wake path flattens it (see src/mcp/content.ts flattenPayload).
+// textPayload; the wake path flattens it (see src/toolContent.ts flattenPayload).
 export async function buildRecentMessages({ sessionId, count, includeToolCalls = false, includeThinking = false }: {
   sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean;
 }, ctx: McpCtx): Promise<{ meta: Record<string, unknown>; bodies: string[] } | { soft: SoftRefusal }> {
