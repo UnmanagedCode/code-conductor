@@ -10,6 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { api, waitFor, instForSession } from './helpers.mjs';
 import {
   setupIdleWake, callTool, spawnReady, spawnDriver, countUserEchoes, findStubFor,
@@ -60,13 +61,12 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
 });
 
 // The other two states `_goneForGood` must not mistake for death. Each is staged
-// the way the rotation-gap pin stages its own: set the flag the real operation
-// sets, kill the subprocess, let a beat land in the gap.
+// the way the rotation-gap pin stages its own: hold what the real operation
+// takes, kill the subprocess, let a beat land in the gap.
 for (const gap of [
-  { name: '_relaunching (rewind / respawn)', enter: (inst) => { inst._relaunching = true; },
-    leave: (inst) => { inst._relaunching = false; } },
-  { name: '_mutating (transcript rewrite)', enter: (inst) => { inst._mutating = 'rewind'; },
-    leave: (inst) => { inst._mutating = null; } },
+  { name: 'respawn', enter: (inst) => hold(inst, 'respawn') },
+  { name: '_mutating (transcript rewrite)',
+    enter: (inst) => { inst._mutating = 'rewind'; return () => { inst._mutating = null; }; } },
 ]) {
   test(`a heartbeat inside the ${gap.name} gap does NOT retire`, async () => {
     await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
@@ -81,7 +81,7 @@ for (const gap of [
     await waitFor(() => worker.status === 'turn');
     await waitFor(() => instances._idleHub.hasArmedWake(worker.id));
 
-    gap.enter(worker);
+    const leave = gap.enter(worker);
     await worker.kill();
     await waitFor(() => !worker.proc);
 
@@ -90,7 +90,7 @@ for (const gap of [
       'the beat reports, but the wake is still owed once the relaunch lands');
     // …and once the gap closes with the process still gone, the SAME heartbeat
     // retires: the guard delays the retirement, it does not cancel it.
-    gap.leave(worker);
+    leave();
     const atGapEnd = beats();
     await waitFor(() => beats() > atGapEnd);
     assert.equal(instances._idleHub.hasArmedWake(worker.id), false,

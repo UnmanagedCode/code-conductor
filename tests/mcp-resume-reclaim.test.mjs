@@ -38,6 +38,7 @@
 
 import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SessionTransition } from '../src/sessionTransition.ts';
@@ -160,7 +161,7 @@ test('P4 the guard\'s 409 names WHICH window refused — all three branches, dis
     const im = new InstanceManager();
     const sid = 'sid-relaunch-only';
     const inst = stubInstance({ id: 'i-relaunch', sessionId: sid, proc: null });
-    inst._relaunching = true;
+    hold(inst, 'respawn');
     im.byId.set(inst.id, inst);
     assert.equal(im.liveForSession(sid), null, 'premise: proc null — not the live branch');
     assert.equal(im._resumingPublicIds.has(sid), false, 'premise: no claim — not the resume branch');
@@ -293,8 +294,8 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
       // coming back. A resume issued inside one really did start two CLIs on
       // one transcript.
       const { project, sessionId, inst } = await settledHusk();
-      if (window === 'relaunching') inst._relaunching = true;
-      else inst.beginRotation('prune');
+      const release = window === 'relaunching' ? hold(inst, 'respawn') : null;
+      if (!release) inst.beginRotation('prune');
       try {
         assert.equal(instances.isSessionLive(sessionId), true, 'premise: the window reads live');
         await assert.rejects(
@@ -304,7 +305,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
         assert.equal(instances.get(inst.id), inst,
           'and the reclaim did not eat an in-flight prune/rewind: the instance is still registered');
       } finally {
-        if (window === 'relaunching') inst._relaunching = false;
+        if (release) release();
         else inst.endRotation({ ok: true, comesUpIdle: true });
       }
     });
@@ -443,7 +444,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
 
     const relaunch = instances.respawn(oldId);           // NOT awaited
     try {
-      assert.equal(inst.relaunching, true,
+      assert.equal(inst.transition.comingBack, true,
         'premise: respawn marked the relaunch window before yielding');
       assert.equal(inst.proc, null,
         'premise: and with NO proc attached — the proc disjunct is unavailable, so a 409 below '

@@ -24,6 +24,7 @@
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,7 +73,7 @@ test('a prune\'s kill->relaunch window reads live via rotationPending, even thou
   assert.equal(im.isSessionLive('sid-y'), false, 'once the rotation window closes, a still-dead proc reads not-live again');
 });
 
-test('a rewind/respawn relaunch window reads live via `_relaunching`, even though proc is null', () => {
+test('a rewind/respawn relaunch window reads live, even though proc is null', () => {
   // The sibling window to prune's rotationPending, above: rewindToUserMessage
   // and InstanceManager.respawn are structurally the same kill(or
   // already-dead)->launch cycle but deliberately do NOT go through
@@ -86,10 +87,10 @@ test('a rewind/respawn relaunch window reads live via `_relaunching`, even thoug
   const inst = stubInstance({ id: 'i1', sessionId: 'sid-v', proc: null });
   im.byId.set('i1', inst);
   assert.equal(im.isSessionLive('sid-v'), false, 'premise: registered, no proc, no relaunch -> not live');
-  inst._relaunching = true;
+  const release = hold(inst, 'respawn');
   assert.equal(im.isSessionLive('sid-v'), true,
     'the relaunch window must read live even with proc null');
-  inst._relaunching = false;
+  release();
   assert.equal(im.isSessionLive('sid-v'), false, 'once the window closes, a still-dead proc reads not-live again');
 });
 

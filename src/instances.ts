@@ -1569,7 +1569,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // repeated dead status (exited then crashed) is the same death, and an
     // instance that never launched — a refused launch, a dead husk — has none.
     // Before this transition's `status` frame, like the launch it closes.
-    if (isDeadStatus(next) && !this._relaunching) this.contextChip.clear();
+    if (isDeadStatus(next) && !this.relaunching) this.contextChip.clear();
     if (isDeadStatus(next) && this._sessionOpen) {
       this._sessionOpen = false;
       const actor = this._exitActor ?? SYSTEM_ACTOR;
@@ -3414,7 +3414,7 @@ export class Instance extends EventEmitter implements InstanceLike {
 
   // True while a relaunch (rewind, prune, model switch, respawn) is in flight —
   // see the `_relaunching` field comment for its readers.
-  get relaunching(): boolean { return this._relaunching; }
+  get relaunching(): boolean { return this.transition.deathExpected || this._relaunching; }
 
   // Whether the rewrite holding `_mutating` makes prompt() (and so a renewal's
   // reseed) refuse. A fork does not: it copies from one complete-line snapshot
@@ -5453,10 +5453,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // Refusing is correct rather than merely safe: the resume is bringing the very
     // same session back, so the caller's intent is already being served.
     //
-    // SYNCHRONOUS, with no await between it and `_relaunching = true` below — that
+    // SYNCHRONOUS, with no await between it and beginRespawn() below — that
     // is what makes the pair airtight. This closes the order "resume first, respawn
-    // during its reclaim"; the reverse order is closed by `_relaunching` itself,
-    // which _doCreate's isSessionLive guard reads (see isLiveOrComingUp).
+    // during its reclaim"; the reverse order is closed by the respawn's hold
+    // itself, which _doCreate's isSessionLive guard reads (see isLiveOrComingUp).
     if (inst.sessionId && this._resumingPublicIds.has(inst.sessionId)) {
       throw httpError(409, `session ${inst.sessionId} is being resumed — retry once that settles`);
     }
@@ -5468,15 +5468,13 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // transcript into the ring — otherwise the replay piles up on top of the
     // existing conversation and every message renders twice.
     inst._wipeForResume();
-    // Marks the relaunch window for isSessionLive (see the `_relaunching`
-    // field comment) — `inst.proc` is already null on entry here (checked
-    // above), so this whole call IS the coming-up window, not just a kill
-    // prefix of it.
-    inst._relaunching = true;
+    // `inst.proc` is already null on entry here (checked above), so this whole
+    // call IS the coming-up window.
+    const respawn = inst.transition.beginRespawn();
     try {
       await inst.launch({ resume: sessionId, cause: 'respawn', ...(actor ? { actor } : {}) });
     } finally {
-      inst._relaunching = false;
+      respawn.end();
       await inst._announceOverageDrop();
     }
     this.emit('list_changed');

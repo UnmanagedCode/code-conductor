@@ -13,6 +13,10 @@ export function hold(inst, what) {
       const renewal = inst.openRenewal();
       return () => renewal.end();
     }
+    case 'respawn': {
+      const respawn = inst.transition.beginRespawn();
+      return () => respawn.end();
+    }
     default: throw new Error(`hold: unknown state '${what}'`);
   }
 }

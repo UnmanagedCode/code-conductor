@@ -1,5 +1,6 @@
 // What one session (`Instance.transition`) is going through that other work on
-// it must respect: a fork, a renewal, a removal, and what may overlap them. Holds no
+// it must respect: a fork, a respawn, a renewal, a removal, and what may
+// overlap them. Holds no
 // timers and starts or stops nothing.
 import { httpError } from './httpError.ts';
 import type { RewriteKind } from './instanceTypes.ts';
@@ -42,6 +43,8 @@ type Renewal = { phase: 'armed' | 'clearing' | 'reseeding'; hold: RenewalHold };
 
 export class SessionTransition {
   #forkHold: Hold | null = null;
+  // Its own field, not a kind of rewrite: each ends only its own hold.
+  #respawn: Hold | null = null;
   #renewal: Renewal | null = null;
   #carryOver = false;
   // A count: a resume's reclaim and a project deletion may both be removing one
@@ -74,6 +77,21 @@ export class SessionTransition {
     this.#forkHold = hold;
     return hold;
   }
+
+  // A dead session is being started again.
+  beginRespawn(): Hold {
+    const hold: Hold = { end: () => { if (this.#respawn === hold) this.#respawn = null; } };
+    this.#respawn = hold;
+    return hold;
+  }
+
+  // Whether a process is on its way back: its absence now is not the session's
+  // end.
+  get comingBack(): boolean { return this.#respawn !== null; }
+
+  // Whether an exit seen now is one the operation under way expects, so it
+  // wakes nobody and ends nothing about the session.
+  get deathExpected(): boolean { return this.#respawn !== null; }
 
   // A renewal is armed. Arming again while one is armed or clearing is the same
   // renewal; while one is reseeding it is a new one, which the old one's end
@@ -121,6 +139,7 @@ export class SessionTransition {
   #holds(held: Held): boolean {
     switch (held) {
       case 'fork': return this.#forkHold !== null;
+      case 'respawn': return this.#respawn !== null;
       case 'renewal': return this.#renewal !== null;
       case 'resume': return this.#resuming();
       default: return false;
