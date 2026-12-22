@@ -143,13 +143,14 @@ The consequences of being a substitution backend:
   - cc does **no** transcript compatibility check across providers: the target
     CLI resumes the jsonl the previous one wrote.
 - **Restart switch: refusals, confirmation, failure** (`_beginRestartSwitch`,
-  `_runRestartSwitch`; every check runs and `_mutating = 'model_switch'` is claimed
-  with no await in between):
+  `_runRestartSwitch`; every check runs and the switch's hold is claimed
+  (`beginSwitch`) with no await in between):
 
   | Refusal | When |
   |---|---|
-  | `409 SESSION_ROTATING` | a renew/prune rotation is in flight (`_assertNoRotationInFlight`) |
-  | `409` "another rewind/fork/prune/model switch is in progress" | `_mutating` held |
+  | `409 SESSION_ROTATING` | a renewal or prune is under way |
+  | `409` "another rewind/fork/prune/model switch is in progress" | a rewind, fork or model switch holds the session |
+  | `409` relaunch in progress / being resumed | a respawn is launching, or a resume holds its claim |
   | `409` "not running" | no process |
   | `409 SESSION_BUSY` | status not `idle` (turn, spawning — which also covers a pending steer or interrupt), background agent tasks or bash jobs running |
   | no-op `{restart:false}` | the canonical target model AND its backend equal the running pair — no restart, ledger entry or divider; effort untouched. The same id on another backend is a switch |
@@ -182,17 +183,16 @@ The consequences of being a substitution backend:
     carries `cancelled: true` (no `error`), the session stays stopped (no
     re-resume) and `modelSwitchFailure` stays null — no failure chip. Removing
     the session mid-switch is cancelled the same way.
-  - `_relaunching` is held for the whole run, released in `finally` with
-    `_mutating`: the session stays live for `isSessionLive` (a resume cannot
+  - The switch's hold lasts the whole run, released in `finally`: the session stays live for `isSessionLive` (a resume cannot
     reclaim the instance), an exit delivers no EXITED wake to an owner, and REST
     respawn is refused `409`.
-  - `_exitSuppressed` is held from the kill until confirmation (a normal
+  - `exitIgnored` is true from the kill until confirmation (a normal
     session is not archived by the attempt; no exit cause is recorded) — the
     relaunch window rewind and prune share (architecture.md → "Relaunch window"). From
     confirmation on an exit records its cause and `launch_failed` as usual — it
     shows in `lastExit`, in `describe_session`, and in the next `send_prompt`'s
-    `SESSION_NOT_LIVE` with the exit details — but, `_relaunching` being still
-    held, no EXITED wake is delivered, then or when the switch settles: an owner
+    `SESSION_NOT_LIVE` with the exit details — but, the switch still holding
+    the session, no EXITED wake is delivered, then or when the switch settles: an owner
     learns of it on its next engagement, or from the heartbeat's "did NOT finish"
     stub. A normal session the attempt leaves
     with no process while still suppressed (a cancel, a double failure) is

@@ -103,14 +103,14 @@ import { assertBackendLaunchResolvable } from './instances/restartSwitch.ts';
 import { wireInstance } from './instances/managerWiring.ts';
 import { buildSpawnArgs, buildSpawnEnvironment } from './instances/spawnCommand.ts';
 import { removeSessionDirs } from './instances/sessionTmp.ts';
-import { SessionTransition, sessionRemovedError, type RenewalHold, type ReplacementHold } from './sessionTransition.ts';
+import { SessionTransition, sessionRemovedError, rewriteRefusedError, beingResumed, RELAUNCH_IN_PROGRESS, type RenewalHold, type ReplacementHold } from './sessionTransition.ts';
 import * as prune from './instances/prune.ts';
 import { attachRemote } from './instances/remoteAttach.ts';
 import { segmentsOf } from './instances/segments.ts';
 export { sessionTmpDir, sweepSessionTmpDirs } from './instances/sessionTmp.ts';
 import { defaultClaudeLauncher, RealClaudeLauncher, resolveClaudeBin, resolveBackendLaunch } from './claudeLauncher.ts';
 import { hostPlatform, type Platform } from './platform/index.ts';
-import type { Actor, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RewriteKind, RingSeam, SubtreeRow } from './instanceTypes.ts';
+import type { Actor, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../shared/uiEvent.ts';
 import { authorMarkerBlock, quoteHumanPrompts, type HumanPromptQuote } from './promptAuthor.ts';
 import type { WorktreeMeta } from './worktrees.ts';
@@ -347,7 +347,7 @@ function attributedTo(root: InstanceLike, inst: InstanceLike): boolean {
 // reclaim's safety rests on the guard being false only when every instance it
 // can then reach is settled.
 function isLiveOrComingUp(inst: Instance): boolean {
-  return inst.proc != null || inst.rotationPending || inst.relaunching;
+  return inst.proc != null || inst.transition.comingBack;
 }
 
 // True when a rate_limit_event signals the session is now using paid overage
@@ -643,7 +643,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // prompt({idleNudge}), clearContext() and a reseed under the latch mark one, and
   // any real prompt() clears the turn's chain flag and the renewal latch.
   // `_renewalNudgeChain` is the pending renewal armed by a chain turn, latched at
-  // each turn_end while renewalPending.
+  // each turn_end while a renewal is under way.
   _turnNudgeChain: boolean = false;
   _lastTurnEndNudgeChain: boolean = false;
   _renewalNudgeChain: boolean = false;
@@ -1265,11 +1265,10 @@ export class Instance extends EventEmitter implements InstanceLike {
       // such a send rather than stranding it behind a resume that never fires.
       overageStoppedUnarmed: !!this._overageStoppedUnarmed,
       overageResetsAt: gate.active ? gate.resetsAt : null,
-      modelSwitch: this.modelSwitch,
+      ...this.transition.wireFields(),
       modelSwitchFailure: this._modelSwitchFailure,
       // True from the claim of a rewind/prune/restart model switch until
       // `prompts_unblocked`: prompt() refuses 409 meanwhile.
-      rewriteBlocksPrompts: this.rewriteBlocksPrompts,
     };
   }
 
@@ -1538,7 +1537,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // repeated dead status (exited then crashed) is the same death, and an
     // instance that never launched — a refused launch, a dead husk — has none.
     // Before this transition's `status` frame, like the launch it closes.
-    if (isDeadStatus(next) && !this.relaunching) this.contextChip.clear();
+    if (isDeadStatus(next) && !this.transition.deathExpected) this.contextChip.clear();
     if (isDeadStatus(next) && this._sessionOpen) {
       this._sessionOpen = false;
       const actor = this._exitActor ?? SYSTEM_ACTOR;
@@ -2793,7 +2792,7 @@ export class Instance extends EventEmitter implements InstanceLike {
         this.lastResponseAt = Date.now();
         // The turn whose end fires a renewal's `/clear`, and that `/clear`'s own
         // turn, hand their origin to the next turn of the renewal.
-        if (this.renewalPending) this._renewalNudgeChain = this._turnNudgeChain;
+        if (this.transition.renewing) this._renewalNudgeChain = this._turnNudgeChain;
         this._lastTurnEndNudgeChain = this._turnNudgeChain;
         // A turn a commanded stop interrupted is not a turn finishing, and a
         // nudge-chain turn is not one the user asked for.
@@ -3025,7 +3024,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // carrying the captured stderr where there is any. Plain claude exits and
     // clean/commanded wrapper exits are untouched.
     if (crashed && this.backend !== CLAUDE_BACKEND_ID
-        && !this._killing && !this.exitSuppressed) {
+        && !this._killing && !this.transition.exitIgnored) {
       this._emitUi({
         kind: 'system', subtype: 'launch_failed',
         data: { code, signal, stderr: this._stderr.trim() || null },
@@ -3041,7 +3040,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // The tail is provisional until this launch's stderr reaches EOF (bounded by
     // EXIT_STDERR_SETTLE_MS); it is then recut in place — the recorded entry is
     // this same object — and the server-log line written.
-    if (!this._killing && !this.exitSuppressed) {
+    if (!this._killing && !this.transition.exitIgnored) {
       const cause: ExitCause = { code, signal, stderrTail: stderrTail(this._stderr) };
       this.lastExit = cause;
       const where = this.worktree ? `${this.project}/${this.worktree.worktreeName}` : this.project;
@@ -3075,14 +3074,14 @@ export class Instance extends EventEmitter implements InstanceLike {
     // daemon, which is not a child of cc and would outlive the session.
     void this._fuse?.teardown();
     this._closeDebugStreams();
-    // `exitSuppressed` covers the resume-restart path
+    // `exitIgnored` covers the resume-restart path
     // (shutdownForResumeSync): there we SIGKILL normal subprocesses but must
     // PRESERVE their jsonl so the next boot can `--resume` them. Without the
     // guard, this exit handler would archive the transcript we're carrying,
     // which is fine for the data but still wrong — it would not be resumable.
     // Announced as `exit_archive` (never rejects) so the manager can await it in
     // shutdown() even after this instance has left byId.
-    if (!this.persistent && !this.exitSuppressed) this.emit('exit_archive', this._retireOnExit());
+    if (!this.persistent && !this.transition.exitIgnored) this.emit('exit_archive', this._retireOnExit());
   }
 
   _retireOnExit(): Promise<void> {
@@ -3168,14 +3167,12 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Closing the window here rather than at each call site fixes both.
     // Not a new failure class for callers: they already have to tolerate the
     // 'not running' throw from the same operation, a few hundred ms later.
-    // A fork does not block: see rewriteBlocksPrompts.
-    if (this.rewriteBlocksPrompts) {
-      throw Object.assign(
-        new Error(this.mutating === 'model_switch'
-          ? 'session is switching model — retry once it settles'
-          : 'session is being rewritten (rewind/prune) — retry in a moment'),
-        { statusCode: 409 },
-      );
+    // A fork does not block: it only reads.
+    const held = this.transition.blockedBy('prompt');
+    if (held) {
+      throw httpError(409, held === 'model-switch'
+        ? 'session is switching model — retry once it settles'
+        : 'session is being rewritten (rewind/prune) — retry in a moment');
     }
     if (!this.proc) throw new Error('not running');
     this._endPristine();
@@ -3377,25 +3374,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._turnNudgeChain = this._renewalNudgeChain;
   }
 
-  // True while a rotation is in flight. Read by IdleSubscriptionHub's defer gate
-  // and by the two refusal sites that keep renew and prune mutually exclusive.
-  get rotationPending(): boolean { return this.transition.wakeWaits; }
-
-  // True while a replacement past its checks, or a respawn, is under way.
-  get relaunching(): boolean { return this.transition.deathExpected; }
-
-  // Whether the rewrite under way makes prompt() (and so a renewal's reseed)
-  // refuse. A fork does not: it copies from one complete-line snapshot of the
-  // file, and a prompt's lines are appended after the clicked prompt's, so they
-  // can never reach the copy (forkAtUserMessage). A restart model switch blocks
-  // for its whole run, grace window included: a prompt there would start a turn
-  // on a model not yet confirmed. The summary carries this: the relaunched CLI's
-  // `idle` lands while the hold is still in place, so clients gate Send on the
-  // field, not on `idle`.
-  get rewriteBlocksPrompts(): boolean {
-    return this.mutating === 'rewind' || this.mutating === 'prune' || this.mutating === 'model_switch';
-  }
-
   // The opening step of a replacement: prompts are accepted again, and the hub
   // and clients are told.
   _openPrompts(hold: ReplacementHold): void {
@@ -3421,23 +3399,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!this.proc && exits === 'withheld' && !this.persistent) this.emit('exit_archive', this._retireOnExit());
     this.emit('status', this.summary());
   }
-
-  get modelSwitch(): ModelSwitchState | null { return this.transition.switchPair; }
-
-  // Whether an exit seen now must neither archive the session nor count as one.
-  get exitSuppressed(): boolean { return this.transition.exitIgnored; }
-
-  // The transcript rewrite under way on this session, or null.
-  get mutating(): RewriteKind | null { return this.transition.rewriteHeld; }
-
-  // Which mechanism holds the window, or null. The refusal sites need the reason,
-  // not just the boolean: a renewal re-arming over its own window is idempotent,
-  // while a renewal arming over a PRUNE is the interleaving that must be refused.
-  get rotationInFlight(): RotationMechanism | null { return this.transition.rotationHeld; }
-
-  // True for the whole renewal sequence, including the reseed window the
-  // rotation window deliberately leaves open.
-  get renewalPending(): boolean { return this.transition.renewing; }
 
   // A renewal's hold. Ending the current one also ends its idle-renewal nudge
   // chain.
@@ -3469,21 +3430,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   get lastTurnEndWasNudgeChain(): boolean { return this._lastTurnEndNudgeChain; }
 
   overageReportedNow(now: number): boolean { return now < this._overageReportedUntilMs; }
-
-  // Refuse a destructive rewrite while ANY context rotation is in flight here,
-  // a renewal's reseed window included: a rewrite there would lose the handoff
-  // summary. Shared by pruneSession and
-  // rewindToUserMessage so the two cannot drift; the fork route makes the same
-  // check through the `rotationPending`/`renewalPending` getters.
-  _assertNoRotationInFlight(): void {
-    const inFlight = this.transition.rotationHeld ?? (this.transition.renewing ? 'renew' : null);
-    if (!inFlight) return;
-    throw Object.assign(
-      new Error(`a context ${inFlight === 'prune' ? 'prune' : 'renewal'} is in progress on `
-        + 'this session — retry once it completes'),
-      { statusCode: 409, code: 'SESSION_ROTATING' },
-    );
-  }
 
   // A rotation's completion, announced on the instance's event stream.
   // `comesUpIdle` is declared by the MECHANISM, never inferred from status:
@@ -3628,7 +3574,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Validate before anything reaches stdin: an unknown level must never be
     // written to the CLI, where it would land as an ordinary prose message.
     if (!isKnownEffort(effort)) throw new Error('invalid effort');
-    if (this.mutating === 'model_switch') {
+    if (this.transition.blockedBy('change-effort')) {
       throw httpError(409, 'cannot change effort while the session is switching model');
     }
     this._assertBetweenTurns('change effort');
@@ -3895,10 +3841,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // claim below. The caller must release the hold (`pin.release()`) in a
   // `finally` entered with no await after this returns.
   _claimForkSource({ requireIdle }: { requireIdle: boolean }): ForkPin {
-    this._assertNoRotationInFlight();
-    if (this.mutating) {
-      throw httpError(409, 'another rewind/fork/prune is in progress');
-    }
+    const held = this.transition.blockedBy('fork');
+    if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork/prune is in progress');
     if (requireIdle && this.status !== 'idle') throw forkNotBetweenTurns();
     const backingId = this.backingSessionId;
     if (!backingId) {
@@ -4292,7 +4236,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     const jobWaiting = this._jobWaiters();
     for (const id of this.runTreeIds(rootId)) {
       const x = this.byId.get(id);
-      if (!x || (isDeadStatus(x.status) && !x.relaunching)) continue;
+      if (!x || (isDeadStatus(x.status) && !x.transition.comingBack)) continue;
       if (x.status !== 'idle' || this.isIdleCaller(id) || this._idleHub.targetDefers(x) || jobWaiting.has(id)) return false;
     }
     return true;
@@ -4348,7 +4292,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // The live pristine conductor `sessionId` names, hidden or listed, or null; one in its relaunch window counts as live.
   pristineFor(sessionId: string): Instance | null {
     for (const inst of this.byId.values()) {
-      if (inst.pristine && inst.sessionId === sessionId && (!isDeadStatus(inst.status) || inst.relaunching)) return inst;
+      if (inst.pristine && inst.sessionId === sessionId && (!isDeadStatus(inst.status) || inst.transition.comingBack)) return inst;
     }
     return null;
   }
@@ -5395,27 +5339,25 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       throw httpError(409, 'instance still running');
     }
     // Inside a relaunch window (a model switch's or rewind's kill→relaunch, a
-    // prune's rotation) the process is gone only for a moment and its owner is
-    // about to start the next one: a second CLI here would share its jsonl.
-    if (inst.relaunching || inst.rotationPending) {
-      throw httpError(409, 'a relaunch is in progress on this session — retry once it settles');
-    }
-    // A resume is RETIRING this session's in-memory instances right now (the
-    // reclaim at the end of _doCreateResolved). Reviving one in place races that
-    // teardown both ways: the reclaim's kill() terminates the process this call is
-    // about to attach while the click reports success, or this call wins and leaves
-    // a live CLI on an Instance already dropped from byId — unaddressable by
-    // kill_instance for the rest of its life, on the same jsonl as the new worker.
-    // Refusing is correct rather than merely safe: the resume is bringing the very
-    // same session back, so the caller's intent is already being served.
+    // prune's rotation, another respawn) the process is gone only for a moment
+    // and its owner is about to start the next one; a rewind still checking is
+    // about to rewrite the transcript. A second CLI here would share that jsonl.
     //
-    // SYNCHRONOUS, with no await between it and beginRespawn() below — that
-    // is what makes the pair airtight. This closes the order "resume first, respawn
-    // during its reclaim"; the reverse order is closed by the respawn's hold
-    // itself, which _doCreate's isSessionLive guard reads (see isLiveOrComingUp).
-    if (inst.sessionId && this._resumingPublicIds.has(inst.sessionId)) {
-      throw httpError(409, `session ${inst.sessionId} is being resumed — retry once that settles`);
-    }
+    // A resume is RETIRING this session's in-memory instances (the reclaim at
+    // the end of _doCreateResolved). Reviving one in place races that teardown
+    // both ways: the reclaim's kill() terminates the process this call is about
+    // to attach while the click reports success, or this call wins and leaves a
+    // live CLI on an Instance already dropped from byId — unaddressable by
+    // kill_instance for the rest of its life, on the same jsonl as the new
+    // worker. The resume is bringing the very same session back, so the caller's
+    // intent is already being served.
+    //
+    // SYNCHRONOUS, with no await between it and beginRespawn() below — that is
+    // what makes the pair airtight. This closes the order "resume first, respawn
+    // during its reclaim"; the reverse order is closed by the respawn's hold,
+    // which _doCreate's isSessionLive guard reads (see isLiveOrComingUp).
+    const held = inst.transition.blockedBy('respawn');
+    if (held) throw httpError(409, held === 'resume' ? beingResumed(inst.sessionId) : RELAUNCH_IN_PROGRESS);
     const sessionId = inst.backingSessionId;
     if (!sessionId) {
       throw httpError(400, 'no sessionId to resume');

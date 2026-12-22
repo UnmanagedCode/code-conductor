@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { InstanceManager } from '../src/instances.ts';
 import { parseWakeCallback } from '../shared/wakeCallback.ts';
 import { waitFor } from './poll.mjs';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 const instances = new InstanceManager();
 after(() => instances.shutdown().catch(() => {}));
@@ -35,7 +36,7 @@ function makeFake({ id, sessionId, status = 'idle', acceptsMidTurnSteering = tru
     steerPending,
     activeAgentTaskCount: 0,
     taskNotificationPending: false,
-    rotationPending: false,
+    transition: new SessionTransition(),
     _emitUi() {},
     ring: { trimmedBefore: 0 },
     ringSnapshot() { return []; },

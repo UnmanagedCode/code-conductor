@@ -26,6 +26,7 @@ import {
   findCompletionStubFor,
 } from './idleWakeCase.mjs';
 import { InstanceManager } from '../src/instances.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO_BG_BASH_JOB = path.join(__dirname, 'fixtures', 'scenario-bg-bash-job.json');
@@ -44,7 +45,7 @@ function makeFake({ id, sessionId, status = 'idle', activeAgentTaskCount = 0, ba
   const inst = {
     id, sessionId, project: 'test-project', proc: { pid: 999 }, status,
     activeAgentTaskCount, taskNotificationPending: false, backgroundJobs,
-    _emitUi() {},
+    _emitUi() {}, transition: new SessionTransition(),
     ring: { trimmedBefore: 0 },
     ringSnapshot() { return []; },
     async prompt(text, _atts, opts) { prompts.push({ text, opts }); },

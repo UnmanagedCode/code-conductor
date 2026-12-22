@@ -195,7 +195,7 @@ export class SessionRenewController {
   //
   // Overwrites an existing request (the same idempotency arm() has for a second
   // call in one turn) but never an armed/clearing renewal — the MCP handler's
-  // renewalPending interlock makes that unreachable, and this asserts it by
+  // `blockedBy('request-renewal')` interlock makes that unreachable, and this asserts it by
   // leaving the live renewal alone rather than clobbering it.
   request(instanceId: string, { followUp = null, requestedBy = null }: { followUp?: string | null; requestedBy?: string | null } = {}): { requested: boolean; rerequested: boolean } {
     const existing = this.pending.get(instanceId);

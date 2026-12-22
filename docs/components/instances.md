@@ -90,7 +90,47 @@ The caller stops the process, closes the remote shells and emits `list_changed`.
 
 ## `src/sessionTransition.ts`
 
-`SessionTransition`, one per `Instance` (`instance.transition`): what the session is going through that other work on it must respect. It holds no timers and starts or stops nothing.
+`SessionTransition`, one per `Instance` (`instance.transition`): what the session is going through that other work on it must respect. It holds no timers and starts or stops nothing. Other modules see the questions only (`InstanceLike.transition`, type `TransitionQuestions`); each asks **one** and never combines two ([architecture.md → Conventions](../architecture.md#conventions)).
+
+**State**, each part with its own handle, whose `end()` acts only while that hold is still the current one:
+
+| Part | Held by | Phases |
+|---|---|---|
+| replacement (one of rewind, prune, model switch) | `beginRewind` / `beginPrune` / `beginSwitch(pair)` | `preparing` (rewind only: still checking, the old process untouched) → `replacing` (from the stop until the new process is confirmed; `rewind.replacing()`) → `settling` (model switch only: confirmed, so exits count; `sw.confirmed()`) → `closing` (prompts accepted again while the end is announced; synchronous) |
+| respawn | `beginRespawn` | |
+| renewal | `openRenewal` (through `Instance.openRenewal`, whose `end()` also drops the nudge-chain latch) | `armed` → `clearing` → `reseeding`. Arming again while armed or clearing is the same hold; while reseeding, a new one |
+| fork | `holdFork` | |
+| carry-over | `carryOver()`, never taken back | |
+| resume | not held here: the manager's `_resumingPublicIds` claim, read through the constructor's `resuming` | |
+
+**The overlap table** (`blockedBy(op)`): the first holder, in the order listed, that refuses the arriving operation, or null. The order picks the holder a refusal names.
+
+| Arriving `op` | Refused by |
+|---|---|
+| `rewind`, `prune`, `model-switch` | prune, renewal, rewind, model-switch, fork, respawn, resume |
+| `fork` | prune, renewal, rewind, model-switch, fork |
+| `respawn` | rewind, prune, model-switch, respawn, resume |
+| `renew` (a session renewing itself) | prune, rewind, model-switch |
+| `request-renewal` | prune, renewal, rewind, model-switch |
+| `prompt` | model-switch, rewind, prune |
+| `change-effort` | model-switch |
+
+`prompt`, `renew`, `request-renewal` and `change-effort` are admitted over a replacement that is `closing`. A resume is no `op`: `_doCreate` asks `comingBack` through `isSessionLive`. Terminate, removal and a cc restart are never refused. Every `begin*`, `holdFork` and `openRenewal` checks the table and throws a plain `Error`: callers ask `blockedBy` first with no await in between, and word the refusal (`rewriteRefusedError` for a rewrite or fork). `tests/session-transition.test.mjs` holds the table cell by cell: **a new operation is a row in the table and a row in that test**.
+
+**Questions:**
+
+| Question | True when |
+|---|---|
+| `comingBack` | a respawn, or any replacement |
+| `deathExpected` | a respawn, or a replacement past `preparing`: an exit seen now is one the operation expects |
+| `exitIgnored` | carry-over; or a rewind, prune or unconfirmed switch in `replacing` or `closing`: the exit neither archives the session nor counts as one |
+| `wakeWaits` | a prune; a renewal armed or clearing: a turn's end must not wake an owner yet |
+| `wakeOwed` | a respawn, any replacement, a fork, or a renewal armed or clearing: the session is not gone for good |
+| `renewing` | a renewal in any phase |
+| `switchPair` | the pair of the model switch under way, until it ends |
+| `leaving` | the removal mark below |
+| `wireFields()` | `{modelSwitch, rewriteBlocksPrompts}`, spread into the summary |
+
 - **Removal mark** — `leave()` marks the session as being removed and returns the function that takes back that one mark; `leaving` is true while any mark is held. It counts, so that a resume's reclaim and a project deletion can overlap.
 - **Refused while leaving**, all **409 `SESSION_REMOVED`** (`sessionRemovedError`): `Instance.launch` (on entry, before anything is minted; again before the launch is announced, tearing down its mount and session directories), `Instance.spawn` (status goes `crashed`), and both rewinds before their kill.
 - A restart model switch that meets the mark ends as cancelled, not as a failed switch.
@@ -123,10 +163,10 @@ Clearing the whole per-target map instead stranded every other owner with no stu
 `_owners` is left intact, so the next turn re-arms).
 Alongside them runs a **repeating heartbeat** (`_arm`'s `setInterval`, `.unref()`'d, window = the owner's `timeoutMs` else `DEFAULT_SUBSCRIBE_TIMEOUT_MS` via `ORCH_SUBSCRIBE_TIMEOUT_MS`): it delivers the `timedOut` "did NOT finish" stub and mutates **nothing**, so the pending turn-end wake is untouched and a hung worker keeps reporting.
 Its single exception is a target that is GONE FOR GOOD (`_goneForGood`) — no `turn_end` can ever follow, so that ping retires the entry rather than pinging forever.
-That is deliberately NOT just `!proc`, which is equally true across a prune/rewind/respawn's kill→relaunch gap: the check also requires that nothing is reviving it (`relaunching` / `rotationPending` / `_mutating` — `rotationPending` covers the whole rotation window, and reading `rotationInFlight` beside it was the same `_rotation` field spelled twice), because retiring inside that gap would drop an entry whose wake is still owed (the rotation's own completion, or the reseed turn's `turn_end`) and leave the owner with "did NOT finish" as its last word.
+That is deliberately NOT just `!proc`, which is equally true across a prune/rewind/respawn's kill→relaunch gap: the check also requires that no wake is still owed (`transition.wakeOwed`), because retiring inside that gap would drop an entry whose wake is still owed (the rotation's own completion, or the reseed turn's `turn_end`) and leave the owner with "did NOT finish" as its last word.
 `setIdleTimeout` records the window AND re-arms a running heartbeat (an armed pair — mid-turn or held); `noteDispatch` on an already-armed pair restarts that pair's interval too, so the window counts from the latest dispatch.
-`onEvent` receives every instance event: `_onTurnEnd` **defers** delivery while the target's `activeAgentTaskCount > 0`, `taskNotificationPending`, or `rotationPending` (keeping the wake and its heartbeat armed), so a wake fires only once the worker's turn ends with no live background subagents and no context rotation in flight; `_onTaskEvent` covers the drain-at-idle-with-no-re-invocation case; a subagent that never finishes shows up as a repeating heartbeat.
-The rotation defer reads `Instance._rotation` (opened at `arm()` / at the top of `pruneSession`, closed by `endRotation`) rather than any controller state, so it holds regardless of listener registration order — the hub's listener is registered *before* the renew controller's, so reading controller state here spends a wake on the **armed** `turn_end`, a turn early.
+`onEvent` receives every instance event: `_onTurnEnd` **defers** delivery while the target's `activeAgentTaskCount > 0`, `taskNotificationPending`, or `transition.wakeWaits` (keeping the wake and its heartbeat armed), so a wake fires only once the worker's turn ends with no live background subagents and no context rotation in flight; `_onTaskEvent` covers the drain-at-idle-with-no-re-invocation case; a subagent that never finishes shows up as a repeating heartbeat.
+The rotation defer reads the holds on `Instance.transition` (opened at `arm()` / at the top of `pruneSession`) rather than any controller state, so it holds regardless of listener registration order — the hub's listener is registered *before* the renew controller's, so reading controller state here spends a wake on the **armed** `turn_end`, a turn early.
 Cross-instance lookups + `subscription_changed` emission route back through the manager.
 `InstanceManager` delegates the `noteDispatch`/`setIdleTimeout`/`disarmIdleSilently`/`isIdleCaller`/`ownedWakeTargetsOf`/… surface and exposes the live `_idleSubscribers` getter.
 `ownedTreeOf(rootId)` is the transitive version over instance ids (BFS over `ownersOf`, visited set, root excluded), read by the headless completion predicate `InstanceManager.isTreeQuiescent` (see Headless mode).
@@ -143,7 +183,7 @@ That qualifier is READ by all three consuming paths (`_abortQualifier`) and clea
 `prompt()` clears it in the case that check deliberately does not: a wake DID survive, but a new instruction supersedes the abort.
 Clearing at resolve time as well was removed for being indistinguishable from doing nothing — after any consuming path the target's `subscribers` entry is empty, so the next turn start necessarily sees no survivor and clears.
 A caller whose model declares `midTurnSteering:false` (`acceptsMidTurnSteering`) takes neither: its wake is **held** in `_deferredWakes` (caller-keyed) and flushed by `_flushDeferredWakes` at that caller's own next `turn_end` — or on `system`/`steer_settled` when a queued steer drains with no turn to end — re-deferring once more while `caller.steerPending`; a held wake whose target went busy again is marked stale (plain stub + `STALE_WAKE_NOTE`) rather than folded.
-`steerPending` is also a fourth `_onTurnEnd` defer reason on the TARGET side, for the same reason `rotationPending` is: the `turn_end` came from a block-edge stop, not from the worker finishing.
+`steerPending` is also a fourth `_onTurnEnd` defer reason on the TARGET side, for the same reason a rotation is: the `turn_end` came from a block-edge stop, not from the worker finishing.
 See [protocol/mcp.md](../protocol/mcp.md) and [models.md](../models.md#mid-turn-steering-capability).
 No import cycle — nothing in `handlers.ts`'s import graph reaches back to `instances.ts`.
 
@@ -240,7 +280,7 @@ The reseed's own failure gets the same event (stage `reseed`), and wakes a waiti
 **Consequence for readers: "rotated" no longer implies "seeded"** — the reseed is dispatched one or more ticks after the rotation.
 
 **The rotation window.**
-`arm()` calls `inst.beginRotation('renew')` — mid-turn, when the tool is called, well before that turn ends — and every exit path closes it via `_clear(id, {ok})`.
+`arm()` takes the hold (`inst.openRenewal()`) — mid-turn, when the tool is called, well before that turn ends — and every exit path ends it.
 The window lives on the `Instance` (not in either controller) so `IdleSubscriptionHub`'s defer works regardless of listener registration order; `comesUpIdle` is `false` on the success path, where a reseed turn follows by construction, and on an abandonment whose process is gone or being stopped (`staysUp`), which has no finished turn to report.
 Every abandonment — dead proc at either `turn_end`, a `clearContext` throw, the rotate watchdog, `purge()` — declares `comesUpIdle: true` while the process stays up, because no turn is coming at all and the completion event is then the only wake point a waiting conductor will ever get.
 The session's durable facts need no carrying either: title/mode/backend/conducted are keyed by the public id, and the rotation write kicked in `system/init` (`recordRotation` + `retireSegment`, see `src/sessionLineage.ts`) gives the new segment `persistent` and archives the pre-clear one — the same write a typed `/clear` gets.

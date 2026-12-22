@@ -1238,11 +1238,11 @@ export async function renewSession(
     // THE interlock, MCP side. A prune (or rewind) makes prompt()
     // 409 — and this renewal's reseed IS a prompt(), so arming now would clear the
     // context and then lose the summary. A fork does not block prompts
-    // (`rewriteBlocksPrompts`), so it does not refuse a renewal either. MCP
+    // (`blockedBy('renew')`), so it does not refuse a renewal either. MCP
     // surfaces soft-refuse rather than throw. Re-arming a RENEWAL is deliberately
     // still allowed: same instance, same mechanism, so arm() is idempotent and it
     // is not an interleaving.
-    if (r.inst.rotationInFlight === 'prune' || r.inst.rewriteBlocksPrompts) {
+    if (r.inst.transition.blockedBy('renew')) {
       return { ok: false, code: 'SESSION_ROTATING', sessionId: callerId,
         reason: 'a context prune is in progress on this session — retry once it completes, '
           + 'then call renew_session again.' };
@@ -1268,9 +1268,9 @@ export async function renewSession(
     return invalidForm('that sessionId is your own — renew_session({summary}) is the form that renews '
       + 'you, and it takes the summary you wrote. Pass another worker\'s sessionId to ask IT to renew.');
   }
-  // The same interlock, widened to the TARGET. `renewalPending` is what makes "the
-  // worker already has a renewal armed" refuse rather than clobber it.
-  if (inst.rotationInFlight === 'prune' || inst.renewalPending) {
+  // The same interlock, widened to the TARGET: a worker that already has a
+  // renewal armed refuses rather than have it clobbered.
+  if (inst.transition.blockedBy('request-renewal')) {
     return { ok: false, code: 'SESSION_ROTATING', sessionId: inst.sessionId,
       reason: 'a context rotation is already in progress on that worker — retry once it completes.' };
   }
@@ -1338,12 +1338,15 @@ export async function pruneSession(
       reason: 'that sessionId is your own, and a prune respawns the worker it targets — it would kill '
         + 'this process mid-call. To shed your OWN context, call renew_session({summary}).' };
   }
-  // Pre-check the two states Instance.pruneSession throws on, so the conductor
-  // gets a soft refusal with a code instead of an isError — matching the
+  // Pre-check what Instance.pruneSession throws on, so the conductor gets a
+  // soft refusal with a code instead of an isError — matching the
   // renew_session guards above.
-  if (inst.rotationInFlight || inst.mutating) {
+  const held = inst.transition.blockedBy('prune');
+  if (held) {
     return { ok: false, code: 'SESSION_ROTATING', sessionId: inst.sessionId,
-      reason: 'a context rotation is already in progress on that worker — retry once it completes.' };
+      reason: held === 'respawn' || held === 'resume'
+        ? 'that worker is being started again — retry once it is running.'
+        : 'a context rotation is already in progress on that worker — retry once it completes.' };
   }
   if (inst.status === 'turn') {
     return { ok: false, code: 'SESSION_BUSY', sessionId: inst.sessionId, status: inst.status,

@@ -5,12 +5,13 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf, seedSessionJsonl } from './helpers.mjs';
 import { SwitchLauncher } from './switchLauncher.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { settleSessionWrites } from '../src/sessionStore.ts';
-import { localPlace } from '../src/projects.ts';
+import { localPlace, sessionFilePath } from '../src/projects.ts';
 import { addCustomModel } from '../src/appSettings.ts';
 
 const SCENARIO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'scenario-resume-strict.json');
@@ -244,3 +245,92 @@ test('a second renewal armed while the first reseeds is still armed after the fi
   assert.equal(r.status, 409);
   assert.equal(r.body.code, 'SESSION_ROTATING', JSON.stringify(r.body));
 });
+
+const transcript = async (inst) => readFile(sessionFilePath(inst.transcriptPlace, inst.backingSessionId), 'utf8');
+
+// A persistent session whose process has stopped.
+async function stopped() {
+  const r = await resumed();
+  await r.inst.kill({ graceMs: 50 });
+  await quiesceHub(instances._idleHub);
+  return r;
+}
+
+// Invariant: while a stopped session's rewind is still checking, nothing else
+// starts a CLI on the transcript it is about to rewrite.
+for (const [name, again, text] of [
+  ['respawn', (inst) => api(baseUrl, 'POST', `/api/instances/${inst.id}/respawn`, {}), /a relaunch is in progress/],
+  ['resume', (inst, sid) => api(baseUrl, 'POST', '/api/instances', { project: 'p', mode: 'bypassPermissions', resume: sid }), /a relaunch is in flight/],
+]) {
+  test(`a ${name} is refused while a stopped session's rewind is checking`, async () => {
+    const { inst, sid } = await stopped();
+    const held = holdNext(inst, '_fileOrdinalFor');
+    const running = settled(inst.rewindToUserMessage(1, 'p2'));
+    await held.entered;
+    launcher.plan.push({ hold: true });
+    const r = await again(inst, sid);
+    held.open();
+    await running;
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, text);
+  });
+}
+
+// What each rewrite is refused with, leaving no trace: no status frame, and the
+// transcript as it was.
+const REWRITES = [
+  ['rewind', (inst) => inst.rewindToUserMessage(1, 'p2')],
+  ['prune', (inst) => inst.pruneSession({ cutTurnIndex: 1 })],
+];
+
+async function refusedUntouched(inst, start, text) {
+  const before = await transcript(inst);
+  let frames = 0;
+  const count = () => { frames += 1; };
+  inst.on('status', count);
+  const { error } = await settled(start(inst));
+  inst.off('status', count);
+  assert.equal(error?.statusCode, 409, String(error));
+  assert.match(error.message, text);
+  assert.equal(frames, 0);
+  assert.equal(await transcript(inst), before);
+}
+
+// Invariant: nothing rewrites the transcript of a session a respawn is
+// attaching a process to.
+for (const [name, start] of REWRITES) {
+  test(`a ${name} is refused while a respawn is launching`, async () => {
+    const { inst } = await stopped();
+    launcher.plan.push({ hold: true });
+    const held = holdNext(inst, 'launch');
+    const respawning = settled(instances.respawn(inst.id));
+    await held.entered;
+    await refusedUntouched(inst, start, /a relaunch is in progress/);
+    held.open();
+    await respawning;
+  });
+}
+
+// Invariant: nothing rewrites the transcript of a session a resume has claimed,
+// even while the resume is still retiring the old instance.
+for (const [name, start] of REWRITES) {
+  test(`a ${name} is refused while a resume is reclaiming the session`, async () => {
+    const { inst, sid } = await stopped();
+    const orig = instances.remove;
+    const entered = gate();
+    const release = gate();
+    instances.remove = async function (id) {
+      instances.remove = orig;
+      entered.open();
+      await release.opened;
+      return orig.call(this, id);
+    };
+    unhook.push(() => { instances.remove = orig; release.open(); });
+    launcher.plan.push({ hold: true });
+    const resuming = settled(instances.create({ project: 'p', mode: 'bypassPermissions', resume: sid }));
+    await entered.opened;
+    await refusedUntouched(inst, start, /is being resumed/);
+    release.open();
+    await resuming;
+  });
+}

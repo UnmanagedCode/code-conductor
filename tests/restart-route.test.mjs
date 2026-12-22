@@ -10,6 +10,7 @@ import express from 'express';
 import { buildRoutes } from '../src/routes.ts';
 import { httpError } from '../src/httpError.ts';
 import { readResumeManifest, clearResumeManifest } from '../src/resumeManifest.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 async function serve(routeOpts) {
   const app = express();
@@ -105,7 +106,7 @@ test('a second restart while one is in progress is refused 409 MAINTENANCE_IN_PR
 function oneIdleSession(calls) {
   const inst = {
     id: 'i1', sessionId: 's1', project: 'p', proc: {}, status: 'idle', conducted: false,
-    backgroundJobs: [], activeAgentTaskCount: 0, on() {}, off() {},
+    backgroundJobs: [], activeAgentTaskCount: 0, on() {}, off() {}, transition: new SessionTransition(),
     summary: () => ({ project: 'p', sessionId: 's1', cwd: '/w', mode: 'default', status: 'idle' }),
   };
   return {

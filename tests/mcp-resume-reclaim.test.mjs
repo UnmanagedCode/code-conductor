@@ -54,7 +54,7 @@ const SCENARIO_RESUME = path.join(__dirname, 'fixtures', 'scenario-resume.json')
 
 // A registry-entry stand-in — the same idiom as tests/instance-liveness.test.mjs:
 // enough for answersTo() (sessionId/_segments) and for isLiveOrComingUp's own
-// reads (proc, rotationPending, relaunching).
+// reads (proc, transition).
 function stubInstance({ id, sessionId, proc = null }) {
   const inst = Object.create(Instance.prototype);
   inst.id = id;
@@ -284,7 +284,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
     assert.ok(inst.proc, 'its process is untouched');
   });
 
-  for (const window of ['relaunching', 'rotationPending']) {
+  for (const window of ['respawn', 'prune']) {
     test(`R5 a resume during a ${window} relaunch window is refused 409, and the window survives`, async () => {
       // The second double-spawn hole, independent of the corpse: create()'s old
       // guards read `proc` only, while a prune's kill→relaunch and a
@@ -292,7 +292,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
       // coming back. A resume issued inside one really did start two CLIs on
       // one transcript.
       const { project, sessionId, inst } = await settledHusk();
-      const release = hold(inst, window === 'relaunching' ? 'respawn' : 'prune');
+      const release = hold(inst, window);
       try {
         assert.equal(instances.isSessionLive(sessionId), true, 'premise: the window reads live');
         await assert.rejects(

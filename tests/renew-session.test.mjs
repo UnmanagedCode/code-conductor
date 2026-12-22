@@ -857,7 +857,7 @@ test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING
 
     // ── direction 2: prune in flight, then a renewal arrives ─────────────────
     // Hold the window open by hand rather than racing a real prune: the refusal
-    // reads `rotationInFlight`, which is exactly what a live prune sets.
+    // reads `transition.blockedBy`, which answers the same for a live prune.
     const release = hold(rotated, 'prune');
     try {
       const refused = await callTool(srv.baseUrl, 'renew_session', { summary: 'too late' }, { caller: sid1 });
@@ -959,8 +959,7 @@ test('the interlock covers the RESEED window, not just arming', async () => {
     assert.match(rw.body.error, /renewal is in progress/i);
     const fk = await api(srv.baseUrl, 'POST', `/api/instances/${inst.id}/fork`, { userMessageIndex: 0, text: 'go1' });
     assert.equal(fk.status, 409, `fork must be refused mid-reseed: ${JSON.stringify(fk.body)}`);
-    // Same message as prune/rewind now: fork routes through the shared
-    // _assertNoRotationInFlight rather than re-checking the two flags locally.
+    // Same message as prune and rewind: all three ask `blockedBy`.
     assert.match(fk.body.error, /renewal is in progress/i);
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 0 }),
       (e) => e.code === 'SESSION_ROTATING' && e.statusCode === 409);
@@ -972,7 +971,7 @@ test('the interlock covers the RESEED window, not just arming', async () => {
     await waitFor(() => inst.transition.renewing === false);
     // …and once closed, a prune is allowed again — the guard is a window, not a latch.
     assert.equal(inst.transition.wakeWaits, false);
-    assert.doesNotThrow(() => inst._assertNoRotationInFlight());
+    assert.equal(inst.transition.blockedBy('prune'), null);
   } finally {
     await srv.close();
   }
@@ -1132,7 +1131,7 @@ test('a TRANSIENT lineage-flush failure is retried, leaving the store correct an
 });
 
 test('a FAILED reseed wakes its owner instead of stranding it on the heartbeat', async () => {
-  // endRotation closed the hub's window with comesUpIdle:false on the promise that
+  // The settled renewal released the wake with comesUpIdle:false on the promise that
   // a reseed turn was coming. When that promise breaks, the promise has to be
   // retracted: `renew_error` is a UI event on the WORKER's stream and reaches no
   // conductor, so without this the conductor waits out the full watchdog and is

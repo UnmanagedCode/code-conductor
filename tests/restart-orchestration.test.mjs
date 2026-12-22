@@ -15,6 +15,7 @@ import { EventEmitter } from 'node:events';
 import { resumeManifestPath, clearResumeManifest, readResumeManifest, runningRecordPath, writeRunningRecord } from '../src/resumeManifest.ts';
 import { RESTART_ABORTED_LEAD } from '../shared/injectedTurns.ts';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 await freshProjectsRoot();
 const QUIET = { log() {}, warn() {}, error() {} };
@@ -59,7 +60,7 @@ function liveInstance(order, { id, status, conducted = false, project = 'p' }) {
   const listeners = new Set();
   const inst = {
     id, sessionId: `${id}-session`, project, proc: {}, status, conducted, prompts: [],
-    backgroundJobs: [], activeAgentTaskCount: 0,
+    backgroundJobs: [], activeAgentTaskCount: 0, transition: new SessionTransition(),
     on(_ev, fn) { listeners.add(fn); },
     off(_ev, fn) { listeners.delete(fn); },
     async interrupt() {

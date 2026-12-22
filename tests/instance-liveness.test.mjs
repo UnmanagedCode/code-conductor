@@ -33,8 +33,8 @@ import { bootServer, api, waitFor } from './helpers.mjs';
 import { encodeCwd } from '../src/projects.ts';
 
 // A registry-entry stand-in: enough for answersTo() (sessionId/_segments) and
-// for isSessionLive's own reads (proc, rotationPending). _emitUi is stubbed so
-// the real beginRotation/endRotation methods run without a full instance.
+// for isSessionLive's own reads (proc, transition). _emitUi is stubbed so a
+// held state runs without a full instance.
 function stubInstance({ id, sessionId, proc = null }) {
   const inst = Object.create(Instance.prototype);
   inst.id = id;
@@ -58,7 +58,7 @@ test('a resume in flight reads live with NO registry entry at all — _resumingP
   assert.equal(im.isSessionLive('sid-x'), false, 'and it must stop once the resume settles');
 });
 
-test('a prune\'s kill->relaunch window reads live via rotationPending, even though proc is null', () => {
+test('a prune\'s kill->relaunch window reads live, even though proc is null', () => {
   const im = new InstanceManager();
   const inst = stubInstance({ id: 'i1', sessionId: 'sid-y', proc: null });
   im.byId.set('i1', inst);
@@ -97,7 +97,7 @@ test('a registered instance with no proc and no rotation reads NOT live — a ge
   const inst = stubInstance({ id: 'i1', sessionId: 'sid-w', proc: null });
   im.byId.set('i1', inst);
   assert.equal(im.isSessionLive('sid-w'), false,
-    'widening the predicate to bare anyForSession (ignoring proc/rotationPending) would report this worker live');
+    'widening the predicate to bare anyForSession (ignoring proc and a replacement under way) would report this worker live');
 });
 
 test('an unknown sessionId reads not-live', () => {

@@ -3,7 +3,7 @@
 // renewal, a removal, and what may overlap them. Holds no
 // timers and starts or stops nothing.
 import { httpError } from './httpError.ts';
-import type { ModelSwitchState, RewriteKind } from './instanceTypes.ts';
+import type { ModelSwitchState } from './instanceTypes.ts';
 
 // What may arrive for a session that is already going through something.
 export type TransitionOp =
@@ -30,6 +30,12 @@ const REFUSED_BY: Readonly<Record<TransitionOp, readonly Held[]>> = {
 
 // The operations a replacement that is closing no longer refuses.
 const ALLOWED_IN_CLOSING: ReadonlySet<TransitionOp> = new Set(['prompt', 'renew', 'request-renewal', 'change-effort']);
+
+// The questions other modules may ask. Each caller asks one and never combines
+// two.
+export type TransitionQuestions = Pick<SessionTransition,
+  | 'blockedBy' | 'comingBack' | 'deathExpected' | 'exitIgnored' | 'wakeWaits' | 'wakeOwed'
+  | 'renewing' | 'switchPair' | 'leaving' | 'wireFields'>;
 
 // One operation's hold. `end()` acts only while this hold is still the current
 // one, so a late end cannot release a later operation's.
@@ -104,12 +110,14 @@ export class SessionTransition {
 
   // A fork is reading the transcript.
   holdFork(): Hold {
+    this.#admit('fork');
     const hold: Hold = { end: () => { if (this.#forkHold === hold) this.#forkHold = null; } };
     this.#forkHold = hold;
     return hold;
   }
 
   beginRewind(): RewindHold {
+    this.#admit('rewind');
     const rewind: Replacement = { kind: 'rewind', phase: 'preparing' };
     this.#replacement = rewind;
     return {
@@ -123,12 +131,14 @@ export class SessionTransition {
 
   // A prune has no checking phase: it stops the process at once.
   beginPrune(): ReplacementHold {
+    this.#admit('prune');
     const prune: Replacement = { kind: 'prune', phase: 'replacing' };
     this.#replacement = prune;
     return this.#ending(prune);
   }
 
   beginSwitch(pair: ModelSwitchState): SwitchHold {
+    this.#admit('model-switch');
     const sw: Replacement = { kind: 'model-switch', phase: 'replacing', confirmed: false, pair };
     this.#replacement = sw;
     return {
@@ -159,6 +169,7 @@ export class SessionTransition {
 
   // A dead session is being started again.
   beginRespawn(): Hold {
+    this.#admit('respawn');
     const hold: Hold = { end: () => { if (this.#respawn === hold) this.#respawn = null; } };
     this.#respawn = hold;
     return hold;
@@ -178,6 +189,7 @@ export class SessionTransition {
   // renewal; while one is reseeding it is a new one, which the old one's end
   // cannot touch.
   openRenewal(): RenewalHold {
+    this.#admit('renew');
     if (this.#renewal && this.#renewal.phase !== 'reseeding') return this.#renewal.hold;
     const is = (): boolean => this.#renewal?.hold === hold;
     const hold: RenewalHold = {
@@ -202,10 +214,10 @@ export class SessionTransition {
     return this.#replacement?.kind === 'prune' || this.#renewalAwaitsClear();
   }
 
-  // Which rotation is holding the wake, or null.
-  get rotationHeld(): 'renew' | 'prune' | null {
-    if (this.#replacement?.kind === 'prune') return 'prune';
-    return this.#renewalAwaitsClear() ? 'renew' : null;
+  // Whether this session's next turn end, or the end of what it is going
+  // through, still has an owner's wake to deliver: it is not gone for good.
+  get wakeOwed(): boolean {
+    return this.#respawn !== null || this.#replacement !== null || this.#forkHold !== null || this.#renewalAwaitsClear();
   }
 
   #renewalAwaitsClear(): boolean { return this.#renewal !== null && this.#renewal.phase !== 'reseeding'; }
@@ -228,12 +240,23 @@ export class SessionTransition {
     return REFUSED_BY[op].find((h) => this.#holds(h, closingAllows)) ?? null;
   }
 
-  // The transcript rewrite held here, in `Instance.mutating`'s spelling.
-  get rewriteHeld(): RewriteKind | null {
-    if (this.#forkHold) return 'fork';
-    const replacement = this.#replacement;
-    if (!replacement || replacement.phase === 'closing') return null;
-    return replacement.kind === 'model-switch' ? 'model_switch' : replacement.kind;
+  // What a session's summary says about this. `rewriteBlocksPrompts` is carried
+  // because a relaunched CLI's `idle` lands while the hold is still in place, so
+  // clients gate Send on the field, not on `idle`. A fork blocks no prompt: it
+  // copies from one complete-line snapshot of the file, and a prompt's lines are
+  // appended after the clicked prompt's, so they can never reach the copy
+  // (forkAtUserMessage). A restart model switch blocks for its whole run, grace
+  // window included: a prompt there would start a turn on a model not yet
+  // confirmed.
+  wireFields(): { modelSwitch: ModelSwitchState | null; rewriteBlocksPrompts: boolean } {
+    return { modelSwitch: this.switchPair, rewriteBlocksPrompts: this.blockedBy('prompt') !== null };
+  }
+
+  // Every caller asks `blockedBy` first with no await in between, so a refusal
+  // here is a programming error.
+  #admit(op: TransitionOp): void {
+    const held = this.blockedBy(op);
+    if (held) throw new Error(`SessionTransition: ${op} begun while ${held} holds the session`);
   }
 
   #holds(held: Held, closingAllows: boolean): boolean {
@@ -250,6 +273,23 @@ export class SessionTransition {
       default: return false;
     }
   }
+}
+
+export const RELAUNCH_IN_PROGRESS = 'a relaunch is in progress on this session — retry once it settles';
+export function beingResumed(sessionId: string | null): string {
+  return `session ${sessionId} is being resumed — retry once that settles`;
+}
+
+// The thrown refusal of a rewrite or a fork that `held` is in the way of.
+// `busy` is the operation's own wording for another rewrite or fork.
+export function rewriteRefusedError(held: Held, sessionId: string | null, busy: string): Error {
+  if (held === 'prune' || held === 'renewal') {
+    return httpError(409, `a context ${held} is in progress on this session — retry once it completes`,
+      { code: 'SESSION_ROTATING' });
+  }
+  if (held === 'respawn') return httpError(409, RELAUNCH_IN_PROGRESS);
+  if (held === 'resume') return httpError(409, beingResumed(sessionId));
+  return httpError(409, busy);
 }
 
 // The refusal of a launch, or a rewrite ahead of one, for a session that is

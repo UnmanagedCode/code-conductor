@@ -8,6 +8,7 @@ import { recordRotation, revertRotation, retireSegment } from '../sessionLineage
 import { pruneSessionToNewId, INPUT_MODES } from '../sessionPrune.ts';
 import { QuestionAnswerCorrelator } from '../questionAnswerStamp.ts';
 import { httpError } from '../httpError.ts';
+import { rewriteRefusedError } from '../sessionTransition.ts';
 
 // Prune this session's context: write a stubbed COPY of the jsonl under a
 // fresh BACKING id, then respawn this SAME instance against it. Mechanically a
@@ -27,16 +28,13 @@ import { httpError } from '../httpError.ts';
 // controller, every worker's `/mcp/<sessionId>` MCP URL and every id a
 // conductor holds stay valid with no migration.
 export async function pruneSession(this: Instance, { cutTurnIndex, keepLatestTurns, pruneThinking = false, inputMode = 'truncate' }: { cutTurnIndex?: unknown; keepLatestTurns?: unknown; pruneThinking?: unknown; inputMode?: unknown } = {}): Promise<Record<string, unknown>> {
-  // THE interlock. A prune's hold makes prompt()
-  // 409 — and a renewal's reseed IS a prompt(). Interleaving them would clear the
-  // context and then lose the summary. Refuse instead of auditing interleavings
-  // after the fact. Checked before the rewrite guard so the more specific
-  // reason wins. This is the REST/internal path, so a throw is the convention
-  // here (matching setModel's SESSION_BUSY).
-  this._assertNoRotationInFlight();
-  if (this.mutating) {
-    throw httpError(409, 'another rewind/fork/prune is in progress');
-  }
+  // THE interlock. A prune's hold makes prompt() 409 — and a renewal's reseed
+  // IS a prompt(). Interleaving them would clear the context and then lose the
+  // summary. Refuse instead of auditing interleavings after the fact. This is
+  // the REST/internal path, so a throw is the convention here (matching
+  // setModel's SESSION_BUSY).
+  const held = this.transition.blockedBy('prune');
+  if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork/prune is in progress');
   const backingId = this.backingSessionId;
   if (!backingId) {
     throw httpError(400, 'no sessionId — instance has not yet received a turn');

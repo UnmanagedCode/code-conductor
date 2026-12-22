@@ -173,7 +173,7 @@ describe('pristine conductors', () => {
     await waitFor(() => P.inst.status === 'exited' || P.inst.status === 'crashed');
     assert.equal(instances.get(P.id), P.inst, 'fixture check: the persisted instance stays in the manager');
     assert.equal(P.inst.pristine, true, 'fixture check: still pristine');
-    assert.equal(P.inst.relaunching, false, 'fixture check: not relaunching');
+    assert.equal(P.inst.transition.comingBack, false, 'fixture check: not relaunching');
     const p = await api(baseUrl, 'GET', `/api/sessions/${P.sid}/pristine`);
     assert.equal(p.status, 404, JSON.stringify(p.body));
     assert.equal(p.body.code, 'NOT_PRISTINE');

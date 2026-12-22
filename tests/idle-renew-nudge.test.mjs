@@ -13,6 +13,8 @@ import { IdleRenewNudgeController, IDLE_NUDGE_SWEEP_MS } from '../src/idleRenewN
 import { IDLE_NUDGE_MARKER, parseIdleRenewNudge, PROMPT_CACHE_TTL_MINUTES } from '../shared/idleRenewNudge.ts';
 import { bootServer, api, waitFor } from './helpers.mjs';
 import { getTurnMarks, settleSessionWrites } from '../src/sessionStore.ts';
+import { hold } from './transitionHolds.mjs';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 const MIN = 60_000;
 const THRESHOLD = 55;
@@ -20,7 +22,7 @@ const THRESHOLD = 55;
 function stubInst(over = {}) {
   const inst = {
     project: '.conduct', conducted: false, proc: {}, status: 'idle', pristine: false,
-    rotationPending: false, renewalPending: false, relaunching: false, rewriteBlocksPrompts: false,
+    transition: new SessionTransition(),
     steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false,
     autoStoppedForOverage: false, autoResumeAt: null, _overageQueue: [], lastTurnEndWasNudgeChain: false,
     overageUntil: 0,
@@ -159,7 +161,7 @@ test('an overage signal spends the stretch without a nudge', async (t) => {
 test('a transiently busy conductor is retried, not spent', async (t) => {
   const rows = {
     'mid-turn': { status: 'turn' },
-    'rotationPending': { rotationPending: true },
+    'a rotation': 'prune',
     'steerPending': { steerPending: true },
     'active subagents': { activeAgentTaskCount: 1 },
   };
@@ -169,11 +171,16 @@ test('a transiently busy conductor is retried, not spent', async (t) => {
       const inst = r.add('c1');
       r.turnEnd('c1');
       r.advance(THRESHOLD * MIN);
-      const saved = Object.fromEntries(Object.keys(busy).map(k => [k, inst[k]]));
-      Object.assign(inst, busy);
+      let release;
+      if (typeof busy === 'string') release = hold(inst, busy);
+      else {
+        const saved = Object.fromEntries(Object.keys(busy).map(k => [k, inst[k]]));
+        Object.assign(inst, busy);
+        release = () => Object.assign(inst, saved);
+      }
       r.ctl.tick();
       assert.equal(inst.sent.length, 0);
-      Object.assign(inst, saved);
+      release();
       r.advance(MIN);
       r.ctl.tick();
       assert.equal(inst.sent.length, 1);
@@ -264,18 +271,20 @@ test('no nudge while suspended; it fires after resume', () => {
   assert.equal(inst.sent.length, 1);
 });
 
-// INVARIANT: a relaunch (no proc, exited, relaunching) keeps an unspent stretch,
+// INVARIANT: a relaunch (no proc, exited, a respawn held) keeps an unspent stretch,
 // which fires once the relaunch lands.
 test('a stretch survives a relaunch window and fires after it completes', () => {
   const r = rig();
   const inst = r.add('c1');
   r.turnEnd('c1');
   r.advance(THRESHOLD * MIN);
-  Object.assign(inst, { proc: null, status: 'exited', relaunching: true });
+  Object.assign(inst, { proc: null, status: 'exited' });
+  const relaunched = hold(inst, 'respawn');
   r.ctl.tick();
   assert.equal(inst.sent.length, 0, 'no send mid-relaunch');
   assert.equal(r.timers.live().length, 1, 'the stretch is still unspent, so the sweep keeps running');
-  Object.assign(inst, { proc: {}, status: 'idle', relaunching: false });
+  Object.assign(inst, { proc: {}, status: 'idle' });
+  relaunched();
   r.advance(MIN);
   r.ctl.tick();
   assert.equal(inst.sent.length, 1);

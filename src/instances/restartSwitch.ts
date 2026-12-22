@@ -17,6 +17,7 @@ import { resolveOnPath } from '../systems/fuse/tierTable.ts';
 import type { Platform } from '../platform/index.ts';
 import { httpError } from '../httpError.ts';
 import type { SwitchHold } from '../sessionTransition.ts';
+import { rewriteRefusedError } from '../sessionTransition.ts';
 
 // `code` of the error a relaunch that was never confirmed rejects with.
 export const RELAUNCH_FAILED = 'RELAUNCH_FAILED';
@@ -121,10 +122,8 @@ export async function switchModel(this: Instance, { model, backend, effort }: { 
 // Every check runs and the switch's hold is claimed with no await in between
 // (fork's discipline), so two frames cannot both start a restart.
 export function _beginRestartSwitch(this: Instance, { model, backend, effort }: { model: string; backend: string; effort: string | null }): { restart: boolean } {
-  this._assertNoRotationInFlight();
-  if (this.mutating) {
-    throw httpError(409, 'another rewind/fork/prune/model switch is in progress');
-  }
+  const held = this.transition.blockedBy('model-switch');
+  if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork/prune/model switch is in progress');
   if (!this.proc) throw httpError(409, 'not running');
   const busy = (why: string): Error => httpError(409, `cannot switch model ${why} — switching restarts the session`,
     { code: 'SESSION_BUSY' });

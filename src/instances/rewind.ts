@@ -16,6 +16,7 @@ import { completeLinesOf, forkSessionAtUserMessage, forkSessionWhole, truncateSe
 import { currentSegmentScope, measureSegmentEchoOffset, type SeqEvent } from '../eventArchive.ts';
 import { httpError } from '../httpError.ts';
 import { errCode } from '../../shared/basics.ts';
+import { rewriteRefusedError } from '../sessionTransition.ts';
 
 // How long a fork waits for the clicked prompt's line to reach the transcript
 // (Instance.forkAtUserMessage), and how often it re-checks the file's size.
@@ -82,10 +83,8 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
   // Same interlock as pruneSession, for the same reason: a rewind kills the proc
   // and rewrites the transcript, so one landing inside a renewal's reseed window
   // makes the reseed 409 and loses the handoff summary.
-  this._assertNoRotationInFlight();
-  if (this.mutating) {
-    throw httpError(409, 'another rewind/fork is in progress');
-  }
+  const held = this.transition.blockedBy('rewind');
+  if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork is in progress');
   const backingId = this.backingSessionId;
   if (!backingId) {
     throw httpError(400, 'no sessionId — instance has not yet received a turn');
@@ -180,10 +179,8 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
 // model-switch re-anchor runs after the commit, so nothing else needs undoing.
 // A failure after the commit gets no fail-safe, as with rewind.
 export async function rewindAcrossRenewal(this: Instance, label: string): Promise<{ droppedText: null }> {
-  this._assertNoRotationInFlight();
-  if (this.mutating) {
-    throw httpError(409, 'another rewind/fork/prune is in progress');
-  }
+  const held = this.transition.blockedBy('rewind');
+  if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork/prune is in progress');
   const liveId = this.backingSessionId;
   const publicId = this.sessionId;
   if (!liveId || !publicId) {

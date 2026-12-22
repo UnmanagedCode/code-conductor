@@ -21,6 +21,7 @@ import { buildIdleRenewNudge, PROMPT_CACHE_TTL_MINUTES } from '../shared/idleRen
 import type { UiEvent } from '../shared/uiEvent.ts';
 import { renewalDeferredBy } from './sessionRenew.ts';
 import { isDeadStatus } from './instanceStatus.ts';
+import type { TransitionQuestions } from './sessionTransition.ts';
 
 export const IDLE_NUDGE_SWEEP_MS = 30_000;
 const MINUTE_MS = 60_000;
@@ -32,10 +33,7 @@ export interface NudgeInstance {
   readonly proc: unknown;
   readonly status: string;
   readonly pristine: boolean;
-  readonly rotationPending: boolean;
-  readonly renewalPending: boolean;
-  readonly relaunching: boolean;
-  readonly rewriteBlocksPrompts: boolean;
+  readonly transition: TransitionQuestions;
   readonly steerPending: boolean;
   readonly activeAgentTaskCount: number;
   readonly taskNotificationPending: boolean;
@@ -99,7 +97,7 @@ export class IdleRenewNudgeController {
       // Before the drop: a relaunch (model switch, crash respawn) passes through
       // no proc and a dead status on the same Instance, and the stretch it keeps
       // is still owed its nudge once the relaunch lands.
-      if (inst.relaunching) continue;
+      if (inst.transition.comingBack) continue;
       if (!inst.proc || isDeadStatus(inst.status)) { this.#stretches.delete(id); continue; }
       // Overage before the busy check: a queued overage message also reads as
       // busy (renewalDeferredBy), but it means the cache is already cold.
@@ -136,8 +134,8 @@ export class IdleRenewNudgeController {
   // the CLI will re-invoke the session for (subagents, a task notification)
   // ends in a real turn, which restarts the stretch anyway.
   #busy(inst: NudgeInstance): boolean {
-    return inst.status !== 'idle' || inst.pristine || inst.rotationPending || inst.renewalPending
-      || inst.relaunching || inst.rewriteBlocksPrompts || inst.steerPending
+    return inst.status !== 'idle' || inst.pristine || inst.transition.blockedBy('request-renewal') !== null
+      || inst.steerPending
       || renewalDeferredBy(inst) !== null;
   }
 

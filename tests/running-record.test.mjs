@@ -13,6 +13,7 @@ import { createRunningRecorder, cliRows, START_TIME_ATTEMPTS } from '../src/runn
 import { hostPlatform } from '../src/platform/index.ts';
 import { captureResumeFacts, buildResumeEntries, finishDrain } from '../src/resumeRestart.ts';
 import { readRunningRecord, readResumeManifest, runningRecordPath, clearResumeManifest, writeRunningRecord } from '../src/resumeManifest.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASIC = path.join(__dirname, 'fixtures', 'scenario-basic.json');
@@ -92,7 +93,7 @@ function fakeManager() {
 function fakeInst(n) {
   return {
     id: `i${n}`, sessionId: `s${n}`, proc: {}, pid: null, status: 'idle', conducted: false, pristine: false,
-    backgroundJobs: [], activeAgentTaskCount: 0, project: 'p',
+    backgroundJobs: [], activeAgentTaskCount: 0, project: 'p', transition: new SessionTransition(),
     summary: () => ({ project: 'p', sessionId: `s${n}`, cwd: '/w', mode: 'plan' }),
   };
 }

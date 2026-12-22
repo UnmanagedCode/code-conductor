@@ -84,10 +84,10 @@ async function seedSession({ ctx, projectName, sid, lines = sessionLines() }) {
 }
 
 // Spawn a worker resumed from a seeded transcript and wait for it to settle.
-async function liveWorker(ctx, { projectName, sid, lines }) {
+async function liveWorker(ctx, { projectName, sid, lines, persistent }) {
   const { sessionDir } = await seedSession({ ctx, projectName, sid, lines });
   const r = await api(ctx.baseUrl, 'POST', '/api/instances', {
-    project: projectName, mode: 'bypassPermissions', resume: sid,
+    project: projectName, mode: 'bypassPermissions', resume: sid, persistent,
   });
   const id = r.body.id;
   await waitFor(() => ctx.instances.get(id).status === 'idle');
@@ -306,5 +306,76 @@ test('prune_session rejects bad arguments without touching the subprocess', asyn
       assert.match(r.content[0].text, pattern);
     }
     assert.equal(inst.proc, procBefore, 'a rejected request must not touch the subprocess');
+  } finally { await ctx.close(); }
+});
+
+// Holds `target[method]` after the real call has run, so the hold it runs under
+// is still taken while the new process is already attached.
+function holdAfter(target, method) {
+  let open, enter;
+  const opened = new Promise((r) => { open = r; });
+  const entered = new Promise((r) => { enter = r; });
+  const orig = target[method];
+  target[method] = async function held(...args) {
+    target[method] = orig;
+    const result = await orig.apply(this, args);
+    enter();
+    await opened;
+    return result;
+  };
+  return { open, entered };
+}
+
+async function refusal(ctx, sid, reason) {
+  const r = await rawCall(ctx.baseUrl, 'prune_session', { sessionId: sid });
+  assert.equal(r.isError ?? false, false, r.content?.[0]?.text);
+  const res = JSON.parse(r.content[0].text);
+  assert.equal(res.code, 'SESSION_ROTATING', JSON.stringify(res));
+  assert.match(res.reason, reason);
+}
+
+// Invariant: a prune of a worker whose renewal is being reseeded is a soft
+// refusal, like one in any other phase of a rotation.
+test('prune_session refuses softly while a renewal is reseeding', async () => {
+  const ctx = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const sid = 'bbbbbbb6-2222-3333-4444-555555555555';
+    const { inst } = await liveWorker(ctx, { projectName: 'mp6', sid });
+    const renewal = inst.openRenewal();
+    renewal.clearing();
+    renewal.reseeding();
+    await refusal(ctx, sid, /context rotation is already in progress/);
+    renewal.end();
+  } finally { await ctx.close(); }
+});
+
+// Invariant: a prune of a worker that is still being started is refused softly,
+// with a reason saying so.
+test('prune_session refuses softly while a respawn is still launching', async () => {
+  const ctx = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const sid = 'bbbbbbb7-2222-3333-4444-555555555555';
+    const { inst } = await liveWorker(ctx, { projectName: 'mp7', sid, persistent: true });
+    await inst.kill({ graceMs: 200 });
+    const held = holdAfter(inst, 'launch');
+    const respawning = ctx.instances.respawn(inst.id);
+    await held.entered;
+    try {
+      await refusal(ctx, sid, /being started again/);
+    } finally { held.open(); await respawning; }
+  } finally { await ctx.close(); }
+});
+
+test('prune_session refuses softly while a resume is still launching', async () => {
+  const ctx = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const sid = 'bbbbbbb8-2222-3333-4444-555555555555';
+    await seedSession({ ctx, projectName: 'mp8', sid });
+    const held = holdAfter(ctx.instances, '_doCreateResolved');
+    const resuming = ctx.instances.create({ project: 'mp8', mode: 'bypassPermissions', resume: sid });
+    await held.entered;
+    try {
+      await refusal(ctx, sid, /being started again/);
+    } finally { held.open(); await resuming; }
   } finally { await ctx.close(); }
 });

@@ -415,7 +415,7 @@ export class IdleSubscriptionHub {
     // Instance.queueSteerAfterStop). The turn_end being observed is the one the
     // stop produced: the worker was CUT OFF to deliver the steer, it did not
     // finish, so spending the wake here would wake the conductor a turn early.
-    // Same shape and same reason as rotationPending — the flag lives on the
+    // Same shape and same reason as a rotation's defer — the flag lives on the
     // Instance and is set in the send_prompt handler before the abort is even
     // armed, so this defer is independent of listener registration order.
     if (this.targetDefers(target)) return;
@@ -430,7 +430,7 @@ export class IdleSubscriptionHub {
   // headless completion predicate (InstanceManager.isTreeQuiescent).
   targetDefers(target: InstanceLike): boolean {
     return target.activeAgentTaskCount > 0 || target.taskNotificationPending
-      || target.rotationPending || target.steerPending;
+      || target.transition.wakeWaits || target.steerPending;
   }
 
   // Is `x` still waiting on work — will something still open a turn on it, or is
@@ -600,7 +600,7 @@ export class IdleSubscriptionHub {
   // session comes up IDLE with no turn — a prune, where this event is the only wake
   // point that will ever arrive. A renewal declares comesUpIdle:false: its reseed
   // turn follows by construction, and that turn's turn_end (no longer deferred,
-  // since rotationPending is false by the time this fires) delivers instead.
+  // since the renewal holds no wake by the time this fires) delivers instead.
   //
   // Declared by the mechanism rather than read off `inst.status`, because status is
   // still 'idle' at this moment for BOTH mechanisms — microseconds before a
@@ -879,9 +879,9 @@ export class IdleSubscriptionHub {
   }
 
   // Is this target past every possible wake point — no subprocess AND nothing in
-  // flight that will bring one back? A live instance in the kill→relaunch gap of a
-  // prune/rewind/respawn, or holding `mutating` around a destructive rewrite,
-  // explicitly is NOT: its wake is still owed.
+  // flight that will bring one back? An instance whose wake is still owed
+  // (`SessionTransition.wakeOwed`: a relaunch gap, a rewrite, a fork, a renewal
+  // not yet cleared) explicitly is NOT.
   //
   // The absent-instance case is defensive totality, not a behaviour choice: the
   // one `byId.delete`, in InstanceManager._forget, calls `_purgeIdleFor` in the
@@ -893,7 +893,7 @@ export class IdleSubscriptionHub {
   _goneForGood(targetInstanceId: string): boolean {
     const t = this.manager.byId.get(targetInstanceId);
     if (t?.proc) return false;
-    return !t?.relaunching && !t?.rotationPending && !t?.mutating;
+    return !t?.transition.wakeOwed;
   }
 
   // Remove one armed entry (clearing its heartbeat) and tidy the maps behind it.
@@ -1073,7 +1073,7 @@ export class IdleSubscriptionHub {
     // synchronously, because it belongs to this wake (see noteRenewalDeclined).
     // …and a recipient whose rewrite (rewind, prune, model switch) makes prompt()
     // refuse is held the same way, released by onPromptsUnblocked.
-    if ((caller.status === 'turn' && caller.acceptsMidTurnSteering === false) || caller.rewriteBlocksPrompts) {
+    if ((caller.status === 'turn' && caller.acceptsMidTurnSteering === false) || caller.transition.blockedBy('prompt')) {
       const queue = this._deferredWakes.get(callerInstanceId) ?? [];
       queue.push({ targetInstanceId, opts, note: this._takeDecline(targetInstanceId, callerInstanceId) });
       this._deferredWakes.set(callerInstanceId, queue);
