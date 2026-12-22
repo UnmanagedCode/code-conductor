@@ -25,7 +25,7 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { api, waitFor } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -196,8 +196,9 @@ describe('a worker inside a FUSE-union chroot: marking and the bootstrap chain',
   //   1. AN UNMARKED PROBE READS THE ORCHESTRATOR'S OWN BYTES at `/bin/sh`, at
   //      the `setpriv` binary and at a `/usr/bin` entry, with no `deny` row for
   //      any of them.
-  //   2. SO DOES A MARKED ONE at both spellings of `bash`, the one program under
-  //      those directories the CLI itself looks for (`shellPins`).
+  //   2. SO DOES A MARKED ONE at each conventional spelling of `bash` this host
+  //      has, the one program under those directories the CLI itself looks for
+  //      (`shellPins`).
   //   3. AND THE CONTRAST, which is the non-vacuity of both: the three paths of
   //      (1) to a MARKED caller are NOT the orchestrator's. Nothing pins them,
   //      so at `mirrorRoot: '/'` they resolve `project` — the remote tier, which
@@ -253,7 +254,9 @@ describe('a worker inside a FUSE-union chroot: marking and the bootstrap chain',
           `${bin} produced a deny row for an unmarked caller`);
 
       // (2) THE SHELL THE CLI LOOKS FOR, to a MARKED caller.
-      for (const bin of ['/bin/bash', '/usr/bin/bash']) {
+      const shells = ['/bin/bash', '/usr/bin/bash'].filter(p => existsSync(p));
+      assert.ok(shells.length > 0, 'this host has a bash at neither spelling, so there is nothing to compare');
+      for (const bin of shells) {
         const r = await markedCmp(bin);
         assert.equal(r.ok, true,
           `a MARKED caller did not get the orchestrator's own ${bin} at a wide mirror root, so the `

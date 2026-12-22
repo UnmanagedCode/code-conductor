@@ -19,14 +19,14 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { bootServer, api, freshProjectsRoot, rmrf, waitFor, seedSessionJsonl } from './helpers.mjs';
 import { InProcessClaudeLauncher } from './inProcessLauncher.mjs';
-import { bindRemoteSystem, seedRepo } from './remoteSystem.mjs';
+import { bindRemoteSystem, git, seedRepo } from './remoteSystem.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { adoptProject, orchStoreRoot} from '../src/projects.ts';
 import * as projects from '../src/projects.ts';
 import { rotate } from './segmentChain.mjs';
 import { sessionTmpDir, sweepSessionTmpDirs } from '../src/instances.ts';
-import { resolveTierEntry } from '../src/systems/fuse/tierTable.ts';
-import { attachmentsDir } from '../src/worktrees.ts';
+import { resolveOnPath, resolveTierEntry } from '../src/systems/fuse/tierTable.ts';
+import { attachmentsDir, registeredWorktreeNames } from '../src/worktrees.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
 import { addBackend, addCustomModel, setTaskToolsEnabled, setAutoBackground } from '../src/appSettings.ts';
 import { composeProjectConventionsDoc } from '../src/projectClaudeMd.ts';
@@ -34,6 +34,32 @@ import { composeProjectConventionsDoc } from '../src/projectClaudeMd.ts';
 const SCENARIO = new URL('./fixtures/scenario-instance.json', import.meta.url).pathname;
 
 const exists = (p) => fs.access(p).then(() => true, () => false);
+
+// PATH without `cmd` and with everything else still on it, whether or not this
+// machine has `cmd` installed. A directory holding one is replaced, in place, by
+// a scratch directory of links to its other entries: dropping the directory
+// would take `sudo`, `git` and the rest along, and a spawn would then be refused
+// for one of those instead of for `cmd`.
+async function withPathWithout(cmd, fn) {
+  const saved = process.env.PATH;
+  const dirs = [];
+  for (const dir of (saved ?? '').split(path.delimiter)) {
+    if (!dir) continue;
+    if (!(await exists(path.join(dir, cmd)))) { dirs.push(dir); continue; }
+    const links = await mkdtemp('cc-path-without-');
+    for (const name of await fs.readdir(dir))
+      if (name !== cmd) await fs.symlink(path.join(dir, name), path.join(links, name));
+    dirs.push(links);
+  }
+  process.env.PATH = dirs.join(path.delimiter);
+  try {
+    assert.equal(resolveOnPath(cmd), '', `premise: ${cmd} is still on PATH`);
+    return await fn();
+  } finally {
+    if (saved === undefined) delete process.env.PATH;
+    else process.env.PATH = saved;
+  }
+}
 
 // Run a command string the way the CLI's Bash tool runs one: through a shell,
 // on cc's machine. For a redirected session that string IS the forwarder
@@ -916,23 +942,6 @@ describe('a worker session on a system serving many targets', () => {
 // Nothing is mounted here — the refusal fires in `_doCreateResolved`, above
 // `new Instance(…)` and long before any FUSE preflight — so this costs a
 // process-launcher boot and no sudo.
-// PATH stripped of `cmd`, by the SAME predicate `resolveOnPath` uses, so a case
-// below genuinely fails to resolve it whether or not the machine running the
-// suite has it installed. Filtering the entries that hold one — rather than
-// emptying PATH — keeps everything else on it reachable.
-async function withPathWithout(cmd, fn) {
-  const saved = process.env.PATH;
-  process.env.PATH = (saved ?? '').split(path.delimiter).filter((dir) => {
-    if (!dir) return false;
-    try { accessSync(path.join(dir, cmd), fsc.X_OK); return false; }
-    catch { return true; }
-  }).join(path.delimiter);
-  try { return await fn(); } finally {
-    if (saved === undefined) delete process.env.PATH;
-    else process.env.PATH = saved;
-  }
-}
-
 describe('a union-bound spawn whose launcher does not resolve', () => {
   let ctx, baseUrl, instances, home, remote, tree;
 
@@ -1094,6 +1103,63 @@ describe('a union-bound spawn whose launcher does not resolve', () => {
       },
     ));
     assert.equal(instances.list().length, before, 'a refused create left an instance behind');
+  });
+});
+
+// THE OTHER SIDE OF THE PLACEMENT: the shell refusal needs nothing from the
+// worktree, so it runs before one is created.
+//
+// THE LAUNCHER IS INJECTED, for the reason given on the RESUME describe below:
+// the refusal needs `inProcess` false, and the retry has to spawn without a
+// mount, so it runs under the exemption. What the retry measures is that the
+// name is free.
+describe('a spawn into a NEW worktree on a machine with no bash', () => {
+  let ctx, instances, launcher, home, remote, tree;
+
+  before(async () => {
+    launcher = new InProcessClaudeLauncher();
+    ctx = await bootServer({ scenarioPath: SCENARIO, claudeLauncher: launcher });
+    ({ instances } = ctx);
+  });
+  after(async () => { await ctx.close(); });
+
+  beforeEach(async () => {
+    ({ home } = await freshProjectsRoot());
+    remote = await bindRemoteSystem();
+    tree = await seedRepo(path.join(remote.root, 'app'));
+    assert.equal((await adoptProject('app', tree, { system: remote.id })).ok, true);
+  });
+
+  afterEach(async () => {
+    launcher.inProcess = true;
+    await ctx.instances.shutdown();
+    disposeSystemHandles();
+    await rmrf(home);
+  });
+
+  const worktreeState = async () => ({
+    checkouts: (await git(tree, 'worktree', 'list', '--porcelain')).stdout,
+    branches: (await git(tree, 'branch', '--list')).stdout,
+    records: await registeredWorktreeNames('app'),
+  });
+
+  // PINS: a spawn refused FUSE_SHELL_UNRESOLVED creates no worktree checkout, no
+  // branch and no store record, so the same request succeeds once bash is there.
+  test('is refused before the worktree exists, and the same name works once bash is back', async () => {
+    const request = { project: 'app', worktree: true, name: 'leaktest', mode: 'bypassPermissions' };
+    const before = await worktreeState();
+    launcher.inProcess = false;
+    await withPathWithout('bash', () => assert.rejects(
+      async () => instances.create(request),
+      (e) => { assert.equal(e.code, 'FUSE_SHELL_UNRESOLVED', `${e.code}: ${e.message}`); return true; },
+    ));
+    assert.deepEqual(await worktreeState(), before, 'the refused spawn left part of a worktree behind');
+
+    launcher.inProcess = true;
+    const inst = await instances.create(request);
+    assert.deepEqual(await registeredWorktreeNames('app'), [inst.worktree.worktreeName]);
+    assert.notEqual((await worktreeState()).branches, before.branches,
+      'control: a worktree that IS created shows up in this comparison');
   });
 });
 
