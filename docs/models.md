@@ -180,7 +180,8 @@ The consequences of being a substitution backend:
   - **Cancelled** — a kill landing on the relaunch inside the window (a Terminate)
     is the user's stop: the record is rewritten to the old pair, the ledger entry
     carries `cancelled: true` (no `error`), the session stays stopped (no
-    re-resume) and `modelSwitchFailure` stays null — no failure chip.
+    re-resume) and `modelSwitchFailure` stays null — no failure chip. Removing
+    the session mid-switch is cancelled the same way.
   - `_relaunching` is held for the whole run, released in `finally` with
     `_mutating`: the session stays live for `isSessionLive` (a resume cannot
     reclaim the instance), an exit delivers no EXITED wake to an owner, and REST

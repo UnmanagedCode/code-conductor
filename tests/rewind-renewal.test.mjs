@@ -356,3 +356,19 @@ test('the undo logs session exit + resume with cause rewind', async () => {
   });
   assert.deepEqual(seen, [['exit'], ['launch', 'resume', 'rewind']]);
 });
+
+// The removal marks the session while the undo is still reading the chain.
+test('a session removed while an undo is checking keeps both transcripts and its chain', async () => {
+  const { P, N, segments } = managedChain('rm', { persistent: true });
+  const { inst, publicId } = await resumeChain(segments, { persistent: true });
+  const files = async () => [await fileBytes(P), await fileBytes(N)];
+  const bytes = await files();
+  const chain = await storeChain(publicId);
+  const undoing = inst.rewindAcrossRenewal(N).then(() => null, (e) => e);
+  await instances.remove(inst.id);
+  const error = await undoing;
+  assert.equal(error?.code, 'SESSION_REMOVED');
+  assert.equal(inst.proc, null, 'no process behind the removal');
+  assert.deepEqual(await files(), bytes);
+  assert.deepEqual(await storeChain(publicId), chain);
+});

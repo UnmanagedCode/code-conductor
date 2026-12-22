@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
-import { promises as fsp, mkdirSync, createWriteStream, writeFileSync, rmSync } from 'node:fs';
+import { promises as fsp, mkdirSync, createWriteStream, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Parser, QuiescenceScan, isOuterUserEcho, snapStartToQuiescent, firstQuiescentAtOrAfter, lastQuiescentAtOrBefore } from './parser.ts';
 import { RetiredPagers } from './retiredPagers.ts';
@@ -102,7 +102,8 @@ import * as restartSwitch from './instances/restartSwitch.ts';
 import { assertBackendLaunchResolvable } from './instances/restartSwitch.ts';
 import { wireInstance } from './instances/managerWiring.ts';
 import { buildSpawnArgs, buildSpawnEnvironment } from './instances/spawnCommand.ts';
-import { sessionTmpDir } from './instances/sessionTmp.ts';
+import { removeSessionDirs } from './instances/sessionTmp.ts';
+import { SessionTransition, sessionRemovedError } from './sessionTransition.ts';
 import * as prune from './instances/prune.ts';
 import { attachRemote } from './instances/remoteAttach.ts';
 import { segmentsOf } from './instances/segments.ts';
@@ -696,6 +697,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // collision misreport as "a context renewal is in progress" and would wire
   // an unrelated wake path these operations were never meant to arm.
   _relaunching: boolean = false;
+  readonly transition = new SessionTransition();
   // The pending context chip (see src/contextChip.ts): dropped when the session
   // really ends — a dead status outside a relaunch window — and kept across one.
   readonly contextChip = new ContextChipSlot(c => this.emit('chip', c));
@@ -965,6 +967,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // false finish provided the CLI opens a held turn within PARKED_BACKSTOP_MS
   // of the `result` — the premise the backstop rests on.
   _queuedPromptPending: boolean = false;
+  // prompt() calls still saving their attachments: each is a turn on its way
+  // that `status` does not show yet.
+  _preparingPrompts = 0;
   // True once this process has ended a turn (a top-level `result`) and no turn
   // has started since. It gates the start of a turn the CLI opens on its own
   // (a queued prompt, an idle-time task notification): after a `result`, the
@@ -1203,6 +1208,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   get taskNotificationPending(): boolean { return this._taskNotificationPending; }
 
   get queuedPromptPending(): boolean { return this._queuedPromptPending; }
+  get promptPreparing(): boolean { return this._preparingPrompts > 0; }
 
   // Read by IdleSubscriptionHub to refuse arming an idle task-drain settle.
   get idleWindowDirty(): boolean { return this._idleWindowDirty; }
@@ -2021,6 +2027,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `cause` names why a non-fresh launch re-enters the session (absent for a
   // plain resume), or `fork` for a fork's first launch.
   async launch({ resume, cause, actor = SYSTEM_ACTOR }: { resume?: string; cause?: LaunchCause; actor?: Actor } = {}): Promise<void> {
+    // A session being removed is refused three times: here, before anything is
+    // minted; after the last refusal below, before the announcement; and in
+    // spawn(), past the last await.
+    if (this.transition.leaving) throw sessionRemovedError();
     // THE one mint site in the codebase. It lives here rather than in spawn()
     // because minting is async (it persists the lineage row under the store
     // lock) and must complete BEFORE the process starts and before the first
@@ -2133,6 +2143,10 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._fuse.unionBinary = await ensureUnionBinary();
       await this._fuse.prepare();
     }
+    if (this.transition.leaving) {
+      await this._reclaimRefusedLaunch();
+      throw sessionRemovedError();
+    }
     // THE one place every launch is announced: a fresh spawn as `start`, every
     // non-fresh launch as `resume` (a fork's resume of its new transcript
     // is the forked session's `start`). It sits AFTER every refusal site above,
@@ -2148,9 +2162,22 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!fresh && !this.conducted) {
       await this._hydrateAwaitingUser((resume ?? this.backingSessionId) as string);
     }
-    const facts = this.spawn({ resume });
+    let facts: Promise<void>;
+    try {
+      facts = this.spawn({ resume });
+    } catch (e) {
+      if (this.transition.leaving) await this._reclaimRefusedLaunch();
+      throw e;
+    }
     if (this._fuse) await this._awaitFuseMount();
     await facts;
+  }
+
+  // What a launch refused by a removal has made so far. The removal's own
+  // clean-up may already have run, so nothing else would reclaim it.
+  async _reclaimRefusedLaunch(): Promise<void> {
+    await this._fuse?.teardown().catch(() => {});
+    removeSessionDirs(this);
   }
 
   // THE TWO WAYS A UNION SPAWN IS DOOMED BEFORE IT STARTS, and they are two
@@ -2279,6 +2306,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   // re-asserted at the next turn end. launch() awaits it.
   spawn({ resume }: { resume?: string } = {}): Promise<void> {
     if (this.proc) throw new Error('already running');
+    // This method is synchronous, so no removal can land between this check and
+    // the process.
+    if (this.transition.leaving) {
+      this._setStatus('crashed');
+      throw sessionRemovedError();
+    }
     // A reused instance object (respawn) may carry _killing from its prior
     // teardown — clear it so this fresh launch's exit is judged on its own.
     this._killing = false;
@@ -3260,30 +3293,36 @@ export class Instance extends EventEmitter implements InstanceLike {
     const echoAttachments: UserEchoAttachment[] = [];
     if (safeText.length) content.push({ type: 'text', text: safeText });
 
-    for (const a of atts) {
-      if (!a || typeof a !== 'object') continue;
-      const rec = a as { name?: unknown; mediaType?: unknown; dataBase64?: unknown };
-      if (typeof rec.name !== 'string' || typeof rec.dataBase64 !== 'string') continue;
-      const mediaType = typeof rec.mediaType === 'string' ? rec.mediaType : 'application/octet-stream';
-      try {
-        const saved = await saveAttachment(this.project, this.worktree?.worktreeName ?? null, { name: rec.name, dataBase64: rec.dataBase64 });
-        content.push({ type: 'text', text: `Attached file: \`${saved.promptPath}\`` });
-        echoAttachments.push({
-          kind: isImageType(mediaType) ? 'image' : 'file',
-          name: rec.name,
-          mediaType,
-          path: saved.promptPath,
-          filename: saved.filename,
-          // For the live user_echo bubble only — lets the frontend show
-          // the thumbnail without a round-trip. Not written to the CLI's
-          // stdin or the session jsonl. On replay/refresh the frontend
-          // fetches the bytes from /api/instances/:id/attachments/<file>.
-          dataBase64: isImageType(mediaType) ? rec.dataBase64 : undefined,
-        });
-      } catch (e) {
-        this._emitUi({ kind: 'system', subtype: 'stderr', data: { line: `attachment save failed (${rec.name}): ${(e as Error).message}` } });
-        continue;
+    // Released with no await before _setStatus('turn') below takes over.
+    this._preparingPrompts += 1;
+    try {
+      for (const a of atts) {
+        if (!a || typeof a !== 'object') continue;
+        const rec = a as { name?: unknown; mediaType?: unknown; dataBase64?: unknown };
+        if (typeof rec.name !== 'string' || typeof rec.dataBase64 !== 'string') continue;
+        const mediaType = typeof rec.mediaType === 'string' ? rec.mediaType : 'application/octet-stream';
+        try {
+          const saved = await saveAttachment(this.project, this.worktree?.worktreeName ?? null, { name: rec.name, dataBase64: rec.dataBase64 });
+          content.push({ type: 'text', text: `Attached file: \`${saved.promptPath}\`` });
+          echoAttachments.push({
+            kind: isImageType(mediaType) ? 'image' : 'file',
+            name: rec.name,
+            mediaType,
+            path: saved.promptPath,
+            filename: saved.filename,
+            // For the live user_echo bubble only — lets the frontend show
+            // the thumbnail without a round-trip. Not written to the CLI's
+            // stdin or the session jsonl. On replay/refresh the frontend
+            // fetches the bytes from /api/instances/:id/attachments/<file>.
+            dataBase64: isImageType(mediaType) ? rec.dataBase64 : undefined,
+          });
+        } catch (e) {
+          this._emitUi({ kind: 'system', subtype: 'stderr', data: { line: `attachment save failed (${rec.name}): ${(e as Error).message}` } });
+          continue;
+        }
       }
+    } finally {
+      this._preparingPrompts -= 1;
     }
 
     if (content.length === 0) {
@@ -5440,16 +5479,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return requestFuseSweep({ liveIds: () => this.byId.keys(), ...seams });
   }
 
-  // What cc wrote on this machine for one session. A failure is reported and
-  // left to the boot sweeps: it must not keep a session registered, nor throw
-  // inside a process's exit handler.
   _removeSessionDirs(inst: Instance): void {
-    const dirs = [inst._redirect ? sessionTmpDir(inst.id) : null, inst._conventionSkillsDir];
-    for (const dir of dirs) {
-      if (!dir) continue;
-      try { rmSync(dir, { recursive: true, force: true }); }
-      catch (e) { console.warn(`instances: could not reclaim ${dir}: ${(e as Error).message}`); }
-    }
+    removeSessionDirs(inst);
   }
 
   // The one way a session leaves the registry, and the only `byId.delete`.
@@ -5463,6 +5494,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // Needs the entry: it clears the pause and may release the overage lockout.
     this._cancelAutoResume(id);
     this.byId.delete(id);
+    // Never taken back: no launch may start a CLI nothing can reach.
+    inst.transition.leave();
     // After the delete, so neither purge can wake or announce on this session.
     this._purgeIdleFor(id, { removing: this._removing });
     // A backstop: every process exit already purges it, from the `exit_cause` listener.
@@ -5477,18 +5510,27 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (!inst) {
       throw httpError(404, 'instance not found');
     }
+    // Before the first await: a launch under way must not spawn while this waits.
+    const stay = inst.transition.leave();
     // UNCONDITIONALLY, because `kill()` is the one place that reclaims a
     // session's mount scaffolding and it handles the no-process case itself: an
     // instance removed after a failed launch still owns a run directory and a
     // listening control socket, both created BEFORE spawn().
-    await inst.kill({ graceMs: 500, ...(actor ? { actor } : {}) });
-    // Independently of the kill: an instance can be removed with no live
-    // process (it crashed, or it already exited), and a command it still has
-    // running on the remote system would then outlive every reference to the
-    // session that owns it — finishing on someone else's machine with nobody
-    // left to read the result.
-    await inst._redirect?.close();
-    this._forget(inst);
+    try {
+      await inst.kill({ graceMs: 500, ...(actor ? { actor } : {}) });
+      // Independently of the kill: an instance can be removed with no live
+      // process (it crashed, or it already exited), and a command it still has
+      // running on the remote system would then outlive every reference to the
+      // session that owns it — finishing on someone else's machine with nobody
+      // left to read the result.
+      await inst._redirect?.close();
+      // Inside the try: it can fail with the session still registered. Past the
+      // delete it has left its own mark, which `stay` does not take back.
+      this._forget(inst);
+    } catch (e) {
+      stay();
+      throw e;
+    }
     this.emit('list_changed');
   }
 
@@ -5498,7 +5540,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // everything down anyway.
   async removeAllForProject(projectName: string, { actor }: { actor?: Actor } = {}): Promise<number> {
     const victims = [...this.byId.values()].filter(i => i.project === projectName);
-    for (const i of victims) this._removing.add(i.id);
+    const stays = new Map<Instance, () => void>();
+    for (const i of victims) {
+      this._removing.add(i.id);
+      stays.set(i, i.transition.leave());
+    }
     try {
       // Every session is waited for before the marks are cleared, so one that
       // fails cannot unmark others that are still stopping.
@@ -5511,7 +5557,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
         // lifetime.
         try { await i.kill({ graceMs: 200, ...(actor ? { actor } : {}) }); } catch { /* ignore */ }
         try { await i._redirect?.close(); } catch { /* ignore */ }
-        this._forget(i);
+        try { this._forget(i); }
+        catch (e) { stays.get(i)?.(); throw e; }
       }));
       const failed = results.find(r => r.status === 'rejected');
       if (failed) throw failed.reason;
@@ -5528,6 +5575,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this._overageResume.clearAll();
     this._idleRenewNudge.clearAll();
     const all = [...this.byId.values()];
+    for (const i of all) i.transition.leave();
     this.byId.clear();
     for (const i of all) this.pristine.forget(i.id);
     await Promise.all(all.map(i => i.kill({ graceMs: 200 }).catch(() => {})));

@@ -26,7 +26,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import { WebSocket } from 'ws';
 import { bootServer, api, waitFor } from './helpers.mjs';
 import { encodeCwd } from '../src/projects.ts';
@@ -85,6 +85,9 @@ test('a resumed, not-yet-prompted session appears live in GET /api/instances and
     const projectPath = path.join(ctx.projectsRoot, 'demo');
     const sessionDir = path.join(ctx.claudeProjectsRoot, encodeCwd(projectPath));
     const jsonlPath = path.join(sessionDir, `${sessionId}.jsonl`);
+    // cc writes the turn's metadata after the session reads idle, and that write
+    // is what creates the transcript.
+    await waitFor(() => existsSync(jsonlPath));
     await fs.appendFile(jsonlPath,
       JSON.stringify({ type: 'assistant', message: { model: 'claude-sonnet-4-6' } }) + '\n');
     await api(ctx.baseUrl, 'DELETE', `/api/instances/${firstId}`);

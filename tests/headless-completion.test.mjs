@@ -14,6 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { InstanceManager } from '../src/instances.ts';
 import { posixPlatform } from '../src/platform/posix.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { sleep, waitFor } from './poll.mjs';
 
 const tick = () => sleep(15);
@@ -26,6 +27,7 @@ function rig() {
       id, sessionId: `${id}-s`, project: 'p', proc: { pid: 1 }, status: 'idle', callerInstanceId: null,
       acceptsMidTurnSteering: true, steerPending: false, activeAgentTaskCount: 0, backgroundJobs: [],
       taskNotificationPending: false, rotationPending: false, idleWindowDirty: false, relaunching: false,
+      transition: new SessionTransition(),
       _stopInterruptedTurn: false, turnForceAborted: false, liveTurnEnds: 1, awaitingUserSource: null,
       consumeTurnForceAborted() { const was = inst.turnForceAborted; inst.turnForceAborted = false; return was; },
       _emitUi() {}, ring: { trimmedBefore: 0, nextSeq: 0 }, ringSnapshot() { return []; },

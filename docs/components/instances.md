@@ -68,11 +68,11 @@ Routed-site inventory in [protocol/subprocess.md](../protocol/subprocess.md).
 **Leaving the registry (`InstanceManager._forget(inst)`).** The one way a session leaves `byId`: `remove()`, `removeAllForProject()` and the normal-exit drop all call it. It is synchronous and safe to run twice (a normal session is forgotten on its process exit and again by the caller that stopped it). In order:
 1. Freezes the pager (`retired.capture`).
 2. Ends an overage pause (`_cancelAutoResume`), while the entry is still there.
-3. Deletes the entry.
+3. Deletes the entry and marks the session as removed (`transition.leave()`).
 4. Purges wake edges (`_purgeIdleFor`, with `_removing`), the pending renewal, the renewal nudge and the pristine entry — after the delete, so no purge can wake or announce on this session.
 5. Deletes the session's directories (`_removeSessionDirs`: the session tmp root and the convention skill dir). A directory that cannot be deleted is logged and left to the boot sweeps.
 
-The caller stops the process, closes the remote shells and emits `list_changed`. `removeAllForProject` marks every victim id in `_removing` before the first `kill`, and clears the marks once every victim has settled; a victim whose removal failed stays listed, and the first error is rethrown. `shutdown()` is the exception: it empties `byId` before stopping anything and does its own bulk clean-up, directories included.
+The caller stops the process, closes the remote shells and emits `list_changed`. `remove()`, `removeAllForProject()` and `shutdown()` also mark every session they are about to drop before their first `await` ([`src/sessionTransition.ts`](#srcsessiontransitionts)); a removal that fails takes its own mark back. `removeAllForProject` marks every victim id in `_removing` before the first `kill`, and clears the marks once every victim has settled; a victim whose removal failed stays listed, and the first error is rethrown. `shutdown()` is the exception: it empties `byId` before stopping anything and does its own bulk clean-up, directories included.
 
 **Seam modules:** `src/instances/overageRouting.ts` holds the bodies of `InstanceManager`'s overage trip, stop routing and lock release (`_handleOverageTrip` … `_clearOverage`) and `softInterruptDeadlineMs`, as `this: InstanceManager` functions; the class keeps a same-name one-line delegate for each.
 `src/instances/steer.ts` holds the bodies of `Instance`'s steer/interrupt/drain controller (`interrupt` … `interruptTurnForStop`) as `this: Instance` functions, plus `MID_TURN_NOTE`, `POST_STOP_STEER_NOTE` and `CLEAN_STOP_GRACE_MS` (re-exported); the state and a same-name delegate per function stay on `Instance`.
@@ -80,13 +80,20 @@ The caller stops the process, closes the remote shells and emits `list_changed`.
 `src/instances/restartSwitch.ts` holds the bodies of `Instance`'s model-switch restart and relaunch window (`setModel` … `_lastExitCause`) as `this: Instance` functions, plus `RELAUNCH_FAILED` (re-exported) and `assertBackendLaunchResolvable`; `setEffort` and a delegate per function stay on `Instance`.
 `src/instances/managerWiring.ts` holds `wireInstance`, the listeners `_doCreateResolved` attaches to each new `Instance` (event relays, idle hub, overage gate, auto-resume, retirement, pristine end), as a `this: InstanceManager` module function; `_doCreateResolved` calls it synchronously at the same point, and it is not a class member.
 `src/instances/spawnCommand.ts` holds `buildSpawnArgs` and `buildSpawnEnvironment`, the claude CLI argv and launch env `Instance.spawn` builds (flags, `--settings`/`--mcp-config`/`--plugin-dir`, env pins and strips), as `this: Instance` module functions called synchronously at the same point; `spawn` then appends `--model` and `--resume`/`--session-id`.
-`src/instances/sessionTmp.ts` holds `sessionTmpDir` and the boot sweep `sweepSessionTmpDirs` (both re-exported from `src/instances.ts`).
+`src/instances/sessionTmp.ts` holds `sessionTmpDir`, `removeSessionDirs` (one session's directories) and the boot sweep `sweepSessionTmpDirs` (both re-exported from `src/instances.ts`).
 `src/instances/remoteAttach.ts` holds `attachRemote`, a remote-backed session's attach at create (its `localRoots` and tier table, the `SessionRedirect`, and the `FuseSession` off the in-process launcher), as a `this: InstanceManager` module function; `_doCreateResolved` calls it synchronously at the same point, before the first `launch()`.
 `src/instances/segments.ts` holds `segmentsOf`, the guarded read of an instance's backing ids (`_segments`) shared by the host's session resolvers and `attachRemote`.
 `src/instances/prune.ts` holds the bodies of `Instance.pruneSession`, `_wipeForResume` (the in-memory wipe before an in-place relaunch) and `_snapshotForReset` (its `snapshot_reset` payload) as `this: Instance` functions; a same-name delegate per function stays on `Instance`.
 **Raw stdout tap:** `Instance` emits `stdout_line` for every raw CLI stdout line, before its parse; `InstanceManager`'s relay, attached before the first launch, re-emits it as `{instance, line}` only while the manager has a listener, with `runTreeIds`/`inRunTree` naming the run tree `isTreeQuiescent` judges — [components/headless.md](headless.md#headless-mode) → The stdout tap.
 
 `Instance.restoreMode(mode)` puts back a mode whose reason fell through (an `approve_plan` that was not sent). It is `setMode`, except that with the process gone or being stopped it sets and records the mode for the next launch and a resume, emitting no `status`.
+
+## `src/sessionTransition.ts`
+
+`SessionTransition`, one per `Instance` (`instance.transition`): what the session is going through that other work on it must respect. It holds no timers and starts or stops nothing.
+- **Removal mark** — `leave()` marks the session as being removed and returns the function that takes back that one mark; `leaving` is true while any mark is held. It counts, so that a resume's reclaim and a project deletion can overlap.
+- **Refused while leaving**, all **409 `SESSION_REMOVED`** (`sessionRemovedError`): `Instance.launch` (on entry, before anything is minted; again before the launch is announced, tearing down its mount and session directories), `Instance.spawn` (status goes `crashed`), and both rewinds before their kill.
+- A restart model switch that meets the mark ends as cancelled, not as a failed switch.
 
 ## `src/contextChip.ts`
 
@@ -228,7 +235,8 @@ The retry is a re-kick, not a re-implementation: `recordRotation` and `retireSeg
 A DETERMINISTIC store error (EISDIR / EPERM / ENOSPC / corrupt JSON) is NOT recovered: `retryRotationWrite()` is synchronous and the re-kicked `recordRotation` reaches the store's strict read on the next microtask, so it re-throws the same error milliseconds later and exhausts every attempt.
 Only once every attempt has failed does it emit a `system`/`renew_error` UI event (once, carrying the LAST error) naming the orphan risk, and it **still reseeds** — the clear already happened irreversibly and the summary is the only thing that can save the session.
 Failure-visible, not abort.
-The reseed's own failure gets the same event, replacing a `.catch(() => {})` that silently lost a cleared-context-with-no-summary.
+The reseed's own failure gets the same event (stage `reseed`), and wakes a waiting owner while the process stays up and no turn is coming.
+**The reseed goes only to the process that ran the `/clear`.** If the session was stopped and started again while the handoff waited, it is not sent and counts as that failure: a session stopped on purpose must not start working by itself. No failed reseed wakes the owner while another turn is under way or coming (`turnComing`: status `turn`, a prompt still saving its attachments — `Instance.promptPreparing` — or `renewalDeferredBy`); that turn's end is the wake. The summary stays in the pre-clear transcript, which undoing the renewal (`Instance.rewindAcrossRenewal`) restores.
 **Consequence for readers: "rotated" no longer implies "seeded"** — the reseed is dispatched one or more ticks after the rotation.
 
 **The rotation window.**

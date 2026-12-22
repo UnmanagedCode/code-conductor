@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { posixPlatform } from '../src/platform/posix.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { CLEAN_STOP_GRACE_MS, InstanceManager } from '../src/instances.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -114,7 +115,7 @@ const mkFake = (id, sessionId) => ({
   id, sessionId, project: 'p', proc: { pid: 1 }, status: 'turn', acceptsMidTurnSteering: true,
   steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false, rotationPending: false,
   _stopInterruptedTurn: false, _emitUi() {}, ring: { trimmedBefore: 0 }, ringSnapshot() { return []; },
-  async prompt() {}, async interrupt() {},
+  async prompt() {}, async interrupt() {}, transition: new SessionTransition(),
 });
 
 test('a killing worker whose turn was not interrupted still consumes the wake', async () => {

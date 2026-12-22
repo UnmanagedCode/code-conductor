@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { capBlockInput, TOOL_ARG_VALUE_CAP, MSG_TEXT_CAP } from '../src/mcp/messageReconstruction.ts';
 import { bootServer, api, waitFor, instForSession, seedSessionJsonl, driveTurn, settle } from './helpers.mjs';
 import { InstanceManager } from '../src/instances.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { buildRecentMessages } from '../src/mcp/handlers.ts';
 import { localPlace } from '../src/projects.ts';
 
@@ -294,6 +295,7 @@ function makeFake({ id, sessionId }) {
       ];
     },
     async prompt(text, _atts, opts) { _promptCalls.push({ text, opts }); },
+    transition: new SessionTransition(),
   };
   inst._promptCalls = _promptCalls;
   return inst;

@@ -8,13 +8,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { posixPlatform } from '../src/platform/posix.ts';
 import { InstanceManager } from '../src/instances.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { PARKED_BACKSTOP_MS } from '../src/idleSubscriptions.ts';
 
 const mkFake = (id, sessionId, over = {}) => ({
   id, sessionId, project: 'p', proc: { pid: 1 }, status: 'idle', acceptsMidTurnSteering: true,
   steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false, rotationPending: false,
   _stopInterruptedTurn: false, _emitUi() {}, ring: { trimmedBefore: 0 }, ringSnapshot() { return []; },
-  async prompt() {}, async interrupt() {}, ...over,
+  async prompt() {}, async interrupt() {}, transition: new SessionTransition(), ...over,
 });
 
 function rig(conductorOver = {}) {

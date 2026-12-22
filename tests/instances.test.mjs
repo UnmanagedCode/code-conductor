@@ -414,7 +414,7 @@ test('the backing-id assertion is WIRED at the spawn site, not merely defined', 
   // launches a doomed subprocess in silence instead of throwing with the site
   // named — the whole point of an assertion over a comment.
   await setupWithProject('assertwired');
-  const r = await api(ctx.baseUrl, 'POST', '/api/instances', { project: 'assertwired' });
+  const r = await api(ctx.baseUrl, 'POST', '/api/instances', { project: 'assertwired', persistent: true });
   const inst = instances.get(r.body.id);
   await waitFor(() => inst.status === 'idle' && inst.backingSessionId);
 

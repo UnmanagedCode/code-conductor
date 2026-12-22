@@ -26,6 +26,7 @@ import { reclaimOrphanProcesses } from '../src/systems/fuse/orphans.ts';
 import { parseScan, membersOf, orphansUnder } from '../src/systems/fuse/procScan.ts';
 import { FuseSession } from '../src/systems/fuse/session.ts';
 import { Instance, InstanceManager } from '../src/instances.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { tierFixtureInput } from './tierFixture.mjs';
 import { padPathTo } from './helpers.mjs';
 import { randomUUID } from 'node:crypto';
@@ -3077,7 +3078,7 @@ describe('reclaiming a prepared-but-unspawned session', () => {
 
   const stubInstance = (fuse) => {
     const inst = Object.create(Instance.prototype);
-    Object.assign(inst, { proc: null, _fuse: fuse, _redirect: null, id: 'inst-x', project: 'p' });
+    Object.assign(inst, { proc: null, _fuse: fuse, _redirect: null, id: 'inst-x', project: 'p', transition: new SessionTransition() });
     return inst;
   };
 
