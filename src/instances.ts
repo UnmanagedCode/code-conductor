@@ -4817,6 +4817,24 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
         { statusCode: 400, code: 'RESUME_TAKES_NO_WORKTREE' },
       );
     }
+    // THE SHELL THE CLI STARTS THE BASH FORWARDER WITH, on this machine. Without
+    // one every Bash call of the session would fail inside the CLI, naming the
+    // wrong machine. ABOVE createWorktree(), which nothing below rolls back: a
+    // refusal after it would leave the checkout, its branch and its record, and
+    // a retry under the same name would then collide with them.
+    //
+    // An in-process launcher is exempt: it has no chroot to find a shell in.
+    const hostShell = remote ? resolveOnPath('bash') : '';
+    if (remote && !hostShell && !this._claudeLauncher.inProcess) {
+      throw Object.assign(
+        new Error(`FUSE_SHELL_UNRESOLVED: cannot spawn a worker for project '${project}' on `
+          + `system '${proj.system.id}' — 'bash' is not on cc's own PATH. The claude CLI runs on `
+          + `cc's machine and uses that shell to send each Bash command to the system, so without `
+          + `it every Bash call would fail. Install bash on cc's machine; the system's own shell `
+          + `is not involved.`),
+        { statusCode: 501, code: 'FUSE_SHELL_UNRESOLVED' },
+      );
+    }
     if (worktree === true) {
       worktreeMeta = await createWorktree(project, { baseWorktree, name });
       cwd = worktreeMeta.worktreePath;
@@ -4877,6 +4895,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
         systemPath: cwd,
         project,
         worktree: worktreeMeta?.worktreeName ?? null,
+        hostShell,
       };
       // THE MIRROR ADVERTISEMENT, resolved here because its answer may be
       // "there should not be a session here at all". What it decides:
@@ -5568,4 +5587,8 @@ export interface RedirectPlacement {
   systemPath: string;
   project: string;
   worktree: string | null;
+  // cc's own bash, absolute: a host pin in the session's tier table and the
+  // shell its settings name, from one lookup so the two cannot disagree. '' only
+  // under an in-process launcher on a machine without one.
+  hostShell: string;
 }

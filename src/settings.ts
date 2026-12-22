@@ -133,7 +133,9 @@ export const HOOK_HTTP_TIMEOUT_S = 660;
 // unchanged by it. `conductor` appends the read-nudge entry AFTER the base one,
 // for the same reason: a worker's settings do not depend on it. The worker-tools
 // entry is appended after all of them, so every other entry keeps its index.
-export function buildSettingsJSON({ hookCallbackUrl, redirect = false, conductor = false }: { hookCallbackUrl?: string; redirect?: boolean; conductor?: boolean } = {}): string {
+// `shell` is cc's own bash (`RedirectPlacement.hostShell`), used only with
+// `redirect`.
+export function buildSettingsJSON({ hookCallbackUrl, redirect = false, conductor = false, shell }: { hookCallbackUrl?: string; redirect?: boolean; conductor?: boolean; shell?: string } = {}): string {
   const httpHook = (url: string) => [{ type: 'http', url, timeout: HOOK_HTTP_TIMEOUT_S }];
   const preToolUse: unknown[] = [];
   // AUTO MODE IS OFF FOR EVERY SESSION cc spawns, unconditionally (no toggle):
@@ -179,6 +181,18 @@ export function buildSettingsJSON({ hookCallbackUrl, redirect = false, conductor
   // disables while an EMPTY STRING re-enables — a footgun the moment anything
   // sets it to a computed value.
   if (redirect) out.includeGitInstructions = false;
+  // THE SHELL THE CLI STARTS THE BASH FORWARDER WITH. The CLI picks a shell from
+  // the filesystem it sees, preferring a zsh, and then starts that path on THIS
+  // machine — so without a choice made here a zsh only the system has fails
+  // every Bash call. The worker's command never runs in this shell; it runs in
+  // the system's.
+  //
+  // HERE AND NOT IN THE LAUNCH ENV: a settings file's `env` entry replaces the
+  // launch value, and a project's own `.claude/settings.local.json` counts.
+  // `--settings` outranks the user, project and local files.
+  // MEASURED (claude 2.1.354) by arms C and D of
+  // tests/fuse-worker-shell.real.test.mjs.
+  if (redirect && shell) out.env = { CLAUDE_CODE_SHELL: shell };
   return JSON.stringify(out);
 }
 

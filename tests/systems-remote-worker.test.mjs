@@ -19,13 +19,14 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { bootServer, api, freshProjectsRoot, rmrf, waitFor, seedSessionJsonl } from './helpers.mjs';
 import { InProcessClaudeLauncher } from './inProcessLauncher.mjs';
-import { bindRemoteSystem, seedRepo } from './remoteSystem.mjs';
+import { bindRemoteSystem, git, seedRepo } from './remoteSystem.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { adoptProject, orchStoreRoot} from '../src/projects.ts';
 import * as projects from '../src/projects.ts';
 import { rotate } from './segmentChain.mjs';
 import { sessionTmpDir, sweepSessionTmpDirs } from '../src/instances.ts';
-import { attachmentsDir } from '../src/worktrees.ts';
+import { resolveOnPath, resolveTierEntry } from '../src/systems/fuse/tierTable.ts';
+import { attachmentsDir, registeredWorktreeNames } from '../src/worktrees.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
 import { addBackend, addCustomModel, setTaskToolsEnabled, setAutoBackground } from '../src/appSettings.ts';
 import { composeProjectConventionsDoc } from '../src/projectClaudeMd.ts';
@@ -33,6 +34,32 @@ import { composeProjectConventionsDoc } from '../src/projectClaudeMd.ts';
 const SCENARIO = new URL('./fixtures/scenario-instance.json', import.meta.url).pathname;
 
 const exists = (p) => fs.access(p).then(() => true, () => false);
+
+// PATH without `cmd` and with everything else still on it, whether or not this
+// machine has `cmd` installed. A directory holding one is replaced, in place, by
+// a scratch directory of links to its other entries: dropping the directory
+// would take `sudo`, `git` and the rest along, and a spawn would then be refused
+// for one of those instead of for `cmd`.
+async function withPathWithout(cmd, fn) {
+  const saved = process.env.PATH;
+  const dirs = [];
+  for (const dir of (saved ?? '').split(path.delimiter)) {
+    if (!dir) continue;
+    if (!(await exists(path.join(dir, cmd)))) { dirs.push(dir); continue; }
+    const links = await mkdtemp('cc-path-without-');
+    for (const name of await fs.readdir(dir))
+      if (name !== cmd) await fs.symlink(path.join(dir, name), path.join(links, name));
+    dirs.push(links);
+  }
+  process.env.PATH = dirs.join(path.delimiter);
+  try {
+    assert.equal(resolveOnPath(cmd), '', `premise: ${cmd} is still on PATH`);
+    return await fn();
+  } finally {
+    if (saved === undefined) delete process.env.PATH;
+    else process.env.PATH = saved;
+  }
+}
 
 // Run a command string the way the CLI's Bash tool runs one: through a shell,
 // on cc's machine. For a redirected session that string IS the forwarder
@@ -249,6 +276,43 @@ describe('a worker session on a remote system', () => {
       'Read is not hooked — the refusal seam criterion 11 needs is gone');
     assert.ok(settings.hooks.PostToolUse, 'the PostToolUse write-back seam is still registered');
     assert.equal(settings.disableAutoMode, 'disable', 'the redirected launch argv disables auto mode');
+  });
+
+  // PINS: the CLI is told to use a shell it can both SEE and RUN. The CLI checks
+  // for the file on the union and then starts that path on cc's host, so the
+  // named shell must be executable here AND host tier in this session's own
+  // table; either half alone leaves every Bash call failing.
+  test('the redirected settings name a host shell that the session\'s own table host-serves', () => {
+    const inst = instances.get(instId);
+    const argv = inst._spawnArgv;
+    const shell = JSON.parse(argv[argv.indexOf('--settings') + 1]).env?.CLAUDE_CODE_SHELL;
+    assert.equal(typeof shell, 'string', 'the redirected settings name no shell');
+    assert.equal(path.basename(shell), 'bash');
+    assert.doesNotThrow(() => accessSync(shell, fsc.X_OK), `${shell} is not executable on this host`);
+    assert.equal(resolveTierEntry(inst._redirect.tiers, shell)?.tier, 'host',
+      `the union would not serve ${shell} from this host`);
+  });
+
+  // PINS: the shell setting is the redirect's alone — a local worker's settings
+  // carry no env block, so the user's own CLAUDE_CODE_SHELL still decides there.
+  test('a local session\'s settings carry no env', async () => {
+    const dir = await seedRepo(path.join(home, 'local-app'));
+    assert.equal((await adoptProject('local-app', dir)).ok, true);
+    const r = await api(baseUrl, 'POST', '/api/instances', { project: 'local-app', mode: 'bypassPermissions' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const argv = instances.get(r.body.id)._spawnArgv;
+    assert.equal('env' in JSON.parse(argv[argv.indexOf('--settings') + 1]), false);
+  });
+
+  // THE EXEMPTION CONTROL for FUSE_SHELL_UNRESOLVED (its refusal is asserted in
+  // the realProcess describe below): an in-process launcher has no chroot, so
+  // cc's machine lacking a bash must not refuse it. The provider is already
+  // connected, so the narrowed PATH reaches nothing but this lookup.
+  test('no bash on PATH does NOT refuse an in-process session', async () => {
+    await withPathWithout('bash', async () => {
+      const r = await api(baseUrl, 'POST', '/api/instances', { project: 'app', mode: 'bypassPermissions' });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+    });
   });
 
   // PINS B5: a worker can read its OWN backgrounded command's interim output.
@@ -878,18 +942,6 @@ describe('a worker session on a system serving many targets', () => {
 // Nothing is mounted here — the refusal fires in `_doCreateResolved`, above
 // `new Instance(…)` and long before any FUSE preflight — so this costs a
 // process-launcher boot and no sudo.
-// PATH stripped of `claude`, by the SAME predicate `resolveOnPath` uses, so the
-// empty-CLAUDE_BIN case below genuinely fails to resolve whether or not the
-// machine running the suite has the CLI installed. Filtering the entries that
-// hold one — rather than emptying PATH — keeps everything else on it reachable.
-function pathWithoutClaude() {
-  return (process.env.PATH ?? '').split(path.delimiter).filter((dir) => {
-    if (!dir) return false;
-    try { accessSync(path.join(dir, 'claude'), fsc.X_OK); return false; }
-    catch { return true; }
-  }).join(path.delimiter);
-}
-
 describe('a union-bound spawn whose launcher does not resolve', () => {
   let ctx, baseUrl, instances, home, remote, tree;
 
@@ -1024,19 +1076,90 @@ describe('a union-bound spawn whose launcher does not resolve', () => {
   });
 
   test('the empty CLAUDE_BIN docker ships is refused, naming the raw value AND the resolved spelling', async () => {
-    const savedPath = process.env.PATH;
-    process.env.PATH = pathWithoutClaude();
-    try {
-      await withBin('', async () => {
-        const r = await api(baseUrl, 'POST', '/api/instances', { project: 'app', mode: 'bypassPermissions' });
-        assert.equal(r.status, 501, JSON.stringify(r.body));
-        assert.match(r.body.error, /CLAUDE_BIN is ""/, r.body.error);
-        assert.match(r.body.error, /Tried 'claude'/, r.body.error);
-      });
-    } finally {
-      if (savedPath === undefined) delete process.env.PATH;
-      else process.env.PATH = savedPath;
-    }
+    await withPathWithout('claude', () => withBin('', async () => {
+      const r = await api(baseUrl, 'POST', '/api/instances', { project: 'app', mode: 'bypassPermissions' });
+      assert.equal(r.status, 501, JSON.stringify(r.body));
+      assert.match(r.body.error, /CLAUDE_BIN is ""/, r.body.error);
+      assert.match(r.body.error, /Tried 'claude'/, r.body.error);
+    }));
+  });
+
+  // PINS: a union-bound spawn on a machine with no bash is refused BY NAME,
+  // leaving nothing behind. Every Bash call of such a worker would fail — the
+  // CLI starts the forwarder with cc's own shell — so the message has to say
+  // which program is missing and that cc's machine is where it is missing.
+  // Through `instances.create`, because HTTP carries the message alone.
+  test('no bash on PATH is refused FUSE_SHELL_UNRESOLVED, leaving no instance behind', async () => {
+    const before = instances.list().length;
+    await withPathWithout('bash', () => assert.rejects(
+      async () => instances.create({ project: 'app', mode: 'bypassPermissions' }),
+      (e) => {
+        assert.equal(e.code, 'FUSE_SHELL_UNRESOLVED', `code field: ${e.code} — ${e.message}`);
+        assert.equal(e.statusCode, 501, e.message);
+        assert.match(e.message, /project 'app'/, e.message);
+        assert.ok(e.message.includes(`system '${remote.id}'`), e.message);
+        assert.match(e.message, /'bash'.*PATH/, e.message);
+        return true;
+      },
+    ));
+    assert.equal(instances.list().length, before, 'a refused create left an instance behind');
+  });
+});
+
+// THE OTHER SIDE OF THE PLACEMENT: the shell refusal needs nothing from the
+// worktree, so it runs before one is created.
+//
+// THE LAUNCHER IS INJECTED, for the reason given on the RESUME describe below:
+// the refusal needs `inProcess` false, and the retry has to spawn without a
+// mount, so it runs under the exemption. What the retry measures is that the
+// name is free.
+describe('a spawn into a NEW worktree on a machine with no bash', () => {
+  let ctx, instances, launcher, home, remote, tree;
+
+  before(async () => {
+    launcher = new InProcessClaudeLauncher();
+    ctx = await bootServer({ scenarioPath: SCENARIO, claudeLauncher: launcher });
+    ({ instances } = ctx);
+  });
+  after(async () => { await ctx.close(); });
+
+  beforeEach(async () => {
+    ({ home } = await freshProjectsRoot());
+    remote = await bindRemoteSystem();
+    tree = await seedRepo(path.join(remote.root, 'app'));
+    assert.equal((await adoptProject('app', tree, { system: remote.id })).ok, true);
+  });
+
+  afterEach(async () => {
+    launcher.inProcess = true;
+    await ctx.instances.shutdown();
+    disposeSystemHandles();
+    await rmrf(home);
+  });
+
+  const worktreeState = async () => ({
+    checkouts: (await git(tree, 'worktree', 'list', '--porcelain')).stdout,
+    branches: (await git(tree, 'branch', '--list')).stdout,
+    records: await registeredWorktreeNames('app'),
+  });
+
+  // PINS: a spawn refused FUSE_SHELL_UNRESOLVED creates no worktree checkout, no
+  // branch and no store record, so the same request succeeds once bash is there.
+  test('is refused before the worktree exists, and the same name works once bash is back', async () => {
+    const request = { project: 'app', worktree: true, name: 'leaktest', mode: 'bypassPermissions' };
+    const before = await worktreeState();
+    launcher.inProcess = false;
+    await withPathWithout('bash', () => assert.rejects(
+      async () => instances.create(request),
+      (e) => { assert.equal(e.code, 'FUSE_SHELL_UNRESOLVED', `${e.code}: ${e.message}`); return true; },
+    ));
+    assert.deepEqual(await worktreeState(), before, 'the refused spawn left part of a worktree behind');
+
+    launcher.inProcess = true;
+    const inst = await instances.create(request);
+    assert.deepEqual(await registeredWorktreeNames('app'), [inst.worktree.worktreeName]);
+    assert.notEqual((await worktreeState()).branches, before.branches,
+      'control: a worktree that IS created shows up in this comparison');
   });
 });
 

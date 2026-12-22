@@ -40,6 +40,7 @@ export function tierFixtureInput(over = {}) {
     localRoots: FIXTURE_LOCAL_ROOTS,
     claudeCommand: '/usr/local/share/npm-global/bin/claude',
     execPath: '/usr/local/bin/node',
+    shellCommand: '/usr/bin/bash',
     selfProjectDir: '/home/wk/cc',
     projectsRoot: '/home/wk/cc-projects',
     homeDir: '/home/wk',

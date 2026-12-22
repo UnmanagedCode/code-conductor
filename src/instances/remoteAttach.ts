@@ -127,6 +127,7 @@ export function attachRemote(this: InstanceManager, { redirectPlacement, mirrorI
       localRoots,
       claudeCommand,
       execPath: process.execPath,
+      shellCommand: redirectPlacement.hostShell,
       selfProjectDir: selfProjectDir(),
       projectsRoot: projectsRoot(),
       homeDir: os.homedir(),

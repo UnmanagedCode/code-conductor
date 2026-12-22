@@ -42,7 +42,9 @@
 //                              test can assert what actually went ON THE WIRE
 //                              rather than trusting the fixture to have sent it
 //   --exec-log <path>         append one JSON line per `exec` frame RECEIVED —
-//                              its argv array. `--frame-log` records what the
+//                              its argv array, or the script as a one-element
+//                              array when the frame carries `shell` (a forwarded
+//                              Bash command). `--frame-log` records what the
 //                              fixture WRITES, so it cannot count an incoming
 //                              frame; a test picks out the exec it means by the
 //                              argv's shape (a derivation is `env LC_ALL=C
@@ -168,8 +170,9 @@ process.stdin.on('data', (chunk) => {
     // BEFORE the dead-file arm, so an exec is counted whether it is answered
     // or refused — a count that only saw successes could not tell a refused
     // one from one that was never made.
-    if (execLog && f.type === 'exec' && Array.isArray(f.argv)) {
-      appendFileSync(execLog, `${JSON.stringify(f.argv)}\n`);
+    if (execLog && f.type === 'exec') {
+      const logged = Array.isArray(f.argv) ? f.argv : typeof f.shell === 'string' ? [f.shell] : null;
+      if (logged) appendFileSync(execLog, `${JSON.stringify(logged)}\n`);
     }
     if (deadFile && f.type === 'exec' && existsSync(deadFile)) {
       write({ type: 'error', id: f.id, code: 'ENOREMOTE',

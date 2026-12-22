@@ -49,6 +49,7 @@ export function buildSpawnArgs(this: Instance, launchPrefix: string[]): string[]
     '--settings', buildSettingsJSON({
       hookCallbackUrl: this.hookCallbackUrl ?? undefined,
       redirect: this._redirect !== null,
+      shell: this._redirectPlacement?.hostShell,
       conductor: isConductorInstance(this),
     }),
   ];

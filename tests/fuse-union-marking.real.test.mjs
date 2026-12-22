@@ -25,7 +25,7 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { api, waitFor } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -191,51 +191,43 @@ describe('a worker inside a FUSE-union chroot: marking and the bootstrap chain',
   // /usr/local/bin/<launcher> remote-absent comm=setpriv`, and a launch that
   // dies `setpriv: failed to execute`.
   //
-  // WHAT IT PINS, and the second is the one this arm exists for:
+  // WHAT IT PINS:
   //
   //   1. AN UNMARKED PROBE READS THE ORCHESTRATOR'S OWN BYTES at `/bin/sh`, at
   //      the `setpriv` binary and at a `/usr/bin` entry, with no `deny` row for
   //      any of them.
-  //   2. NO MARKED OP NAMES A PATH UNDER `/usr/bin` AT ALL. That is the claim
-  //      licensing the bootstrap chain to carry no pin: a pin exists only for a
-  //      path a MARKED caller reads. If the CLI ever grows a marked read under
-  //      `/usr/bin`, this dies and those pins are load-bearing again.
-  //   3. AND THE CONTRAST, which is (1)'s non-vacuity: the SAME three paths to
-  //      a MARKED caller are NOT the orchestrator's. Nothing pins them, so at
-  //      `mirrorRoot: '/'` they resolve `project` — the remote tier, which has
-  //      no host fallback and (in this fixture's mirror, directories only)
-  //      holds no such file. Without this, (1) would be satisfied by a table
-  //      that served every caller the host, and the view would be proving
-  //      nothing.
+  //   2. SO DOES A MARKED ONE at each conventional spelling of `bash` this host
+  //      has, the one program under those directories the CLI itself looks for
+  //      (`shellPins`).
+  //   3. AND THE CONTRAST, which is the non-vacuity of both: the three paths of
+  //      (1) to a MARKED caller are NOT the orchestrator's. Nothing pins them,
+  //      so at `mirrorRoot: '/'` they resolve `project` — the remote tier, which
+  //      has no host fallback and (in this fixture's mirror, directories only)
+  //      holds no such file. Without this, (1) and (2) would be satisfied by a
+  //      table that served every caller the host.
   //
-  // THE TRACE IS SNAPSHOTTED BEFORE THIS ARM'S OWN MARKED PROBE RUNS, because
-  // that probe would otherwise supply the very rows (2) rules out.
-  test('R13w — the bootstrap chain is unmarked and host-served at a wide mirrorRoot, and nothing marked reads /usr/bin', async () => {
+  // WHAT IT CANNOT SAY is which paths the real CLI reads: this CLI is a fake
+  // that never looks for a shell. tests/fuse-worker-shell.real.test.mjs asks
+  // the real one.
+  test('R13w — the bootstrap chain is unmarked and host-served at a wide mirrorRoot, and a marked caller gets the host’s bash', async () => {
     const before = snapshot(runRoot);
-    const prevTrace = process.env.CC_FUSE_TRACE;
-    process.env.CC_FUSE_TRACE = '1';
     let inst;
     try {
       inst = await spawnWorker('chroot', 'appw');
       const record = await readRecord(inst.id);
       const unmarked = (script, ...args) => inNs(record.anchorPid, script, ...args);
+      // MARK-THEN-`exec`: `[ -e ]` is a shell BUILTIN, so the marking getattr
+      // is the shell's own thread group, and `exec` keeps the tgid the daemon
+      // validates. The `cmp` binary itself is named at its HOST path, outside
+      // the union, so the probe's own image is never the thing under test.
+      const markedCmp = (bin) => inNs(record.anchorPid, '[ -e "$1" ]; exec /usr/bin/cmp -s "$2" "$3"',
+        inside(record, inst._fuse.plan.markPath), inside(record, bin), bin);
 
       // NON-VACUITY: this really is the wide configuration, read off the
       // artifact the daemon parsed.
       const pins = await fs.readFile(path.join(fuseRunDir(inst.id), 'pins.txt'), 'utf8');
       assert.ok(pins.split('\n').includes('project\t/'),
         `the daemon did not parse a \`project /\` pin, so this is not the wide configuration:\n${pins}`);
-
-      // (2) FIRST, before any probe of this arm's own can pollute it.
-      const trace = (await fs.readFile(path.join(fuseRunDir(inst.id), 'trace.log'), 'utf8').catch(() => ''))
-        .split('\n').filter(Boolean);
-      assert.ok(trace.length > 0, 'the trace instrument did not run — see R8');
-      const markedUsrBin = trace.filter(l => /\bmark=1\b/.test(l)
-        && (l.split('\t')[1] ?? '').startsWith('/usr/bin/'));
-      assert.deepEqual(markedUsrBin.map(l => l.split('\t').slice(0, 2).join(' ')), [],
-        'A MARKED CALLER READ A PATH UNDER /usr/bin. The bootstrap chain carrying no pin is '
-        + 'justified by exactly this not happening — a pin there is load-bearing again, and its '
-        + 'absence puts this path in the remote tier for the CLI');
 
       // (1) THE ORCHESTRATOR'S OWN BYTES, compared at the mount. `nsenter` does
       // NOT chroot, so the union spelling and the host spelling are both
@@ -261,25 +253,24 @@ describe('a worker inside a FUSE-union chroot: marking and the bootstrap chain',
         assert.deepEqual(events.filter(r => r[0] === 'deny' && r[2] === bin), [],
           `${bin} produced a deny row for an unmarked caller`);
 
-      // (3) THE CONTRAST, LAST, AND IT IS THE INVERSE OF (1). Nothing pins
-      // these three paths, so a MARKED caller resolves them in the REMOTE tier
-      // at `mirrorRoot: '/'` — no host fallback, and this fixture's mirror
-      // carries directories only — and `cmp` cannot read the union spelling at
-      // all. That the two probes DISAGREE is what makes (1) a statement about
-      // the VIEW rather than about a table that happens to serve everyone the
-      // host.
-      //
-      // MARK-THEN-`exec`: `[ -e ]` is a shell BUILTIN, so the marking getattr
-      // is the shell's own thread group, and `exec` keeps the tgid the daemon
-      // validates. The `cmp` binary itself is named at its HOST path, outside
-      // the union, so the probe's own image is never the thing under test.
+      // (2) THE SHELL THE CLI LOOKS FOR, to a MARKED caller.
+      const shells = ['/bin/bash', '/usr/bin/bash'].filter(p => existsSync(p));
+      assert.ok(shells.length > 0, 'this host has a bash at neither spelling, so there is nothing to compare');
+      for (const bin of shells) {
+        const r = await markedCmp(bin);
+        assert.equal(r.ok, true,
+          `a MARKED caller did not get the orchestrator's own ${bin} at a wide mirror root, so the `
+          + `CLI finds the remote's shell or none: ${r.stdout} ${r.stderr}`);
+      }
+
+      // (3) THE CONTRAST. That the two callers DISAGREE about these three is
+      // what makes (1) a statement about the VIEW, and (2) one about the pin.
       for (const bin of probes) {
-        const r = await inNs(record.anchorPid, '[ -e "$1" ]; exec /usr/bin/cmp -s "$2" "$3"',
-          inside(record, inst._fuse.plan.markPath), inside(record, bin), bin);
+        const r = await markedCmp(bin);
         assert.equal(r.ok, false,
           `A MARKED CALLER WAS SERVED THE ORCHESTRATOR'S OWN ${bin} at a wide mirror root. `
-          + `Something pins it host again — which would make (2) above the only thing standing `
-          + `between the bootstrap chain and a reinstated pin set: ${r.stdout} ${r.stderr}`);
+          + `Something pins it host, which hides the remote's copy from the file tools: `
+          + `${r.stdout} ${r.stderr}`);
       }
       // AND THE DAEMON SAID SO, by name: the refusal is the tier answering, not
       // the probe failing for some unrelated reason. Re-read, because `events`
@@ -291,16 +282,10 @@ describe('a worker inside a FUSE-union chroot: marking and the bootstrap chain',
           `the marked probe of ${bin} produced no deny row, so its failure is unattributed: `
           + JSON.stringify([...markedDenied]));
 
-      console.log(`fuse gate [R13w] ${trace.length} traced ops, `
-        + `${trace.filter(l => /\bmark=1\b/.test(l)).length} marked; `
-        + `${events.length} event rows, ${events.filter(r => r[0] === 'deny').length} deny`);
+      console.log(`fuse gate [R13w] ${events.length} event rows, `
+        + `${events.filter(r => r[0] === 'deny').length} deny`);
     } finally {
-      try {
-        if (inst) await instances.remove(inst.id);
-      } finally {
-        if (prevTrace === undefined) delete process.env.CC_FUSE_TRACE;
-        else process.env.CC_FUSE_TRACE = prevTrace;
-      }
+      if (inst) await instances.remove(inst.id);
     }
     assertNoResidue(before, runRoot, null, 'R13w');
   });

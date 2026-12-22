@@ -35,7 +35,8 @@
 //
 // Real sudo, real unshare, real FUSE, real mounts, real pids — and a FAKE
 // claude binary (`bootServer({realProcess:true})`), because the question is
-// about mounts and pids, not about tools. No tokens and no network.
+// about mounts and pids, not about tools. No tokens and no network. The one
+// exception is fuse-worker-shell.real, below: the real CLI, against a local API.
 //
 // The files of the family, which each import from here — one harness, every
 // file a consumer, so the mount geometry cannot drift between them:
@@ -62,6 +63,9 @@
 //                           creates them on the remote
 //   fuse-union-listing.real what a marked listing of a remote directory
 //                           names, at the wide and the narrow default root
+//   fuse-worker-shell.real  the family's one file on the REAL claude CLI, so it
+//                           also needs RUN_REAL_CLAUDE=1: a Bash call by the
+//                           CLI reaches the system
 //   fuse-teardown-minor-reuse.real
 //                           a session that reused a torn-down session's
 //                           connection minor survives that teardown
@@ -302,7 +306,8 @@ function assertCtxComplete() {
 // assertion's failure message, which fires in a hook and so names no arm.
 //
 // `onReady` is how each file binds the bare `runRoot` / `box` identifiers its
-// test bodies read, and it is a CALLBACK rather than a second `before` in the
+// test bodies read (awaited, so a file may also register systems of its own
+// there), and it is a CALLBACK rather than a second `before` in the
 // file because node:test does NOT sequence sibling `before` hooks: started in
 // registration order, never awaited between. A file-side `before` reading `ctx`
 // would therefore see the pre-boot `undefined`. Called here, after the await, it
@@ -470,7 +475,7 @@ export function setupFuseGate(label, onReady) {
 
     Object.assign(ctx, { baseUrl, instances, box, runRoot, fakeRemote, home, server });
     assertCtxComplete();
-    onReady?.(ctx);
+    await onReady?.(ctx);
   });
 
   after(async () => {
