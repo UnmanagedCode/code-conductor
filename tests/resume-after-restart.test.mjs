@@ -161,7 +161,7 @@ test('shutdownForResumeSync records no exit cause, logs no spontaneous exit, and
     console.warn = origWarn;
     hub.deliver = realDeliver;
   }
-  assert.equal(worker._exitSuppressed, true, 'precondition: the drain flag was set');
+  assert.equal(worker.transition.exitIgnored, true, 'precondition: the drain flag was set');
   assert.equal(worker.status, 'exited', 'precondition: the CLI ended through the exit path');
   assert.equal(instances.exitCauseFor(worker.sessionId), null);
   assert.equal(instances.exitCauseFor(owner.sessionId), null);

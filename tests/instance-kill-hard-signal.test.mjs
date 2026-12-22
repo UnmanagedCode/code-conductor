@@ -165,7 +165,7 @@ function fakeLive({ ignoresEof, persistent = false, pid }) {
   const log = [];
   return {
     proc: { stdin: { end() { log.push('eof'); } } }, pid, persistent, log, get ended() { return log.filter(e => e === 'eof').length; },
-    ignoresEof, _exitSuppressed: false, _fuse: null, interruptTurnForStop() { log.push('interrupt'); },
+    ignoresEof, transition: new SessionTransition(), _fuse: null, interruptTurnForStop() { log.push('interrupt'); },
   };
 }
 

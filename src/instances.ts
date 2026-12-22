@@ -838,9 +838,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // hard abort. Both null when the window is closed. See _openDrainWindow.
   _drainTimer: NodeJS.Timeout | null = null;
   _drainListener: ((ev: UiEvent) => void) | null = null;
-  // Set true by the resume-restart path before SIGKILL so _handleExit
-  // skips _archiveSession() — a normal session must stay unarchived to be
-  // resumed on the next boot — and by the relaunch window. Never persisted.
+  // Set for the relaunch window, so _handleExit skips _archiveSession(). Never
+  // persisted. Readers ask `exitSuppressed`, which also covers a carry-over.
   _exitSuppressed: boolean = false;
   // Set true at the top of kill() so _handleExit can tell a COMMANDED
   // teardown (user kill, project delete, shutdown, rewind — all route
@@ -3071,7 +3070,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // carrying the captured stderr where there is any. Plain claude exits and
     // clean/commanded wrapper exits are untouched.
     if (crashed && this.backend !== CLAUDE_BACKEND_ID
-        && !this._killing && !this._exitSuppressed) {
+        && !this._killing && !this.exitSuppressed) {
       this._emitUi({
         kind: 'system', subtype: 'launch_failed',
         data: { code, signal, stderr: this._stderr.trim() || null },
@@ -3087,7 +3086,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // The tail is provisional until this launch's stderr reaches EOF (bounded by
     // EXIT_STDERR_SETTLE_MS); it is then recut in place — the recorded entry is
     // this same object — and the server-log line written.
-    if (!this._killing && !this._exitSuppressed) {
+    if (!this._killing && !this.exitSuppressed) {
       const cause: ExitCause = { code, signal, stderrTail: stderrTail(this._stderr) };
       this.lastExit = cause;
       const where = this.worktree ? `${this.project}/${this.worktree.worktreeName}` : this.project;
@@ -3121,14 +3120,14 @@ export class Instance extends EventEmitter implements InstanceLike {
     // daemon, which is not a child of cc and would outlive the session.
     void this._fuse?.teardown();
     this._closeDebugStreams();
-    // `_exitSuppressed` is set by the resume-restart path
+    // `exitSuppressed` covers the resume-restart path
     // (shutdownForResumeSync): there we SIGKILL normal subprocesses but must
     // PRESERVE their jsonl so the next boot can `--resume` them. Without the
     // guard, this exit handler would archive the transcript we're carrying,
     // which is fine for the data but still wrong — it would not be resumable.
     // Announced as `exit_archive` (never rejects) so the manager can await it in
     // shutdown() even after this instance has left byId.
-    if (!this.persistent && !this._exitSuppressed) this.emit('exit_archive', this._retireOnExit());
+    if (!this.persistent && !this.exitSuppressed) this.emit('exit_archive', this._retireOnExit());
   }
 
   _retireOnExit(): Promise<void> {
@@ -3459,6 +3458,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   get modelSwitch(): ModelSwitchState | null { return this._modelSwitch; }
+
+  // Whether an exit seen now must neither archive the session nor count as one.
+  get exitSuppressed(): boolean { return this.transition.exitIgnored || this._exitSuppressed; }
 
   // The transcript rewrite under way on this session, or null.
   get mutating(): RewriteKind | null { return this.transition.rewriteHeld ?? this._mutating; }
@@ -5605,7 +5607,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // The drain's end (finishDrain, src/resumeRestart.ts): gracefully close every
   // live subprocess (normal AND persistent) via stdin EOF — all turns are already
   // done before this is called, so no orphan can still be writing the jsonl we
-  // are about to carry over. DO NOT delete any jsonl. Set `_exitSuppressed`
+  // are about to carry over. DO NOT delete any jsonl. Mark each carried over
   // first so each normal instance's _handleExit skips _archiveSession(),
   // preserving the transcript for `--resume` on boot.
   shutdownForResumeSync(): void {
@@ -5614,7 +5616,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     const live: Instance[] = [];
     for (const inst of this.byId.values()) {
       if (!inst.proc) continue;
-      inst._exitSuppressed = true;
+      inst.transition.carryOver();
       live.push(inst);
       // Graceful close: end stdin so the CLI exits normally when idle.
       // All turns are already complete before this is called (the drain

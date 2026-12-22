@@ -33,6 +33,7 @@ export interface Hold { end(): void }
 
 export class SessionTransition {
   #forkHold: Hold | null = null;
+  #carryOver = false;
   // A count: a resume's reclaim and a project deletion may both be removing one
   // session, and either giving up must not take back the other's mark.
   #leaving = 0;
@@ -63,6 +64,13 @@ export class SessionTransition {
     this.#forkHold = hold;
     return hold;
   }
+
+  // The session is being carried over a cc restart: nothing may archive or drop
+  // it for the exit that follows.
+  carryOver(): void { this.#carryOver = true; }
+
+  // Whether an exit seen now is not the session's end.
+  get exitIgnored(): boolean { return this.#carryOver; }
 
   // The first holder that refuses `op`, or null.
   blockedBy(op: TransitionOp): Held | null {

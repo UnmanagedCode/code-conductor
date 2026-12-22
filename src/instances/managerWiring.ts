@@ -88,7 +88,7 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
       this._armAutoResume(inst);
     }
     // Stopped mid-turn and dead before idle: no deadline was ever armed, so nothing else ends this pause.
-    if (inst.persistent && !inst.proc && !inst._exitSuppressed &&
+    if (inst.persistent && !inst.proc && !inst.exitSuppressed &&
         inst.autoStoppedForOverage && inst.autoResumeAt === null) {
       this._cancelAutoResume(inst.id);
     }
@@ -99,11 +99,11 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
     // exit/crash so the sidebar doesn't pile up dim ghost rows the user
     // would have to delete by hand. `inst.persistent` is read at event
     // time, so a session made persistent via /persist survives this path.
-    // `_exitSuppressed` is also checked here (not just in _handleExit's archive call) — a rewind's
+    // `exitSuppressed` is also checked here (not just in _handleExit's archive call) — a rewind's
     // kill-then-respawn passes through this same exited/crashed transition, and
     // without the guard the instance would vanish from byId before the respawn
     // lands, even though it was never archived on disk.
-    if (!inst.persistent && !inst.proc && !inst._exitSuppressed &&
+    if (!inst.persistent && !inst.proc && !inst.exitSuppressed &&
         (summary.status === 'exited' || summary.status === 'crashed') &&
         this.byId.has(id)) {
       this._forget(inst);

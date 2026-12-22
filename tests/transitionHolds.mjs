@@ -6,6 +6,8 @@ export function hold(inst, what) {
       const fork = inst.transition.holdFork();
       return () => fork.end();
     }
+    // Carry-over is never taken back.
+    case 'carry-over': inst.transition.carryOver(); return () => {};
     default: throw new Error(`hold: unknown state '${what}'`);
   }
 }
