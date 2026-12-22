@@ -228,6 +228,16 @@ test('the dropped-message line counts every queued message', async () => {
   assert.equal(lines(a).length, 1);
   assert.match(lines(a)[0].data.reason, /2 queued message/);
 });
+test('announcements that overlap during a slow replay report the dropped messages once', async () => {
+  const a = await session();
+  const replay = Promise.withResolvers();
+  a._replayDone = replay.promise;
+  a._overageDropped = 2;
+  const both = Promise.all([a._announceOverageDrop(), a._announceOverageDrop()]);
+  replay.resolve();
+  await both;
+  assert.deepEqual(lines(a).map(e => e.data.reason), ['the session was restarted — 2 queued message(s) dropped']);
+});
 test('changing the overage action after the reset releases the lockout', async () => {
   const a = await session(); await pause(a, { late: true });
   await setOnOverageAction('stop'); instances.syncOveragePolicy();

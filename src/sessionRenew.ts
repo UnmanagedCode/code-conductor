@@ -438,12 +438,13 @@ export class SessionRenewController {
   // leave a waiting conductor deferred and the heartbeat told it the worker "did
   // NOT finish" instead. A process gone or being stopped announces none.
   //
-  // Guarded on `p` so it only ever closes a window this controller opened.
+  // Only arm() opens the windows, so a `requested` entry (or none) closes nothing:
+  // a window open then is someone else's.
   private _clear(id: string, { ok = false }: { ok?: boolean } = {}): void {
     const p = this.pending.get(id);
     if (p?.timerId) clearTimeout(p.timerId);
     this.pending.delete(id);
-    if (!p) return;
+    if (!p || p.state === 'requested') return;
     const inst = this.manager.byId.get(id);
     inst?.endRotation({ ok, comesUpIdle: !ok && staysUp(inst) });
     // ABANDONMENT closes the renewal window too: no reseed is coming, so there is

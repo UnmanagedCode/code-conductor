@@ -107,3 +107,20 @@ test('a crash during the reseed wakes the owner once, as EXITED, and announces n
   assert.deepEqual(events.filter(e => e.subtype === 'rotation_complete' && e.data.comesUpIdle), []);
   assert.equal(sent.length, 1, sent.join('\n---\n')); assert.match(sent[0], /EXITED/);
 });
+
+test('a prune of a worker with a requested renewal keeps its own rotation window and drops the request', async () => {
+  const w = await spawn({ persistent: true });
+  const turn = (i) => [
+    { type: 'user', uuid: `u${i}`, message: { role: 'user', content: `p${i}` } },
+    { type: 'assistant', uuid: `a${i}`, message: { id: `m${i}`, role: 'assistant', content: [{ type: 'text', text: 'ok' }] } },
+  ];
+  await seedSessionJsonl(w.transcriptPlace, w.backingSessionId, [...turn(1), ...turn(2)]);
+  PHASE.requested(w, { sessionId: 'conductor' });
+  const done = []; w.on('event', (ev) => { if (ev.subtype === 'rotation_complete') done.push(ev.data); });
+  const r = await api(baseUrl, 'POST', `/api/instances/${w.id}/prune`, { cutTurnIndex: 1 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(done, [{ reason: 'prune', ok: true, comesUpIdle: true }]);
+  assert.equal(w.rotationReason, 'prune');
+  assert.ok(w.lastRotatedAt);
+  assert.equal(instances._sessionRenew.pending.has(w.id), false, 'request dropped');
+});

@@ -2544,6 +2544,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     try {
       await this._replayDone;
       const n = this._overageDropped;
+      if (!n) return; // an overlapping call reported them during the wait
       this._overageDropped = 0;
       this._emitUi({ kind: 'system', subtype: 'auto_resume_skipped',
         data: { reason: `the session was restarted — ${n} queued message(s) dropped` } });
