@@ -179,14 +179,34 @@ the reader of the session store's spawn-time facts (`parent` / `project` / `work
 
 `spawnedChildren(doc, publicId)` lists the direct children (records whose `parent` is it and that carry a `project`, with their `worktree`); `spawnedSessionRows` (`src/projects.ts`) turns them into rows behind `GET /api/sessions/:sid/workers`.
 
+## `src/jsonDocument.ts`
+
+`jsonDocument({file, empty, parse, serialize, cached})` — one JSON file cc owns, behind `read()` (synchronous, never throws) and `mutate(change)` (answers `{result, changed}`). `parse` returning null means "not this kind of document"; `serialize` returning null means the file should not exist.
+
+"Damaged" is bad JSON, an empty file, or `parse` → null. "Aside" is a rename to `<file>.corrupt-<ms>` (never deleted).
+
+| File state | `read()` | `mutate()` |
+|---|---|---|
+| Absent (`ENOENT`) | `empty()` | proceeds from `empty()` |
+| Valid | the document | proceeds from the document |
+| Damaged, `cached` | moved aside on load, warns, `empty()` | same load, then proceeds from `empty()` |
+| Damaged, uncached | warns, `empty()`; the file is not touched | proceeds from `empty()`; the file is moved aside only when a changed document is about to replace it |
+| Unreadable: any other read error, or a `cached` document whose move aside failed | warns, `empty()` | rejects `STORE_UNREADABLE` (503); `change` is not called |
+
+- **A damaged file is moved aside when cc stops looking at it.** An uncached document is re-read on every use, so a hand edit (or a correction of one) is picked up in place; a cached one is never re-read, so it moves at once. A save that lands during a hand edit of an uncached file moves the partial file aside, where the rest of the edit lands too.
+- **Caching** — `cached` keeps the document per path (a test swapping `PROJECTS_ROOT` reads its own file); it is shared and read-only for callers. Unreadable is never cached, so it recovers without a restart.
+- **Warnings** — one per failure streak (same file and message); a successful or absent read ends it.
+- **Saves** — one at a time on an in-process promise chain, on a `structuredClone`; one server per projects root, so no cross-process lock. A throw from `change` writes and moves nothing; a change that serializes as before writes nothing; a failed write leaves the cache.
+- **Never await a `mutate` of the same document from inside `change`** — `change` is synchronous.
+
 ## `src/topics.ts`
 
 The conductor topics store, `<store>/topics.json` (shape in [architecture.md → On-disk state](../architecture.md#on-disk-state)); REST in [rest.md → Topics](../protocol/rest.md#topics), routes in `src/routes/topics.ts` (`mountTopics`), feature in [features/topics.md](../features/topics.md).
 
-- **Reads** — `readTopics()` answers a copy from a cache seeded by one synchronous read, keyed by the file path (a test swapping `PROJECTS_ROOT` reads its own file). A missing file is the empty document.
-- **Corrupt file** — a file that is not a topics document is renamed to `topics.json.corrupt-<ms>` (never deleted), `console.warn`ed, and the store starts empty.
+- **Reads** — `readTopics()` answers a copy of a cached [`jsonDocument`](#srcjsondocumentts). A missing file is the empty document; an unreadable one reads as empty.
+- **Corrupt file** — a file that is not a topics document is moved aside on load and the store starts empty.
 - **Normalised on read** — a member naming an unlisted topic reads as Other; an Other, unparked member is dropped (absent means Other, unparked).
-- **Writes** — one at a time on an in-process promise chain, each an atomic `writeFileAtomic`; one server per projects root, so no cross-process lock. A mutation that throws writes nothing; one that changes nothing writes nothing and signals nothing.
+- **Writes** — through [`jsonDocument`](#srcjsondocumentts): a mutation that throws writes nothing; one that changes nothing writes nothing and signals nothing.
 - **Signal** — `onTopicsChanged(fn)` listeners fire once per landed write; `src/wsHub.ts` turns that into the `{t:'topics'}` broadcast.
 - **Topic mutations** — `createTopic` (id `t_` + 8 random-uuid characters, appended last), `updateTopic`, `deleteTopic` → `{moved}` (its members move to Other, parked flags kept), `reorderTopics` (a permutation of the current ids). Names go through `normalizeTopicName` (`shared/topics.ts`) and are unique case-insensitively; colours must be in `TOPIC_COLOR_IDS`. Refusal codes: `TOPIC_NAME_INVALID`, `TOPIC_NAME_TAKEN`, `TOPIC_COLOR_UNKNOWN`, `TOPIC_NOT_FOUND`, `TOPIC_ORDER_MISMATCH`.
 - **Membership** — `setTopicMember(sid, {topic?, parked?})` (an omitted field keeps its value; answers the member, or null once Other and unparked). Who may be a member (a top-level conductor) is the route's check, and `POST /api/instances`' `topic` check is `src/spawnRequest.ts`'s.
