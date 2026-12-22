@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const ALLOWED = {
-  'src/appSettings.ts': 'settings.json',
   'src/claudeShellEnv.ts': 'a generated shell file, not a store',
   'src/conduct.ts': 'generated conductor documents, not a store',
   'src/fragmentCatalog.ts': 'the convention stores',

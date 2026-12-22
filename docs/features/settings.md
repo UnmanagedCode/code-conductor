@@ -2,6 +2,7 @@
 
 ## Settings page and app controls
 
+- **A damaged `settings.json`** (`<store>/settings.json` not a JSON object) starts cc with default settings: registered systems, custom backends, models and roles, and every saved choice are absent until recovered. The server log names the file and the `settings.json.corrupt-<ms>` it was moved to; the UI shows no notice. To recover: stop cc, repair the `.corrupt-<ms>` file, rename it to `settings.json` (replacing anything saved since), start cc.
 - **Settings page** — the sidebar header's ⚙ opens a full-page view, hash-routed at `#settings` (survives reload; closing restores the previously-active session anchor).
   An unsaved add or edit form in **Models** (a custom model, and the new-role name), **Backends** or **Systems** keeps its typed values, and the row it edits, across a section switch and leaving Settings; it clears on a successful save, on **Cancel**, when the edited row is removed, or on a page reload.
   A **Conventions** block's add or edit form keeps its typed values and the convention it edits the same way, and also across collapsing its block; it clears on a successful save, on **Cancel**, or on a page reload.

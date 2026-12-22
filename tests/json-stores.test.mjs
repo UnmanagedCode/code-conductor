@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { freshProjectsRoot, rmrf } from './helpers.mjs';
-import { setTtsEnabled, setDebugByDefault } from '../src/appSettings.ts';
+import {
+  getTtsEnabled, setTtsEnabled, setDebugByDefault, updateSystem, removeSystem,
+} from '../src/appSettings.ts';
 import * as conductor from '../src/conductorConventions.ts';
 import * as workspace from '../src/workspaceConventions.ts';
 import * as project from '../src/projectConventions.ts';
@@ -97,3 +99,39 @@ for (const s of stores) {
     s.assertBoth(await readDoc(s.file()));
   });
 }
+
+const refused = (e) => e.statusCode === 503 && e.code === 'STORE_UNREADABLE';
+
+// Runs `fn` with console.warn collected.
+async function warnings(t, fn) {
+  const out = [];
+  const mock = t.mock.method(console, 'warn', (...a) => { out.push(a.map(String).join(' ')); });
+  try { await fn(); }
+  finally { mock.mock.restore(); }
+  return out;
+}
+
+test('settings: an unreadable file gives defaults, refuses saves and is read again once fixed', async (t) => {
+  await fs.mkdir(settingsFile(), { recursive: true });
+  const warned = await warnings(t, async () => {
+    assert.equal(getTtsEnabled(), false);
+    await assert.rejects(setTtsEnabled(true), refused);
+  });
+  assert.ok(warned.some(w => w.includes(settingsFile())), JSON.stringify(warned));
+  await fs.rmdir(settingsFile());
+  await writeStore(settingsFile(), '{"tts": {"enabled": true}}');
+  assert.equal(getTtsEnabled(), true);
+});
+
+test('settings: an unreadable file refuses a system edit and removal instead of answering "not found"', async (t) => {
+  await fs.mkdir(settingsFile(), { recursive: true });
+  await warnings(t, async () => {
+    await assert.rejects(updateSystem('box', { label: 'x' }), refused);
+    await assert.rejects(removeSystem('box'), refused);
+  });
+});
+
+test('settings: the file has no trailing newline', async () => {
+  await setTtsEnabled(true);
+  assert.equal((await fs.readFile(settingsFile(), 'utf8')).endsWith('\n'), false);
+});
