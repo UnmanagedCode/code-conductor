@@ -7,6 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -478,7 +479,7 @@ test('fork refuses 409 while another rewrite holds the _mutating flag', async ()
     await waitFor(() => ctx.instances.get(id).status === 'idle' && ctx.instances.get(id).backingSessionId);
 
     // Stand in for a rewind/prune mid-flight on the same instance.
-    ctx.instances.get(id)._mutating = 'rewind';
+    hold(ctx.instances.get(id), 'rewind');
     const fk = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, { userMessageIndex: 0, text: 'first' });
     assert.equal(fk.status, 409);
     assert.match(fk.body.error, /another rewind\/fork\/prune is in progress/);
@@ -808,12 +809,12 @@ test('an anchorless fork refuses 409 while another rewrite holds _mutating, and 
     const { id } = await resumeSeeded(ctx, 'forkwholebusy', sid, SEED_LINES);
     const inst = ctx.instances.get(id);
 
-    inst._mutating = 'rewind';
+    const release = hold(inst, 'rewind');
     const busy = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(busy.status, 409);
     assert.match(busy.body.error, /another rewind\/fork\/prune is in progress/);
-    assert.equal(inst._mutating, 'rewind', 'a refusal leaves the other rewrite\'s claim alone');
-    inst._mutating = null;
+    assert.equal(inst.transition.blockedBy('rewind'), 'rewind', 'a refusal leaves the other rewrite\'s claim alone');
+    release();
 
     const ok = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(ok.status, 201);

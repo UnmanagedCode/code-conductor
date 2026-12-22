@@ -1,5 +1,6 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf, seedSessionJsonl } from './helpers.mjs';
@@ -207,7 +208,7 @@ test('a deadline due during a respawn gap is rescheduled, and the respawn still 
   const gap = holdLaunch(a);
   const respawn = ROUTES.respawn(a);
   await waitFor(gap.reached);
-  assert.equal(a.rewriteBlocksPrompts, false, 'precondition: no rewrite is holding');
+  assert.equal(a.transition.blockedBy('prompt') !== null, false, 'precondition: no rewrite is holding');
   const usage = holdUsage();
   makeDue(a);
   instances._fireAutoResumeNow(a.id);
@@ -258,13 +259,13 @@ test('under plain Stop, terminating a session keeps the one-shot flag', async ()
 test('a deadline due during a rewrite is rescheduled and keeps the queue', async () => {
   const a = await session({ persistent: true }); await pause(a);
   instances._overageResume.fetchUsage = async () => ({ five_hour: { utilization: 10 } });
-  a._beginMutation('rewind');
+  const release = hold(a, 'rewind');
   makeDue(a);
   instances._fireAutoResumeNow(a.id);
   await waitFor(() => instances._overageResume._checking.size === 0);
   assert.equal(a._overageQueue.length, 1, 'queue kept');
   assertRescheduled(a);
-  a._endMutation();
+  release();
 });
 test('a persistent session stopped mid-turn that exits before idle releases the lockout', async () => {
   const a = await session({ persistent: true });

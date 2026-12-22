@@ -288,11 +288,11 @@ test('fork holds the flag as a \'fork\' — excluding other rewrites, never prom
     assert.equal(inst.transition.blockedBy('rewind'), null, 'the flag is cleared even though fork leaves the source alive');
 
     // …and fork refuses to read a jsonl another rewrite is already rewriting.
-    inst._mutating = 'rewind';
+    const release = hold(inst, 'rewind');
     try {
       const clash = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, { userMessageIndex: 1, text: 'second' });
       assert.equal(clash.status, 409);
-    } finally { inst._mutating = null; }
+    } finally { release(); }
   } finally { await ctx.close(); }
 });
 

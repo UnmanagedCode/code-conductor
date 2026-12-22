@@ -177,7 +177,7 @@ test('a persistent rewind whose relaunch dies at startup errors and leaves a res
   assert.equal(instances.get(inst.id), inst, 'still registered');
   assert.ok(['exited', 'crashed'].includes(inst.status), inst.status);
   assert.equal(inst.proc, null);
-  assert.equal(inst.relaunching, false, 'the window is closed');
+  assert.equal(inst.transition.comingBack, false, 'the window is closed');
   assert.equal(instances.isSessionLive(sid), false);
   const rs = await api(baseUrl, 'POST', `/api/instances/${inst.id}/respawn`);
   assert.equal(rs.status, 200, JSON.stringify(rs.body));

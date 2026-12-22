@@ -65,8 +65,7 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
 // takes, kill the subprocess, let a beat land in the gap.
 for (const gap of [
   { name: 'respawn', enter: (inst) => hold(inst, 'respawn') },
-  { name: '_mutating (transcript rewrite)',
-    enter: (inst) => { inst._mutating = 'rewind'; return () => { inst._mutating = null; }; } },
+  { name: 'transcript rewrite', enter: (inst) => hold(inst, 'rewind') },
 ]) {
   test(`a heartbeat inside the ${gap.name} gap does NOT retire`, async () => {
     await api(baseUrl, 'POST', '/api/projects', { name: 'p' });

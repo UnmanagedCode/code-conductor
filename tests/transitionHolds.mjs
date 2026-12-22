@@ -17,6 +17,17 @@ export function hold(inst, what) {
       const respawn = inst.transition.beginRespawn();
       return () => respawn.end();
     }
+    // Still checking: the old process is untouched.
+    case 'rewind': {
+      const rewind = inst.transition.beginRewind();
+      return () => { rewind.end(); };
+    }
+    // Past the stop: exits are withheld. The release runs the end step.
+    case 'rewind-replacing': {
+      const rewind = inst.transition.beginRewind();
+      rewind.replacing();
+      return () => { rewind.closing(); inst._endReplacement(rewind); };
+    }
     default: throw new Error(`hold: unknown state '${what}'`);
   }
 }

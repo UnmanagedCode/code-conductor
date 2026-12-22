@@ -103,7 +103,7 @@ import { assertBackendLaunchResolvable } from './instances/restartSwitch.ts';
 import { wireInstance } from './instances/managerWiring.ts';
 import { buildSpawnArgs, buildSpawnEnvironment } from './instances/spawnCommand.ts';
 import { removeSessionDirs } from './instances/sessionTmp.ts';
-import { SessionTransition, sessionRemovedError, type RenewalHold } from './sessionTransition.ts';
+import { SessionTransition, sessionRemovedError, type RenewalHold, type ReplacementHold } from './sessionTransition.ts';
 import * as prune from './instances/prune.ts';
 import { attachRemote } from './instances/remoteAttach.ts';
 import { segmentsOf } from './instances/segments.ts';
@@ -3427,6 +3427,25 @@ export class Instance extends EventEmitter implements InstanceLike {
   // A blocking claim/release also emits `status` (summary carries
   // `rewriteBlocksPrompts`): the relaunched CLI's `idle` lands while the hold is
   // still in place, so clients gate Send on the field, not on `idle`.
+  // The opening step of a replacement: prompts are accepted again, and the hub
+  // and clients are told.
+  _openPrompts(hold: ReplacementHold): void {
+    hold.closing();
+    this.emit('prompts_unblocked');
+    this.emit('status', this.summary());
+  }
+
+  // The end step of a replacement that stopped the old process. The status frame
+  // is last: it lets the manager drop a dead normal session.
+  _endReplacement(hold: ReplacementHold): void {
+    const exits = hold.end();
+    // A replacement that ended with no process is the session's end (its dead
+    // statuses were held back), so the chip goes with it.
+    if (!this.proc) this.contextChip.clear();
+    if (!this.proc && exits === 'withheld' && !this.persistent) this.emit('exit_archive', this._retireOnExit());
+    this.emit('status', this.summary());
+  }
+
   _beginMutation(kind: RewriteKind): void {
     this._mutating = kind;
     if (this.rewriteBlocksPrompts) this.emit('status', this.summary());

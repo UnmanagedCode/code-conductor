@@ -1,6 +1,6 @@
 // What one session (`Instance.transition`) is going through that other work on
-// it must respect: a fork, a respawn, a renewal, a removal, and what may
-// overlap them. Holds no
+// it must respect: a fork, a rewind, a respawn, a renewal, a removal, and what
+// may overlap them. Holds no
 // timers and starts or stops nothing.
 import { httpError } from './httpError.ts';
 import type { RewriteKind } from './instanceTypes.ts';
@@ -28,6 +28,9 @@ const REFUSED_BY: Readonly<Record<TransitionOp, readonly Held[]>> = {
   'change-effort': ['model-switch'],
 };
 
+// The operations a replacement that is closing no longer refuses.
+const ALLOWED_IN_CLOSING: ReadonlySet<TransitionOp> = new Set(['prompt', 'renew', 'request-renewal', 'change-effort']);
+
 // One operation's hold. `end()` acts only while this hold is still the current
 // one, so a late end cannot release a later operation's.
 export interface Hold { end(): void }
@@ -39,6 +42,24 @@ export interface RenewalHold {
   reseeding(): void;
   end(): boolean;
 }
+// A rewrite of the transcript that replaces the process: `preparing` (accepted,
+// the old process untouched), `replacing` (from the stop until the new process
+// is confirmed), then `closing` (prompts are accepted again while the end is
+// announced). The close is synchronous, so no request can arrive in it.
+type ReplacementPhase = 'preparing' | 'replacing' | 'closing';
+type Replacement = { kind: 'rewind'; phase: ReplacementPhase };
+// What became of the exits seen during a replacement: `withheld`, so its end
+// owes the archive, or `carried` over a restart, so nothing may be archived.
+export type Exits = 'withheld' | 'carried';
+export interface ReplacementHold {
+  closing(): void;
+  end(): Exits;
+}
+export interface RewindHold extends ReplacementHold {
+  // The checks passed; the old process is about to be stopped. Throws
+  // sessionRemovedError() for a session that is being removed.
+  replacing(): void;
+}
 type Renewal = { phase: 'armed' | 'clearing' | 'reseeding'; hold: RenewalHold };
 
 export class SessionTransition {
@@ -46,6 +67,7 @@ export class SessionTransition {
   // Its own field, not a kind of rewrite: each ends only its own hold.
   #respawn: Hold | null = null;
   #renewal: Renewal | null = null;
+  #replacement: Replacement | null = null;
   #carryOver = false;
   // A count: a resume's reclaim and a project deletion may both be removing one
   // session, and either giving up must not take back the other's mark.
@@ -78,6 +100,28 @@ export class SessionTransition {
     return hold;
   }
 
+  beginRewind(): RewindHold {
+    const rewind: Replacement = { kind: 'rewind', phase: 'preparing' };
+    this.#replacement = rewind;
+    return {
+      replacing: () => {
+        if (this.leaving) throw sessionRemovedError();
+        if (this.#replacement === rewind) rewind.phase = 'replacing';
+      },
+      ...this.#ending(rewind),
+    };
+  }
+
+  #ending(replacement: Replacement): ReplacementHold {
+    return {
+      closing: () => { if (this.#replacement === replacement) replacement.phase = 'closing'; },
+      end: () => {
+        if (this.#replacement === replacement) this.#replacement = null;
+        return this.#carryOver ? 'carried' : 'withheld';
+      },
+    };
+  }
+
   // A dead session is being started again.
   beginRespawn(): Hold {
     const hold: Hold = { end: () => { if (this.#respawn === hold) this.#respawn = null; } };
@@ -87,11 +131,13 @@ export class SessionTransition {
 
   // Whether a process is on its way back: its absence now is not the session's
   // end.
-  get comingBack(): boolean { return this.#respawn !== null; }
+  get comingBack(): boolean { return this.#respawn !== null || this.#replacement !== null; }
 
   // Whether an exit seen now is one the operation under way expects, so it
   // wakes nobody and ends nothing about the session.
-  get deathExpected(): boolean { return this.#respawn !== null; }
+  get deathExpected(): boolean {
+    return this.#respawn !== null || (this.#replacement !== null && this.#replacement.phase !== 'preparing');
+  }
 
   // A renewal is armed. Arming again while one is armed or clearing is the same
   // renewal; while one is reseeding it is a new one, which the old one's end
@@ -124,20 +170,29 @@ export class SessionTransition {
   carryOver(): void { this.#carryOver = true; }
 
   // Whether an exit seen now is not the session's end.
-  get exitIgnored(): boolean { return this.#carryOver; }
+  get exitIgnored(): boolean {
+    const phase = this.#replacement?.phase;
+    return this.#carryOver || phase === 'replacing' || phase === 'closing';
+  }
 
   // The first holder that refuses `op`, or null.
   blockedBy(op: TransitionOp): Held | null {
-    return REFUSED_BY[op].find((h) => this.#holds(h)) ?? null;
+    const closingAllows = ALLOWED_IN_CLOSING.has(op);
+    return REFUSED_BY[op].find((h) => this.#holds(h, closingAllows)) ?? null;
   }
 
   // The transcript rewrite held here, in `Instance.mutating`'s spelling.
   get rewriteHeld(): RewriteKind | null {
-    return this.#forkHold ? 'fork' : null;
+    if (this.#forkHold) return 'fork';
+    const replacement = this.#replacement;
+    return replacement && replacement.phase !== 'closing' ? replacement.kind : null;
   }
 
-  #holds(held: Held): boolean {
+  #holds(held: Held, closingAllows: boolean): boolean {
+    const replacement = this.#replacement;
+    const rewriting = replacement && !(closingAllows && replacement.phase === 'closing') ? replacement.kind : null;
     switch (held) {
+      case 'rewind': return rewriting === 'rewind';
       case 'fork': return this.#forkHold !== null;
       case 'respawn': return this.#respawn !== null;
       case 'renewal': return this.#renewal !== null;

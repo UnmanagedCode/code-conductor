@@ -53,10 +53,10 @@ const gone = async (i) => { i._beginRelaunch(); await i.kill({ graceMs: 50 }); }
 const switching = (i) => { i._modelSwitch = { from: 'a', to: 'b', fromBackend: 'claude', toBackend: 'ollama' }; i._beginMutation('model_switch'); };
 const HOLD = {
   unarmed: ['OVERAGE_STOPPED_UNARMED', (i) => { i._overageStoppedUnarmed = true; i._overageGate = () => ({ active: true, resetsAt: 1 }); }],
-  rewind: ['SESSION_ROTATING', (i) => i._beginMutation('rewind')],
+  rewind: ['SESSION_ROTATING', (i) => { hold(i, 'rewind'); }],
   prune: ['SESSION_ROTATING', (i) => i._beginMutation('prune')],
   switch: ['SESSION_SWITCHING_MODEL', switching],
-  'rewind, process gone': ['SESSION_ROTATING', async (i) => { i._beginMutation('rewind'); await gone(i); }],
+  'rewind, process gone': ['SESSION_ROTATING', async (i) => { hold(i, 'rewind-replacing'); await i.kill({ graceMs: 50 }); }],
   'prune, process gone': ['SESSION_ROTATING', async (i) => { i._beginMutation('prune'); await gone(i); }],
   'switch, process gone': ['SESSION_SWITCHING_MODEL', async (i) => { switching(i); await gone(i); }],
 };
@@ -112,7 +112,7 @@ test('approve_plan puts plan mode back when the send throws', async () => {
 });
 
 for (const [what, code, change] of [
-  ['a rewind starts', 'SESSION_ROTATING', (w) => w._beginMutation('rewind')],
+  ['a rewind starts', 'SESSION_ROTATING', (w) => { hold(w, 'rewind'); }],
   ['the process dies', 'SESSION_NOT_LIVE', (w) => w.kill({ graceMs: 50 })],
 ]) {
   test(`approve_plan sends nothing and restores plan mode when ${what} while the mode is being set`, async () => {
@@ -180,7 +180,7 @@ test('send_prompt with forward refuses when the target starts rewinding during t
   src._emitUi({ kind: 'text_delta', msgId: 'm-src', blockIdx: 0, text: 'findings' });
   src._emitUi({ kind: 'turn_end' });
   const snapshot = src.ringSnapshot.bind(src);
-  src.ringSnapshot = (...a) => { w._beginMutation('rewind'); return snapshot(...a); };
+  src.ringSnapshot = (...a) => { hold(w, 'rewind'); return snapshot(...a); };
   const res = await call(() => sendPrompt(
     { sessionId: w.sessionId, text: 'go', forward: { sessionId: src.sessionId } },
     { instances, callerId: cond.sessionId },

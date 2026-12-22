@@ -15,7 +15,6 @@ import { hasResumableConversation } from '../transcript.ts';
 import { completeLinesOf, forkSessionAtUserMessage, forkSessionWhole, truncateSessionAtUserMessage, verifyUserPrompt } from '../sessionEdit.ts';
 import { currentSegmentScope, measureSegmentEchoOffset, type SeqEvent } from '../eventArchive.ts';
 import { httpError } from '../httpError.ts';
-import { sessionRemovedError } from '../sessionTransition.ts';
 import { errCode } from '../../shared/basics.ts';
 
 // How long a fork waits for the clicked prompt's line to reach the transcript
@@ -94,23 +93,21 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
   if (this.status === 'turn') {
     throw httpError(409, 'cannot rewind during a running turn — interrupt first');
   }
-  this._beginMutation('rewind');
+  const rewind = this.transition.beginRewind();
+  // Prompts are refused from here.
+  this.emit('status', this.summary());
   let windowOpen = false;
   let rewound = false;
   try {
-    // prompt() refuses while `_mutating` is set, so no prompt lands between
+    // prompt() refuses under the rewind's hold, so no prompt lands between
     // this check and the kill — nor before the relaunch is confirmed.
     // setEffort does not check it: an `/effort` sent in that window is
     // persisted after the target and so falls in the truncated tail — and
     // truncate re-checks the target itself.
     const fileIdx = await this._fileOrdinalFor(userMessageIndex) ?? promptUnresolved();
     await verifyUserPrompt({ place: this.transcriptPlace, sessionId: backingId, userMessageIndex: fileIdx, expectedText });
-    // Deliberately NOT beginRotation: this is not a `renew`/`prune` rotation
-    // (no reason string, no rotation_complete event, no interaction with
-    // _assertNoRotationInFlight's messaging).
     // Before the kill: no transcript is cut for a session that is already gone.
-    if (this.transition.leaving) throw sessionRemovedError();
-    this._beginRelaunch();
+    rewind.replacing();
     windowOpen = true;
     // Kill the subprocess first so the CLI can't flush a stale tail
     // into the jsonl mid-truncate.
@@ -153,8 +150,16 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
     );
   } finally {
     await this._announceOverageDrop();
-    this._endMutation();
-    if (windowOpen) this._endRelaunch();
+    if (windowOpen) {
+      this._openPrompts(rewind);
+      this._endReplacement(rewind);
+    } else {
+      // Refused before the stop: released ahead of the frames, the last a
+      // stopped session sends.
+      rewind.end();
+      this.emit('prompts_unblocked');
+      this.emit('status', this.summary());
+    }
   }
 }
 
@@ -187,7 +192,8 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
   if (this.status === 'turn') {
     throw httpError(409, 'cannot rewind during a running turn — interrupt first');
   }
-  this._beginMutation('rewind');
+  const rewind = this.transition.beginRewind();
+  this.emit('status', this.summary());
   let windowOpen = false;
   let committed = false;
   let preFile: string | null = null;
@@ -210,8 +216,7 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
     const postText = (await readTranscriptOrNull(sessionFilePath(place, b.post[0].id)))?.toString('utf8') ?? '';
     const cut = renewalCut(preBytes.toString('utf8'), postText);
 
-    if (this.transition.leaving) throw sessionRemovedError();
-    this._beginRelaunch();
+    rewind.replacing();
     windowOpen = true;
     if (this.proc) await this.kill({ graceMs: 300 });
 
@@ -276,8 +281,16 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
     );
   } finally {
     await this._announceOverageDrop();
-    this._endMutation();
-    if (windowOpen) this._endRelaunch();
+    if (windowOpen) {
+      this._openPrompts(rewind);
+      this._endReplacement(rewind);
+    } else {
+      // Refused before the stop: released ahead of the frames, the last a
+      // stopped session sends.
+      rewind.end();
+      this.emit('prompts_unblocked');
+      this.emit('status', this.summary());
+    }
   }
 }
 

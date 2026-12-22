@@ -327,8 +327,8 @@ test('a failure before the record write leaves P byte-identical and relaunches t
   assert.deepEqual(await ledger(publicId), ledgerBefore, 'the model-switch ledger is untouched');
   await waitFor(() => inst.status === 'idle' && inst.proc);
   assert.equal(inst.backingSessionId, N, 'the post segment runs again');
-  assert.equal(inst._mutating, null);
-  assert.equal(inst.relaunching, false);
+  assert.equal(inst.transition.blockedBy('rewind'), null);
+  assert.equal(inst.transition.comingBack, false);
 });
 
 test('a relaunch failure after the undo reports 500 with the undone state kept', async () => {
@@ -343,8 +343,8 @@ test('a relaunch failure after the undo reports 500 with the undone state kept',
   assert.equal(existsSync(sessionFilePath(place(), N)), false);
   assert.equal(inst.backingSessionId, P);
   assert.equal(inst.proc, null, 'nothing left running');
-  assert.equal(inst.relaunching, false, 'the window is closed');
-  assert.equal(inst._mutating, null, 'the claim is released');
+  assert.equal(inst.transition.comingBack, false, 'the window is closed');
+  assert.equal(inst.transition.blockedBy('rewind'), null, 'the claim is released');
 });
 
 test('the undo logs session exit + resume with cause rewind', async () => {
