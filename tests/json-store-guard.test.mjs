@@ -15,7 +15,6 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED = {
   'src/claudeShellEnv.ts': 'a generated shell file, not a store',
   'src/conduct.ts': 'generated conductor documents, not a store',
-  'src/fragmentCatalog.ts': 'the convention stores',
   'src/headless/lastRun.ts': 'one record of the last headless run, replaced whole',
   'src/instances/rewind.ts': 'CLI transcripts',
   'src/jsonDocument.ts': 'the shared JSON store writer',

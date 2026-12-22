@@ -219,12 +219,12 @@ async function resolveDefaultPlaybookId(): Promise<string | null> {
 export async function setDefaultPlaybook(sel: DefaultPlaybookSelection): Promise<DefaultPlaybookSelection> {
   const mode = (sel as { mode?: unknown } | null)?.mode;
   if (mode === 'unset') {
-    // undefined, not null: JSON.stringify drops the key, and absence IS unset.
-    await catalog.patchState({ defaultPlaybook: undefined });
+    // Removed, not nulled: the key's absence IS unset.
+    await catalog.patchState(state => { delete state.defaultPlaybook; });
     return { mode: 'unset' };
   }
   if (mode === 'none') {
-    await catalog.patchState({ defaultPlaybook: { mode: 'none' } });
+    await catalog.patchState(state => { state.defaultPlaybook = { mode: 'none' }; });
     return { mode: 'none' };
   }
   if (mode !== 'playbook') {
@@ -238,7 +238,7 @@ export async function setDefaultPlaybook(sel: DefaultPlaybookSelection): Promise
   if (!playbooks.has(id)) {
     throw httpError(400, `unknown playbook id '${id}' (known: ${[...playbooks.keys()].sort().join(', ') || '(none)'})`);
   }
-  await catalog.patchState({ defaultPlaybook: { mode: 'playbook', id } });
+  await catalog.patchState(state => { state.defaultPlaybook = { mode: 'playbook', id }; });
   return { mode: 'playbook', id };
 }
 
@@ -274,7 +274,7 @@ export async function setDefaultPlaybookEnforcement(mode: unknown): Promise<Play
   if (typeof mode !== 'string' || !(PLAYBOOK_ENFORCEMENT_MODES as readonly string[]).includes(mode)) {
     throw httpError(400, `mode must be one of ${PLAYBOOK_ENFORCEMENT_MODES.join(' | ')}`);
   }
-  await catalog.patchState({ defaultPlaybookEnforcement: mode });
+  await catalog.patchState(state => { state.defaultPlaybookEnforcement = mode; });
   return mode as PlaybookEnforcement;
 }
 

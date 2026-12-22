@@ -79,14 +79,14 @@ export function createSelectionStore({
   // disabled plugin's convention — keeps whatever off-state it already had, so
   // an off-switch survives a disable→re-enable round trip.
   function nextDisabled({ submitted, state, catalog: cat }:
-  { submitted: string[]; state: Record<string, unknown>; catalog: CatalogList }): Record<string, unknown> {
+  { submitted: string[]; state: Record<string, unknown>; catalog: CatalogList }): string[] {
     const submittedSet = new Set(submitted);
     const off = disabledOf(state);
     for (const m of cat) {
       if (submittedSet.has(m.slug)) off.delete(m.slug);
       else off.add(m.slug);
     }
-    return { disabled: [...off] };
+    return [...off];
   }
 
   async function setSelection(enabled: string[]): Promise<string[]> {
@@ -100,8 +100,9 @@ export function createSelectionStore({
         throw httpError(400, `unknown ${noun} slug '${slug}'`);
       }
     }
-    const state = await catalog.readState();
-    await catalog.patchState(nextDisabled({ submitted: enabled, state, catalog: cat }));
+    await catalog.patchState(state => {
+      state.disabled = nextDisabled({ submitted: enabled, state, catalog: cat });
+    });
     return enabled;
   }
 
@@ -111,10 +112,10 @@ export function createSelectionStore({
   // other new entry is on.
   async function deleteCustom(slug: string): Promise<{ slug: string }> {
     const result = await catalog.deleteCustom(slug);
-    const off = disabledOf(await catalog.readState());
-    if (off.delete(slug)) {
-      await catalog.patchState({ disabled: [...off] });
-    }
+    await catalog.patchState(state => {
+      const off = disabledOf(state);
+      if (off.delete(slug)) state.disabled = [...off];
+    });
     return result;
   }
 

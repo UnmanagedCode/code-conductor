@@ -301,7 +301,7 @@ All orchestrator-owned state in a single workspace-wide dotfolder — the centra
 │   ├── migrated-backup-0041/                 # ONLY on an install upgraded past the event log: the old playbook-ledger.jsonl migrations/0041 converted, moved aside (a `-<ms>` suffix on a name clash), plus any `playbook-ledger.straggler-<ms>.jsonl` an old server recreated during the upgrade restart
 │   ├── playbooks/                            # user-authored playbook definitions, one JSON file per id; overrides a built-in of the same id
 │   │   └── <id>.json
-│   ├── conventions/                          # convention stores, one per scope (migration 0020 relocated these here)
+│   ├── conventions/                          # convention stores, one per scope (migration 0020 relocated these here); a damaged file is left in place until a save replaces it, which renames it to <scope>.json.corrupt-<ms>
 │   │   ├── conductor.json                    # {disabled:[…], rules:[…]} — the user's off-switches (seed/custom/plugin alike; everything else is on) + custom bodies; was conduct-modules.json
 │   │   ├── workspace.json                    # {disabled:[…], rules:[…]} — the user's workspace-convention off-switches + custom (was workspace-modules.json)
 │   │   └── project.json                      # {rules:[…]} — custom project conventions (was project-conventions.json → optional-guidelines.json)

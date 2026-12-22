@@ -135,3 +135,41 @@ test('settings: the file has no trailing newline', async () => {
   await setTtsEnabled(true);
   assert.equal((await fs.readFile(settingsFile(), 'utf8')).endsWith('\n'), false);
 });
+
+const customNames = async (api) => (await api.getCatalog()).filter(r => !r.builtin).map(r => r.name);
+
+for (const [scope, api] of scopes) {
+  const file = () => conventionsFile(scope);
+  const stored = '{"rules": [{"slug": "kept", "name": "kept", "description": "d", "body": "b"}]}';
+
+  test(`${scope} conventions: an unreadable file reads as empty, refuses saves and is read again once fixed`, async (t) => {
+    await fs.mkdir(file(), { recursive: true });
+    const warned = await warnings(t, async () => {
+      assert.deepEqual(await customNames(api), []);
+      await assert.rejects(api.addCustomConvention(custom('new')), refused);
+      await assert.rejects(api.updateCustomConvention('kept', { name: 'x' }), refused);
+    });
+    assert.ok(warned.some(w => w.includes(file())), JSON.stringify(warned));
+    await fs.rmdir(file());
+    await writeStore(file(), stored);
+    assert.deepEqual(await customNames(api), ['kept']);
+  });
+
+  test(`${scope} conventions: a damaged file stays in place through reads and is read again once corrected`, async (t) => {
+    const damaged = stored.slice(0, -1);
+    await writeStore(file(), damaged);
+    await warnings(t, async () => { assert.deepEqual(await customNames(api), []); });
+    assert.equal(await fs.readFile(file(), 'utf8'), damaged);
+    await fs.writeFile(file(), stored);
+    assert.deepEqual(await customNames(api), ['kept']);
+  });
+}
+
+for (const [scope, api] of scopes.filter(([, api]) => api.setSelection)) {
+  test(`${scope} conventions: a selection save and a custom save at once both land`, async () => {
+    await Promise.all([api.setSelection([]), api.addCustomConvention(custom('added'))]);
+    const doc = await readDoc(conventionsFile(scope));
+    assert.deepEqual(doc.rules?.map(r => r.slug), ['added']);
+    assert.ok(doc.disabled?.length > 0, 'the selection was lost');
+  });
+}

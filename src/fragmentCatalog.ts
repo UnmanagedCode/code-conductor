@@ -10,15 +10,17 @@
 //
 // The JSON store shape is { rules: [...], ...siblingKeys }. Sibling keys
 // (e.g. the conductor/workspace scopes' `disabled` selection) are preserved
-// across rule writes and exposed via readState/patchState.
+// across rule writes and exposed via readState/patchState. The store is an
+// uncached src/jsonDocument.ts document, so a hand edit is picked up and saves
+// run one at a time.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { writeFileAtomic } from './projects.ts';
+import { jsonDocument } from './jsonDocument.ts';
 import { httpError } from './httpError.ts';
 import { isSlug, SLUG_RE, SLUG_MAX } from './identifiers.ts';
 import { splitSkillPart, type SkillPart, type SplitFragment } from '../shared/skillPart.ts';
-import { errCode, errMsg } from '../shared/basics.ts';
+import { errMsg, isRecord } from '../shared/basics.ts';
 
 export function validateSlug(slug: string): string {
   if (!isSlug(slug)) {
@@ -93,9 +95,8 @@ function validateFields({ name, description, body, scaffold }: { name: unknown; 
 // updateCustom's re-validation expects, so a stored null can't slip through as
 // "valid".
 //
-// Pure and I/O-free, so it serves both loadCustom (which reads the store) and
-// customSlugsOf (which is handed state the caller already read) off ONE
-// definition of the store shape.
+// Pure and I/O-free, so reads, saves and customSlugsOf (which is handed state
+// the caller already read) share ONE definition of the store shape.
 function normalizeRules(store: Record<string, unknown>): CustomRule[] {
   if (!Array.isArray(store.rules)) return [];
   const out: CustomRule[] = [];
@@ -222,7 +223,8 @@ export interface FragmentCatalog {
   compose(slugs: string[]): Promise<string>;
   composeWithMeta(slugs: string[]): Promise<{ text: string; degraded: boolean; skills: ConventionSkill[] }>;
   readState(): Promise<Record<string, unknown>>;
-  patchState(patch: Record<string, unknown>): Promise<void>;
+  // `change` edits the stored state in place; see src/jsonDocument.ts.
+  patchState(change: (state: Record<string, unknown>) => void): Promise<void>;
   // The custom-entry slugs of an ALREADY-READ state — pure, no I/O. The
   // selection collaborator builds its base from it (seeds ∪ customs − off) off
   // the single readState() it already makes, without resolving the catalog (and
@@ -291,39 +293,23 @@ export function createFragmentCatalog({ seeds, seedDir, seedExt = '.md', skillPa
     return t;
   }
 
-  async function loadStore(): Promise<Record<string, unknown>> {
-    try {
-      const raw = await fs.readFile(storeFile(), 'utf8');
-      const obj: unknown = JSON.parse(raw);
-      return typeof obj === 'object' && obj !== null ? obj as Record<string, unknown> : {};
-    } catch (e) {
-      if (errCode(e) === 'ENOENT') return {};
-      console.warn(`fragmentCatalog: failed to read ${storeFile()}: ${errMsg(e)}`);
-      return {};
-    }
-  }
+  const store = jsonDocument<Record<string, unknown>>({
+    file: storeFile,
+    empty: () => ({}),
+    parse: raw => isRecord(raw) ? raw : null,
+    serialize: doc => JSON.stringify(doc, null, 2) + '\n',
+    cached: false,
+  });
 
-  async function saveStore(obj: Record<string, unknown>): Promise<void> {
-    await writeFileAtomic(storeFile(), JSON.stringify(obj, null, 2) + '\n');
-  }
-
-  async function loadCustom(): Promise<CustomRule[]> {
-    return normalizeRules(await loadStore());
-  }
-
-  async function saveCustom(rules: CustomRule[]): Promise<void> {
-    const store = await loadStore();
-    await saveStore({ ...store, rules });
-  }
+  const loadCustom = (): CustomRule[] => normalizeRules(store.read());
 
   // Arbitrary sibling state on the same JSON store (rules preserved).
   async function readState(): Promise<Record<string, unknown>> {
-    return loadStore();
+    return store.read();
   }
 
-  async function patchState(patch: Record<string, unknown>): Promise<void> {
-    const store = await loadStore();
-    await saveStore({ ...store, ...patch });
+  async function patchState(change: (state: Record<string, unknown>) => void): Promise<void> {
+    await store.mutate(change);
   }
 
   // Merged catalog: seeds (builtin:true, body from fragment) + custom
@@ -334,7 +320,7 @@ export function createFragmentCatalog({ seeds, seedDir, seedExt = '.md', skillPa
     const seedEntries = await Promise.all(
       seeds.map(async s => ({ ...s, ...await seedEntry(s.slug), builtin: true })),
     );
-    const custom = (await loadCustom()).map(customEntry);
+    const custom = loadCustom().map(customEntry);
     let extra: CatalogEntry[] = [];
     let degraded = false;
     if (extraProvider) {
@@ -361,10 +347,15 @@ export function createFragmentCatalog({ seeds, seedDir, seedExt = '.md', skillPa
     if (catalog.some(r => r.slug === slug)) {
       throw httpError(409, `${noun} slug '${slug}' already exists`);
     }
-    const custom = await loadCustom();
     const entry: CustomRule = { slug, name: name.trim(), description: description.trim(), body: (body as string | undefined) ?? '', ...(scaffold ? { scaffold } : {}) };
-    custom.push(entry);
-    await saveCustom(custom);
+    await store.mutate(state => {
+      const custom = normalizeRules(state);
+      // Again, against the stored rules: a save queued ahead may have added it.
+      if (custom.some(r => r.slug === slug)) {
+        throw httpError(409, `${noun} slug '${slug}' already exists`);
+      }
+      state.rules = [...custom, entry];
+    });
     return customEntry(entry);
   }
 
@@ -373,26 +364,29 @@ export function createFragmentCatalog({ seeds, seedDir, seedExt = '.md', skillPa
     if (isSeed(slug)) {
       throw httpError(400, `cannot update built-in ${noun} '${slug}'`);
     }
-    const custom = await loadCustom();
-    const idx = custom.findIndex(r => r.slug === slug);
-    if (idx === -1) {
-      throw httpError(404, `${noun} '${slug}' not found`);
-    }
-    requireStringBody(patch.body);
-    const { scaffold: kept, ...rest } = custom[idx];
-    const scaffold = patch.scaffold !== undefined ? scaffoldValue(patch.scaffold) : kept ?? '';
-    const updated: CustomRule = {
-      ...rest,
-      ...(patch.name !== undefined ? { name: String(patch.name).trim() } : {}),
-      ...(patch.description !== undefined ? { description: String(patch.description).trim() } : {}),
-      ...(patch.body !== undefined ? { body: patch.body as string } : {}),
-      ...(scaffold ? { scaffold } : {}),
-    };
-    validateFields(updated, noun);
-    if (patch.body !== undefined) checkBody(updated.body);
-    custom[idx] = updated;
-    await saveCustom(custom);
-    return customEntry(updated);
+    const { result } = await store.mutate(state => {
+      const custom = normalizeRules(state);
+      const idx = custom.findIndex(r => r.slug === slug);
+      if (idx === -1) {
+        throw httpError(404, `${noun} '${slug}' not found`);
+      }
+      requireStringBody(patch.body);
+      const { scaffold: kept, ...rest } = custom[idx];
+      const scaffold = patch.scaffold !== undefined ? scaffoldValue(patch.scaffold) : kept ?? '';
+      const updated: CustomRule = {
+        ...rest,
+        ...(patch.name !== undefined ? { name: String(patch.name).trim() } : {}),
+        ...(patch.description !== undefined ? { description: String(patch.description).trim() } : {}),
+        ...(patch.body !== undefined ? { body: patch.body as string } : {}),
+        ...(scaffold ? { scaffold } : {}),
+      };
+      validateFields(updated, noun);
+      if (patch.body !== undefined) checkBody(updated.body);
+      custom[idx] = updated;
+      state.rules = custom;
+      return updated;
+    });
+    return customEntry(result);
   }
 
   async function deleteCustom(slug: string): Promise<{ slug: string }> {
@@ -400,13 +394,15 @@ export function createFragmentCatalog({ seeds, seedDir, seedExt = '.md', skillPa
     if (isSeed(slug)) {
       throw httpError(400, `cannot delete built-in ${noun} '${slug}'`);
     }
-    const custom = await loadCustom();
-    const idx = custom.findIndex(r => r.slug === slug);
-    if (idx === -1) {
-      throw httpError(404, `${noun} '${slug}' not found`);
-    }
-    custom.splice(idx, 1);
-    await saveCustom(custom);
+    await store.mutate(state => {
+      const custom = normalizeRules(state);
+      const idx = custom.findIndex(r => r.slug === slug);
+      if (idx === -1) {
+        throw httpError(404, `${noun} '${slug}' not found`);
+      }
+      custom.splice(idx, 1);
+      state.rules = custom;
+    });
     return { slug };
   }
 
