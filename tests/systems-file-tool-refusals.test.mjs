@@ -387,6 +387,20 @@ describe('the four file-tool refusals', () => {
     assert.match(hidden, /scaffolding/);
   });
 
+  // A4b — PINS the cost of the shell pins under a wide root: the system's own
+  // bash is refused to every file tool as a host pin (whose sentence points at
+  // `cat` through Bash), and the refusal is about that one file — a sibling in
+  // the same directory is still the system's.
+  test('A4b: under a wide root the shell is host-pinned and its siblings are not', () => {
+    const { classify } = fixture({ mirrorRoot: '/', exclude: [] });
+    for (const p of ['/bin/bash', '/usr/bin/bash']) {
+      const reason = denied(classify(p), 'host-pinned');
+      assert.ok(reason.includes(`\`cat '${p}'\``), reason);
+      namesBashOnTheSystem(reason, SYSTEM_ID);
+    }
+    for (const p of ['/usr/bin/git', '/bin/sh']) assert.deepEqual(classify(p), { decision: 'allow' }, p);
+  });
+
   // A5 — PINS the outside-the-boundary wording. It must name the mirror root,
   // because that is the rule the model has to generalise from, and it must point
   // at Bash, which execs on the system and does reach the path.

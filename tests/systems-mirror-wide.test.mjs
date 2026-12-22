@@ -115,7 +115,7 @@ describe('a mirror root wider than the project', () => {
   // system rather than quietly from the orchestrator.
   test('the advertised root becomes the remote tier boundary, with the project inside it', () => {
     const entries = buildTierTable({
-      localRoots: [], claudeCommand: '', execPath: '/usr/bin/node',
+      localRoots: [], claudeCommand: '', execPath: '/usr/bin/node', shellCommand: '/usr/bin/bash',
       selfProjectDir: '/repo', projectsRoot: '/projects', homeDir: '/home/u',
       runDir: '/projects/.code-conductor/systems/fuse/run/i1',
       systemPath: '/box/nest/app', mirrorRoot: '/box', exclude: [],
@@ -126,7 +126,7 @@ describe('a mirror root wider than the project', () => {
     // A NARROW advertisement is the control: the same out-of-project path then
     // belongs to no tier at all.
     const narrow = buildTierTable({
-      localRoots: [], claudeCommand: '', execPath: '/usr/bin/node',
+      localRoots: [], claudeCommand: '', execPath: '/usr/bin/node', shellCommand: '/usr/bin/bash',
       selfProjectDir: '/repo', projectsRoot: '/projects', homeDir: '/home/u',
       runDir: '/projects/.code-conductor/systems/fuse/run/i1',
       systemPath: '/box/nest/app', mirrorRoot: '/box/nest/app', exclude: [],
@@ -149,7 +149,7 @@ describe('a mirror root wider than the project', () => {
   // from — rather than this file's local `tierOf`, so the two cannot diverge.
   test('a wide advertisement swallows every unpinned intermediate directory', () => {
     const input = {
-      localRoots: [], claudeCommand: '', execPath: '/usr/bin/node',
+      localRoots: [], claudeCommand: '', execPath: '/usr/bin/node', shellCommand: '/usr/bin/bash',
       selfProjectDir: '/repo', projectsRoot: '/projects', homeDir: '/home/u',
       runDir: '/projects/.code-conductor/systems/fuse/run/i1',
       systemPath: '/box/nest/app', exclude: [],

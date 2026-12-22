@@ -1368,6 +1368,7 @@ describe('the tier table', () => {
     ],
     claudeCommand: '/usr/local/share/npm-global/bin/claude',
     execPath: '/usr/local/bin/node',
+    shellCommand: '/usr/bin/bash',
     selfProjectDir: '/home/wk/cc',
     projectsRoot: '/home/wk/cc-projects',
     homeDir: '/home/wk',
@@ -1517,19 +1518,51 @@ describe('the tier table', () => {
   // the chroot'd shell and `setpriv` resolve in `VIEW_HOST` at every geometry,
   // where an unpinned path is served from the orchestrator anyway.
   //
-  // THE LICENCE IS REAL GATE `R13w`, which asserts at `mirrorRoot: '/'` that no
-  // marked op names a path under `/usr/bin` at all. If the CLI ever grows a
-  // marked read there, `R13w` fails and these pins are load-bearing again —
-  // this assertion is what a reinstating change has to delete.
+  // `bash` is not in this list although a bootstrap could use one: the MARKED
+  // CLI checks that a bash exists, so it is pinned — the case below.
   test("the bootstrap's interpreter chain is NOT pinned, in any spelling", () => {
     const t = buildTierTable(input);
     for (const p of ['/bin/sh', '/usr/bin/sh', '/bin/dash', '/usr/bin/dash',
-      '/bin/bash', '/usr/bin/bash', '/usr/bin/setpriv', '/bin/setpriv']) {
+      '/usr/bin/setpriv', '/bin/setpriv']) {
       assert.equal(tierOf(t, p), undefined, `${p} carries a pin again`);
     }
     // NON-VACUITY: the table really is populated, so "no entry" is a decision
     // and not an empty build.
     assert.equal(tierOf(t, '/etc/passwd'), 'host');
+  });
+
+  // PINS: the shell the CLI looks for is the ORCHESTRATOR's at every geometry —
+  // the resolved command, its symlink target, and both conventional spellings —
+  // and the pin is the FILES, so nothing beside them is taken from the remote.
+  // Read through `resolveTierEntry`, the daemon's own rule. The shell is a real
+  // symlink in a temp dir, because on a host whose bash is not one the
+  // realpath clause could not fail.
+  test('the host shell is host-served at a narrow and at a wide root, and its directory is not', async () => {
+    const dir = await fs.realpath(await mkdtemp('cc-shell-pin-'));
+    await fs.mkdir(path.join(dir, 'real'));
+    await fs.mkdir(path.join(dir, 'bin'));
+    const target = path.join(dir, 'real', 'bash-5');
+    const link = path.join(dir, 'bin', 'bash');
+    await fs.writeFile(target, '');
+    await fs.symlink(target, link);
+    for (const mirrorRoot of ['/srv/app', '/']) {
+      const t = buildTierTable({ ...input, mirrorRoot, shellCommand: link });
+      const at = (p) => resolveTierEntry(t, p)?.tier ?? null;
+      for (const p of [link, target, '/bin/bash', '/usr/bin/bash'])
+        assert.equal(at(p), 'host', `${p} at mirrorRoot ${mirrorRoot}`);
+      const beside = mirrorRoot === '/' ? 'project' : null;
+      for (const p of ['/usr/bin/git', '/bin/sh', path.join(dir, 'bin', 'git'), path.join(dir, 'real', 'git')])
+        assert.equal(at(p), beside, `${p} at mirrorRoot ${mirrorRoot}`);
+    }
+  });
+
+  // PINS: no resolved shell, no shell pins — only an in-process launcher gets
+  // this far without one, and pinning paths the host lacks would hide the
+  // system's own bash from the file tools for nothing.
+  test('an unresolved shell pins nothing', () => {
+    const t = buildTierTable({ ...input, mirrorRoot: '/', shellCommand: '' });
+    for (const p of ['/bin/bash', '/usr/bin/bash'])
+      assert.equal(resolveTierEntry(t, p)?.tier, 'project', p);
   });
 
   // PINS one layer further down: the ELF interpreter baked into the CLI's own
