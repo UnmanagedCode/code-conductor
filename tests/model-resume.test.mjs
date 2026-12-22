@@ -146,6 +146,8 @@ test('resume recovers the bare model and re-derives the window (Sonnet → [1m])
     const projectPath = path.join(ctx.projectsRoot, 'demo');
     const sessionDir = path.join(ctx.claudeProjectsRoot, encodeCwd(projectPath));
     const jsonlPath = path.join(sessionDir, `${sessionId}.jsonl`);
+    // `idle` lands before the turn's metadata write, which creates the directory.
+    await waitFor(async () => (await fs.readFile(jsonlPath, 'utf8')).includes('"type":"permission-mode"'));
 
     // The CLI records a BARE model id in its assistant lines; fake-claude
     // doesn't write the jsonl, so seed that line to mirror the real CLI.

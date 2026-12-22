@@ -888,6 +888,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // prompt when the window-reset deadline fires. Reset on (re)spawn and
   // cleared on cancel/flush. Persisted across a resume-restart.
   _overageQueue: OverageQueueItem[] = [];
+  // Queued messages a replaced process lost, until _announceOverageDrop reports them.
+  _overageDropped: number = 0;
   // Steers waiting for a block-edge stop to complete before they are sent, on a
   // model that cannot take a mid-turn injection. See queueSteerAfterStop.
   _pendingSteers: PendingSteer[] = [];
@@ -2281,8 +2283,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._stderr = '';
     this.lastExit = null;
     this._spawnError = null;
-    // Clear any overage auto-stop/resume state from a prior run — a fresh
-    // process can re-trigger and any pending timer was cancelled at respawn.
+    // End any overage pause from a prior run — a fresh process can re-trigger.
+    // The event cancels the deadline and releases the lockout.
+    this._overageDropped += this._overageQueue.length;
+    this.emit('overage_pause_replaced');
     this.autoStoppedForOverage = false;
     this.autoResumeAt = null;
     this._overageResetsAt = null;
@@ -2531,6 +2535,22 @@ export class Instance extends EventEmitter implements InstanceLike {
       console.warn(`instances: replay tail for ${this.sessionId} threw: ${err instanceof Error ? err.message : String(err)}`);
     });
     return facts;
+  }
+
+  // Report the messages spawn() dropped, after the replay. Callers await this in
+  // a `finally` ahead of releasing the rewrite hold, so it never rejects.
+  async _announceOverageDrop(): Promise<void> {
+    if (!this._overageDropped) return;
+    try {
+      await this._replayDone;
+      const n = this._overageDropped;
+      if (!n) return; // an overlapping call reported them during the wait
+      this._overageDropped = 0;
+      this._emitUi({ kind: 'system', subtype: 'auto_resume_skipped',
+        data: { reason: `the session was restarted — ${n} queued message(s) dropped` } });
+    } catch (err) {
+      console.warn(`instances: announcing dropped messages failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   // `launchEnded`: the line was read after its launch's exit latch fired. It is
@@ -5277,7 +5297,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   _armRestoredAutoResume(inst: Instance, fireAtMs: number): void { return this._overageResume.armRestored(inst, fireAtMs); }
   _runAutoResume(inst: Instance, instanceId: string): void { return this._overageResume.run(inst, instanceId); }
   _fireAutoResumeNow(instanceId: string): boolean { return this._overageResume.fireNow(instanceId); }
-  _cancelAutoResume(instanceId: string): void { return this._overageResume.cancel(instanceId); }
+  _cancelAutoResume(instanceId: string): void {
+    if (this._overageResume.cancel(instanceId)) this._maybeReleaseOverageLock();
+  }
 
   reevaluateOverageResumes(...a: Parameters<typeof overageRouting.reevaluateOverageResumes>) { return overageRouting.reevaluateOverageResumes.apply(this, a); }
 
@@ -5354,7 +5376,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (inst.sessionId && this._resumingPublicIds.has(inst.sessionId)) {
       throw httpError(409, `session ${inst.sessionId} is being resumed — retry once that settles`);
     }
-    this._cancelAutoResume(inst.id);
     const sessionId = inst.backingSessionId;
     if (!sessionId) {
       throw httpError(400, 'no sessionId to resume');
@@ -5372,6 +5393,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       await inst.launch({ resume: sessionId, cause: 'respawn', ...(actor ? { actor } : {}) });
     } finally {
       inst._relaunching = false;
+      await inst._announceOverageDrop();
     }
     this.emit('list_changed');
     return inst;
@@ -5409,8 +5431,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
     if (inst._conventionSkillsDir) removeConventionSkills(inst._conventionSkillsDir);
     this.retired.capture(inst);
-    this.byId.delete(id);
     this._cancelAutoResume(id);
+    this.byId.delete(id);
     this._purgeIdleFor(id);
     this._sessionRenew.purge(id);
     this._idleRenewNudge.purge(id);
@@ -5438,8 +5460,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       // output and nothing else will reap it.
       if (i._redirect) rmSync(sessionTmpDir(i.id), { recursive: true, force: true });
       if (i._conventionSkillsDir) removeConventionSkills(i._conventionSkillsDir);
-      this.byId.delete(i.id);
       this._cancelAutoResume(i.id);
+      this.byId.delete(i.id);
       this._purgeIdleFor(i.id, { removing });
       this._idleRenewNudge.purge(i.id);
     }));

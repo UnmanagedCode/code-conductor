@@ -679,7 +679,8 @@ test('stopAndWait refuses to signal anything that is not provably this run\'s', 
 
   const real = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
   try {
-    await waitFor(() => pidAlive(real.pid));
+    // A live child's environ can still read empty, mid-exec.
+    await waitFor(() => hasMarker(real.pid, process.env.CC_TEST_RUN_ID));
 
     // THE PGID CONJUNCT, checked while the child is alive and marked so the ONLY
     // possible reason to refuse is the divergence. The licence is established for

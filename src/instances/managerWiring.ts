@@ -60,6 +60,8 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
       this.emit('turn_ended', { sessionId: inst.sessionId, conducted: inst.conducted, project: inst.project, ...(stopReason !== undefined ? { stopReason } : {}) });
     }
   });
+  // spawn() is replacing the process, which ends any pause the old one held.
+  inst.on('overage_pause_replaced', () => this._cancelAutoResume(inst.id));
   // A user/MCP-driven turn cancels any pending overage auto-resume. If the
   // turn is a manual takeover of an overage-stopped session, it also clears
   // the global overage flag so the stop can trip again. Capture the flag
@@ -82,6 +84,11 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
     if (inst.autoStoppedForOverage && summary.status === 'idle' && inst.proc &&
         !this._autoResumeTimers.has(inst.id)) {
       this._armAutoResume(inst);
+    }
+    // Stopped mid-turn and dead before idle: no deadline was ever armed, so nothing else ends this pause.
+    if (inst.persistent && !inst.proc && !inst._exitSuppressed &&
+        inst.autoStoppedForOverage && inst.autoResumeAt === null) {
+      this._cancelAutoResume(inst.id);
     }
     // Normal sessions are disposable: once the subprocess is gone the
     // session is archived by _archiveSession() (the jsonl is retained
@@ -126,6 +133,8 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
     if (cause && !inst.relaunching) {
       this._idleHub.onTargetExit(inst.id, { sessionId: inst.sessionId, code: cause.code, signal: cause.signal });
     }
+    // After the EXITED wake: purging first would let the hub consume it as a finished turn.
+    this._sessionRenew.purge(inst.id);
   });
   inst.on('snapshot_reset', (snap: { id: string }) => this.emit('snapshot_reset', snap));
   inst.on('turn_marks', () => this.emit('turn_marks', { id }));

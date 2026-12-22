@@ -61,11 +61,9 @@ export function _armResumeNow(this: InstanceManager, inst: Instance, resetsAt: n
 // a session parked under the OLD bar doesn't wait out its full deadline (which can
 // be hours away, armed at window-reset). Reuses fireNow's usage-verified resolve
 // unchanged; a session still over the new bar just reschedules, exactly like a
-// normal sweep tick. Snapshot the keys first — fireNow synchronously deletes its own
-// timers entry before doing anything async, so iterating the live map would skip
-// entries.
+// normal sweep tick.
 export function reevaluateOverageResumes(this: InstanceManager): void {
-  for (const id of [...this._overageResume.timers.keys()]) {
+  for (const id of this._overageResume.timers.keys()) {
     this._overageResume.fireNow(id);
   }
 }
@@ -73,18 +71,18 @@ export function reevaluateOverageResumes(this: InstanceManager): void {
 // Apply a CHANGED overage policy to sessions already marked under the old one.
 // The policy is live authority, not just trip-time input: the
 // moment it is no longer 'stop-resume', no session may carry a resumption mark.
-// Iterates byId, NOT _overageResume.timers: a session mid-verify (fireNow/_tick
-// delete their timers entry before awaiting fetchUsage) has no timer but is still
-// marked, and a session soft-interrupted but not yet at idle has
-// autoStoppedForOverage set with no deadline armed — clearing that flag is what
+// Iterates byId, NOT _overageResume.timers: a session soft-interrupted but not yet
+// at idle has autoStoppedForOverage set with no deadline armed — clearing that flag is what
 // stops the status handler from arming it a moment later. No-op under 'stop-resume':
 // switching INTO it deliberately marks nothing (nothing records which sessions a
 // plain `stop` halted, and engaging the queue gate with no deadline to flush it
 // would strand every send) — it takes effect at the next trip.
+// Unmarking can end the last pause: with the window's reset still ahead the clear
+// timer owns the release, otherwise it happens here.
 export function syncOveragePolicy(this: InstanceManager): void {
   if (getOnOverageAction() === 'stop-resume') return;
-  // Kills the queue gate + the _reschedule lockout push. Leaves _overageActive and
-  // the clear timer alone: the fleet lands exactly where a native `stop` trip leaves it.
+  // Kills the queue gate + the _reschedule lockout push. Before the reset the fleet
+  // lands exactly where a native `stop` trip leaves it.
   this._overageResumeMode = false;
   for (const inst of [...this.byId.values()]) {
     const queued = inst._overageQueue.length;
@@ -96,6 +94,7 @@ export function syncOveragePolicy(this: InstanceManager): void {
         reason: `overage handling changed — ${queued} queued message(s) dropped` } });
     }
   }
+  if (!this._overageClearTimer) this._maybeReleaseOverageLock();
 }
 
 // ---- Usage-window domain resolution (overage exemption seam) -------------
@@ -465,7 +464,10 @@ export function _armOverageClear(this: InstanceManager, resetsAt: number | null)
   // a stop-resume trip whose sole live session died before arming). This is the fix
   // for the old bug where the clock lifted the lockout at the ORIGINAL resetsAt while
   // sessions were still throttled: parked sessions keep timers, so this now no-ops.
-  this._overageClearTimer = setTimeout(() => this._maybeReleaseOverageLock(), delay);
+  this._overageClearTimer = setTimeout(() => {
+    this._overageClearTimer = null;
+    this._maybeReleaseOverageLock();
+  }, delay);
 }
 
 // Release the global overage lockout iff nothing is parked anymore — i.e. every

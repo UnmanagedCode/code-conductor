@@ -141,6 +141,7 @@ export async function pruneSession(this: Instance, { cutTurnIndex, keepLatestTur
     }
     throw e;
   } finally {
+    await this._announceOverageDrop();
     this._endMutation();
     // Prune comes up IDLE with no turn, so the completion event is the ONLY wake
     // point — including on the failure path, where the recovery relaunch also

@@ -126,6 +126,8 @@ export interface InstanceLike {
   readonly transcriptPlace: TranscriptPlacement;
   readonly _userEchoCount: number;
   readonly proc: unknown;
+  // Set while a commanded stop of this process is under way, until the next spawn.
+  readonly _killing: boolean;
   // The pid of the CLI process the launcher spawned (sudo's under the FUSE
   // wrap), or null where there is none (an in-process test launcher).
   readonly pid?: number | null;

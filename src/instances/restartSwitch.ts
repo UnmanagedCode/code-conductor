@@ -293,6 +293,7 @@ export async function _runRestartSwitch(this: Instance, { from, to, fromBackend,
     this._modelSwitchFailure = { from, to, fromBackend, toBackend, error };
     console.warn(`instances: model switch ${fromName} → ${toName} on ${this.sessionId} failed: ${error}`);
   } finally {
+    await this._announceOverageDrop();
     this._endMutation();
     this._modelSwitch = null;
     this._endRelaunch();

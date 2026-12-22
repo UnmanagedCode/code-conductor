@@ -149,6 +149,7 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
       refusal && typeof err.code === 'string' ? { code: err.code } : {},
     );
   } finally {
+    await this._announceOverageDrop();
     this._endMutation();
     if (windowOpen) this._endRelaunch();
   }
@@ -270,6 +271,7 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
       refusal && typeof err.code === 'string' ? { code: err.code } : {},
     );
   } finally {
+    await this._announceOverageDrop();
     this._endMutation();
     if (windowOpen) this._endRelaunch();
   }

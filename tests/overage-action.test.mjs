@@ -1262,7 +1262,9 @@ test('MECHANISM (2026-0208): resume delivery is gated on the fire-time usage ver
   // than that ceiling AND costs zero wall clock.
   let release;
   const hung = new Promise((r) => { release = r; });
+  let fetching = false;
   ctx.instances._overageResume.fetchUsage = async () => {
+    fetching = true;
     await hung;
     return usagePayload(UNDER, nowSec() + 3600);
   };
@@ -1273,9 +1275,10 @@ test('MECHANISM (2026-0208): resume delivery is gated on the fire-time usage ver
     await waitFor(() => inst._overageQueue.length === 1);
 
     assert.equal(ctx.instances._fireAutoResumeNow(inst.id), true, 'pending resume fired');
-    // The deadline is already gone — fireNow deletes it synchronously, before its await —
-    // yet nothing is delivered. The delivery clock is the usage fetch's, not ours.
-    await waitFor(() => !ctx.instances._autoResumeTimers.has(inst.id));
+    // The verify is in flight and the deadline is still held, yet nothing is
+    // delivered. The delivery clock is the usage fetch's, not ours.
+    await waitFor(() => fetching);
+    assert.equal(ctx.instances._autoResumeTimers.has(inst.id), true, 'deadline kept mid-verify');
     // Negative assertion: fixed sleep for margin, then `settle()` to drain whatever it
     // scheduled (docs/testing.md). The sleep alone is the weak half —
     // `settle()` is what makes the kill load-independent.
@@ -1957,19 +1960,18 @@ test('policy switch while a resume verify is IN FLIGHT does not resume', async (
   inst.prompt('go');
   await waitFor(() => inst.autoResumeAt != null);
 
-  // Park the fire-time usage verify mid-flight. fireNow deletes the timers entry
-  // BEFORE awaiting fetchUsage, so this session has no timer but is still marked —
-  // which is why the sweep iterates byId, not timers.
+  // Park the fire-time usage verify mid-flight: the session keeps its deadline and
+  // its mark while the fetch is outstanding.
   let release;
   ctx.instances._overageResume.fetchUsage = () => new Promise((r) => {
     release = () => r(usagePayload(UNDER, nowSec() + 3600));
   });
   assert.equal(ctx.instances._fireAutoResumeNow(inst.id), true, 'pending resume picked up');
   await waitFor(() => release !== undefined, { timeout: 5000 });
-  assert.equal(ctx.instances._autoResumeTimers.has(inst.id), false, 'timer already gone (mid-verify)');
+  assert.equal(ctx.instances._autoResumeTimers.has(inst.id), true, 'deadline kept mid-verify');
 
   await api(ctx.baseUrl, 'POST', '/api/settings/models/prefs', { onOverage: 'stop' });
-  assert.equal(inst.autoStoppedForOverage, false, 'the sweep found it despite having no timer');
+  assert.equal(inst.autoStoppedForOverage, false, 'the policy change unmarked it mid-verify');
 
   release();                       // the in-flight verify now resolves "window clear"
   await settle();
@@ -2350,6 +2352,9 @@ test('ARM-T4a a stopped-un-armed worker that loses a wake stays un-armed', async
   trip();
   await waitFor(() => worker.status === 'idle', { timeout: 10000 });
   assert.equal(worker._overageStoppedUnarmed, true, 'precondition: Pass 3 stopped it un-armed');
+  // A second paused session, so removing the conductor does not end the last pause.
+  const keeper = await createInst({});
+  await keeper.prompt('queued while paused');
   await instances.remove(conductor.id);
   assert.equal(instances._ownerConductor(worker), null, 'precondition: its owner is gone');
 

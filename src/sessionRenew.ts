@@ -167,6 +167,9 @@ function buildStateBlock(manager: InstanceManagerLike, callerInstanceId: string)
   return lines.join('\n');
 }
 
+// A process that is gone, or being stopped on purpose, has no finished turn to report.
+function staysUp(inst: InstanceLike): boolean { return inst.proc != null && !inst._killing; }
+
 export class SessionRenewController {
   private readonly manager: InstanceManagerLike;
   // instanceId → { state:'requested'|'armed'|'clearing', opts, oldSid, timerId }
@@ -411,8 +414,9 @@ export class SessionRenewController {
       // is still waiting for the reseed turn that endRotation promised, and that
       // turn is never coming, so without this it is told a healthy worker "did NOT
       // finish" every heartbeat, forever. Wake it now, by the
-      // same rule every abandonment path already follows.
-      inst.signalRotationTurnLost('renew');
+      // same rule every abandonment path already follows: only while the process
+      // stays up.
+      if (staysUp(inst)) inst.signalRotationTurnLost('renew');
     } finally {
       // Release the wider window LAST — after the reseed has either landed or
       // failed. Skipped when a NEW renewal has been armed since (arm() re-sets the
@@ -429,24 +433,26 @@ export class SessionRenewController {
   // `comesUpIdle` follows from that, and this is why every abandonment path has to
   // reach here: on SUCCESS a reseed turn follows by construction, so the wake point
   // is that turn's turn_end (comesUpIdle:false). On ABANDONMENT no turn is coming at
-  // all — the renewal simply did not happen — so the completion event is the only
-  // wake point there will ever be. Skipping it would leave a waiting conductor
-  // deferred and the heartbeat told it the worker "did NOT finish" instead.
+  // all — the renewal simply did not happen — so while the process stays up the
+  // completion event is the only wake point there will ever be. Skipping it would
+  // leave a waiting conductor deferred and the heartbeat told it the worker "did
+  // NOT finish" instead. A process gone or being stopped announces none.
   //
-  // Guarded on `p` so it only ever closes a window this controller opened.
+  // Only arm() opens the windows, so a `requested` entry (or none) closes nothing:
+  // a window open then is someone else's.
   private _clear(id: string, { ok = false }: { ok?: boolean } = {}): void {
     const p = this.pending.get(id);
     if (p?.timerId) clearTimeout(p.timerId);
     this.pending.delete(id);
-    if (!p) return;
+    if (!p || p.state === 'requested') return;
     const inst = this.manager.byId.get(id);
-    inst?.endRotation({ ok, comesUpIdle: !ok });
+    inst?.endRotation({ ok, comesUpIdle: !ok && staysUp(inst) });
     // ABANDONMENT closes the renewal window too: no reseed is coming, so there is
     // nothing left to protect. On the SUCCESS path it deliberately stays open —
     // _onClearingTurnEnd releases it once the reseed has settled.
     if (!ok) inst?.endRenewal();
   }
 
-  // Drop a pending renewal (called on instance removal).
+  // Drop a pending renewal (called on instance removal and on every process exit).
   purge(instanceId: string): void { this._clear(instanceId); }
 }
