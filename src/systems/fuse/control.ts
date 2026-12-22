@@ -1009,9 +1009,9 @@ export class ControlServer {
   // detection — so any other way it aliases names is caught alike.
   //
   //   'own'   — listed under exactly this name, or the remote answered that
-  //             this directory is not one it can list (no permission, over the
-  //             entry fence, not a directory, gone), so there is no evidence of
-  //             a collision and the create proceeds as an overwrite
+  //             this directory is not one it can list (no permission, not a
+  //             directory, gone), so there is no evidence of a collision and
+  //             the create proceeds as an overwrite
   //   'gone'  — not listed, and no longer there: a new file
   //   'other' — not listed, yet still found: the name is another entry's
   //
@@ -1021,12 +1021,15 @@ export class ControlServer {
   // `readDirs` AND NOT `list`: it carries every name exactly (a tab or newline
   // in one fails the whole of a `list`), it answers "cannot be listed" apart
   // from "could not be asked", and it brings the second stat in the same call.
+  // ONLY AN OVER-FENCE PARENT is then asked through `list`, which has no fence;
+  // where that fails the create proceeds, since one odd name in the directory
+  // fails it and must not fail a create on a remote that tells names apart.
   async #nameHolder(p: string): Promise<'own' | 'gone' | 'other' | SourceError> {
     const batch = this.#opts.source.readDirs;
     if (batch === undefined) return 'own';
     const parent = path.posix.dirname(p);
     if (!this.#servable(parent)) return 'own';
-    const t = this.#k.begin();
+    let t = this.#k.begin();
     const got = await batch.call(this.#opts.source, [{ path: parent }, { path: p, statOnly: true }]);
     const failed = (why: SourceError): SourceError => {
       // The stat that led here is recorded as "`p` exists". Left standing, it
@@ -1038,10 +1041,15 @@ export class ControlServer {
     if (isSourceError(got)) return failed(got);
     const [dir, own] = got;
     if (dir.status === 'unreadable' && dir.code !== 'EACCES') return failed({ error: dir.error });
-    if (dir.status !== 'listed' || dir.children === null) return 'own';
-    this.#k.recordListing(t, parent, dir.children);
+    let kids: RemoteChild[] | null | SourceError = dir.status === 'listed' ? dir.children : null;
+    if (dir.status === 'over-fence') {
+      t = this.#k.begin();
+      kids = await this.#opts.source.list(parent);
+    }
+    if (kids === null || isSourceError(kids)) return 'own';
+    this.#k.recordListing(t, parent, kids);
     const name = path.posix.basename(p);
-    if (dir.children.some((c) => c.name === name)) return 'own';
+    if (kids.some((c) => c.name === name)) return 'own';
     if (own.status !== 'stat-only') {
       return failed({ error: own.status === 'unreadable' ? own.error : `stat '${p}' answered ${own.status}` });
     }

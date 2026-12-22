@@ -333,13 +333,58 @@ test('a name that appears and vanishes before the closer look is created', async
   assert.equal(await r.read('brief.txt'), 'mine');
 });
 
-// PINS: a directory the remote answers about but cannot LIST gives no evidence
-// of a collision, so a create or a rename onto a file in it lands.
-test('a directory that cannot be listed: a create and a rename onto an existing file still land', async (t) => {
+// More files in `d` than one `readDirs` lists.
+const oversize = async (r) => {
+  for (let i = 0; i <= READ_DIRS_MAX_ENTRIES; i++) await fs.writeFile(r.abs(`d/${i}`), '');
+};
+
+// PINS: a directory's size does not take the protection away — over the entry
+// fence a create and a rename onto another case are refused, the original
+// intact, the name still absent and the temp file still holding its bytes.
+test('in a directory over READ_DIRS_MAX_ENTRIES another case is refused, by create and by rename', async (t) => {
+  const r = await rig(t, { fold: true, files: { 'd/case.txt': 'keep' } });
+  await oversize(r);
+  const [dir] = await r.system.readDirs([{ path: r.abs('d') }]);
+  assert.equal(dir.status, 'over-fence', 'the premise: the directory is over the fence');
+  assert.deepEqual(await r.stat('d/CASE.txt'), GONE, 'the premise: the worker is told the name is free');
+  assert.deepEqual(await r.write('d/CASE.txt', 'lost'), EEXIST);
+  assert.deepEqual(await r.write('d/t.tmp', 'new'), OK);
+  assert.deepEqual(await r.rename('d/t.tmp', 'd/CASE.txt'), EEXIST);
+  assert.equal(await r.read('d/t.tmp'), 'new');
+  assert.deepEqual(await r.unlink('d/t.tmp'), OK);
+  assert.deepEqual(await r.write('d/CASE.txt', 'lost'), EEXIST, 'the fallback write got through');
+  assert.equal(await r.read('d/case.txt'), 'keep');
+  assert.ok(!(await r.ls('d')).includes('CASE.txt'));
+});
+
+// PINS: over the fence the second stat still decides for a name the listing
+// lacks — nothing there is a new file, and a stat that failed is an EIO.
+test('over the fence, a name the listing lacks is decided by the second stat', async (t) => {
+  let own = (a) => ({ path: a.path, status: 'unreadable', code: 'EUNKNOWN', error: 'injected' });
+  const r = await rig(t, { fold: true, files: { 'd/case.txt': 'keep' }, wrapSource: (s) => ({
+    ...s, readDirs: async (reqs) => (await s.readDirs(reqs)).map((a, i) => (i === 1 ? own(a) : a)),
+  }) });
+  await oversize(r);
+  assert.deepEqual(await r.write('d/CASE.txt', 'lost'), EIO);
+  assert.deepEqual(await r.stat('d/CASE.txt'), GONE);
+  own = (a) => ({ path: a.path, status: 'stat-only', stat: null });
+  assert.deepEqual(await r.frame(FETCH, CREATE, 'd/CASE.txt'), OK);
+  await assert.rejects(fs.lstat(r.inMirror('d/CASE.txt')), { code: 'ENOENT' }, 'the other file was shaped into the mirror');
+  assert.equal(await r.read('d/case.txt'), 'keep');
+});
+
+// PINS: without evidence of a collision a create or a rename onto a file that
+// appeared under exactly this name lands — in a directory the remote will not
+// list, in an oversized one, and in an oversized one whose listing fails (a
+// name holding a tab fails the whole of `list`).
+test('a create and a rename onto a file that appeared land, whatever the directory allows to be listed', async (t) => {
   const arms = [
     { name: 'no read permission', skip: ROOT_SKIP, prepare: (r) => fs.chmod(r.abs('d'), 0o300) },
-    { name: 'over READ_DIRS_MAX_ENTRIES', prepare: async (r) => {
-      for (let i = 0; i <= READ_DIRS_MAX_ENTRIES; i++) await fs.writeFile(r.abs(`d/${i}`), '');
+    { name: 'over READ_DIRS_MAX_ENTRIES', prepare: oversize },
+    { name: 'over READ_DIRS_MAX_ENTRIES, and its listing fails', prepare: async (r) => {
+      await oversize(r);
+      await fs.writeFile(r.abs('d/tab\there'), '');
+      await assert.rejects(r.system.readDir(r.abs('d')), 'the premise: the directory cannot be listed');
     } },
   ];
   for (const arm of arms) {
