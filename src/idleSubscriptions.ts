@@ -883,10 +883,10 @@ export class IdleSubscriptionHub {
   // prune/rewind/respawn, or holding `_mutating` around a destructive rewrite,
   // explicitly is NOT: its wake is still owed.
   //
-  // The absent-instance case is defensive totality, not a behaviour choice: every
-  // `byId.delete` in InstanceManager is paired with `_purgeIdleFor` in the same
-  // breath, and purge clears this very interval, so a beat cannot outlive its
-  // target's registration. Written as optional chaining rather than an explicit
+  // The absent-instance case is defensive totality, not a behaviour choice: the
+  // one `byId.delete`, in InstanceManager._forget, calls `_purgeIdleFor` in the
+  // same breath, and purge clears this very interval, so a beat cannot outlive
+  // its target's registration. Written as optional chaining rather than an explicit
   // `if (!t)` branch precisely so it makes no untestable claim — undefined falls
   // through to `true` (retire), which is the only safe answer if that pairing ever
   // breaks. `rotationPending` covers the whole rotation window; `rotationInFlight`
@@ -931,15 +931,16 @@ export class IdleSubscriptionHub {
   // Drop an instanceId from every map (as caller) AND drop any entry where it
   // was the target — armed wakes AND the ownership edges behind them, because a
   // removed instance can neither be woken nor start another turn. Clears
-  // heartbeat timers. Called on instance removal. Guards a falsy id.
+  // heartbeat timers. Called when a session leaves the registry
+  // (InstanceManager._forget). Guards a falsy id.
   //
   // Each caller that lost a wait on it then gets _releaseHeld: the removal may
   // have ended the last thing holding that caller's own owners' wakes. `release:
   // false` is the overage sever's: a release there would prompt into the
-  // throttled account the sever exists to keep quiet. `removing` names the other
-  // instances the same sweep is deleting: a caller among them is never released,
-  // since it is going too — and the sweep's kill order must not decide whether
-  // its owner is woken.
+  // throttled account the sever exists to keep quiet. `removing` names the
+  // sessions a project deletion is taking down (InstanceManager._removing): a
+  // caller among them is never released, since it is going too — and the sweep's
+  // kill order must not decide whether its owner is woken.
   purge(instanceId: string, { release = true, removing }: { release?: boolean; removing?: ReadonlySet<string> } = {}): void {
     if (!instanceId) return;
     const waiters = [...this.subscribers.get(instanceId)?.keys() ?? []];

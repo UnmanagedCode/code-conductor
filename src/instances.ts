@@ -3953,6 +3953,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   byId: Map<string, Instance>;
   // Frozen pagers of instances dropped from byId (src/retiredPagers.ts).
   retired = new RetiredPagers();
+  // Ids of every session a project deletion is taking down right now.
+  _removing = new Set<string>();
   _claudeLauncher: LauncherLike;
   _platform: Platform;
   // How the synchronous stop (shutdownForResumeSync) treats live CLIs.
@@ -5450,6 +5452,25 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
   }
 
+  // The one way a session leaves the registry, and the only `byId.delete`.
+  // Synchronous, and safe to run twice: a normal session is forgotten when its
+  // process exits and again by the caller that stopped it. The caller stops the
+  // process, closes the remote shells and emits `list_changed`.
+  _forget(inst: Instance): void {
+    const { id } = inst;
+    // Its pager outlives it, for a pane still showing it.
+    this.retired.capture(inst);
+    // Needs the entry: it clears the pause and may release the overage lockout.
+    this._cancelAutoResume(id);
+    this.byId.delete(id);
+    // After the delete, so neither purge can wake or announce on this session.
+    this._purgeIdleFor(id, { removing: this._removing });
+    this._sessionRenew.purge(id);
+    this._idleRenewNudge.purge(id);
+    this.pristine.forget(id);
+    this._removeSessionDirs(inst);
+  }
+
   async remove(id: string, { actor }: { actor?: Actor } = {}): Promise<void> {
     const inst = this.byId.get(id);
     if (!inst) {
@@ -5466,14 +5487,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // session that owns it — finishing on someone else's machine with nobody
     // left to read the result.
     await inst._redirect?.close();
-    this._removeSessionDirs(inst);
-    this.retired.capture(inst);
-    this._cancelAutoResume(id);
-    this.byId.delete(id);
-    this._purgeIdleFor(id);
-    this._sessionRenew.purge(id);
-    this._idleRenewNudge.purge(id);
-    this.pristine.forget(id);
+    this._forget(inst);
     this.emit('list_changed');
   }
 
@@ -5483,22 +5497,26 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // everything down anyway.
   async removeAllForProject(projectName: string, { actor }: { actor?: Actor } = {}): Promise<number> {
     const victims = [...this.byId.values()].filter(i => i.project === projectName);
-    const removing = new Set(victims.map(i => i.id));
-    await Promise.all(victims.map(async (i) => {
-      // UNCONDITIONALLY, for the same reason remove() does: `kill()` is the
-      // one place that reclaims a session's mount scaffolding and it handles
-      // the no-process case itself. An instance whose launch failed between
-      // prepare() and spawn() still owns a run directory and a LISTENING
-      // control socket, and gating on `proc` leaves both for the orchestrator's
-      // lifetime.
-      try { await i.kill({ graceMs: 200, ...(actor ? { actor } : {}) }); } catch { /* ignore */ }
-      try { await i._redirect?.close(); } catch { /* ignore */ }
-      this._removeSessionDirs(i);
-      this._cancelAutoResume(i.id);
-      this.byId.delete(i.id);
-      this._purgeIdleFor(i.id, { removing });
-      this._idleRenewNudge.purge(i.id);
-    }));
+    for (const i of victims) this._removing.add(i.id);
+    try {
+      // Every session is waited for before the marks are cleared, so one that
+      // fails cannot unmark others that are still stopping.
+      const results = await Promise.allSettled(victims.map(async (i) => {
+        // UNCONDITIONALLY, for the same reason remove() does: `kill()` is the
+        // one place that reclaims a session's mount scaffolding and it handles
+        // the no-process case itself. An instance whose launch failed between
+        // prepare() and spawn() still owns a run directory and a LISTENING
+        // control socket, and gating on `proc` leaves both for the orchestrator's
+        // lifetime.
+        try { await i.kill({ graceMs: 200, ...(actor ? { actor } : {}) }); } catch { /* ignore */ }
+        try { await i._redirect?.close(); } catch { /* ignore */ }
+        this._forget(i);
+      }));
+      const failed = results.find(r => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    } finally {
+      for (const i of victims) this._removing.delete(i.id);
+    }
     if (victims.length > 0) this.emit('list_changed');
     return victims.length;
   }
