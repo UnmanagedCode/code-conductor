@@ -248,7 +248,7 @@ async function assertRefusalChangesNothing({ inst, publicId, ids }, body, { stat
   assert.ok(inst.proc === proc, 'the process was not killed');
 }
 
-test('a refused undo changes nothing: a held _mutating claim is refused 409', async () => {
+test('a refused undo changes nothing: a held rewrite claim is refused 409', async () => {
     const { P, N, segments } = managedChain('h');
     const { inst, publicId } = await resumeChain(segments);
     const release = hold(inst, 'fork');

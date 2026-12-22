@@ -49,8 +49,7 @@ const TOOLS = {
   renew_session: (w, c) => renewSession({ sessionId: w.sessionId }, c),
 };
 
-const gone = async (i) => { i._beginRelaunch(); await i.kill({ graceMs: 50 }); };
-const switching = (i) => { i._modelSwitch = { from: 'a', to: 'b', fromBackend: 'claude', toBackend: 'ollama' }; i._beginMutation('model_switch'); };
+const switching = (i) => { hold(i, 'switch'); };
 const HOLD = {
   unarmed: ['OVERAGE_STOPPED_UNARMED', (i) => { i._overageStoppedUnarmed = true; i._overageGate = () => ({ active: true, resetsAt: 1 }); }],
   rewind: ['SESSION_ROTATING', (i) => { hold(i, 'rewind'); }],
@@ -58,7 +57,7 @@ const HOLD = {
   switch: ['SESSION_SWITCHING_MODEL', switching],
   'rewind, process gone': ['SESSION_ROTATING', async (i) => { hold(i, 'rewind-replacing'); await i.kill({ graceMs: 50 }); }],
   'prune, process gone': ['SESSION_ROTATING', async (i) => { hold(i, 'prune'); await i.kill({ graceMs: 50 }); }],
-  'switch, process gone': ['SESSION_SWITCHING_MODEL', async (i) => { switching(i); await gone(i); }],
+  'switch, process gone': ['SESSION_SWITCHING_MODEL', async (i) => { switching(i); await i.kill({ graceMs: 50 }); }],
 };
 
 const echoes = (w) => w.ringSnapshot().filter(e => e.kind === 'user_echo').length;

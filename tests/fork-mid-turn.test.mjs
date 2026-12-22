@@ -522,7 +522,7 @@ test('Instance.forkAtTip reads _turnStarts with no await after the claim', async
   // await between the claim and that read would let a turn start unseen, and
   // the check would compare against a count that already includes it. No HTTP
   // race can open a microtask-scale window like that, so the shape is pinned
-  // (the house pattern: prune-flow's "claims _mutating with no await after the
+  // (the house pattern: prune-flow's "claims its hold with no await after the
   // check").
   const src = await fs.readFile(new URL('../src/instances.ts', import.meta.url), 'utf8');
   const start = src.indexOf('  async forkAtTip(');

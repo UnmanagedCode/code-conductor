@@ -209,7 +209,7 @@ test('no ctx reading, no baseline: the analysis right after a prune has none', a
 test('a prompt landing mid-rewrite is refused instead of corrupting the transform', async (t) => {
   // Between the caller's idle check and the kill completing, the subprocess is
   // still writable: a prompt landing there would have its partial tail persisted
-  // by the CLI and folded into the rewritten file. `_mutating` closes that window
+  // by the CLI and folded into the rewritten file. The rewrite's hold closes that window
   // for prune and rewind. A fork holding it does not: it copies from one
   // snapshot, so a concurrent prompt cannot reach the copy.
   const ctx = await bootServer({ scenarioPath: SCENARIO });
@@ -247,7 +247,7 @@ test('a prompt landing mid-rewrite is refused instead of corrupting the transfor
 });
 
 test('fork holds the flag as a \'fork\' — excluding other rewrites, never prompts', async () => {
-  // Fork claims `_mutating` so a rewind/prune cannot rewrite the file it reads,
+  // Fork claims a hold so a rewind/prune cannot rewrite the file it reads,
   // but tagged 'fork', which prompt() does not refuse: a steer or a conductor
   // wake landing during the fork is accepted. Observe the flag directly rather
   // than trying to win a race: an accessor records every write the route makes,
@@ -303,7 +303,7 @@ test('Instance.forkAtUserMessage claims its hold with no await after the check',
   // the exact unprotected read the flag exists to prevent.
   //
   // This is asserted structurally, which needs justifying. The interleave is NOT
-  // reachable over HTTP: traced with an accessor on `_mutating`, two concurrent
+  // reachable over HTTP: traced with an accessor on the claim, two concurrent
   // fork requests produce `get:false | set:true | get:true | set:false` whether
   // or not the await is present — the second request simply doesn't arrive
   // within the first's microtask-scale import window. So a behavioural test
@@ -326,7 +326,7 @@ test('Instance.forkAtUserMessage claims its hold with no await after the check',
   const at = routes.indexOf("r.post('/instances/:id/fork'");
   assert.ok(at >= 0, 'the fork route lives in src/routes/instances.ts');
   const route = routes.slice(at, at + 1200);
-  assert.doesNotMatch(route, /_mutating/,
+  assert.doesNotMatch(route, /blockedBy|\.transition\b/,
     'the route must delegate the flag to the instance, not re-check it');
 });
 

@@ -32,6 +32,10 @@ export function hold(inst, what) {
       const prune = inst.transition.beginPrune();
       return () => { prune.closing(); prune.end(); };
     }
+    case 'switch': {
+      const sw = inst.transition.beginSwitch({ from: 'a', to: 'b', fromBackend: 'claude', toBackend: 'ollama' });
+      return () => { sw.closing(); sw.end(); };
+    }
     default: throw new Error(`hold: unknown state '${what}'`);
   }
 }

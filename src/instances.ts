@@ -341,8 +341,7 @@ function attributedTo(root: InstanceLike, inst: InstanceLike): boolean {
 }
 
 // An instance with a process attached, or inside a window where one is coming
-// back (a prune's kill→relaunch under rotationPending, a rewind / prune / model
-// switch / respawn under `_relaunching`). The single PER-INSTANCE form of "is
+// back (a rewind past its checks, a prune, a model switch or a respawn). The single PER-INSTANCE form of "is
 // this worker live"; isSessionLive and the resume reclaim in _doCreateResolved are its only readers, so
 // neither can drift from the other — and that is load-bearing, because the
 // reclaim's safety rests on the guard being false only when every instance it
@@ -530,7 +529,7 @@ export const PROMPT_NOT_PERSISTED = 'PROMPT_NOT_PERSISTED';
 export class Instance extends EventEmitter implements InstanceLike {
   // Every field is definite once constructed: a constant default is the
   // field's initializer, anything else is assigned in the constructor below.
-  // `_mutating`, `_skipUsageSeed`, `_spawnArgv` and `_overageGate` are the
+  // `_skipUsageSeed`, `_spawnArgv` and `_overageGate` are the
   // ones the manager and later methods reassign.
   id: string;
   _launcher: LauncherLike;
@@ -660,13 +659,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // server-side record of overage under `onOverage: 'none'`, read by the
   // idle-renewal nudge, which must not send into an overage-TTL cache.
   _overageReportedUntilMs: number = 0;
-  // TRUE while this instance is between an old proc (killed, or already dead)
-  // and the confirmed launch() that replaces it. Opened by the relaunch window
-  // (_beginRelaunch: rewind, prune, restart model switch) and by
-  // InstanceManager.respawn. Read by isLiveOrComingUp, the `exit_cause` wake
-  // guard, respawn's 409 and IdleSubscriptionHub._goneForGood, so a worker
-  // mid-relaunch reads live and its relaunch gap is not taken for death.
-  _relaunching: boolean = false;
   readonly transition = new SessionTransition({
     resuming: () => this.sessionId != null && !!this._resumeClaimed?.(this.sessionId),
   });
@@ -806,9 +798,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // hard abort. Both null when the window is closed. See _openDrainWindow.
   _drainTimer: NodeJS.Timeout | null = null;
   _drainListener: ((ev: UiEvent) => void) | null = null;
-  // Set for the relaunch window, so _handleExit skips _archiveSession(). Never
-  // persisted. Readers ask `exitSuppressed`, which also covers a carry-over.
-  _exitSuppressed: boolean = false;
   // Set true at the top of kill() so _handleExit can tell a COMMANDED
   // teardown (user kill, project delete, shutdown, rewind — all route
   // through kill()) from a spontaneous crash, and not mislabel the former
@@ -1012,12 +1001,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   _turnEvicted: number = 0;
   _prevTurnPrefix: number | null = null;
   _prefixBaselineInvalid: boolean = false; // set by compaction/model-switch/rewind; consumed next turn
-  _mutating: RewriteKind | null = null; // claimed synchronously by rewind/fork/prune
   // FORK_PERSIST_WAIT_MS, per instance so a test can shrink it.
   _forkPersistWaitMs: number = FORK_PERSIST_WAIT_MS;
   // A restart model switch in flight (switchModel), and the last one's failure —
   // both on summary(). The failure clears at the next turn start or switch.
-  _modelSwitch: ModelSwitchState | null = null;
   _modelSwitchFailure: (ModelSwitchState & { error: string }) | null = null;
   // The detached switch body, kept so a test can await it; never rejects.
   _modelSwitchRun: Promise<void> | null = null;
@@ -1278,7 +1265,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       // such a send rather than stranding it behind a resume that never fires.
       overageStoppedUnarmed: !!this._overageStoppedUnarmed,
       overageResetsAt: gate.active ? gate.resetsAt : null,
-      modelSwitch: this._modelSwitch,
+      modelSwitch: this.modelSwitch,
       modelSwitchFailure: this._modelSwitchFailure,
       // True from the claim of a rewind/prune/restart model switch until
       // `prompts_unblocked`: prompt() refuses 409 meanwhile.
@@ -3394,21 +3381,21 @@ export class Instance extends EventEmitter implements InstanceLike {
   // and by the two refusal sites that keep renew and prune mutually exclusive.
   get rotationPending(): boolean { return this.transition.wakeWaits; }
 
-  // True while a relaunch (rewind, prune, model switch, respawn) is in flight —
-  // see the `_relaunching` field comment for its readers.
-  get relaunching(): boolean { return this.transition.deathExpected || this._relaunching; }
+  // True while a replacement past its checks, or a respawn, is under way.
+  get relaunching(): boolean { return this.transition.deathExpected; }
 
-  // Whether the rewrite holding `_mutating` makes prompt() (and so a renewal's
-  // reseed) refuse. A fork does not: it copies from one complete-line snapshot
-  // of the file, and a prompt's lines are appended after the clicked prompt's,
-  // so they can never reach the copy (forkAtUserMessage).
-  // A restart model switch blocks for its whole run, grace window included: a
-  // prompt there would start a turn on a model not yet confirmed.
-  // Release the rewrite claim and tell the hub prompts are accepted again: a wake
-  // held while rewriteBlocksPrompts was true is flushed on this event.
-  // A blocking claim/release also emits `status` (summary carries
-  // `rewriteBlocksPrompts`): the relaunched CLI's `idle` lands while the hold is
-  // still in place, so clients gate Send on the field, not on `idle`.
+  // Whether the rewrite under way makes prompt() (and so a renewal's reseed)
+  // refuse. A fork does not: it copies from one complete-line snapshot of the
+  // file, and a prompt's lines are appended after the clicked prompt's, so they
+  // can never reach the copy (forkAtUserMessage). A restart model switch blocks
+  // for its whole run, grace window included: a prompt there would start a turn
+  // on a model not yet confirmed. The summary carries this: the relaunched CLI's
+  // `idle` lands while the hold is still in place, so clients gate Send on the
+  // field, not on `idle`.
+  get rewriteBlocksPrompts(): boolean {
+    return this.mutating === 'rewind' || this.mutating === 'prune' || this.mutating === 'model_switch';
+  }
+
   // The opening step of a replacement: prompts are accepted again, and the hub
   // and clients are told.
   _openPrompts(hold: ReplacementHold): void {
@@ -3435,29 +3422,13 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.emit('status', this.summary());
   }
 
-  _beginMutation(kind: RewriteKind): void {
-    this._mutating = kind;
-    if (this.rewriteBlocksPrompts) this.emit('status', this.summary());
-  }
-
-  _endMutation(): void {
-    const blocked = this.rewriteBlocksPrompts;
-    this._mutating = null;
-    this.emit('prompts_unblocked');
-    if (blocked) this.emit('status', this.summary());
-  }
-
-  get rewriteBlocksPrompts(): boolean {
-    return this.mutating === 'rewind' || this.mutating === 'prune' || this.mutating === 'model_switch';
-  }
-
-  get modelSwitch(): ModelSwitchState | null { return this._modelSwitch; }
+  get modelSwitch(): ModelSwitchState | null { return this.transition.switchPair; }
 
   // Whether an exit seen now must neither archive the session nor count as one.
-  get exitSuppressed(): boolean { return this.transition.exitIgnored || this._exitSuppressed; }
+  get exitSuppressed(): boolean { return this.transition.exitIgnored; }
 
   // The transcript rewrite under way on this session, or null.
-  get mutating(): RewriteKind | null { return this.transition.rewriteHeld ?? this._mutating; }
+  get mutating(): RewriteKind | null { return this.transition.rewriteHeld; }
 
   // Which mechanism holds the window, or null. The refusal sites need the reason,
   // not just the boolean: a renewal re-arming over its own window is idempotent,
@@ -3617,10 +3588,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   _beginRestartSwitch(...a: Parameters<typeof restartSwitch._beginRestartSwitch>) { return restartSwitch._beginRestartSwitch.apply(this, a); }
 
   _runRestartSwitch(...a: Parameters<typeof restartSwitch._runRestartSwitch>) { return restartSwitch._runRestartSwitch.apply(this, a); }
-
-  _beginRelaunch(...a: Parameters<typeof restartSwitch._beginRelaunch>) { return restartSwitch._beginRelaunch.apply(this, a); }
-
-  _endRelaunch(...a: Parameters<typeof restartSwitch._endRelaunch>) { return restartSwitch._endRelaunch.apply(this, a); }
 
   _relaunchSegment(...a: Parameters<typeof restartSwitch._relaunchSegment>) { return restartSwitch._relaunchSegment.apply(this, a); }
 

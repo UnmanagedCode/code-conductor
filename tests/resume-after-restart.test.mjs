@@ -112,7 +112,7 @@ test('shutdownForResumeSync ends subprocesses but archives neither a normal nor 
 
   instances.shutdownForResumeSync();
   // Wait for the async _handleExit to fire (clears proc) — the
-  // _exitSuppressed guard must keep it from archiving the normal session.
+  // carry-over must keep it from archiving the normal session.
   // Poll the real signal instead of a fixed sleep.
   await waitFor(() => normalInst.proc === null && persistentInst.proc === null, { timeout: 20000 });
   await Promise.all([...instances._exitArchives]);
@@ -123,7 +123,7 @@ test('shutdownForResumeSync ends subprocesses but archives neither a normal nor 
   assert.equal(await isArchived(persistentInst.backingSessionId), false);
 });
 
-// The resume-restart drain ends every CLI's stdin with `_exitSuppressed` set
+// The resume-restart drain ends every CLI's stdin with the session carried over
 // and no kill() — an exit nobody "commanded" in the _killing sense, and exactly
 // what every orchestrator restart does. It is not a spontaneous exit: no cause, no
 // log line, and no EXITED wake for an owner armed on the session. The wake is

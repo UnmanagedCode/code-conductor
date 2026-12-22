@@ -361,7 +361,7 @@ export async function _finishFork(this: Instance, backingId: string, newSessionI
     // without this the fork of a persistent session comes out silently
     // normal. Set, spawn() marks the new backing id and the child stays
     // listed when it exits; unset, it archives on its own exit.
-    // Fork deliberately takes no `_exitSuppressed` the way rewind and
+    // Fork deliberately withholds no exit the way rewind and
     // prune do: those kill their source and respawn it, so the archive
     // would fire on a session about to come back. Fork never kills
     // anything, so a source exiting mid-fork is a REAL exit and must

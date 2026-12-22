@@ -11,7 +11,7 @@
 //
 // The mechanism under test, in the order it runs — one mechanism, five parts:
 //   (1) isLiveOrComingUp(inst): the ONE per-instance "live, or a process is
-//       coming back" predicate (proc attached, rotationPending, _relaunching),
+//       coming back" predicate (proc attached, a prune, a replacement or respawn),
 //       shared so the oracle and the reclaim cannot drift apart.
 //   (2) isSessionLive: `.some()` over EVERY instance answering to the session,
 //       never anyForSession's first match, so a corpse cannot shadow a live one.
@@ -26,7 +26,7 @@
 //       exist to prove; do not "simplify" the two back together.
 //   (5) InstanceManager.respawn refuses 409 while (3)'s claim is held, so a
 //       revival cannot land inside the reclaim's await window. The reverse
-//       order needs no guard: respawn sets _relaunching in its synchronous
+//       order needs no guard: respawn takes its hold in its synchronous
 //       prefix, which (2) reads. The F1 tests pin both orders.
 //
 // The `.some()` is LOAD-BEARING for the reclaim's safety, not cosmetic: the
@@ -61,7 +61,6 @@ function stubInstance({ id, sessionId, proc = null }) {
   inst.sessionId = sessionId;
   inst._segments = [];
   inst.proc = proc;
-  inst._relaunching = false;
   inst.transition = new SessionTransition();
   inst._emitUi = () => {};
   return inst;
@@ -420,7 +419,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
   });
 
   test('F1 the reverse order: a resume inside respawn\'s relaunch WINDOW — proc still null — is refused 409', async () => {
-    // respawn() sets `_relaunching = true` with NO await between it and the
+    // respawn() takes its hold with NO await between it and the
     // `if (inst.proc)` check, so the widened isSessionLive guard sees the relaunch
     // and refuses before the reclaim can be reached at all. This is the half that
     // needs no new guard — it pins that the synchronous prefix stays synchronous.
@@ -431,7 +430,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
     // instead — so mutants that drop the RELAUNCH disjunct (or revert the guard to
     // liveForSession) left the ungated form green, passing for a mechanism it was
     // not exercising. Holding launch() keeps proc null across the whole check, so
-    // a 409 here can only come from `_relaunching`.
+    // a 409 here can only come from the respawn's hold.
     const { project, sessionId, oldId } = await settledHusk();
     const inst = instances.get(oldId);
     const realLaunch = inst.launch.bind(inst);

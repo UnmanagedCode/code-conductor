@@ -1,5 +1,5 @@
 // The relaunch window rewind and prune share with the restart model switch
-// (Instance._beginRelaunch → _awaitRelaunchConfirmed → _endRelaunch): from the
+// (hold → _awaitRelaunchConfirmed → Instance._endReplacement): from the
 // kill until the relaunched CLI is confirmed, an exit neither archives a normal
 // session nor drops it from the manager, and a relaunch that is never confirmed
 // reaches the caller as an error with nothing left running. Also pins the route

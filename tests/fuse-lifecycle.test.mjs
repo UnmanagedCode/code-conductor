@@ -3447,8 +3447,8 @@ describe('FuseSession lifecycle', () => {
   });
 
   // PINS THAT prepare() AND teardown() MAY NOT INTERLEAVE, and what the
-  // interleaving costs is not a socket. `_mutating` covers rewind/fork/prune
-  // only and the instance is in `byId` before `launch()` runs, so a `kill()`
+  // interleaving costs is not a socket. The rewrite holds cover
+  // rewind/fork/prune/model switch only, and the instance is in `byId` before `launch()` runs, so a `kill()`
   // can reach `teardown()` while `launch()` is inside `prepare()`. A teardown
   // that latches during prepare's `await ControlServer.listen()` leaves prepare
   // to assign `#control` afterwards — latched WITH A LIVE SERVER — and the

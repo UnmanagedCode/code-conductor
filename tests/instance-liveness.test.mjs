@@ -7,20 +7,19 @@
 // The completeness claim under test: bare `liveForSession` (proc-attached only)
 // reads FALSE during windows where the worker is genuinely coming up — a
 // resume in flight before its registry entry exists, a prune's
-// kill-then-relaunch window, and (the `_relaunching` field, added after an
-// independent review found the oracle incomplete here) the same window in
-// rewindToUserMessage and InstanceManager.respawn. isSessionLive must read
+// kill-then-relaunch window, and the same window in rewindToUserMessage and
+// InstanceManager.respawn. isSessionLive must read
 // TRUE in all of them, or the liveness authority just moves the race instead
 // of closing it.
 //
 // The final `describe` block below is the one exception: it boots a real
 // server (fake-claude launcher, no real subprocess) to prove rewind/respawn
-// actually SET `_relaunching` at the right moments AND CLEAR it once the
-// relaunch lands — not just that the flag mechanism works in isolation. A
-// mutant deleting `_relaunching = true` from one of those two methods
-// specifically would still pass every unit test above; a mutant that leaves
-// it stuck `true` in the `finally` (the dangerous direction — a dead worker
-// with no relaunch pending would then read live forever) would too.
+// actually HOLD the window at the right moments AND RELEASE it once the
+// relaunch lands — not just that the hold works in isolation. A mutant that
+// never opens the hold in one of those two methods would still pass every unit
+// test above; a mutant that leaves it held in the `finally` (the dangerous
+// direction — a dead worker with no relaunch pending would then read live
+// forever) would too.
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,7 +41,6 @@ function stubInstance({ id, sessionId, proc = null }) {
   inst.sessionId = sessionId;
   inst._segments = [];
   inst.proc = proc;
-  inst._relaunching = false;
   inst.transition = new SessionTransition();
   inst._emitUi = () => {};
   return inst;
@@ -73,15 +71,9 @@ test('a prune\'s kill->relaunch window reads live via rotationPending, even thou
 });
 
 test('a rewind/respawn relaunch window reads live, even though proc is null', () => {
-  // The sibling window to prune's rotationPending, above: rewindToUserMessage
-  // and InstanceManager.respawn are structurally the same kill(or
-  // already-dead)->launch cycle but deliberately do NOT go through
-  // beginRotation/`_rotation` (see the `_relaunching` field comment,
-  // src/instances.ts) — widening `_rotation`'s reason union would make
-  // _assertNoRotationInFlight misreport a rewind/respawn collision as "a
-  // context renewal is in progress", and would wire the rotation_complete
-  // idle-wake path onto operations that never meant to arm it. `_relaunching`
-  // is read ONLY by isSessionLive, so it carries none of that.
+  // The sibling of a prune's window, above: rewindToUserMessage and
+  // InstanceManager.respawn are structurally the same kill(or
+  // already-dead)->launch cycle, with holds of their own.
   const im = new InstanceManager();
   const inst = stubInstance({ id: 'i1', sessionId: 'sid-v', proc: null });
   im.byId.set('i1', inst);
@@ -122,11 +114,11 @@ test('an unknown sessionId reads not-live', () => {
 // immediately" trick would observe the whole relaunch already having run to
 // completion (or, for rewind, would observe the OLD proc still attached,
 // before `kill()`'s awaited exit has even fired) — either way, a check that
-// passes for a reason unrelated to `_relaunching`, and empirically does not
+// passes for a reason unrelated to the hold, and empirically does not
 // fail under the mutant that removes it (verified below). Instead, `launch`
 // is monkey-patched per-instance to capture isSessionLive AT THE MOMENT it is
-// invoked — the one point guaranteed to sit inside the window (`_relaunching`
-// is set before it, and it is what attaches the NEW proc) regardless of how
+// invoked — the one point guaranteed to sit inside the window (the hold is
+// taken before it, and it is what attaches the NEW proc) regardless of how
 // many ticks separate it from the call site.
 
 describe('rewind/respawn relaunch windows read live end to end', () => {
@@ -220,7 +212,7 @@ describe('rewind/respawn relaunch windows read live end to end', () => {
     };
     await inst.rewindToUserMessage(1, 'second prompt');
     assert.equal(observedDuringLaunch, true,
-      'isSessionLive must read live at the instant launch() is invoked — proc is null there, only `_relaunching` says this worker is coming back');
+      'isSessionLive must read live at the instant launch() is invoked — proc is null there, only the hold says this worker is coming back');
     await waitFor(() => instances.get(id).status === 'idle');
     assert.equal(instances.isSessionLive(publicId), true, 'and live again once the relaunch has actually landed');
   });
@@ -260,12 +252,12 @@ describe('rewind/respawn relaunch windows read live end to end', () => {
     };
     await instances.respawn(id);
     assert.equal(observedDuringLaunch, true,
-      'isSessionLive must read live at the instant launch() is invoked — proc is still null there (confirmed dead above), only `_relaunching` says this worker is coming back');
+      'isSessionLive must read live at the instant launch() is invoked — proc is still null there (confirmed dead above), only the hold says this worker is coming back');
     await waitFor(() => instances.get(id).status === 'idle');
     assert.equal(instances.isSessionLive(publicId), true, 'and live again once the respawn has actually landed');
   });
 
-  // The dangerous direction: `_relaunching` must not outlive the relaunch it
+  // The dangerous direction: the hold must not outlive the relaunch it
   // marks. A flag that gets set back to `true` in the `finally` (instead of
   // `false`) would make a worker that dies with no further relaunch in flight
   // read live FOREVER — holding a `workers:"one"` slot and satisfying
@@ -274,7 +266,7 @@ describe('rewind/respawn relaunch windows read live end to end', () => {
   // exercises it: every prior test either checks WHILE relaunching or checks
   // the ordinary post-relaunch live case, never a death with no relaunch
   // pending afterward.
-  test('a completed rewindToUserMessage does not leave `_relaunching` stuck — a later death with no relaunch reads not-live', async () => {
+  test('a completed rewindToUserMessage does not leave its hold stuck — a later death with no relaunch reads not-live', async () => {
     const inst = await spawnResumable(TWO_TURN_LINES);
     const publicId = inst.sessionId;
     const id = inst.id;
@@ -286,10 +278,10 @@ describe('rewind/respawn relaunch windows read live end to end', () => {
     await instances.get(id).kill({ graceMs: 50 });
     await waitFor(() => ['exited', 'crashed'].includes(instances.get(id).status));
     assert.equal(instances.isSessionLive(publicId), false,
-      '`_relaunching` must not outlive the rewind it marked — a worker killed afterward, with no further relaunch, must read not-live');
+      'the hold must not outlive the rewind it marked — a worker killed afterward, with no further relaunch, must read not-live');
   });
 
-  test('a completed InstanceManager.respawn does not leave `_relaunching` stuck — a later death with no relaunch reads not-live', async () => {
+  test('a completed InstanceManager.respawn does not leave its hold stuck — a later death with no relaunch reads not-live', async () => {
     const inst = await spawnResumable(ONE_TURN_LINES);
     const publicId = inst.sessionId;
     const id = inst.id;
@@ -303,6 +295,6 @@ describe('rewind/respawn relaunch windows read live end to end', () => {
     await instances.get(id).kill({ graceMs: 50 });
     await waitFor(() => ['exited', 'crashed'].includes(instances.get(id).status));
     assert.equal(instances.isSessionLive(publicId), false,
-      '`_relaunching` must not outlive the respawn it marked — a worker killed afterward, with no further relaunch, must read not-live');
+      'the hold must not outlive the respawn it marked — a worker killed afterward, with no further relaunch, must read not-live');
   });
 });

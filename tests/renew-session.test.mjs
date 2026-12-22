@@ -815,7 +815,7 @@ test('the rotation tell reaches the conductor view, and the backing id never doe
 });
 
 test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING)', async () => {
-  // Prune sets `_mutating`, which makes prompt() 409 — and a renewal's reseed IS a
+  // A prune's hold makes prompt() 409 — and a renewal's reseed IS a
   // prompt(). Interleaving them clears the context and then loses the summary: no
   // memory, no signal. Unreachable today only because nothing external triggers a
   // prune; reachable the moment prune is MCP-exposed. So the two are made mutually
@@ -919,13 +919,12 @@ test('a bare renew_session refuses under a prompt-blocking rewrite and arms unde
 });
 
 test('the interlock covers the RESEED window, not just arming', async () => {
-  // The gap review round 1 found. `_rotation` is closed at the /clear's own
-  // turn_end — it has to be, or the idle hub would never deliver at the reseed's
-  // turn_end — which leaves a window where _rotation is null, _mutating is null
-  // and status is 'idle': every guard a prune or a rewind checks. A request landing
-  // there kills the proc, and the reseed then 409s in prompt(): context cleared,
-  // handoff summary LOST, conductor silent until the watchdog. The second flag
-  // (_renewing) exists to cover exactly this window.
+  // The wake stops being deferred at the /clear's own turn_end — it has to, or
+  // the idle hub would never deliver at the reseed's turn_end — which leaves a
+  // window where no wake waits, no rewrite is under way and status is 'idle'. A
+  // request landing there would kill the proc, and the reseed would then 409 in
+  // prompt(): context cleared, handoff summary LOST, conductor silent until the
+  // watchdog. The renewal's hold covers exactly this window.
   const srv = await bootServer({ scenarioPath: SCENARIO });
   try {
     await api(srv.baseUrl, 'POST', '/api/projects', { name: 'p' });
@@ -948,7 +947,7 @@ test('the interlock covers the RESEED window, not just arming', async () => {
     // reseed's turn_end), but the renewal is not finished.
     await waitFor(() => inst.backingSessionId === NEW_SID && inst.transition.wakeWaits === false);
     assert.equal(inst.status, 'idle', 'precondition: idle, so the status guard would not refuse');
-    assert.equal(inst._mutating, null, 'precondition: _mutating is clear too');
+    assert.equal(inst.transition.blockedBy('prompt'), null, 'precondition: no rewrite holds prompts either');
     assert.equal(inst.transition.renewing, true, 'the renewal window is still open — this is the fix');
 
     // All three destructive rewrites must refuse in this window.

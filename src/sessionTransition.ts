@@ -1,9 +1,9 @@
 // What one session (`Instance.transition`) is going through that other work on
-// it must respect: a fork, a rewind or prune, a respawn, a renewal, a removal,
-// and what may overlap them. Holds no
+// it must respect: a fork, a rewind, prune or model switch, a respawn, a
+// renewal, a removal, and what may overlap them. Holds no
 // timers and starts or stops nothing.
 import { httpError } from './httpError.ts';
-import type { RewriteKind } from './instanceTypes.ts';
+import type { ModelSwitchState, RewriteKind } from './instanceTypes.ts';
 
 // What may arrive for a session that is already going through something.
 export type TransitionOp =
@@ -42,17 +42,20 @@ export interface RenewalHold {
   reseeding(): void;
   end(): boolean;
 }
-// A rewrite of the transcript that replaces the process: `preparing` (accepted,
-// the old process untouched), `replacing` (from the stop until the new process
-// is confirmed), then `closing` (prompts are accepted again while the end is
-// announced). The close is synchronous, so no request can arrive in it.
-type ReplacementPhase = 'preparing' | 'replacing' | 'closing';
+// An operation that replaces the process: `preparing` (accepted, still
+// checking; the old process is untouched), `replacing` (from the stop until the
+// new process is confirmed), `settling` (a model switch is confirmed, so exits
+// count again, but its outcome is still being recorded), then `closing`
+// (prompts are accepted again while the end is announced). The close is
+// synchronous, so no request can arrive in it.
 type Replacement =
-  | { kind: 'rewind'; phase: ReplacementPhase }
-  | { kind: 'prune'; phase: 'replacing' | 'closing' };
-// What became of the exits seen during a replacement: `withheld`, so its end
-// owes the archive, or `carried` over a restart, so nothing may be archived.
-export type Exits = 'withheld' | 'carried';
+  | { kind: 'rewind'; phase: 'preparing' | 'replacing' | 'closing' }
+  | { kind: 'prune'; phase: 'replacing' | 'closing' }
+  | { kind: 'model-switch'; phase: 'replacing' | 'settling' | 'closing'; confirmed: boolean; pair: ModelSwitchState };
+// What became of the exits seen during a replacement: `counted` (a confirmed
+// switch), `withheld`, so its end owes the archive, or `carried` over a
+// restart, so nothing may be archived.
+export type Exits = 'counted' | 'withheld' | 'carried';
 export interface ReplacementHold {
   closing(): void;
   end(): Exits;
@@ -61,6 +64,10 @@ export interface RewindHold extends ReplacementHold {
   // The checks passed; the old process is about to be stopped. Throws
   // sessionRemovedError() for a session that is being removed.
   replacing(): void;
+}
+export interface SwitchHold extends ReplacementHold {
+  // The new process runs on the target pair.
+  confirmed(): void;
 }
 type Renewal = { phase: 'armed' | 'clearing' | 'reseeding'; hold: RenewalHold };
 
@@ -121,12 +128,31 @@ export class SessionTransition {
     return this.#ending(prune);
   }
 
+  beginSwitch(pair: ModelSwitchState): SwitchHold {
+    const sw: Replacement = { kind: 'model-switch', phase: 'replacing', confirmed: false, pair };
+    this.#replacement = sw;
+    return {
+      confirmed: () => {
+        if (this.#replacement !== sw) return;
+        sw.confirmed = true;
+        sw.phase = 'settling';
+      },
+      ...this.#ending(sw),
+    };
+  }
+
+  // The pair a model switch under way is moving between, or null.
+  get switchPair(): ModelSwitchState | null {
+    return this.#replacement?.kind === 'model-switch' ? this.#replacement.pair : null;
+  }
+
   #ending(replacement: Replacement): ReplacementHold {
     return {
       closing: () => { if (this.#replacement === replacement) replacement.phase = 'closing'; },
       end: () => {
         if (this.#replacement === replacement) this.#replacement = null;
-        return this.#carryOver ? 'carried' : 'withheld';
+        if (this.#carryOver) return 'carried';
+        return replacement.kind === 'model-switch' && replacement.confirmed ? 'counted' : 'withheld';
       },
     };
   }
@@ -190,8 +216,10 @@ export class SessionTransition {
 
   // Whether an exit seen now is not the session's end.
   get exitIgnored(): boolean {
-    const phase = this.#replacement?.phase;
-    return this.#carryOver || phase === 'replacing' || phase === 'closing';
+    if (this.#carryOver) return true;
+    const replacement = this.#replacement;
+    if (!replacement || (replacement.kind === 'model-switch' && replacement.confirmed)) return false;
+    return replacement.phase === 'replacing' || replacement.phase === 'closing';
   }
 
   // The first holder that refuses `op`, or null.
@@ -204,7 +232,8 @@ export class SessionTransition {
   get rewriteHeld(): RewriteKind | null {
     if (this.#forkHold) return 'fork';
     const replacement = this.#replacement;
-    return replacement && replacement.phase !== 'closing' ? replacement.kind : null;
+    if (!replacement || replacement.phase === 'closing') return null;
+    return replacement.kind === 'model-switch' ? 'model_switch' : replacement.kind;
   }
 
   #holds(held: Held, closingAllows: boolean): boolean {
@@ -213,6 +242,7 @@ export class SessionTransition {
     switch (held) {
       case 'rewind': return rewriting === 'rewind';
       case 'prune': return rewriting === 'prune';
+      case 'model-switch': return rewriting === 'model-switch';
       case 'fork': return this.#forkHold !== null;
       case 'respawn': return this.#respawn !== null;
       case 'renewal': return this.#renewal !== null;

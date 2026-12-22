@@ -453,13 +453,13 @@ test('a normal source killed mid-fork does not corrupt the copy, and archives on
   } finally { await ctx.close(); }
 });
 
-// ── the `_mutating` interlock, now owned by Instance.forkAtUserMessage ────
+// ── the rewrite interlock, owned by Instance.forkAtUserMessage ────
 // Fork reads a jsonl a concurrent rewind/prune may be rewriting, so it claims
 // the same flag those two do. These three pin the guard sequence surviving on
 // the instance rather than the route: refuse while the flag is held, release it
 // on the way out, and refuse a session that has no jsonl to read yet.
 
-test('fork refuses 409 while another rewrite holds the _mutating flag', async () => {
+test('fork refuses 409 while another rewrite holds the session', async () => {
   const ctx = await bootServer({ scenarioPath: SCENARIO });
   try {
     const sid = 'fffffff8-2222-3333-4444-555555555555';
@@ -486,7 +486,7 @@ test('fork refuses 409 while another rewrite holds the _mutating flag', async ()
   } finally { await ctx.close(); }
 });
 
-test('a successful fork releases the _mutating flag', async () => {
+test('a successful fork releases its hold', async () => {
   const ctx = await bootServer({ scenarioPath: SCENARIO });
   try {
     const sid = 'fffffff9-2222-3333-4444-555555555555';
@@ -802,7 +802,7 @@ test('a half-anchored fork body is refused 400', async () => {
   } finally { await ctx.close(); }
 });
 
-test('an anchorless fork refuses 409 while another rewrite holds _mutating, and a successful one releases it', async () => {
+test('an anchorless fork refuses 409 while another rewrite holds the session, and a successful one releases it', async () => {
   const ctx = await bootServer({ scenarioPath: SCENARIO });
   try {
     const sid = 'ffffff10-2222-3333-4444-555555555555';

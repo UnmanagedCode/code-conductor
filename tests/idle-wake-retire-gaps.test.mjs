@@ -1,5 +1,5 @@
-// The three states _goneForGood must NOT mistake for death: a rotation gap, and
-// the _relaunching / _mutating gaps. Each has a wake still owed on the far side.
+// The three states _goneForGood must NOT mistake for death: a prune's gap, a
+// respawn's and a transcript rewrite's. Each has a wake still owed on the far side.
 //
 // The one case a heartbeat DOES consume — a target gone for good — is in
 // tests/idle-wake-heartbeat.test.mjs.

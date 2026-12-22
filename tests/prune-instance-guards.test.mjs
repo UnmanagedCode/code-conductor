@@ -26,8 +26,8 @@ async function makeInstance() {
 }
 
 // Invariant: pruneSession itself refuses 409 while another rewrite holds
-// `_mutating`, and leaves that claim (and the rotation window) untouched.
-test('pruneSession refuses 409 while a rewind or fork holds _mutating, leaving the claim in place', async () => {
+// the session, and leaves that claim (and the rotation window) untouched.
+test('pruneSession refuses 409 while a rewind or fork holds the session, leaving the claim in place', async () => {
   const { inst, cwd, unblocked } = await makeInstance();
   try {
     inst.sessionId = 'sess-pub';
