@@ -1,13 +1,26 @@
-import { promises as fsp } from 'node:fs';
+import { promises as fsp, rmSync } from 'node:fs';
 import path from 'node:path';
+import type { Instance } from '../instances.ts';
 import { orchStoreRoot } from '../projects.ts';
 
 // Where one redirected session's CLAUDE_CODE_TMPDIR lives. Named once because
 // three sites depend on it agreeing: spawn() creates it,
-// InstanceManager._removeSessionDirs reclaims it, and it is one of the two store
+// removeSessionDirs reclaims it, and it is one of the two store
 // paths a worker's file tools may reach — a second spelling would silently grant or refuse the wrong directory.
 export function sessionTmpDir(instanceId: string): string {
   return path.join(orchStoreRoot(), 'session-tmp', instanceId);
+}
+
+// What cc wrote on this machine for one session. A failure is reported and left
+// to the boot sweeps: it must not keep a session registered, nor throw inside a
+// process's exit handler.
+export function removeSessionDirs(inst: Instance): void {
+  const dirs = [inst._redirect ? sessionTmpDir(inst.id) : null, inst._conventionSkillsDir];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    try { rmSync(dir, { recursive: true, force: true }); }
+    catch (e) { console.warn(`instances: could not reclaim ${dir}: ${(e as Error).message}`); }
+  }
 }
 
 // Reclaim every session-tmp directory no live session owns.

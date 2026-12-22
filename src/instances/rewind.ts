@@ -15,6 +15,7 @@ import { hasResumableConversation } from '../transcript.ts';
 import { completeLinesOf, forkSessionAtUserMessage, forkSessionWhole, truncateSessionAtUserMessage, verifyUserPrompt } from '../sessionEdit.ts';
 import { currentSegmentScope, measureSegmentEchoOffset, type SeqEvent } from '../eventArchive.ts';
 import { httpError } from '../httpError.ts';
+import { sessionRemovedError } from '../sessionTransition.ts';
 import { errCode } from '../../shared/basics.ts';
 
 // How long a fork waits for the clicked prompt's line to reach the transcript
@@ -107,6 +108,8 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
     // Deliberately NOT beginRotation: this is not a `renew`/`prune` rotation
     // (no reason string, no rotation_complete event, no interaction with
     // _assertNoRotationInFlight's messaging).
+    // Before the kill: no transcript is cut for a session that is already gone.
+    if (this.transition.leaving) throw sessionRemovedError();
     this._beginRelaunch();
     windowOpen = true;
     // Kill the subprocess first so the CLI can't flush a stale tail
@@ -207,6 +210,7 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
     const postText = (await readTranscriptOrNull(sessionFilePath(place, b.post[0].id)))?.toString('utf8') ?? '';
     const cut = renewalCut(preBytes.toString('utf8'), postText);
 
+    if (this.transition.leaving) throw sessionRemovedError();
     this._beginRelaunch();
     windowOpen = true;
     if (this.proc) await this.kill({ graceMs: 300 });

@@ -216,7 +216,8 @@ export async function _runRestartSwitch(this: Instance, { from, to, fromBackend,
       await this._relaunchSegment(segment, resumable, 'model-switch');
       await this._awaitRelaunchConfirmed();
     } catch (err) {
-      const cancelled = this._procEnded !== replacedLatch && this._killing;
+      // A removal is a stop too, whether or not a launch got as far as spawn().
+      const cancelled = this.transition.leaving || (this._procEnded !== replacedLatch && this._killing);
       const error = err instanceof Error ? err.message : String(err);
       if (this.proc) await this.kill({ graceMs: 300 });
       this.backend = prev.backend;
