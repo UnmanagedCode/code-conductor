@@ -21,6 +21,7 @@ const SETTLE_MS = 40;
 
 const { InstanceManager } = await import('../src/instances.ts');
 const { posixPlatform } = await import('../src/platform/posix.ts');
+const { SessionTransition } = await import('../src/sessionTransition.ts');
 const { WAKE_BODY_SEP } = await import('../shared/wakeCallback.ts');
 
 // Delivery is a microtask plus an async fold — a short beat settles it.
@@ -39,6 +40,7 @@ function rig() {
       id, sessionId: `${id}-s`, project: 'p', proc: { pid: 1 }, status: 'idle',
       acceptsMidTurnSteering: true, steerPending: false, activeAgentTaskCount: 0, backgroundJobs: [],
       taskNotificationPending: false, rotationPending: false, idleWindowDirty: false,
+      transition: new SessionTransition(),
       _stopInterruptedTurn: false, turnForceAborted: false,
       consumeTurnForceAborted() { const was = inst.turnForceAborted; inst.turnForceAborted = false; return was; },
       _emitUi() {}, ring: { trimmedBefore: 0, nextSeq: 0, seams: [] }, ringSnapshot() { return []; },
