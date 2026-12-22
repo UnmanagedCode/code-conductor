@@ -133,6 +133,8 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
     if (cause && !inst.relaunching) {
       this._idleHub.onTargetExit(inst.id, { sessionId: inst.sessionId, code: cause.code, signal: cause.signal });
     }
+    // After the EXITED wake: purging first would let the hub consume it as a finished turn.
+    this._sessionRenew.purge(inst.id);
   });
   inst.on('snapshot_reset', (snap: { id: string }) => this.emit('snapshot_reset', snap));
   inst.on('turn_marks', () => this.emit('turn_marks', { id }));
