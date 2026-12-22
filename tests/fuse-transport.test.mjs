@@ -449,6 +449,24 @@ describe('systemSource — the remote source over a real System handle', () => {
   });
 });
 
+// PINS: an `unreadable` answer carries the error CODE on both sources, so a
+// permission refusal is told from any other failure without reading its text.
+test('T8d — readDirs reports an unreadable path with its code, on both sources', async () => {
+  await withSource(async (src, box) => {
+    const long = path.join(box, 'x'.repeat(300));
+    const shut = path.join(box, 'shut');
+    await fs.mkdir(shut);
+    await fs.chmod(shut, 0o300);
+    try {
+      for (const [name, s] of [['system', src], ['local', localDirSource('/')]]) {
+        const got = await s.readDirs([{ path: long, statOnly: true }, { path: shut }]);
+        assert.deepEqual([got[0].status, got[0].code], ['unreadable', 'ENAMETOOLONG'], name);
+        if (process.getuid?.() !== 0) assert.deepEqual([got[1].status, got[1].code], ['unreadable', 'EACCES'], name);
+      }
+    } finally { await fs.chmod(shut, 0o700); }
+  });
+});
+
 // ── PER-OPEN REVALIDATE ─────────────────────────────────────────────────────
 //
 // Before this, EVERY open of a project file copied the whole file: `#shape`

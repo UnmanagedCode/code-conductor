@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { withinPosix } from '../mirror.ts';
+import { isSystemErrorCode, type SystemErrorCode } from '../protocol.ts';
 import { READ_DIRS_MAX_ENTRIES } from '../system.ts';
 
 export interface RemoteStat {
@@ -31,7 +32,8 @@ export interface RemoteChild extends RemoteStat {
 // there. Conflating the two is how a transient EMFILE becomes an `rm` of a live
 // file: the handler reads "absent", removes the mirror entry, and the reconcile
 // then removes the source's.
-export interface SourceError { error: string }
+// `code` is set where the source has a structured one for the failure.
+export interface SourceError { error: string; code?: SystemErrorCode }
 
 // What one `readDirs` request found, in the source's own terms.
 //   listed      — `self` is the path's own entry (null: nothing there, and
@@ -41,13 +43,14 @@ export interface SourceError { error: string }
 //                 kind `RemoteStat` cannot carry)
 //   over-fence  — a directory too large to list; `self` is its own entry
 //   stat-only   — the answer to a `statOnly` request
-//   unreadable  — the source could not answer for this path
+//   unreadable  — the source could not answer for this path; `code` says why,
+//                 and is what a caller branches on — never `error`'s text
 export type RemoteDirAnswer =
   | { path: string; status: 'listed'; self: RemoteStat | null; children: RemoteChild[] | null }
   | { path: string; status: 'notdir'; self: RemoteStat | null }
   | { path: string; status: 'over-fence'; self: RemoteStat | null }
   | { path: string; status: 'stat-only'; stat: RemoteStat | null }
-  | { path: string; status: 'unreadable'; error: string };
+  | { path: string; status: 'unreadable'; code: SystemErrorCode; error: string };
 
 export interface RemoteDirRequest { path: string; statOnly?: boolean }
 
@@ -130,6 +133,8 @@ export function localDirSource(root: string): RemoteSource {
     return withinPosix(abs, root) === null ? null : abs;
   };
 
+  const codeOf = (e: NodeJS.ErrnoException): SystemErrorCode => isSystemErrorCode(e.code) ? e.code : 'EUNKNOWN';
+
   // `null` MEANS THE SOURCE HAS NOTHING THERE, and an error means the source
   // could not be ASKED — conflating them makes the handler read an EMFILE or
   // EACCES as "absent", which then removes a live mirror entry and, at the next
@@ -152,7 +157,7 @@ export function localDirSource(root: string): RemoteSource {
       // genuinely has nothing there. Every other errno means this machine could
       // not look, and saying "absent" to it is what removed live files.
       if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
-      return { error: `stat '${abs}': ${err.message}` };
+      return { error: `stat '${abs}': ${err.message}`, code: codeOf(err) };
     }
   };
 
@@ -167,7 +172,7 @@ export function localDirSource(root: string): RemoteSource {
       const out: RemoteDirAnswer[] = [];
       for (const { path: p, statOnly } of reqs) {
         const self = await source.stat(p);
-        if (isSourceError(self)) { out.push({ path: p, status: 'unreadable', error: self.error }); continue; }
+        if (isSourceError(self)) { out.push({ path: p, status: 'unreadable', code: self.code ?? 'EUNKNOWN', error: self.error }); continue; }
         if (statOnly) { out.push({ path: p, status: 'stat-only', stat: self }); continue; }
         if (self === null) { out.push({ path: p, status: 'listed', self, children: null }); continue; }
         if (self.kind !== 'dir') { out.push({ path: p, status: 'notdir', self }); continue; }
@@ -175,7 +180,7 @@ export function localDirSource(root: string): RemoteSource {
         const n = await fsp.readdir(abs).then((ns) => ns.length, () => 0);
         if (n > READ_DIRS_MAX_ENTRIES) { out.push({ path: p, status: 'over-fence', self }); continue; }
         const children = await source.list(p);
-        if (isSourceError(children)) { out.push({ path: p, status: 'unreadable', error: children.error }); continue; }
+        if (isSourceError(children)) { out.push({ path: p, status: 'unreadable', code: children.code ?? 'EUNKNOWN', error: children.error }); continue; }
         out.push({ path: p, status: 'listed', self, children });
       }
       return out;
@@ -191,7 +196,7 @@ export function localDirSource(root: string): RemoteSource {
         // Anything else is this machine failing to look, and answering
         // "absent" to it would unmirror the whole directory.
         if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
-        return { error: `readdir '${abs}': ${err.message}` };
+        return { error: `readdir '${abs}': ${err.message}`, code: codeOf(err) };
       }
       const out: RemoteChild[] = [];
       for (const name of names) {
