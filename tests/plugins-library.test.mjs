@@ -595,7 +595,7 @@ test('install(): clone failure -> 502 with stderr tail, partial dir cleaned up',
     });
     const e = await rejectsWithStatus(lib.install(OWN_ID), 502);
     assert.match(e.tail, /boom/);
-    await assert.rejects(fs.stat(path.join(env.root, OWN_PROJECT)), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(path.join(env.root, '.plugins', OWN_PROJECT)), { code: 'ENOENT' });
   } finally {
     await env.restore();
   }
@@ -1626,7 +1626,7 @@ test('install(): a relative repo in a configured dir resolves against THAT dir, 
     const result = await lib.install('code-kanban');
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, fileUrl(C, 'repos', 'code-kanban.git'));
-    assert.equal(calls[0].destDir, path.join(env.root, '.plugins', 'code-kanban'));
+    assert.equal(result.path, path.join(env.root, '.plugins', 'code-kanban'));
     assert.equal(result.name, 'code-kanban');
   } finally {
     await env.restore();

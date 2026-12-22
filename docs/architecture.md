@@ -316,6 +316,7 @@ All orchestrator-owned state in a single workspace-wide dotfolder — the centra
 │           └── debug/<instance-id>/
 ├── .worktrees/<project>/<key>/             # EVERY local worktree checkout, wherever its project's tree lives
 ├── .plugins/<name>/                        # Plugin Library installs — ordinary projects, kept out of the area a user browses
+├── .plugins/.installing-*/                 # an install's temporary clone; a leftover is safe to delete while no install is running
 ├── <project>/                              # a project cc created here — nothing of ours inside
 └── <container>/…/<project>/                # a grouping directory: only the registered leaves are projects
 ```

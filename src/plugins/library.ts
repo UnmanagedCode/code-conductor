@@ -3,23 +3,27 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import {
   projectsRoot, orchStoreRoot, pluginsRoot, validateName, resolveProjectDir,
-  readProjectRecord, registerProject, removeProjectStoreDir,
+  readProjectRecord, registerProject,
 } from '../projects.ts';
 import { httpError } from '../httpError.ts';
-import { getProjectUpstreamStatus } from '../worktrees.ts';
+import { getProjectUpstreamStatus, hasUnbornHead, runGit } from '../worktrees.ts';
 import { runGitLive, fetchOriginBounded } from '../gitLive.ts';
-import { hostPlatform, type Platform } from '../platform/index.ts';
+import { hostPlatform, samePath, type Platform } from '../platform/index.ts';
 import { runGroupedCommand, GROUP_OUTPUT_CAP } from '../groupedCommand.ts';
 import { localSystem } from '../systems/registry.ts';
+import { renameWithRetry } from '../systems/localSystem.ts';
 import { pullPastGeneratedConventions } from '../conventionsCheckout.ts';
 import { getPluginLibrarySettings } from '../appSettings.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
 
 // Plugin Library — a catalog of installable plugins (git repo URLs) offered
 // alongside the discovered-plugins list in Settings → Plugins. Installing
-// clones the repo into `<projectsRoot>/.plugins/<name>` and REGISTERS it as an
-// ordinary project — a plugin's row carries no kind flag and is shape-identical
-// to any other — then enables the freshly-discovered
+// clones the repo into a temporary directory, renames it to
+// `<projectsRoot>/.plugins/<name>` and REGISTERS it as an ordinary project — a
+// plugin's row carries no kind flag and is shape-identical to any other. A
+// directory already there is registered as it stands when it is a clone of the
+// same repo and refused otherwise; install removes only its own temporary
+// clone. It then enables the freshly-discovered
 // plugin by default (its conventions go active immediately), after its
 // postClone hook ran. Enabling is start-neutral — a backend starts lazily on
 // first use — except for a plugin whose MCP tools are reported by its backend
@@ -297,6 +301,9 @@ interface PluginHostLike {
   restart(id: string): Promise<unknown>;
 }
 
+type InstallOpts = { onChunk?: (phase: 'clone' | 'hook', text: string) => void; onValidated?: () => void };
+type InstallResult = { id: string; name: string; project: string; path: string; postClone: { ran: boolean; ok: boolean; code: number; tail: string } | null };
+
 // The git/hook command results, structurally matching gitLive.GitLiveResult
 // and runHookCommand's shape.
 interface GitCommandResult {
@@ -506,14 +513,18 @@ function projectNameFor(entry: CatalogEntry): { cloneUrl: CloneUrl; name: string
   return { cloneUrl, name };
 }
 
-// A file: URL is handed to git as its local PATH (fileURLToPath is total over
-// a file: CloneUrl — see resolveRepoUrl): git detects a bundle only on a path (`git clone file:///x.bundle` fails "invalid gitfile format").
+// The source git is handed, and so the origin its clone records. A file: URL
+// becomes its local PATH (fileURLToPath is total over a file: CloneUrl — see
+// resolveRepoUrl): git detects a bundle only on a path (`git clone file:///x.bundle` fails "invalid gitfile format").
+function cloneSource(url: CloneUrl): string {
+  return new URL(url).protocol === 'file:' ? fileURLToPath(url) : url;
+}
+
 // `--no-local` is what stops a path clone hardlinking a directory mirror's
 // object files into the install; it applies to every URL and is ignored for a
 // remote one.
 function cloneRepo(url: CloneUrl, destDir: string, { onChunk, platform }: { onChunk?: (s: string) => void; platform: Platform }): Promise<GitCommandResult> {
-  const source = new URL(url).protocol === 'file:' ? fileURLToPath(url) : url;
-  return runGitLive(['clone', '--no-local', '--', source, destDir], projectsRoot(), { timeoutMs: CLONE_TIMEOUT_MS, onChunk, platform });
+  return runGitLive(['clone', '--no-local', '--', cloneSource(url), destDir], projectsRoot(), { timeoutMs: CLONE_TIMEOUT_MS, onChunk, platform });
 }
 
 function pullRepo(cwd: string, { onChunk, platform }: { onChunk?: (s: string) => void; platform: Platform }): Promise<GitCommandResult> {
@@ -532,6 +543,58 @@ function runHookCommand(command: string, cwd: string, { timeoutMs = POST_HOOK_TI
   }, platform).then(r => ({ code: r.code, output: r.output.trimEnd() }));
 }
 
+// Is `dir` a clone of `url`: a real directory, the root of its own work tree,
+// with a commit, whose own origin is that source? A git that cannot answer
+// (dubious ownership) throws — "could not check" is never "not a clone".
+async function isCloneOf(url: CloneUrl, dir: string): Promise<boolean> {
+  if (!(await fs.lstat(dir)).isDirectory()) return false;
+  const system = localSystem();
+  // The empty --show-cdup line is what stops a plain directory inside another
+  // repository answering with that repository's origin.
+  const top = await runGit(system, dir, ['rev-parse', '--show-toplevel', '--show-cdup']);
+  if (top.code !== 0 || top.stdout.split(/\r?\n/)[1] !== '') return false;
+  if (await hasUnbornHead(system, dir)) return false;
+  const origin = (await runGit(system, dir, ['config', '--local', '--get', 'remote.origin.url'])).stdout.trim();
+  const source = cloneSource(url);
+  return new URL(url).protocol === 'file:' ? samePath(origin, source) : origin === source;
+}
+
+// Clones into a temporary directory of its own, renames the clone to `target`
+// and registers it. Every failure removes that clone and nothing else.
+async function cloneIntoPlace({ clone, cloneUrl, name, target, onChunk, platform }: {
+  clone: CloneImpl; cloneUrl: CloneUrl; name: string; target: string; onChunk: (s: string) => void; platform: Platform;
+}): Promise<void> {
+  await fs.mkdir(pluginsRoot(), { recursive: true });
+  const staging = await fs.mkdtemp(path.join(pluginsRoot(), '.installing-'));
+  // A child of the staging directory: mkdtemp creates mode 0700, which the
+  // installed plugin must not inherit.
+  const checkout = path.join(staging, name);
+  try {
+    const result = await clone(cloneUrl, checkout, { onChunk, platform });
+    if (result.code !== 0) {
+      const tail = (result.stderr || result.stdout || '').slice(-4000);
+      throw httpError(502, `git clone failed for '${cloneUrl}'`, { tail });
+    }
+    try { await renameWithRetry(checkout, target); }
+    catch (e) {
+      throw httpError(500, `could not move the new clone to '${target}': ${errMsg(e)} — install again`);
+    }
+    // THE RECORD IS WHAT MAKES IT A PROJECT. A refused registration leaves no
+    // half-installed checkout behind for a later adopt or rescan to find.
+    try { await registerProject(name, { kind: 'local', path: target }); }
+    catch (e) {
+      await renameWithRetry(target, checkout).catch((moveErr) => {
+        console.warn(`pluginLibrary: could not remove the unregistered clone at ${target}: ${errMsg(moveErr)}`);
+      });
+      throw e;
+    }
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch((e) => {
+      console.warn(`pluginLibrary: could not remove ${staging}: ${errMsg(e)}`);
+    });
+  }
+}
+
 export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pullImpl = null, _runHookImpl = null, platform = hostPlatform }: {
   pluginHost?: PluginHostLike | null;
   platform?: Platform;
@@ -543,7 +606,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     entries: Array<LibraryEntry & { installed: boolean; installedAs: string | null; updateAvailable: boolean; behind: number | null }>;
     skipped: LibrarySkip[];
   }>;
-  install(id: string, opts?: { onChunk?: (phase: 'clone' | 'hook', text: string) => void; onValidated?: () => void }): Promise<{ id: string; name: string; project: string; path: string; postClone: { ran: boolean; ok: boolean; code: number; tail: string } | null }>;
+  install(id: string, opts?: InstallOpts): Promise<InstallResult>;
   update(id: string, opts?: { onChunk?: (phase: 'pull' | 'hook' | 'restart', text: string) => void; onValidated?: () => void }): Promise<{ id: string; name: string; project: string; path: string; postPull: { ran: boolean; ok: boolean; code: number; tail: string } | null; restarted: RestartOutcome | null }>;
 } {
   const clone = _cloneImpl ?? cloneRepo;
@@ -603,12 +666,26 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     return { entries: enriched, skipped };
   }
 
-  async function install(id: string, { onChunk, onValidated }: { onChunk?: (phase: 'clone' | 'hook', text: string) => void; onValidated?: () => void } = {}): Promise<{ id: string; name: string; project: string; path: string; postClone: { ran: boolean; ok: boolean; code: number; tail: string } | null }> {
+  // Project names with an install running. By name, not entry id: two entries
+  // can name one project.
+  const installing = new Set<string>();
+
+  async function install(id: string, opts: InstallOpts = {}): Promise<InstallResult> {
     const { entries } = await readLibraryEntries();
     const entry = entries.find(e => e.id === id);
     if (!entry) throw httpError(404, `unknown library plugin '${id}'`);
     const { cloneUrl, name } = projectNameFor(entry);
 
+    // No await between the check and the claim.
+    if (installing.has(name)) {
+      throw httpError(409, `an install of '${name}' is already running`, { code: 'PLUGIN_INSTALL_RUNNING' });
+    }
+    installing.add(name);
+    try { return await installClaimed(entry, cloneUrl, name, opts); }
+    finally { installing.delete(name); }
+  }
+
+  async function installClaimed(entry: CatalogEntry, cloneUrl: CloneUrl, name: string, { onChunk, onValidated }: InstallOpts): Promise<InstallResult> {
     const target = path.join(pluginsRoot(), name);
     // THE RECORD, not a stat on `target`: a project of the same name holds the
     // name wherever its tree sits, and cloning over it would mint a second
@@ -617,36 +694,34 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     try { taken = (await readProjectRecord(name)) !== null; } catch { taken = true; }
     if (taken) throw httpError(409, `'${name}' is already installed`);
 
+    // A directory already at the target (a deleted project keeps its tree) is
+    // registered as it stands, or refused: nothing in it is ever replaced.
+    const kept = await localSystem().lstat(target) !== null;
+    if (kept && !await isCloneOf(cloneUrl, target)) {
+      // The origin found there is not printed: it can carry a token.
+      throw httpError(409, `'${target}' already exists and is not a clone of '${cloneUrl}'; nothing was changed. `
+        + `To keep it, move it out of '${pluginsRoot()}'; otherwise delete it. Then install again. `
+        + `If it is this plugin's checkout with another origin, run: git -C '${target}' remote set-url origin '${cloneSource(cloneUrl)}'`,
+      { code: 'PLUGIN_DIR_EXISTS' });
+    }
+
     // Past this point we're actually doing work (clone + hook) — the route
     // uses this as the signal to switch its response into streaming mode.
     onValidated?.();
 
-    await fs.mkdir(pluginsRoot(), { recursive: true });
-    const result = await clone(cloneUrl, target, { onChunk: (text) => onChunk?.('clone', text), platform });
-    if (result.code !== 0) {
-      // A failed/timed-out clone can leave a partial dir — clear it so a
-      // retry isn't permanently blocked by the "already installed" check.
-      await fs.rm(target, { recursive: true, force: true }).catch(() => {});
-      const tail = (result.stderr || result.stdout || '').slice(-4000);
-      throw httpError(502, `git clone failed for '${cloneUrl}'`, { tail });
-    }
-
-    // THE RECORD IS WHAT MAKES IT A PROJECT. A refused registration leaves no
-    // half-installed checkout behind for a later adopt or rescan to find.
-    try {
+    if (kept) {
+      onChunk?.('clone', `using the existing checkout at ${target}; nothing was fetched\n`);
       await registerProject(name, { kind: 'local', path: target });
-    } catch (e) {
-      await fs.rm(target, { recursive: true, force: true }).catch(() => {});
-      await removeProjectStoreDir(name).catch(() => {});
-      throw e;
+    } else {
+      await cloneIntoPlace({ clone, cloneUrl, name, target, onChunk: (text) => onChunk?.('clone', text), platform });
     }
 
     if (pluginHost) await pluginHost.rescan();
 
-    // The clone succeeded and is already discoverable — a postClone failure
-    // is reported, not fatal, and the clone is NOT rolled back (unlike a
-    // failed clone above). The documented retry path is Update, which reruns
-    // postPull (code-playwright sets both to the identical command).
+    // The checkout is registered and already discoverable — a postClone failure
+    // is reported, not fatal, and the checkout is NOT rolled back. The
+    // documented retry path is Update, which reruns postPull (code-playwright
+    // sets both to the identical command).
     const postClone = await runHook(entry.postClone, target, (text) => onChunk?.('hook', text));
 
     // A freshly installed plugin defaults to enabled (its conventions become
@@ -656,7 +731,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     // learn its tools; that start needs the dependencies postClone installs, so
     // the enable comes after the hook. Only a cleanly-discovered plugin is
     // auto-enabled; an invalid/conflicting manifest is left for the user to
-    // resolve. Best-effort: a failure here doesn't undo the successful clone.
+    // resolve. Best-effort: a failure here doesn't undo the install.
     if (pluginHost) {
       try {
         const row = (await pluginHost.list()).find(r => r.project === name && r.state === 'discovered');
@@ -665,7 +740,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
         onChunk?.('hook', `\n[auto-enable skipped: ${errMsg(e)}]\n`);
       }
     }
-    return { id, name, project: name, path: target, postClone };
+    return { id: entry.id, name, project: name, path: target, postClone };
   }
 
   async function update(id: string, { onChunk, onValidated }: { onChunk?: (phase: 'pull' | 'hook' | 'restart', text: string) => void; onValidated?: () => void } = {}): Promise<{ id: string; name: string; project: string; path: string; postPull: { ran: boolean; ok: boolean; code: number; tail: string } | null; restarted: RestartOutcome | null }> {
