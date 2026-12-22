@@ -3505,7 +3505,15 @@ export class Instance extends EventEmitter implements InstanceLike {
       }, timeout);
       this._pending.set(requestId, { resolve, reject, timer });
     });
-    this._sendRaw({ type: 'control_request', request_id: requestId, request });
+    try {
+      this._sendRaw({ type: 'control_request', request_id: requestId, request });
+    } catch (e) {
+      // Nothing was written, so nothing will answer: left armed, the timer would
+      // reject a promise no caller holds.
+      clearTimeout(this._pending.get(requestId)?.timer);
+      this._pending.delete(requestId);
+      throw e;
+    }
     return p;
   }
 
