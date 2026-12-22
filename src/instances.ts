@@ -3396,6 +3396,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     // A replacement that ended with no process is the session's end (its dead
     // statuses were held back), so the chip goes with it.
     if (!this.proc) this.contextChip.clear();
+    // An exit that counted while the replacement still held the session woke
+    // nobody at the time (a death was expected then): its wake is owed here.
+    if (!this.proc && exits === 'counted' && this.lastExit) this.emit('exit_wake', this.lastExit);
     if (!this.proc && exits === 'withheld' && !this.persistent) this.emit('exit_archive', this._retireOnExit());
     this.emit('status', this.summary());
   }

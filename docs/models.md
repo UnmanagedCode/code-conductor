@@ -192,9 +192,9 @@ The consequences of being a substitution backend:
     confirmation on an exit records its cause and `launch_failed` as usual — it
     shows in `lastExit`, in `describe_session`, and in the next `send_prompt`'s
     `SESSION_NOT_LIVE` with the exit details — but, the switch still holding
-    the session, no EXITED wake is delivered, then or when the switch settles: an owner
-    learns of it on its next engagement, or from the heartbeat's "did NOT finish"
-    stub. A normal session the attempt leaves
+    the session, its owner is not woken at the crash: the EXITED wake is delivered
+    once, when the switch ends (`exit_wake`), and until then the session stays
+    registered (`dropWaits`). A normal session the attempt leaves
     with no process while still suppressed (a cancel, a double failure) is
     archived in `finally`, as its exit would have been.
   - The relaunch's replay skips the jsonl's context-usage seed (`_skipUsageSeed`,

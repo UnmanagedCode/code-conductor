@@ -124,6 +124,7 @@ The caller stops the process, closes the remote shells and emits `list_changed`.
 | `comingBack` | a respawn, or any replacement |
 | `deathExpected` | a respawn, or a replacement past `preparing`: an exit seen now is one the operation expects |
 | `exitIgnored` | carry-over; or a rewind, prune or unconfirmed switch in `replacing` or `closing`: the exit neither archives the session nor counts as one |
+| `dropWaits` | `exitIgnored`, or any model switch until it ends: a session with no process stays registered |
 | `wakeWaits` | a prune; a renewal armed or clearing: a turn's end must not wake an owner yet |
 | `wakeOwed` | a respawn, any replacement, a fork, or a renewal armed or clearing: the session is not gone for good |
 | `renewing` | a renewal in any phase |

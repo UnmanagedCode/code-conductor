@@ -853,7 +853,7 @@ test('Change effort during the grace window is refused and leaves the effort alo
 
 // ── review round 2 ──────────────────────────────────────────────────────────
 
-test('a crash after confirmation but before the switch settles does not wake the owner, and the session stays live', async () => {
+test('a crash after confirmation but before the switch settles does not wake the owner while the switch holds it, and the session stays live', async () => {
   const conductor = await spawnSub();
   const worker = await instances.create({ persistent: true, project: 'p', mode: 'bypassPermissions', model: A, backend: 'ollama',
     conducted: true, callerInstanceId: conductor.id });

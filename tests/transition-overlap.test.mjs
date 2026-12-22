@@ -113,19 +113,19 @@ const PHASES = {
   'a rewind is relaunching': { hold: '_awaitRelaunchConfirmed', attempt: true, start: (i) => i.rewindToUserMessage(1, 'p2') },
   'a prune is relaunching': { hold: '_awaitRelaunchConfirmed', attempt: true, start: (i) => i.pruneSession({ cutTurnIndex: 1 }) },
   'a model switch is relaunching': { hold: '_awaitRelaunchConfirmed', attempt: true, spawn: ALTERNATE, start: switched },
-  'a model switch is settling': { hold: '_announceOverageDrop', spawn: ALTERNATE, start: switched },
+  'a model switch is settling': { hold: '_announceOverageDrop', attempt: true, spawn: ALTERNATE, start: switched },
   'a fork is reading': { hold: '_readForkSnapshot', start: (i) => i.forkAtUserMessage(1, 'p2') },
 };
 
 // Wakes the owner gets, per phase and event, for a persistent and a normal
-// worker. A crash of a confirmed, settling model switch is not listed here.
+// worker.
 const WAKES = {
   'a rewind is checking': { crash: 1, terminate: 0 },
   'a rewind is relaunching': { crash: 0, terminate: 0 },
   // The recovery relaunch completes the prune's rotation, which wakes.
   'a prune is relaunching': { crash: 1, terminate: 1 },
   'a model switch is relaunching': { crash: 0, terminate: 0 },
-  'a model switch is settling': { terminate: 0 },
+  'a model switch is settling': { crash: 1, terminate: 0 },
   'a fork is reading': { crash: 1, terminate: 0 },
 };
 
@@ -158,10 +158,14 @@ for (const [phase, spec] of Object.entries(PHASES)) {
         const child = launcher.ctl.last;
         if (event === 'crash') child.crash('boom'); else await inst.kill({ graceMs: 50 });
         await waitFor(() => !inst.proc);
+        await quiesceHub(instances._idleHub);
+        // While a switch holds the session its end is not yet the session's.
+        if (phase === 'a model switch is settling') assert.equal(sent.length, 0, sent.join('\n---\n'));
         held.open();
         await running;
         await quiesceHub(instances._idleHub);
         assert.equal(sent.length, WAKES[phase][event], sent.join('\n---\n'));
+        if (phase === 'a model switch is settling') assert.equal(instances.get(inst.id) === inst, persistent);
         await recovers(inst, sid);
       });
     }

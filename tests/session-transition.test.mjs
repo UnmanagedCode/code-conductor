@@ -236,7 +236,7 @@ test('every reachable state refuses exactly what the table refuses', (t) => {
     for (const op of BEGINS.filter((o) => transition.blockedBy(o) !== null)) {
       assert.throws(() => ADMIT[op](transition), Error, `${op} begun in ${sig}`);
     }
-    for (const q of ['comingBack', 'deathExpected', 'exitIgnored', 'renewing', 'wakeWaits', 'leaving']) {
+    for (const q of ['comingBack', 'deathExpected', 'exitIgnored', 'dropWaits', 'renewing', 'wakeWaits', 'leaving']) {
       assert.equal(typeof transition[q], 'boolean', `${q} in ${sig}`);
     }
     assert.equal(transition.switchPair !== null, model.replacement?.kind === 'model-switch', sig);

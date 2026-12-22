@@ -34,7 +34,7 @@ const ALLOWED_IN_CLOSING: ReadonlySet<TransitionOp> = new Set(['prompt', 'renew'
 // The questions other modules may ask. Each caller asks one and never combines
 // two.
 export type TransitionQuestions = Pick<SessionTransition,
-  | 'blockedBy' | 'comingBack' | 'deathExpected' | 'exitIgnored' | 'wakeWaits' | 'wakeOwed'
+  | 'blockedBy' | 'comingBack' | 'deathExpected' | 'exitIgnored' | 'dropWaits' | 'wakeWaits' | 'wakeOwed'
   | 'renewing' | 'switchPair' | 'leaving' | 'wireFields'>;
 
 // One operation's hold. `end()` acts only while this hold is still the current
@@ -233,6 +233,11 @@ export class SessionTransition {
     if (!replacement || (replacement.kind === 'model-switch' && replacement.confirmed)) return false;
     return replacement.phase === 'replacing' || replacement.phase === 'closing';
   }
+
+  // Whether a session with no process must stay registered for now. Wider than
+  // exitIgnored by a confirmed switch: its exit counts, but dropping the session
+  // would take the wake owed at the switch's end with it.
+  get dropWaits(): boolean { return this.exitIgnored || this.#replacement?.kind === 'model-switch'; }
 
   // The first holder that refuses `op`, or null.
   blockedBy(op: TransitionOp): Held | null {
