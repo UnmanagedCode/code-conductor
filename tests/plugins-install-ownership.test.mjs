@@ -218,6 +218,10 @@ const UNANSWERED = {
     says: /No such ref/,
     damage: (s) => fs.writeFile(path.join(s.target, '.git', 'refs', 'heads', 'main'), ''),
   },
+  'core.bare set on a checkout': {
+    says: /must be run in a work tree/,
+    damage: (s) => git(s.target, 'config', 'core.bare', 'true'),
+  },
   'no git on PATH': {
     says: /ENOENT/,
     damage: (s) => { process.env.PATH = s.work; },
@@ -264,7 +268,7 @@ test('a repo with no commit is refused as having none', async () => {
     const e = await rejection(s.library().install('owned'));
     assert.equal(e.code, 'PLUGIN_DIR_EXISTS');
     assert.match(e.message, /HEAD has no commit/);
-    assert.doesNotMatch(e.message, /not a clone/);
+    assert.doesNotMatch(e.message, /not a clone|delete|set-url/);
   } finally {
     await s.restore();
   }

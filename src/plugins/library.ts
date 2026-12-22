@@ -544,12 +544,17 @@ function runHookCommand(command: string, cwd: string, { timeoutMs = POST_HOOK_TI
 }
 
 // Why the directory at the install target cannot be registered as a clone of
-// `url`, or null when it can: a real directory, the root of its own work tree,
-// with a commit, whose own origin is that source. Where it has a `.git` of its
-// own, a git that fails to answer throws its own error — "could not check" is
-// never "not a clone".
-async function keptDirRefusal(url: CloneUrl, dir: string): Promise<string | null> {
-  const notAClone = `is not a clone of '${url}'`;
+// `url` (with what to do about it), or null when it can: a real directory, the
+// root of its own work tree, with a commit, whose own origin is that source.
+// Where it has a `.git` of its own, a git that fails to answer throws its own
+// error — "could not check" is never "not a clone".
+async function keptDirRefusal(url: CloneUrl, dir: string): Promise<{ why: string; advice: string } | null> {
+  const source = cloneSource(url);
+  const notAClone = {
+    why: `is not a clone of '${url}'`,
+    advice: `To keep it, move it out of '${pluginsRoot()}'; otherwise delete it. Then install again. `
+      + `If it is this plugin's checkout with another origin, run: git -C '${dir}' remote set-url origin '${source}'`,
+  };
   const system = localSystem();
   if (!(await fs.lstat(dir)).isDirectory()) return notAClone;
   // Without one, git would answer for an enclosing repository.
@@ -564,7 +569,9 @@ async function keptDirRefusal(url: CloneUrl, dir: string): Promise<string | null
     return { code: r.code, out: r.stdout.trim() };
   };
 
-  if ((await ask(['rev-parse', '--show-cdup'])).out !== '') {
+  // --show-toplevel is what fails where there is no work tree. The output is
+  // trimmed, so a second line is a non-empty cdup.
+  if ((await ask(['rev-parse', '--show-toplevel', '--show-cdup'])).out.includes('\n')) {
     // git passed over this `.git` for an enclosing repository: ask about this
     // one alone, so an unreadable `.git` reports git's own error.
     await ask(['--git-dir=.git', 'rev-parse', '--git-dir']);
@@ -573,11 +580,13 @@ async function keptDirRefusal(url: CloneUrl, dir: string): Promise<string | null
   if ((await ask(['rev-parse', '--verify', '--quiet', 'HEAD'], [0, 1])).code === 1) {
     // Unborn only if HEAD still names a branch; an unresolvable ref fails here.
     await ask(['symbolic-ref', '--quiet', 'HEAD']);
-    return 'is a git repository whose HEAD has no commit';
+    return {
+      why: 'is a git repository whose HEAD has no commit',
+      advice: 'Commit, or switch to a branch that has commits, then install again.',
+    };
   }
   // Exit 1 is an absent key.
   const origin = (await ask(['config', '--local', '--get', 'remote.origin.url'], [0, 1])).out;
-  const source = cloneSource(url);
   const same = new URL(url).protocol === 'file:' ? samePath(origin, source) : origin === source;
   return same ? null : notAClone;
 }
@@ -721,7 +730,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     // registered as it stands, or refused: nothing in it is ever replaced.
     const kept = await localSystem().lstat(target) !== null;
     if (kept) {
-      let refusal: string | null;
+      let refusal: Awaited<ReturnType<typeof keptDirRefusal>>;
       try { refusal = await keptDirRefusal(cloneUrl, target); }
       catch (e) {
         // Prefixed: git's message can end in a command to copy.
@@ -730,10 +739,8 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
       }
       if (refusal) {
         // The origin found there is not printed: it can carry a token.
-        throw httpError(409, `'${target}' already exists and ${refusal}; nothing was changed. `
-          + `To keep it, move it out of '${pluginsRoot()}'; otherwise delete it. Then install again. `
-          + `If it is this plugin's checkout with another origin, run: git -C '${target}' remote set-url origin '${cloneSource(cloneUrl)}'`,
-        { code: 'PLUGIN_DIR_EXISTS' });
+        throw httpError(409, `'${target}' already exists and ${refusal.why}; nothing was changed. ${refusal.advice}`,
+          { code: 'PLUGIN_DIR_EXISTS' });
       }
     }
 
