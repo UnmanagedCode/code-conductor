@@ -85,7 +85,7 @@ interface ToolAnnotations {
 // promise the schema-validated `args` the server passes. `args: unknown` is the
 // honest boundary — an interface arg (SpawnArgs) has no implicit index signature
 // to satisfy `Record<string, unknown>`. Runtime validation is the tool's
-// JSON-Schema inputSchema (validateArgs in mcp/server.ts), not this type — the
+// JSON-Schema inputSchema (validateArgs in src/argValidation.ts), not this type — the
 // same boundary mcpBridge.ts draws with `(args: unknown, …)`.
 interface Tool {
   name: string;

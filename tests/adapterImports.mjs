@@ -13,6 +13,10 @@
 // `scripts/`, `bin/` or `web/`. It does not see `.d.ts` files, a program started
 // by path, an adapter object passed in at run time, or a re-export through
 // `server.ts`. It trusts the `// server-imports: external` marker.
+// It reads quoted strings and regex literals as code, and does not tell a method
+// named `import` or `require` from the real thing: text that looks like an import
+// of an adapter, or an unreadable `import(` or `require(`, is reported although
+// nothing is imported.
 //
 // CLI: `node tests/adapterImports.mjs [root]` prints every adapter import found.
 import { fileURLToPath } from 'node:url';

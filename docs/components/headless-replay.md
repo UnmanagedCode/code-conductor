@@ -17,7 +17,7 @@
 
 ## Replay under view
 
-**No session starts.** `new Instance(` appears only in `InstanceManager._doCreateResolved` and `Instance.launch` is the only caller of `spawn()`, so a manager built with `refuseCreates` (`createServer` passes `REPLAY_NO_LAUNCH` under `launchless`) rejects every `create()` first, before the resume guards, with `statusCode` 409 and code `VIEW_REPLAY_NO_LAUNCH` (`errorBody`, `src/routes/errors.ts`, carries it to REST).
+**No session starts.** `new Instance(` appears only in `InstanceManager._doCreateResolved` and `Instance.launch` is the only caller of `spawn()`, so a manager built with `refuseCreates` (`createServer` passes `REPLAY_NO_LAUNCH` under `launchless`) rejects every `create()` first, before the resume guards, with `statusCode` 409 and code `VIEW_REPLAY_NO_LAUNCH` (`errorBody`, `src/httpError.ts`, carries it to REST).
 
 Under `launchless`, `startHolding` also skips the plugin host's `init()` + `autoStartAll()`, `_usageMonitor.start()` and `checkClaudeReadiness`; the resume restore is skipped for every `headless` boot. A plugin view the user opens still starts its backend lazily (`POST /api/plugins/:id/start`).
 

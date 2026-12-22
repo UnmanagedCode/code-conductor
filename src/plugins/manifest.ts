@@ -14,7 +14,7 @@ import type { RunCodeMember } from '../codeMode/ctx.ts';
 // readManifest(system, dir) reads + validates; validateManifest(json) normalizes a
 // parsed object into the canonical shape or returns a structured error list.
 // Validation is deliberately strict at load time: anything the MCP layer's
-// shallow validateArgs (src/mcp/server.ts) can't validate is rejected HERE,
+// shallow validateArgs (src/argValidation.ts) can't validate is rejected HERE,
 // so a schema the forwarder would silently mis-validate never registers.
 
 const MANIFEST_FILENAME = 'conductor.plugin.json';
