@@ -2350,6 +2350,9 @@ test('ARM-T4a a stopped-un-armed worker that loses a wake stays un-armed', async
   trip();
   await waitFor(() => worker.status === 'idle', { timeout: 10000 });
   assert.equal(worker._overageStoppedUnarmed, true, 'precondition: Pass 3 stopped it un-armed');
+  // A second paused session, so removing the conductor does not end the last pause.
+  const keeper = await createInst({});
+  await keeper.prompt('queued while paused');
   await instances.remove(conductor.id);
   assert.equal(instances._ownerConductor(worker), null, 'precondition: its owner is gone');
 

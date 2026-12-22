@@ -81,10 +81,12 @@ export function reevaluateOverageResumes(this: InstanceManager): void {
 // switching INTO it deliberately marks nothing (nothing records which sessions a
 // plain `stop` halted, and engaging the queue gate with no deadline to flush it
 // would strand every send) — it takes effect at the next trip.
+// Unmarking can end the last pause: with the window's reset still ahead the clear
+// timer owns the release, otherwise it happens here.
 export function syncOveragePolicy(this: InstanceManager): void {
   if (getOnOverageAction() === 'stop-resume') return;
-  // Kills the queue gate + the _reschedule lockout push. Leaves _overageActive and
-  // the clear timer alone: the fleet lands exactly where a native `stop` trip leaves it.
+  // Kills the queue gate + the _reschedule lockout push. Before the reset the fleet
+  // lands exactly where a native `stop` trip leaves it.
   this._overageResumeMode = false;
   for (const inst of [...this.byId.values()]) {
     const queued = inst._overageQueue.length;
@@ -96,6 +98,7 @@ export function syncOveragePolicy(this: InstanceManager): void {
         reason: `overage handling changed — ${queued} queued message(s) dropped` } });
     }
   }
+  if (!this._overageClearTimer) this._maybeReleaseOverageLock();
 }
 
 // ---- Usage-window domain resolution (overage exemption seam) -------------
@@ -465,7 +468,10 @@ export function _armOverageClear(this: InstanceManager, resetsAt: number | null)
   // a stop-resume trip whose sole live session died before arming). This is the fix
   // for the old bug where the clock lifted the lockout at the ORIGINAL resetsAt while
   // sessions were still throttled: parked sessions keep timers, so this now no-ops.
-  this._overageClearTimer = setTimeout(() => this._maybeReleaseOverageLock(), delay);
+  this._overageClearTimer = setTimeout(() => {
+    this._overageClearTimer = null;
+    this._maybeReleaseOverageLock();
+  }, delay);
 }
 
 // Release the global overage lockout iff nothing is parked anymore — i.e. every

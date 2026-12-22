@@ -193,8 +193,8 @@ export class OverageResumeController {
   // usage-VERIFIED resume once due (the sweep polls usage and only resumes when the
   // account is confirmed under the overage bar). A missing/past resetsAt is NOT a
   // dead-end anymore: it schedules the first usage-check at `now + recheck` instead
-  // of giving up — the verify decides whether to resume. `auto_resume_skipped` now
-  // fires ONLY for the genuine "process gone" case (in run()).
+  // of giving up — the verify decides whether to resume. `auto_resume_skipped`
+  // comes from run() only for the "process gone" case.
   arm(inst: InstanceLike): void {
     // Slack past the reported reset time before the FIRST check. Overridable via env
     // (a test seam — lets integration tests fire the resume promptly).
@@ -287,13 +287,15 @@ export class OverageResumeController {
 
   // Decide what a due deadline does given the shared usage snapshot: resume (verified
   // under the bar, or failed-open), or reschedule (still over / can't-confirm). The
-  // process-gone case routes to run() which emits the sole surviving auto_resume_skipped.
+  // process-gone case routes to run(), which reports auto_resume_skipped.
   _resolveDue(inst: InstanceLike, id: string, usage: unknown): void {
     // Cancelled while this verify was awaiting usage (policy switched off stop-resume
     // — card 2026-0231 — user takeover, kill). The only way to arrive here unmarked: a
     // cancel deletes the timers entry, so no later tick can re-collect the session.
     // Running on would send a resume prompt into a session no longer marked for one.
     if (!inst.autoStoppedForOverage && inst.autoResumeAt === null) { this._failCount.delete(id); return; }
+    // Mid-rewrite or mid-relaunch: prompt() would refuse the resume, or the gap would read as a dead process.
+    if (inst.rewriteBlocksPrompts || inst.relaunching) { this._reschedule(inst, id); return; }
     if (inst.proc) {
       // Still alive → usage-gate the resume.
       const over = usage == null ? null : usageOverThreshold(usage);
@@ -305,7 +307,7 @@ export class OverageResumeController {
       }
     }
     // Alive + verified under the bar (or failed-open), OR process gone: run() flushes
-    // + tears down the deadline (gone → emits the sole surviving auto_resume_skipped).
+    // + tears down the deadline (gone → emits auto_resume_skipped).
     // Either way a deadline was removed, so ask the manager to lift the global lockout
     // iff no sessions remain parked.
     this._failCount.delete(id);
@@ -403,14 +405,15 @@ export class OverageResumeController {
   }
 
   // Cancel a pending overage auto-resume deadline and clear the instance flags.
-  // Idempotent. Called on user takeover, manual respawn/kill/remove, normal-session
-  // exit, shutdown, and once the deadline itself fires. The flag-clear is skipped
-  // when the instance is already gone from byId (e.g. remove() deletes it before
-  // cancelling) — there is nothing left to update, and the deadline delete by
-  // instanceId still runs.
-  cancel(instanceId: string): void {
+  // Idempotent. Called on user takeover, when spawn() replaces the process,
+  // remove, normal-session exit, a persistent session's exit with no deadline
+  // armed, a policy change, and once the deadline itself fires. Returns whether a
+  // pause ended. The flag-clear needs the instance in byId, so a caller dropping
+  // it cancels first; the deadline delete by instanceId runs either way.
+  cancel(instanceId: string): boolean {
     this._failCount.delete(instanceId);
-    if (this.timers.has(instanceId)) {
+    let ended = this.timers.has(instanceId);
+    if (ended) {
       this.timers.delete(instanceId);
       this._maybeStopSweep();
     }
@@ -431,7 +434,9 @@ export class OverageResumeController {
       // the kill/remove/normal-exit/shutdown cleanup path).
       inst._overageQueue = [];
       if (had) this.manager.emit('status', inst.summary()); // clear the badge + queuedCount
+      ended ||= had;
     }
+    return ended;
   }
 
   // Clear every pending deadline and stop the sweep (orchestrator shutdown).
