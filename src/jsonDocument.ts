@@ -8,7 +8,8 @@
 // A damaged file (bad JSON, empty, or not this kind of document) reads as
 // empty, and is moved aside to `<file>.corrupt-<ms>` (never deleted) at the
 // moment cc stops looking at it: on load for a cached document, and only when a
-// changed document is about to replace it for an uncached one. A file that
+// changed document is about to replace it for an uncached one; if that write
+// fails, it is put back under its own name. A file that
 // cannot be read, or moved aside, reads as empty and refuses every save with
 // STORE_UNREADABLE; that state is never cached.
 //
@@ -16,7 +17,7 @@
 // `change`. `change` is synchronous, so slow work cannot stall the queue; a
 // read() inside it answers the stored document from before the change.
 
-import { readFileSync, renameSync, promises as fs } from 'node:fs';
+import { readFileSync, renameSync, linkSync, copyFileSync, unlinkSync, constants, promises as fs } from 'node:fs';
 import { writeFileAtomic } from './systems/localSystem.ts';
 import { httpError } from './httpError.ts';
 import { errCode, errMsg } from '../shared/basics.ts';
@@ -67,10 +68,30 @@ export function jsonDocument<T>({ file: fileOf, empty, parse, serialize, cached 
     return { state: 'unreadable', doc: empty(), reason };
   }
 
-  function moveAside(file: string): void {
+  function moveAside(file: string): string {
     const aside = `${file}.corrupt-${Date.now()}`;
     renameSync(file, aside);
     console.warn(`store: ${file} is not a valid document; moved it to ${aside} and used defaults`);
+    return aside;
+  }
+
+  // Undoes moveAside when the write that was to replace the file failed. Neither
+  // way of restoring overwrites: a file that has appeared at `file` stays.
+  function putBack(file: string, aside: string): void {
+    try {
+      try { linkSync(aside, file); }
+      catch (e) {
+        if (errCode(e) === 'EEXIST') throw e;
+        // Where hard links are unavailable.
+        copyFileSync(aside, file, constants.COPYFILE_EXCL);
+      }
+      unlinkSync(aside);
+    } catch (e) {
+      console.warn(`store: saving ${file} failed and it could not be put back (${errMsg(e)}); the damaged file is at ${aside}`);
+      return;
+    }
+    warned = null;
+    console.warn(`store: saving ${file} failed; put the damaged file back under that name`);
   }
 
   function load(file: string): Loaded<T> {
@@ -112,14 +133,20 @@ export function jsonDocument<T>({ file: fileOf, empty, parse, serialize, cached 
       if (after === before) return { result, changed: false };
       // No await between the load above and this rename: what is moved aside is
       // what was read.
+      let aside: string | null = null;
       if (current.state === 'damaged') {
-        try { moveAside(file); }
+        try { aside = moveAside(file); }
         catch (e) { throw refusal(file, errMsg(e)); }
       }
-      if (after === null) {
-        await fs.unlink(file).catch((e) => { if (errCode(e) !== 'ENOENT') throw e; });
-      } else {
-        await writeFileAtomic(file, after);
+      try {
+        if (after === null) {
+          await fs.unlink(file).catch((e) => { if (errCode(e) !== 'ENOENT') throw e; });
+        } else {
+          await writeFileAtomic(file, after);
+        }
+      } catch (e) {
+        if (aside !== null) putBack(file, aside);
+        throw e;
       }
       if (cached) cache = { file, doc: draft };
       return { result, changed: true };

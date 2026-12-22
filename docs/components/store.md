@@ -195,9 +195,11 @@ the reader of the session store's spawn-time facts (`parent` / `project` / `work
 | Unreadable: any other read error, or a `cached` document whose move aside failed | warns, `empty()` | rejects `STORE_UNREADABLE` (503); `change` is not called |
 
 - **A damaged file is moved aside when cc stops looking at it.** An uncached document is re-read on every use, so a hand edit (or a correction of one) is picked up in place; a cached one is never re-read, so it moves at once. A save that lands during a hand edit of an uncached file moves the partial file aside, where the rest of the edit lands too.
+- **A failed write puts the moved file back** under its own name, and the save rejects with the write's error. It never overwrites a file that has appeared there; if it cannot put the file back, it stays aside and the log says where.
 - **Caching** — `cached` keeps the document per path (a test swapping `PROJECTS_ROOT` reads its own file); it is shared and read-only for callers. Unreadable is never cached, so it recovers without a restart.
 - **Warnings** — one per failure streak (same file and message); a successful or absent read ends it.
-- **Saves** — one at a time on an in-process promise chain, on a `structuredClone`; one server per projects root, so no cross-process lock. A throw from `change` writes and moves nothing; a change that serializes as before writes nothing; a failed write leaves the cache.
+- **Saves** — one at a time on an in-process promise chain, on a `structuredClone`; one server per projects root, so no cross-process lock. A throw from `change` writes and moves nothing; a failed write leaves the cache.
+- **A save that changes nothing writes nothing.** For a `cached` document that is judged against the copy in memory, so such a save does not restore a file deleted or edited by hand while the server runs.
 - **Never await a `mutate` of the same document from inside `change`** — `change` is synchronous.
 
 ## `src/topics.ts`

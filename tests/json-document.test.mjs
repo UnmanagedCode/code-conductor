@@ -3,7 +3,8 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { promises as fs } from 'node:fs';
+import nodeFs, { promises as fs } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { jsonDocument } from '../src/jsonDocument.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -193,4 +194,43 @@ test('a cached document follows the path: another file is read afresh', async ()
   file = path.join(dir, 'other.json');
   await fs.writeFile(file, '{"items": ["second"]}');
   assert.deepEqual(doc.read(), { items: ['second'] });
+});
+
+// Makes the next atomic write fail, after running `first`.
+function failWrite(t, first = async () => {}) {
+  const write = fs.writeFile.bind(fs);
+  const mock = t.mock.method(fs, 'writeFile', async () => {
+    mock.mock.restore();
+    await first(write);
+    throw Object.assign(new Error('ENOSPC: full'), { code: 'ENOSPC' });
+  });
+}
+
+test('uncached: a failed save over a damaged file never overwrites one that appeared meanwhile', async (t) => {
+  const warned = warnings(t);
+  await fs.writeFile(file, '{');
+  failWrite(t, write => write(file, '{"items": ["theirs"]}'));
+  await assert.rejects(make(false).mutate(add('a')), { code: 'ENOSPC' });
+  assert.equal(await bytes(), '{"items": ["theirs"]}');
+  const [aside, ...more] = await asides();
+  assert.deepEqual(more, []);
+  assert.equal(await fs.readFile(path.join(dir, aside), 'utf8'), '{');
+  assert.ok(warned.at(-1).includes(path.join(dir, aside)), warned.at(-1));
+});
+
+test('uncached: a damaged file is put back where hard links are unavailable', async (t) => {
+  warnings(t);
+  await fs.writeFile(file, '{');
+  failWrite(t);
+  const link = t.mock.method(nodeFs, 'linkSync', () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(make(false).mutate(add('a')), { code: 'ENOSPC' });
+    assert.equal(link.mock.callCount(), 1);
+  } finally {
+    link.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(await bytes(), '{');
+  assert.deepEqual(await asides(), []);
 });

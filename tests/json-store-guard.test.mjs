@@ -2,7 +2,8 @@
 // every src/ file that names writeFileAtomic is listed here with its reason. A
 // new file fails until it is listed; an entry that no longer names it fails too.
 //
-// Limit: a store that writes with writeFileSync + renameSync is not seen.
+// Limit: it sees only writeFileAtomic. A store written with any plain `fs`
+// write call passes.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ const ALLOWED = {
   'src/instances/rewind.ts': 'CLI transcripts',
   'src/jsonDocument.ts': 'the shared JSON store writer',
   'src/plugins/store.ts': 'the plugin stores, with their own save chains',
-  'src/projectRegistry.ts': 'project records (one call, writeProjectRecord)',
+  'src/projectRegistry.ts': 'project records (one call, writeProjectRecord), which has no lock or queue: two changes to one project at once can lose one',
   'src/projects.ts': 're-export',
   'src/sessionEdit.ts': 'CLI transcripts',
   'src/sessionPrune.ts': 'CLI transcripts',

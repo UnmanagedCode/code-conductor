@@ -227,3 +227,18 @@ test('workspaces: assigning a project over an unreadable registry succeeds and w
   });
   assert.ok(warned.some(w => /'p'.*'next'.*STORE_UNREADABLE|'p'.*'next'.*cannot be read/.test(w)), JSON.stringify(warned));
 });
+
+test('workspaces: a failed save over a damaged registry leaves it under its own name', async (t) => {
+  const damaged = '{"workspaces": ["kept"]';
+  await writeStore(workspacesFile(), damaged);
+  const warned = await warnings(t, async () => {
+    assert.deepEqual(await listWorkspaces(), []);
+    const full = t.mock.method(fs, 'writeFile', async () => { throw Object.assign(new Error('ENOSPC: full'), { code: 'ENOSPC' }); });
+    try { await assert.rejects(addWorkspace('new'), { code: 'ENOSPC' }); }
+    finally { full.mock.restore(); }
+    assert.equal(await fs.readFile(workspacesFile(), 'utf8'), damaged);
+    assert.deepEqual((await fs.readdir(orchStoreRoot())).filter(n => n.includes('.corrupt-')), []);
+  });
+  const again = await warnings(t, async () => { await listWorkspaces(); });
+  assert.ok(again.some(w => w.includes(workspacesFile())), JSON.stringify({ warned, again }));
+});
