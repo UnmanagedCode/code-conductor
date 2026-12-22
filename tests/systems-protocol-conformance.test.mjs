@@ -706,35 +706,30 @@ test('a provider refuses a corrupted write payload — it never lands a partial 
 
 // PINS: from `/` down to a directory that exists, each listing on the way holds
 // the next component — `readDir`'s and `readDirs`'s alike (§7: cc reads a name a
-// listing lacks as absent). An ancestor that may not be listed proves nothing.
+// listing lacks as absent). An ancestor above the fixture that gives no listing
+// proves nothing: it may not be listed, or it is shared (the temp dir) and an
+// entry vanished while it was being read. The fixture's own are never skipped.
 test('every ancestor of a directory lists the next component on the way to it', async () => {
-  // An ancestor such as the temp dir is shared, so an entry can vanish between
-  // being read and being stat'd; the ancestor itself exists, so ask again.
-  const settled = async (ask) => {
-    for (let left = 5; ; left--) {
-      try { return await ask(); }
-      catch (e) { if (e.code !== 'ENOENT' || left === 0) throw e; }
-    }
-  };
   await withSystem([], async (sys, root) => {
-    const parts = root.split('/').filter(Boolean);
+    const leaf = path.join(root, 'a', 'b');
+    await fs.mkdir(leaf, { recursive: true });
+    const parts = leaf.split('/').filter(Boolean);
     for (let i = 0; i < parts.length; i++) {
       const dir = `/${parts.slice(0, i).join('/')}`;
+      const owned = dir === root || dir.startsWith(`${root}/`);
+      const unproven = (code) => !owned && (code === 'EACCES' || code === 'ENOENT');
       const names = (entries) => entries.map((e) => e.name);
       try {
-        const listed = await settled(() => sys.readDir(dir));
+        const listed = await sys.readDir(dir);
         assert.ok(names(listed).includes(parts[i]), `readDir '${dir}' lacks '${parts[i]}'`);
       } catch (e) {
-        if (e.code !== 'EACCES') throw e;
+        if (!unproven(e.code)) throw e;
       }
-      const answer = await settled(async () => {
-        const [r] = await sys.readDirs([{ path: dir }]);
-        if (r.status === 'unreadable' && r.code !== 'EACCES') throw Object.assign(new Error(`readDirs '${dir}': ${r.code}`), { code: r.code });
-        return r;
-      });
+      const [answer] = await sys.readDirs([{ path: dir }]);
       // Over the entry fence there is no listing, so nothing is omitted from one.
-      if (answer.status === 'unreadable' || answer.status === 'over-fence') continue;
-      assert.equal(answer.status, 'ok', dir);
+      if (answer.status === 'over-fence' && !owned) continue;
+      if (answer.status === 'unreadable' && unproven(answer.code)) continue;
+      assert.equal(answer.status, 'ok', `readDirs '${dir}'`);
       assert.ok(names(answer.entries).includes(parts[i]), `readDirs '${dir}' lacks '${parts[i]}'`);
     }
   });
