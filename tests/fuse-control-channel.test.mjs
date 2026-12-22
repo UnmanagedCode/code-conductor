@@ -1941,7 +1941,7 @@ describe('remote knowledge — STAT and LIST from a fresh K', () => {
   // gained since is READY on the next STAT, from the source, not ABSENT from K.
   for (const [label, answer] of [
     ['over-fence', (a) => ({ path: a.path, status: 'over-fence', self: a.self })],
-    ['unreadable', (a) => ({ path: a.path, status: 'unreadable', error: 'EACCES: permission denied' })],
+    ['unreadable', (a) => ({ path: a.path, status: 'unreadable', code: 'EACCES', error: 'EACCES: permission denied' })],
   ]) {
     test(`a directory H finds ${label} keeps no answer from its older listing`, async () => {
       let refuse = false;

@@ -8,8 +8,8 @@
 // with the daemon's frames sent by hand in the order the kernel causes them: a
 // STAT, then a create if it answered ABSENT or a plain write-open if READY.
 // `foldingSystem` supplies the case-insensitive remote; the unwrapped provider
-// is the case-sensitive one. NOTHING HERE MOUNTS. The clock is fixed, so what
-// the session learns stays fresh for the whole of a test.
+// is the case-sensitive one. NOTHING HERE MOUNTS. The clock moves only when a
+// test moves it, so what the session learns otherwise stays fresh throughout.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,6 +23,7 @@ import { ProviderSystem } from '../src/systems/providerSystem.ts';
 import { READ_DIRS_MAX_ENTRIES } from '../src/systems/system.ts';
 import { REFERENCE_PROVIDER } from './referenceProviderHarness.mjs';
 import { systemSource } from '../src/systems/fuse/systemSource.ts';
+import { KNOWLEDGE_TTL_MS } from '../src/systems/fuse/remoteKnowledge.ts';
 import { buildTierTable } from '../src/systems/fuse/tierTable.ts';
 import { tierFixtureInput } from './tierFixture.mjs';
 import {
@@ -58,6 +59,7 @@ async function rig(t, { fold = false, files = {}, wrapSource = (s) => s } = {}) 
   const provider = new ProviderSystem({ id: 'ref', launch: { argv: ['node', REFERENCE_PROVIDER] } });
   const system = fold ? foldingSystem(provider, root) : provider;
   const ops = [];
+  const clock = { t: 0 };
   const counted = new Proxy(system, {
     get(target, key) {
       const v = Reflect.get(target, key, target);
@@ -79,7 +81,7 @@ async function rig(t, { fold = false, files = {}, wrapSource = (s) => s } = {}) 
     socketPath: sockPath, mirror, source: wrapSource(systemSource(counted), abs),
     tiers: buildTierTable(tierFixtureInput({ systemPath: root, mirrorRoot: root })),
     divergedRecord: path.join(box, 'diverged.json'), recoveredDir: path.join(box, 'recovered'),
-    now: () => 0,
+    now: () => clock.t,
   });
   sock = await new Promise((res, rej) => {
     const s = net.connect(server.socketPath, () => res(s));
@@ -98,7 +100,7 @@ async function rig(t, { fold = false, files = {}, wrapSource = (s) => s } = {}) 
   const release = (rel) => frame(DIRTY, CCU_FLAG_RELEASE_ONLY, rel);
 
   const r = {
-    system, ops, abs, seed, frame, inMirror, server,
+    system, ops, clock, abs, seed, frame, inMirror, server,
     stat: (rel) => frame(STAT, 0, rel),
     // open(O_CREAT|O_TRUNC) + write + close, as the kernel splits it.
     async write(rel, body) {
@@ -134,6 +136,12 @@ async function rig(t, { fold = false, files = {}, wrapSource = (s) => s } = {}) 
       try { await local(inMirror(rel)); }
       catch (e) { await release(rel); return { status: REFUSED, err: -e.errno }; }
       return frame(DIRTY, 0, rel);
+    },
+    // link(2): the existing end is a read fetch, and neither end takes a claim.
+    async link(from, to) {
+      await frame(STAT, 0, to);
+      const f = await frame(FETCH, 0, from);
+      return f.status === READY ? frame(FETCH, CCU_FLAG_FOR_CREATE, to) : f;
     },
     read: (rel) => fs.readFile(abs(rel), 'utf8'),
     ls: async (rel = '.') => (await fs.readdir(abs(rel))).sort(),
@@ -182,6 +190,28 @@ test('a refused rename, its temp file removed, then a plain write: every attempt
   assert.deepEqual(await r.ls(), ['case.txt']);
 });
 
+// PINS: a refusal does not wear off — once everything the session knew has aged
+// out, the name is still told absent and a create of it still refused.
+test('a retry after the knowledge TTL has passed is still refused', async (t) => {
+  const r = await rig(t, { fold: true, files: { 'case.txt': 'keep' } });
+  assert.deepEqual(await r.write('CASE.txt', 'lost'), EEXIST);
+  r.clock.t += KNOWLEDGE_TTL_MS;
+  assert.deepEqual(await r.stat('CASE.txt'), GONE);
+  assert.deepEqual(await r.write('CASE.txt', 'lost'), EEXIST);
+  assert.equal(await r.read('case.txt'), 'keep');
+  assert.deepEqual(await r.ls(), ['case.txt']);
+});
+
+// PINS: a hard link onto a taken name is refused as the name being taken, and
+// does not open the way for a write to it.
+test('a hard link onto a taken name is refused EEXIST and leaves the original alone', async (t) => {
+  const r = await rig(t, { fold: true, files: { 'case.txt': 'keep', 'other.txt': 'other' } });
+  assert.deepEqual(await r.link('other.txt', 'CASE.txt'), EEXIST);
+  assert.deepEqual(await r.write('CASE.txt', 'lost'), EEXIST);
+  assert.equal(await r.read('case.txt'), 'keep');
+  assert.deepEqual(await r.ls(), ['case.txt', 'other.txt']);
+});
+
 // PINS: a rename onto another case is refused before either end is reconciled,
 // so the temp file still holds what the worker wrote.
 test('renaming onto another case leaves the target intact and the bytes in the temp file', async (t) => {
@@ -213,11 +243,13 @@ test('mkdir and symlink on a taken file name are refused, and so is the write af
   assert.deepEqual(await r.ls(), ['case.txt']);
 });
 
-// PINS: a directory's name under another case stays usable — `mkdir -p` reads
-// the EEXIST as "there already" — and the files in it are protected as usual.
+// PINS: a directory's name under another case stays usable — `mkdir -p` answers
+// an EEXIST by stat'ing the name, which must find a directory there — and the files in it are protected as usual.
 test('a directory reached under another case takes new files and still protects its own', async (t) => {
   const r = await rig(t, { fold: true, files: { 'src/case.txt': 'keep' } });
   assert.deepEqual(await r.make('Src', (p) => fs.mkdir(p)), EEXIST);
+  assert.deepEqual(await r.stat('Src'), OK, 'mkdir -p would fail: the name it was refused reads absent');
+  assert.ok((await fs.lstat(r.inMirror('Src'))).isDirectory());
   assert.deepEqual(await r.write('Src/new.txt', 'new'), OK);
   assert.deepEqual(await r.write('Src/CASE.txt', 'lost'), EEXIST);
   assert.deepEqual(await r.ls(), ['src']);
@@ -235,6 +267,20 @@ test('overwriting by the exact name lands on a folding remote, directly and by r
   assert.deepEqual(await r.write('t.tmp', 'two'), OK);
   assert.deepEqual(await r.rename('t.tmp', 'case.txt'), OK);
   assert.equal(await r.read('case.txt'), 'two');
+  assert.deepEqual(await r.ls(), ['case.txt']);
+});
+
+// PINS: a name the worker was already shown is an ordinary overwrite — a rename
+// onto it asks for no listing, so it lands even when none can be had.
+test('a rename onto a file the session has seen makes no readDirs call', async (t) => {
+  let asked = 0;
+  const r = await rig(t, { fold: true, files: { 'case.txt': 'keep' }, wrapSource: (s) => ({
+    ...s, readDirs: async () => { asked++; return { error: 'ETRANSPORT: injected' }; },
+  }) });
+  assert.deepEqual(await r.write('t.tmp', 'new'), OK);
+  assert.deepEqual(await r.rename('t.tmp', 'case.txt'), OK);
+  assert.equal(asked, 0);
+  assert.equal(await r.read('case.txt'), 'new');
   assert.deepEqual(await r.ls(), ['case.txt']);
 });
 
@@ -333,4 +379,44 @@ test('an outage during the check answers EIO and does not open the way for the n
   assert.deepEqual(await r.write('CASE.txt', 'lost'), EEXIST);
   assert.equal(await r.read('case.txt'), 'keep');
   assert.deepEqual(await r.ls(), ['case.txt']);
+});
+
+// PINS: a per-path failure that is not a permission refusal is cc failing to
+// find out — of the parent's listing or of the second stat — so it answers EIO,
+// every time, and leaves nothing behind that lets a later write through.
+test('a passing failure of either half of the check answers EIO, and the name stays protected', async (t) => {
+  const failing = (code) => (a) => ({ path: a.path, status: 'unreadable', code, error: `${code}: injected` });
+  const arms = [
+    ['the listing, unclassified', 0, failing('EUNKNOWN')],
+    ['the listing, ENOENT', 0, failing('ENOENT')],
+    ['the second stat', 1, failing('EUNKNOWN')],
+    ['the second stat, permission', 1, failing('EACCES')],
+  ];
+  for (const [name, half, answer] of arms) {
+    await t.test(name, async (t) => {
+      let bad = true;
+      const r = await rig(t, { fold: true, files: { 'case.txt': 'keep' }, wrapSource: (s) => ({
+        ...s, readDirs: async (reqs) => (await s.readDirs(reqs)).map((a, i) => (bad && i === half ? answer(a) : a)),
+      }) });
+      assert.deepEqual(await r.write('CASE.txt', 'lost'), EIO);
+      assert.deepEqual(await r.write('CASE.txt', 'lost'), EIO, 'the retry got through');
+      bad = false;
+      assert.deepEqual(await r.stat('CASE.txt'), GONE);
+      assert.deepEqual(await r.write('CASE.txt', 'lost'), EEXIST);
+      assert.equal(await r.read('case.txt'), 'keep');
+      assert.deepEqual(await r.ls(), ['case.txt']);
+    });
+  }
+});
+
+// PINS: a file whose whole directory went away during the check answers ENOENT,
+// as an overwrite of a vanished file does, and nothing is put back.
+test('a parent that vanishes during the check answers ENOENT', async (t) => {
+  const r = await rig(t, { files: { 'd/seed': '' }, wrapSource: (s, abs) => ({
+    ...s, readDirs: async (reqs) => { await rmrf(abs('d')); return s.readDirs(reqs); },
+  }) });
+  assert.deepEqual(await r.stat('d/a.txt'), GONE);
+  await r.seed('d/a.txt', 'theirs');
+  assert.deepEqual(await r.frame(FETCH, CREATE, 'd/a.txt'), GONE);
+  assert.deepEqual(await r.ls(), []);
 });

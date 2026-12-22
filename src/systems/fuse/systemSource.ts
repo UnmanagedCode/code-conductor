@@ -111,7 +111,7 @@ export function systemSource(system: System, opts: { log?: (line: string) => voi
           case 'notdir': return { path: r.path, status: 'notdir', self: asRemoteStat(r.self) };
           case 'over-fence': return { path: r.path, status: 'over-fence', self: asRemoteStat(r.self) };
           case 'stat-only': return { path: r.path, status: 'stat-only', stat: r.stat === null ? null : asRemoteStat(r.stat) };
-          case 'unreadable': return { path: r.path, status: 'unreadable', error: `readDirs '${r.path}': ${r.code}` };
+          case 'unreadable': return { path: r.path, status: 'unreadable', code: r.code, error: `readDirs '${r.path}': ${r.code}` };
         }
       });
     },

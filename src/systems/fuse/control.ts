@@ -1009,10 +1009,14 @@ export class ControlServer {
   // detection — so any other way it aliases names is caught alike.
   //
   //   'own'   — listed under exactly this name, or the remote answered that
-  //             this directory cannot be listed, so there is no evidence of a
-  //             collision and the create proceeds as an overwrite
+  //             this directory is not one it can list (no permission, over the
+  //             entry fence, not a directory, gone), so there is no evidence of
+  //             a collision and the create proceeds as an overwrite
   //   'gone'  — not listed, and no longer there: a new file
   //   'other' — not listed, yet still found: the name is another entry's
+  //
+  // ANY OTHER FAILURE IS AN ERROR, not 'own': a listing that failed in passing
+  // says nothing about the name, and proceeding would overwrite on a guess.
   //
   // `readDirs` AND NOT `list`: it carries every name exactly (a tab or newline
   // in one fails the whole of a `list`), it answers "cannot be listed" apart
@@ -1033,6 +1037,7 @@ export class ControlServer {
     };
     if (isSourceError(got)) return failed(got);
     const [dir, own] = got;
+    if (dir.status === 'unreadable' && dir.code !== 'EACCES') return failed({ error: dir.error });
     if (dir.status !== 'listed' || dir.children === null) return 'own';
     this.#k.recordListing(t, parent, dir.children);
     const name = path.posix.basename(p);
