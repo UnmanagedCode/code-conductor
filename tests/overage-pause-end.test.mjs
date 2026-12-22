@@ -123,6 +123,83 @@ for (const [name, run] of Object.entries(ROUTES)) {
     assert.ok(instances._autoResumeTimers.has(b.id)); assert.equal(b._overageQueue.length, 1);
   });
 }
+// Holds `inst`'s next launch short of spawn(): the process-less gap of a rewrite
+// or relaunch. `fail` abandons the launch before spawn().
+function holdLaunch(inst) {
+  const launch = inst.launch.bind(inst);
+  const gate = Promise.withResolvers();
+  let reached = false;
+  inst.launch = async (opts) => { reached = true; await gate.promise; return launch(opts); };
+  return { reached: () => reached, release: gate.resolve, fail: gate.reject };
+}
+// Holds the next usage verify in flight; `release` answers it under the bar.
+function holdUsage() {
+  const gate = Promise.withResolvers();
+  instances._overageResume.fetchUsage = () => gate.promise;
+  return { release: () => gate.resolve({ five_hour: { utilization: 10 } }) };
+}
+// Two paused sessions; `a` in a rewind's gap with its verify in flight (so it has
+// no timer entry), and `b` then removed.
+async function endOtherPauseDuringGap() {
+  const a = await session({ persistent: true }); const b = await session();
+  await pause(a); await pause(b);
+  const gap = holdLaunch(a);
+  const rewind = ROUTES.rewind(a);
+  await waitFor(gap.reached);
+  const usage = holdUsage();
+  assert.equal(instances._fireAutoResumeNow(a.id), true);
+  assert.equal(instances._autoResumeTimers.has(a.id), false, 'precondition: no timer entry mid-verify');
+  assert.equal(a.proc, null, 'precondition: no process in the gap');
+  await instances.remove(b.id);
+  assert.equal(instances._overageActive, true, 'the session in its gap still holds the lockout');
+  return { a, gap, rewind, usage };
+}
+test('a paused session in its rewrite gap holds the lockout until its pause ends', async () => {
+  const { a, gap, rewind, usage } = await endOtherPauseDuringGap();
+  gap.release();
+  assert.equal((await rewind).status, 200);
+  assert.equal(instances._overageActive, false);
+  usage.release();
+  await waitFor(() => instances._overageResume._checking.size === 0);
+  assert.equal(instances._autoResumeTimers.size, 0);
+  assert.equal(a.autoResumeAt, null);
+});
+test('a rewrite that fails before spawn() does not leave the lockout on', async () => {
+  const { a, gap, rewind, usage } = await endOtherPauseDuringGap();
+  gap.fail(new Error('launch failed'));
+  assert.equal((await rewind).status, 500);
+  usage.release();
+  await waitFor(() => !instances._overageActive);
+  assert.equal(instances._autoResumeTimers.size, 0);
+  assert.equal(lines(a).at(-1).data.reason, 'session no longer running');
+});
+test('a deadline due during a respawn gap is rescheduled, and the respawn still reports the dropped message', async () => {
+  const a = await session({ persistent: true }); await pause(a);
+  await a.kill({ graceMs: 100 });
+  const events = []; a.on('event', (ev) => { if (ev.subtype === 'auto_resume_skipped') events.push(ev.data.reason); });
+  const gap = holdLaunch(a);
+  const respawn = ROUTES.respawn(a);
+  await waitFor(gap.reached);
+  assert.equal(a.rewriteBlocksPrompts, false, 'precondition: no rewrite is holding');
+  const usage = holdUsage();
+  instances._fireAutoResumeNow(a.id);
+  usage.release();
+  await waitFor(() => instances._overageResume._checking.size === 0);
+  assert.ok(instances._autoResumeTimers.has(a.id), 'rescheduled');
+  assert.equal(a._overageQueue.length, 1, 'queue kept');
+  assert.deepEqual(events, []);
+  gap.release();
+  await respawn;
+  assert.equal(events.length, 1);
+  assert.match(events[0], /1 queued message/);
+});
+test('the dropped-message line counts every queued message', async () => {
+  const a = await session({ persistent: true }); await pause(a);
+  await a.prompt('typed again');
+  assert.equal((await ROUTES.rewind(a)).status, 200);
+  assert.equal(lines(a).length, 1);
+  assert.match(lines(a)[0].data.reason, /2 queued message/);
+});
 test('changing the overage action after the reset releases the lockout', async () => {
   const a = await session(); await pause(a, { late: true });
   await setOnOverageAction('stop'); instances.syncOveragePolicy();

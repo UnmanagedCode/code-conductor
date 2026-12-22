@@ -91,3 +91,19 @@ test('a stop during the reseed wakes nobody', async () => {
   await quiesceHub(instances._idleHub);
   assert.deepEqual(sent, []);
 });
+
+test('a crash during the reseed wakes the owner once, as EXITED, and announces no lost turn', async () => {
+  const { w, child, sent } = await pair();
+  await PHASE.clearing(w);
+  let release; w.flushLineage = () => new Promise(r => { release = r; });
+  w.backingSessionId = 'rotated'; w._setStatus('idle'); w._emitUi({ kind: 'turn_end' });
+  await waitFor(() => release);
+  assert.equal(instances._sessionRenew.pending.has(w.id), false, 'precondition: the renewal has left pending');
+  const events = []; w.on('event', (ev) => events.push(ev));
+  child.crash('boom'); await waitFor(() => !w.proc);
+  release(); await waitFor(() => !w.renewalPending);
+  await quiesceHub(instances._idleHub);
+  assert.ok(events.some(e => e.subtype === 'renew_error' && e.data.stage === 'reseed'), 'precondition: the reseed failed');
+  assert.deepEqual(events.filter(e => e.subtype === 'rotation_complete' && e.data.comesUpIdle), []);
+  assert.equal(sent.length, 1, sent.join('\n---\n')); assert.match(sent[0], /EXITED/);
+});

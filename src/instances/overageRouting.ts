@@ -487,8 +487,10 @@ export function _maybeReleaseOverageLock(this: InstanceManager): void {
   // yet) will arm imminently — don't lift the lockout out from under it. This also
   // closes the backstop race when resetsAt is past/immediate: autoStoppedForOverage
   // is set synchronously at trip time, before the session round-trips to idle.
+  // A rewrite or relaunch gap counts as live: fireNow drops the deadline before its
+  // verify, so the flag is then the only trace of that pause.
   for (const inst of this.byId.values()) {
-    if (inst.proc && inst.autoStoppedForOverage) return;
+    if (inst.autoStoppedForOverage && (inst.proc || inst.rotationPending || inst.relaunching)) return;
   }
   this._clearOverage();
 }

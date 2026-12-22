@@ -99,8 +99,8 @@
         - **Global stop-and-queue lockout** — under `Stop & resume`, while the window is active **every** session queues its sends, not just the one stopped mid-turn: an idle/existing chat and a **brand-new chat started during the window** both queue (each queued-only session **arms its resume deadline immediately**, since there's no mid-turn→idle transition to arm on).
           Typing does **not** resume a session inside the still-throttled window: each message is **queued** and delivered as **one combined prompt** (reset text + numbered list + all queued attachments) when the deadline fires.
           This is a **hard lockout — no override, no early-resume button** (resume happens only on the deadline; internally `fireNow()` stays as the sweep/test seam).
-          The lockout ends with the last pause, so terminating or removing the last paused session lifts it.
-          A restart, rewind, prune or model switch that replaces a paused session's process drops its queued messages and logs one `⚠ Auto-resume skipped: the session was restarted — N queued message(s) dropped` line.
+          The lockout ends with the last pause, so removing the last paused session lifts it; a persistent session terminated with its resume deadline armed stays paused until that deadline comes due.
+          A session's own restart (respawn), rewind, prune or model switch that replaces a paused session's process drops its queued messages and logs one `⚠ Auto-resume skipped: the session was restarted — N queued message(s) dropped` line.
           **Safety rail:** global queueing engages only when there's a valid *future* reset time with an armed clear timer — a missing/past reset means sends flow normally (never a permanent lockout).
           Plain `Stop` never queues (no flush path).
           **One session does not queue:** a worker the stop left **un-armed** (its conductor is the sole driver) *refuses* sends instead — the MCP tools soft-refuse `OVERAGE_STOPPED_UNARMED`, the WS path fails the send, its composer **disables Send** rather than relabelling it, and its banner reads "Stopped for account overage — your conductor resumes this worker.
