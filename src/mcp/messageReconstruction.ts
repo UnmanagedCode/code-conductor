@@ -322,7 +322,7 @@ export function diskTurnIndex(events: ReconEvent[]): TurnIndex {
 }
 
 // Reconstruct a NON-LIVE session's recent messages entirely from its persisted
-// jsonl — no instance, no ring (src/mcp/handlers.ts getInstOrDisk's `{disk}`
+// jsonl — no instance, no ring (src/mcp/sessionLookup.ts getInstOrDisk's `{disk}`
 // branch). Returns null when no transcript exists, so the caller degrades to
 // the same empty-result path a live session with nothing to show takes.
 //
