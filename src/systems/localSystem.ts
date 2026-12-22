@@ -50,7 +50,7 @@ let atomicWriteSeq = 0;
 // every host, so a permanent refusal surfaces only after the full backoff.
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RENAME_ATTEMPTS = 5;
-async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function renameWithRetry(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try { return await fs.rename(from, to); }
     catch (e) {
