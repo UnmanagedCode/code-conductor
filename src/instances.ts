@@ -140,7 +140,10 @@ interface LaunchedProc {
   // Optional to match ChildProcess's `pid?: number` (the fake in tests sets it
   // to null); Instance.pid is normalised with `?? null` at spawn.
   pid?: number | null;
-  stdin: { writable: boolean; write(data: string): boolean; end(): void } | null;
+  stdin: {
+    writable: boolean; write(data: string): boolean; end(): void;
+    on(event: 'error', cb: (err: Error) => void): unknown;
+  } | null;
   stdout: NodeJS.ReadableStream | null;
   stderr: NodeJS.ReadableStream | null;
   on(event: string, cb: (...args: unknown[]) => void): unknown;
@@ -2450,6 +2453,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     // it got here.
     this.proc = this._launcher.launch({ command, args, cwd: this.cwd, env: spawnEnv, wrap: this._fuse?.wrap });
     this.pid = this.proc.pid ?? null;
+    // A CLI that has died can still be written to until its 'exit' arrives, and
+    // the write then errors (EPIPE), which unheard would be an uncaught
+    // exception. The exit latch below reports the death.
+    this.proc.stdin?.on('error', () => {});
 
     const outRl = readline.createInterface({ input: this.proc.stdout as NodeJS.ReadableStream, crlfDelay: Infinity });
     // `ended` is this launch's exit latch (below). Node can fire 'exit' before
