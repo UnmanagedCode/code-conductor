@@ -185,7 +185,7 @@ All orchestrator-owned state in a single workspace-wide dotfolder — the centra
 ```
 <projectsRoot>/                             # projectsRoot()
 ├── .code-conductor/                        # central store
-│   ├── workspaces.json                     # registry of known workspace names
+│   ├── workspaces.json                     # registry of known workspace names; a damaged file is left in place until a save replaces it, which renames it to workspaces.json.corrupt-<ms>
 │   ├── sessions.json                       # THE session store (src/sessionStore.ts): {version:2, sessions:{<publicId>:{current, segments:[{id,reason,at,dropped?,persistent?,archived?}], title?, mode?, backend?, summaries?, conducted?, turnEndSeq?, viewedSeq?, parent?, project?, worktree?, modelSwitches?}}} — always written, never unlinked
 │   ├── sessions.json.bak                   # its rolling backup, refreshed under the lock after each write
 │   ├── sessions.json.startup.bak           # the store's byte-exact pre-image, rewritten by the boot session cleanup (src/sessionCleanup.ts) every boot that finds sessions.json

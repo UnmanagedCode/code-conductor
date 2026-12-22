@@ -13,7 +13,10 @@ import {
 import * as conductor from '../src/conductorConventions.ts';
 import * as workspace from '../src/workspaceConventions.ts';
 import * as project from '../src/projectConventions.ts';
-import { addWorkspace, orchStoreRoot } from '../src/projects.ts';
+import {
+  addWorkspace, listWorkspaces, removeWorkspace, renameWorkspace, setProjectWorkspace,
+  registerProject, writeProjectMeta, orchStoreRoot,
+} from '../src/projects.ts';
 
 let home;
 beforeEach(async () => { ({ home } = await freshProjectsRoot()); });
@@ -173,3 +176,54 @@ for (const [scope, api] of scopes.filter(([, api]) => api.setSelection)) {
     assert.ok(doc.disabled?.length > 0, 'the selection was lost');
   });
 }
+
+// A registered local project assigned to `workspace`, with its record's path.
+async function member(name, workspaceName) {
+  const tree = path.join(home, name);
+  await fs.mkdir(tree, { recursive: true });
+  await registerProject(name, { kind: 'local', path: await fs.realpath(tree) });
+  await writeProjectMeta(name, { workspace: workspaceName });
+  return storeFile('projects', name, 'project.json');
+}
+
+test('workspaces: an unreadable registry reads as empty, refuses saves and is read again once fixed', async (t) => {
+  await fs.mkdir(workspacesFile(), { recursive: true });
+  const warned = await warnings(t, async () => {
+    assert.deepEqual(await listWorkspaces(), []);
+    await assert.rejects(addWorkspace('new'), refused);
+  });
+  assert.ok(warned.some(w => w.includes(workspacesFile())), JSON.stringify(warned));
+  await fs.rmdir(workspacesFile());
+  await writeStore(workspacesFile(), '{"workspaces": ["kept"]}');
+  assert.deepEqual(await listWorkspaces(), ['kept']);
+});
+
+test('workspaces: a damaged registry stays in place through reads and is read again once corrected', async (t) => {
+  const damaged = '{"workspaces": ["kept"]';
+  await writeStore(workspacesFile(), damaged);
+  await warnings(t, async () => { assert.deepEqual(await listWorkspaces(), []); });
+  assert.equal(await fs.readFile(workspacesFile(), 'utf8'), damaged);
+  await fs.writeFile(workspacesFile(), '{"workspaces": ["kept"]}');
+  assert.deepEqual(await listWorkspaces(), ['kept']);
+});
+
+test('workspaces: an unreadable registry refuses remove and rename before any member record changes', async (t) => {
+  const record = await member('p', 'old');
+  const before = await fs.readFile(record, 'utf8');
+  await fs.mkdir(workspacesFile(), { recursive: true });
+  await warnings(t, async () => {
+    await assert.rejects(removeWorkspace('old'), refused);
+    assert.equal(await fs.readFile(record, 'utf8'), before);
+    await assert.rejects(renameWorkspace('old', 'new'), refused);
+    assert.equal(await fs.readFile(record, 'utf8'), before);
+  });
+});
+
+test('workspaces: assigning a project over an unreadable registry succeeds and warns', async (t) => {
+  await member('p', 'old');
+  await fs.mkdir(workspacesFile(), { recursive: true });
+  const warned = await warnings(t, async () => {
+    assert.deepEqual(await setProjectWorkspace('p', 'next'), { name: 'p', workspace: 'next' });
+  });
+  assert.ok(warned.some(w => /'p'.*'next'.*STORE_UNREADABLE|'p'.*'next'.*cannot be read/.test(w)), JSON.stringify(warned));
+});

@@ -19,7 +19,7 @@ const ALLOWED = {
   'src/instances/rewind.ts': 'CLI transcripts',
   'src/jsonDocument.ts': 'the shared JSON store writer',
   'src/plugins/store.ts': 'the plugin stores, with their own save chains',
-  'src/projectRegistry.ts': 'project records and the workspace registry',
+  'src/projectRegistry.ts': 'project records (one call, writeProjectRecord)',
   'src/projects.ts': 're-export',
   'src/sessionEdit.ts': 'CLI transcripts',
   'src/sessionPrune.ts': 'CLI transcripts',
@@ -52,6 +52,11 @@ test('only the listed src/ files name writeFileAtomic', async () => {
   assert.ok(found.includes('src/systems/localSystem.ts'), 'the scan is not seeing the source');
   assert.deepEqual(found.sort(), Object.keys(ALLOWED).sort(),
     'a JSON store goes through jsonDocument(); otherwise list the file with its reason');
+});
+
+test('the project registry writes atomically only for a project record', async () => {
+  const calls = (await code('src/projectRegistry.ts')).match(/\bwriteFileAtomic\(/g) ?? [];
+  assert.equal(calls.length, 1, 'workspaces.json goes through jsonDocument()');
 });
 
 test('a comment naming writeFileAtomic does not count, code does', () => {
