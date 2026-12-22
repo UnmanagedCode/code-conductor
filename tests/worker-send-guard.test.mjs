@@ -2,8 +2,8 @@
 // src/mcp/workerSend.ts, which owns the refusals and the ownership record. No
 // other file under src/mcp/ calls the send or ownership methods.
 //
-// Limit: it sees only a method call spelled `.name(` — a destructured or
-// computed call passes.
+// Limit: it sees only a method call spelled `.name(` or `.name?.(`, with any
+// whitespace before the parenthesis — a destructured or computed call passes.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OWNER = 'src/mcp/workerSend.ts';
-const SEND_CALL = /\.(noteDispatch|prompt|promptOrQueueSteer|queueSteerAfterStop)\(/;
+const SEND_CALL = /\.(noteDispatch|prompt|promptOrQueueSteer|queueSteerAfterStop)\s*(?:\?\.\s*)?\(/;
 
 const stripComments = (src) => src
   .replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, '')
@@ -37,4 +37,13 @@ test('only workerSend.ts sends to a worker from src/mcp/', async () => {
   }
   assert.ok(found.includes(OWNER), 'the scan is not seeing the sends in workerSend.ts');
   assert.deepEqual(found, [OWNER]);
+});
+
+test('an optional call or whitespace before the parenthesis still counts', () => {
+  for (const name of ['noteDispatch', 'prompt', 'promptOrQueueSteer', 'queueSteerAfterStop']) {
+    for (const tail of ['(', '?.(', ' (', '\n  (', ' ?. (', '\n  ?.(']) {
+      const planted = `await inst.${name}${tail}text);`;
+      assert.match(planted, SEND_CALL, JSON.stringify(planted));
+    }
+  }
 });

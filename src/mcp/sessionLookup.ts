@@ -67,7 +67,7 @@ export async function getInst(instances: InstanceManagerLike | null | undefined,
 
 // Where a retired session's transcript lives — enough for
 // loadPersistedTranscript / pagePersistedEvents to read it, and nothing more.
-export interface DiskRef { sessionId: string; backingSessionId: string; cwd: string; place: TranscriptPlacement }
+interface DiskRef { sessionId: string; backingSessionId: string; cwd: string; place: TranscriptPlacement }
 
 // The READ-ONLY sibling of getInst, for the call sites that need a session's
 // BYTES rather than a subprocess: get_transcript, get_recent_messages, and
