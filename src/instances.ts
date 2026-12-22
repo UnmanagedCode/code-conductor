@@ -31,7 +31,7 @@ import {
 } from './sessionLineage.ts';
 import { createWorktree, requireWorktree, debugBaseDir } from './worktrees.ts';
 import { LOCAL_SYSTEM_ID, probeMirrorRoot, resolveSystem } from './systems/registry.ts';
-import { conventionSkillsDir, writeConventionSkills, removeConventionSkills } from './conventionSkills.ts';
+import { conventionSkillsDir, writeConventionSkills } from './conventionSkills.ts';
 import { projectSessionConventionSkills } from './projectClaudeMd.ts';
 import { resolveMirrorScope, type MirrorScope } from './systems/mirror.ts';
 import { EVENT_LOG_NAME } from './systems/fuse/plan.ts';
@@ -5438,6 +5438,18 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return requestFuseSweep({ liveIds: () => this.byId.keys(), ...seams });
   }
 
+  // What cc wrote on this machine for one session. A failure is reported and
+  // left to the boot sweeps: it must not keep a session registered, nor throw
+  // inside a process's exit handler.
+  _removeSessionDirs(inst: Instance): void {
+    const dirs = [inst._redirect ? sessionTmpDir(inst.id) : null, inst._conventionSkillsDir];
+    for (const dir of dirs) {
+      if (!dir) continue;
+      try { rmSync(dir, { recursive: true, force: true }); }
+      catch (e) { console.warn(`instances: could not reclaim ${dir}: ${(e as Error).message}`); }
+    }
+  }
+
   async remove(id: string, { actor }: { actor?: Actor } = {}): Promise<void> {
     const inst = this.byId.get(id);
     if (!inst) {
@@ -5454,13 +5466,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // session that owns it — finishing on someone else's machine with nobody
     // left to read the result.
     await inst._redirect?.close();
-    // And the per-session tmp root cc created for it (see spawn()). One
-    // directory per redirected session, never reclaimed, is a leak that grows
-    // for the life of the install.
-    if (inst._redirect) {
-      rmSync(sessionTmpDir(inst.id), { recursive: true, force: true });
-    }
-    if (inst._conventionSkillsDir) removeConventionSkills(inst._conventionSkillsDir);
+    this._removeSessionDirs(inst);
     this.retired.capture(inst);
     this._cancelAutoResume(id);
     this.byId.delete(id);
@@ -5487,10 +5493,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       // lifetime.
       try { await i.kill({ graceMs: 200, ...(actor ? { actor } : {}) }); } catch { /* ignore */ }
       try { await i._redirect?.close(); } catch { /* ignore */ }
-      // Same reason as remove(): the directory holds this session's command
-      // output and nothing else will reap it.
-      if (i._redirect) rmSync(sessionTmpDir(i.id), { recursive: true, force: true });
-      if (i._conventionSkillsDir) removeConventionSkills(i._conventionSkillsDir);
+      this._removeSessionDirs(i);
       this._cancelAutoResume(i.id);
       this.byId.delete(i.id);
       this._purgeIdleFor(i.id, { removing });
@@ -5517,13 +5520,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // main agent's plus one per subagent — for the same reason remove() does it:
     // the processes are on another machine and nothing else will reap them.
     await Promise.all(all.map(i => i._redirect?.close().catch(() => {})));
-    // And every session-tmp directory. An instance id is never reused across
+    // And every session's directories. An instance id is never reused across
     // processes, so nothing here can be wanted after this returns; a KILLED
-    // orchestrator skips this entirely, which is what the boot sweep covers.
-    for (const i of all) {
-      if (i._redirect) rmSync(sessionTmpDir(i.id), { recursive: true, force: true });
-      if (i._conventionSkillsDir) removeConventionSkills(i._conventionSkillsDir);
-    }
+    // orchestrator skips this entirely, which is what the boot sweeps cover.
+    for (const i of all) this._removeSessionDirs(i);
   }
 
   // The drain's end (finishDrain, src/resumeRestart.ts): gracefully close every
