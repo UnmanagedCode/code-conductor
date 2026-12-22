@@ -47,9 +47,9 @@ import { getCatalog as getConductorConventionsCatalog, getSelection as getConduc
 import { isKnownFamily, isKnownTier, defaultVersion, familyOf, CLAUDE_BACKEND_ID } from '../modelVersions.ts';
 import { getTierBackend, resolveRoleBackend, isResolvableRole, backendsForModel, defaultSpawnBinding, getDefaultSpawnTier, getLandingRenewNudge } from '../appSettings.ts';
 import {
-  textPayload, textResult, dualResult, payloadChars,
-} from './content.ts';
-import { TEXT_LIMITS, type FormatLimits, type McpFormat } from './limits.ts';
+  textPayload, textResult, dualResult, payloadChars, type McpFormat,
+} from '../toolContent.ts';
+import { TEXT_LIMITS, type FormatLimits } from './limits.ts';
 import {
   renderProjects, renderWorktrees, renderSessions, renderSession,
   renderPlaybook,
@@ -60,7 +60,7 @@ import {
   hasPlanOrQuestions, ringTurnIndex, bondTrailingTurn, loadDiskSelection,
   type ReconMessage,
 } from './messageReconstruction.ts';
-import { loadPlaybooks, playbookSummary, playbookDetail, legalMovesFrom, decide, missingPlaybookCause, type Playbook } from '../playbooks.ts';
+import { loadPlaybooks, playbookDetail, legalMovesFrom, decide, missingPlaybookCause, type Playbook } from '../playbooks.ts';
 import { runMembers, playbookBinding, type Projection } from '../playbookState.ts';
 import { conductProjectPath, isConductorInstance } from '../conduct.ts';
 import { isDeadStatus } from '../instanceStatus.ts';
@@ -70,7 +70,7 @@ import { isDeadStatus } from '../instanceStatus.ts';
 import { publicIdFor } from '../sessionLineage.ts';
 import { applySessionTitle, TITLE_SCHEMA } from '../sessionTitles.ts';
 import { getTitle } from '../sessionStore.ts';
-import { validateArgs } from './argValidation.ts';
+import { validateArgs } from '../argValidation.ts';
 import { buildRenewRequest, renewalDeferredBy } from '../sessionRenew.ts';
 import { getInst, getInstOrDisk, notLiveRefusal, type SoftRefusal } from './sessionLookup.ts';
 import { findSendTarget, deliver } from './workerSend.ts';
@@ -475,25 +475,13 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
 // ---------- playbooks: the read / introspection surface ----------
 //
 // Playbook definitions are the authority on what the graph IS; the event log's
-// projection is the authority on where workers ARE. These three tools expose
-// both without ever restating the graph in prose somewhere else.
+// projection is the authority on where workers ARE. The read tools here and
+// list_playbooks (listPlaybooks, src/playbooks.ts) expose both without ever
+// restating the graph in prose somewhere else.
 //
 // Every one of them is read-only in the strong sense: a fresh install with no
 // event log answers with empty state and creates no file (see
 // PlaybookGate.readProjection).
-
-export async function listPlaybooks() {
-  const { playbooks, errors } = await loadPlaybooks();
-  return {
-    playbooks: [...playbooks.values()].map(pb => ({
-      ...playbookSummary(pb),
-      ...(pb.plugin !== undefined && { plugin: pb.plugin }),
-    })),
-    // Load-time rejections. Without this a hand-authored definition that fails
-    // validation is simply absent, with no way to find out why.
-    errors,
-  };
-}
 
 export async function describePlaybook({ id }: { id: string }) {
   const { playbooks } = await loadPlaybooks();
@@ -1333,7 +1321,7 @@ export async function renewSession(
 
 // Prune a worker's context (the MCP face of Instance.pruneSession). The defaults
 // live HERE, not on the schema — schema `default` is documentation only (see
-// src/mcp/argValidation.ts), the same split as get_transcript's `limit = 200`.
+// src/argValidation.ts), the same split as get_transcript's `limit = 200`.
 export async function pruneSession(
   { sessionId, keepLatestTurns = 1, pruneThinking = true, inputMode = 'truncate' }:
   { sessionId: string; keepLatestTurns?: number; pruneThinking?: boolean; inputMode?: 'truncate' | 'minimal' },
@@ -2123,7 +2111,7 @@ async function selectRecentMessages(
 // Core of get_recent_messages, split out so the idle-wake callback can fold the
 // SAME content a default get_recent_messages call returns into its stub without
 // re-deriving the selection/bonding logic. `getRecentMessages` wraps this in a
-// textPayload; the wake path flattens it (see src/mcp/content.ts flattenPayload).
+// textPayload; the wake path flattens it (see src/toolContent.ts flattenPayload).
 export async function buildRecentMessages({ sessionId, count, includeToolCalls = false, includeThinking = false }: {
   sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean;
 }, ctx: McpCtx): Promise<{ meta: Record<string, unknown>; bodies: string[] } | { soft: SoftRefusal }> {

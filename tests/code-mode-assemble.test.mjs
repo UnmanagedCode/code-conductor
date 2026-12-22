@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assembleResult } from '../src/codeMode/runCode.ts';
-import { MCP_RESULT_CHAR_BUDGET } from '../src/mcp/content.ts';
+import { MCP_RESULT_CHAR_BUDGET } from '../src/toolContent.ts';
 import {
   RUN_LOGS_CAP, RUN_ERROR_MESSAGE_CAP, RUN_ERROR_FIELD_CAP, RUN_META_HEADROOM, RUN_RESULT_MAX_CHARS,
 } from '../src/codeMode/limits.ts';

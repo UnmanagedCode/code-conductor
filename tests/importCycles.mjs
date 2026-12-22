@@ -73,21 +73,27 @@ export function runtimeSpecifiers(source) {
   return { static: stat, dynamic };
 }
 
+// The scanned path `spec` names from `file`; null for `node:` or a bare package.
+export function resolveSpecifier(file, spec, texts) {
+  if (spec.startsWith('node:')) return null;
+  if (!spec.startsWith('.')) {
+    if (spec.startsWith('@shared') || spec.startsWith('/') || spec.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(spec)) {
+      throw new Error(`${file}: cannot resolve import specifier '${spec}'`);
+    }
+    return null; // bare package
+  }
+  const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
+  if (!texts.has(target)) throw new Error(`${file}: import specifier '${spec}' names no scanned file (${target})`);
+  return target;
+}
+
 export function buildGraph(texts) {
   const graph = new Map();
   for (const [file, source] of texts) {
     const edges = new Set();
     for (const spec of runtimeSpecifiers(source).static) {
-      if (spec.startsWith('node:')) continue;
-      if (!spec.startsWith('./') && !spec.startsWith('../')) {
-        if (spec.startsWith('@shared') || spec.startsWith('/') || spec.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(spec)) {
-          throw new Error(`${file}: cannot resolve import specifier '${spec}'`);
-        }
-        continue; // bare package
-      }
-      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
-      if (!texts.has(target)) throw new Error(`${file}: import specifier '${spec}' names no scanned file (${target})`);
-      edges.add(target);
+      const target = resolveSpecifier(file, spec, texts);
+      if (target !== null) edges.add(target);
     }
     graph.set(file, edges);
   }
@@ -144,9 +150,15 @@ function listFiles(root, rel) {
     : CODE.test(e.name) && !DECL.test(e.name) ? [`${rel}/${e.name}`] : []);
 }
 
-export function scanTree(root) {
+// Every scanned file under `root`, path → text.
+export function readTree(root) {
   const files = ROOTS.flatMap(r => listFiles(root, r)).sort();
-  const texts = new Map(files.map(f => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
+  return new Map(files.map(f => [f, fs.readFileSync(path.join(root, f), 'utf8')]));
+}
+
+export function scanTree(root) {
+  const texts = readTree(root);
+  const files = [...texts.keys()];
   const graph = buildGraph(texts);
   return { files, graph, sccs: stronglyConnected(graph) };
 }

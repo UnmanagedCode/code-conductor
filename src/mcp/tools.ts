@@ -11,7 +11,7 @@ import * as h from './handlers.ts';
 import { EFFORT_LEVELS, DEFAULT_EFFORT } from '../effortLevels.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
 import type { PlatformCapabilities } from '../platform/platform.ts';
-import { audienceAdmits, type CallerKind, type ToolAudience } from './toolAudience.ts';
+import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudience.ts';
 
 import { MODES as VALID_MODES } from '../sessionModes.ts';
 // The heartbeat window's single source: its default IS the schema ceiling, so
@@ -21,7 +21,9 @@ import { DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS } from '../idleSubscriptions.ts';
 // conductor-triggered renewal sends carries the same text.
 import { RENEW_SUMMARY_TEMPLATE, RENEW_SESSION_TOOL } from '../sessionRenew.ts';
 import { TITLE_SCHEMA } from '../sessionTitles.ts';
-import { limitsFor, type FormatLimits, type McpFormat } from './limits.ts';
+import { limitsFor, type FormatLimits } from './limits.ts';
+import type { McpFormat } from '../toolContent.ts';
+import { listPlaybooks } from '../playbooks.ts';
 import { OUTPUT_SCHEMAS } from './outputSchemas.ts';
 import { runCode } from '../codeMode/runCode.ts';
 import type { CodeModeCtx } from '../codeMode/ctx.ts';
@@ -83,7 +85,7 @@ interface ToolAnnotations {
 // promise the schema-validated `args` the server passes. `args: unknown` is the
 // honest boundary — an interface arg (SpawnArgs) has no implicit index signature
 // to satisfy `Record<string, unknown>`. Runtime validation is the tool's
-// JSON-Schema inputSchema (validateArgs in mcp/server.ts), not this type — the
+// JSON-Schema inputSchema (validateArgs in src/argValidation.ts), not this type — the
 // same boundary mcpBridge.ts draws with `(args: unknown, …)`.
 interface Tool {
   name: string;
@@ -93,7 +95,7 @@ interface Tool {
   // (src/mcp/outputSchemas.ts). Listed in JSON format only.
   outputSchema: Record<string, unknown>;
   handler(args: unknown, ctx: ToolCtx): Promise<unknown>;
-  // Which sessions are offered the tool (./toolAudience.ts). Required, so a new
+  // Which sessions are offered the tool (../toolAudience.ts). Required, so a new
   // core tool cannot compile without a decision. `conductor` iff the tool spawns,
   // drives, lands or retires a session, or mutates the project/workspace registry.
   audience: ToolAudience;
@@ -1038,7 +1040,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         '`<plugin-id>/<slug>`, with `plugin` naming the owner. Call describe_playbook for a graph.',
       inputSchema: { type: 'object', properties: {}, required: [] },
       audience: 'all',
-      handler: h.listPlaybooks,
+      handler: listPlaybooks,
       annotations: { readOnlyHint: true },
     },
     {

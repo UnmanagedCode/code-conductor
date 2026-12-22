@@ -4,14 +4,14 @@
 // enumerate_remotes.
 //
 // In text format the rendering is the tool's ENTIRE result — there is no JSON
-// channel beside it (src/mcp/content.ts textResult); the JSON format answers
+// channel beside it (src/toolContent.ts textResult); the JSON format answers
 // with the data instead (dualResult, docs/mcp-applications.md). So the bar is: every fact a conductor acts
 // on must be in the text. These functions are pure, so tests pin exact strings.
 //
 // Two ways a field reaches the text. Most are rendered unconditionally. The
 // rest are DEVIANT: declared with a default in a `DeviantSpec[]` and surfaced
 // only when the value leaves it — overage, archived, a non-repo, a truncated
-// dirty list. See src/mcp/textRender.ts deviations(). That is what lets the
+// dirty list. See src/textRender.ts deviations(). That is what lets the
 // common case stay short without a conductor ever missing live state.
 //
 // DELIBERATELY DROPPED — not rendered, and no longer reachable anywhere:
@@ -54,7 +54,7 @@
 import {
   DASH, block, dash, deviations, heading, indent, table, trunc, ts,
   type DeviantSpec,
-} from './textRender.ts';
+} from '../textRender.ts';
 import { jobLine, type BackgroundJob } from '../backgroundJobs.ts';
 // The one definition of "resuming this lands ungated" — shared with the resume
 // path itself so the flag and the behaviour cannot drift.

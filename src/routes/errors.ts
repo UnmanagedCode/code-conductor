@@ -1,5 +1,5 @@
 import express from 'express';
-import { errMessage } from '../httpError.ts';
+import { errMessage, errorBody } from '../httpError.ts';
 
 // Upper bound, in characters, on everything the trailing error middleware logs
 // for one error (its line plus, for a 5xx, the stack frames). Some refusals
@@ -23,14 +23,6 @@ function routeErrorLog(method: string, url: string, status: number, err: unknown
     if (frames.length) out += '\n' + frames.map(f => clip(f, ROUTE_ERROR_FRAME_MAX)).join('\n');
   }
   return clip(out, ROUTE_ERROR_LOG_MAX);
-}
-
-// A thrown error's `code` reaches the body only on a deliberate refusal — one that
-// carries a `statusCode` (httpError, systemRefusal); a raw fs/OS errno stays internal.
-export function errorBody(err: unknown): { error: string; code?: string } {
-  const e = err as { statusCode?: unknown; code?: unknown } | null;
-  const code = e && typeof e === 'object' && typeof e.statusCode === 'number' && typeof e.code === 'string' ? e.code : undefined;
-  return { error: errMessage(err), ...(code !== undefined ? { code } : {}) };
 }
 
 // The trailing error middleware: every route's next(err) lands here.

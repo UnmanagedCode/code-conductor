@@ -25,7 +25,7 @@ export const CC_MCP_SERVER_TIMEOUT_MS = RUN_CODE_MAX_TIMEOUT_MS + RUN_CODE_TIMEO
 // RUN_RESULT_MAX_CHARS (the cap plus its marker) and the logs RUN_LOGS_CAP; the
 // error's message, name and code are capped on their JSON-escaped width (they
 // ride in the metadata block). Those four plus RUN_META_HEADROOM stay inside
-// MCP_RESULT_CHAR_BUDGET (src/mcp/content.ts), so the result backstop never
+// MCP_RESULT_CHAR_BUDGET (src/toolContent.ts), so the result backstop never
 // fires for run_code.
 export const RUN_RESULT_CAP = 24_000;
 export const RUN_LOGS_CAP = 16_384;

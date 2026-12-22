@@ -21,7 +21,7 @@ import {
 } from '../src/playbooks.ts';
 import { liveSessionsOnPlaybook } from '../src/playbookState.ts';
 import { createPlaybookGate } from '../src/mcp/playbookGate.ts';
-import { listPlaybooks } from '../src/mcp/handlers.ts';
+import { listPlaybooks } from '../src/playbooks.ts';
 import { freshProjectsRoot } from './helpers.mjs';
 import { proj, bindRow, OPEN_LEASE } from './playbook-fixtures.mjs';
 

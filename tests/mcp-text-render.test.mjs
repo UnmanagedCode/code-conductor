@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 
 import {
   bytes, dash, deviations, heading, indent, table, trunc, ts, block, DASH,
-} from '../src/mcp/textRender.ts';
+} from '../src/textRender.ts';
 import {
   renderProjects, renderWorktrees, renderSessions, renderSession, renderProjectStatus,
   renderPlaybook, renderRemoteEnumeration,

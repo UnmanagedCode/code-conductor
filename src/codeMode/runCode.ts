@@ -8,7 +8,7 @@ import type { InstanceManagerLike } from '../instanceTypes.ts';
 import { localSystem } from '../systems/registry.ts';
 import { LOCAL_SYSTEM_ID } from '../systems/localSystem.ts';
 import type { ExecResult } from '../systems/system.ts';
-import { dualResult, textPayload, utf8Prefix, type DualResult } from '../mcp/content.ts';
+import { dualResult, textPayload, utf8Prefix, type DualResult } from '../toolContent.ts';
 import type { CodeModeCtx, RunCodeMember } from './ctx.ts';
 import {
   RUN_LOGS_CAP, PROGRESS_HEARTBEAT_MS, PROGRESS_MIN_INTERVAL_MS, clampRunCodeTimeoutMs,

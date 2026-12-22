@@ -2,7 +2,7 @@
 // type-only import, nothing at runtime) so the core registry, the manifest
 // validator and the MCP bridge can share it.
 
-import type { SessionKind } from '../conduct.ts';
+import type { SessionKind } from './conduct.ts';
 
 export const TOOL_AUDIENCES = ['all', 'conductor', 'worker'] as const;
 export type ToolAudience = (typeof TOOL_AUDIENCES)[number];

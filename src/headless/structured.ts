@@ -1,10 +1,10 @@
 // The `--json-schema` contract's code: reading the schema, extracting the
 // root's final message as JSON, and capping the errors sent back. The schema
-// subset is src/mcp/jsonSchemaSubset.ts's. Contract and per-reason result
+// subset is src/jsonSchemaSubset.ts's. Contract and per-reason result
 // table: docs/protocol/headless.md → Structured output.
 
 import { promises as fs } from 'node:fs';
-import { checkSchema, validate } from '../mcp/jsonSchemaSubset.ts';
+import { checkSchema, validate } from '../jsonSchemaSubset.ts';
 import { errMsg } from '../../shared/basics.ts';
 
 export type JsonSchema = Record<string, unknown>;

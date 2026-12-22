@@ -22,7 +22,7 @@ The REST shell, the restart and resume contract, worktree and git paths, model c
 | `src/routes/systems.ts` | `mountSystems` | `/settings/systems`, `/systems/:id/remotes` |
 | `src/routes/conventions.ts` | `mountWorkspaceConventions`, `mountProjectConventions`, `mountConductorConventions` | `/settings/conventions/*` |
 | `src/routes/account.ts` | `mountAccount` | `/usage`, `/claude-auth/*`, `/costs/*` |
-| `src/routes/errors.ts` | `mountErrorHandler`; `errorBody`, `ROUTE_ERROR_LOG_MAX` | the trailing error middleware |
+| `src/routes/errors.ts` | `mountErrorHandler`, `ROUTE_ERROR_LOG_MAX` | the trailing error middleware |
 | `src/routes/shared.ts` | `ServerCtx`, `jsonBody`, `sidParam`, `assertValidSid`, `intQueryParam`, `sendAttachment` | (helpers, no routes) |
 
 ## `src/restartSupervisor.ts`

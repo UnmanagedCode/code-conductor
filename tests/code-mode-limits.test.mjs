@@ -8,7 +8,7 @@ import {
   RUN_RESULT_CAP, RUN_LOGS_CAP, RUN_ERROR_MESSAGE_CAP, RUN_META_HEADROOM, PROGRESS_HEARTBEAT_MS, describeDuration,
 } from '../src/codeMode/limits.ts';
 import { clampBashTimeoutMs } from '../src/mcp/handlers.ts';
-import { MCP_RESULT_CHAR_BUDGET } from '../src/mcp/content.ts';
+import { MCP_RESULT_CHAR_BUDGET } from '../src/toolContent.ts';
 import { capableTools } from '../src/mcp/tools.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { assembleResult } from '../src/codeMode/runCode.ts';

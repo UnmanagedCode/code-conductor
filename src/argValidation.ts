@@ -1,9 +1,8 @@
-import { isRecord, asRecord } from '../../shared/basics.ts';
+import { isRecord, asRecord } from '../shared/basics.ts';
 // MCP tools/call argument validation — and the keyword vocabulary it enforces.
 //
-// Extracted from mcp/server.ts so the vocabulary lives WITH its enforcer, and so
-// the one module that has to agree with it can import the list rather than
-// re-encoding it by hand:
+// The vocabulary lives WITH its enforcer, so the one module that has to agree
+// with it can import the list rather than re-encoding it by hand:
 //   - `checkConstraints` below ENFORCES these keywords at tools/call.
 //   - `checkSchemaSubset` (plugins/manifest.ts) REJECTS a plugin tool schema
 //     using anything outside them, at manifest load.
@@ -16,8 +15,8 @@ import { isRecord, asRecord } from '../../shared/basics.ts';
 // tests/schema-keyword-sync.test.mjs proves each listed keyword really is
 // enforced.
 //
-// No imports from ../plugins: the plugin host is wired into the MCP server, so
-// that edge would close a cycle.
+// No imports from ./plugins: plugins/manifest.ts imports this module, so that
+// edge would close a cycle.
 
 // Keywords `checkConstraints` branches on.
 export const VALIDATED_CONSTRAINT_KEYS = [
@@ -71,7 +70,7 @@ export function validateArgs(schema: unknown, args: unknown, toolName: unknown):
 // constraint's domain (the type error already fired, or the keyword is N/A).
 //
 // The keywords branched on below are enumerated in VALIDATED_CONSTRAINT_KEYS
-// (./schemaKeywords.ts), which plugins/manifest.ts derives its allow-list from.
+// (above), which plugins/manifest.ts derives its allow-list from.
 // Teaching this function a new keyword means adding it there too, or plugin
 // authors get told a constraint works when nothing checks it.
 function checkConstraints(k: string, v: unknown, p: Record<string, unknown>): string | null {

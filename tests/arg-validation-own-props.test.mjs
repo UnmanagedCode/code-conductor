@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateArgs } from '../src/mcp/argValidation.ts';
+import { validateArgs } from '../src/argValidation.ts';
 
 const schema = (extra = {}) => ({ type: 'object', properties: { a: { type: 'string' } }, ...extra });
 

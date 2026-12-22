@@ -9,7 +9,7 @@
 //
 // The closing tests pin completeness: the driven set IS the capability-filtered
 // registry (a tool with no driver fails), every listed tool carries an
-// outputSchema inside the validated subset (src/mcp/jsonSchemaSubset.ts), and
+// outputSchema inside the validated subset (src/jsonSchemaSubset.ts), and
 // refusals and faults take their documented channels, and plugin tools are
 // listed in json only when typed.
 import { test, before, after } from 'node:test';
@@ -23,7 +23,7 @@ import { bindRemoteSystem, seedRepo, git } from './remoteSystem.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { mcpUrl } from './mcpClient.mjs';
 import { OPEN_LEASE } from './playbook-fixtures.mjs';
-import { checkSchema, validate } from '../src/mcp/jsonSchemaSubset.ts';
+import { checkSchema, validate } from '../src/jsonSchemaSubset.ts';
 import { buildTools } from '../src/mcp/tools.ts';
 import { REFUSAL_SCHEMA } from '../src/mcp/outputSchemas.ts';
 import { buildMcpRouter } from '../src/mcp/server.ts';

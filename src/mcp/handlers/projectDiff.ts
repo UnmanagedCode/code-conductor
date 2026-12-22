@@ -1,7 +1,7 @@
 import { requireWorktree, runGit } from '../../worktrees.ts';
 import { assertValidBaseRef, parseNumstat, parseNameStatus } from '../../gitDiff.ts';
 import { resolveSystem } from '../../systems/registry.ts';
-import { textPayload, dualResult } from '../content.ts';
+import { textPayload, dualResult } from '../../toolContent.ts';
 import { TEXT_LIMITS } from '../limits.ts';
 import { indexDiffLines, paginateDiff, capPathList } from '../diffPaging.ts';
 import type { McpCtx } from '../handlers.ts';

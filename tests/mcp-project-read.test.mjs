@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bootServer, registerLocalProject} from './helpers.mjs';
-import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET } from '../src/mcp/content.ts';
+import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET } from '../src/toolContent.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO_WS = path.join(__dirname, 'fixtures', 'scenario-ws.json');

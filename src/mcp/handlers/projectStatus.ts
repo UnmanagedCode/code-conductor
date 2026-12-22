@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { isGitRepo, isGitOwnershipRefusal, hasUnbornHead, getWorktreeMergeStatus, worktreeDirtyLines, runGit, resolveProjectCwd } from '../../worktrees.ts';
 import type { System } from '../../systems/system.ts';
-import { textPayload, textResult, dualResult, type DualResult, utf8Prefix } from '../content.ts';
+import { textPayload, textResult, dualResult, type DualResult, utf8Prefix } from '../../toolContent.ts';
 import { TEXT_LIMITS } from '../limits.ts';
 import { renderProjectStatus } from '../readRenderers.ts';
 import { httpError } from '../../httpError.ts';

@@ -104,10 +104,10 @@ export type ToolIndex = Map<string, Set<string>>;
 let toolsPromise: Promise<{ index: ToolIndex; interaction: ReadonlySet<string> }> | null = null;
 
 // DYNAMIC import, deliberately. A static `import { buildTools } from
-// './mcp/tools.ts'` would close a cycle: tools.ts -> handlers.ts, and
-// handlers.ts imports THIS module (the read tools: list_playbooks /
-// describe_playbook / playbook_state). Resolving the registry lazily, after
-// module init, keeps the dependency one-directional.
+// './mcp/tools.ts'` would close a cycle: tools.ts imports THIS module
+// (list_playbooks), and so does handlers.ts (describe_playbook /
+// playbook_state). Resolving the registry lazily, after module init, keeps the
+// dependency one-directional.
 function loadTools(): NonNullable<typeof toolsPromise> {
   if (!toolsPromise) {
     toolsPromise = (async () => {
@@ -233,7 +233,7 @@ export function playbookSource(pb: Playbook): PlaybookSource {
   return pb.builtin ? 'builtin' : 'user';
 }
 
-// The list-row payload. Shared by list_playbooks (src/mcp/handlers.ts) and
+// The list-row payload. Shared by list_playbooks (listPlaybooks, below) and
 // GET /api/playbooks (src/playbookApi.ts), so the two surfaces cannot drift.
 export function playbookSummary(pb: Playbook) {
   return {
@@ -1091,6 +1091,19 @@ export function loadPlaybooks(): Promise<LoadResult> {
 function pluginIdOfPlaybook(id: string): string | null {
   const i = id.indexOf('/');
   return i > 0 ? id.slice(0, i) : null;
+}
+
+export async function listPlaybooks() {
+  const { playbooks, errors } = await loadPlaybooks();
+  return {
+    playbooks: [...playbooks.values()].map(pb => ({
+      ...playbookSummary(pb),
+      ...(pb.plugin !== undefined && { plugin: pb.plugin }),
+    })),
+    // Load-time rejections. Without this a hand-authored definition that fails
+    // validation is simply absent, with no way to find out why.
+    errors,
+  };
 }
 
 // Why a playbook a binding names is not loaded, and what restores it — the one

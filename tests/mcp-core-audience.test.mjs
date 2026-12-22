@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { buildMcpRouter } from '../src/mcp/server.ts';
 import { buildTools } from '../src/mcp/tools.ts';
-import { TOOL_AUDIENCES } from '../src/mcp/toolAudience.ts';
+import { TOOL_AUDIENCES } from '../src/toolAudience.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
 

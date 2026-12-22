@@ -4,7 +4,7 @@
 // byte-cap / pagination / summary output shapes are a documented MCP contract
 // — keep them identical.
 
-import { utf8Prefix } from './content.ts';
+import { utf8Prefix } from '../toolContent.ts';
 
 // The longest prefix of `items` whose JSON encoding fits `maxChars`, with the
 // full count — project_diff's side lists (`untracked`, `uncommitted.files`,

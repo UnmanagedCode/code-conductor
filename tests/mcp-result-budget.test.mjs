@@ -20,7 +20,7 @@ import { buildTools } from '../src/mcp/tools.ts';
 import { boundResult, boundToolCall, capEcho } from '../src/mcp/server.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET } from '../src/mcp/content.ts';
+import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET } from '../src/toolContent.ts';
 
 test('every core tool: over-budget content becomes RESULT_OVER_BUDGET, at-budget content passes', async (t) => {
   const tools = buildTools();

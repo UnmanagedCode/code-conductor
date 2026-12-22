@@ -15,14 +15,14 @@
 
 import express from 'express';
 import { capableTools } from './tools.ts';
-import { isTextPayload, isTextResult, isDual, codeForStatus, MCP_RESULT_CHAR_BUDGET } from './content.ts';
-import { validateArgs } from './argValidation.ts';
+import { isTextPayload, isTextResult, isDual, codeForStatus, MCP_RESULT_CHAR_BUDGET, type McpFormat } from '../toolContent.ts';
+import { validateArgs } from '../argValidation.ts';
 import { SESSION_PREFIX_MIN } from '../instances.ts';
 import { validateProjectRef } from '../projects.ts';
 import type { PlaybookGate } from './playbookGate.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
 import { hostPlatform, type PlatformCapabilities } from '../platform/index.ts';
-import { TEXT_LIMITS, JSON_ECHO_CAP, JSON_LIMITS, limitsFor, type FormatLimits, type McpFormat } from './limits.ts';
+import { TEXT_LIMITS, JSON_ECHO_CAP, JSON_LIMITS, limitsFor, type FormatLimits } from './limits.ts';
 import { createCallStream } from './callStream.ts';
 import { createRunRegistry, type RunOutcome } from '../codeMode/runs.ts';
 import { RUN_TOKEN_HEADER } from '../codeMode/runtimeApi.ts';
@@ -31,7 +31,7 @@ import { describeToolsTool, callSpellingOf } from '../codeMode/describeTools.ts'
 import type { CodeModeCtx, ProgressTiming, RunCodeMember } from '../codeMode/ctx.ts';
 import { toolUseIdOf } from '../toolResultNudges.ts';
 import { sessionKindOf } from '../conduct.ts';
-import { audienceAdmits, type CallerKind, type ToolAudience } from './toolAudience.ts';
+import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudience.ts';
 import { errCode, isRecord, asRecord } from '../../shared/basics.ts';
 
 const PROTOCOL_VERSION = '2025-06-18';
@@ -491,7 +491,7 @@ function textContent(value: unknown): TextContent {
   const v = isDual(value) ? value.text() : value;
   if (isTextResult(v)) {
     // The rendering IS the whole result — one raw block, no metadata
-    // block to parse (src/mcp/content.ts).
+    // block to parse (src/toolContent.ts).
     return [{ type: 'text', text: v.text }];
   }
   if (isTextPayload(v)) {
