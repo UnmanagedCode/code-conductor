@@ -3090,6 +3090,7 @@ describe('reclaiming a prepared-but-unspawned session', () => {
       _idleRenewNudge: { purge() {} },
       pristine: { forget() {} },
       retired: { capture() {} },
+      _removing: new Set(),
     });
     return mgr;
   };

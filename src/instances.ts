@@ -31,7 +31,7 @@ import {
 } from './sessionLineage.ts';
 import { createWorktree, requireWorktree, debugBaseDir } from './worktrees.ts';
 import { LOCAL_SYSTEM_ID, probeMirrorRoot, resolveSystem } from './systems/registry.ts';
-import { conventionSkillsDir, writeConventionSkills, removeConventionSkills } from './conventionSkills.ts';
+import { conventionSkillsDir, writeConventionSkills } from './conventionSkills.ts';
 import { projectSessionConventionSkills } from './projectClaudeMd.ts';
 import { resolveMirrorScope, type MirrorScope } from './systems/mirror.ts';
 import { EVENT_LOG_NAME } from './systems/fuse/plan.ts';
@@ -3953,6 +3953,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   byId: Map<string, Instance>;
   // Frozen pagers of instances dropped from byId (src/retiredPagers.ts).
   retired = new RetiredPagers();
+  // Ids of every session a project deletion is taking down right now.
+  _removing = new Set<string>();
   _claudeLauncher: LauncherLike;
   _platform: Platform;
   // How the synchronous stop (shutdownForResumeSync) treats live CLIs.
@@ -5252,7 +5254,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // in byId makes anyForSession resolve the husk instead of the live worker, and
     // strands its auto-resume deadline (which holds the GLOBAL overage lockout),
     // idle-wake edges, renew arm, redirect connection and tmp root — none of which
-    // anything else reclaims. remove() is the one teardown that does all of that.
+    // anything else reclaims. remove() does all of that.
     // Runs inside the `_resumingPublicIds` claim _doCreate holds, which is what
     // makes an await here sound. src/routes/projectSessions.ts's detachInstancesForSession applies
     // the same rule at the REST layer; this is it at the chokepoint.
@@ -5438,6 +5440,38 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return requestFuseSweep({ liveIds: () => this.byId.keys(), ...seams });
   }
 
+  // What cc wrote on this machine for one session. A failure is reported and
+  // left to the boot sweeps: it must not keep a session registered, nor throw
+  // inside a process's exit handler.
+  _removeSessionDirs(inst: Instance): void {
+    const dirs = [inst._redirect ? sessionTmpDir(inst.id) : null, inst._conventionSkillsDir];
+    for (const dir of dirs) {
+      if (!dir) continue;
+      try { rmSync(dir, { recursive: true, force: true }); }
+      catch (e) { console.warn(`instances: could not reclaim ${dir}: ${(e as Error).message}`); }
+    }
+  }
+
+  // The one way a session leaves the registry, and the only `byId.delete`.
+  // Synchronous, and safe to run twice: a normal session is forgotten when its
+  // process exits and again by the caller that stopped it. The caller stops the
+  // process, closes the remote shells and emits `list_changed`.
+  _forget(inst: Instance): void {
+    const { id } = inst;
+    // Its pager outlives it, for a pane still showing it.
+    this.retired.capture(inst);
+    // Needs the entry: it clears the pause and may release the overage lockout.
+    this._cancelAutoResume(id);
+    this.byId.delete(id);
+    // After the delete, so neither purge can wake or announce on this session.
+    this._purgeIdleFor(id, { removing: this._removing });
+    // A backstop: every process exit already purges it, from the `exit_cause` listener.
+    this._sessionRenew.purge(id);
+    this._idleRenewNudge.purge(id);
+    this.pristine.forget(id);
+    this._removeSessionDirs(inst);
+  }
+
   async remove(id: string, { actor }: { actor?: Actor } = {}): Promise<void> {
     const inst = this.byId.get(id);
     if (!inst) {
@@ -5454,20 +5488,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // session that owns it — finishing on someone else's machine with nobody
     // left to read the result.
     await inst._redirect?.close();
-    // And the per-session tmp root cc created for it (see spawn()). One
-    // directory per redirected session, never reclaimed, is a leak that grows
-    // for the life of the install.
-    if (inst._redirect) {
-      rmSync(sessionTmpDir(inst.id), { recursive: true, force: true });
-    }
-    if (inst._conventionSkillsDir) removeConventionSkills(inst._conventionSkillsDir);
-    this.retired.capture(inst);
-    this._cancelAutoResume(id);
-    this.byId.delete(id);
-    this._purgeIdleFor(id);
-    this._sessionRenew.purge(id);
-    this._idleRenewNudge.purge(id);
-    this.pristine.forget(id);
+    this._forget(inst);
     this.emit('list_changed');
   }
 
@@ -5477,25 +5498,26 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // everything down anyway.
   async removeAllForProject(projectName: string, { actor }: { actor?: Actor } = {}): Promise<number> {
     const victims = [...this.byId.values()].filter(i => i.project === projectName);
-    const removing = new Set(victims.map(i => i.id));
-    await Promise.all(victims.map(async (i) => {
-      // UNCONDITIONALLY, for the same reason remove() does: `kill()` is the
-      // one place that reclaims a session's mount scaffolding and it handles
-      // the no-process case itself. An instance whose launch failed between
-      // prepare() and spawn() still owns a run directory and a LISTENING
-      // control socket, and gating on `proc` leaves both for the orchestrator's
-      // lifetime.
-      try { await i.kill({ graceMs: 200, ...(actor ? { actor } : {}) }); } catch { /* ignore */ }
-      try { await i._redirect?.close(); } catch { /* ignore */ }
-      // Same reason as remove(): the directory holds this session's command
-      // output and nothing else will reap it.
-      if (i._redirect) rmSync(sessionTmpDir(i.id), { recursive: true, force: true });
-      if (i._conventionSkillsDir) removeConventionSkills(i._conventionSkillsDir);
-      this._cancelAutoResume(i.id);
-      this.byId.delete(i.id);
-      this._purgeIdleFor(i.id, { removing });
-      this._idleRenewNudge.purge(i.id);
-    }));
+    for (const i of victims) this._removing.add(i.id);
+    try {
+      // Every session is waited for before the marks are cleared, so one that
+      // fails cannot unmark others that are still stopping.
+      const results = await Promise.allSettled(victims.map(async (i) => {
+        // UNCONDITIONALLY, for the same reason remove() does: `kill()` is the
+        // one place that reclaims a session's mount scaffolding and it handles
+        // the no-process case itself. An instance whose launch failed between
+        // prepare() and spawn() still owns a run directory and a LISTENING
+        // control socket, and gating on `proc` leaves both for the orchestrator's
+        // lifetime.
+        try { await i.kill({ graceMs: 200, ...(actor ? { actor } : {}) }); } catch { /* ignore */ }
+        try { await i._redirect?.close(); } catch { /* ignore */ }
+        this._forget(i);
+      }));
+      const failed = results.find(r => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    } finally {
+      for (const i of victims) this._removing.delete(i.id);
+    }
     if (victims.length > 0) this.emit('list_changed');
     return victims.length;
   }
@@ -5517,13 +5539,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // main agent's plus one per subagent — for the same reason remove() does it:
     // the processes are on another machine and nothing else will reap them.
     await Promise.all(all.map(i => i._redirect?.close().catch(() => {})));
-    // And every session-tmp directory. An instance id is never reused across
+    // And every session's directories. An instance id is never reused across
     // processes, so nothing here can be wanted after this returns; a KILLED
-    // orchestrator skips this entirely, which is what the boot sweep covers.
-    for (const i of all) {
-      if (i._redirect) rmSync(sessionTmpDir(i.id), { recursive: true, force: true });
-      if (i._conventionSkillsDir) removeConventionSkills(i._conventionSkillsDir);
-    }
+    // orchestrator skips this entirely, which is what the boot sweeps cover.
+    for (const i of all) this._removeSessionDirs(i);
   }
 
   // The drain's end (finishDrain, src/resumeRestart.ts): gracefully close every

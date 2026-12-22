@@ -404,10 +404,10 @@ export class OverageResumeController {
   }
 
   // Cancel a pending overage auto-resume deadline and clear the instance flags.
-  // Idempotent. Called on user takeover, when spawn() replaces the process,
-  // remove, normal-session exit, a persistent session's exit with no deadline
-  // armed, a policy change, and once the deadline itself fires. Returns whether a
-  // pause ended. The flag-clear needs the instance in byId, so a caller dropping
+  // Idempotent. Called on user takeover, when spawn() replaces the process, when
+  // the session leaves the registry (InstanceManager._forget), on a persistent
+  // session's exit with no deadline armed, on a policy change, and once the
+  // deadline itself fires. Returns whether a pause ended. The flag-clear needs the instance in byId, so a caller dropping
   // it cancels first; the deadline delete by instanceId runs either way.
   cancel(instanceId: string): boolean {
     this._failCount.delete(instanceId);
@@ -430,7 +430,7 @@ export class OverageResumeController {
       inst._overageHandled = false;
       // Drop any queued messages — the session is being torn down or resumed
       // (run() already snapshot-emptied the queue before this call, so this is
-      // the kill/remove/normal-exit/shutdown cleanup path).
+      // the cleanup path of a session going away or shutting down).
       inst._overageQueue = [];
       if (had) this.manager.emit('status', inst.summary()); // clear the badge + queuedCount
       ended ||= had;

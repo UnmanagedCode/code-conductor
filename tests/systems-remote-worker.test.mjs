@@ -420,6 +420,15 @@ describe('a worker session on a remote system', () => {
     await assert.rejects(fs.stat(tmpRoot), 'removeAllForProject reclaimed it');
   });
 
+  test('a normal session that exits reclaims its tmp root', async () => {
+    const inst = instances.get(instId);
+    const tmpRoot = inst._spawnEnv.CLAUDE_CODE_TMPDIR;
+    assert.ok((await fs.stat(tmpRoot)).isDirectory());
+    await inst.kill({ graceMs: 200 });
+    assert.equal(instances.get(instId), undefined, 'premise: a normal session leaves on exit');
+    await assert.rejects(fs.stat(tmpRoot), 'the exit reclaimed it');
+  });
+
   // PINS: the boot sweep is what covers a KILLED server, where no teardown path
   // ran at all. An instance id is a fresh uuid per process, so a directory left
   // under session-tmp can never belong to a live session after a restart.

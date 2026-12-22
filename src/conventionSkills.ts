@@ -6,7 +6,7 @@
 // This module only writes what they returned and reclaims it. Layout, lifecycle
 // and namespaces: docs/components/playbooks.md → "Convention skill parts".
 
-import { promises as fsp, rmSync } from 'node:fs';
+import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { orchStoreRoot } from './projects.ts';
 import type { ConventionSkill } from './fragmentCatalog.ts';
@@ -77,11 +77,6 @@ export async function writeConventionSkills(dir: string, groups: ScopeSkills[]):
 // so no description text can break the frontmatter.
 function renderSkill(s: ConventionSkill): string {
   return `---\nname: ${s.name}\ndescription: ${JSON.stringify(s.description)}\n---\n\n${s.body}\n`;
-}
-
-// Teardown for one instance (remove / removeAllForProject / shutdown).
-export function removeConventionSkills(dir: string): void {
-  rmSync(dir, { recursive: true, force: true });
 }
 
 // Reclaim every instance skill dir no live session owns — the boot sweep, for

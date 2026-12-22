@@ -269,7 +269,7 @@ That is also why `customSlugsOf` is a pure projection over already-read state on
 
 ## `src/conventionSkills.ts`
 
-the on-disk half of convention skill parts: `conventionSkillsDir(instanceId)`, `writeConventionSkills(dir, [{scope, skills}])` → the `--plugin-dir` roots, `renderSkill`, `skillNamespace` (`cc-<scope>` / `cc-custom-<scope>` / `cc-<scope>-<plugin>`), `removeConventionSkills` and the boot sweep `sweepConventionSkillDirs`. See [Convention skill parts](playbooks.md#convention-skill-parts).
+the on-disk half of convention skill parts: `conventionSkillsDir(instanceId)`, `writeConventionSkills(dir, [{scope, skills}])` → the `--plugin-dir` roots, `renderSkill`, `skillNamespace` (`cc-<scope>` / `cc-custom-<scope>` / `cc-<scope>-<plugin>`), and the boot sweep `sweepConventionSkillDirs`. See [Convention skill parts](playbooks.md#convention-skill-parts).
 
 ## `src/conventionsDir.ts`
 

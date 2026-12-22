@@ -41,7 +41,7 @@ function rig() {
       taskNotificationPending: false, rotationPending: false, idleWindowDirty: false,
       _stopInterruptedTurn: false, turnForceAborted: false,
       consumeTurnForceAborted() { const was = inst.turnForceAborted; inst.turnForceAborted = false; return was; },
-      _emitUi() {}, ring: { trimmedBefore: 0, nextSeq: 0 }, ringSnapshot() { return []; },
+      _emitUi() {}, ring: { trimmedBefore: 0, nextSeq: 0, seams: [] }, ringSnapshot() { return []; },
       summary() { return { id, sessionId: inst.sessionId, status: inst.status }; },
       // A sent wake opens a turn, as Instance.prompt → _setStatus('turn') does.
       async prompt(text, _atts, opts) {

@@ -104,17 +104,7 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
     if (!inst.persistent && !inst.proc && !inst._exitSuppressed &&
         (summary.status === 'exited' || summary.status === 'crashed') &&
         this.byId.has(id)) {
-      // Cancel any pending overage auto-resume before dropping the instance:
-      // otherwise its wall-clock deadline outlives the session as an orphan
-      // (and the badge would outlive the timer). Done while inst is still in
-      // byId so cancel can clear its flags + emit the badge-drop status.
-      this._cancelAutoResume(inst.id);
-      // Its pager outlives it, for a pane still showing it.
-      this.retired.capture(inst);
-      this.byId.delete(id);
-      this._purgeIdleFor(id);
-      this._idleRenewNudge.purge(id);
-      this.pristine.forget(id);
+      this._forget(inst);
       this.emit('list_changed');
     }
   });
