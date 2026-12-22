@@ -122,7 +122,7 @@ export async function switchModel(this: Instance, { model, backend, effort }: { 
 // discipline), so two frames cannot both start a restart.
 export function _beginRestartSwitch(this: Instance, { model, backend, effort }: { model: string; backend: string; effort: string | null }): { restart: boolean } {
   this._assertNoRotationInFlight();
-  if (this._mutating) {
+  if (this.mutating) {
     throw httpError(409, 'another rewind/fork/prune/model switch is in progress');
   }
   if (!this.proc) throw httpError(409, 'not running');

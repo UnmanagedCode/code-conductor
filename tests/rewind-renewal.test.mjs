@@ -8,6 +8,7 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -250,12 +251,12 @@ async function assertRefusalChangesNothing({ inst, publicId, ids }, body, { stat
 test('a refused undo changes nothing: a held _mutating claim is refused 409', async () => {
     const { P, N, segments } = managedChain('h');
     const { inst, publicId } = await resumeChain(segments);
-    inst._mutating = 'fork';
+    const release = hold(inst, 'fork');
     try {
       await assertRefusalChangesNothing({ inst, publicId, ids: [P, N] }, { boundary: N },
         { status: 409, error: /another rewind\/fork\/prune is in progress/ });
-      assert.equal(inst._mutating, 'fork', 'the other claim is left alone');
-    } finally { inst._mutating = null; }
+      assert.equal(inst.transition.blockedBy('rewind'), 'fork', 'the other claim is left alone');
+    } finally { release(); }
 });
 
 test('a refused undo changes nothing: a rotation in flight is refused 409 SESSION_ROTATING', async () => {

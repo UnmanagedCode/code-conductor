@@ -8,6 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import { Instance } from '../src/instances.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -31,9 +32,9 @@ test('pruneSession refuses 409 while a rewind or fork holds _mutating, leaving t
   try {
     inst.sessionId = 'sess-pub';
     inst.backingSessionId = 'sess-backing';
-    inst._mutating = 'fork';
+    hold(inst, 'fork');
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }), (e) => e.statusCode === 409);
-    assert.equal(inst._mutating, 'fork', 'the holder keeps its claim');
+    assert.equal(inst.transition.blockedBy('rewind'), 'fork', 'the holder keeps its claim');
     assert.equal(inst.rotationInFlight, null, 'no rotation window was opened');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }

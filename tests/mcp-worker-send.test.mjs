@@ -9,6 +9,7 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
@@ -219,7 +220,7 @@ test('approve_plan says the worker is still in bypassPermissions when the restor
 });
 
 test('approve_plan still approves a worker under a fork hold', async () => {
-  const w = await spawn('plan'); w._beginMutation('fork');
+  const w = await spawn('plan'); hold(w, 'fork');
   const res = await approvePlan({ sessionId: w.sessionId }, { instances });
   assert.equal(res.mode, 'bypassPermissions');
 });

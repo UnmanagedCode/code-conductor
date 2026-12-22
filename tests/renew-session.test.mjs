@@ -13,6 +13,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -905,12 +906,12 @@ test('a bare renew_session refuses under a prompt-blocking rewrite and arms unde
       });
     }
     await t.test("a 'fork' holder lets the renewal arm", async () => {
-      inst._mutating = 'fork';
+      const release = hold(inst, 'fork');
       try {
         const armed = await callTool(srv.baseUrl, 'renew_session', { summary: 'during a fork' }, { caller: sid1 });
         assert.equal(armed.ok, true, JSON.stringify(armed));
         assert.equal(inst.rotationInFlight, 'renew', 'the renewal is armed');
-      } finally { inst._mutating = null; }
+      } finally { release(); }
     });
   } finally {
     await srv.close();
@@ -1329,13 +1330,13 @@ test('a targeted renew_session refuses a worker under a prompt-blocking rewrite 
       });
     }
     await t.test("a 'fork' holder on the worker lets the request through", async () => {
-      worker._mutating = 'fork';
+      const release = hold(worker, 'fork');
       try {
         const req = await callTool(srv.baseUrl, 'renew_session',
           { sessionId: wSid, directive: `${DIRECTIVE}: roster` }, { caller: condSid });
         assert.equal(req.requested, true, JSON.stringify(req));
         assert.equal(srv.instances._sessionRenew.pending.has(worker.id), true, 'the request is registered');
-      } finally { worker._mutating = null; }
+      } finally { release(); }
     });
   } finally {
     await srv.close();

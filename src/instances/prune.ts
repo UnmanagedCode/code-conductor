@@ -34,7 +34,7 @@ export async function pruneSession(this: Instance, { cutTurnIndex, keepLatestTur
   // reason wins. This is the REST/internal path, so a throw is the convention
   // here (matching setModel's SESSION_BUSY).
   this._assertNoRotationInFlight();
-  if (this._mutating) {
+  if (this.mutating) {
     throw httpError(409, 'another rewind/fork/prune is in progress');
   }
   const backingId = this.backingSessionId;

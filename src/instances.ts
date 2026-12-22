@@ -512,6 +512,8 @@ export interface ForkPin {
   file: string;
   startSeq: number;
   proc: LaunchedProc | null;
+  // Releases the fork's hold and announces that prompts are accepted.
+  release(): void;
 }
 
 // The 409 a whole-session fork (Instance.forkAtTip) refuses with.
@@ -697,7 +699,11 @@ export class Instance extends EventEmitter implements InstanceLike {
   // collision misreport as "a context renewal is in progress" and would wire
   // an unrelated wake path these operations were never meant to arm.
   _relaunching: boolean = false;
-  readonly transition = new SessionTransition();
+  readonly transition = new SessionTransition({
+    resuming: () => this.sessionId != null && !!this._resumeClaimed?.(this.sessionId),
+  });
+  // Set by the manager: whether it holds a resume claim on a session.
+  _resumeClaimed: ((sessionId: string) => boolean) | null = null;
   // The pending context chip (see src/contextChip.ts): dropped when the session
   // really ends — a dead status outside a relaunch window — and kept across one.
   readonly contextChip = new ContextChipSlot(c => this.emit('chip', c));
@@ -3211,7 +3217,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // A fork does not block: see rewriteBlocksPrompts.
     if (this.rewriteBlocksPrompts) {
       throw Object.assign(
-        new Error(this._mutating === 'model_switch'
+        new Error(this.mutating === 'model_switch'
           ? 'session is switching model — retry once it settles'
           : 'session is being rewritten (rewind/prune) — retry in a moment'),
         { statusCode: 409 },
@@ -3449,10 +3455,13 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   get rewriteBlocksPrompts(): boolean {
-    return this._mutating === 'rewind' || this._mutating === 'prune' || this._mutating === 'model_switch';
+    return this.mutating === 'rewind' || this.mutating === 'prune' || this.mutating === 'model_switch';
   }
 
   get modelSwitch(): ModelSwitchState | null { return this._modelSwitch; }
+
+  // The transcript rewrite under way on this session, or null.
+  get mutating(): RewriteKind | null { return this.transition.rewriteHeld ?? this._mutating; }
 
   // Which mechanism holds the window, or null. The refusal sites need the reason,
   // not just the boolean: a renewal re-arming over its own window is idempotent,
@@ -3660,7 +3669,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Validate before anything reaches stdin: an unknown level must never be
     // written to the CLI, where it would land as an ordinary prose message.
     if (!isKnownEffort(effort)) throw new Error('invalid effort');
-    if (this._mutating === 'model_switch') {
+    if (this.mutating === 'model_switch') {
       throw httpError(409, 'cannot change effort while the session is switching model');
     }
     this._assertBetweenTurns('change effort');
@@ -3878,7 +3887,7 @@ export class Instance extends EventEmitter implements InstanceLike {
         await this._awaitForkSourceGrowth(pin, snap.size, deadline);
       }
     } finally {
-      this._endMutation();
+      pin.release();
     }
     return {
       newSessionId: forked.newSessionId,
@@ -3906,29 +3915,29 @@ export class Instance extends EventEmitter implements InstanceLike {
         place: pin.place, sessionId: pin.id, snapshot: snap.text, mode: this.mode,
       }));
     } finally {
-      this._endMutation();
+      pin.release();
     }
     return { newSessionId, createArgs: await this._finishFork(pin.id, newSessionId, undefined) };
   }
 
-  // Both forks' guards, their source pin and their `_mutating` claim. A
+  // Both forks' guards, their source pin and their hold. A
   // rewind/prune on the SAME instance rewrites (or truncates) the very jsonl a
   // fork is about to read, and a second fork would race this one's wait.
-  // Refuse — the mirror of the `_mutating` check those two already do.
+  // Refuse — the mirror of the check those two already do.
   // `requireIdle` (the whole-session fork) refuses unless between turns.
   //
-  // Claim the flag SYNCHRONOUSLY with the check: no await may sit between
-  // them, or two concurrent forks both pass the check, both set the flag,
-  // and the first one's `finally` clears it while the second is still
+  // Claim the hold SYNCHRONOUSLY with the check: no await may sit between
+  // them, or two concurrent forks both pass the check, both claim,
+  // and the first one's `finally` releases it while the second is still
   // reading — letting a rewind rewrite the file under that read. A rotation
   // in flight refuses via the SHARED method, not a local re-check of the same
   // two flags: that method exists so these guards cannot drift, and a third
   // condition added to it must reach fork too. Synchronous, and ahead of the
-  // claim below. The caller must release the claim (`_endMutation`) in a
+  // claim below. The caller must release the hold (`pin.release()`) in a
   // `finally` entered with no await after this returns.
   _claimForkSource({ requireIdle }: { requireIdle: boolean }): ForkPin {
     this._assertNoRotationInFlight();
-    if (this._mutating) {
+    if (this.mutating) {
       throw httpError(409, 'another rewind/fork/prune is in progress');
     }
     if (requireIdle && this.status !== 'idle') throw forkNotBetweenTurns();
@@ -3938,20 +3947,20 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
     // What this fork copies from, pinned before its first read — and built
     // BEFORE the claim, since sessionFilePath can throw and a throw between the
-    // claim and the `try` would leave the flag held for good. While the flag is
+    // claim and the `try` would leave the hold for good. While the hold is
     // held the pinned file only ever GROWS: its writers append (the CLI,
     // writeSessionMetadata), its only in-place rewriters (rewind, prune) refuse,
     // and a rotation moves the CLI onto a new file and leaves this one intact.
     // So any single read of it is a byte-prefix of its eventual contents.
-    const pin: ForkPin = {
+    const source = {
       id: backingId,
       place: this.transcriptPlace,
       file: sessionFilePath(this.transcriptPlace, backingId),
       startSeq: currentSegmentScope(this).startSeq,
       proc: this.proc,
     };
-    this._beginMutation('fork');
-    return pin;
+    const hold = this.transition.holdFork();
+    return { ...source, release: () => { hold.end(); this.emit('prompts_unblocked'); } };
   }
 
   _finishFork(...a: Parameters<typeof rewind._finishFork>) { return rewind._finishFork.apply(this, a); }

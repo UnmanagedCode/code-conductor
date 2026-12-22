@@ -1095,7 +1095,7 @@ export class FuseSession {
   // MUTUAL EXCLUSION BETWEEN prepare() AND teardown(), and it is not a
   // tidy-up — the interleaving loses a whole mount.
   //
-  // Nothing above serialises them: `_mutating` covers rewind/fork/prune only,
+  // Nothing above serialises them: `Instance.mutating` covers rewind/fork/prune/switch only,
   // and the instance is in `byId` before `launch()` runs, so a `kill()` can
   // reach `teardown()` while `launch()` is inside `prepare()`. Interleaved, a
   // teardown that latches during the `await ControlServer.listen()` leaves

@@ -1341,7 +1341,7 @@ export async function pruneSession(
   // Pre-check the two states Instance.pruneSession throws on, so the conductor
   // gets a soft refusal with a code instead of an isError — matching the
   // renew_session guards above.
-  if (inst.rotationInFlight || inst._mutating) {
+  if (inst.rotationInFlight || inst.mutating) {
     return { ok: false, code: 'SESSION_ROTATING', sessionId: inst.sessionId,
       reason: 'a context rotation is already in progress on that worker — retry once it completes.' };
   }

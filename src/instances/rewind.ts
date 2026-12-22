@@ -84,7 +84,7 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
   // and rewrites the transcript, so one landing inside a renewal's reseed window
   // makes the reseed 409 and loses the handoff summary.
   this._assertNoRotationInFlight();
-  if (this._mutating) {
+  if (this.mutating) {
     throw httpError(409, 'another rewind/fork is in progress');
   }
   const backingId = this.backingSessionId;
@@ -176,7 +176,7 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
 // A failure after the commit gets no fail-safe, as with rewind.
 export async function rewindAcrossRenewal(this: Instance, label: string): Promise<{ droppedText: null }> {
   this._assertNoRotationInFlight();
-  if (this._mutating) {
+  if (this.mutating) {
     throw httpError(409, 'another rewind/fork/prune is in progress');
   }
   const liveId = this.backingSessionId;
@@ -290,9 +290,9 @@ export async function forkAtRenewal(this: Instance, label: string): Promise<{ ne
   // Allowed mid-turn, like a fork from a message, and with no post-read
   // turn-start re-check (forkAtTip's): that guards a snapshot of the LIVE file,
   // while this reads a retired segment no turn writes. Its only writer,
-  // rewindAcrossRenewal, is excluded by this `_mutating` claim. The pin is
+  // rewindAcrossRenewal, is excluded by this fork's hold. The pin is
   // unused for the same reason.
-  this._claimForkSource({ requireIdle: false });
+  const { release } = this._claimForkSource({ requireIdle: false });
   let pre: string;
   let newSessionId: string;
   try {
@@ -311,7 +311,7 @@ export async function forkAtRenewal(this: Instance, label: string): Promise<{ ne
       })
       : await forkSessionWhole({ place, sessionId: pre, snapshot: preText, mode: this.mode }));
   } finally {
-    this._endMutation();
+    release();
   }
   return { newSessionId, createArgs: await this._finishFork(pre, newSessionId, undefined) };
 }

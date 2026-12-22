@@ -1,12 +1,47 @@
 // What one session (`Instance.transition`) is going through that other work on
-// it must respect: whether it is being removed. Holds no timers and starts or
-// stops nothing.
+// it must respect: a fork, a removal, and what may overlap them. Holds no
+// timers and starts or stops nothing.
 import { httpError } from './httpError.ts';
+import type { RewriteKind } from './instanceTypes.ts';
+
+// What may arrive for a session that is already going through something.
+export type TransitionOp =
+  | 'rewind' | 'prune' | 'model-switch' | 'fork' | 'respawn'
+  | 'renew' | 'request-renewal' | 'prompt' | 'change-effort';
+// What refuses it.
+export type Held = 'prune' | 'renewal' | 'rewind' | 'model-switch' | 'fork' | 'respawn' | 'resume';
+
+const REWRITE: readonly Held[] = ['prune', 'renewal', 'rewind', 'model-switch', 'fork', 'respawn', 'resume'];
+
+// The one overlap table: what each arriving operation is refused by. The order
+// picks the holder a refusal names.
+const REFUSED_BY: Readonly<Record<TransitionOp, readonly Held[]>> = {
+  'rewind': REWRITE,
+  'prune': REWRITE,
+  'model-switch': REWRITE,
+  'fork': ['prune', 'renewal', 'rewind', 'model-switch', 'fork'],
+  'respawn': ['rewind', 'prune', 'model-switch', 'respawn', 'resume'],
+  'renew': ['prune', 'rewind', 'model-switch'],
+  'request-renewal': ['prune', 'renewal', 'rewind', 'model-switch'],
+  'prompt': ['model-switch', 'rewind', 'prune'],
+  'change-effort': ['model-switch'],
+};
+
+// One operation's hold. `end()` acts only while this hold is still the current
+// one, so a late end cannot release a later operation's.
+export interface Hold { end(): void }
 
 export class SessionTransition {
+  #forkHold: Hold | null = null;
   // A count: a resume's reclaim and a project deletion may both be removing one
   // session, and either giving up must not take back the other's mark.
   #leaving = 0;
+  #resuming: () => boolean;
+
+  // `resuming`: whether the manager holds a resume claim on this session.
+  constructor({ resuming = () => false }: { resuming?: () => boolean } = {}) {
+    this.#resuming = resuming;
+  }
 
   get leaving(): boolean { return this.#leaving > 0; }
 
@@ -20,6 +55,31 @@ export class SessionTransition {
       held = false;
       this.#leaving -= 1;
     };
+  }
+
+  // A fork is reading the transcript.
+  holdFork(): Hold {
+    const hold: Hold = { end: () => { if (this.#forkHold === hold) this.#forkHold = null; } };
+    this.#forkHold = hold;
+    return hold;
+  }
+
+  // The first holder that refuses `op`, or null.
+  blockedBy(op: TransitionOp): Held | null {
+    return REFUSED_BY[op].find((h) => this.#holds(h)) ?? null;
+  }
+
+  // The transcript rewrite held here, in `Instance.mutating`'s spelling.
+  get rewriteHeld(): RewriteKind | null {
+    return this.#forkHold ? 'fork' : null;
+  }
+
+  #holds(held: Held): boolean {
+    switch (held) {
+      case 'fork': return this.#forkHold !== null;
+      case 'resume': return this.#resuming();
+      default: return false;
+    }
   }
 }
 

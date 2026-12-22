@@ -40,6 +40,7 @@ import { test, describe, before, after, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { InstanceManager, Instance } from '../src/instances.ts';
 import { spawnInstance } from '../src/mcp/handlers.ts';
 import {
@@ -61,6 +62,7 @@ function stubInstance({ id, sessionId, proc = null }) {
   inst.proc = proc;
   inst._rotation = null;
   inst._relaunching = false;
+  inst.transition = new SessionTransition();
   inst._emitUi = () => {};
   return inst;
 }

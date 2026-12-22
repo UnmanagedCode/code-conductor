@@ -21,6 +21,8 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
   // The Instance signals (rather than self-handles) an overage trip — central
   // routing lives on the manager where the idle-wake graph is reachable.
   inst.on('overage', (info: { resetsAt: number | null }) => this._handleOverageTrip(inst, info));
+  // The resume claim is the manager's; the session's transition asks for it.
+  inst._resumeClaimed = (sessionId) => this._resumingPublicIds.has(sessionId);
   // Live GLOBAL-overage gate, injected as a small callback (not a manager ref).
   // active ⇒ this session must queue every non-internal send. SAFETY RAIL: only
   // engages when the window is active in stop-resume mode AND there is a valid

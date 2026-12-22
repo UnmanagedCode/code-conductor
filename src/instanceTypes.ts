@@ -99,7 +99,7 @@ export interface CreateInstanceInput {
   launchCause?: 'restore' | 'fork';
 }
 
-// The destructive transcript rewrite holding an instance's `_mutating`.
+// The destructive transcript rewrite under way on an instance (`mutating`).
 // `model_switch` is Instance.switchModel's restart, which claims the same slot.
 export type RewriteKind = 'rewind' | 'fork' | 'prune' | 'model_switch';
 
@@ -269,14 +269,14 @@ export interface InstanceLike {
   queueToolNudge(toolUseId: string, text: string): void;
   // Route surface: the three destructive session rewrites and debug mutation
   // (src/routes/instances.ts) and the hook-callback envelope
-  // (src/routes/instanceHooks.ts). `_mutating` names the rewrite
+  // (src/routes/instanceHooks.ts). `mutating` names the rewrite
   // fork/rewind/prune claim synchronously (any holder excludes the other two and
   // a prune pre-check); `rewriteBlocksPrompts` is whether that holder makes
   // prompt() refuse. Both stay on the contract for the MCP-side interlock,
   // which reads them directly (src/mcp/handlers.ts).
   readonly debug: boolean;
   readonly debugDir: string | null;
-  _mutating: RewriteKind | null;
+  readonly mutating: RewriteKind | null;
   _beginMutation(kind: RewriteKind): void;
   readonly rewriteBlocksPrompts: boolean;
   // `userMessageIndex` is the bubble's live ordinal, `expectedText` its text.

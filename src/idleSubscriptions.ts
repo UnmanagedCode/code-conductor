@@ -880,7 +880,7 @@ export class IdleSubscriptionHub {
 
   // Is this target past every possible wake point — no subprocess AND nothing in
   // flight that will bring one back? A live instance in the kill→relaunch gap of a
-  // prune/rewind/respawn, or holding `_mutating` around a destructive rewrite,
+  // prune/rewind/respawn, or holding `mutating` around a destructive rewrite,
   // explicitly is NOT: its wake is still owed.
   //
   // The absent-instance case is defensive totality, not a behaviour choice: the
@@ -895,7 +895,7 @@ export class IdleSubscriptionHub {
   _goneForGood(targetInstanceId: string): boolean {
     const t = this.manager.byId.get(targetInstanceId);
     if (t?.proc) return false;
-    return !t?.relaunching && !t?.rotationPending && !t?._mutating;
+    return !t?.relaunching && !t?.rotationPending && !t?.mutating;
   }
 
   // Remove one armed entry (clearing its heartbeat) and tidy the maps behind it.

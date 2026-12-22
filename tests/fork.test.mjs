@@ -510,7 +510,7 @@ test('a successful fork releases the _mutating flag', async () => {
 
     const fk = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, { userMessageIndex: 1, text: 'second' });
     assert.equal(fk.status, 201);
-    assert.equal(ctx.instances.get(id)._mutating, null,
+    assert.equal(ctx.instances.get(id).transition.blockedBy('rewind'), null,
       'the finally released the flag, so a second fork is not locked out');
 
     // Proof the release is real and not just observably-false: fork again.
@@ -817,7 +817,7 @@ test('an anchorless fork refuses 409 while another rewrite holds _mutating, and 
 
     const ok = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(ok.status, 201);
-    assert.equal(inst._mutating, null, 'the finally released the flag');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the finally released the flag');
     const again = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(again.status, 201, 'the release is real: a second fork succeeds');
   } finally { await ctx.close(); }
@@ -834,7 +834,7 @@ test('an anchorless fork before the first turn is refused 400', async () => {
     const fk = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(fk.status, 400);
     assert.match(fk.body.error, /has not yet received a turn/);
-    assert.equal(ctx.instances.get(id)._mutating, null, 'a refusal before the claim holds no flag');
+    assert.equal(ctx.instances.get(id).transition.blockedBy('rewind'), null, 'a refusal before the claim holds no flag');
   } finally { await ctx.close(); }
 });
 
@@ -967,7 +967,7 @@ test('a request that was the segment\'s first prompt refuses 400 nothing to fork
     assert.equal(fk.status, 400, JSON.stringify(fk.body));
     assert.match(fk.body.error, /nothing before this prompt to fork from/);
     assert.deepEqual((await fs.readdir(dir)).sort(), files, 'nothing was written');
-    assert.equal(inst._mutating, null, 'the claim is released');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the claim is released');
   } finally { await ctx.close(); }
 });
 
@@ -983,7 +983,7 @@ test('a boundary fork whose pre segment is gone refuses 409 PRE_RENEWAL_GONE', a
     const fk = await forkBoundary(ctx, inst, N);
     assert.equal(fk.status, 409, JSON.stringify(fk.body));
     assert.equal(fk.body.code, PRE_RENEWAL_GONE);
-    assert.equal(inst._mutating, null);
+    assert.equal(inst.transition.blockedBy('rewind'), null);
   } finally { await ctx.close(); }
 });
 

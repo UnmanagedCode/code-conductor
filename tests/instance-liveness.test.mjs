@@ -28,6 +28,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { InstanceManager, Instance } from '../src/instances.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { bootServer, api, waitFor } from './helpers.mjs';
 import { encodeCwd } from '../src/projects.ts';
 
@@ -42,6 +43,7 @@ function stubInstance({ id, sessionId, proc = null }) {
   inst.proc = proc;
   inst._rotation = null;
   inst._relaunching = false;
+  inst.transition = new SessionTransition();
   inst._emitUi = () => {};
   return inst;
 }
