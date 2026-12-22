@@ -17,6 +17,9 @@
 // named `import` or `require` from the real thing: text that looks like an import
 // of an adapter, or an unreadable `import(` or `require(`, is reported although
 // nothing is imported.
+// An import can also be missed: `blankNonCode` reads a regex straight after a
+// keyword or a closing parenthesis (`return /`/.test(s)`, `if (s) /`/.exec(s)`)
+// as division, so a backtick or `/*` inside it blanks the code that follows.
 //
 // CLI: `node tests/adapterImports.mjs [root]` prints every adapter import found.
 import { fileURLToPath } from 'node:url';

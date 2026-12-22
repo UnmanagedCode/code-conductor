@@ -2,9 +2,9 @@
 //
 // Invariant: httpError produces a real Error whose `message` is the caller's
 // string and whose `statusCode` is the caller's number, with `extra` fields
-// merged on top — the exact contract the express error handler (routes.ts) and
-// codeForStatus (mcp/server.ts) read. Every module that used to declare its own
-// copy now imports this one, so a change here changes every REST/MCP refusal at
+// merged on top — the exact contract the express error handler
+// (src/routes/errors.ts) and codeForStatus (src/toolContent.ts) read. Every
+// module imports this one, so a change here changes every REST/MCP refusal at
 // once; this test is what makes that change visible.
 
 import { test } from 'node:test';
