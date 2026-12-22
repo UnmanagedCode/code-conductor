@@ -2453,10 +2453,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     // it got here.
     this.proc = this._launcher.launch({ command, args, cwd: this.cwd, env: spawnEnv, wrap: this._fuse?.wrap });
     this.pid = this.proc.pid ?? null;
-    // A CLI that has died can still be written to until its 'exit' arrives, and
-    // the write then errors (EPIPE), which unheard would be an uncaught
-    // exception. The exit latch below reports the death.
-    this.proc.stdin?.on('error', () => {});
 
     const outRl = readline.createInterface({ input: this.proc.stdout as NodeJS.ReadableStream, crlfDelay: Infinity });
     // `ended` is this launch's exit latch (below). Node can fire 'exit' before
@@ -2511,6 +2507,15 @@ export class Instance extends EventEmitter implements InstanceLike {
     };
     launched.on('exit', (code, signal) => finish(code as number | null, signal as NodeJS.Signals | null));
     launched.on('close', (code, signal) => finish(code as number | null, signal as NodeJS.Signals | null));
+    // A write can fail (EPIPE), which unheard would be an uncaught exception. A
+    // CLI that died also exits, which reports itself; one that closed stdin and
+    // lives on does not, and what was written is lost with nothing else to say so.
+    let stdinFailed = false;
+    launched.stdin?.on('error', (err) => {
+      if (stdinFailed || ended || this._killing) return;
+      stdinFailed = true;
+      this._emitUi({ kind: 'system', subtype: 'stderr', data: { line: `writing to the CLI's stdin failed: ${err.message}` } });
+    });
     // NOT part of the latch: 'error' also fires POST-spawn (a failed kill), so it
     // is not a terminal signal and must never null `proc` — only the latch does.
     this.proc.on('error', (err) => {
