@@ -42,8 +42,8 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
   await waitFor(() => instances._idleHub.hasArmedWake(worker.id));
 
   // Enter the gap: rotation open, subprocess gone — exactly pruneSession's
-  // `beginRotation` -> `kill` -> (transform) -> `launch` shape.
-  worker.beginRotation('prune');
+  // `beginPrune` -> `kill` -> (transform) -> `launch` shape.
+  const release = hold(worker, 'prune');
   await worker.kill();
   await waitFor(() => !worker.proc);
 
@@ -52,7 +52,7 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
     'a beat inside the gap reports, but must NOT retire a wake that is still owed');
   // …and the wake it kept is still deliverable: the rotation coming up idle is the
   // only wake point a prune will ever offer, and it finds the entry armed.
-  worker.endRotation({ ok: true, comesUpIdle: true });
+  release();
   instances.emit('event', { id: worker.id, ev: {
     kind: 'system', subtype: 'rotation_complete', data: { comesUpIdle: true },
   } });

@@ -637,18 +637,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // is how a caller waits for it and learns whether it landed.
   _lineageWrite: Promise<void> = Promise.resolve();
   _lineageError: Error | null = null;
-  // Non-null while a context rotation is IN FLIGHT on this instance — a managed
-  // `/clear` renewal or a prune. ONE field answers "is a rotation happening here",
-  // for both mechanisms and both readers: IdleSubscriptionHub defers its armed wake
-  // on it (so a conductor's wake cannot be spent a turn early), and each mechanism
-  // refuses to start while the other holds it (SESSION_ROTATING).
-  //
-  // It lives on the Instance rather than in either controller precisely so the
-  // hub's defer does not depend on listener registration order — the hub's
-  // listener is registered BEFORE the renew controller's, so code reading
-  // controller state instead consumes the wake on the ARMED turn_end, a turn
-  // early.
-  _rotation: { reason: 'prune'; startedAt: number } | null = null;
   // Idle-renewal nudge chain (src/idleRenewNudge.ts). A chain turn is the
   // nudge itself, or the `/clear` and reseed of a renewal a chain turn armed;
   // its end bumps no attention counter while awaitingUser state is still
@@ -678,12 +666,6 @@ export class Instance extends EventEmitter implements InstanceLike {
   // InstanceManager.respawn. Read by isLiveOrComingUp, the `exit_cause` wake
   // guard, respawn's 409 and IdleSubscriptionHub._goneForGood, so a worker
   // mid-relaunch reads live and its relaunch gap is not taken for death.
-  // Deliberately NOT folded into `_rotation`/`rotationPending`, which carries a
-  // `reason: RotationMechanism` ('renew' | 'prune') that
-  // _assertNoRotationInFlight's error text and the rotation_complete/idle-wake
-  // path both key off; widening that union would make a rewind/respawn
-  // collision misreport as "a context renewal is in progress" and would wire
-  // an unrelated wake path these operations were never meant to arm.
   _relaunching: boolean = false;
   readonly transition = new SessionTransition({
     resuming: () => this.sessionId != null && !!this._resumeClaimed?.(this.sessionId),
@@ -3410,7 +3392,7 @@ export class Instance extends EventEmitter implements InstanceLike {
 
   // True while a rotation is in flight. Read by IdleSubscriptionHub's defer gate
   // and by the two refusal sites that keep renew and prune mutually exclusive.
-  get rotationPending(): boolean { return this.transition.wakeWaits || this._rotation !== null; }
+  get rotationPending(): boolean { return this.transition.wakeWaits; }
 
   // True while a relaunch (rewind, prune, model switch, respawn) is in flight —
   // see the `_relaunching` field comment for its readers.
@@ -3437,8 +3419,15 @@ export class Instance extends EventEmitter implements InstanceLike {
 
   // The end step of a replacement that stopped the old process. The status frame
   // is last: it lets the manager drop a dead normal session.
-  _endReplacement(hold: ReplacementHold): void {
+  _endReplacement(hold: ReplacementHold, { prune }: { prune?: { ok: boolean } } = {}): void {
     const exits = hold.end();
+    // A prune comes up idle with no turn, so this event is its only wake point,
+    // also where it failed and the original was relaunched. Ahead of the final
+    // status, so the owner is woken while the session is still registered.
+    if (prune) {
+      if (prune.ok) this._stampRotation('prune');
+      this._emitRotationComplete('prune', prune.ok, true);
+    }
     // A replacement that ended with no process is the session's end (its dead
     // statuses were held back), so the chip goes with it.
     if (!this.proc) this.contextChip.clear();
@@ -3473,9 +3462,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // Which mechanism holds the window, or null. The refusal sites need the reason,
   // not just the boolean: a renewal re-arming over its own window is idempotent,
   // while a renewal arming over a PRUNE is the interleaving that must be refused.
-  get rotationInFlight(): RotationMechanism | null {
-    return this._rotation?.reason ?? (this.transition.wakeWaits ? 'renew' : null);
-  }
+  get rotationInFlight(): RotationMechanism | null { return this.transition.rotationHeld; }
 
   // True for the whole renewal sequence, including the reseed window the
   // rotation window deliberately leaves open.
@@ -3518,7 +3505,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // rewindToUserMessage so the two cannot drift; the fork route makes the same
   // check through the `rotationPending`/`renewalPending` getters.
   _assertNoRotationInFlight(): void {
-    const inFlight = this._rotation?.reason ?? (this.transition.renewing ? 'renew' : null);
+    const inFlight = this.transition.rotationHeld ?? (this.transition.renewing ? 'renew' : null);
     if (!inFlight) return;
     throw Object.assign(
       new Error(`a context ${inFlight === 'prune' ? 'prune' : 'renewal'} is in progress on `
@@ -3527,30 +3514,13 @@ export class Instance extends EventEmitter implements InstanceLike {
     );
   }
 
-  // Open the rotation window, at the top of pruneSession's critical section.
-  // Idempotent for the same mechanism.
-  beginRotation(reason: 'prune'): void {
-    if (this._rotation?.reason === reason) return;
-    this._rotation = { reason, startedAt: Date.now() };
-  }
-
-  // Close the rotation window and announce it. EVERY abandonment path must reach
-  // this too, or the hub's defer wedges and the heartbeat reports "did
-  // NOT finish" for a rotation that merely gave up.
-  //
+  // A rotation's completion, announced on the instance's event stream.
   // `comesUpIdle` is declared by the MECHANISM, never inferred from status:
   //   - renew  → false. A reseed turn follows by construction, so the correct wake
   //              point is that turn's turn_end (renewalSettled).
   //   - prune  → true. There is no turn at all; this event IS the wake trigger.
-  // That contract is why prune's later MCP exposure needs no hub change.
-  endRotation({ ok, comesUpIdle }: { ok: boolean; comesUpIdle: boolean }): void {
-    const rotation = this._rotation;
-    if (!rotation) return;
-    this._rotation = null;
-    if (ok) this._stampRotation(rotation.reason);
-    this._emitRotationComplete(rotation.reason, ok, comesUpIdle);
-  }
-
+  // Every abandonment announces one too, or the hub's defer wedges and the
+  // heartbeat reports "did NOT finish" for a rotation that merely gave up.
   // A rotation already announced as settled has failed to produce the turn it
   // promised — a renewal reseed that never landed. It was announced with
   // `comesUpIdle:false` on the promise that a reseed turn was coming; when

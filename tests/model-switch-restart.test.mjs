@@ -12,6 +12,7 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -968,10 +969,10 @@ for (const [name, plan, act] of [
 test('REST respawn is refused 409 while a prune\'s rotation window is open', async () => {
   const inst = await spawnSub();
   await inst.kill();
-  inst.beginRotation('prune');
+  const release = hold(inst, 'prune');
   try {
     await assert.rejects(instances.respawn(inst.id), e => e.statusCode === 409 && /relaunch/.test(e.message));
-  } finally { inst._rotation = null; }
+  } finally { release(); }
   await instances.respawn(inst.id); // control: the window was the reason
   await waitFor(() => inst.status === 'idle');
 });

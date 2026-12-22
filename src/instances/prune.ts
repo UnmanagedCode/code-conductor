@@ -27,10 +27,10 @@ import { httpError } from '../httpError.ts';
 // controller, every worker's `/mcp/<sessionId>` MCP URL and every id a
 // conductor holds stay valid with no migration.
 export async function pruneSession(this: Instance, { cutTurnIndex, keepLatestTurns, pruneThinking = false, inputMode = 'truncate' }: { cutTurnIndex?: unknown; keepLatestTurns?: unknown; pruneThinking?: unknown; inputMode?: unknown } = {}): Promise<Record<string, unknown>> {
-  // THE interlock. A prune sets `_mutating`, which makes prompt()
+  // THE interlock. A prune's hold makes prompt()
   // 409 — and a renewal's reseed IS a prompt(). Interleaving them would clear the
   // context and then lose the summary. Refuse instead of auditing interleavings
-  // after the fact. Checked before the `_mutating` guard so the more specific
+  // after the fact. Checked before the rewrite guard so the more specific
   // reason wins. This is the REST/internal path, so a throw is the convention
   // here (matching setModel's SESSION_BUSY).
   this._assertNoRotationInFlight();
@@ -55,11 +55,11 @@ export async function pruneSession(this: Instance, { cutTurnIndex, keepLatestTur
       new Error(`inputMode must be one of ${[...INPUT_MODES].join('|')}`), { statusCode: 400 },
     );
   }
-  this._beginMutation('prune');
-  this.beginRotation('prune');
-  // The relaunch window (see _beginRelaunch): a normal session relaunches right
-  // after the kill and must not be archived or dropped out from under it.
-  this._beginRelaunch();
+  // Held from here to the end step: a normal session relaunches right after the
+  // kill and must not be archived or dropped out from under it.
+  const prune = this.transition.beginPrune();
+  // Prompts are refused from here.
+  this.emit('status', this.summary());
   let rotationOk = false;
   const oldSid = backingId;
   // Server-minted, up front. Unlike a renewal (where the CLI mints and the
@@ -142,13 +142,8 @@ export async function pruneSession(this: Instance, { cutTurnIndex, keepLatestTur
     throw e;
   } finally {
     await this._announceOverageDrop();
-    this._endMutation();
-    // Prune comes up IDLE with no turn, so the completion event is the ONLY wake
-    // point — including on the failure path, where the recovery relaunch also
-    // lands idle and an owner must not be left hanging on heartbeats. Ahead of
-    // _endRelaunch, so the wake fires while the instance is still registered.
-    this.endRotation({ ok: rotationOk, comesUpIdle: true });
-    this._endRelaunch();
+    this._openPrompts(prune);
+    this._endReplacement(prune, { prune: { ok: rotationOk } });
   }
 }
 

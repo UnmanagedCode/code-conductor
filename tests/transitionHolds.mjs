@@ -28,6 +28,10 @@ export function hold(inst, what) {
       rewind.replacing();
       return () => { rewind.closing(); inst._endReplacement(rewind); };
     }
+    case 'prune': {
+      const prune = inst.transition.beginPrune();
+      return () => { prune.closing(); prune.end(); };
+    }
     default: throw new Error(`hold: unknown state '${what}'`);
   }
 }

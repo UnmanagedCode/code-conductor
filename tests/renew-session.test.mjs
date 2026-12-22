@@ -858,7 +858,7 @@ test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING
     // ── direction 2: prune in flight, then a renewal arrives ─────────────────
     // Hold the window open by hand rather than racing a real prune: the refusal
     // reads `rotationInFlight`, which is exactly what a live prune sets.
-    rotated.beginRotation('prune');
+    const release = hold(rotated, 'prune');
     try {
       const refused = await callTool(srv.baseUrl, 'renew_session', { summary: 'too late' }, { caller: sid1 });
       assert.equal(refused.ok, false, `renew must soft-refuse: ${JSON.stringify(refused)}`);
@@ -866,7 +866,7 @@ test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING
       assert.equal(refused.sessionId, sid1, 'and the refusal names the public id');
       assert.match(refused.reason, /prune is in progress/i);
     } finally {
-      rotated.endRotation({ ok: false, comesUpIdle: true });
+      release();
     }
 
     // Re-arming a RENEWAL over its own window stays idempotent — same instance,
@@ -896,13 +896,13 @@ test('a bare renew_session refuses under a prompt-blocking rewrite and arms unde
 
     for (const kind of ['prune', 'rewind']) {
       await t.test(`a '${kind}' holder refuses SESSION_ROTATING`, async () => {
-        inst._mutating = kind;
+        const release = hold(inst, kind);
         try {
           const refused = await callTool(srv.baseUrl, 'renew_session', { summary: 'held' }, { caller: sid1 });
           assert.equal(refused.ok, false, JSON.stringify(refused));
           assert.equal(refused.code, 'SESSION_ROTATING');
           assert.equal(inst.transition.renewing, false, 'nothing was armed');
-        } finally { inst._mutating = null; }
+        } finally { release(); }
       });
     }
     await t.test("a 'fork' holder lets the renewal arm", async () => {
@@ -1319,14 +1319,14 @@ test('a targeted renew_session refuses a worker under a prompt-blocking rewrite 
     const { condSid, wSid, worker } = await pair(srv);
     for (const kind of ['rewind', 'prune']) {
       await t.test(`a '${kind}' holder on the worker refuses SESSION_ROTATING`, async () => {
-        worker._mutating = kind;
+        const release = hold(worker, kind);
         try {
           const refused = await callTool(srv.baseUrl, 'renew_session',
             { sessionId: wSid, directive: `${DIRECTIVE}: roster` }, { caller: condSid });
           assert.equal(refused.ok, false, JSON.stringify(refused));
           assert.equal(refused.code, 'SESSION_ROTATING');
           assert.equal(srv.instances._sessionRenew.pending.has(worker.id), false, 'nothing registered');
-        } finally { worker._mutating = null; }
+        } finally { release(); }
       });
     }
     await t.test("a 'fork' holder on the worker lets the request through", async () => {

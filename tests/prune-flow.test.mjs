@@ -225,10 +225,10 @@ test('a prompt landing mid-rewrite is refused instead of corrupting the transfor
 
     for (const kind of ['rewind', 'prune']) {
       await t.test(`a '${kind}' holder refuses the prompt`, async () => {
-        inst._mutating = kind;
+        const release = hold(inst, kind);
         try {
           await assert.rejects(() => inst.prompt('sneaky'), /being rewritten/);
-        } finally { inst._mutating = null; }
+        } finally { release(); }
       });
     }
 
@@ -629,7 +629,7 @@ test('a subscriber woken by a prune does not hang, and is not told the worker fa
     assert.equal(ctx.instances._idleHub.hasArmedWake(tInst.id), false, 'the wake was consumed');
     // …and the target really did come up idle with no turn of its own.
     assert.equal(tInst.status, 'idle');
-    assert.equal(tInst.rotationPending, false, 'the rotation window is closed');
+    assert.equal(tInst.transition.wakeWaits, false, 'the rotation window is closed');
     assert.equal(tInst.rotationReason, 'prune', 'and the completed rotation is recorded as a prune');
   } finally { await ctx.close(); }
 });
@@ -717,7 +717,7 @@ for (const [name, fail] of [['succeeds', false], ['fails', true]]) {
         };
       }
       const blockedAtEmit = [];
-      inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.rewriteBlocksPrompts));
+      inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.transition.blockedBy('prompt') !== null));
       const pr = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/prune`, { cutTurnIndex: 1 });
       assert.equal(pr.status, fail ? 500 : 200);
       assert.deepEqual(blockedAtEmit, [false]);

@@ -61,7 +61,6 @@ function stubInstance({ id, sessionId, proc = null }) {
   inst.sessionId = sessionId;
   inst._segments = [];
   inst.proc = proc;
-  inst._rotation = null;
   inst._relaunching = false;
   inst.transition = new SessionTransition();
   inst._emitUi = () => {};
@@ -294,8 +293,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
       // coming back. A resume issued inside one really did start two CLIs on
       // one transcript.
       const { project, sessionId, inst } = await settledHusk();
-      const release = window === 'relaunching' ? hold(inst, 'respawn') : null;
-      if (!release) inst.beginRotation('prune');
+      const release = hold(inst, window === 'relaunching' ? 'respawn' : 'prune');
       try {
         assert.equal(instances.isSessionLive(sessionId), true, 'premise: the window reads live');
         await assert.rejects(
@@ -305,8 +303,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
         assert.equal(instances.get(inst.id), inst,
           'and the reclaim did not eat an in-flight prune/rewind: the instance is still registered');
       } finally {
-        if (release) release();
-        else inst.endRotation({ ok: true, comesUpIdle: true });
+        release();
       }
     });
   }

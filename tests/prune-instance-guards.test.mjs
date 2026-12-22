@@ -35,7 +35,7 @@ test('pruneSession refuses 409 while a rewind or fork holds _mutating, leaving t
     hold(inst, 'fork');
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }), (e) => e.statusCode === 409);
     assert.equal(inst.transition.blockedBy('rewind'), 'fork', 'the holder keeps its claim');
-    assert.equal(inst.rotationInFlight, null, 'no rotation window was opened');
+    assert.equal(inst.transition.wakeWaits, false, 'no rotation window was opened');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
 });
@@ -51,7 +51,7 @@ test('pruneSession refuses 409 SESSION_ROTATING while a rotation is in flight', 
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }),
       (e) => e.statusCode === 409 && e.code === 'SESSION_ROTATING');
     assert.equal(inst.transition.blockedBy('rewind'), 'renewal', 'the renewal still owns the rotation window');
-    assert.equal(inst._mutating, null, 'no mutation was claimed');
+    assert.equal(inst.transition.blockedBy('prompt'), null, 'no mutation was claimed');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
 });
@@ -63,8 +63,8 @@ test('pruneSession refuses 400 on an instance that has no backing session yet', 
   try {
     assert.equal(inst.backingSessionId, null, 'premise: a fresh instance has no backing id');
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }), (e) => e.statusCode === 400);
-    assert.equal(inst._mutating, null, 'no mutation was claimed');
-    assert.equal(inst.rotationInFlight, null, 'no rotation window was opened');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'no mutation was claimed');
+    assert.equal(inst.transition.wakeWaits, false, 'no rotation window was opened');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
 });

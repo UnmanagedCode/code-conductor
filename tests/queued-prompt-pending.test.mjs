@@ -236,15 +236,15 @@ test('exit: the flag is cleared before the exit event, and a parked hold is rele
   }
 });
 
-// Invariant: _endMutation lifts the claim and announces prompts_unblocked,
-// the event a held wake is flushed on.
-test('_endMutation clears _mutating and emits prompts_unblocked', () => {
+// Invariant: _openPrompts lifts the refusal of prompts and announces
+// prompts_unblocked, the event a held wake is flushed on.
+test('_openPrompts admits prompts and emits prompts_unblocked', () => {
   const inst = makeInstance('m1');
-  inst._mutating = 'prune';
+  const prune = inst.transition.beginPrune();
   let seen = null;
-  inst.on('prompts_unblocked', () => { seen = { mutating: inst._mutating, blocks: inst.rewriteBlocksPrompts }; });
-  inst._endMutation();
-  assert.deepEqual(seen, { mutating: null, blocks: false });
+  inst.on('prompts_unblocked', () => { seen = { refusedBy: inst.transition.blockedBy('prompt') }; });
+  inst._openPrompts(prune);
+  assert.deepEqual(seen, { refusedBy: null });
 });
 
 // Invariant (end to end): a hub-delivered wake into a running conductor that the

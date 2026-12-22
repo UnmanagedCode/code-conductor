@@ -889,9 +889,7 @@ export class IdleSubscriptionHub {
   // its target's registration. Written as optional chaining rather than an explicit
   // `if (!t)` branch precisely so it makes no untestable claim — undefined falls
   // through to `true` (retire), which is the only safe answer if that pairing ever
-  // breaks. `rotationPending` covers the whole rotation window; `rotationInFlight`
-  // is the same `_rotation` field read for its reason, so testing both was one
-  // predicate spelled twice.
+  // breaks.
   _goneForGood(targetInstanceId: string): boolean {
     const t = this.manager.byId.get(targetInstanceId);
     if (t?.proc) return false;

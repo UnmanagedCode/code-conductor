@@ -200,10 +200,8 @@ export interface InstanceLike {
   // Wider than rotationPending: covers a renewal's reseed window, where the
   // wake is no longer deferred. Any destructive rewrite must check the union.
   readonly renewalPending: boolean;
-  // A rewindToUserMessage/InstanceManager.respawn relaunch in flight — the
-  // liveness-only sibling of rotationPending, deliberately outside the
-  // renew/prune `_rotation` machinery (see src/instances.ts). Read by
-  // InstanceManager.isSessionLive only.
+  // A replacement past its checks, or a respawn, is under way — the
+  // liveness-only sibling of rotationPending (see src/instances.ts).
   readonly relaunching: boolean;
   openRenewal(): RenewalHold;
   // The renewal's `/clear` is done (`ok`) or abandoned: announce it.

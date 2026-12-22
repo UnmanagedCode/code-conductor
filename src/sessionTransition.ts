@@ -1,6 +1,6 @@
 // What one session (`Instance.transition`) is going through that other work on
-// it must respect: a fork, a rewind, a respawn, a renewal, a removal, and what
-// may overlap them. Holds no
+// it must respect: a fork, a rewind or prune, a respawn, a renewal, a removal,
+// and what may overlap them. Holds no
 // timers and starts or stops nothing.
 import { httpError } from './httpError.ts';
 import type { RewriteKind } from './instanceTypes.ts';
@@ -47,7 +47,9 @@ export interface RenewalHold {
 // is confirmed), then `closing` (prompts are accepted again while the end is
 // announced). The close is synchronous, so no request can arrive in it.
 type ReplacementPhase = 'preparing' | 'replacing' | 'closing';
-type Replacement = { kind: 'rewind'; phase: ReplacementPhase };
+type Replacement =
+  | { kind: 'rewind'; phase: ReplacementPhase }
+  | { kind: 'prune'; phase: 'replacing' | 'closing' };
 // What became of the exits seen during a replacement: `withheld`, so its end
 // owes the archive, or `carried` over a restart, so nothing may be archived.
 export type Exits = 'withheld' | 'carried';
@@ -112,6 +114,13 @@ export class SessionTransition {
     };
   }
 
+  // A prune has no checking phase: it stops the process at once.
+  beginPrune(): ReplacementHold {
+    const prune: Replacement = { kind: 'prune', phase: 'replacing' };
+    this.#replacement = prune;
+    return this.#ending(prune);
+  }
+
   #ending(replacement: Replacement): ReplacementHold {
     return {
       closing: () => { if (this.#replacement === replacement) replacement.phase = 'closing'; },
@@ -163,7 +172,17 @@ export class SessionTransition {
 
   // Whether a turn's end must not yet wake an owner: the end of the session's
   // rotation is still to come.
-  get wakeWaits(): boolean { return this.#renewal !== null && this.#renewal.phase !== 'reseeding'; }
+  get wakeWaits(): boolean {
+    return this.#replacement?.kind === 'prune' || this.#renewalAwaitsClear();
+  }
+
+  // Which rotation is holding the wake, or null.
+  get rotationHeld(): 'renew' | 'prune' | null {
+    if (this.#replacement?.kind === 'prune') return 'prune';
+    return this.#renewalAwaitsClear() ? 'renew' : null;
+  }
+
+  #renewalAwaitsClear(): boolean { return this.#renewal !== null && this.#renewal.phase !== 'reseeding'; }
 
   // The session is being carried over a cc restart: nothing may archive or drop
   // it for the exit that follows.
@@ -193,6 +212,7 @@ export class SessionTransition {
     const rewriting = replacement && !(closingAllows && replacement.phase === 'closing') ? replacement.kind : null;
     switch (held) {
       case 'rewind': return rewriting === 'rewind';
+      case 'prune': return rewriting === 'prune';
       case 'fork': return this.#forkHold !== null;
       case 'respawn': return this.#respawn !== null;
       case 'renewal': return this.#renewal !== null;

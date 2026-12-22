@@ -1,7 +1,7 @@
 // InstanceManager.isSessionLive — THE liveness authority (src/instances.ts).
 // Mostly unit-level, no server, no subprocess: bare `InstanceManager` and
 // prototype-only `Instance` stand-ins (Object.create(Instance.prototype), with
-// _emitUi stubbed out so beginRotation/endRotation run without the ring/WS
+// _emitUi stubbed out so a held state runs without the ring/WS
 // plumbing a real constructor sets up).
 //
 // The completeness claim under test: bare `liveForSession` (proc-attached only)
@@ -42,7 +42,6 @@ function stubInstance({ id, sessionId, proc = null }) {
   inst.sessionId = sessionId;
   inst._segments = [];
   inst.proc = proc;
-  inst._rotation = null;
   inst._relaunching = false;
   inst.transition = new SessionTransition();
   inst._emitUi = () => {};
@@ -66,10 +65,10 @@ test('a prune\'s kill->relaunch window reads live via rotationPending, even thou
   const inst = stubInstance({ id: 'i1', sessionId: 'sid-y', proc: null });
   im.byId.set('i1', inst);
   assert.equal(im.isSessionLive('sid-y'), false, 'premise: registered, no proc, no rotation -> not live');
-  inst.beginRotation('prune');
+  const release = hold(inst, 'prune');
   assert.equal(im.isSessionLive('sid-y'), true,
     'the kill->relaunch window must read live even with proc null — this is the internal-relaunch race 2026-0151 names');
-  inst.endRotation({ ok: true, comesUpIdle: true });
+  release();
   assert.equal(im.isSessionLive('sid-y'), false, 'once the rotation window closes, a still-dead proc reads not-live again');
 });
 

@@ -54,10 +54,10 @@ const switching = (i) => { i._modelSwitch = { from: 'a', to: 'b', fromBackend: '
 const HOLD = {
   unarmed: ['OVERAGE_STOPPED_UNARMED', (i) => { i._overageStoppedUnarmed = true; i._overageGate = () => ({ active: true, resetsAt: 1 }); }],
   rewind: ['SESSION_ROTATING', (i) => { hold(i, 'rewind'); }],
-  prune: ['SESSION_ROTATING', (i) => i._beginMutation('prune')],
+  prune: ['SESSION_ROTATING', (i) => { hold(i, 'prune'); }],
   switch: ['SESSION_SWITCHING_MODEL', switching],
   'rewind, process gone': ['SESSION_ROTATING', async (i) => { hold(i, 'rewind-replacing'); await i.kill({ graceMs: 50 }); }],
-  'prune, process gone': ['SESSION_ROTATING', async (i) => { i._beginMutation('prune'); await gone(i); }],
+  'prune, process gone': ['SESSION_ROTATING', async (i) => { hold(i, 'prune'); await i.kill({ graceMs: 50 }); }],
   'switch, process gone': ['SESSION_SWITCHING_MODEL', async (i) => { switching(i); await gone(i); }],
 };
 
