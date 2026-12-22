@@ -10,6 +10,8 @@
 // block PLUS one raw, UNESCAPED text block per body — far cheaper and more
 // legible for the consuming LLM than escaping the body into a JSON string.
 
+export type McpFormat = 'json' | 'text';
+
 // THE MCP RESULT BUDGET: the most text (summed `content[].text` length) one
 // tool result may carry. The Claude Code harness caps an MCP result at
 // MAX_MCP_OUTPUT_TOKENS (default 25,000 tokens); a result whose chars/4

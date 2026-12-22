@@ -13,7 +13,7 @@ import { hostPlatform, type PlatformCapabilities } from '../platform/index.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
 import { errMessage } from '../httpError.ts';
 import { jsonBody, type ServerCtx } from './shared.ts';
-import { errorBody } from './errors.ts';
+import { errorBody } from '../httpError.ts';
 import type { ServerRestartState } from '../../shared/wireRows.ts';
 import type { HealthFocus } from '../../shared/focus.ts';
 import type { UiMode } from '../../shared/uiMode.ts';

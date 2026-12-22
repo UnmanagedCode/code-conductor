@@ -12,11 +12,9 @@
 // GIT_OUTPUT_LIMIT_BYTES, HOOK_OUTPUT_CAP, MAX_FILE_BYTES, the bash timeouts) are
 // the same in both formats and stay in their own modules.
 
-import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET } from '../toolContent.ts';
+import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET, type McpFormat } from '../toolContent.ts';
 import { MSG_TEXT_CAP, TOOL_ARG_VALUE_CAP } from './messageReconstruction.ts';
 import { HUMAN_PROMPT_QUOTE_MAX_CHARS, HUMAN_PROMPT_QUOTE_MAX_COUNT } from '../promptAuthor.ts';
-
-export type McpFormat = 'json' | 'text';
 
 // Text-format caps that have a name of their own (the project_bash /
 // system_bash descriptions cite BASH_OUTPUT_CAP).

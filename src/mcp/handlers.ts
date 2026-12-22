@@ -47,9 +47,9 @@ import { getCatalog as getConductorConventionsCatalog, getSelection as getConduc
 import { isKnownFamily, isKnownTier, defaultVersion, familyOf, CLAUDE_BACKEND_ID } from '../modelVersions.ts';
 import { getTierBackend, resolveRoleBackend, isResolvableRole, backendsForModel, defaultSpawnBinding, getDefaultSpawnTier, getLandingRenewNudge } from '../appSettings.ts';
 import {
-  textPayload, textResult, dualResult, payloadChars,
+  textPayload, textResult, dualResult, payloadChars, type McpFormat,
 } from '../toolContent.ts';
-import { TEXT_LIMITS, type FormatLimits, type McpFormat } from './limits.ts';
+import { TEXT_LIMITS, type FormatLimits } from './limits.ts';
 import {
   renderProjects, renderWorktrees, renderSessions, renderSession,
   renderPlaybook,
@@ -60,7 +60,7 @@ import {
   hasPlanOrQuestions, ringTurnIndex, bondTrailingTurn, loadDiskSelection,
   type ReconMessage,
 } from './messageReconstruction.ts';
-import { loadPlaybooks, playbookSummary, playbookDetail, legalMovesFrom, decide, missingPlaybookCause, type Playbook } from '../playbooks.ts';
+import { loadPlaybooks, playbookDetail, legalMovesFrom, decide, missingPlaybookCause, type Playbook } from '../playbooks.ts';
 import { runMembers, playbookBinding, type Projection } from '../playbookState.ts';
 import { conductProjectPath, isConductorInstance } from '../conduct.ts';
 import { isDeadStatus } from '../instanceStatus.ts';
@@ -481,19 +481,6 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
 // Every one of them is read-only in the strong sense: a fresh install with no
 // event log answers with empty state and creates no file (see
 // PlaybookGate.readProjection).
-
-export async function listPlaybooks() {
-  const { playbooks, errors } = await loadPlaybooks();
-  return {
-    playbooks: [...playbooks.values()].map(pb => ({
-      ...playbookSummary(pb),
-      ...(pb.plugin !== undefined && { plugin: pb.plugin }),
-    })),
-    // Load-time rejections. Without this a hand-authored definition that fails
-    // validation is simply absent, with no way to find out why.
-    errors,
-  };
-}
 
 export async function describePlaybook({ id }: { id: string }) {
   const { playbooks } = await loadPlaybooks();

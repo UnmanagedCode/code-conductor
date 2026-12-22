@@ -25,7 +25,6 @@ export const ADAPTERS = {
 };
 
 const GATE_TYPE = 'the type of the gate server.ts passes in; nothing is loaded';
-const HELPER = 'a shared helper that lives in an adapter';
 
 // '<importer> -> <target> (<kind>)': why it is still allowed. May only shrink.
 export const EXCEPTIONS = {
@@ -37,9 +36,6 @@ export const EXCEPTIONS = {
   'src/routes/instanceHooks.ts -> src/mcp/playbookGate.ts (type)': GATE_TYPE,
   'src/routes/instances.ts -> src/mcp/playbookGate.ts (type)': GATE_TYPE,
   'src/routes/projects.ts -> src/mcp/handlers.ts (static)': 'createProject / adoptProject have no shared home',
-  'src/hostTerminal.ts -> src/routes/errors.ts (static)': HELPER,
-  'src/plugins/mcpBridge.ts -> src/mcp/limits.ts (type)': HELPER,
-  'src/routes/conventions.ts -> src/mcp/handlers.ts (static)': HELPER,
 };
 
 export const under = (file, entry) => (entry.endsWith('/') ? file.startsWith(entry) : file === entry);

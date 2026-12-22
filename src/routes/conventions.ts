@@ -1,13 +1,10 @@
 import express from 'express';
-import { PLAYBOOK_ENFORCEMENT_MODES, DEFAULT_PLAYBOOK_ID } from '../playbooks.ts';
+import { PLAYBOOK_ENFORCEMENT_MODES, DEFAULT_PLAYBOOK_ID, listPlaybooks } from '../playbooks.ts';
 import { getCatalog as getProjectConventionsCatalog, addCustomConvention as addProjectConvention, updateCustomConvention as updateProjectConvention, deleteCustomConvention as deleteProjectConvention } from '../projectConventions.ts';
 import { regenerateAllProjectConventions } from '../projectClaudeMd.ts';
 import {
   CORE_META as CONDUCT_CORE_META, getCatalog as getConductorConventionsCatalog, getSelection as getConductorSelection, setSelection as setConductorSelection, addCustomConvention as addConductorConvention, updateCustomConvention as updateConductorConvention, deleteCustomConvention as deleteConductorConvention, getDefaultPlaybookSelection, defaultPlaybookMissing, setDefaultPlaybook, getDefaultPlaybookEnforcement, setDefaultPlaybookEnforcement, type DefaultPlaybookSelection,
 } from '../conductorConventions.ts';
-// `listPlaybooks` is the catalog read the Settings picker lists, imported
-// rather than reimplemented per surface.
-import { listPlaybooks } from '../mcp/handlers.ts';
 import {
   CORE_META as WORKSPACE_CORE_META, getCatalog as getWorkspaceConventionsCatalog, getSelection as getWorkspaceSelection, setSelection as setWorkspaceSelection, addCustomConvention as addWorkspaceConvention, updateCustomConvention as updateWorkspaceConvention, deleteCustomConvention as deleteWorkspaceConvention,
 } from '../workspaceConventions.ts';

@@ -21,7 +21,9 @@ import { DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS } from '../idleSubscriptions.ts';
 // conductor-triggered renewal sends carries the same text.
 import { RENEW_SUMMARY_TEMPLATE, RENEW_SESSION_TOOL } from '../sessionRenew.ts';
 import { TITLE_SCHEMA } from '../sessionTitles.ts';
-import { limitsFor, type FormatLimits, type McpFormat } from './limits.ts';
+import { limitsFor, type FormatLimits } from './limits.ts';
+import type { McpFormat } from '../toolContent.ts';
+import { listPlaybooks } from '../playbooks.ts';
 import { OUTPUT_SCHEMAS } from './outputSchemas.ts';
 import { runCode } from '../codeMode/runCode.ts';
 import type { CodeModeCtx } from '../codeMode/ctx.ts';
@@ -1038,7 +1040,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         '`<plugin-id>/<slug>`, with `plugin` naming the owner. Call describe_playbook for a graph.',
       inputSchema: { type: 'object', properties: {}, required: [] },
       audience: 'all',
-      handler: h.listPlaybooks,
+      handler: listPlaybooks,
       annotations: { readOnlyHint: true },
     },
     {

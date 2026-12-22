@@ -15,14 +15,14 @@
 
 import express from 'express';
 import { capableTools } from './tools.ts';
-import { isTextPayload, isTextResult, isDual, codeForStatus, MCP_RESULT_CHAR_BUDGET } from '../toolContent.ts';
+import { isTextPayload, isTextResult, isDual, codeForStatus, MCP_RESULT_CHAR_BUDGET, type McpFormat } from '../toolContent.ts';
 import { validateArgs } from '../argValidation.ts';
 import { SESSION_PREFIX_MIN } from '../instances.ts';
 import { validateProjectRef } from '../projects.ts';
 import type { PlaybookGate } from './playbookGate.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
 import { hostPlatform, type PlatformCapabilities } from '../platform/index.ts';
-import { TEXT_LIMITS, JSON_ECHO_CAP, JSON_LIMITS, limitsFor, type FormatLimits, type McpFormat } from './limits.ts';
+import { TEXT_LIMITS, JSON_ECHO_CAP, JSON_LIMITS, limitsFor, type FormatLimits } from './limits.ts';
 import { createCallStream } from './callStream.ts';
 import { createRunRegistry, type RunOutcome } from '../codeMode/runs.ts';
 import { RUN_TOKEN_HEADER } from '../codeMode/runtimeApi.ts';

@@ -29,9 +29,8 @@
 // Any other body is PLUGIN_REPLY_INVALID (HTTP-500-coded, logged).
 import { httpError } from '../httpError.ts';
 import { humanizeDuration } from '../duration.ts';
-import { textPayload, textResult } from '../toolContent.ts';
+import { textPayload, textResult, type McpFormat } from '../toolContent.ts';
 import { validate } from '../jsonSchemaSubset.ts';
-import type { McpFormat } from '../mcp/limits.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
 import type { ResolvedPluginMcp } from './manifest.ts';
 import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudience.ts';

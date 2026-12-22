@@ -26,3 +26,11 @@ export function errMessage(e: unknown): string {
   }
   return 'internal error';
 }
+
+// A thrown error's `code` reaches the body only on a deliberate refusal — one that
+// carries a `statusCode` (httpError, systemRefusal); a raw fs/OS errno stays internal.
+export function errorBody(err: unknown): { error: string; code?: string } {
+  const e = err as { statusCode?: unknown; code?: unknown } | null;
+  const code = e && typeof e === 'object' && typeof e.statusCode === 'number' && typeof e.code === 'string' ? e.code : undefined;
+  return { error: errMessage(err), ...(code !== undefined ? { code } : {}) };
+}

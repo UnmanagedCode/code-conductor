@@ -1093,6 +1093,19 @@ function pluginIdOfPlaybook(id: string): string | null {
   return i > 0 ? id.slice(0, i) : null;
 }
 
+export async function listPlaybooks() {
+  const { playbooks, errors } = await loadPlaybooks();
+  return {
+    playbooks: [...playbooks.values()].map(pb => ({
+      ...playbookSummary(pb),
+      ...(pb.plugin !== undefined && { plugin: pb.plugin }),
+    })),
+    // Load-time rejections. Without this a hand-authored definition that fails
+    // validation is simply absent, with no way to find out why.
+    errors,
+  };
+}
+
 // Why a playbook a binding names is not loaded, and what restores it — the one
 // wording every "no longer loaded" surface splices in. For a plugin id the
 // cause is NOT asserted: the reason builders see only the loaded map, which
