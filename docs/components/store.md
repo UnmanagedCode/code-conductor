@@ -11,6 +11,7 @@ Project resolution, the session store, the conductor and conventions modules, an
 FS ops on `<projectsRoot>/`; the store-root helpers (`projectsRoot`, `orchStoreRoot`, `projectStoreDir`, `localWorktreesRoot`, `pluginsRoot`), the record reader (`readProjectRecord`, `validateName`, the record types), the registry and project lifecycle (both below) live in `src/storeRoot.ts`, `src/projectRecord.ts`, `src/projectRegistry.ts` and `src/projectLifecycle.ts`, which `projects.ts` re-exports, while `projects.ts` owns transcript-path resolution (`claudeProjectsRoot`, `remoteConfigDir`, `transcriptRoot`, `encodeCwd`) and session listing and location.
 
 **`src/projectRegistry.ts`** holds the registry: resolution (`resolveProjectDir`, `getProject`, `tryResolveProject`, `placementToken`, `validateProjectRef`), the store-derived listing (`listProjects`, `findSelfProject`, `projectsBySystem`), the record writers (`registerProject`, `writeProjectMeta`, `writeProjectRecord`) and the workspace registry in `<store>/workspaces.json` (`listWorkspaces`, `summarizeWorkspaces`, `addWorkspace`, `removeWorkspace`, `renameWorkspace`, `setProjectWorkspace`).
+`workspaces.json` is an uncached [`jsonDocument`](#srcjsondocumentts) written through `updateWorkspaces`: saves are queued, an empty list deletes the file, and a damaged file (bad JSON, or no `workspaces` array) stays in place, reading as empty, until a save replaces it. An unreadable one refuses `STORE_UNREADABLE`; `removeWorkspace` and `renameWorkspace` check that before rewriting any member record, and `setProjectWorkspace` still assigns the project and warns.
 It must never import `projects.ts`: `src/projectLifecycle.ts` imports `heldNameReason`, `projectKeyCollisionReason` and `writeProjectRecord` from it, and those three are not re-exported.
 Its `systems/transcriptKey.ts` import stays lazy, because that module statically imports `projects.ts`.
 
@@ -179,14 +180,36 @@ the reader of the session store's spawn-time facts (`parent` / `project` / `work
 
 `spawnedChildren(doc, publicId)` lists the direct children (records whose `parent` is it and that carry a `project`, with their `worktree`); `spawnedSessionRows` (`src/projects.ts`) turns them into rows behind `GET /api/sessions/:sid/workers`.
 
+## `src/jsonDocument.ts`
+
+`jsonDocument({file, empty, parse, serialize, cached})` — one JSON file cc owns, behind `read()` (synchronous, never throws) and `mutate(change)` (answers `{result, changed}`). `parse` returning null means "not this kind of document"; `serialize` returning null means the file should not exist.
+
+"Damaged" is bad JSON, an empty file, or `parse` → null. "Aside" is a rename to `<file>.corrupt-<ms>` (never deleted).
+
+| File state | `read()` | `mutate()` |
+|---|---|---|
+| Absent (`ENOENT`) | `empty()` | proceeds from `empty()` |
+| Valid | the document | proceeds from the document |
+| Damaged, `cached` | moved aside on load, warns, `empty()` | same load, then proceeds from `empty()` |
+| Damaged, uncached | warns, `empty()`; the file is not touched | proceeds from `empty()`; the file is moved aside only when a changed document is about to replace it |
+| Unreadable: any other read error, or a `cached` document whose move aside failed | warns, `empty()` | rejects `STORE_UNREADABLE` (503); `change` is not called |
+
+- **A damaged file is moved aside when cc stops looking at it.** An uncached document is re-read on every use, so a hand edit (or a correction of one) is picked up in place; a cached one is never re-read, so it moves at once. A save that lands during a hand edit of an uncached file moves the partial file aside, where the rest of the edit lands too.
+- **A failed write puts the moved file back** under its own name, and the save rejects with the write's error. It never overwrites a file that has appeared there; if it cannot put the file back, it stays aside and the log says where.
+- **Caching** — `cached` keeps the document per path (a test swapping `PROJECTS_ROOT` reads its own file); it is shared and read-only for callers. Unreadable is never cached, so it recovers without a restart.
+- **Warnings** — one per failure streak (same file and message); a successful or absent read ends it.
+- **Saves** — one at a time on an in-process promise chain, on a `structuredClone`; one server per projects root, so no cross-process lock. A throw from `change` writes and moves nothing; a failed write leaves the cache.
+- **A save that changes nothing writes nothing.** For a `cached` document that is judged against the copy in memory, so such a save does not restore a file deleted or edited by hand while the server runs.
+- **Never await a `mutate` of the same document from inside `change`** — `change` is synchronous.
+
 ## `src/topics.ts`
 
 The conductor topics store, `<store>/topics.json` (shape in [architecture.md → On-disk state](../architecture.md#on-disk-state)); REST in [rest.md → Topics](../protocol/rest.md#topics), routes in `src/routes/topics.ts` (`mountTopics`), feature in [features/topics.md](../features/topics.md).
 
-- **Reads** — `readTopics()` answers a copy from a cache seeded by one synchronous read, keyed by the file path (a test swapping `PROJECTS_ROOT` reads its own file). A missing file is the empty document.
-- **Corrupt file** — a file that is not a topics document is renamed to `topics.json.corrupt-<ms>` (never deleted), `console.warn`ed, and the store starts empty.
+- **Reads** — `readTopics()` answers a copy of a cached [`jsonDocument`](#srcjsondocumentts). A missing file is the empty document; an unreadable one reads as empty.
+- **Corrupt file** — a file that is not a topics document is moved aside on load and the store starts empty.
 - **Normalised on read** — a member naming an unlisted topic reads as Other; an Other, unparked member is dropped (absent means Other, unparked).
-- **Writes** — one at a time on an in-process promise chain, each an atomic `writeFileAtomic`; one server per projects root, so no cross-process lock. A mutation that throws writes nothing; one that changes nothing writes nothing and signals nothing.
+- **Writes** — through [`jsonDocument`](#srcjsondocumentts): a mutation that throws writes nothing; one that changes nothing writes nothing and signals nothing.
 - **Signal** — `onTopicsChanged(fn)` listeners fire once per landed write; `src/wsHub.ts` turns that into the `{t:'topics'}` broadcast.
 - **Topic mutations** — `createTopic` (id `t_` + 8 random-uuid characters, appended last), `updateTopic`, `deleteTopic` → `{moved}` (its members move to Other, parked flags kept), `reorderTopics` (a permutation of the current ids). Names go through `normalizeTopicName` (`shared/topics.ts`) and are unique case-insensitively; colours must be in `TOPIC_COLOR_IDS`. Refusal codes: `TOPIC_NAME_INVALID`, `TOPIC_NAME_TAKEN`, `TOPIC_COLOR_UNKNOWN`, `TOPIC_NOT_FOUND`, `TOPIC_ORDER_MISMATCH`.
 - **Membership** — `setTopicMember(sid, {topic?, parked?})` (an omitted field keeps its value; answers the member, or null once Other and unparked). Who may be a member (a top-level conductor) is the route's check, and `POST /api/instances`' `topic` check is `src/spawnRequest.ts`'s.
@@ -230,6 +253,7 @@ Imported by `src/routes/conventions.ts` and `src/mcp/handlers.ts` for the select
 
 the shared SELECTION collaborator sitting on top of a `FragmentCatalog`: which of its entries are enabled, and what a submitted checkbox set persists.
 `createSelectionStore({catalog, seeds, noun, derive?})` → `getSelection`/`setSelection`/`deleteCustom`; `disabledOf(state)` → `Set<string>` is exported for the conductor scope's `derive`.
+`setSelection` and `deleteCustom` compute `disabled` inside `patchState`, from the stored state at the time of the write, so a custom-entry save made meanwhile survives.
 **The persisted state is a DENY-list `state.disabled`, never an allow-list**: a slug added to a `SEED_CONVENTIONS` array reaches every install, fresh or existing, with no migration — the allow-list it replaced needed one per added seed (`migrations/0015-…`, `migrations/0029-…`) because any store that had ever saved a selection froze the set it was written with.
 Owns, once: the base read (`seeds ∪ catalog.customSlugsOf(state) − state.disabled`, in seed-then-custom order — so the effective selection never echoes the order a save submitted, and the composed document's section order is a property of `SEED_CONVENTIONS` alone), `setSelection`'s array guard (`400 'enabled must be an array of slug strings'`) and unknown-slug loop (`400 unknown <noun> slug '<slug>'`), the submitted-set → `disabled` diff (for every slug the LIVE catalog can see: checked clears its off-switch, unchecked records one — a slug the catalog cannot see, e.g. an unreachable or disabled plugin's convention, keeps its off-state, so an off-switch survives disable→re-enable), and the delete-prunes-it-from-`disabled` rule (so a re-created custom of the same slug is not silently OFF).
 The two 400 messages and the `setSelection(enabled)` parameter still say `enabled`: the **wire** payload is an allow-list of what the user ticked (`{enabled:[…]}`, unchanged — see [protocol/rest-settings.md](../protocol/rest-settings.md)), and only the persisted representation is inverted.
@@ -258,7 +282,8 @@ shared helper backing all three convention systems (`projectConventions.ts`, `co
 The cost this buys off, measured over 1000 iterations with a warm page cache and the reads issued under `Promise.all` as `getCatalog()` issues them: **0.13 ms** per workspace composition (core + 6 seeds), **0.21 ms** per conductor composition (core + footer + 9 seeds), **0.43 ms** for all 22 fragments of the three scopes (42 KB total) — against a conductor spawn launching a `claude` subprocess, and a regeneration sweep doing one read + one write per project through that project's `System`.
 `tests/fragment-catalog.test.mjs` and `tests/fragment-freshness.test.mjs` pin it.
 `createFragmentCatalog({seeds, seedDir, seedExt?, skillParts?, scaffolds?, storeFile, noun, extraProvider?})` (`seedDir` a path or a function read per call; `skillParts: true` splits each seed body and each custom body, and validates a custom marker at `addCustom`/`updateCustom` — [Convention skill parts](playbooks.md#convention-skill-parts); `scaffolds: true`, passed by `projectConventions.ts` only, lets a custom record carry `scaffold` — any other catalog refuses a non-empty one with 400).
-A custom entry carries `source` (its body as stored), `scaffold?` and `skillError?`; `validateFields` requires name and description always and a body unless a non-empty scaffold is given → `getCatalog`/`addCustom`/`updateCustom`/`deleteCustom` (validation with `statusCode` 400/404/409, seeds reject mutation), `compose(slugs)` (`'\n'+bodies.join('\n\n')+'\n'`, unknown slug → 400), and `readState`/`patchState` (arbitrary sibling keys on the same store JSON, preserving `rules` — used by the conductor/workspace scopes for `enabled`).
+A custom entry carries `source` (its body as stored), `scaffold?` and `skillError?`; `validateFields` requires name and description always and a body unless a non-empty scaffold is given → `getCatalog`/`addCustom`/`updateCustom`/`deleteCustom` (validation with `statusCode` 400/404/409, seeds reject mutation), `compose(slugs)` (`'\n'+bodies.join('\n\n')+'\n'`, unknown slug → 400), and `readState`/`patchState(change)` (arbitrary sibling keys on the same store JSON, preserving `rules` — `change` edits the stored state in place; used by the conductor/workspace scopes).
+The store is an uncached [`jsonDocument`](#srcjsondocumentts): re-read on every use, saves queued, and a damaged file stays in place (reading as empty) until a save replaces it. A store whose root is not an object is damaged.
 **`extraProvider`** is an optional `async () => [{slug,name,description,body,…}]` merged into `getCatalog()` after seeds+custom (`builtin:false`, read-only, bypasses the custom-store CRUD) — used by `projectConventions` and `conductorConventions` to fold in enabled plugins' convention fragments (slugs pre-namespaced by the provider), one per routed plugin-convention scope.
 A throwing provider degrades to no extra entries (warned).
 `getCatalog()` returns a `CatalogList` (`CatalogEntry[] & {degraded?:boolean}`) — `degraded` is set true when the provider threw, or when it returned successfully but flagged its own list incomplete (registry.ts's `conventions()` does this on a transient per-plugin resolution failure).

@@ -3,14 +3,17 @@
 // model; structured as a namespaced object so future settings groups slot in
 // without a schema migration.
 //
-// Reads are served from an in-memory cache (lazily seeded from disk with a
-// synchronous read — the file is tiny and the read paths, e.g. resolving the
-// whisper model in transcribe.ts, are not hot). Writes are atomic
-// (tmp → rename) and refresh the cache.
+// The file is a cached src/jsonDocument.ts document: reads are synchronous from
+// memory, saves run one at a time, a damaged file is moved aside and reads as
+// defaults, and an unreadable one refuses every save. A setter reads whatever
+// it decides on inside its updateSettings() change, so it never decides on a
+// document another save is about to replace; anything slow (a system probe)
+// runs outside it.
 
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { orchStoreRoot, projectsBySystem, writeFileAtomic } from './projects.ts';
+import { orchStoreRoot, projectsBySystem } from './projects.ts';
+import { jsonDocument } from './jsonDocument.ts';
+import { isRecord } from '../shared/basics.ts';
 import {
   CAPABILITY_TIERS, DEFAULT_TIER_BACKEND, isKnownTier, isKnownClaudeModel,
   ROLES, DEFAULT_ROLE_BINDING, isKnownRole, isKnownFamily, claudeContextWindowTokens,
@@ -58,31 +61,19 @@ interface StoredSettings {
   plugins?: { libraryDirs?: unknown; builtinLibrary?: unknown };
 }
 
-function settingsPath(): string {
-  return path.join(orchStoreRoot(), 'settings.json');
-}
+const store = jsonDocument<StoredSettings>({
+  file: () => path.join(orchStoreRoot(), 'settings.json'),
+  empty: () => ({}),
+  parse: raw => isRecord(raw) ? raw as StoredSettings : null,
+  serialize: doc => JSON.stringify(doc, null, 2),
+  cached: true,
+});
 
-let cache: StoredSettings | null = null;
-let cachedFor: string | null = null; // settingsPath() the cache was seeded from — guards test env swaps
+const loadSync = (): StoredSettings => store.read();
 
-function loadSync(): StoredSettings {
-  const p = settingsPath();
-  if (cache !== null && cachedFor === p) return cache;
-  try {
-    const obj: unknown = JSON.parse(readFileSync(p, 'utf8'));
-    cache = (typeof obj === 'object' && obj !== null ? obj : {}) as StoredSettings;
-  } catch {
-    cache = {};
-  }
-  cachedFor = p;
-  return cache;
-}
-
-async function writeSettings(next: StoredSettings): Promise<void> {
-  const p = settingsPath();
-  await writeFileAtomic(p, JSON.stringify(next, null, 2));
-  cache = next;
-  cachedFor = p;
+// `change` edits `draft`; see src/jsonDocument.ts for when it runs.
+async function updateSettings<R>(change: (draft: StoredSettings) => R): Promise<R> {
+  return (await store.mutate(change)).result;
 }
 
 export function getTranscribeModel(): string | null {
@@ -92,9 +83,7 @@ export function getTranscribeModel(): string | null {
 }
 
 export async function setTranscribeModel(name: string): Promise<string> {
-  const cur = loadSync();
-  const next = { ...cur, transcribe: { ...(cur.transcribe || {}), model: name } };
-  await writeSettings(next);
+  await updateSettings(d => { d.transcribe = { ...(d.transcribe || {}), model: name }; });
   return name;
 }
 
@@ -112,9 +101,7 @@ export function getTtsEnabled(): boolean {
 }
 
 export async function setTtsEnabled(enabled: unknown): Promise<boolean> {
-  const cur = loadSync();
-  const next = { ...cur, tts: { ...(cur.tts || {}), enabled: !!enabled } };
-  await writeSettings(next);
+  await updateSettings(d => { d.tts = { ...(d.tts || {}), enabled: !!enabled }; });
   return !!enabled;
 }
 
@@ -125,9 +112,7 @@ export function getTtsVoice(): string | null {
 }
 
 export async function setTtsVoice(name: string): Promise<string> {
-  const cur = loadSync();
-  const next = { ...cur, tts: { ...(cur.tts || {}), voice: name } };
-  await writeSettings(next);
+  await updateSettings(d => { d.tts = { ...(d.tts || {}), voice: name }; });
   return name;
 }
 
@@ -140,9 +125,7 @@ export function getTtsRate(): number {
 export async function setTtsRate(rate: unknown): Promise<number> {
   const n = Number(rate);
   const clamped = Number.isFinite(n) ? Math.min(TTS_RATE_MAX, Math.max(TTS_RATE_MIN, n)) : 1.0;
-  const cur = loadSync();
-  const next = { ...cur, tts: { ...(cur.tts || {}), rate: clamped } };
-  await writeSettings(next);
+  await updateSettings(d => { d.tts = { ...(d.tts || {}), rate: clamped }; });
   return clamped;
 }
 
@@ -163,9 +146,7 @@ export function getOnOverageAction(): OnOverageAction {
 
 export async function setOnOverageAction(action: unknown): Promise<OnOverageAction> {
   const val = typeof action === 'string' && VALID_ON_OVERAGE.includes(action) ? action as OnOverageAction : 'none';
-  const cur = loadSync();
-  const models = { ...(cur.models || {}), onOverage: val };
-  await writeSettings({ ...cur, models });
+  await updateSettings(d => { d.models = { ...(d.models || {}), onOverage: val }; });
   return val;
 }
 
@@ -178,9 +159,7 @@ export function getDebugByDefault(): boolean {
 }
 
 export async function setDebugByDefault(enabled: unknown): Promise<boolean> {
-  const cur = loadSync();
-  const next = { ...cur, spawn: { ...(cur.spawn || {}), debugByDefault: !!enabled } };
-  await writeSettings(next);
+  await updateSettings(d => { d.spawn = { ...(d.spawn || {}), debugByDefault: !!enabled }; });
   return !!enabled;
 }
 
@@ -190,8 +169,7 @@ export async function setDebugByDefault(enabled: unknown): Promise<boolean> {
 export function getTaskToolsEnabled(): boolean { return Boolean(loadSync().spawn?.taskTools); }
 
 export async function setTaskToolsEnabled(enabled: unknown): Promise<boolean> {
-  const cur = loadSync();
-  await writeSettings({ ...cur, spawn: { ...(cur.spawn || {}), taskTools: !!enabled } });
+  await updateSettings(d => { d.spawn = { ...(d.spawn || {}), taskTools: !!enabled }; });
   return !!enabled;
 }
 
@@ -238,11 +216,12 @@ export async function setAutoBackground(patch: unknown): Promise<AutoBackground>
   const err = autoBackgroundPatchError(patch);
   if (err) throw new Error(err);
   const { enabled, thresholdMs } = patch as { enabled?: boolean; thresholdMs?: number };
-  const cur = loadSync();
-  const spawn = { ...(cur.spawn || {}) };
-  if (enabled !== undefined) spawn.autoBackground = enabled;
-  if (thresholdMs !== undefined) spawn.autoBackgroundMs = thresholdMs;
-  await writeSettings({ ...cur, spawn });
+  await updateSettings(d => {
+    const spawn = { ...(d.spawn || {}) };
+    if (enabled !== undefined) spawn.autoBackground = enabled;
+    if (thresholdMs !== undefined) spawn.autoBackgroundMs = thresholdMs;
+    d.spawn = spawn;
+  });
   return getAutoBackground();
 }
 
@@ -294,29 +273,29 @@ export function getEnabledTiers(): Record<string, boolean> {
 // Disable/enable one tier. Guards against disabling the last enabled tier.
 // Auto-reassigns defaultTier when the disabled tier is the current default.
 export async function setTierEnabled(tier: TierName, enabled: unknown): Promise<{ enabledTiers: Record<string, boolean>; defaultSpawnTier: string }> {
-  const cur = loadSync();
-  const current = getEnabledTiers();
+  return updateSettings(d => {
+    const current = getEnabledTiers();
 
-  if (!enabled) {
-    const remaining = CAPABILITY_TIERS.filter(t => t.tier !== tier && current[t.tier] !== false);
-    if (remaining.length === 0) {
-      throw httpError(400, 'cannot disable the last enabled tier');
+    if (!enabled) {
+      const remaining = CAPABILITY_TIERS.filter(t => t.tier !== tier && current[t.tier] !== false);
+      if (remaining.length === 0) {
+        throw httpError(400, 'cannot disable the last enabled tier');
+      }
     }
-  }
 
-  const nextEnabled = { ...current, [tier]: !!enabled };
+    const nextEnabled = { ...current, [tier]: !!enabled };
 
-  let nextDefault = typeof cur.models?.defaultTier === 'string' ? cur.models.defaultTier : DEFAULT_SPAWN_TIER;
-  if (!enabled && nextDefault === tier) {
-    // Deliberate fallback-preference order (NOT the CAPABILITY_TIERS catalog
-    // order) — mirrored client-side in defaultSpawnTier()
-    // (web/src/features/dialogs/SpawnDialog.tsx).
-    nextDefault = ['balanced', 'fast', 'powerful', 'frontier'].find(t => t !== tier && nextEnabled[t] !== false) ?? 'balanced';
-  }
+    let nextDefault = typeof d.models?.defaultTier === 'string' ? d.models.defaultTier : DEFAULT_SPAWN_TIER;
+    if (!enabled && nextDefault === tier) {
+      // Deliberate fallback-preference order (NOT the CAPABILITY_TIERS catalog
+      // order) — mirrored client-side in defaultSpawnTier()
+      // (web/src/features/dialogs/SpawnDialog.tsx).
+      nextDefault = ['balanced', 'fast', 'powerful', 'frontier'].find(t => t !== tier && nextEnabled[t] !== false) ?? 'balanced';
+    }
 
-  const models = { ...(cur.models || {}), enabledTiers: nextEnabled, defaultTier: nextDefault };
-  await writeSettings({ ...cur, models });
-  return { enabledTiers: nextEnabled, defaultSpawnTier: nextDefault };
+    d.models = { ...(d.models || {}), enabledTiers: nextEnabled, defaultTier: nextDefault };
+    return { enabledTiers: nextEnabled, defaultSpawnTier: nextDefault };
+  });
 }
 
 // Models group: default spawn tier. Controls which model card is
@@ -329,9 +308,7 @@ export function getDefaultSpawnTier(): TierName {
 
 export async function setDefaultSpawnTier(tier: unknown): Promise<TierName> {
   const val = typeof tier === 'string' && isKnownTier(tier) ? tier as TierName : DEFAULT_SPAWN_TIER;
-  const cur = loadSync();
-  const next = { ...cur, models: { ...(cur.models || {}), defaultTier: val } };
-  await writeSettings(next);
+  await updateSettings(d => { d.models = { ...(d.models || {}), defaultTier: val }; });
   return val;
 }
 
@@ -433,10 +410,8 @@ function validateBackendFields(
 
 // Persist only the user's rows — managed rows are fully code-authoritative
 // (id/label/template/env), so they are never stored.
-async function writeBackends(list: Array<Record<string, unknown>>): Promise<void> {
-  const cur = loadSync();
-  const next = { ...cur, models: { ...(cur.models || {}), backends: list } };
-  await writeSettings(next);
+function putBackends(draft: StoredSettings, list: Array<Record<string, unknown>>): void {
+  draft.models = { ...(draft.models || {}), backends: list };
 }
 
 function storedBackends(): Array<Record<string, unknown>> {
@@ -458,13 +433,15 @@ export async function addBackend(input: { id?: unknown; label?: unknown; templat
   if (!isSlug(cleanId)) {
     throw httpError(400, `id must match ${SLUG_RE.source} (max ${SLUG_MAX} chars)`);
   }
-  if (isKnownBackend(cleanId)) {
-    throw httpError(409, `backend '${cleanId}' already exists`);
-  }
-  const fields = validateBackendFields({ label, template, env }, { requireTemplate: true });
-  const entry = { id: cleanId, ...fields };
-  await writeBackends([...storedBackends(), entry]);
-  return { ...entry, managed: false };
+  return updateSettings(d => {
+    if (isKnownBackend(cleanId)) {
+      throw httpError(409, `backend '${cleanId}' already exists`);
+    }
+    const fields = validateBackendFields({ label, template, env }, { requireTemplate: true });
+    const entry = { id: cleanId, ...fields };
+    putBackends(d, [...storedBackends(), entry]);
+    return { ...entry, managed: false };
+  });
 }
 
 // Managed rows are fully read-only — their label/template/env are all owned by
@@ -473,21 +450,22 @@ export async function updateBackend(
   id: string,
   { label, template, env }: { label?: unknown; template?: unknown; env?: unknown } = {},
 ): Promise<BackendRecord | null> {
-  const existing = getBackend(id);
-  if (!existing) return null;
-  if (existing.managed) {
-    if (label !== undefined || template !== undefined || env !== undefined) {
-      throw httpError(400, `backend '${id}' is built in — its label, template, and env cannot be edited`);
+  await updateSettings(d => {
+    const existing = getBackend(id);
+    if (!existing) return;
+    if (existing.managed) {
+      if (label !== undefined || template !== undefined || env !== undefined) {
+        throw httpError(400, `backend '${id}' is built in — its label, template, and env cannot be edited`);
+      }
+      return; // no-op PATCH on a read-only row
     }
-    return getBackend(id); // no-op PATCH on a read-only row
-  }
-  const stored = storedBackends();
-  const fields = validateBackendFields({
-    label: label ?? existing.label,
-    template: template ?? existing.template,
-    env: env ?? existing.env,
-  }, { requireTemplate: true });
-  await writeBackends([...stored.filter(b => b.id !== id), { id, ...fields }]);
+    const fields = validateBackendFields({
+      label: label ?? existing.label,
+      template: template ?? existing.template,
+      env: env ?? existing.env,
+    }, { requireTemplate: true });
+    putBackends(d, [...storedBackends().filter(b => b.id !== id), { id, ...fields }]);
+  });
   return getBackend(id);
 }
 
@@ -522,24 +500,26 @@ function liveBackendUsage(): LiveBackendUsage[] {
 // Once nothing references it, any tier/role left pointing at one of its models
 // reverts through the normal dead-binding path (see getTierBackend).
 export async function removeBackend(id: string): Promise<boolean> {
-  const existing = getBackend(id);
-  if (!existing) return false;
-  if (existing.managed) {
-    throw httpError(400, `backend '${id}' is built in and cannot be removed`);
-  }
-  const bound = getCustomModels().filter(m => m.backend === id).map(m => m.model);
-  if (bound.length) {
-    throw httpError(409, `backend '${id}' still has custom models bound to it (${bound.join(', ')}) — remove them first`);
-  }
-  const live = liveBackendUsage().filter(u => u && u.backend === id).map(u => u.sessionId || '(unknown session)');
-  if (live.length) {
-    throw httpError(
-      409,
-      `backend '${id}' is still in use by ${live.length} open session${live.length === 1 ? '' : 's'} (${live.join(', ')}) — archive or delete ${live.length === 1 ? 'it' : 'them'} first (killing a session leaves it respawnable)`,
-    );
-  }
-  await writeBackends(storedBackends().filter(b => b.id !== id));
-  return true;
+  return updateSettings(d => {
+    const existing = getBackend(id);
+    if (!existing) return false;
+    if (existing.managed) {
+      throw httpError(400, `backend '${id}' is built in and cannot be removed`);
+    }
+    const bound = getCustomModels().filter(m => m.backend === id).map(m => m.model);
+    if (bound.length) {
+      throw httpError(409, `backend '${id}' still has custom models bound to it (${bound.join(', ')}) — remove them first`);
+    }
+    const live = liveBackendUsage().filter(u => u && u.backend === id).map(u => u.sessionId || '(unknown session)');
+    if (live.length) {
+      throw httpError(
+        409,
+        `backend '${id}' is still in use by ${live.length} open session${live.length === 1 ? '' : 's'} (${live.join(', ')}) — archive or delete ${live.length === 1 ? 'it' : 'them'} first (killing a session leaves it respawnable)`,
+      );
+    }
+    putBackends(d, storedBackends().filter(b => b.id !== id));
+    return true;
+  });
 }
 
 // ── System registry ──────────────────────────────────────────────────────
@@ -647,10 +627,8 @@ export function isKnownSystem(id: unknown): boolean {
 }
 
 // Persist only the user's rows — the managed row is code-authoritative.
-async function writeSystems(list: Array<Record<string, unknown>>): Promise<void> {
-  const cur = loadSync();
-  const next = { ...cur, systems: { ...(cur.systems || {}), registry: list } };
-  await writeSettings(next);
+function putSystems(draft: StoredSettings, list: Array<Record<string, unknown>>): void {
+  draft.systems = { ...(draft.systems || {}), registry: list };
 }
 
 function storedSystems(): Array<Record<string, unknown>> {
@@ -666,6 +644,8 @@ function storedSystems(): Array<Record<string, unknown>> {
   return out;
 }
 
+// A probe spawns the provider and may take seconds, so it runs between queued
+// steps, never inside one.
 export async function addSystem(
   input: { id?: unknown; label?: unknown; launch?: unknown; worktreesDir?: unknown } = {},
 ): Promise<SystemRecord> {
@@ -673,51 +653,63 @@ export async function addSystem(
   if (!isSlug(cleanId)) {
     throw httpError(400, `id must match ${SLUG_RE.source} (max ${SLUG_MAX} chars)`);
   }
-  if (isKnownSystem(cleanId)) {
-    throw httpError(409, `system '${cleanId}' already exists`);
-  }
+  const refuseHeld = () => {
+    if (isKnownSystem(cleanId)) throw httpError(409, `system '${cleanId}' already exists`);
+  };
+  // Also refuses an unreadable file before anything is spawned.
+  await updateSettings(refuseHeld);
   const label = String(input.label ?? '').trim();
   if (!label) throw httpError(400, 'label is required');
   const launch = validateLaunch(input.launch);
   const worktreesDir = validateWorktreesDir(input.worktreesDir);
   if (launch) await verifySystemLaunch(cleanId, launch);
-  await writeSystems([...storedSystems(), {
-    id: cleanId, label, ...(launch ? { launch } : {}), ...(worktreesDir ? { worktreesDir } : {}),
-  }]);
+  await updateSettings(d => {
+    refuseHeld();
+    putSystems(d, [...storedSystems(), {
+      id: cleanId, label, ...(launch ? { launch } : {}), ...(worktreesDir ? { worktreesDir } : {}),
+    }]);
+  });
   return { id: cleanId, label, managed: false, ...(launch ? { launch } : {}), ...(worktreesDir ? { worktreesDir } : {}) };
 }
 
 // The managed row has nothing editable: its id and label both come from code.
+// An omitted field keeps the row's value at the time of the write; an explicit
+// null clears `launch` or `worktreesDir`.
 export async function updateSystem(
   id: string,
   { label, launch, worktreesDir }: { label?: unknown; launch?: unknown; worktreesDir?: unknown } = {},
 ): Promise<SystemRecord | null> {
-  const existing = getSystem(id);
+  const existing = await updateSettings(() => getSystem(id));
   if (!existing) return null;
   if (existing.managed) {
     if (label !== undefined || launch !== undefined || worktreesDir !== undefined) {
       throw httpError(400, `system '${id}' is built in — it cannot be edited`);
     }
-    return getSystem(id); // no-op PATCH on a read-only row
+    return existing; // no-op PATCH on a read-only row
   }
-  const clean = label === undefined ? existing.label : String(label ?? '').trim();
-  if (!clean) throw httpError(400, 'label is required');
-  // An omitted `launch` keeps the current command; an explicit null clears it.
-  const next = launch === undefined ? (existing.launch ?? null) : validateLaunch(launch);
+  const newLabel = label === undefined ? undefined : String(label ?? '').trim();
+  if (newLabel === '') throw httpError(400, 'label is required');
+  const newLaunch = launch === undefined ? undefined : validateLaunch(launch);
+  const newWtDir = worktreesDir === undefined ? undefined : validateWorktreesDir(worktreesDir);
   // Re-probed only when the command CHANGES: an unrelated relabel of a system
   // that is currently down must not fail.
-  if (next && JSON.stringify(next) !== JSON.stringify(existing.launch ?? null)) {
-    await verifySystemLaunch(id, next);
+  if (newLaunch && JSON.stringify(newLaunch) !== JSON.stringify(existing.launch ?? null)) {
+    await verifySystemLaunch(id, newLaunch);
   }
-  // The live handle was built from the old command; a changed one must not keep
-  // being served by the process the old one started.
-  if (JSON.stringify(next) !== JSON.stringify(existing.launch ?? null)) disposeSystemHandle(id);
-  // An omitted `worktreesDir` keeps the current one; an explicit null clears it.
-  const nextWtDir = worktreesDir === undefined
-    ? (existing.worktreesDir ?? null) : validateWorktreesDir(worktreesDir);
-  await writeSystems([...storedSystems().filter(s => s.id !== id), {
-    id, label: clean, ...(next ? { launch: next } : {}), ...(nextWtDir ? { worktreesDir: nextWtDir } : {}),
-  }]);
+  let launchChanged = false;
+  await updateSettings(d => {
+    const row = getSystem(id);
+    if (!row) return;
+    const next = newLaunch === undefined ? (row.launch ?? null) : newLaunch;
+    const nextWtDir = newWtDir === undefined ? (row.worktreesDir ?? null) : newWtDir;
+    launchChanged = JSON.stringify(next) !== JSON.stringify(row.launch ?? null);
+    putSystems(d, [...storedSystems().filter(s => s.id !== id), {
+      id, label: newLabel ?? row.label, ...(next ? { launch: next } : {}), ...(nextWtDir ? { worktreesDir: nextWtDir } : {}),
+    }]);
+  });
+  // The live handle was built from the old command; once the new one is saved
+  // it must not keep being served by the process the old one started.
+  if (launchChanged) disposeSystemHandle(id);
   return getSystem(id);
 }
 
@@ -729,7 +721,7 @@ export async function updateSystem(
 // "referenced" (its projects carry no field) and `.conduct` is never counted
 // onto any system (it is pinned local ahead of its record).
 export async function removeSystem(id: string): Promise<boolean> {
-  const existing = getSystem(id);
+  const existing = await updateSettings(() => getSystem(id));
   if (!existing) return false;
   if (existing.managed) {
     throw httpError(400, `system '${id}' is built in and cannot be removed`);
@@ -744,8 +736,8 @@ export async function removeSystem(id: string): Promise<boolean> {
       `system '${id}' is still named by ${refs.length} project${refs.length === 1 ? '' : 's'} (${named.join(', ')}) — move or remove ${refs.length === 1 ? 'it' : 'them'} first`,
     );
   }
+  await updateSettings(d => { putSystems(d, storedSystems().filter(s => s.id !== id)); });
   disposeSystemHandle(id);
-  await writeSystems(storedSystems().filter(s => s.id !== id));
   return true;
 }
 
@@ -895,23 +887,23 @@ export async function addCustomModel(input: { label?: unknown; model?: unknown; 
   if (!cleanLabel || !cleanModel || !cleanBackend) {
     throw httpError(400, 'label, model, and backend are required');
   }
-  if (cleanBackend === CLAUDE_BACKEND_ID || !isKnownBackend(cleanBackend)) {
-    throw httpError(400, `backend '${cleanBackend}' is not a known custom-model backend — add it in Settings → Backends`);
-  }
-  const { label: validLabel, contextWindow: validWindow } = validateCustomModelFields({ label, contextWindow });
-  // Opt-out: only an explicit `false` from the caller turns steering off, so an
-  // omitted field stores `true` rather than leaving the row unflagged (an
-  // INPUT default — the stored shape always carries the boolean).
-  const entry = {
-    label: validLabel, model: cleanModel, backend: cleanBackend, contextWindow: validWindow,
-    midTurnSteering: midTurnSteering !== false,
-  };
-  const cur = loadSync();
-  // The (backend, model) pair is the identity — re-adding it updates that row in place.
-  const nextList = getCustomModels().filter(m => !(m.backend === cleanBackend && m.model === cleanModel)).concat([entry]);
-  const next = { ...cur, models: { ...(cur.models || {}), customModels: nextList } };
-  await writeSettings(next);
-  return entry;
+  return updateSettings(d => {
+    if (cleanBackend === CLAUDE_BACKEND_ID || !isKnownBackend(cleanBackend)) {
+      throw httpError(400, `backend '${cleanBackend}' is not a known custom-model backend — add it in Settings → Backends`);
+    }
+    const { label: validLabel, contextWindow: validWindow } = validateCustomModelFields({ label, contextWindow });
+    // Opt-out: only an explicit `false` from the caller turns steering off, so an
+    // omitted field stores `true` rather than leaving the row unflagged (an
+    // INPUT default — the stored shape always carries the boolean).
+    const entry = {
+      label: validLabel, model: cleanModel, backend: cleanBackend, contextWindow: validWindow,
+      midTurnSteering: midTurnSteering !== false,
+    };
+    // The (backend, model) pair is the identity — re-adding it updates that row in place.
+    const nextList = getCustomModels().filter(m => !(m.backend === cleanBackend && m.model === cleanModel)).concat([entry]);
+    d.models = { ...(d.models || {}), customModels: nextList };
+    return entry;
+  });
 }
 
 // Edit a custom model's label / contextWindow / midTurnSteering in place (the row
@@ -928,34 +920,35 @@ export async function updateCustomModel(
   if (input.backend !== undefined || input.model !== undefined) {
     throw httpError(400, "the (backend, model) pair is a custom model's identity and cannot be edited — remove it and add it again");
   }
-  const existing = getCustomModels();
-  const row = existing.find(m => m.backend === backend && m.model === model);
-  if (!row) return null;
-  const fields = validateCustomModelFields({
-    label: input.label ?? row.label,
-    contextWindow: input.contextWindow ?? row.contextWindow,
+  return updateSettings(d => {
+    const existing = getCustomModels();
+    const row = existing.find(m => m.backend === backend && m.model === model);
+    if (!row) return null;
+    const fields = validateCustomModelFields({
+      label: input.label ?? row.label,
+      contextWindow: input.contextWindow ?? row.contextWindow,
+    });
+    const entry = {
+      label: fields.label, model, backend, contextWindow: fields.contextWindow,
+      midTurnSteering: input.midTurnSteering === undefined ? row.midTurnSteering : input.midTurnSteering !== false,
+    };
+    const customModels = existing.map(m => (m.backend === backend && m.model === model ? entry : m));
+    d.models = { ...(d.models || {}), customModels };
+    return entry;
   });
-  const entry = {
-    label: fields.label, model, backend, contextWindow: fields.contextWindow,
-    midTurnSteering: input.midTurnSteering === undefined ? row.midTurnSteering : input.midTurnSteering !== false,
-  };
-  const cur = loadSync();
-  const customModels = existing.map(m => (m.backend === backend && m.model === model ? entry : m));
-  await writeSettings({ ...cur, models: { ...(cur.models || {}), customModels } });
-  return entry;
 }
 
 // Remove a custom model by its (backend, model) pair. Any tier still bound to it
 // falls back gracefully: getTierBackend's validation reverts the now-unknown
 // binding to the tier's default Claude backend on the next read.
 export async function removeCustomModel(backend: string, model: string): Promise<boolean> {
-  const cur = loadSync();
-  const existing = getCustomModels();
-  const nextList = existing.filter(m => !(m.backend === backend && m.model === model));
-  if (nextList.length === existing.length) return false;
-  const next = { ...cur, models: { ...(cur.models || {}), customModels: nextList } };
-  await writeSettings(next);
-  return true;
+  return updateSettings(d => {
+    const existing = getCustomModels();
+    const nextList = existing.filter(m => !(m.backend === backend && m.model === model));
+    if (nextList.length === existing.length) return false;
+    d.models = { ...(d.models || {}), customModels: nextList };
+    return true;
+  });
 }
 
 // True if a {backend, model} binding names a real, currently-available backend
@@ -998,14 +991,14 @@ export function defaultSpawnBinding(): BackendBinding {
 }
 
 export async function setTierBackend(tier: TierName, backend: unknown): Promise<Record<string, unknown>> {
-  if (!isKnownTier(tier) || !isKnownBinding(backend)) {
-    throw httpError(400, 'tierBackend must be {backend, model} naming a known backend + model');
-  }
-  const cur = loadSync();
-  const nextTierBackend: Record<string, unknown> = { ...(cur.models?.tierBackend || {}), [tier]: persistBinding(backend) };
-  const next = { ...cur, models: { ...(cur.models || {}), tierBackend: nextTierBackend } };
-  await writeSettings(next);
-  return nextTierBackend;
+  return updateSettings(d => {
+    if (!isKnownTier(tier) || !isKnownBinding(backend)) {
+      throw httpError(400, 'tierBackend must be {backend, model} naming a known backend + model');
+    }
+    const nextTierBackend: Record<string, unknown> = { ...(d.models?.tierBackend || {}), [tier]: persistBinding(backend) };
+    d.models = { ...(d.models || {}), tierBackend: nextTierBackend };
+    return nextTierBackend;
+  });
 }
 
 // Roles group: role → binding. A binding is EITHER a tier binding
@@ -1077,22 +1070,22 @@ export function effectiveRoleBinding(role: string): BackendBinding | TierBinding
 }
 
 export async function setRoleBinding(role: string, binding: BackendBinding | TierBinding): Promise<Record<string, unknown>> {
-  // Canonicalize to the stored name so a case-variant rebind updates the same
-  // roleBackend key rather than creating a duplicate. Plugin roles are included
-  // — a user override of a plugin role's manifest binding is persisted under
-  // its exact '<plugin-id>/<slug>' id and beats the manifest at resolve time.
-  const canonical = canonicalBuiltinRole(role) ?? canonicalCustomRole(role) ?? canonicalPluginRole(role);
-  if (!canonical || !isValidRoleBinding(binding)) {
-    throw httpError(400, 'roleBackend must name a built-in, custom, or plugin role and be a known tier binding {kind:"tier",tier} or a {backend,model} pair');
-  }
-  const stored = 'kind' in binding
-    ? { kind: 'tier', tier: binding.tier }
-    : persistBinding(binding);
-  const cur = loadSync();
-  const nextRoleBackend: Record<string, unknown> = { ...(cur.models?.roleBackend || {}), [canonical]: stored };
-  const next = { ...cur, models: { ...(cur.models || {}), roleBackend: nextRoleBackend } };
-  await writeSettings(next);
-  return nextRoleBackend;
+  return updateSettings(d => {
+    // Canonicalize to the stored name so a case-variant rebind updates the same
+    // roleBackend key rather than creating a duplicate. Plugin roles are included
+    // — a user override of a plugin role's manifest binding is persisted under
+    // its exact '<plugin-id>/<slug>' id and beats the manifest at resolve time.
+    const canonical = canonicalBuiltinRole(role) ?? canonicalCustomRole(role) ?? canonicalPluginRole(role);
+    if (!canonical || !isValidRoleBinding(binding)) {
+      throw httpError(400, 'roleBackend must name a built-in, custom, or plugin role and be a known tier binding {kind:"tier",tier} or a {backend,model} pair');
+    }
+    const stored = 'kind' in binding
+      ? { kind: 'tier', tier: binding.tier }
+      : persistBinding(binding);
+    const nextRoleBackend: Record<string, unknown> = { ...(d.models?.roleBackend || {}), [canonical]: stored };
+    d.models = { ...(d.models || {}), roleBackend: nextRoleBackend };
+    return nextRoleBackend;
+  });
 }
 
 // Resolve a role to a concrete {backend, model}. Takes the effective binding (a
@@ -1143,11 +1136,11 @@ export async function setTierEffort(tier: TierName, effort: unknown): Promise<Re
   if (!isKnownTier(tier) || !isKnownEffort(effort)) {
     throw httpError(400, `tierEffort must be a known capability tier and one of the effort levels (a tier has no '${INHERIT_EFFORT}')`);
   }
-  const cur = loadSync();
-  const nextTierEffort: Record<string, unknown> = { ...(cur.models?.tierEffort || {}), [tier]: effort };
-  const next = { ...cur, models: { ...(cur.models || {}), tierEffort: nextTierEffort } };
-  await writeSettings(next);
-  return nextTierEffort;
+  return updateSettings(d => {
+    const nextTierEffort: Record<string, unknown> = { ...(d.models?.tierEffort || {}), [tier]: effort };
+    d.models = { ...(d.models || {}), tierEffort: nextTierEffort };
+    return nextTierEffort;
+  });
 }
 
 // The role's STORED effort: an explicit level, or `inherit` (the default) meaning
@@ -1162,15 +1155,15 @@ export function getRoleEffort(role: string): EffortLevel | 'inherit' {
 }
 
 export async function setRoleEffort(role: string, effort: unknown): Promise<Record<string, unknown>> {
-  const canonical = canonicalBuiltinRole(role) ?? canonicalCustomRole(role) ?? canonicalPluginRole(role);
-  if (!canonical || !(effort === INHERIT_EFFORT || isKnownEffort(effort))) {
-    throw httpError(400, `roleEffort must name a built-in, custom, or plugin role and be '${INHERIT_EFFORT}' or one of the effort levels`);
-  }
-  const cur = loadSync();
-  const nextRoleEffort: Record<string, unknown> = { ...(cur.models?.roleEffort || {}), [canonical]: effort };
-  const next = { ...cur, models: { ...(cur.models || {}), roleEffort: nextRoleEffort } };
-  await writeSettings(next);
-  return nextRoleEffort;
+  return updateSettings(d => {
+    const canonical = canonicalBuiltinRole(role) ?? canonicalCustomRole(role) ?? canonicalPluginRole(role);
+    if (!canonical || !(effort === INHERIT_EFFORT || isKnownEffort(effort))) {
+      throw httpError(400, `roleEffort must name a built-in, custom, or plugin role and be '${INHERIT_EFFORT}' or one of the effort levels`);
+    }
+    const nextRoleEffort: Record<string, unknown> = { ...(d.models?.roleEffort || {}), [canonical]: effort };
+    d.models = { ...(d.models || {}), roleEffort: nextRoleEffort };
+    return nextRoleEffort;
+  });
 }
 
 // What `inherit` resolves to for this role RIGHT NOW: the effort of the tier the
@@ -1331,22 +1324,22 @@ export async function addCustomRole(input: { role?: unknown; binding?: unknown }
   if (isKnownTier(lc) || isKnownRole(lc) || isKnownFamily(lc)) {
     throw httpError(400, `name '${name}' collides with a built-in tier, role, or model family`);
   }
-  if (getCustomRoles().some(r => r.toLowerCase() === lc)) {
-    throw httpError(409, `role '${name}' already exists`);
-  }
-  const b = binding ?? { kind: 'tier', tier: 'powerful' };
-  if (!isValidRoleBinding(b)) {
-    throw httpError(400, 'binding must be a known tier binding {kind:"tier",tier} or a {backend,model} pair');
-  }
-  const stored = 'kind' in b ? { kind: 'tier', tier: b.tier } : persistBinding(b);
-  const cur = loadSync();
-  const models = {
-    ...(cur.models || {}),
-    customRoles: [...getCustomRoles(), name],
-    roleBackend: { ...(cur.models?.roleBackend || {}), [name]: stored },
-  };
-  await writeSettings({ ...cur, models });
-  return { role: name };
+  return updateSettings(d => {
+    if (getCustomRoles().some(r => r.toLowerCase() === lc)) {
+      throw httpError(409, `role '${name}' already exists`);
+    }
+    const b = binding ?? { kind: 'tier', tier: 'powerful' };
+    if (!isValidRoleBinding(b)) {
+      throw httpError(400, 'binding must be a known tier binding {kind:"tier",tier} or a {backend,model} pair');
+    }
+    const stored = 'kind' in b ? { kind: 'tier', tier: b.tier } : persistBinding(b);
+    d.models = {
+      ...(d.models || {}),
+      customRoles: [...getCustomRoles(), name],
+      roleBackend: { ...(d.models?.roleBackend || {}), [name]: stored },
+    };
+    return { role: name };
+  });
 }
 
 // Remove a custom role and BOTH of its axes — binding and default effort
@@ -1355,23 +1348,24 @@ export async function addCustomRole(input: { role?: unknown; binding?: unknown }
 // `Tester` starts on the default tier at `inherit`, so a stranded roleEffort
 // entry would spawn it at an effort nothing in the UI attributes to it.
 export async function removeCustomRole(role: string): Promise<boolean> {
-  const canonical = canonicalCustomRole(role);
-  if (canonical === undefined) return false;
-  const cur = loadSync();
-  const nextList = getCustomRoles().filter(r => r !== canonical);
-  const roleBackend: Record<string, unknown> = { ...(cur.models?.roleBackend || {}) };
-  delete roleBackend[canonical];
-  const models: Record<string, unknown> = { ...(cur.models || {}), customRoles: nextList, roleBackend };
-  // Guarded rather than unconditional: a store with no roleEffort key has nothing
-  // to strip, and materializing an empty map would write a setting the user never
-  // touched (the same principle migration 0025 states for a missing `models`).
-  if (cur.models?.roleEffort) {
-    const roleEffort = { ...cur.models.roleEffort };
-    delete roleEffort[canonical];
-    models.roleEffort = roleEffort;
-  }
-  await writeSettings({ ...cur, models });
-  return true;
+  return updateSettings(d => {
+    const canonical = canonicalCustomRole(role);
+    if (canonical === undefined) return false;
+    const nextList = getCustomRoles().filter(r => r !== canonical);
+    const roleBackend: Record<string, unknown> = { ...(d.models?.roleBackend || {}) };
+    delete roleBackend[canonical];
+    const models: NonNullable<StoredSettings['models']> = { ...(d.models || {}), customRoles: nextList, roleBackend };
+    // Guarded rather than unconditional: a store with no roleEffort key has nothing
+    // to strip, and materializing an empty map would write a setting the user never
+    // touched (the same principle migration 0025 states for a missing `models`).
+    if (d.models?.roleEffort) {
+      const roleEffort = { ...d.models.roleEffort };
+      delete roleEffort[canonical];
+      models.roleEffort = roleEffort;
+    }
+    d.models = models;
+    return true;
+  });
 }
 
 // Models group: conductor compact window override. When enabled, sets
@@ -1414,16 +1408,13 @@ export async function setConductorCompactWindow(input: { enabled: unknown; value
   const { enabled, value } = input;
   const n = Number(value);
   const snapped = snapCompactK(Number.isFinite(n) ? n : COMPACT_K_DEFAULT);
-  const cur  = loadSync();
-  const next = {
-    ...cur,
-    models: {
-      ...(cur.models || {}),
+  await updateSettings(d => {
+    d.models = {
+      ...(d.models || {}),
       conductorCompactWindowEnabled: !!enabled,
       conductorCompactWindowK:       snapped,
-    },
-  };
-  await writeSettings(next);
+    };
+  });
   return { enabled: !!enabled, value: snapped };
 }
 
@@ -1456,16 +1447,13 @@ export async function setConductorIdleNudge(input: { enabled: unknown; value: un
   const { enabled, value } = input;
   const n = Number(value);
   const snapped = snapIdleNudgeMinutes(Number.isFinite(n) ? n : IDLE_NUDGE_DEFAULT_MINUTES);
-  const cur  = loadSync();
-  const next = {
-    ...cur,
-    models: {
-      ...(cur.models || {}),
+  await updateSettings(d => {
+    d.models = {
+      ...(d.models || {}),
       conductorIdleNudgeEnabled: !!enabled,
       conductorIdleNudgeMinutes: snapped,
-    },
-  };
-  await writeSettings(next);
+    };
+  });
   return { enabled: !!enabled, value: snapped };
 }
 
@@ -1479,8 +1467,7 @@ export function getLandingRenewNudge(): boolean {
 }
 
 export async function setLandingRenewNudge(on: boolean): Promise<boolean> {
-  const cur  = loadSync();
-  await writeSettings({ ...cur, models: { ...(cur.models || {}), landingRenewNudgeEnabled: on } });
+  await updateSettings(d => { d.models = { ...(d.models || {}), landingRenewNudgeEnabled: on }; });
   return on;
 }
 
@@ -1536,16 +1523,13 @@ export async function setOverageThreshold(input: { enabled: unknown; value: unkn
   const { enabled, value } = input;
   const n = Number(value);
   const snapped = snapOveragePct(Number.isFinite(n) ? n : OVERAGE_PCT_DEFAULT);
-  const cur  = loadSync();
-  const next = {
-    ...cur,
-    models: {
-      ...(cur.models || {}),
+  await updateSettings(d => {
+    d.models = {
+      ...(d.models || {}),
       overageThresholdEnabled: !!enabled,
       overageThresholdPct:     snapped,
-    },
-  };
-  await writeSettings(next);
+    };
+  });
   return { enabled: !!enabled, value: snapped };
 }
 

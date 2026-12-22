@@ -98,11 +98,11 @@ test('compose joins bodies; empty → ""; unknown slug → 400', async () => {
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('patchState preserves rules; saveCustom preserves sibling state', async () => {
+test('patchState preserves rules; a custom save preserves sibling state', async () => {
   const { dir, catalog } = await mkFixture();
   try {
     await catalog.addCustom({ slug: 'baz', name: 'Baz', description: 'd', body: '## Baz' });
-    await catalog.patchState({ enabled: ['foo', 'baz'] });
+    await catalog.patchState(state => { state.enabled = ['foo', 'baz']; });
     // sibling key readable
     assert.deepEqual((await catalog.readState()).enabled, ['foo', 'baz']);
     // rules survived the patch
@@ -334,7 +334,7 @@ test('a stored scaffold survives the store round-trip through normalizeRules (ru
   const { dir, catalog, storeFile } = await mkScaffoldFixture();
   try {
     await catalog.addCustom({ slug: 'sc', name: 'S', description: 'd', body: '## S', scaffold: 'Keep me' });
-    await catalog.patchState({ enabled: ['foo'] });
+    await catalog.patchState(state => { state.enabled = ['foo']; });
     await catalog.addCustom({ slug: 'two', name: 'T', description: 'd', body: '## T' });
     const rules = JSON.parse(await fs.readFile(storeFile, 'utf8')).rules;
     assert.equal(rules.find(r => r.slug === 'sc').scaffold, 'Keep me');

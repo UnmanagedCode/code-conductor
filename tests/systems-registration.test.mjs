@@ -24,10 +24,12 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { freshProjectsRoot, rmrf } from './helpers.mjs';
-import { addSystem, updateSystem, removeSystem, getSystem, getSystems } from '../src/appSettings.ts';
+import { freshProjectsRoot, rmrf, waitFor } from './helpers.mjs';
+import {
+  addSystem, updateSystem, removeSystem, getSystem, getSystems, getTtsEnabled, setTtsEnabled,
+} from '../src/appSettings.ts';
 import { orchStoreRoot } from '../src/projects.ts';
-import { disposeSystemHandles, systemById, LOCAL_SYSTEM_ID } from '../src/systems/registry.ts';
+import { disposeSystemHandles, systemById, systemHandleGeneration, LOCAL_SYSTEM_ID } from '../src/systems/registry.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REFERENCE_PROVIDER = path.join(__dirname, '..', 'src', 'systems', 'referenceProvider.ts');
@@ -39,6 +41,27 @@ export function referenceLaunch(...flags) {
 }
 
 const settingsFile = () => path.join(orchStoreRoot(), 'settings.json');
+// A reachable provider whose handshake waits until the test releases it, so a
+// probe can be held open while other saves run.
+async function gatedLaunch(dir) {
+  const script = path.join(dir, 'gatedProvider.mjs');
+  const started = path.join(dir, 'probe-started');
+  const release = path.join(dir, 'probe-release');
+  await fs.writeFile(script, `
+    import { spawn } from 'node:child_process';
+    import { existsSync, writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(started)}, '');
+    while (!existsSync(${JSON.stringify(release)})) await new Promise(r => setTimeout(r, 10));
+    spawn(process.execPath, [${JSON.stringify(REFERENCE_PROVIDER)}], { stdio: 'inherit' })
+      .on('exit', () => process.exit(0));
+  `);
+  return {
+    launch: ['node', script],
+    probing: () => waitFor(() => fs.access(started).then(() => true, () => false)),
+    release: () => fs.writeFile(release, ''),
+  };
+}
+
 async function readSettings() {
   try { return JSON.parse(await fs.readFile(settingsFile(), 'utf8')); }
   catch (e) { if (e.code === 'ENOENT') return null; throw e; }
@@ -155,6 +178,45 @@ describe('a registry row that can reach its system', () => {
     const rec = await updateSystem('downbox', { label: 'Renamed' });
     assert.equal(rec.label, 'Renamed');
     assert.deepEqual(rec.launch, ['definitely-not-a-binary'], 'the command is kept, not re-verified');
+  });
+
+  // PINS: a save made while a probe is pending is not undone by the edit that
+  // was probing, and the probe does not hold other settings saves up.
+  test('saves made during a slow probe land and survive it', async () => {
+    await addSystem({ id: 'refbox', label: 'Reference', launch: referenceLaunch() });
+    const gate = await gatedLaunch(home);
+    const relaunch = updateSystem('refbox', { launch: gate.launch });
+    try {
+      await gate.probing();
+      await updateSystem('refbox', { label: 'Renamed' });
+      await setTtsEnabled(true);
+    } finally { await gate.release(); }
+    await relaunch;
+    assert.equal(getSystem('refbox').label, 'Renamed');
+    assert.deepEqual(getSystem('refbox').launch, gate.launch);
+    assert.equal(getTtsEnabled(), true);
+  });
+
+  // PINS: one id is one row, however the two registrations overlap.
+  test('two registrations of one id at once: one lands, one is a 409', async () => {
+    const add = () => addSystem({ id: 'dup', label: 'Dup', launch: referenceLaunch() });
+    const results = await Promise.allSettled([add(), add()]);
+    assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(results.find(r => r.status === 'rejected').reason.statusCode, 409);
+    assert.equal((await readSettings()).systems.registry.length, 1);
+  });
+
+  // PINS: the live handle is dropped only once a new command is saved.
+  test('a refused edit that also changes the command keeps the live handle', async () => {
+    await addSystem({ id: 'refbox', label: 'Reference', launch: referenceLaunch() });
+    const before = await systemById('refbox', null, 'x');
+    const generation = systemHandleGeneration();
+    await assert.rejects(
+      () => updateSystem('refbox', { launch: referenceLaunch('--name', 'other'), worktreesDir: 'relative' }),
+      (e) => e.statusCode === 400 && /absolute path/.test(e.message),
+    );
+    assert.equal(systemHandleGeneration(), generation);
+    assert.equal(await systemById('refbox', null, 'x'), before);
   });
 
   // PINS: launch shape validation is a 400, distinct from unreachability's 502.

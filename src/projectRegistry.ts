@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { httpError } from './httpError.ts';
+import { jsonDocument } from './jsonDocument.ts';
 import { markProjectsChanged, projectsOperation } from './projectsChanged.ts';
 import { orchStoreRoot } from './storeRoot.ts';
 import {
@@ -16,7 +17,7 @@ import { writeFileAtomic } from './systems/localSystem.ts';
 import type { System } from './systems/system.ts';
 import type { ProjectInfo } from '../shared/wireRows.ts';
 import { samePath } from './platform/index.ts';
-import { errCode, errMsg } from '../shared/basics.ts';
+import { errCode, errMsg, isRecord } from '../shared/basics.ts';
 
 // The conductor's own repo root — one level up from src/, unlike
 // DEFAULT_PROJECTS_ROOT (src/storeRoot.ts) which goes two levels up to the *parent* of
@@ -344,29 +345,24 @@ export async function registerProject(name: string, location: ProjectLocation): 
 // `project.workspace`; the registry is the union source so empty
 // workspaces survive the last member leaving.
 
-function workspacesFile(): string {
-  return path.join(orchStoreRoot(), 'workspaces.json');
-}
+const workspaceNames = (list: unknown[]): string[] =>
+  [...new Set(list.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+
+const workspacesStore = jsonDocument<{ workspaces: string[] }>({
+  file: () => path.join(orchStoreRoot(), 'workspaces.json'),
+  empty: () => ({ workspaces: [] }),
+  parse: raw => isRecord(raw) && Array.isArray(raw.workspaces) ? { workspaces: workspaceNames(raw.workspaces) } : null,
+  // No names, no file.
+  serialize: doc => {
+    const workspaces = workspaceNames(doc.workspaces);
+    return workspaces.length === 0 ? null : JSON.stringify({ workspaces }, null, 2) + '\n';
+  },
+  cached: false,
+});
 
 export async function listWorkspaces(): Promise<string[]> {
-  try {
-    const raw = await fs.readFile(workspacesFile(), 'utf8');
-    const obj: unknown = JSON.parse(raw);
-    if (typeof obj !== 'object' || obj === null) return [];
-    const list = (obj as { workspaces?: unknown }).workspaces;
-    if (!Array.isArray(list)) return [];
-    const out: string[] = [];
-    for (const v of list) {
-      if (typeof v !== 'string') continue;
-      const t = v.trim();
-      if (t) out.push(t);
-    }
-    return [...new Set(out)].sort((a, b) => a.localeCompare(b));
-  } catch (e) {
-    if (errCode(e) === 'ENOENT') return [];
-    console.warn(`projects: failed to read ${workspacesFile()}: ${errMsg(e)}`);
-    return [];
-  }
+  return workspacesStore.read().workspaces;
 }
 
 export interface WorkspaceSummary {
@@ -393,20 +389,12 @@ export async function summarizeWorkspaces(): Promise<WorkspaceSummary[]> {
   return names.map(name => ({ name, projectCount: counts.get(name) ?? 0 }));
 }
 
-async function writeWorkspacesRegistry(names: string[]): Promise<string[]> {
-  const file = workspacesFile();
-  const cleaned = [...new Set(names.map(n => (typeof n === 'string' ? n.trim() : '')).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b));
-  if (cleaned.length === 0) {
-    try {
-      await fs.unlink(file);
-      markProjectsChanged();
-    } catch (e) { if (errCode(e) !== 'ENOENT') throw e; }
-    return cleaned;
-  }
-  await writeFileAtomic(file, JSON.stringify({ workspaces: cleaned }, null, 2) + '\n');
-  markProjectsChanged();
-  return cleaned;
+async function updateWorkspaces<R>(change: (registry: { workspaces: string[] }) => R): Promise<R> {
+  const { result, changed } = await workspacesStore.mutate(change);
+  // Here, not inside `change`: in the caller's async context, so a
+  // projectsOperation() folds it into its one signal.
+  if (changed) markProjectsChanged();
+  return result;
 }
 
 export async function addWorkspace(name: string): Promise<{ added: boolean; name: string }> {
@@ -414,10 +402,11 @@ export async function addWorkspace(name: string): Promise<{ added: boolean; name
   if (!v) {
     throw httpError(400, 'workspace name is required');
   }
-  const current = await listWorkspaces();
-  if (current.includes(v)) return { added: false, name: v };
-  await writeWorkspacesRegistry([...current, v]);
-  return { added: true, name: v };
+  return updateWorkspaces(registry => {
+    if (registry.workspaces.includes(v)) return { added: false, name: v };
+    registry.workspaces.push(v);
+    return { added: true, name: v };
+  });
 }
 
 // Remove a workspace from the registry and clear the `workspace` field
@@ -433,16 +422,19 @@ async function removeWorkspaceSteps(name: string): Promise<{ removed: boolean; n
   if (!v) {
     throw httpError(400, 'workspace name is required');
   }
+  // An unreadable registry refuses here, before any member record is rewritten.
+  await updateWorkspaces(() => {});
   const projects = await listProjects();
   const members = projects.filter(p => p.workspace === v).map(p => p.name);
   for (const m of members) {
     try { await writeProjectMeta(m, { workspace: null }); }
     catch (e) { console.warn(`removeWorkspace: failed clearing '${m}': ${errMsg(e)}`); }
   }
-  const current = await listWorkspaces();
-  const filtered = current.filter(n => n !== v);
-  const removed = filtered.length !== current.length;
-  if (removed) await writeWorkspacesRegistry(filtered);
+  const removed = await updateWorkspaces(registry => {
+    const count = registry.workspaces.length;
+    registry.workspaces = registry.workspaces.filter(n => n !== v);
+    return registry.workspaces.length !== count;
+  });
   return { removed: removed || members.length > 0, name: v, clearedProjects: members };
 }
 
@@ -460,18 +452,20 @@ async function renameWorkspaceSteps(oldName: string, newName: string): Promise<{
     throw httpError(400, 'both old and new workspace names are required');
   }
   if (oldV === newV) return { renamed: false, name: newV, movedProjects: [] };
-  const current = await listWorkspaces();
-  if (!current.includes(oldV)) {
-    throw httpError(404, `workspace '${oldV}' not found`);
-  }
+  // Queued, so an unreadable registry refuses as such (not as a 404), before
+  // any member record is rewritten.
+  await updateWorkspaces(registry => {
+    if (!registry.workspaces.includes(oldV)) throw httpError(404, `workspace '${oldV}' not found`);
+  });
   const projects = await listProjects();
   const members = projects.filter(p => p.workspace === oldV).map(p => p.name);
   for (const m of members) {
     try { await writeProjectMeta(m, { workspace: newV }); }
     catch (e) { console.warn(`renameWorkspace: failed rewriting '${m}': ${errMsg(e)}`); }
   }
-  const next = [...new Set(current.filter(n => n !== oldV).concat(newV))];
-  await writeWorkspacesRegistry(next);
+  await updateWorkspaces(registry => {
+    registry.workspaces = registry.workspaces.filter(n => n !== oldV).concat(newV);
+  });
   return { renamed: true, name: newV, movedProjects: members };
 }
 
@@ -487,7 +481,9 @@ export function setProjectWorkspace(name: string, workspace: unknown): Promise<{
     const target = workspace === '' || workspace === undefined ? null : workspace;
     const meta = await writeProjectMeta(name, { workspace: target as string | null });
     if (meta.workspace) {
-      try { await addWorkspace(meta.workspace); } catch { /* validateWorkspace already ran in writeProjectMeta */ }
+      // The assignment has landed either way, so the call still succeeds.
+      try { await addWorkspace(meta.workspace); }
+      catch (e) { console.warn(`setProjectWorkspace: '${name}' is assigned to '${meta.workspace}', which was not added to the workspace registry: ${errMsg(e)}`); }
     }
     return { name, workspace: meta.workspace ?? null };
   });

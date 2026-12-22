@@ -124,6 +124,8 @@ test('the selection is unset by default; all three states round-trip', async () 
 // the ONLY representation of unset, and the opt-out is a tagged object — never a
 // null or an empty string that a read site would have to interpret.
 test('the three states are distinct on disk', async () => {
+  // Stored first, so unset has a key to remove.
+  await setDefaultPlaybook({ mode: 'none' });
   await setDefaultPlaybook({ mode: 'unset' });
   let store = await storeJson();
   assert.equal(Object.hasOwn(store, 'defaultPlaybook'), false, 'unset persists NO key');

@@ -4,36 +4,25 @@
 // One document shared by every browser; the active scope is per browser and
 // never stored here. Names and colours are validated with shared/topics.ts.
 //
-// Reads are served from a cache seeded by one synchronous read and keyed by
-// the file path (tests swap PROJECTS_ROOT). Writes run one at a time on an
-// in-process chain, each one atomic; one server per projects root, so no
-// cross-process lock. A mutation that lands fires every onTopicsChanged
-// listener once (src/wsHub.ts turns that into a `{t:'topics'}` frame); a
-// refusal, or a mutation that changes nothing, writes and fires nothing.
-//
-// A file that is not a topics document is moved aside to
-// `topics.json.corrupt-<ms>` (never deleted) and the store starts empty.
+// The file is a cached src/jsonDocument.ts document, which owns reads, the
+// write queue and what happens to a damaged or unreadable file. A mutation that
+// lands fires every onTopicsChanged listener once (src/wsHub.ts turns that into
+// a `{t:'topics'}` frame); a refusal, or a mutation that changes nothing, writes
+// and fires nothing.
 
-import { readFileSync, renameSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { orchStoreRoot, writeFileAtomic } from './projects.ts';
+import { orchStoreRoot } from './projects.ts';
 import { httpError } from './httpError.ts';
 import { loadSessions } from './sessionStore.ts';
-import { errCode } from '../shared/basics.ts';
+import { jsonDocument } from './jsonDocument.ts';
 import { TOPIC_COLOR_IDS, isTopicId, normalizeTopicName } from '../shared/topics.ts';
 import type { Topic, TopicMember, TopicsDoc } from '../shared/wireRows.ts';
 
 const VERSION = 1;
 
-function topicsPath(): string {
-  return path.join(orchStoreRoot(), 'topics.json');
-}
-
 const empty = (): TopicsDoc => ({ topics: [], members: {} });
 const clone = (doc: TopicsDoc): TopicsDoc => structuredClone(doc);
-
-let cache: { file: string; doc: TopicsDoc } | null = null;
 
 // The document from a parsed file, its entries normalised; null when the file
 // is not a topics document at all.
@@ -68,34 +57,17 @@ function normalize(doc: TopicsDoc): void {
   }
 }
 
-function load(): TopicsDoc {
-  const file = topicsPath();
-  if (cache && cache.file === file) return cache.doc;
-  let doc: TopicsDoc;
-  let text: string | null = null;
-  try { text = readFileSync(file, 'utf8'); }
-  catch (e) {
-    if (errCode(e) !== 'ENOENT') throw e;
-  }
-  if (text === null) doc = empty();
-  else {
-    let parsed: TopicsDoc | null = null;
-    try { parsed = parseDoc(JSON.parse(text)); } catch { parsed = null; }
-    if (parsed) doc = parsed;
-    else {
-      const aside = `${file}.corrupt-${Date.now()}`;
-      renameSync(file, aside);
-      console.warn(`topics: ${file} is not a topics document; moved it to ${aside} and started empty`);
-      doc = empty();
-    }
-  }
-  cache = { file, doc };
-  return doc;
-}
+const store = jsonDocument<TopicsDoc>({
+  file: () => path.join(orchStoreRoot(), 'topics.json'),
+  empty,
+  parse: parseDoc,
+  serialize: doc => JSON.stringify({ version: VERSION, ...doc }, null, 2) + '\n',
+  cached: true,
+});
 
 /** Drops the cache so the next read loads the file again (tests). */
 export function _resetTopicsCacheForTest(): void {
-  cache = null;
+  store._resetForTest();
 }
 
 const listeners: (() => void)[] = [];
@@ -104,30 +76,18 @@ export function onTopicsChanged(fn: () => void): void {
   listeners.push(fn);
 }
 
-let chain: Promise<unknown> = Promise.resolve();
-
-// Runs `apply` on a copy of the document, one mutation at a time. A throw is
-// the refusal and writes nothing; a copy equal to the stored document writes
-// and signals nothing.
-function mutate<R>(apply: (doc: TopicsDoc) => R): Promise<R> {
-  const run = chain.then(async () => {
-    const before = load();
-    const doc = clone(before);
-    const result = apply(doc);
+async function mutate<R>(apply: (doc: TopicsDoc) => R): Promise<R> {
+  const { result, changed } = await store.mutate(doc => {
+    const r = apply(doc);
     normalize(doc);
-    if (JSON.stringify(doc) === JSON.stringify(before)) return result;
-    const file = topicsPath();
-    await writeFileAtomic(file, JSON.stringify({ version: VERSION, ...doc }, null, 2) + '\n');
-    cache = { file, doc };
-    for (const fn of listeners) fn();
-    return result;
+    return r;
   });
-  chain = run.catch(() => {});
-  return run;
+  if (changed) for (const fn of listeners) fn();
+  return result;
 }
 
 export function readTopics(): TopicsDoc {
-  return clone(load());
+  return clone(store.read());
 }
 
 function validName(raw: unknown, doc: TopicsDoc, self: string | null): string {
