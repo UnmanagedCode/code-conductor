@@ -382,7 +382,8 @@ export function resolveOnPath(cmd: string): string {
 // leaves alone left every parent directory in an npm-global chain falling back
 // on a getattr.
 //
-// TWO CALLERS, both in `buildTierTable`: `claudeCommand` and `execPath`.
+// TWO CALLERS, both in `buildTierTable`: `claudeCommand` and `execPath`. The
+// third binary that table pins, `shellCommand`, goes through `shellPins`.
 export function binaryPins(bin: string): string[] {
   const abs = resolveOnPath(bin);
   if (!abs) return [];
