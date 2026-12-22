@@ -77,7 +77,7 @@ import { buildRenewRequest, renewalDeferredBy } from '../sessionRenew.ts';
 import { buildForwardFrame } from '../../shared/forwardFrame.ts';
 import { contextReading } from '../sessionPrune.ts';
 import type { PlaybookGate } from './playbookGate.ts';
-import type { ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary } from '../instanceTypes.ts';
+import type { ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, ModelSwitchState } from '../instanceTypes.ts';
 import type { UiEvent } from '../../shared/uiEvent.ts';
 import { httpError } from '../httpError.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
@@ -145,13 +145,14 @@ interface SoftRefusal {
 // `turnEndSeq` + `viewedSeq` (the human's unread state — UI-only, like the route
 // that writes it), `liveTurnEnds` + `lastTurnError` + `liveAsks` (the browser's
 // notification counters — UI-only), `modelSwitch` + `modelSwitchFailure` (a
-// restart switch is UI-started; send_prompt names one in flight as
+// restart switch is UI-started; send_prompt and approve_plan name one in flight as
 // SESSION_SWITCHING_MODEL), `pristine` (the browser's presence state for New
 // conductor — UI-only; no MCP payload carries a hidden one), `displayLabel` (the
 // sidebar's label, for plugins; list_sessions / describe_session render their
 // own from `title` and `firstPrompt`), `rewriteBlocksPrompts` (UI-only, like
 // `modelSwitch`: a conductor's send_prompt gets the code-less 409 from
-// Instance.prompt() (rendered CONFLICT by codeForStatus) and its wakes are held).
+// Instance.prompt() (rendered CONFLICT by codeForStatus), approve_plan refuses
+// SESSION_ROTATING, and its wakes are held).
 export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'project',
   // Load-bearing for the conductor's self-identification check: it confirms its
@@ -1295,6 +1296,16 @@ function senderActor(callerId: string | null | undefined): { actor?: { type: 'co
   return callerId ? { actor: { type: 'conductor', sessionId: callerId } } : {};
 }
 
+function switchingModelRefusal(sessionId: string, switching: ModelSwitchState) {
+  const crossed = switching.fromBackend !== switching.toBackend;
+  const what = crossed
+    ? `${switching.from} on ${switching.fromBackend} → ${switching.to} on ${switching.toBackend}`
+    : `${switching.from} → ${switching.to}`;
+  return { ok: false as const, code: 'SESSION_SWITCHING_MODEL', sessionId, from: switching.from, to: switching.to,
+    fromBackend: switching.fromBackend, toBackend: switching.toBackend,
+    reason: `session is restarting to switch model ${what}; no prompt was sent — retry once it is idle.` };
+}
+
 export async function sendPrompt(
   { sessionId, text, idleTimeoutSeconds, forward }: {
     sessionId: string; text: string; idleTimeoutSeconds?: number;
@@ -1320,15 +1331,7 @@ export async function sendPrompt(
   // does not apply) and then idle on a model not yet confirmed (the prompt would
   // be delivered). One refusal covers the whole run.
   const switching = typeof sessionId === 'string' && sessionId ? instances?.anyForSession(sessionId)?.modelSwitch : null;
-  if (switching) {
-    const crossed = switching.fromBackend !== switching.toBackend;
-    const what = crossed
-      ? `${switching.from} on ${switching.fromBackend} → ${switching.to} on ${switching.toBackend}`
-      : `${switching.from} → ${switching.to}`;
-    return { ok: false, code: 'SESSION_SWITCHING_MODEL', sessionId, from: switching.from, to: switching.to,
-      fromBackend: switching.fromBackend, toBackend: switching.toBackend,
-      reason: `session is restarting to switch model ${what}; no prompt was sent — retry once it is idle.` };
-  }
+  if (switching) return switchingModelRefusal(sessionId, switching);
   const r = await getInst(instances, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
@@ -1668,17 +1671,27 @@ export async function approvePlan(
   ctx: McpCtx,
 ) {
   const { instances, callerId } = ctx;
+  // Every refusal precedes setMode, so a refused approval leaves the worker in
+  // plan mode. These two precede getInst because a rewrite leaves the worker
+  // without a process for a moment; the switch first, as it holds prompts too.
+  const held = typeof sessionId === 'string' && sessionId ? instances?.anyForSession(sessionId) : null;
+  if (held?.modelSwitch) return switchingModelRefusal(sessionId, held.modelSwitch);
+  if (held?.rewriteBlocksPrompts) {
+    return { ok: false as const, code: 'SESSION_ROTATING', sessionId,
+      reason: 'the session is being rewritten (rewind or prune); nothing was sent and its mode is '
+        + 'unchanged — retry once it completes.' };
+  }
   const r = await getInst(instances, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
+  const refused = overageUnarmedRefusal(inst);
+  if (refused) return refused;
   if (inst.mode === 'plan') {
     try { await inst.setMode('bypassPermissions'); }
     catch (e) {
       throw new Error(`failed to switch session ${sessionId} to bypassPermissions: ${errMsg(e)}`);
     }
   }
-  const refused = overageUnarmedRefusal(inst);
-  if (refused) return refused;
   const text = buildApprovePrompt(feedback);
   noteOwnership({ instances, callerId }, inst.sessionId as string, idleTimeoutSeconds);
   const humanPrompts = humanPromptsField(ctx, inst);
