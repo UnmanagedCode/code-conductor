@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { settleSessionWrites, getSessionMode } from '../src/sessionStore.ts';
 import { sendPrompt, approvePlan, rejectPlan, answerQuestion, renewSession } from '../src/mcp/handlers.ts';
+import { deliver } from '../src/mcp/workerSend.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let ctx, baseUrl, instances, home;
@@ -128,6 +129,50 @@ for (const [what, code, change] of [
     assert.equal(echoes(w), 0);
   });
 }
+
+test('approve_plan reports the exit cause when the worker crashes while the mode is being set', async () => {
+  const cond = await spawn('plan'); const w = await spawn('plan');
+  const setMode = w.setMode.bind(w);
+  w.setMode = async (mode) => {
+    const out = await setMode(mode);
+    if (mode === 'bypassPermissions') { w.proc.kill('SIGKILL'); await waitFor(() => !w.proc); }
+    return out;
+  };
+  const res = await call(() => approvePlan({ sessionId: w.sessionId }, { instances, callerId: cond.sessionId }));
+  assert.equal(res.code, 'SESSION_NOT_LIVE', JSON.stringify(res));
+  assert.equal(res.exit?.signal, 'SIGKILL', JSON.stringify(res));
+  await assertPlanMode(w);
+  assert.deepEqual(owned(cond), []);
+});
+
+test('deliver sends nothing when the worker is running again by the time it answers', async () => {
+  const w = await spawn('plan');
+  await w.kill({ graceMs: 50 });
+  let undone = false;
+  const res = await deliver({ instances }, w, 'hello', {
+    undo: async () => { undone = true; await instances.respawn(w.id); await waitFor(() => w.status === 'idle'); },
+  });
+  assert.equal(res.soft?.code, 'SESSION_NOT_LIVE', JSON.stringify(res));
+  assert.equal(undone, true);
+  assert.equal(echoes(w), 0);
+});
+
+test('approve_plan restores plan mode while the worker is being stopped but still attached', async () => {
+  const w = await spawn('plan');
+  sendFails(w);
+  const setMode = w.setMode.bind(w);
+  let stopped, attachedAtRestore;
+  w.setMode = async (mode) => {
+    if (mode === 'plan') attachedAtRestore = !!w.proc;
+    const out = await setMode(mode);
+    if (mode === 'bypassPermissions') stopped = w.kill({ graceMs: 50 });
+    return out;
+  };
+  await assert.rejects(() => approvePlan({ sessionId: w.sessionId }, { instances }), /send blew up/);
+  assert.equal(attachedAtRestore, true);
+  await stopped;
+  await assertPlanMode(w);
+});
 
 test('send_prompt with forward refuses when the target starts rewinding during the source read', async () => {
   const cond = await spawn('plan'); const src = await spawn('plan'); const w = await spawn('plan');

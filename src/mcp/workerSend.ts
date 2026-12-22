@@ -1,7 +1,7 @@
 // The one path by which an MCP tool sends to a worker: findSendTarget, then
 // deliver. A tool does its own work between the two calls.
 
-import { getInst, notLiveRefusal, type SoftRefusal } from './sessionLookup.ts';
+import { getInst, type SoftRefusal } from './sessionLookup.ts';
 import { TEXT_LIMITS } from './limits.ts';
 import type { McpCtx } from './handlers.ts';
 import type { InstanceLike, ModelSwitchState } from '../instanceTypes.ts';
@@ -98,6 +98,16 @@ export async function findSendTarget(
   return unarmed ? { soft: unarmed } : r;
 }
 
+// The process went away while the caller was between the two calls: answer as
+// the next call would.
+async function goneRefusal({ instances }: McpCtx, sessionId: string): Promise<SoftRefusal> {
+  const r = await getInst(instances, sessionId);
+  if ('soft' in r) return r.soft;
+  return { ok: false, code: 'SESSION_NOT_LIVE', sessionId,
+    reason: `session ${sessionId}'s process went away during this call and is running again; `
+      + 'nothing was sent — retry.' };
+}
+
 // Refuse again, record ownership, send. The second check covers whatever the
 // caller awaited since findSendTarget; nothing may be awaited between it and the
 // send. `undo` reverts what the caller already changed for this send; it runs
@@ -107,10 +117,11 @@ export async function deliver(
   opts: { idleTimeoutSeconds?: number; undo?: () => void | Promise<unknown> } = {},
 ): Promise<{ soft: SoftRefusal } | { humanPrompts?: string[] }> {
   const sessionId = inst.sessionId as string;
-  const refused = rewriteRefusal(inst, sessionId)
-    ?? (inst.proc ? overageUnarmedRefusal(inst) : notLiveRefusal(sessionId));
+  const rewriting = rewriteRefusal(inst, sessionId);
+  const gone = !rewriting && !inst.proc;
+  const refused = rewriting ?? (gone ? null : overageUnarmedRefusal(inst));
   let failure: unknown;
-  if (!refused) {
+  if (!refused && !gone) {
     noteOwnership(ctx, sessionId, opts.idleTimeoutSeconds);
     const humanPrompts = humanPromptsField(ctx, inst);
     try {
@@ -120,5 +131,6 @@ export async function deliver(
   }
   await opts.undo?.();   // a throw here reaches the caller: something did change
   if (refused) return { soft: refused };
+  if (gone) return { soft: await goneRefusal(ctx, sessionId) };
   throw failure;
 }

@@ -258,7 +258,7 @@ The one path by which an MCP tool sends to a worker: `send_prompt`, `approve_pla
   1. being switched or rewritten, asked of `anyForSession`: `SESSION_SWITCHING_MODEL`, then `SESSION_ROTATING` (`rewriteBlocksPrompts`, which is true during a switch too). It precedes the live lookup because a rewrite leaves the worker without a process for a moment.
   2. `getInst`: `SESSION_NOT_LIVE` / `SESSION_UNKNOWN`.
   3. `overageSendRefused`: `OVERAGE_STOPPED_UNARMED`.
-- **`deliver(ctx, inst, text, {idleTimeoutSeconds, undo})`** returns `{soft}` or the result's `humanPrompts` field. It refuses again (switched or rewritten, process gone, un-armed), records ownership (`noteDispatch`), then sends with `promptOrQueueSteer`.
+- **`deliver(ctx, inst, text, {idleTimeoutSeconds, undo})`** returns `{soft}` or the result's `humanPrompts` field. It refuses again (switched or rewritten, process gone, un-armed; a gone process is answered as `getInst` would, after `undo`), records ownership (`noteDispatch`), then sends with `promptOrQueueSteer`.
   - It checks twice because a tool awaits between the calls; nothing is awaited between the second check and the send.
   - `undo` reverts what the tool changed for this send. It runs on a refusal and on a failed send; if it throws, that error reaches the caller. `approve_plan` passes `inst.restoreMode('plan')` when it was the one to leave plan mode.
   - A send parked behind a stop (a model that takes no mid-turn message) counts as sent.
