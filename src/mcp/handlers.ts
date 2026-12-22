@@ -73,10 +73,11 @@ import { getTitle } from '../sessionStore.ts';
 import { validateArgs } from './argValidation.ts';
 import { buildRenewRequest, renewalDeferredBy } from '../sessionRenew.ts';
 import { getInst, getInstOrDisk, notLiveRefusal, type SoftRefusal } from './sessionLookup.ts';
+import { findSendTarget, deliver } from './workerSend.ts';
 import { buildForwardFrame } from '../../shared/forwardFrame.ts';
 import { contextReading } from '../sessionPrune.ts';
 import type { PlaybookGate } from './playbookGate.ts';
-import type { InstanceLike, InstanceManagerLike, InstanceSummary, ModelSwitchState } from '../instanceTypes.ts';
+import type { InstanceLike, InstanceManagerLike, InstanceSummary } from '../instanceTypes.ts';
 import type { UiEvent } from '../../shared/uiEvent.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
 export { projectDiff } from './handlers/projectDiff.ts';
@@ -127,14 +128,13 @@ type McpArgs = Record<string, unknown>;
 // `turnEndSeq` + `viewedSeq` (the human's unread state — UI-only, like the route
 // that writes it), `liveTurnEnds` + `lastTurnError` + `liveAsks` (the browser's
 // notification counters — UI-only), `modelSwitch` + `modelSwitchFailure` (a
-// restart switch is UI-started; send_prompt and approve_plan name one in flight as
-// SESSION_SWITCHING_MODEL), `pristine` (the browser's presence state for New
+// restart switch is UI-started; a tool that sends to the worker names one in flight
+// as SESSION_SWITCHING_MODEL), `pristine` (the browser's presence state for New
 // conductor — UI-only; no MCP payload carries a hidden one), `displayLabel` (the
 // sidebar's label, for plugins; list_sessions / describe_session render their
 // own from `title` and `firstPrompt`), `rewriteBlocksPrompts` (UI-only, like
-// `modelSwitch`: a conductor's send_prompt gets the code-less 409 from
-// Instance.prompt() (rendered CONFLICT by codeForStatus), approve_plan refuses
-// SESSION_ROTATING, and its wakes are held).
+// `modelSwitch`: a tool that sends to the worker refuses SESSION_ROTATING, and its
+// wakes are held).
 export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'project',
   // Load-bearing for the conductor's self-identification check: it confirms its
@@ -1065,38 +1065,6 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
   return toConductorView(inst.summary());
 }
 
-// Record the caller's OWNERSHIP of the target before every turn-starting call,
-// so the wake the turn arms belongs to the conductor that drove it. Called
-// BEFORE the send at every site, without exception: the arm happens
-// synchronously inside prompt() → _setStatus('turn'), so an ownership record
-// made afterwards is already too late for the turn it was made for.
-//
-// Silent and result-free by design. There is nothing for a conductor to act on —
-// it cannot opt out, and it is woken either way once the edge exists — and a
-// failure to record (e.g. the caller died in between) must never turn a
-// successful prompt-send into an error.
-// The seconds→ms boundary conversion for every turn-starting tool: the MCP
-// param is whole seconds, everything below it is ms.
-function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleTimeoutSeconds?: number): void {
-  if (!callerId) return;                  // anonymous /mcp — a UI/REST-shaped call
-  if (callerId === sessionId) return;     // a session cannot wait on its own turn
-  if (!instances) return;                 // unreachable (getInst threw)
-  try {
-    instances.noteDispatch(callerId, sessionId, idleTimeoutSeconds == null ? undefined : idleTimeoutSeconds * 1000);
-  } catch { /* soft: a lost wake must not fail the send */ }
-}
-
-// The conductor sends' `humanPrompts` result field: the human's prompts into the
-// target that the caller's next wake about it will report — the send joined or
-// follows a turn the human started. Read just before the send.
-function humanPromptsField(
-  { instances, callerId, limits = TEXT_LIMITS }: McpCtx, inst: InstanceLike,
-): { humanPrompts?: string[] } {
-  const callerInstanceId = callerId ? instances?.liveForSession(callerId)?.id ?? null : null;
-  const humanPrompts = instances?.pendingHumanPrompts(inst.id, callerInstanceId, limits.humanPromptQuote) ?? [];
-  return humanPrompts.length ? { humanPrompts } : {};
-}
-
 // Remap a getInst-style soft refusal about the FORWARD SOURCE session into its
 // FORWARD_-prefixed sibling, carrying `forwardSessionId` and deliberately no
 // `sessionId`: distinct codes + a distinct field make a
@@ -1121,22 +1089,6 @@ function forwardSourceRefusal(soft: SoftRefusal, forwardSessionId: string): Soft
   };
 }
 
-// A non-root conductor (a section lead) is attributed to itself; with no caller
-// the actor is left empty, which leaves Instance.prompt's root fallback.
-function senderActor(callerId: string | null | undefined): { actor?: { type: 'conductor'; sessionId: string } } {
-  return callerId ? { actor: { type: 'conductor', sessionId: callerId } } : {};
-}
-
-function switchingModelRefusal(sessionId: string, switching: ModelSwitchState) {
-  const crossed = switching.fromBackend !== switching.toBackend;
-  const what = crossed
-    ? `${switching.from} on ${switching.fromBackend} → ${switching.to} on ${switching.toBackend}`
-    : `${switching.from} → ${switching.to}`;
-  return { ok: false as const, code: 'SESSION_SWITCHING_MODEL', sessionId, from: switching.from, to: switching.to,
-    fromBackend: switching.fromBackend, toBackend: switching.toBackend,
-    reason: `session is restarting to switch model ${what}; no prompt was sent — retry once it is idle.` };
-}
-
 export async function sendPrompt(
   { sessionId, text, idleTimeoutSeconds, forward }: {
     sessionId: string; text: string; idleTimeoutSeconds?: number;
@@ -1156,22 +1108,11 @@ export async function sendPrompt(
   },
   ctx: McpCtx,
 ) {
-  const { instances, callerId } = ctx;
-  // Ahead of getInst: across a restart model switch the session is process-less
-  // for a moment (getInst would answer SESSION_NOT_LIVE with resume advice that
-  // does not apply) and then idle on a model not yet confirmed (the prompt would
-  // be delivered). One refusal covers the whole run.
-  const switching = typeof sessionId === 'string' && sessionId ? instances?.anyForSession(sessionId)?.modelSwitch : null;
-  if (switching) return switchingModelRefusal(sessionId, switching);
-  const r = await getInst(instances, sessionId);
+  const r = await findSendTarget(ctx, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
-  const refusedUnarmed = overageUnarmedRefusal(inst);
-  if (refusedUnarmed) return refusedUnarmed;
-  // getInst is LIVE-only, so inst.proc is guaranteed here.
 
-  // Every `forward` refusal fires here — before inst.prompt, before
-  // noteOwnership, and before the event log (dispatch's gate.commit records an
+  // Every `forward` refusal fires here — before deliver, so before the event log (dispatch's gate.commit records an
   // ok===false result as a failed call, with no move) — so a refused forward
   // starts no turn, arms no wake, and records no transition.
   let composedText = text;
@@ -1203,10 +1144,9 @@ export async function sendPrompt(
   }
   const forwardedField = forwarded !== undefined ? { forwarded } : {};
 
-  noteOwnership({ instances, callerId }, inst.sessionId as string, idleTimeoutSeconds);
-  const humanPrompts = humanPromptsField(ctx, inst);
-  await inst.promptOrQueueSteer(composedText, [], { author: 'conductor', ...senderActor(ctx.callerId) });
-  return { sessionId: inst.sessionId, status: inst.status, ...forwardedField, ...humanPrompts };
+  const sent = await deliver(ctx, inst, composedText, { idleTimeoutSeconds });
+  if ('soft' in sent) return sent.soft;
+  return { sessionId: inst.sessionId, status: inst.status, ...forwardedField, ...sent };
 }
 
 export async function setMode({ sessionId, mode }: { sessionId: string; mode: string }, { instances }: McpCtx) {
@@ -1275,8 +1215,9 @@ export async function setSessionTitle({ title }: { title: string }, { instances,
 export async function renewSession(
   { sessionId, summary, directive, followUp }:
   { sessionId?: string; summary?: string; directive?: string; followUp?: string },
-  { instances, callerId }: McpCtx,
+  ctx: McpCtx,
 ) {
+  const { instances, callerId } = ctx;
   if (!instances) throw new Error('orchestrator has no InstanceManager');
   if (!callerId) {
     throw new Error(
@@ -1329,7 +1270,7 @@ export async function renewSession(
         'turn now without starting new work.',
     };
   }
-  const r = await getInst(instances, sessionId as string);
+  const r = await findSendTarget(ctx, sessionId as string);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
   if (inst.sessionId === callerId) {
@@ -1341,7 +1282,7 @@ export async function renewSession(
   }
   // The same interlock, widened to the TARGET. `renewalPending` is what makes "the
   // worker already has a renewal armed" refuse rather than clobber it.
-  if (inst.rotationInFlight === 'prune' || inst.renewalPending || inst.rewriteBlocksPrompts) {
+  if (inst.rotationInFlight === 'prune' || inst.renewalPending) {
     return { ok: false, code: 'SESSION_ROTATING', sessionId: inst.sessionId,
       reason: 'a context rotation is already in progress on that worker — retry once it completes.' };
   }
@@ -1367,11 +1308,8 @@ export async function renewSession(
       reason: `that worker is not free (${busy}), and a renewal request needs a turn of its own — `
         + `wait until it is free (${remedy}), then ask again.` };
   }
-  // Register BEFORE prompting: a turn that completed before registration would
-  // leave the entry alive for an extra turn. Ownership is recorded on the same
-  // rule and for the same reason — the request's own turn is what wakes the
-  // conductor with the accept-or-decline, and it arms as prompt() runs.
-  noteOwnership({ instances, callerId }, inst.sessionId as string);
+  // Register BEFORE sending: a turn that completed before registration would
+  // leave the entry alive for an extra turn.
   const reg = instances.requestSessionRenew(inst.id, { followUp: followUp ?? null, requestedBy: callerId });
   if (!reg.requested) {
     // Unreachable through the interlock above, which refuses every live renewal —
@@ -1380,15 +1318,12 @@ export async function renewSession(
     return { ok: false, code: 'SESSION_ROTATING', sessionId: inst.sessionId,
       reason: 'a renewal is already pending on that worker — retry once it completes.' };
   }
-  try {
-    // A normal (non-internal) prompt, like sendPrompt — but the guard above means
-    // it can be neither a mid-turn delivery nor an overage-queued one, so this
-    // always opens a turn of its own.
-    await inst.prompt(buildRenewRequest({ directive }), [], { author: 'conductor', ...senderActor(callerId) });
-  } catch (e) {
-    instances.dropSessionRenewRequest(inst.id);
-    throw e;
-  }
+  // The guards above found the worker idle, so this opens a turn of its own —
+  // the turn that wakes the conductor with the accept-or-decline.
+  const sent = await deliver(ctx, inst, buildRenewRequest({ directive }), {
+    undo: () => instances.dropSessionRenewRequest(inst.id),
+  });
+  if ('soft' in sent) return sent.soft;
   return {
     requested: true,
     sessionId: inst.sessionId,
@@ -1477,46 +1412,17 @@ export async function killInstance({ sessionId }: { sessionId: string }, { insta
 
 // ---------- mutating: plan approval ----------
 
-// Soft refusal for a worker the overage stop left UN-ARMED. A send to it can be
-// neither delivered (the account is still throttled) nor queued (the queue flushes
-// only on a resume deadline this session deliberately does not have — its conductor
-// is the sole driver). A normal result carrying a `code`, not a throw: that is this
-// surface's convention, and a conductor that was just told to re-drive these workers
-// hitting one before the window resets is a correctable mistake, not a bug. The WS
-// path keeps the throw — `ack ok:false` plus a failed send is the right shape for a
-// human at a composer.
-function overageUnarmedRefusal(inst: { overageSendRefused: boolean; sessionId: unknown }) {
-  if (!inst.overageSendRefused) return null;
-  return {
-    ok: false as const, code: 'OVERAGE_STOPPED_UNARMED', sessionId: inst.sessionId,
-    reason: 'this worker was stopped for account overage and left un-armed — its resume is ' +
-      'the conductor\'s to drive, not the rate-limit window\'s, so a send to it can be neither ' +
-      'delivered nor queued. You will be prompted when the window resets — re-drive it then.',
-  };
-}
-
 export async function approvePlan(
   { sessionId, feedback, idleTimeoutSeconds }: {
     sessionId: string; feedback?: string; idleTimeoutSeconds?: number;
   },
   ctx: McpCtx,
 ) {
-  const { instances, callerId } = ctx;
   // Every refusal precedes setMode, so a refused approval leaves the worker in
-  // plan mode. These two precede getInst because a rewrite leaves the worker
-  // without a process for a moment; the switch first, as it holds prompts too.
-  const held = typeof sessionId === 'string' && sessionId ? instances?.anyForSession(sessionId) : null;
-  if (held?.modelSwitch) return switchingModelRefusal(sessionId, held.modelSwitch);
-  if (held?.rewriteBlocksPrompts) {
-    return { ok: false as const, code: 'SESSION_ROTATING', sessionId,
-      reason: 'the session is being rewritten (rewind or prune); nothing was sent and its mode is '
-        + 'unchanged — retry once it completes.' };
-  }
-  const r = await getInst(instances, sessionId);
+  // plan mode.
+  const r = await findSendTarget(ctx, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
-  const refused = overageUnarmedRefusal(inst);
-  if (refused) return refused;
   if (inst.mode === 'plan') {
     try { await inst.setMode('bypassPermissions'); }
     catch (e) {
@@ -1524,10 +1430,9 @@ export async function approvePlan(
     }
   }
   const text = buildApprovePrompt(feedback);
-  noteOwnership({ instances, callerId }, inst.sessionId as string, idleTimeoutSeconds);
-  const humanPrompts = humanPromptsField(ctx, inst);
-  await inst.promptOrQueueSteer(text, [], { author: 'conductor', ...senderActor(callerId) });
-  return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...humanPrompts };
+  const sent = await deliver(ctx, inst, text, { idleTimeoutSeconds });
+  if ('soft' in sent) return sent.soft;
+  return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...sent };
 }
 
 // Reject a worker's plan: it stays in plan mode and produces a revised one; the
@@ -1538,17 +1443,13 @@ export async function rejectPlan(
   },
   ctx: McpCtx,
 ) {
-  const { instances, callerId } = ctx;
-  const r = await getInst(instances, sessionId);
+  const r = await findSendTarget(ctx, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
-  const refused = overageUnarmedRefusal(inst);
-  if (refused) return refused;
   const text = buildRejectPrompt(feedback);
-  noteOwnership({ instances, callerId }, inst.sessionId as string, idleTimeoutSeconds);
-  const humanPrompts = humanPromptsField(ctx, inst);
-  await inst.promptOrQueueSteer(text, [], { author: 'conductor', ...senderActor(callerId) });
-  return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...humanPrompts };
+  const sent = await deliver(ctx, inst, text, { idleTimeoutSeconds });
+  if ('soft' in sent) return sent.soft;
+  return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...sent };
 }
 
 interface AnswerEntry {
@@ -1582,13 +1483,9 @@ export async function answerQuestion(
   },
   ctx: McpCtx,
 ) {
-  const { instances, callerId } = ctx;
-  const r = await getInst(instances, sessionId);
+  const r = await findSendTarget(ctx, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
-
-  const refused = overageUnarmedRefusal(inst);
-  if (refused) return refused;
 
   const msgs = reconstructMessages(inst.ringSnapshot(), false);
   let questions: Question[] | null = null;
@@ -1654,10 +1551,9 @@ export async function answerQuestion(
   }
 
   const text = formatUserQuestionAnswers(questions, states);
-  noteOwnership({ instances, callerId }, inst.sessionId as string, idleTimeoutSeconds);
-  const humanPrompts = humanPromptsField(ctx, inst);
-  await inst.promptOrQueueSteer(text, [], { author: 'conductor', ...senderActor(callerId) });
-  return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...humanPrompts };
+  const sent = await deliver(ctx, inst, text, { idleTimeoutSeconds });
+  if ('soft' in sent) return sent.soft;
+  return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...sent };
 }
 
 // ---------- mutating: worktrees ----------
