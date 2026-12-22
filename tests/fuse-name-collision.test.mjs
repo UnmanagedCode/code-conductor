@@ -465,3 +465,176 @@ test('a parent that vanishes during the check answers ENOENT', async (t) => {
   assert.deepEqual(await r.frame(FETCH, CREATE, 'd/a.txt'), GONE);
   assert.deepEqual(await r.ls(), []);
 });
+
+// A source held in memory, for a tree this machine does not have: `/` as the
+// mirror root, holding a top-level directory `c`. Its stat finds a name in any
+// case and its listings give the stored spelling.
+function memorySource(seed) {
+  const nodes = new Map([['/', { kind: 'dir' }], ...Object.entries(seed).map(([p, body]) =>
+    [p, body === null ? { kind: 'dir' } : { kind: 'file', body: Buffer.from(body) }])]);
+  const statOf = (n) => (n.kind === 'dir'
+    ? { kind: 'dir', size: 4096, mode: 0o755, mtimeMs: 1 }
+    : { kind: 'file', size: n.body.length, mode: 0o644, mtimeMs: 1 });
+  const find = (p) => nodes.get(p) ?? [...nodes].find(([k]) => k.toLowerCase() === p.toLowerCase())?.[1];
+  const stat = (p) => (find(p) ? statOf(find(p)) : null);
+  const children = (dir) => (nodes.get(dir)?.kind !== 'dir' ? null : [...nodes]
+    .filter(([k]) => k !== '/' && path.posix.dirname(k) === dir)
+    .map(([k, n]) => ({ name: path.posix.basename(k), ...statOf(n) })));
+  const source = {
+    stat: async (p) => stat(p),
+    list: async (p) => children(p),
+    readDirs: async (reqs) => reqs.map(({ path: p, statOnly }) => (statOnly
+      ? { path: p, status: 'stat-only', stat: stat(p) }
+      : { path: p, status: 'listed', self: stat(p), children: children(p) })),
+    async fetch(p, dest) {
+      const n = find(p);
+      if (!n) return 'absent';
+      await fs.writeFile(dest, n.body);
+      return 'ok';
+    },
+    async remove(p) { nodes.delete(p); return 'ok'; },
+    async push(src, p) {
+      const st = await fs.lstat(src);
+      nodes.set(p, st.isDirectory() ? { kind: 'dir' } : { kind: 'file', body: await fs.readFile(src) });
+      return 'ok';
+    },
+  };
+  const read = (p) => nodes.get(p)?.body?.toString();
+  return { source, read, names: (dir = '/') => children(dir).map((c) => c.name).sort() };
+}
+
+async function rootRig(t, seed, wrapSource = (s) => s) {
+  const box = await fs.realpath(await mkdtemp('cc-collide-root-'));
+  const mirror = path.join(box, 'mirror');
+  await fs.mkdir(mirror);
+  const remote = memorySource(seed);
+  const clock = { t: 0 };
+  let server, sock;
+  t.after(async () => {
+    sock?.destroy();
+    await server?.close();
+    await rmrf(box);
+  });
+  server = await ControlServer.listen({
+    socketPath: path.join(box, 'control.sock'), mirror, source: wrapSource(remote.source),
+    tiers: buildTierTable(tierFixtureInput({ systemPath: '/c/proj', mirrorRoot: '/' })),
+    divergedRecord: path.join(box, 'diverged.json'), recoveredDir: path.join(box, 'recovered'),
+    now: () => clock.t,
+  });
+  sock = await new Promise((res, rej) => {
+    const s = net.connect(server.socketPath, () => res(s));
+    s.once('error', rej);
+  });
+  const frame = (op, flags, p) => new Promise((res) => {
+    let buf = Buffer.alloc(0);
+    const on = (c) => {
+      buf = Buffer.concat([buf, c]);
+      if (buf.length >= CCU_REPLY_LEN) { sock.off('data', on); res({ status: buf[4], err: buf.readInt32BE(6) }); }
+    };
+    sock.on('data', on);
+    sock.write(encodeRequest(op, flags, p));
+  });
+  const inMirror = (p) => path.join(mirror, p);
+  const release = (p) => frame(DIRTY, CCU_FLAG_RELEASE_ONLY, p);
+  return {
+    remote, clock, server, frame, inMirror, release,
+    stat: (p) => frame(STAT, 0, p),
+    async write(p, body) {
+      const seen = await frame(STAT, 0, p);
+      const opened = await frame(FETCH, seen.status === ABSENT ? CREATE : WRITE, p);
+      if (opened.status !== READY) return opened;
+      await fs.writeFile(inMirror(p), body);
+      const flushed = await frame(DIRTY, WRITE, p);
+      return flushed.status === READY ? release(p) : flushed;
+    },
+    async rename(from, to) {
+      await frame(STAT, 0, to);
+      const f = await frame(FETCH, WRITE, from);
+      if (f.status !== READY) return f;
+      const d = await frame(FETCH, CREATE, to);
+      if (d.status !== READY) { await release(from); return d; }
+      await fs.rename(inMirror(from), inMirror(to));
+      const gone = await frame(DIRTY, CCU_FLAG_REMOVED, from);
+      return gone.status === READY ? frame(DIRTY, 0, to) : gone;
+    },
+  };
+}
+
+// PINS: with `/` as the mirror root, a top-level directory the listing holds
+// resolves, and reads as a directory in the mirror.
+test('under mirror root / a listed top-level directory resolves', async (t) => {
+  const r = await rootRig(t, { '/c': null, '/c/proj': null });
+  assert.deepEqual(await r.stat('/c'), OK);
+  assert.ok((await fs.lstat(r.inMirror('/c'))).isDirectory());
+  assert.deepEqual(await r.stat('/d'), GONE);
+});
+
+// PINS: at `/` and in a top-level directory alike, a new file and a rename land
+// and a create or a rename onto another case is refused EEXIST.
+test('under mirror root / create and rename are checked at / and below a top-level directory', async (t) => {
+  for (const dir of ['/', '/c']) {
+    await t.test(dir, async (t) => {
+      const at = (name) => path.posix.join(dir, name);
+      const r = await rootRig(t, { '/c': null, [at('case.txt')]: 'keep' });
+      assert.deepEqual(await r.stat(at('CASE.txt')), GONE);
+      assert.deepEqual(await r.write(at('CASE.txt'), 'lost'), EEXIST);
+      assert.deepEqual(await r.write(at('t.tmp'), 'new'), OK);
+      assert.equal(r.remote.read(at('t.tmp')), 'new');
+      assert.deepEqual(await r.rename(at('t.tmp'), at('CASE.txt')), EEXIST);
+      assert.deepEqual(await r.rename(at('t.tmp'), at('moved.txt')), OK);
+      assert.equal(r.remote.read(at('moved.txt')), 'new');
+      assert.equal(r.remote.read(at('t.tmp')), undefined);
+      assert.equal(r.remote.read(at('case.txt')), 'keep');
+      assert.equal(r.remote.read(at('CASE.txt')), undefined);
+    });
+  }
+});
+
+// PINS: `mkdir` at `/` and in a top-level directory lands on the source; a
+// failed push answers EIO; a directory's name in another case is exempt from the
+// check, so the local mkdir is what finds it; a rename onto a top-level
+// directory is fetched as one, for the kernel to refuse EISDIR.
+test('under mirror root / mkdir and a rename onto a top-level directory behave as in any folder', async (t) => {
+  let down = false;
+  const r = await rootRig(t, { '/c': null }, (s) => ({
+    ...s, push: async (src, p, o) => (down ? { error: 'ETRANSPORT: injected' } : s.push(src, p, o)),
+  }));
+  const mkdir = async (p) => {
+    const f = await r.frame(FETCH, CREATE, p);
+    if (f.status !== READY) return f;
+    try { await fs.mkdir(r.inMirror(p)); }
+    catch (e) { await r.release(p); return { status: REFUSED, err: -e.errno }; }
+    return r.frame(DIRTY, 0, p);
+  };
+  assert.deepEqual(await mkdir('/new'), OK);
+  assert.deepEqual(await mkdir('/c/new'), OK);
+  assert.deepEqual([r.remote.names('/'), r.remote.names('/c')], [['c', 'new'], ['new']]);
+  assert.deepEqual(await mkdir('/C'), EEXIST);
+  down = true;
+  assert.deepEqual(await mkdir('/unpushed'), EIO);
+  down = false;
+
+  assert.deepEqual(await r.write('/t.tmp', 'new'), OK);
+  await assert.rejects(r.rename('/t.tmp', '/c'), { code: 'EISDIR' });
+  assert.equal(r.remote.read('/t.tmp'), 'new');
+  assert.deepEqual(r.remote.names('/c'), ['new']);
+});
+
+// PINS: applying a fresh listing of `/` — a LIST of it, or the revalidation a
+// file tool runs — keeps the top-level directory and a file below it that the
+// session created and has not pushed.
+test('re-applying the listing of / keeps a top-level directory and a claimed file below it', async (t) => {
+  const r = await rootRig(t, { '/c': null });
+  assert.deepEqual(await r.stat('/c/mine.txt'), GONE);
+  assert.deepEqual(await r.frame(FETCH, CREATE, '/c/mine.txt'), OK);
+  await fs.writeFile(r.inMirror('/c/mine.txt'), 'unpushed');
+  const kept = async () => assert.equal(await fs.readFile(r.inMirror('/c/mine.txt'), 'utf8'), 'unpushed');
+
+  r.clock.t += KNOWLEDGE_TTL_MS;
+  assert.deepEqual(await r.frame(CCU_OP.LIST, 0, '/'), OK);
+  await kept();
+  r.clock.t += KNOWLEDGE_TTL_MS;
+  await r.server.revalidate('/c/mine.txt');
+  await kept();
+  assert.deepEqual(await r.stat('/c'), OK);
+});

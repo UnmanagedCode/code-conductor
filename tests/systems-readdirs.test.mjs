@@ -1,16 +1,96 @@
-// `readDirs` on the wire: what only the derivation has — its byte fence and its
-// parser's refusals. What both implementations answer is compared in
+// The listing derivations on the wire: what only they have — the operands
+// `find` is given, `readDirs`'s byte fence and its parser's refusals. What both implementations answer is compared in
 // tests/systems-provider-parity.test.mjs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { READ_DIRS_MAX_BYTES, parseReadDirs } from '../src/systems/providerSystem.ts';
 import { READ_DIRS_MAX_ENTRIES } from '../src/systems/system.ts';
-import { makeProviderSystem } from './referenceProviderHarness.mjs';
+import { makeProviderSystem, providerArgv } from './referenceProviderHarness.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { rmrf } from './rmrf.mjs';
+
+const RECORDER = fileURLToPath(new URL('./recordingProvider.mjs', import.meta.url));
+
+// A provider whose PATH finds a `find` that records its arguments before running
+// the real one, behind a recorder that counts the frames cc sends it.
+async function withRecordedFind(fn) {
+  const box = await fs.realpath(await mkdtemp('cc-findshim-'));
+  const argsLog = path.join(box, 'find.log');
+  const wireLog = path.join(box, 'wire.log');
+  const real = execFileSync('sh', ['-c', 'command -v find'], { encoding: 'utf8' }).trim();
+  await fs.writeFile(path.join(box, 'find'),
+    `#!/bin/sh\n{ printf '%s\\037' "$@"; printf '\\036'; } >> '${argsLog}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const sys = makeProviderSystem([], { launch: { argv: [
+    'env', `PATH=${box}:${process.env.PATH}`, 'node', RECORDER, '--log', wireLog, '--', ...providerArgv(),
+  ] } });
+  const read = (f) => fs.readFile(f, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
+  // What one call sent: the argv of every `find` it ran, and its `exec` frames.
+  const sent = async (call) => {
+    await fs.rm(argsLog, { force: true });
+    const execs = async () => (await read(wireLog)).split('\n').filter((l) => l.includes('\tc2p\texec:')).length;
+    const before = await execs();
+    const result = await call();
+    const finds = (await read(argsLog)).split('\x1e').slice(0, -1).map((r) => r.split('\x1f').slice(0, -1));
+    return { result, finds, execs: (await execs()) - before };
+  };
+  try {
+    await sys.connect();
+    return await fn(sys, sent);
+  } finally {
+    sys.dispose();
+    await rmrf(box);
+  }
+}
+
+// PINS: neither listing of `/` hands `find` an operand with a leading `//`, and
+// both still name exactly what `/` holds.
+test('a listing of / never gives find a leading //', async () => {
+  await withRecordedFind(async (sys, sent) => {
+    const want = (await fs.readdir('/')).sort();
+    const one = await sent(() => sys.readDir('/'));
+    const batch = await sent(() => sys.readDirs([{ path: '/' }]));
+    for (const { finds } of [one, batch]) {
+      assert.ok(finds.length > 0, 'the premise: the shim saw the find');
+      assert.deepEqual(finds.map((a) => a[0]).filter((o) => o.startsWith('//')), []);
+    }
+    assert.deepEqual(one.result.map((e) => e.name).sort(), want);
+    const [r] = batch.result;
+    assert.equal(r.path, '/');
+    assert.equal(r.status, 'ok');
+    assert.equal(r.self.kind, 'dir');
+    assert.deepEqual(r.entries.map((e) => e.name).sort(), want);
+  });
+});
+
+// PINS: away from `/` the operands and formats reaching `find` are these, byte
+// for byte, and each listing call is one `exec`. A provider may match them.
+test('a listing below / reaches find unchanged, in one exec per call', async () => {
+  const dir = await fs.realpath(await mkdtemp('cc-findsame-'));
+  try {
+    await fs.writeFile(path.join(dir, 'f'), '');
+    await withRecordedFind(async (sys, sent) => {
+      const one = await sent(() => sys.readDir(dir));
+      assert.deepEqual(one.finds, [
+        [`${dir}/.`, '-mindepth', '1', '-maxdepth', '1', '-printf', '%y\\t%m\\t%s\\t%T@\\t%l\\t%f\\n'],
+      ]);
+      assert.equal(one.execs, 1);
+      const batch = await sent(() => sys.readDirs([{ path: dir }, { path: path.join(dir, 'f'), statOnly: true }]));
+      const fields = '%y\\t%m\\t%s\\t%T@\\0%l\\0%f\\0';
+      assert.deepEqual(batch.finds, [
+        [dir, '-maxdepth', '0', '-printf', fields],
+        [`${dir}/.`, '-mindepth', '1', '-maxdepth', '1', '-printf', '.'],
+        [`${dir}/.`, '-mindepth', '1', '-maxdepth', '1', '-printf', fields],
+        [path.join(dir, 'f'), '-maxdepth', '0', '-printf', fields],
+      ]);
+      assert.equal(batch.execs, 1);
+    });
+  } finally { await rmrf(dir); }
+});
 
 // PINS: a `readDirs` whose output would pass READ_DIRS_MAX_BYTES fails EFBIG as
 // a whole, rather than accumulating in cc or answering with a clipped listing.

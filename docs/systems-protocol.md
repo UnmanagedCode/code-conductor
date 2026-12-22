@@ -891,8 +891,8 @@ asked to run, and so the POSIX assumption is concrete.
 |---|---|
 | `stat` | `env LC_ALL=C stat -L -c '%f %s %.3Y' -- <path>` — `-L` follows symlinks (matching `fs.stat`), `%f` is the raw mode so the kind comes from the type bits rather than a locale-dependent word |
 | `lstat` | `env LC_ALL=C find <path> -maxdepth 0 -printf '%y\t%m\t%s\t%T@\t%l\n'` — `-P` is `find`'s default, so `%y` of a symlink is `l` and `%l` is its target. ONE round trip for kind, permission bits, size, ms-precision mtime and the target. `ENOENT` **and `ENOTDIR`** resolve to `null` |
-| `readDir` | `env LC_ALL=C find <path>/. -mindepth 1 -maxdepth 1 -printf '%y\t%m\t%s\t%T@\t%l\t%f\n'` — the same five fields plus the **name last**, so one `exec` lists a directory rather than 1 + N. The trailing `/.` is what makes a **file** report `ENOTDIR` instead of an empty listing |
-| `readDirs` | `env LC_ALL=C sh -c READ_DIRS_SCRIPT sh <fields> READ_DIRS_MAX_ENTRIES L<dir>\|S<path>…` — ONE `exec` answering many paths, in request order: `L` asks for the path's own entry and, when it is a directory, its listing; `S` asks for the entry alone. Output is NUL-framed (below), so a tab or a newline in a name or a symlink target is carried exactly. The whole output is fenced at `READ_DIRS_MAX_BYTES`: past it the call fails `EFBIG` as a whole, never a clipped answer |
+| `readDir` | `env LC_ALL=C find <path>/. -mindepth 1 -maxdepth 1 -printf '%y\t%m\t%s\t%T@\t%l\t%f\n'` — the same five fields plus the **name last**, so one `exec` lists a directory rather than 1 + N. The trailing `/.` is what makes a **file** report `ENOTDIR` instead of an empty listing. For `/` the operand is `/./.`, never `//.` |
+| `readDirs` | `env LC_ALL=C sh -c READ_DIRS_SCRIPT sh <fields> READ_DIRS_MAX_ENTRIES L<dir>\|S<path>…` — ONE `exec` answering many paths, in request order: `L` asks for the path's own entry and, when it is a directory, its listing; `S` asks for the entry alone. An `L` request for `/` is sent as `L/.`, so the script never builds `//.`. Output is NUL-framed (below), so a tab or a newline in a name or a symlink target is carried exactly. The whole output is fenced at `READ_DIRS_MAX_BYTES`: past it the call fails `EFBIG` as a whole, never a clipped answer |
 | `readlink` | `env LC_ALL=C readlink -v -- <path>` — `-v` is what makes a failure say why; without it `readlink` exits 1 in silence and every failure classifies `EUNKNOWN`. A path that is not a symlink is `EINVAL`, distinct from `ENOENT` for one that is not there |
 | `symlink` | `env LC_ALL=C ln -sfnT -- <target> <path>` — `-f` REPLACES an existing entry, `-n` stops an existing symlink-to-directory at `<path>` swallowing the new link inside it, and **`-T` stops a REAL directory doing the same**: without it, `ln -sfn -- t d` on a directory `d` exits 0 having created `d/t`, a success reported having landed somewhere else. A directory at `<path>` is `EISDIR` — translated by the derivation rather than by §8's classifier, because `ln`'s wording carries no `strerror()` tail to match |
 | `removeEntry` | `env LC_ALL=C rm -d -- <path>` — ONE entry, non-recursively: unlinks a file or symlink, `rmdir`s an EMPTY directory, refuses a non-empty one `ENOTEMPTY`. An absent `<path>` **resolves**: the declared intent is "hold nothing here" |
@@ -904,6 +904,13 @@ asked to run, and so the POSIX assumption is concrete.
 
 That is the whole list — it is what `System`'s derived members compile to, and a
 provider's `exec` is asked to run nothing else on cc's behalf.
+
+**cc reads a listing as complete, so a name it lacks is absent.** If a target
+resolves names in a directory that its own listing omits (for example a volume
+attached at a path with no directory entry), the provider MUST add those entries
+to its `readDir` and `readDirs` answers in the same output format, or not
+advertise a `mirrorRoot` (§2.1) that covers the directory. An entry that cannot
+be stat'd is left out, not reported as a failure.
 
 **A caller's command with stdin or an env overlay** (`ExecOptions.stdin` as
 bytes, `ExecOptions.envOverlay`; `POST /api/exec` is the surface that sets them)

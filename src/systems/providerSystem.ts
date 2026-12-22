@@ -1019,7 +1019,7 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     //
     // NAME LAST, so the fields before it are positionally fixed; a name is the
     // one field that can contain anything.
-    const r = await this.#derive(`readDir '${p}'`, ['find', `${p}/.`, '-mindepth', '1', '-maxdepth', '1', '-printf', `${FIND_FIELDS}\\t%f\\n`]);
+    const r = await this.#derive(`readDir '${p}'`, ['find', `${listOperand(p)}/.`, '-mindepth', '1', '-maxdepth', '1', '-printf', `${FIND_FIELDS}\\t%f\\n`]);
     if (r.code !== 0) throw execFailure(`readDir '${p}'`, r.code, r.stderr);
     return parseFindLines(r.stdout, p);
   }
@@ -1033,7 +1033,7 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     const what = `readDirs ${JSON.stringify(reqs.map(r => r.path))}`;
     const r = await this.#derive(what, [
       'sh', '-c', READ_DIRS_SCRIPT, 'sh', READ_DIRS_FIELDS, String(READ_DIRS_MAX_ENTRIES),
-      ...reqs.map(q => `${q.statOnly ? 'S' : 'L'}${q.path}`),
+      ...reqs.map(q => q.statOnly ? `S${q.path}` : `L${listOperand(q.path)}`),
     ], '/', READ_DIRS_MAX_BYTES);
     if (r.outputOverflowed) {
       throw new SystemError('EFBIG', `${what}: output exceeded the ${READ_DIRS_MAX_BYTES}-byte fence`);
@@ -1304,6 +1304,9 @@ function kindFromMode(mode: number): SystemEntryKind {
     default: return 'other';
   }
 }
+
+// `/` + `/.` is `//.`, and POSIX lets a leading `//` mean something else.
+const listOperand = (p: string): string => (p === '/' ? '/.' : p);
 
 const FIND_TYPES: Record<string, SystemEntryKind> = { f: 'file', d: 'dir', l: 'symlink' };
 
