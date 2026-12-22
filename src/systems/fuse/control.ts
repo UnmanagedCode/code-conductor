@@ -190,7 +190,7 @@ export function sunPathAddress(dirfd: number, name: string): string {
 
 // ── the handler ─────────────────────────────────────────────────────────────
 
-const ENOENT = 2, EIO = 5, EACCES = 13, EFBIG = 27;
+const ENOENT = 2, EIO = 5, EACCES = 13, EEXIST = 17, EFBIG = 27;
 
 // THE EPOCH PAGE'S SIZE: one u32 counter at offset 0, which `union.c` maps
 // read-only and `policy.h`'s cache compares for equality only.
@@ -927,7 +927,20 @@ export class ControlServer {
       // is about to exist in the mirror alone.
       const self = await this.#sourceStat(p);
       if (isSourceError(self)) return this.#sourceFailed('FETCH', p, self.error);
-      if (self === null) { this.#claimed.set(p, { createdHere: true }); return encodeReply(CCU_STATUS.READY, 0); }
+      let gone = false;
+      // SOMETHING ANSWERS TO THIS NAME that the worker was not shown under it.
+      // A directory is exempt: no create or rename through the union replaces
+      // one, and refusing would break a `mkdir -p` that walks through it.
+      if (self !== null && self.kind !== 'dir' && !(await this.#exists(dest))) {
+        const holder = await this.#nameHolder(p);
+        if (isSourceError(holder)) return this.#sourceFailed('FETCH', p, holder.error);
+        if (holder === 'other') {
+          this.#opts.log?.(`cc-union control: FETCH '${p}' refused: the remote gives this name to another entry, which its directory lists under a different spelling`);
+          return encodeReply(CCU_STATUS.REFUSED, EEXIST);
+        }
+        gone = holder === 'gone';
+      }
+      if (self === null || gone) { this.#claimed.set(p, { createdHere: true }); return encodeReply(CCU_STATUS.READY, 0); }
       // A create over an EXISTING path reuses this stat as the one below: one
       // source stat per path per frame.
       st = self;
@@ -988,6 +1001,50 @@ export class ControlServer {
     if (!viaScratch) await fsp.chmod(dest, st.mode).catch(() => {});
     await this.#record(p, dest, st);
     return encodeReply(CCU_STATUS.READY, 0);
+  }
+
+  // WHOSE NAME IS `p`, when a stat finds an entry the session did not know of?
+  // A case-insensitive remote finds `case.txt` under `CASE.txt`; only the
+  // parent's LISTING carries the stored spelling. The remote decides — no OS
+  // detection — so any other way it aliases names is caught alike.
+  //
+  //   'own'   — listed under exactly this name, or the remote answered that
+  //             this directory cannot be listed, so there is no evidence of a
+  //             collision and the create proceeds as an overwrite
+  //   'gone'  — not listed, and no longer there: a new file
+  //   'other' — not listed, yet still found: the name is another entry's
+  //
+  // `readDirs` AND NOT `list`: it carries every name exactly (a tab or newline
+  // in one fails the whole of a `list`), it answers "cannot be listed" apart
+  // from "could not be asked", and it brings the second stat in the same call.
+  async #nameHolder(p: string): Promise<'own' | 'gone' | 'other' | SourceError> {
+    const batch = this.#opts.source.readDirs;
+    if (batch === undefined) return 'own';
+    const parent = path.posix.dirname(p);
+    if (!this.#servable(parent)) return 'own';
+    const t = this.#k.begin();
+    const got = await batch.call(this.#opts.source, [{ path: parent }, { path: p, statOnly: true }]);
+    const failed = (why: SourceError): SourceError => {
+      // The stat that led here is recorded as "`p` exists". Left standing, it
+      // would turn the worker's next create of `p` into a plain open of
+      // whatever entry that is.
+      this.#k.invalidatePaths([p]);
+      return why;
+    };
+    if (isSourceError(got)) return failed(got);
+    const [dir, own] = got;
+    if (dir.status !== 'listed' || dir.children === null) return 'own';
+    this.#k.recordListing(t, parent, dir.children);
+    const name = path.posix.basename(p);
+    if (dir.children.some((c) => c.name === name)) return 'own';
+    if (own.status !== 'stat-only') {
+      return failed({ error: own.status === 'unreadable' ? own.error : `stat '${p}' answered ${own.status}` });
+    }
+    // NOTHING IS STORED UNDER THIS SPELLING, whatever a stat of it finds —
+    // recorded over the earlier "`p` exists", because the listing alone goes
+    // stale at the next change to any sibling and would leave that answer.
+    this.#k.recordStat(t, p, null);
+    return own.stat === null ? 'gone' : 'other';
   }
 
   // 1 = the mirror entry at `dest` is the one cc put there for exactly these
