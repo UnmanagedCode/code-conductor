@@ -200,6 +200,66 @@ test('a remove that fails to close the remote shells leaves the session register
   assert.ok(inst.proc);
 });
 
+test('a remove that fails before the session leaves the registry leaves it able to respawn', async () => {
+  const { inst } = await resumed({ persistent: true });
+  await inst.kill({ graceMs: 50 });
+  inst.ringSnapshot = () => { throw new Error('boom'); };
+  await assert.rejects(instances.remove(inst.id), /boom/);
+  delete inst.ringSnapshot;
+  assert.equal(instances.get(inst.id), inst);
+  await instances.respawn(inst.id);
+  assert.ok(inst.proc);
+});
+
+test('a remove that fails after the session has left the registry keeps it refused', async () => {
+  const { inst } = await resumed({ persistent: true });
+  await inst.kill({ graceMs: 50 });
+  const purge = instances._sessionRenew.purge;
+  instances._sessionRenew.purge = () => { throw new Error('boom'); };
+  try { await assert.rejects(instances.remove(inst.id), /boom/); }
+  finally { instances._sessionRenew.purge = purge; }
+  assert.equal(instances.get(inst.id), undefined);
+  await assert.rejects(inst.launch({ resume: inst.backingSessionId }), { code: 'SESSION_REMOVED' });
+  assert.equal(inst.proc, null);
+});
+
+test('a project deletion that fails on a session leaves it able to respawn', async () => {
+  const { inst } = await resumed({ persistent: true });
+  await inst.kill({ graceMs: 50 });
+  inst.ringSnapshot = () => { throw new Error('boom'); };
+  await assert.rejects(instances.removeAllForProject(inst.project), /boom/);
+  delete inst.ringSnapshot;
+  await instances.respawn(inst.id);
+  assert.ok(inst.proc);
+});
+
+test('a shutdown during a launch leaves no live process', async () => {
+  const { inst } = await resumed({ persistent: true });
+  await inst.kill({ graceMs: 50 });
+  const launch = holdNext(inst, 'launch');
+  const respawning = settled(instances.respawn(inst.id));
+  await launch.entered;
+  await instances.shutdown();
+  launch.open();
+  const { error } = await respawning;
+  assert.equal(inst.proc, null, 'no process behind the shutdown');
+  assert.equal(error?.code, 'SESSION_REMOVED');
+});
+
+test('a launch refused on entry mints no session id', async () => {
+  let inst, removing;
+  onRegister((i) => {
+    inst = i;
+    const orig = i.launch;
+    i.launch = (...args) => { removing = instances.remove(i.id); return orig.apply(i, args); };
+  });
+  const { error } = await settled(instances.create({ project: 'p', mode: 'bypassPermissions' }));
+  await removing;
+  assert.equal(error?.code, 'SESSION_REMOVED');
+  assert.equal(inst.sessionId, null);
+  assert.equal(inst.backingSessionId, null);
+});
+
 for (const [when, removeAt] of Object.entries({
   'before the launch': (inst, removal) => {
     const orig = inst.launch;

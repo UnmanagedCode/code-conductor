@@ -967,6 +967,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // false finish provided the CLI opens a held turn within PARKED_BACKSTOP_MS
   // of the `result` — the premise the backstop rests on.
   _queuedPromptPending: boolean = false;
+  // prompt() calls still saving their attachments: each is a turn on its way
+  // that `status` does not show yet.
+  _preparingPrompts = 0;
   // True once this process has ended a turn (a top-level `result`) and no turn
   // has started since. It gates the start of a turn the CLI opens on its own
   // (a queued prompt, an idle-time task notification): after a `result`, the
@@ -1205,6 +1208,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   get taskNotificationPending(): boolean { return this._taskNotificationPending; }
 
   get queuedPromptPending(): boolean { return this._queuedPromptPending; }
+  get promptPreparing(): boolean { return this._preparingPrompts > 0; }
 
   // Read by IdleSubscriptionHub to refuse arming an idle task-drain settle.
   get idleWindowDirty(): boolean { return this._idleWindowDirty; }
@@ -3289,30 +3293,36 @@ export class Instance extends EventEmitter implements InstanceLike {
     const echoAttachments: UserEchoAttachment[] = [];
     if (safeText.length) content.push({ type: 'text', text: safeText });
 
-    for (const a of atts) {
-      if (!a || typeof a !== 'object') continue;
-      const rec = a as { name?: unknown; mediaType?: unknown; dataBase64?: unknown };
-      if (typeof rec.name !== 'string' || typeof rec.dataBase64 !== 'string') continue;
-      const mediaType = typeof rec.mediaType === 'string' ? rec.mediaType : 'application/octet-stream';
-      try {
-        const saved = await saveAttachment(this.project, this.worktree?.worktreeName ?? null, { name: rec.name, dataBase64: rec.dataBase64 });
-        content.push({ type: 'text', text: `Attached file: \`${saved.promptPath}\`` });
-        echoAttachments.push({
-          kind: isImageType(mediaType) ? 'image' : 'file',
-          name: rec.name,
-          mediaType,
-          path: saved.promptPath,
-          filename: saved.filename,
-          // For the live user_echo bubble only — lets the frontend show
-          // the thumbnail without a round-trip. Not written to the CLI's
-          // stdin or the session jsonl. On replay/refresh the frontend
-          // fetches the bytes from /api/instances/:id/attachments/<file>.
-          dataBase64: isImageType(mediaType) ? rec.dataBase64 : undefined,
-        });
-      } catch (e) {
-        this._emitUi({ kind: 'system', subtype: 'stderr', data: { line: `attachment save failed (${rec.name}): ${(e as Error).message}` } });
-        continue;
+    // Released with no await before _setStatus('turn') below takes over.
+    this._preparingPrompts += 1;
+    try {
+      for (const a of atts) {
+        if (!a || typeof a !== 'object') continue;
+        const rec = a as { name?: unknown; mediaType?: unknown; dataBase64?: unknown };
+        if (typeof rec.name !== 'string' || typeof rec.dataBase64 !== 'string') continue;
+        const mediaType = typeof rec.mediaType === 'string' ? rec.mediaType : 'application/octet-stream';
+        try {
+          const saved = await saveAttachment(this.project, this.worktree?.worktreeName ?? null, { name: rec.name, dataBase64: rec.dataBase64 });
+          content.push({ type: 'text', text: `Attached file: \`${saved.promptPath}\`` });
+          echoAttachments.push({
+            kind: isImageType(mediaType) ? 'image' : 'file',
+            name: rec.name,
+            mediaType,
+            path: saved.promptPath,
+            filename: saved.filename,
+            // For the live user_echo bubble only — lets the frontend show
+            // the thumbnail without a round-trip. Not written to the CLI's
+            // stdin or the session jsonl. On replay/refresh the frontend
+            // fetches the bytes from /api/instances/:id/attachments/<file>.
+            dataBase64: isImageType(mediaType) ? rec.dataBase64 : undefined,
+          });
+        } catch (e) {
+          this._emitUi({ kind: 'system', subtype: 'stderr', data: { line: `attachment save failed (${rec.name}): ${(e as Error).message}` } });
+          continue;
+        }
       }
+    } finally {
+      this._preparingPrompts -= 1;
     }
 
     if (content.length === 0) {
@@ -5514,11 +5524,13 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       // session that owns it — finishing on someone else's machine with nobody
       // left to read the result.
       await inst._redirect?.close();
+      // Inside the try: it can fail with the session still registered. Past the
+      // delete it has left its own mark, which `stay` does not take back.
+      this._forget(inst);
     } catch (e) {
       stay();
       throw e;
     }
-    this._forget(inst);
     this.emit('list_changed');
   }
 

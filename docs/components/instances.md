@@ -235,8 +235,8 @@ The retry is a re-kick, not a re-implementation: `recordRotation` and `retireSeg
 A DETERMINISTIC store error (EISDIR / EPERM / ENOSPC / corrupt JSON) is NOT recovered: `retryRotationWrite()` is synchronous and the re-kicked `recordRotation` reaches the store's strict read on the next microtask, so it re-throws the same error milliseconds later and exhausts every attempt.
 Only once every attempt has failed does it emit a `system`/`renew_error` UI event (once, carrying the LAST error) naming the orphan risk, and it **still reseeds** — the clear already happened irreversibly and the summary is the only thing that can save the session.
 Failure-visible, not abort.
-The reseed's own failure gets the same event (stage `reseed`), and wakes a waiting owner while the process stays up.
-**The reseed goes only to the process that ran the `/clear`.** If the session was stopped and started again while the handoff waited, it is not sent and counts as that failure: a session stopped on purpose must not start working by itself. The summary stays in the pre-clear transcript, which undoing the renewal (`Instance.rewindAcrossRenewal`) restores.
+The reseed's own failure gets the same event (stage `reseed`), and wakes a waiting owner while the process stays up and no turn is coming.
+**The reseed goes only to the process that ran the `/clear`.** If the session was stopped and started again while the handoff waited, it is not sent and counts as that failure: a session stopped on purpose must not start working by itself. No failed reseed wakes the owner while another turn is under way or coming (`turnComing`: status `turn`, a prompt still saving its attachments — `Instance.promptPreparing` — or `renewalDeferredBy`); that turn's end is the wake. The summary stays in the pre-clear transcript, which undoing the renewal (`Instance.rewindAcrossRenewal`) restores.
 **Consequence for readers: "rotated" no longer implies "seeded"** — the reseed is dispatched one or more ticks after the rotation.
 
 **The rotation window.**

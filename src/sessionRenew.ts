@@ -170,6 +170,12 @@ function buildStateBlock(manager: InstanceManagerLike, callerInstanceId: string)
 // A process that is gone, or being stopped on purpose, has no finished turn to report.
 function staysUp(inst: InstanceLike): boolean { return inst.proc != null && !inst._killing; }
 
+// A turn is under way or on its way, so its end is what wakes the owners: a wake
+// sent now would report the session finished while it is not.
+function turnComing(inst: InstanceLike): boolean {
+  return inst.status === 'turn' || inst.promptPreparing || renewalDeferredBy(inst) !== null;
+}
+
 export class SessionRenewController {
   private readonly manager: InstanceManagerLike;
   // instanceId → { state:'requested'|'armed'|'clearing', opts, oldSid, timerId }
@@ -420,8 +426,9 @@ export class SessionRenewController {
       // turn is never coming, so without this it is told a healthy worker "did NOT
       // finish" every heartbeat, forever. Wake it now, by the
       // same rule every abandonment path already follows: only while the process
-      // stays up.
-      if (staysUp(inst)) inst.signalRotationTurnLost('renew');
+      // stays up — and only if no other turn is coming, which a replacement
+      // process may already have been given.
+      if (staysUp(inst) && !turnComing(inst)) inst.signalRotationTurnLost('renew');
     } finally {
       // Release the wider window LAST — after the reseed has either landed or
       // failed. Skipped when a NEW renewal has been armed since (arm() re-sets the

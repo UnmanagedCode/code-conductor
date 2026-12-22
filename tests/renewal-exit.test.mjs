@@ -128,6 +128,49 @@ test('a handoff waiting for the lineage write is not sent to a replacement proce
   assert.equal(sent.length, 1, sent.join('\n---\n'));
 });
 
+// The replacement's turn is under way when the handoff is refused, so that
+// turn's end is the wake. `turn` is how the replacement comes to be in it.
+const REPLACEMENT_TURN = {
+  'in a turn': { turn: (w) => w.prompt('go') },
+  'prompted while still starting': {
+    starting: true,
+    turn: (w) => { assert.equal(w.status, 'spawning'); return w.prompt('go'); },
+  },
+  // Its status is still idle: the attachment is being saved.
+  'just prompted with an attachment': {
+    turn: (w) => w.prompt('go', [{ name: 'a.txt', mediaType: 'text/plain', dataBase64: 'aGk=' }]),
+  },
+};
+for (const [state, { starting, turn }] of Object.entries(REPLACEMENT_TURN)) {
+  test(`a handoff refused while the replacement is ${state} leaves the wake for that turn's end`, async () => {
+    const { w, sent } = await pair();
+    await PHASE.clearing(w);
+    let release; w.flushLineage = () => new Promise(r => { release = r; });
+    const rotated = '00000000-0000-4000-8000-0000000000bb';
+    await seedSessionJsonl(w.transcriptPlace, rotated, [{ type: 'user', uuid: 'u1', message: { role: 'user', content: 'hello' } }, { type: 'assistant', uuid: 'a1', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'hi' }] } }]);
+    w.backingSessionId = rotated; w._setStatus('idle'); w._emitUi({ kind: 'turn_end' });
+    await waitFor(() => release);
+    await w.kill({ graceMs: 50 });
+    let loaded;
+    if (starting) w.loadHistory = () => new Promise(r => { loaded = r; });
+    launcher.plan.push({ hold: true });   // the replacement's turn ends only when the test says
+    await instances.respawn(w.id);
+    if (!starting) await waitFor(() => w.status === 'idle');
+    const events = []; w.on('event', (ev) => events.push(ev));
+    const prompted = turn(w);
+    release(); await waitFor(() => !w.renewalPending);
+    await prompted;
+    await quiesceHub(instances._idleHub);
+    assert.ok(events.some(e => e.subtype === 'renew_error' && e.data.stage === 'reseed'), 'precondition: the handoff was refused');
+    assert.equal(w.status, 'turn', 'precondition: the replacement is still running');
+    assert.deepEqual(sent, [], 'no wake while the replacement runs');
+    w._setStatus('idle'); w._emitUi({ kind: 'turn_end' });
+    await quiesceHub(instances._idleHub);
+    assert.equal(sent.length, 1, sent.join('\n---\n'));
+    loaded?.();
+  });
+}
+
 test('a prune of a worker with a requested renewal keeps its own rotation window and drops the request', async () => {
   const w = await spawn({ persistent: true });
   const turn = (i) => [

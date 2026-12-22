@@ -23,7 +23,8 @@ export class SessionTransition {
   }
 }
 
-// The refusal of a launch, or a rewrite ahead of one, for a session being removed.
+// The refusal of a launch, or a rewrite ahead of one, for a session that is
+// being removed or has left the registry, whatever took it out.
 export function sessionRemovedError(): Error {
-  return httpError(409, 'the session was removed while it was starting', { code: 'SESSION_REMOVED' });
+  return httpError(409, 'the session is being removed or is already gone — nothing was started', { code: 'SESSION_REMOVED' });
 }
