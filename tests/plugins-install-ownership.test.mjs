@@ -356,6 +356,19 @@ test('a failed clone leaves nothing behind and a retry installs', async () => {
   }
 });
 
+test('one library installs the same plugin again after its project is deleted', async () => {
+  const s = await setup();
+  try {
+    const lib = s.library();
+    await lib.install('owned');
+    await deleteProject(NAME);
+    assert.equal((await lib.install('owned')).path, s.target);
+    assert.deepEqual((await readProjectRecord(NAME)).location, { kind: 'local', path: s.target });
+  } finally {
+    await s.restore();
+  }
+});
+
 test('a short hold on the target is waited out', async (t) => {
   const s = await setup();
   try {
