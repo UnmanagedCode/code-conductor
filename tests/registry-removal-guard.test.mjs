@@ -9,7 +9,9 @@
 // destructuring, a computed key, an optional chain or an argument is a finding,
 // because what it does next cannot be seen here.
 //
-// Limit: a key built at run time (`m['by' + 'Id']`) names nothing to find.
+// Limit: a key built at run time (`m['by' + 'Id']`) names nothing to find. Nor
+// is a key seen when it is spelled with a template literal held in a variable,
+// or with a unicode escape.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

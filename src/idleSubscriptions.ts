@@ -31,8 +31,8 @@
 // MCP-supplied args to noteDispatch()/setIdleTimeout() (translated to
 // instanceId on entry), the sessionId woven into the wake stub in deliver(),
 // and the sessionId-shaped debug view from snapshot(). Nothing here is
-// persisted, and every map is purged on remove(), so there is nothing to
-// "survive a restart."
+// persisted, and every map is purged when a session leaves the registry
+// (InstanceManager._forget), so there is nothing to "survive a restart."
 //
 // An ARMED entry is consumed by whichever of FIVE trigger paths lands first:
 //   1. turn_end (the classic path — see _onTurnEnd and its defer gate),

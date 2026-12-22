@@ -276,6 +276,28 @@ test('a persistent session stopped mid-turn that exits before idle releases the 
   await a.kill({ graceMs: 100 });
   assert.equal(instances._overageActive, false);
 });
+// Stopped mid-turn and gone before idle: no deadline was armed, so only the
+// session's own flags say a pause is ending, and they are read through its
+// registry entry.
+const UNARMED_ENDS = {
+  'exit': (i) => i.kill({ graceMs: 100 }),
+  'remove': (i) => instances.remove(i.id),
+  'project delete': () => instances.removeAllForProject('p'),
+};
+for (const [name, run] of Object.entries(UNARMED_ENDS)) {
+  test(`a normal session stopped mid-turn that leaves before idle (${name}) releases the lockout`, async () => {
+    const a = await session();
+    instances._handleOverageTrip(null, { resetsAt: nowSec() + 3600 });
+    a.autoStoppedForOverage = true;
+    instances._armOverageClear(nowSec() - 60);
+    await waitFor(() => instances._overageClearTimer === null);
+    assert.equal(instances._autoResumeTimers.size, 0, 'precondition: no deadline armed');
+    assert.equal(instances._overageActive, true, 'precondition: the unarmed pause holds the lockout');
+    await run(a);
+    assert.equal(instances.get(a.id), undefined, 'left the registry');
+    assert.equal(instances._overageActive, false, 'lockout lifted');
+  });
+}
 
 test('both usage seams are this file\'s tripwire', async () => {
   await assertUsageSeamsInstalled(instances, seam);

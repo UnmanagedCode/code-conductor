@@ -430,7 +430,7 @@ export class OverageResumeController {
       inst._overageHandled = false;
       // Drop any queued messages — the session is being torn down or resumed
       // (run() already snapshot-emptied the queue before this call, so this is
-      // the kill/remove/normal-exit/shutdown cleanup path).
+      // the cleanup path of a session going away or shutting down).
       inst._overageQueue = [];
       if (had) this.manager.emit('status', inst.summary()); // clear the badge + queuedCount
       ended ||= had;

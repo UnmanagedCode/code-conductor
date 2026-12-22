@@ -5254,7 +5254,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // in byId makes anyForSession resolve the husk instead of the live worker, and
     // strands its auto-resume deadline (which holds the GLOBAL overage lockout),
     // idle-wake edges, renew arm, redirect connection and tmp root — none of which
-    // anything else reclaims. remove() is the one teardown that does all of that.
+    // anything else reclaims. remove() does all of that.
     // Runs inside the `_resumingPublicIds` claim _doCreate holds, which is what
     // makes an await here sound. src/routes/projectSessions.ts's detachInstancesForSession applies
     // the same rule at the REST layer; this is it at the chokepoint.
@@ -5465,6 +5465,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this.byId.delete(id);
     // After the delete, so neither purge can wake or announce on this session.
     this._purgeIdleFor(id, { removing: this._removing });
+    // A backstop: every process exit already purges it, from the `exit_cause` listener.
     this._sessionRenew.purge(id);
     this._idleRenewNudge.purge(id);
     this.pristine.forget(id);
