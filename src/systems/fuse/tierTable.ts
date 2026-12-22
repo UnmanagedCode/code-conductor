@@ -49,15 +49,14 @@
 // The split, from the measured pre-mark window plus `ldd`. `bootstrap.sh` fires
 // NO marking event, so the whole bootstrap chain runs unmarked and the window
 // is the chain in full:
-//   RETIRED  every shell spelling AND `setpriv`, everything `binaryPins`
-//     derived from each, and `libcap-ng.so.0` — setpriv's alone. Each was read
-//     exclusively by an UNMARKED caller — the chroot'd shell, `setpriv`, and
-//     the backend launch command `setpriv` execs — and an unmarked caller
-//     resolves in VIEW_HOST at every geometry, so none of it was load-bearing
-//     under a wide `mirrorRoot` either. The standing licence is real gate
-//     `R13w`: no marked op names a path under `/usr/bin` at all. If the CLI
-//     grows a marked read there, `R13w` fails and the pins come back.
-//   LOAD-BEARING  everything else, and each for a measured reason — `binaryPins`
+//   RETIRED  `sh`, `dash` AND `setpriv`, and `libcap-ng.so.0` — setpriv's
+//     alone. Each is read exclusively by an UNMARKED caller — the chroot'd
+//     shell, `setpriv`, and the backend launch command `setpriv` execs — and an
+//     unmarked caller resolves in VIEW_HOST at every geometry, so none of it is
+//     load-bearing under a wide `mirrorRoot` either.
+//   LOAD-BEARING  everything else, and each for a measured reason — `bash`
+//     (`shellPins`), because the MARKED CLI checks that a shell exists before it
+//     runs any Bash call and refuses every one when it finds none; `binaryPins`
 //     of the CLI launcher, INCLUDING its realpath and the ancestors of that
 //     realpath, because the mark fires at the launcher's own lookup and the
 //     symlink target's chain is walked marked (`R16`); `ld-linux` and `libc`;
@@ -227,10 +226,11 @@ const LOADER_PINS = [...new Set([...LOADER_OBJECTS, ...realpathsOf(LOADER_OBJECT
 ))];
 
 // THERE IS NO BOOTSTRAP-CHAIN ARRAY, AND NO `/usr/bin` ENTRY. The interpreter
-// chain `bootstrap.sh`'s last step execs inside the union — the shell and
+// chain `bootstrap.sh`'s last step execs inside the union — `/bin/sh` and
 // `setpriv` — resolves UNMARKED at every geometry, and `VIEW_HOST` serves the
 // orchestrator's own bytes there with or without a pin (`R13w`; the header
-// block's split).
+// block's split). `bash` is pinned for another caller, the marked CLI, and as
+// files (`shellPins`).
 //
 // `/usr/bin` IS DERIVED, never an entry: `installPins(dir, dir)` returns the
 // directory itself whenever a pinned binary there is not a symlink, so on a
@@ -257,6 +257,9 @@ export interface TierTableInput {
   // policy.h).
   claudeCommand: string;
   execPath: string;
+  // cc's own bash, resolved — the shell the CLI starts the Bash forwarder with.
+  // '' only where an in-process launcher runs the CLI without a chroot.
+  shellCommand: string;
   // The repo cc itself runs from — separate because it is not guaranteed to be
   // under `projectsRoot`.
   selfProjectDir: string;
@@ -392,6 +395,25 @@ export function binaryPins(bin: string): string[] {
   return out;
 }
 
+// THE SHELL'S PINS: THE FILES AND NOTHING ABOVE THEM.
+//
+// The CLI looks for a shell on the filesystem it sees, MARKED, before it runs
+// any Bash call, and then starts that path on THIS host. So it has to see this
+// host's bash whatever the remote holds: with none visible it refuses every
+// call, and with the remote's visible it starts a path this host may not have.
+//
+// NOT `binaryPins`, which would add the directory: under a wide `mirrorRoot`
+// that takes all of the remote's `/usr/bin` away from the file tools.
+//
+// BOTH CONVENTIONAL SPELLINGS beside the resolved one: where the remote's
+// `/bin` is a symlink to `usr/bin`, the union answers a `/bin/bash` lookup at
+// `/usr/bin/bash`.
+function shellPins(bin: string): string[] {
+  if (!bin) return [];
+  const spellings = [bin, '/bin/bash', '/usr/bin/bash'];
+  return [...new Set([...spellings, ...realpathsOf(spellings)])];
+}
+
 // ── FROM A LOGGED DENIAL TO A PIN ENTRY ─────────────────────────────────────
 //
 // THE OWNER'S MECHANISM, NOT A FALLBACK: "I want one method that works. I'm
@@ -457,7 +479,8 @@ export function suggestPin(refusedPath: string): PinSuggestion {
   // unmarked and host-served without any pin — a refusal here therefore means
   // the MARKED CLI reached for it, and the first thing to check is whether it
   // is the launcher's own closure, which `binaryPins(claudeCommand)` already
-  // pins.
+  // pins. The CLI's search for a shell lands here too, for each spelling it
+  // tries besides the pinned bash (`shellPins`).
   if (BIN_DIRS.some(d => refusedPath.startsWith(d))) {
     return {
       list: null,
@@ -491,6 +514,7 @@ export function buildTierTable(input: TierTableInput): TierEntry[] {
 
   for (const p of binaryPins(input.claudeCommand)) add('host', p, "the CLI binary, its realpath and the realpath's install chain — all walked MARKED");
   for (const p of binaryPins(input.execPath)) add('host', p, 'node — the Bash forwarder is a real subprocess that must run host bytes');
+  for (const p of shellPins(input.shellCommand)) add('host', p, "the orchestrator's bash — the CLI looks for a shell, and starts it on this machine to run the Bash forwarder");
   add('host', input.selfProjectDir, "cc's own checkout — the Bash forwarder's script lives here");
   add('host', input.projectsRoot, 'the projects root: the cc repo, the store and the plugin dirs in one prefix');
   // THE WHOLE HOME DIRECTORY, not ~/.claude, and that is forced by a

@@ -83,6 +83,8 @@ The flag alone exposes and makes the tools callable — **no `initialize`/`suppo
 
 **Every session**, whatever its hooks or system: top-level `disableAutoMode: "disable"` in the same `--settings` JSON (`buildSettingsJSON`), so auto mode is off. Flag settings outrank the user and project `settings.json`, and the CLI merges the key restrictively, so a session cannot turn it back on. No toggle.
 
+**A session on a system** also gets `env: {"CLAUDE_CODE_SHELL": "<cc's own bash>"}` in that JSON: the shell the CLI starts cc's Bash forwarder with ([systems.md](../components/systems.md#srcsystems)). A local session's payload carries no `env`.
+
 **A session on a non-`local` system** (`src/settings.ts` → `buildSettingsJSON({redirect:true})`) widens that JSON — it never narrows it, so a local session's settings are exactly the above:
 
 | Addition | Why |
