@@ -1,7 +1,8 @@
 // The MCP tools that send to a worker — send_prompt, approve_plan, reject_plan,
 // answer_question and the targeted renew_session — share one refusal and send
 // contract: a worker that cannot take a send gets a coded refusal that changes
-// nothing, and ownership is recorded before the send.
+// nothing, ownership is recorded before the send, and an approval that is not
+// sent leaves the worker in plan mode.
 //
 // One top-level test() per row: the root afterEach shuts instances down, and it
 // runs around subtests too.
@@ -11,7 +12,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
-import { settleSessionWrites } from '../src/sessionStore.ts';
+import { settleSessionWrites, getSessionMode } from '../src/sessionStore.ts';
 import { sendPrompt, approvePlan, rejectPlan, answerQuestion, renewSession } from '../src/mcp/handlers.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -95,6 +96,38 @@ for (const [hold, [code, apply]] of Object.entries(HOLD)) {
 }
 
 const sendFails = (w) => { w.prompt = async () => { throw new Error('send blew up'); }; };
+async function assertPlanMode(w) {
+  assert.equal(w.mode, 'plan');
+  await settleSessionWrites();
+  assert.equal(await getSessionMode(w.sessionId), 'plan');
+}
+
+test('approve_plan puts plan mode back when the send throws', async () => {
+  const w = await spawn('plan');
+  sendFails(w);
+  await assert.rejects(() => approvePlan({ sessionId: w.sessionId }, { instances }), /send blew up/);
+  await assertPlanMode(w);
+});
+
+for (const [what, code, change] of [
+  ['a rewind starts', 'SESSION_ROTATING', (w) => w._beginMutation('rewind')],
+  ['the process dies', 'SESSION_NOT_LIVE', (w) => w.kill({ graceMs: 50 })],
+]) {
+  test(`approve_plan sends nothing and restores plan mode when ${what} while the mode is being set`, async () => {
+    const cond = await spawn('plan'); const w = await spawn('plan');
+    const setMode = w.setMode.bind(w);
+    w.setMode = async (mode) => {
+      const out = await setMode(mode);
+      if (mode === 'bypassPermissions') await change(w);
+      return out;
+    };
+    const res = await call(() => approvePlan({ sessionId: w.sessionId }, { instances, callerId: cond.sessionId }));
+    assert.equal(res.code, code, JSON.stringify(res));
+    await assertPlanMode(w);
+    assert.deepEqual(owned(cond), []);
+    assert.equal(echoes(w), 0);
+  });
+}
 
 test('send_prompt with forward refuses when the target starts rewinding during the source read', async () => {
   const cond = await spawn('plan'); const src = await spawn('plan'); const w = await spawn('plan');
@@ -127,6 +160,17 @@ test('renew_session drops its request when the send throws', async () => {
   sendFails(w);
   await assert.rejects(() => renewSession({ sessionId: w.sessionId }, { instances, callerId: cond.sessionId }), /send blew up/);
   assert.equal(instances._sessionRenew.pending.has(w.id), false);
+});
+
+test('approve_plan says the worker is still in bypassPermissions when the restore is refused', async () => {
+  const w = await spawn('plan');
+  sendFails(w);
+  const setMode = w.setMode.bind(w);
+  w.setMode = async (mode) => {
+    if (mode === 'plan') throw new Error('restore refused');
+    return setMode(mode);
+  };
+  await assert.rejects(() => approvePlan({ sessionId: w.sessionId }, { instances }), /still in bypassPermissions/);
 });
 
 test('approve_plan still approves a worker under a fork hold', async () => {

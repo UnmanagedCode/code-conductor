@@ -229,6 +229,7 @@ export interface InstanceLike {
   queueSteerAfterStop(text: string, opts?: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor }): Promise<void>;
   promptOrQueueSteer(text: string, attachments?: unknown[], opts?: { author?: PromptAuthor; actor?: Actor }): Promise<void>;
   setMode(mode: string): Promise<unknown>;
+  restoreMode(mode: string): Promise<void>;
   // The WS "Change model" dispatcher: live for Claude→Claude, a restart onto
   // the target backend for every other pair.
   switchModel(opts: { model: string; backend: string; effort: string | null }): Promise<{ restart: boolean }>;

@@ -3547,6 +3547,17 @@ export class Instance extends EventEmitter implements InstanceLike {
     return this.mode;
   }
 
+  // Put back a mode whose reason fell through. With the process gone or being
+  // stopped there is nobody to tell: set what the next launch and a resume read.
+  async restoreMode(mode: string): Promise<void> {
+    try { await this.setMode(mode); }
+    catch (e) {
+      if (this.proc && !this._killing) throw e;
+      this.mode = mode;
+      this._recordMode(mode);
+    }
+  }
+
   setModel(...a: Parameters<typeof restartSwitch.setModel>) { return restartSwitch.setModel.apply(this, a); }
 
   switchModel(...a: Parameters<typeof restartSwitch.switchModel>) { return restartSwitch.switchModel.apply(this, a); }
@@ -4383,7 +4394,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // this reads null there, isSessionLive reads true. That is intended, not a
   // bug to reconcile. Its readers fall into three groups, and only the third
   // is what "governance reads isSessionLive exclusively" is actually about:
-  //   - STRICT-LIVE worker-addressing resolution (src/mcp/handlers.ts's
+  //   - STRICT-LIVE worker-addressing resolution (src/mcp/sessionLookup.ts's
   //     getInst/getInstOrDisk), which hard-refuses SESSION_NOT_LIVE for every
   //     worker-addressing tool — CORRECTLY reads this one, not isSessionLive:
   //     you cannot prompt/interrupt/kill a proc that is not attached yet, so

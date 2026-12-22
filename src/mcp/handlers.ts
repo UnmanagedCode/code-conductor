@@ -1418,19 +1418,27 @@ export async function approvePlan(
   },
   ctx: McpCtx,
 ) {
-  // Every refusal precedes setMode, so a refused approval leaves the worker in
-  // plan mode.
+  // An approval that is not sent leaves the worker in plan mode: a refusal found
+  // here precedes setMode, and `undo` covers one that appears afterwards.
   const r = await findSendTarget(ctx, sessionId);
   if ('soft' in r) return r.soft;
   const inst = r.inst;
+  let undo: (() => Promise<void>) | undefined;
   if (inst.mode === 'plan') {
     try { await inst.setMode('bypassPermissions'); }
     catch (e) {
       throw new Error(`failed to switch session ${sessionId} to bypassPermissions: ${errMsg(e)}`);
     }
+    undo = async () => {
+      try { await inst.restoreMode('plan'); }
+      catch (e) {
+        throw new Error(`the approval was not sent, and session ${sessionId} is still in bypassPermissions: `
+          + `restoring plan mode failed: ${errMsg(e)}`);
+      }
+    };
   }
   const text = buildApprovePrompt(feedback);
-  const sent = await deliver(ctx, inst, text, { idleTimeoutSeconds });
+  const sent = await deliver(ctx, inst, text, { idleTimeoutSeconds, undo });
   if ('soft' in sent) return sent.soft;
   return { sessionId: inst.sessionId, mode: inst.mode, sentText: text, ...sent };
 }

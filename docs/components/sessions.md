@@ -260,7 +260,7 @@ The one path by which an MCP tool sends to a worker: `send_prompt`, `approve_pla
   3. `overageSendRefused`: `OVERAGE_STOPPED_UNARMED`.
 - **`deliver(ctx, inst, text, {idleTimeoutSeconds, undo})`** returns `{soft}` or the result's `humanPrompts` field. It refuses again (switched or rewritten, process gone, un-armed), records ownership (`noteDispatch`), then sends with `promptOrQueueSteer`.
   - It checks twice because a tool awaits between the calls; nothing is awaited between the second check and the send.
-  - `undo` reverts what the tool changed for this send. It runs on a refusal and on a failed send; if it throws, that error reaches the caller.
+  - `undo` reverts what the tool changed for this send. It runs on a refusal and on a failed send; if it throws, that error reaches the caller. `approve_plan` passes `inst.restoreMode('plan')` when it was the one to leave plan mode.
   - A send parked behind a stop (a model that takes no mid-turn message) counts as sent.
 - **Handlers** do not call `noteDispatch`, `prompt`, `promptOrQueueSteer` or `queueSteerAfterStop`, and do not spell a send refusal (`tests/worker-send-guard.test.mjs` enforces the calls).
 
