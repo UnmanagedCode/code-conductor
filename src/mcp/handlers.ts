@@ -475,8 +475,9 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
 // ---------- playbooks: the read / introspection surface ----------
 //
 // Playbook definitions are the authority on what the graph IS; the event log's
-// projection is the authority on where workers ARE. These three tools expose
-// both without ever restating the graph in prose somewhere else.
+// projection is the authority on where workers ARE. The read tools here and
+// list_playbooks (listPlaybooks, src/playbooks.ts) expose both without ever
+// restating the graph in prose somewhere else.
 //
 // Every one of them is read-only in the strong sense: a fresh install with no
 // event log answers with empty state and creates no file (see
