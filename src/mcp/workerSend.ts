@@ -1,0 +1,136 @@
+// The one path by which an MCP tool sends to a worker: findSendTarget, then
+// deliver. A tool does its own work between the two calls.
+
+import { getInst, type SoftRefusal } from './sessionLookup.ts';
+import { TEXT_LIMITS } from './limits.ts';
+import type { McpCtx } from './handlers.ts';
+import type { InstanceLike, ModelSwitchState } from '../instanceTypes.ts';
+
+// Record the caller's OWNERSHIP of the target before every turn-starting call,
+// so the wake the turn arms belongs to the conductor that drove it. Called
+// BEFORE the send at every site, without exception: the arm happens
+// synchronously inside prompt() → _setStatus('turn'), so an ownership record
+// made afterwards is already too late for the turn it was made for.
+//
+// Silent and result-free by design. There is nothing for a conductor to act on —
+// it cannot opt out, and it is woken either way once the edge exists — and a
+// failure to record (e.g. the caller died in between) must never turn a
+// successful prompt-send into an error.
+// The seconds→ms boundary conversion for every turn-starting tool: the MCP
+// param is whole seconds, everything below it is ms.
+function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleTimeoutSeconds?: number): void {
+  if (!callerId) return;                  // anonymous /mcp — a UI/REST-shaped call
+  if (callerId === sessionId) return;     // a session cannot wait on its own turn
+  if (!instances) return;                 // unreachable (getInst threw)
+  try {
+    instances.noteDispatch(callerId, sessionId, idleTimeoutSeconds == null ? undefined : idleTimeoutSeconds * 1000);
+  } catch { /* soft: a lost wake must not fail the send */ }
+}
+
+// The conductor sends' `humanPrompts` result field: the human's prompts into the
+// target that the caller's next wake about it will report — the send joined or
+// follows a turn the human started. Read just before the send.
+function humanPromptsField(
+  { instances, callerId, limits = TEXT_LIMITS }: McpCtx, inst: InstanceLike,
+): { humanPrompts?: string[] } {
+  const callerInstanceId = callerId ? instances?.liveForSession(callerId)?.id ?? null : null;
+  const humanPrompts = instances?.pendingHumanPrompts(inst.id, callerInstanceId, limits.humanPromptQuote) ?? [];
+  return humanPrompts.length ? { humanPrompts } : {};
+}
+
+// A non-root conductor (a section lead) is attributed to itself; with no caller
+// the actor is left empty, which leaves Instance.prompt's root fallback.
+function senderActor(callerId: string | null | undefined): { actor?: { type: 'conductor'; sessionId: string } } {
+  return callerId ? { actor: { type: 'conductor', sessionId: callerId } } : {};
+}
+
+function switchingModelRefusal(sessionId: string, switching: ModelSwitchState) {
+  const crossed = switching.fromBackend !== switching.toBackend;
+  const what = crossed
+    ? `${switching.from} on ${switching.fromBackend} → ${switching.to} on ${switching.toBackend}`
+    : `${switching.from} → ${switching.to}`;
+  return { ok: false as const, code: 'SESSION_SWITCHING_MODEL', sessionId, from: switching.from, to: switching.to,
+    fromBackend: switching.fromBackend, toBackend: switching.toBackend,
+    reason: `session is restarting to switch model ${what}; no prompt was sent — retry once it is idle.` };
+}
+
+// The session is being switched or rewritten. The switch first: it holds prompts
+// too, so `rewriteBlocksPrompts` is true during it.
+function rewriteRefusal(inst: InstanceLike | null | undefined, sessionId: string): SoftRefusal | null {
+  if (inst?.modelSwitch) return switchingModelRefusal(sessionId, inst.modelSwitch);
+  if (!inst?.rewriteBlocksPrompts) return null;
+  return { ok: false, code: 'SESSION_ROTATING', sessionId,
+    reason: 'the session is being rewritten (rewind or prune); nothing was sent or changed — '
+      + 'retry once it completes.' };
+}
+
+// Soft refusal for a worker the overage stop left UN-ARMED. A send to it can be
+// neither delivered (the account is still throttled) nor queued (the queue flushes
+// only on a resume deadline this session deliberately does not have — its conductor
+// is the sole driver). A normal result carrying a `code`, not a throw: that is this
+// surface's convention, and a conductor that was just told to re-drive these workers
+// hitting one before the window resets is a correctable mistake, not a bug. The WS
+// path keeps the throw — `ack ok:false` plus a failed send is the right shape for a
+// human at a composer.
+function overageUnarmedRefusal(inst: InstanceLike): SoftRefusal | null {
+  if (!inst.overageSendRefused) return null;
+  return {
+    ok: false, code: 'OVERAGE_STOPPED_UNARMED', sessionId: inst.sessionId,
+    reason: 'this worker was stopped for account overage and left un-armed — its resume is ' +
+      'the conductor\'s to drive, not the rate-limit window\'s, so a send to it can be neither ' +
+      'delivered nor queued. You will be prompted when the window resets — re-drive it then.',
+  };
+}
+
+// Find the worker, or refuse. Changes nothing.
+export async function findSendTarget(
+  { instances }: McpCtx, sessionId: string,
+): Promise<{ inst: InstanceLike } | { soft: SoftRefusal }> {
+  // Ahead of the live lookup: a rewrite or a restart model switch leaves the
+  // worker without a process for a moment, where getInst would answer
+  // SESSION_NOT_LIVE with resume advice that does not apply.
+  const held = typeof sessionId === 'string' && sessionId ? instances?.anyForSession(sessionId) : null;
+  const rewriting = rewriteRefusal(held, sessionId);
+  if (rewriting) return { soft: rewriting };
+  const r = await getInst(instances, sessionId);
+  if ('soft' in r) return r;
+  const unarmed = overageUnarmedRefusal(r.inst);
+  return unarmed ? { soft: unarmed } : r;
+}
+
+// The process went away while the caller was between the two calls: answer as
+// the next call would.
+async function goneRefusal({ instances }: McpCtx, sessionId: string): Promise<SoftRefusal> {
+  const r = await getInst(instances, sessionId);
+  if ('soft' in r) return r.soft;
+  return { ok: false, code: 'SESSION_NOT_LIVE', sessionId,
+    reason: `session ${sessionId}'s process went away during this call and is running again; `
+      + 'nothing was sent — retry.' };
+}
+
+// Refuse again, record ownership, send. The second check covers whatever the
+// caller awaited since findSendTarget; nothing may be awaited between it and the
+// send. `undo` reverts what the caller already changed for this send; it runs
+// whenever nothing was sent.
+export async function deliver(
+  ctx: McpCtx, inst: InstanceLike, text: string,
+  opts: { idleTimeoutSeconds?: number; undo?: () => void | Promise<unknown> } = {},
+): Promise<{ soft: SoftRefusal } | { humanPrompts?: string[] }> {
+  const sessionId = inst.sessionId as string;
+  const rewriting = rewriteRefusal(inst, sessionId);
+  const gone = !rewriting && !inst.proc;
+  const refused = rewriting ?? (gone ? null : overageUnarmedRefusal(inst));
+  let failure: unknown;
+  if (!refused && !gone) {
+    noteOwnership(ctx, sessionId, opts.idleTimeoutSeconds);
+    const humanPrompts = humanPromptsField(ctx, inst);
+    try {
+      await inst.promptOrQueueSteer(text, [], { author: 'conductor', ...senderActor(ctx.callerId) });
+      return humanPrompts;
+    } catch (e) { failure = e; }
+  }
+  await opts.undo?.();   // a throw here reaches the caller: something did change
+  if (refused) return { soft: refused };
+  if (gone) return { soft: await goneRefusal(ctx, sessionId) };
+  throw failure;
+}

@@ -43,6 +43,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/promptAuthor.ts`](components/sessions.md#srcpromptauthorts)
 - [`src/parser.ts`](components/sessions.md#srcparserts)
 - [`src/callUsage.ts`](components/sessions.md#srccallusagets)
+- [`src/mcp/workerSend.ts`](components/sessions.md#srcmcpworkersendts)
 
 ## [systems.md](components/systems.md) — the System seam
 

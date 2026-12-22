@@ -140,7 +140,10 @@ interface LaunchedProc {
   // Optional to match ChildProcess's `pid?: number` (the fake in tests sets it
   // to null); Instance.pid is normalised with `?? null` at spawn.
   pid?: number | null;
-  stdin: { writable: boolean; write(data: string): boolean; end(): void } | null;
+  stdin: {
+    writable: boolean; write(data: string): boolean; end(): void;
+    on(event: 'error', cb: (err: Error) => void): unknown;
+  } | null;
   stdout: NodeJS.ReadableStream | null;
   stderr: NodeJS.ReadableStream | null;
   on(event: string, cb: (...args: unknown[]) => void): unknown;
@@ -2504,6 +2507,15 @@ export class Instance extends EventEmitter implements InstanceLike {
     };
     launched.on('exit', (code, signal) => finish(code as number | null, signal as NodeJS.Signals | null));
     launched.on('close', (code, signal) => finish(code as number | null, signal as NodeJS.Signals | null));
+    // A write can fail (EPIPE), which unheard would be an uncaught exception. A
+    // CLI that died also exits, which reports itself; one that closed stdin and
+    // lives on does not, and what was written is lost with nothing else to say so.
+    let stdinFailed = false;
+    launched.stdin?.on('error', (err) => {
+      if (stdinFailed || ended || this._killing) return;
+      stdinFailed = true;
+      this._emitUi({ kind: 'system', subtype: 'stderr', data: { line: `writing to the CLI's stdin failed: ${err.message}` } });
+    });
     // NOT part of the latch: 'error' also fires POST-spawn (a failed kill), so it
     // is not a terminal signal and must never null `proc` — only the latch does.
     this.proc.on('error', (err) => {
@@ -3505,7 +3517,15 @@ export class Instance extends EventEmitter implements InstanceLike {
       }, timeout);
       this._pending.set(requestId, { resolve, reject, timer });
     });
-    this._sendRaw({ type: 'control_request', request_id: requestId, request });
+    try {
+      this._sendRaw({ type: 'control_request', request_id: requestId, request });
+    } catch (e) {
+      // Nothing was written, so nothing will answer: left armed, the timer would
+      // reject a promise no caller holds.
+      clearTimeout(this._pending.get(requestId)?.timer);
+      this._pending.delete(requestId);
+      throw e;
+    }
     return p;
   }
 
@@ -3537,6 +3557,17 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.emit('status', this.summary());
     this._writeSessionMetadata().catch(() => {});
     return this.mode;
+  }
+
+  // Put back a mode whose reason fell through. With the process gone or being
+  // stopped there is nobody to tell: set what the next launch and a resume read.
+  async restoreMode(mode: string): Promise<void> {
+    try { await this.setMode(mode); }
+    catch (e) {
+      if (this.proc && !this._killing) throw e;
+      this.mode = mode;
+      this._recordMode(mode);
+    }
   }
 
   setModel(...a: Parameters<typeof restartSwitch.setModel>) { return restartSwitch.setModel.apply(this, a); }
@@ -4375,7 +4406,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // this reads null there, isSessionLive reads true. That is intended, not a
   // bug to reconcile. Its readers fall into three groups, and only the third
   // is what "governance reads isSessionLive exclusively" is actually about:
-  //   - STRICT-LIVE worker-addressing resolution (src/mcp/handlers.ts's
+  //   - STRICT-LIVE worker-addressing resolution (src/mcp/sessionLookup.ts's
   //     getInst/getInstOrDisk), which hard-refuses SESSION_NOT_LIVE for every
   //     worker-addressing tool — CORRECTLY reads this one, not isSessionLive:
   //     you cannot prompt/interrupt/kill a proc that is not attached yet, so

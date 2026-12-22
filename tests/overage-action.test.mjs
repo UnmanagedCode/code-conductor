@@ -683,10 +683,8 @@ test('an un-armed worker REFUSES a queued send instead of stranding it', async (
   // was just told to re-drive these workers hitting one early is a correctable
   // mistake it should be able to branch on. The WS path keeps the throw — an
   // `ack ok:false` and a failed send is the right shape for a human at a composer.
-  // All FOUR sending tools: one shared guard with four call sites, so a per-site
-  // revert must be caught per site — two entries left reject_plan and
-  // answer_question throwing a raw 409, the shape this surface was changed not to
-  // produce.
+  // Each of these tools is checked against a REAL overage stop: a raw 409 from
+  // any one of them is the shape this surface must not produce.
   for (const [label, call] of [
     ['send_prompt', () => sendPrompt({ sessionId: worker.sessionId, text: 'go on' }, { instances })],
     ['approve_plan', () => approvePlan({ sessionId: worker.sessionId }, { instances })],
