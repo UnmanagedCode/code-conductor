@@ -108,6 +108,26 @@ test('a crash during the reseed wakes the owner once, as EXITED, and announces n
   assert.equal(sent.length, 1, sent.join('\n---\n')); assert.match(sent[0], /EXITED/);
 });
 
+test('a handoff waiting for the lineage write is not sent to a replacement process', async () => {
+  const { w, sent } = await pair();
+  await PHASE.clearing(w);
+  let release; w.flushLineage = () => new Promise(r => { release = r; });
+  const rotated = '00000000-0000-4000-8000-0000000000aa';
+  await seedSessionJsonl(w.transcriptPlace, rotated, [{ type: 'user', uuid: 'u1', message: { role: 'user', content: 'hello' } }, { type: 'assistant', uuid: 'a1', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'hi' }] } }]);
+  w.backingSessionId = rotated; w._setStatus('idle'); w._emitUi({ kind: 'turn_end' });
+  await waitFor(() => release);
+  await w.kill({ graceMs: 50 });
+  await instances.respawn(w.id);
+  await waitFor(() => w.proc && w.status === 'idle');
+  let turns = 0; w.on('turn_start', () => { turns += 1; });
+  const events = []; w.on('event', (ev) => events.push(ev));
+  release(); await waitFor(() => !w.renewalPending);
+  await quiesceHub(instances._idleHub);
+  assert.equal(turns, 0, 'the replacement process starts no turn');
+  assert.equal(events.filter(e => e.subtype === 'renew_error' && e.data.stage === 'reseed').length, 1);
+  assert.equal(sent.length, 1, sent.join('\n---\n'));
+});
+
 test('a prune of a worker with a requested renewal keeps its own rotation window and drops the request', async () => {
   const w = await spawn({ persistent: true });
   const turn = (i) => [

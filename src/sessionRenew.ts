@@ -318,6 +318,8 @@ export class SessionRenewController {
   private async _onClearingTurnEnd(id: string, p: PendingRenewal): Promise<void> {
     const inst = this.manager.byId.get(id);
     if (!inst || !inst.proc) { this._clear(id); return; }
+    // The process that ran the `/clear`: the only one the reseed may go to.
+    const proc = inst.proc;
     // Only `/clear`'s own turn_end rotates the BACKING id (the public id is
     // pinned for life). Ignore any intervening turn_end that has NOT rotated (a
     // mid-turn-queued user turn the CLI ran before `/clear` took effect) —
@@ -396,6 +398,9 @@ export class SessionRenewController {
       // it is authored `conductor` — and its turn is the requesting conductor's
       // (`actor`); a self-renewal's seed has no author and is the system's.
       const followUpBy = p.opts.followUp && p.requestedBy ? p.requestedBy : null;
+      // A session stopped on purpose must not start working by itself. With no
+      // process at all, prompt() refuses on its own.
+      if (inst.proc && inst.proc !== proc) throw new Error('the session was stopped and started again while the handoff waited');
       await inst.prompt(seed, [], {
         internal: true, author: p.opts.followUp ? 'conductor' : undefined,
         ...(followUpBy ? { actor: { type: 'conductor', sessionId: followUpBy } } : {}),
