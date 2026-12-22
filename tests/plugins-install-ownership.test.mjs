@@ -185,6 +185,91 @@ test('a kept clone git refuses to read passes on git\'s error and survives', asy
   }
 });
 
+// Every file under `dir`, `.git` included, by relative path.
+async function bytes(dir) {
+  const out = {};
+  for (const e of await fs.readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const p = path.join(e.parentPath, e.name);
+    out[path.relative(dir, p)] = (await fs.readFile(p)).toString('base64');
+  }
+  return out;
+}
+
+// Matching clones git cannot answer about, each with what git says of it.
+const UNANSWERED = {
+  'a broken .git/config': {
+    says: /bad config/,
+    damage: (s) => fs.appendFile(path.join(s.target, '.git', 'config'), '[[[\n'),
+  },
+  'an empty .git/HEAD': {
+    says: /not a git repository/,
+    damage: (s) => fs.writeFile(path.join(s.target, '.git', 'HEAD'), ''),
+  },
+  'an empty .git/HEAD inside another repo': {
+    says: /not a git repository/,
+    damage: async (s) => {
+      await fs.writeFile(path.join(s.target, '.git', 'HEAD'), '');
+      await git(s.env.root, 'init', '-q', '-b', 'main');
+      await git(s.env.root, 'commit', '-q', '--allow-empty', '-m', 'outer');
+    },
+  },
+  'an empty branch ref file': {
+    says: /No such ref/,
+    damage: (s) => fs.writeFile(path.join(s.target, '.git', 'refs', 'heads', 'main'), ''),
+  },
+  'no git on PATH': {
+    says: /ENOENT/,
+    damage: (s) => { process.env.PATH = s.work; },
+  },
+};
+
+test('a kept clone git fails to answer about is reported with git\'s error and left alone', async (t) => {
+  for (const [label, { says, damage }] of Object.entries(UNANSWERED)) {
+    await t.test(label, async () => {
+      const s = await setup();
+      const prevPath = process.env.PATH;
+      try {
+        await keptClone(s);
+        await damage(s);
+        const damagedPath = process.env.PATH;
+        process.env.PATH = prevPath;
+        const before = await bytes(s.target);
+        process.env.PATH = damagedPath;
+        let validated = 0;
+
+        const e = await rejection(s.library().install('owned', { onValidated: () => { validated++; } }));
+        process.env.PATH = prevPath;
+
+        assert.deepEqual(await bytes(s.target), before);
+        assert.equal(e.statusCode, 500);
+        assert.notEqual(e.code, 'PLUGIN_DIR_EXISTS');
+        assert.match(e.message, says);
+        assert.match(e.message, /nothing was changed/);
+        assert.doesNotMatch(e.message, /not a clone|delete/);
+        assert.equal(validated, 0);
+        assert.equal(await readProjectRecord(NAME), null);
+      } finally {
+        process.env.PATH = prevPath;
+        await s.restore();
+      }
+    });
+  }
+});
+
+test('a repo with no commit is refused as having none', async () => {
+  const s = await setup();
+  try {
+    await REFUSED['a repo with no commit'](s);
+    const e = await rejection(s.library().install('owned'));
+    assert.equal(e.code, 'PLUGIN_DIR_EXISTS');
+    assert.match(e.message, /HEAD has no commit/);
+    assert.doesNotMatch(e.message, /not a clone/);
+  } finally {
+    await s.restore();
+  }
+});
+
 test('a kept clone whose registration is refused survives', async () => {
   const s = await setup();
   try {

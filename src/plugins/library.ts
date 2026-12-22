@@ -6,7 +6,7 @@ import {
   readProjectRecord, registerProject,
 } from '../projects.ts';
 import { httpError } from '../httpError.ts';
-import { getProjectUpstreamStatus, hasUnbornHead, runGit } from '../worktrees.ts';
+import { getProjectUpstreamStatus, runGit } from '../worktrees.ts';
 import { runGitLive, fetchOriginBounded } from '../gitLive.ts';
 import { hostPlatform, samePath, type Platform } from '../platform/index.ts';
 import { runGroupedCommand, GROUP_OUTPUT_CAP } from '../groupedCommand.ts';
@@ -543,20 +543,43 @@ function runHookCommand(command: string, cwd: string, { timeoutMs = POST_HOOK_TI
   }, platform).then(r => ({ code: r.code, output: r.output.trimEnd() }));
 }
 
-// Is `dir` a clone of `url`: a real directory, the root of its own work tree,
-// with a commit, whose own origin is that source? A git that cannot answer
-// (dubious ownership) throws — "could not check" is never "not a clone".
-async function isCloneOf(url: CloneUrl, dir: string): Promise<boolean> {
-  if (!(await fs.lstat(dir)).isDirectory()) return false;
+// Why the directory at the install target cannot be registered as a clone of
+// `url`, or null when it can: a real directory, the root of its own work tree,
+// with a commit, whose own origin is that source. Where it has a `.git` of its
+// own, a git that fails to answer throws its own error — "could not check" is
+// never "not a clone".
+async function keptDirRefusal(url: CloneUrl, dir: string): Promise<string | null> {
+  const notAClone = `is not a clone of '${url}'`;
   const system = localSystem();
-  // The empty --show-cdup line is what stops a plain directory inside another
-  // repository answering with that repository's origin.
-  const top = await runGit(system, dir, ['rev-parse', '--show-toplevel', '--show-cdup']);
-  if (top.code !== 0 || top.stdout.split(/\r?\n/)[1] !== '') return false;
-  if (await hasUnbornHead(system, dir)) return false;
-  const origin = (await runGit(system, dir, ['config', '--local', '--get', 'remote.origin.url'])).stdout.trim();
+  if (!(await fs.lstat(dir)).isDirectory()) return notAClone;
+  // Without one, git would answer for an enclosing repository.
+  if (await system.lstat(path.join(dir, '.git')) === null) return notAClone;
+
+  // `answers` are the exit codes that are git's answer; any other is a failure.
+  const ask = async (args: string[], answers: number[] = [0]) => {
+    const r = await runGit(system, dir, args);
+    if (!answers.includes(r.code)) {
+      throw httpError(500, `git ${args.join(' ')} failed in ${dir}: ${(r.stderr || r.stdout).trim() || `exit ${r.code}`}`);
+    }
+    return { code: r.code, out: r.stdout.trim() };
+  };
+
+  if ((await ask(['rev-parse', '--show-cdup'])).out !== '') {
+    // git passed over this `.git` for an enclosing repository: ask about this
+    // one alone, so an unreadable `.git` reports git's own error.
+    await ask(['--git-dir=.git', 'rev-parse', '--git-dir']);
+    return notAClone;
+  }
+  if ((await ask(['rev-parse', '--verify', '--quiet', 'HEAD'], [0, 1])).code === 1) {
+    // Unborn only if HEAD still names a branch; an unresolvable ref fails here.
+    await ask(['symbolic-ref', '--quiet', 'HEAD']);
+    return 'is a git repository whose HEAD has no commit';
+  }
+  // Exit 1 is an absent key.
+  const origin = (await ask(['config', '--local', '--get', 'remote.origin.url'], [0, 1])).out;
   const source = cloneSource(url);
-  return new URL(url).protocol === 'file:' ? samePath(origin, source) : origin === source;
+  const same = new URL(url).protocol === 'file:' ? samePath(origin, source) : origin === source;
+  return same ? null : notAClone;
 }
 
 // Clones into a temporary directory of its own, renames the clone to `target`
@@ -697,12 +720,21 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     // A directory already at the target (a deleted project keeps its tree) is
     // registered as it stands, or refused: nothing in it is ever replaced.
     const kept = await localSystem().lstat(target) !== null;
-    if (kept && !await isCloneOf(cloneUrl, target)) {
-      // The origin found there is not printed: it can carry a token.
-      throw httpError(409, `'${target}' already exists and is not a clone of '${cloneUrl}'; nothing was changed. `
-        + `To keep it, move it out of '${pluginsRoot()}'; otherwise delete it. Then install again. `
-        + `If it is this plugin's checkout with another origin, run: git -C '${target}' remote set-url origin '${cloneSource(cloneUrl)}'`,
-      { code: 'PLUGIN_DIR_EXISTS' });
+    if (kept) {
+      let refusal: string | null;
+      try { refusal = await keptDirRefusal(cloneUrl, target); }
+      catch (e) {
+        // Prefixed: git's message can end in a command to copy.
+        if (e instanceof Error) e.message = `nothing was changed in '${target}': ${e.message}`;
+        throw e;
+      }
+      if (refusal) {
+        // The origin found there is not printed: it can carry a token.
+        throw httpError(409, `'${target}' already exists and ${refusal}; nothing was changed. `
+          + `To keep it, move it out of '${pluginsRoot()}'; otherwise delete it. Then install again. `
+          + `If it is this plugin's checkout with another origin, run: git -C '${target}' remote set-url origin '${cloneSource(cloneUrl)}'`,
+        { code: 'PLUGIN_DIR_EXISTS' });
+      }
     }
 
     // Past this point we're actually doing work (clone + hook) — the route
