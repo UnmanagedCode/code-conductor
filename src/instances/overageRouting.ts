@@ -61,11 +61,9 @@ export function _armResumeNow(this: InstanceManager, inst: Instance, resetsAt: n
 // a session parked under the OLD bar doesn't wait out its full deadline (which can
 // be hours away, armed at window-reset). Reuses fireNow's usage-verified resolve
 // unchanged; a session still over the new bar just reschedules, exactly like a
-// normal sweep tick. Snapshot the keys first — fireNow synchronously deletes its own
-// timers entry before doing anything async, so iterating the live map would skip
-// entries.
+// normal sweep tick.
 export function reevaluateOverageResumes(this: InstanceManager): void {
-  for (const id of [...this._overageResume.timers.keys()]) {
+  for (const id of this._overageResume.timers.keys()) {
     this._overageResume.fireNow(id);
   }
 }
@@ -73,10 +71,8 @@ export function reevaluateOverageResumes(this: InstanceManager): void {
 // Apply a CHANGED overage policy to sessions already marked under the old one.
 // The policy is live authority, not just trip-time input: the
 // moment it is no longer 'stop-resume', no session may carry a resumption mark.
-// Iterates byId, NOT _overageResume.timers: a session mid-verify (fireNow/_tick
-// delete their timers entry before awaiting fetchUsage) has no timer but is still
-// marked, and a session soft-interrupted but not yet at idle has
-// autoStoppedForOverage set with no deadline armed — clearing that flag is what
+// Iterates byId, NOT _overageResume.timers: a session soft-interrupted but not yet
+// at idle has autoStoppedForOverage set with no deadline armed — clearing that flag is what
 // stops the status handler from arming it a moment later. No-op under 'stop-resume':
 // switching INTO it deliberately marks nothing (nothing records which sessions a
 // plain `stop` halted, and engaging the queue gate with no deadline to flush it
@@ -487,10 +483,8 @@ export function _maybeReleaseOverageLock(this: InstanceManager): void {
   // yet) will arm imminently — don't lift the lockout out from under it. This also
   // closes the backstop race when resetsAt is past/immediate: autoStoppedForOverage
   // is set synchronously at trip time, before the session round-trips to idle.
-  // A rewrite or relaunch gap counts as live: fireNow drops the deadline before its
-  // verify, so the flag is then the only trace of that pause.
   for (const inst of this.byId.values()) {
-    if (inst.autoStoppedForOverage && (inst.proc || inst.rotationPending || inst.relaunching)) return;
+    if (inst.proc && inst.autoStoppedForOverage) return;
   }
   this._clearOverage();
 }

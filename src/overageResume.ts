@@ -381,8 +381,9 @@ export class OverageResumeController {
 
   // Test/control seam: bring a pending overage auto-resume due immediately rather
   // than waiting out the wall-clock sweep (lets tests exercise the full arm→verify→
-  // fire path without a real multi-second sleep). Removes the deadline + marks the
-  // session checking so the sweep can't double-fire, then runs the SAME usage-verified
+  // fire path without a real multi-second sleep). Marks the session checking so the
+  // sweep can't double-fire (the deadline stays in `timers` until the verify
+  // resolves it, as in _tick), then runs the SAME usage-verified
   // resolve as the sweep (fire-and-forget the async fetch; the resume/reschedule lands
   // asynchronously — tests waitFor the outcome). Returns false if nothing was armed
   // (or the session vanished); true if a due deadline was picked up.
@@ -392,8 +393,6 @@ export class OverageResumeController {
     if (!inst) { this.timers.delete(instanceId); this._maybeStopSweep(); return false; }
     if (this._checking.has(instanceId)) return true; // already resolving
     this._checking.add(instanceId);
-    this.timers.delete(instanceId);
-    this._maybeStopSweep();
     (async () => {
       let usage: unknown = null;
       try { usage = await this.fetchUsage(); } catch { usage = null; }

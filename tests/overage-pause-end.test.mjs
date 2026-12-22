@@ -138,8 +138,8 @@ function holdUsage() {
   instances._overageResume.fetchUsage = () => gate.promise;
   return { release: () => gate.resolve({ five_hour: { utilization: 10 } }) };
 }
-// Two paused sessions; `a` in a rewind's gap with its verify in flight (so it has
-// no timer entry), and `b` then removed.
+// Two paused sessions; `a` in a rewind's gap with its verify in flight, and `b`
+// then removed.
 async function endOtherPauseDuringGap() {
   const a = await session({ persistent: true }); const b = await session();
   await pause(a); await pause(b);
@@ -148,7 +148,7 @@ async function endOtherPauseDuringGap() {
   await waitFor(gap.reached);
   const usage = holdUsage();
   assert.equal(instances._fireAutoResumeNow(a.id), true);
-  assert.equal(instances._autoResumeTimers.has(a.id), false, 'precondition: no timer entry mid-verify');
+  assert.equal(instances._overageResume._checking.has(a.id), true, 'precondition: verify in flight');
   assert.equal(a.proc, null, 'precondition: no process in the gap');
   await instances.remove(b.id);
   assert.equal(instances._overageActive, true, 'the session in its gap still holds the lockout');
@@ -168,6 +168,22 @@ test('a rewrite that fails before spawn() does not leave the lockout on', async 
   const { a, gap, rewind, usage } = await endOtherPauseDuringGap();
   gap.fail(new Error('launch failed'));
   assert.equal((await rewind).status, 500);
+  const c = await session(); await pause(c);
+  await instances.remove(c.id);
+  assert.equal(instances._overageActive, true, 'the dead session still being verified holds the lockout');
+  usage.release();
+  await waitFor(() => !instances._overageActive);
+  assert.equal(instances._autoResumeTimers.size, 0);
+  assert.equal(lines(a).at(-1).data.reason, 'session no longer running');
+});
+test('a dead persistent session with its verify in flight holds the lockout until the verify resolves', async () => {
+  const a = await session({ persistent: true }); const b = await session();
+  await pause(a); await pause(b);
+  await a.kill({ graceMs: 100 });
+  const usage = holdUsage();
+  assert.equal(instances._fireAutoResumeNow(a.id), true);
+  await instances.remove(b.id);
+  assert.equal(instances._overageActive, true);
   usage.release();
   await waitFor(() => !instances._overageActive);
   assert.equal(instances._autoResumeTimers.size, 0);
