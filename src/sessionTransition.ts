@@ -1,5 +1,5 @@
 // What one session (`Instance.transition`) is going through that other work on
-// it must respect: a fork, a removal, and what may overlap them. Holds no
+// it must respect: a fork, a renewal, a removal, and what may overlap them. Holds no
 // timers and starts or stops nothing.
 import { httpError } from './httpError.ts';
 import type { RewriteKind } from './instanceTypes.ts';
@@ -30,9 +30,19 @@ const REFUSED_BY: Readonly<Record<TransitionOp, readonly Held[]>> = {
 // One operation's hold. `end()` acts only while this hold is still the current
 // one, so a late end cannot release a later operation's.
 export interface Hold { end(): void }
+// A renewal's hold: armed until its `/clear` is sent (`clearing`), then
+// `reseeding` until the handoff has been sent or has failed. `end()` answers
+// whether this hold was still the current one.
+export interface RenewalHold {
+  clearing(): void;
+  reseeding(): void;
+  end(): boolean;
+}
+type Renewal = { phase: 'armed' | 'clearing' | 'reseeding'; hold: RenewalHold };
 
 export class SessionTransition {
   #forkHold: Hold | null = null;
+  #renewal: Renewal | null = null;
   #carryOver = false;
   // A count: a resume's reclaim and a project deletion may both be removing one
   // session, and either giving up must not take back the other's mark.
@@ -65,6 +75,32 @@ export class SessionTransition {
     return hold;
   }
 
+  // A renewal is armed. Arming again while one is armed or clearing is the same
+  // renewal; while one is reseeding it is a new one, which the old one's end
+  // cannot touch.
+  openRenewal(): RenewalHold {
+    if (this.#renewal && this.#renewal.phase !== 'reseeding') return this.#renewal.hold;
+    const is = (): boolean => this.#renewal?.hold === hold;
+    const hold: RenewalHold = {
+      clearing: () => { if (is()) this.#renewal!.phase = 'clearing'; },
+      reseeding: () => { if (is()) this.#renewal!.phase = 'reseeding'; },
+      end: () => {
+        if (!is()) return false;
+        this.#renewal = null;
+        return true;
+      },
+    };
+    this.#renewal = { phase: 'armed', hold };
+    return hold;
+  }
+
+  // Whether a renewal is under way, in any phase.
+  get renewing(): boolean { return this.#renewal !== null; }
+
+  // Whether a turn's end must not yet wake an owner: the end of the session's
+  // rotation is still to come.
+  get wakeWaits(): boolean { return this.#renewal !== null && this.#renewal.phase !== 'reseeding'; }
+
   // The session is being carried over a cc restart: nothing may archive or drop
   // it for the exit that follows.
   carryOver(): void { this.#carryOver = true; }
@@ -85,6 +121,7 @@ export class SessionTransition {
   #holds(held: Held): boolean {
     switch (held) {
       case 'fork': return this.#forkHold !== null;
+      case 'renewal': return this.#renewal !== null;
       case 'resume': return this.#resuming();
       default: return false;
     }

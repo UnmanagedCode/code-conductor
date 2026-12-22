@@ -163,7 +163,7 @@ cell('directories', 'cc shuts down', async () => {
 const renew = (inst) => { instances.armSessionRenew(inst.id, { summary: 's' }); };
 const noRenewal = (inst) => {
   assert.equal(instances._sessionRenew.pending.has(inst.id), false);
-  assert.equal(inst.rotationPending, false); assert.equal(inst.renewalPending, false);
+  assert.equal(inst.transition.wakeWaits, false); assert.equal(inst.transition.renewing, false);
 };
 leaving('pending renewal', renew, noRenewal);
 staying('pending renewal', renew, noRenewal);

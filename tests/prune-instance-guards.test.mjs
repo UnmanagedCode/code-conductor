@@ -47,10 +47,10 @@ test('pruneSession refuses 409 SESSION_ROTATING while a rotation is in flight', 
   try {
     inst.sessionId = 'sess-pub';
     inst.backingSessionId = 'sess-backing';
-    inst.beginRotation('renew');
+    hold(inst, 'renewal');
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }),
       (e) => e.statusCode === 409 && e.code === 'SESSION_ROTATING');
-    assert.equal(inst.rotationInFlight, 'renew', 'the renewal still owns the rotation window');
+    assert.equal(inst.transition.blockedBy('rewind'), 'renewal', 'the renewal still owns the rotation window');
     assert.equal(inst._mutating, null, 'no mutation was claimed');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }

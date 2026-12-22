@@ -10,6 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { Instance } from '../src/instances.ts';
 import { buildIdleRenewNudge } from '../shared/idleRenewNudge.ts';
 import { buildRenewSeed } from '../shared/renewSeed.ts';
@@ -57,7 +58,7 @@ const reAsk = (inst) => inst._emitUi({ kind: 'user_question', toolUseId: 'tu-rea
 // The whole nudge-driven renewal: nudge turn (arms the renewal), `/clear`,
 // reseed (which re-asks). `onEnd` runs after each of the three turn ends.
 async function nudgeRenewChain(inst, onEnd = () => {}) {
-  inst.beginRenewal(); // what renew_session's arm() does mid-turn
+  const release = hold(inst, 'renewal'); // what renew_session's arm() does mid-turn
   await nudge(inst);
   endTurn(inst);
   onEnd('nudge');
@@ -68,7 +69,7 @@ async function nudgeRenewChain(inst, onEnd = () => {}) {
   reAsk(inst);
   endTurn(inst, 'Which option?');
   onEnd('reseed');
-  inst.endRenewal();
+  release();
 }
 
 // INVARIANT: a nudge turn's end moves no attention counter, but does move lastResponseAt.
@@ -105,7 +106,7 @@ test('a CLI-initiated turn right after a nudge counts', async () => {
 // the latch, so the reseed counts.
 test('a real prompt before the reseed breaks the chain', async () => {
   const inst = makeInstance();
-  inst.beginRenewal();
+  const release = hold(inst, 'renewal');
   await nudge(inst);
   endTurn(inst);
   inst.clearContext();
@@ -115,7 +116,7 @@ test('a real prompt before the reseed breaks the chain', async () => {
   endTurn(inst);
   await seed(inst);
   endTurn(inst);
-  inst.endRenewal();
+  release();
   assert.equal(inst.summary().liveTurnEnds, 2, 'both the real turn and the reseed count');
 });
 
@@ -123,19 +124,19 @@ test('a real prompt before the reseed breaks the chain', async () => {
 test('a self-renewal from a real turn is not a chain', async () => {
   const inst = makeInstance();
   await inst.prompt('wrap up and renew');
-  inst.beginRenewal();
+  const release = hold(inst, 'renewal');
   endTurn(inst);
   inst.clearContext();
   feed(inst, result());
   await seed(inst);
   endTurn(inst);
-  inst.endRenewal();
+  release();
   assert.equal(inst.summary().liveTurnEnds, 3);
 });
 
 // INVARIANT: every turn of a nudge-driven renewal (nudge, /clear, reseed with a
-// re-ask) is silent, and endRenewal() releases the latch so the next reseed is real.
-test('a nudge-driven renewal chain is silent end to end; endRenewal resets the latch', async () => {
+// re-ask) is silent, and ending the renewal releases the latch so the next reseed is real.
+test('a nudge-driven renewal chain is silent end to end; ending the renewal resets the latch', async () => {
   const inst = makeInstance();
   const seen = [];
   await nudgeRenewChain(inst, (stage) => seen.push([stage, inst.lastTurnEndWasNudgeChain, counters(inst)]));
@@ -144,7 +145,7 @@ test('a nudge-driven renewal chain is silent end to end; endRenewal resets the l
   ]);
   await seed(inst);
   endTurn(inst);
-  assert.equal(inst.summary().liveTurnEnds, 1, 'a reseed after endRenewal is real');
+  assert.equal(inst.summary().liveTurnEnds, 1, 'a reseed after the renewal ended is real');
 });
 
 // INVARIANT (the pinned requirement): a conductor waiting on a tool ask still

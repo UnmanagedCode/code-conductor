@@ -17,6 +17,7 @@
 // The summary row itself (InstanceSummary) lives in shared/wireRows.ts and is
 // re-exported here.
 
+import type { RenewalHold } from './sessionTransition.ts';
 import type { UiEvent, PromptAuthor } from '../shared/uiEvent.ts';
 import type { TaskRecord } from './taskReconstruct.ts';
 import type { TranscriptPlacement } from './projects.ts';
@@ -196,18 +197,17 @@ export interface InstanceLike {
   // not a turn finishing.
   readonly _stopInterruptedTurn: boolean;
   readonly rotationInFlight: 'renew' | 'prune' | null;
-  // Wider than rotationPending: covers the reseed window the rotation flag
-  // deliberately leaves open. Any destructive rewrite must check the union.
+  // Wider than rotationPending: covers a renewal's reseed window, where the
+  // wake is no longer deferred. Any destructive rewrite must check the union.
   readonly renewalPending: boolean;
   // A rewindToUserMessage/InstanceManager.respawn relaunch in flight — the
   // liveness-only sibling of rotationPending, deliberately outside the
   // renew/prune `_rotation` machinery (see src/instances.ts). Read by
   // InstanceManager.isSessionLive only.
   readonly relaunching: boolean;
-  beginRotation(reason: 'renew' | 'prune'): void;
-  endRotation(opts: { ok: boolean; comesUpIdle: boolean }): void;
-  beginRenewal(): void;
-  endRenewal(): void;
+  openRenewal(): RenewalHold;
+  // The renewal's `/clear` is done (`ok`) or abandoned: announce it.
+  renewalSettled(ok: boolean, comesUpIdle: boolean): void;
   signalRotationTurnLost(reason: 'renew' | 'prune'): void;
   // Await this instance's durable session-lineage writes, rethrowing the first
   // failure since the last flush (see src/instances.ts). SessionRenewController

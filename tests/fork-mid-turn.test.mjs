@@ -184,7 +184,7 @@ test('a steer and a renew_session arm sent while the fork waits are accepted', a
     assert.equal(fk.status, 201, JSON.stringify(fk.body));
     assert.equal(steer, 'accepted', 'prompt() is not refused during the fork hold');
     assert.equal(renew?.ok, true, `renew_session arms during the fork hold: ${JSON.stringify(renew)}`);
-    assert.equal(inst.rotationInFlight, 'renew');
+    assert.equal(inst.transition.blockedBy('rewind'), 'renewal');
   } finally { await ctx.close(); }
 });
 

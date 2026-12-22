@@ -262,10 +262,10 @@ test('a refused undo changes nothing: a held _mutating claim is refused 409', as
 test('a refused undo changes nothing: a rotation in flight is refused 409 SESSION_ROTATING', async () => {
     const { P, N, segments } = managedChain('r');
     const { inst, publicId } = await resumeChain(segments);
-    inst.beginRenewal();
+    const release = hold(inst, 'renewal');
     try {
       await assertRefusalChangesNothing({ inst, publicId, ids: [P, N] }, { boundary: N }, { status: 409, code: 'SESSION_ROTATING' });
-    } finally { inst.endRenewal(); }
+    } finally { release(); }
 });
 
 test('a refused undo changes nothing: a bad or mixed body is refused 400', async () => {

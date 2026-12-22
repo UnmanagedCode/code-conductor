@@ -9,6 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -263,7 +264,7 @@ test('prune_session refuses SESSION_ROTATING while a rotation holds the worker',
     const sid = 'bbbbbbb4-2222-3333-4444-555555555555';
     const { inst } = await liveWorker(ctx, { projectName: 'mp4', sid });
 
-    inst.beginRotation('renew');
+    const release = hold(inst, 'renewal');
     try {
       const res = await callTool(ctx.baseUrl, 'prune_session', { sessionId: sid });
       assert.equal(res.ok, false, JSON.stringify(res));
@@ -271,7 +272,7 @@ test('prune_session refuses SESSION_ROTATING while a rotation holds the worker',
       assert.equal(res.sessionId, sid, 'and the refusal names the public id');
       // Nothing was torn down: a refusal is a refusal, not a half-done prune.
       assert.ok(inst.proc, 'the subprocess must survive a refused prune');
-    } finally { inst.endRotation({ ok: false, comesUpIdle: true }); }
+    } finally { release(); }
   } finally { await ctx.close(); }
 });
 

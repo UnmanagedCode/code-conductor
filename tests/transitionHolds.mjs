@@ -8,6 +8,11 @@ export function hold(inst, what) {
     }
     // Carry-over is never taken back.
     case 'carry-over': inst.transition.carryOver(); return () => {};
+    // Armed: the `/clear` has not been sent.
+    case 'renewal': {
+      const renewal = inst.openRenewal();
+      return () => renewal.end();
+    }
     default: throw new Error(`hold: unknown state '${what}'`);
   }
 }

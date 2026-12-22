@@ -32,6 +32,7 @@
 //              can never make us reseed into the wrong session.
 
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
+import type { RenewalHold } from './sessionTransition.ts';
 import { buildRenewSeed, RENEW_SUMMARY_SECTIONS, MECHANICAL_STATE_HEADER } from '../shared/renewSeed.ts';
 import { RENEW_REQUEST_LEAD } from '../shared/injectedTurns.ts';
 import { errMsg } from '../shared/basics.ts';
@@ -70,6 +71,8 @@ interface PendingRenewal {
   requestedBy: string | null;
   oldSid: string | null;
   timerId: NodeJS.Timeout | null;
+  // The session's renewal hold, from arm() on; null on a request.
+  hold: RenewalHold | null;
 }
 
 // The manager's event stream entry for this instance (instances.ts calls
@@ -178,7 +181,7 @@ function turnComing(inst: InstanceLike): boolean {
 
 export class SessionRenewController {
   private readonly manager: InstanceManagerLike;
-  // instanceId → { state:'requested'|'armed'|'clearing', opts, oldSid, timerId }
+  // instanceId → { state:'requested'|'armed'|'clearing', opts, oldSid, timerId, hold }
   private readonly pending = new Map<string, PendingRenewal>();
 
   constructor(manager: InstanceManagerLike) {
@@ -186,9 +189,9 @@ export class SessionRenewController {
   }
 
   // Register a conductor's REQUEST that this worker renew itself. Deliberately
-  // does NOT open the rotation window (beginRotation/beginRenewal stay in arm()):
-  // a request may be declined, and with the window closed that decline rides the
-  // worker's ordinary, undeferred turn_end back to the waiting conductor.
+  // does NOT open the renewal (that stays in arm()): a request may be declined,
+  // and with no hold that decline rides the worker's ordinary, undeferred
+  // turn_end back to the waiting conductor.
   //
   // Overwrites an existing request (the same idempotency arm() has for a second
   // call in one turn) but never an armed/clearing renewal — the MCP handler's
@@ -198,7 +201,7 @@ export class SessionRenewController {
     const existing = this.pending.get(instanceId);
     if (existing && existing.state !== 'requested') return { requested: false, rerequested: false };
     this.pending.set(instanceId, {
-      state: 'requested', opts: { followUp }, requestedBy, oldSid: null, timerId: null,
+      state: 'requested', opts: { followUp }, requestedBy, oldSid: null, timerId: null, hold: null,
     });
     return { requested: true, rerequested: !!existing };
   }
@@ -214,30 +217,27 @@ export class SessionRenewController {
   // already pending just refreshes opts (a second renew_session call in the
   // same turn), it never starts a second `/clear`.
   arm(instanceId: string, opts: RenewalOpts = {}): { armed: true; rearmed: boolean } {
-    // Open the rotation window HERE — mid-turn, when the tool is called — not at
-    // the clear. The idle hub's listener runs before this controller's, so a
-    // window opened any later would already have let the ARMED turn_end consume a
-    // waiting conductor's wake a turn early. beginRotation is idempotent for
-    // the same mechanism, so a re-arm does not restart it.
-    const armed = this.manager.byId.get(instanceId);
-    armed?.beginRotation('renew');
-    // The WIDER window, held until the reseed lands. beginRotation's closes at the
-    // `/clear`'s turn_end so the idle hub can deliver; this one has to outlive that,
-    // or a prune/rewind slipping into the gap makes the reseed 409 and the handoff
-    // summary is lost. See Instance._renewing.
-    armed?.beginRenewal();
+    // Open the renewal HERE — mid-turn, when the tool is called — not at the
+    // clear. The idle hub's listener runs before this controller's, so a window
+    // opened any later would already have let the ARMED turn_end consume a
+    // waiting conductor's wake a turn early. The hold defers that wake until the
+    // `/clear`'s turn_end, and lasts until the reseed lands: a prune or rewind
+    // slipping into the gap would make the reseed 409 and lose the handoff
+    // summary. A re-arm keeps the same hold.
+    const hold = this.manager.byId.get(instanceId)?.openRenewal() ?? null;
     const existing = this.pending.get(instanceId);
     if (existing) {
       // The conductor's followUp is carried onto the refreshed opts: it belongs to
       // the conductor, so a second self-call refining the summary must not drop it.
       existing.opts = { ...opts, followUp: opts.followUp ?? existing.opts.followUp ?? null };
+      existing.hold = hold ?? existing.hold;
       // Consuming a pending REQUEST is the transition this whole path exists for,
       // not a re-arm — nothing was armed before it. (A `clearing` entry keeps its
       // state: the machine is already past the point a re-arm could change.)
       if (existing.state === 'requested') { existing.state = 'armed'; return { armed: true, rearmed: false }; }
       return { armed: true, rearmed: true };
     }
-    this.pending.set(instanceId, { state: 'armed', opts, requestedBy: null, oldSid: null, timerId: null });
+    this.pending.set(instanceId, { state: 'armed', opts, requestedBy: null, oldSid: null, timerId: null, hold });
     return { armed: true, rearmed: false };
   }
 
@@ -313,6 +313,7 @@ export class SessionRenewController {
   private _fireClear(id: string, p: PendingRenewal, inst: InstanceLike): void {
     p.oldSid = inst.backingSessionId;
     p.state = 'clearing';
+    p.hold?.clearing();
     p.timerId = setTimeout(() => {
       if (this.pending.get(id) === p) this._clear(id);
     }, CLEAR_ROTATE_TIMEOUT_MS);
@@ -340,10 +341,12 @@ export class SessionRenewController {
     // tool call and the actual clear firing.
     const stateBlock = buildStateBlock(this.manager, id);
     const seed = buildRenewSeed({ ...p.opts, stateBlock });
-    // One-shot: settle state — and CLOSE the rotation window — before the reseed
-    // turn opens, so the hub stops deferring and the reseed's turn_end is what
-    // delivers the wake. comesUpIdle:false: that turn follows by construction.
-    this._clear(id, { ok: true });
+    // One-shot: drop the pending entry — and stop deferring the wake — before
+    // the reseed turn opens, so the reseed's turn_end is what delivers it.
+    // comesUpIdle:false: that turn follows by construction.
+    this._take(id);
+    p.hold?.reseeding();
+    inst.renewalSettled(true, false);
     // Nothing to carry: session facts are keyed by the public id, and the
     // rotation write kicked in system/init already archived the pre-clear
     // segment and passed persistent to the new one.
@@ -422,7 +425,7 @@ export class SessionRenewController {
       });
       // `renew_error` is a UI event on the WORKER's stream — it reaches a human
       // watching that session and nothing else. A conductor that owns this worker
-      // is still waiting for the reseed turn that endRotation promised, and that
+      // is still waiting for the reseed turn renewalSettled promised, and that
       // turn is never coming, so without this it is told a healthy worker "did NOT
       // finish" every heartbeat, forever. Wake it now, by the
       // same rule every abandonment path already follows: only while the process
@@ -430,39 +433,36 @@ export class SessionRenewController {
       // process may already have been given.
       if (staysUp(inst) && !turnComing(inst)) inst.signalRotationTurnLost('renew');
     } finally {
-      // Release the wider window LAST — after the reseed has either landed or
-      // failed. Skipped when a NEW renewal has been armed since (arm() re-sets the
-      // flag), so this cannot clear a successor's window.
-      if (!this.pending.has(id)) inst.endRenewal();
+      // Release the hold LAST — after the reseed has either landed or failed. A
+      // renewal armed since has its own hold, which this cannot end.
+      p.hold?.end();
     }
   }
 
-  // Settle the pending renewal AND close the rotation window. `ok` distinguishes
-  // the success path (called just before the reseed) from every abandonment path —
-  // a dead proc at either turn_end, the clearContext throw, the rotate timeout, and
-  // purge().
-  //
-  // `comesUpIdle` follows from that, and this is why every abandonment path has to
-  // reach here: on SUCCESS a reseed turn follows by construction, so the wake point
-  // is that turn's turn_end (comesUpIdle:false). On ABANDONMENT no turn is coming at
-  // all — the renewal simply did not happen — so while the process stays up the
-  // completion event is the only wake point there will ever be. Skipping it would
-  // leave a waiting conductor deferred and the heartbeat told it the worker "did
-  // NOT finish" instead. A process gone or being stopped announces none.
-  //
-  // Only arm() opens the windows, so a `requested` entry (or none) closes nothing:
-  // a window open then is someone else's.
-  private _clear(id: string, { ok = false }: { ok?: boolean } = {}): void {
+  // Remove the pending entry and stop its watchdog.
+  private _take(id: string): PendingRenewal | undefined {
     const p = this.pending.get(id);
     if (p?.timerId) clearTimeout(p.timerId);
     this.pending.delete(id);
+    return p;
+  }
+
+  // Abandon the pending renewal: a dead proc at either turn_end, the
+  // clearContext throw, the rotate timeout, and purge().
+  //
+  // No reseed turn is coming, so while the process stays up the completion event
+  // is the only wake point there will ever be (`comesUpIdle`); skipping it would
+  // leave a waiting conductor deferred and the heartbeat told it the worker "did
+  // NOT finish" instead. A process gone or being stopped announces none.
+  //
+  // Only arm() opens a hold, so a `requested` entry (or none) closes nothing: a
+  // hold open then is someone else's.
+  private _clear(id: string): void {
+    const p = this._take(id);
     if (!p || p.state === 'requested') return;
+    p.hold?.end();
     const inst = this.manager.byId.get(id);
-    inst?.endRotation({ ok, comesUpIdle: !ok && staysUp(inst) });
-    // ABANDONMENT closes the renewal window too: no reseed is coming, so there is
-    // nothing left to protect. On the SUCCESS path it deliberately stays open —
-    // _onClearingTurnEnd releases it once the reseed has settled.
-    if (!ok) inst?.endRenewal();
+    inst?.renewalSettled(false, staysUp(inst));
   }
 
   // Drop a pending renewal (called on instance removal and on every process exit).
