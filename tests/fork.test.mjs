@@ -1012,3 +1012,89 @@ test('`{boundary}` never routes to the tip fork', async () => {
     assert.deepEqual((await fs.readdir(dir)).sort(), files, 'no refusal wrote a fork');
   } finally { await ctx.close(); }
 });
+
+// ── the source's per-session settings ────────────────────────────────────
+// playbookEnforcement, autoApprovePlan and debug on every fork route.
+
+const forkSettings = ({ playbookEnforcement, autoApprovePlan, debug }) => ({ playbookEnforcement, autoApprovePlan, debug });
+
+// Each route: resume a source (extra create() fields in `spawn`) and name the
+// /fork body that takes that route.
+const FORK_ROUTES = [
+  { route: 'message', resume: async (ctx, spawn) => {
+    const { id } = await resumeSeeded(ctx, 'setmsg', 'c0000001-2222-4333-8444-555555555555', SEED_LINES, spawn);
+    return { inst: ctx.instances.get(id), body: { userMessageIndex: 1, text: 'second' } };
+  } },
+  { route: 'whole-session', resume: async (ctx, spawn) => {
+    const { id } = await resumeSeeded(ctx, 'settip', 'c0000002-2222-4333-8444-555555555555', SEED_LINES, spawn);
+    return { inst: ctx.instances.get(id), body: {} };
+  } },
+  { route: 'boundary', resume: async (ctx, spawn) => {
+    const N = 'c0000004-2222-4333-8444-555555555555';
+    const { inst } = await resumeChainIn(ctx, 'setbound', [
+      { id: 'c0000003-2222-4333-8444-555555555555', reason: 'initial', archived: true, records: preRenewalRecords('s') },
+      { id: N, reason: 'renew', records: postRenewalRecords('s') },
+    ], spawn);
+    return { inst, body: { boundary: N } };
+  } },
+];
+
+async function forkOf(ctx, inst, body) {
+  const fk = await api(ctx.baseUrl, 'POST', `/api/instances/${inst.id}/fork`, body);
+  assert.equal(fk.status, 201, JSON.stringify(fk.body));
+  return ctx.instances.get(fk.body.instance.id);
+}
+
+for (const { route, resume } of FORK_ROUTES) {
+  test(`a ${route} fork copies the source's current enforcement, plan auto-approve and debug`, async () => {
+    const ctx = await bootServer({ scenarioPath: SCENARIO });
+    try {
+      const { inst, body } = await resume(ctx, {});
+      // Changed after the spawn: the fork must follow the session, not the
+      // arguments it was spawned with.
+      inst.setPlaybookEnforcement('warn');
+      inst.setAutoApprovePlan(true);
+      const dbg = await api(ctx.baseUrl, 'POST', `/api/instances/${inst.id}/debug`);
+      assert.equal(dbg.status, 200, JSON.stringify(dbg.body));
+
+      const child = await forkOf(ctx, inst, body);
+      assert.deepEqual(forkSettings(child),
+        { playbookEnforcement: 'warn', autoApprovePlan: true, debug: true });
+    } finally { await ctx.close(); }
+  });
+
+  test(`a ${route} fork of a source with debug off keeps it off when debug is on by default`, async () => {
+    const ctx = await bootServer({ scenarioPath: SCENARIO });
+    try {
+      const prefs = await api(ctx.baseUrl, 'POST', '/api/settings/spawn/prefs', { debugByDefault: true });
+      assert.equal(prefs.status, 200, JSON.stringify(prefs.body));
+      const { inst, body } = await resume(ctx, { debug: false });
+      assert.equal(inst.debug, false, 'the source runs without debug');
+
+      const child = await forkOf(ctx, inst, body);
+      assert.equal(child.debug, false);
+      assert.equal(child.autoApprovePlan, false);
+    } finally { await ctx.close(); }
+  });
+}
+
+test('a fork of a conductor keeps its enforcement over a different Settings default', async () => {
+  const ctx = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const set = await api(ctx.baseUrl, 'PUT', '/api/settings/conventions/conductor/default-playbook-enforcement', { mode: 'warn' });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    const sid = 'c0000005-2222-4333-8444-555555555555';
+    const dir = path.join(ctx.claudeProjectsRoot, encodeCwd(path.join(ctx.projectsRoot, '.conduct')));
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, `${sid}.jsonl`), SEED_LINES.map(l => JSON.stringify(l)).join('\n') + '\n');
+    const r = await api(ctx.baseUrl, 'POST', '/api/instances', {
+      project: '.conduct', mode: 'bypassPermissions', resume: sid, playbookEnforcement: 'enforce',
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const inst = ctx.instances.get(r.body.id);
+    await waitFor(() => inst.status === 'idle' && inst.backingSessionId);
+
+    const child = await forkOf(ctx, inst, {});
+    assert.equal(child.playbookEnforcement, 'enforce');
+  } finally { await ctx.close(); }
+});
