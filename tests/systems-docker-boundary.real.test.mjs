@@ -55,6 +55,7 @@ const IMAGE = process.env.CC_DOCKER_IMAGE ?? 'node:24-slim';
 const DOCKER = (process.env.CC_DOCKER ?? 'docker').split(/\s+/);
 const CTR = `cc-systems-p5-${process.pid}`;
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCENARIO = path.join(REPO, 'tests', 'fixtures', 'scenario-instance.json');
 // Copied into the container. The provider's ENTIRE local import closure is
 // `protocol.ts` and `ptyHost.ts`, which runs `ptyHelper.py`, so those four are
 // all it needs; `execCollector.ts` and `system.ts` are inert here and are
@@ -150,7 +151,7 @@ describe('a worker across a real machine boundary', { skip: !ENABLED }, () => {
       + ' && printf "console.log(\\"Hi\\")\\n" > greeting.js'
       + ' && git add -A && git commit -q -m initial');
 
-    ctx = await bootServer();
+    ctx = await bootServer({ scenarioPath: SCENARIO });
     ({ baseUrl, instances } = ctx);
     ({ home } = await freshProjectsRoot());
     await addSystem({
@@ -571,7 +572,7 @@ describe('a worker whose session mirrors the whole container filesystem', { skip
     // so the file stays a real /etc/os-release.
     await inWide(`printf '${SENTINEL}=1\\n' >> /etc/os-release`);
 
-    ctx = await bootServer();
+    ctx = await bootServer({ scenarioPath: SCENARIO });
     ({ baseUrl, instances } = ctx);
     ({ home } = await freshProjectsRoot());
     await addSystem({
