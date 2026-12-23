@@ -221,7 +221,7 @@ export function userActionsForStatus(status: string | null | undefined) {
 }
 
 /** Whether a result outside its call's card starts open: short or showing an image, and neither failed nor handed to the user. */
-function looseResultOpens(ev: UiEventOf<'tool_result'>): boolean {
+function looseResultOpens(ev: { content: unknown; isError: boolean; yielded?: boolean }): boolean {
   if (ev.isError || ev.yielded) return false;
   const { text, images } = splitResultContent(ev.content);
   return images.length > 0 || text.length < LOOSE_RESULT_OPEN_MAX;
@@ -238,6 +238,23 @@ function lastText(m: ConversationModel): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Whether the reader has something open in `n` that folding its run would take off the screen. A row that is
+ * open without the reader (a short loose result, a sub-agent's section, its collecting group) does not count.
+ */
+function readerExpanded(n: NodeT): boolean {
+  switch (n.type) {
+    case 'tool': return n.reader.open || (n.reader.subOpen && !!n.sub && n.sub.items.some(readerExpanded));
+    case 'thinking': return n.reader.open && !n.redacted;
+    case 'result': return n.reader.open && !looseResultOpens(n);
+    case 'group': return n.open && (n.userToggled || n.children.some(readerExpanded));
+    case 'assistant': return n.children.some(readerExpanded);
+    case 'user': return n.reader.foldOpen || n.hookContexts.some(readerExpanded);
+    case 'system': case 'compaction': case 'hook_context': return n.reader.open;
+    default: return false;
+  }
 }
 
 function answersToLock(questions: any[], text: string): AnswerState[] {
@@ -885,7 +902,7 @@ export class ConversationModel {
   private closeGroup(wrap: AssistantNode | null | undefined) {
     const g = wrap?.openGroup;
     if (!wrap || !g) return;
-    if (!g.userToggled) g.open = false;
+    if (!g.userToggled && !g.children.some(readerExpanded)) g.open = false;
     wrap.openGroup = null;
     this.touch(g);
   }

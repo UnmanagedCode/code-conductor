@@ -84,7 +84,7 @@ async function expectLines(page: Page, shown: boolean, when: string): Promise<vo
 // ── what folds a run ─────────────────────────────────────────────────────
 
 export async function runEndersFlow({ page, cc }: Args): Promise<void> {
-  // Invariant: the reader's clicks inside an open run (a card, its Arguments, the sub-agent section) never pin the run open; the turn's end folds it and the sub-agent's own run; Arguments the reader opened survive the card's re-render by its result.
+  // Invariant: a run the reader has a card open in stays open at the turn's end, while the sub-agent's own run, with nothing open in it, folds; Arguments the reader opened survive the card's re-render by its result.
   fakeOnly(cc);
   const s = await heldRun(page, cc, 'run-enders');
   await expect(outerGroup(page), 'precondition: the run is open while it collects').toHaveAttribute('data-state', 'open');
@@ -100,8 +100,7 @@ export async function runEndersFlow({ page, cc }: Args): Promise<void> {
   await expect(sub, 'fixture check: the sub-agent section is open again').toHaveAttribute('data-state', 'open');
 
   await release(page, cc, s);
-  await expect(outerGroup(page), "the run's end folds the run the reader clicked inside").toHaveAttribute('data-state', 'closed');
-  await outerGroup(page).click();
+  await expect(outerGroup(page), "the run's end leaves the run with an open card open").toHaveAttribute('data-state', 'open');
   await expect(subGroup(page), "the turn's end folds the sub-agent's run too").toHaveAttribute('data-state', 'closed');
   await expect(agentTrigger(page)).toHaveAttribute('data-state', 'open');
   expect(await openOf(agentCard(page).locator('[data-tool-args]')), 'the Arguments the reader opened, through the result').toBe(true);
