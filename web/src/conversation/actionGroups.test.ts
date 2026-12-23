@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ConversationModel, type GroupNode, type ToolNode } from './model';
+import { ConversationModel, type CompactionNode, type GroupNode, type ResultNode, type SystemNode, type ThinkingNode, type ToolNode, type UserNode } from './model';
 import { assistants, feed, groupsOf, groupText, replayLines, serverModules, shape, text, thinking, tool, toolResult, turnEnd, users } from './testkit';
 
 const twoRunFeed = () => [
@@ -82,6 +82,18 @@ describe('action groups', () => {
       expect(g.open).toBe(true);
       m.apply(closer as any);
       expect(g.open).toBe(false);
+    });
+    // Invariant: every run-ender leaves a run the reader has a card open in.
+    it(`${name} leaves a run with an open card open`, () => {
+      const m = new ConversationModel();
+      feed(m, [...tool('m1', 0, 'tu1', 'Bash'), ...tool('m1', 1, 'tu2', 'Read')]);
+      const g = onlyGroup(m);
+      const card = g.children[0] as ToolNode;
+      m.setReader(card, { open: true });
+      expect(card.reader.open, 'control: the card is open').toBe(true);
+      expect(g.open, 'control: the run is open while it collects').toBe(true);
+      m.apply(closer as any);
+      expect(g.open).toBe(true);
     });
     it(`${name} folds a group on the reused floating wrap`, () => {
       const m = new ConversationModel();
@@ -251,6 +263,204 @@ describe('action groups', () => {
       ]);
       expect(groupText(onlyGroup(m))).toBe('2 actions · tool_result, Bash · 1 error');
     });
+  });
+});
+
+describe('a run that ends while the reader has a row open', () => {
+  const prose = () => text('m1', 3, 'the prose');
+
+  function threeRows() {
+    const m = new ConversationModel();
+    feed(m, [
+      ...thinking('m1', 0),
+      ...tool('m1', 1, 'tu1', 'Bash'),
+      toolResult({ toolUseId: 'orphan', content: 'x'.repeat(601) }),
+    ]);
+    const g = onlyGroup(m);
+    const [think, card, loose] = g.children;
+    expect([think.type, card.type, loose.type], 'fixture check: the three rows').toEqual(['thinking', 'tool', 'result']);
+    expect((loose as ResultNode).reader.open, 'fixture check: a long loose result starts closed').toBe(false);
+    return { m, g, think: think as ThinkingNode, card: card as ToolNode, loose: loose as ResultNode };
+  }
+
+  // Invariant: an expanded row of any kind in the run keeps it open when the run ends.
+  for (const [name, pick] of [
+    ['a tool card', (r: ReturnType<typeof threeRows>) => r.card],
+    ['a thinking block', (r: ReturnType<typeof threeRows>) => r.think],
+    ['a long loose result', (r: ReturnType<typeof threeRows>) => r.loose],
+  ] as const) {
+    it(`${name} the reader opened keeps the run open`, () => {
+      const r = threeRows();
+      const row = pick(r);
+      r.m.setReader(row, { open: true });
+      expect(row.reader.open, 'control: the row is open').toBe(true);
+      expect(r.g.open, 'control: the run is open while it collects').toBe(true);
+      feed(r.m, prose());
+      expect(r.g.open).toBe(true);
+    });
+  }
+
+  // Invariant: with no row expanded the run folds.
+  it('the same run with nothing opened folds', () => {
+    const r = threeRows();
+    expect(r.g.open, 'control: the run is open while it collects').toBe(true);
+    feed(r.m, prose());
+    expect(r.g.open).toBe(false);
+  });
+
+  // Invariant: narration ends a run by the same rule.
+  it('narration leaves a run with an open card open', () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash'));
+    const g = onlyGroup(m);
+    m.setReader(g.children[0] as ToolNode, { open: true });
+    expect(g.open, 'control').toBe(true);
+    m.apply({ kind: 'thinking_delta', msgId: 'm1', blockIdx: 1, text: 'note', narration: true });
+    expect(assistants(m)[0].children.map((c) => c.type), 'fixture check: the note ended the run').toEqual(['group', 'narration']);
+    expect(g.open).toBe(true);
+  });
+
+  // Invariant: a held run folding at the next message follows the same rule.
+  it('the next message after a steer held the run leaves it open', () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash', { result: null }));
+    const g = onlyGroup(m);
+    m.setReader(g.children[0] as ToolNode, { open: true });
+    m.apply({ kind: 'user_echo', text: 'steer', userIndex: 1 });
+    feed(m, [toolResult({ toolUseId: 'tu1', content: 'ok' })]);
+    expect(g.open, 'control: held through the steer').toBe(true);
+    feed(m, thinking('m2', 0));
+    expect(shape(m), 'fixture check: the next message started').toEqual(['assistant', 'user', 'assistant']);
+    expect(g.open).toBe(true);
+  });
+
+  // Invariant: a background task's end judges its sub-agent's groups by the same rule.
+  it("a background sub-agent's task end leaves its group with an open card open", () => {
+    const m = new ConversationModel();
+    feed(m, [
+      ...tool('m1', 0, 'A', 'Agent', { result: null }),
+      { kind: 'system', subtype: 'task_started', data: { is_backgrounded: true, tool_use_id: 'A', task_id: 't1' } },
+      { kind: 'assistant_message', msgId: 's1', blockIdx: 0, parentToolUseId: 'A', message: { content: [{ type: 'tool_use', id: 'sr1', name: 'Read', input: {} }] } },
+    ]);
+    m.apply(turnEnd());
+    const nested = assistants((onlyGroup(m).children[0] as ToolNode).sub!).flatMap(groupsOf)[0];
+    m.setReader(nested.children[0] as ToolNode, { open: true });
+    expect(nested.open, 'control: the background run outlived the turn').toBe(true);
+    m.apply({ kind: 'system', subtype: 'task_notification', toolUseId: 'A', data: { notified: true, task_id: 't1', status: 'completed' } });
+    expect(nested.open).toBe(true);
+  });
+
+  /** A running Agent whose sub-agent has a skill prompt with a hook context, a task notification, a compaction, then thinking and a running Read. */
+  function richAgent() {
+    const m = new ConversationModel();
+    const sub = { parentToolUseId: 'A' };
+    feed(m, [
+      ...tool('m1', 0, 'A', 'Agent', { result: null, input: { description: 'survey' } }),
+      { kind: 'user_echo', text: 'skill body', skillLoad: { skill: 's' }, ...sub },
+      { kind: 'hook_context', hookEvent: 'UserPromptSubmit', toolUseId: null, toolName: null, text: 'recall', ...sub },
+      { kind: 'compaction', trigger: 'auto', preTokens: 1, postTokens: 1, durationMs: 1, ...sub },
+      { kind: 'system', subtype: 'task_notification', data: { notified: true, status: 'completed', summary: 'done' }, ...sub },
+      { kind: 'assistant_message', msgId: 's1', blockIdx: 0, ...sub, message: { content: [
+        { type: 'thinking', thinking: 'nested pondering' },
+        { type: 'tool_use', id: 'sr1', name: 'Read', input: {} },
+      ] } },
+    ]);
+    const outer = onlyGroup(m);
+    const agent = outer.children[0] as ToolNode;
+    const items = agent.sub!.items;
+    const prompt = items.find((i): i is UserNode => i.type === 'user')!;
+    const note = items.find((i): i is SystemNode => i.type === 'system')!;
+    const compaction = items.find((i): i is CompactionNode => i.type === 'compaction')!;
+    const nested = assistants(agent.sub!).flatMap(groupsOf).at(-1)!;
+    const [think, read] = nested.children as [ThinkingNode, ToolNode];
+    expect([think.type, read.type, prompt.hookContexts.length], 'fixture check: the sub-agent rows').toEqual(['thinking', 'tool', 1]);
+    return { m, outer, agent, prompt, hook: prompt.hookContexts[0], note, compaction, nested, think, read };
+  }
+  type Rich = ReturnType<typeof richAgent>;
+
+  // Invariant: an expanded row inside a sub-agent's section keeps the outer run open.
+  const nestedRows: [string, (r: Rich) => void, (r: Rich) => boolean][] = [
+    ['a nested tool card', (r) => r.m.setReader(r.read, { open: true }), (r) => r.read.reader.open],
+    ['a nested thinking block', (r) => r.m.setReader(r.think, { open: true }), (r) => r.think.reader.open],
+    ['a nested group closed then opened by hand', (r) => { r.m.setGroupOpen(r.nested, false); r.m.setGroupOpen(r.nested, true); }, (r) => r.nested.open && r.nested.userToggled],
+    ["a sub-agent's skill fold", (r) => r.m.setReader(r.prompt, { foldOpen: true }), (r) => r.prompt.reader.foldOpen],
+    ["a sub-agent prompt's hook context", (r) => r.m.setReader(r.hook, { open: true }), (r) => r.hook.reader.open],
+    ['a sub-agent task notification', (r) => r.m.setReader(r.note, { open: true }), (r) => r.note.reader.open],
+    ['a sub-agent compaction summary', (r) => r.m.setReader(r.compaction, { open: true }), (r) => r.compaction.reader.open],
+  ];
+  for (const [name, open, isOpen] of nestedRows) {
+    it(`${name} keeps the outer run open`, () => {
+      const r = richAgent();
+      open(r);
+      expect(isOpen(r), 'control: the row is open').toBe(true);
+      expect(r.outer.open, 'control: the run is open while it collects').toBe(true);
+      r.m.apply(turnEnd());
+      expect(r.outer.open).toBe(true);
+    });
+  }
+
+  // Invariant: each group decides from its own rows.
+  it('an open Agent card keeps the outer run open and not the nested one', () => {
+    const r = richAgent();
+    r.m.setReader(r.agent, { open: true });
+    expect([r.outer.open, r.nested.open], 'control: both collecting').toEqual([true, true]);
+    r.m.apply(turnEnd());
+    expect(r.outer.open).toBe(true);
+    expect(r.nested.open).toBe(false);
+  });
+
+  // Invariant: what is open without the reader (the sub-agent section, its collecting group) does not count.
+  it('a sub-agent the reader opened nothing in lets the outer run fold', () => {
+    const r = richAgent();
+    expect([r.agent.reader.subOpen, r.nested.open, r.outer.open], 'control: open by default').toEqual([true, true, true]);
+    r.m.apply(turnEnd());
+    expect(r.outer.open).toBe(false);
+  });
+
+  // Invariant: a short loose result, open by default, does not count.
+  it('an untouched short loose result lets the run fold', () => {
+    const m = new ConversationModel();
+    feed(m, [...tool('m1', 0, 'tu1', 'Bash'), toolResult({ toolUseId: 'orphan', content: 'short' })]);
+    const g = onlyGroup(m);
+    expect((g.children[1] as ResultNode).reader.open, 'control: open by default').toBe(true);
+    expect(g.open, 'control').toBe(true);
+    feed(m, text('m1', 1, 'the prose'));
+    expect(g.open).toBe(false);
+  });
+
+  // Invariant: a row that is expanded but not on screen does not count.
+  const hidden: [string, (r: Rich) => void, (r: Rich) => boolean][] = [
+    ['a nested card under a closed sub-agent section', (r) => { r.m.setReader(r.read, { open: true }); r.m.setReader(r.agent, { subOpen: false }); }, (r) => r.read.reader.open && !r.agent.reader.subOpen],
+    ['a nested card in a group closed by hand', (r) => { r.m.setReader(r.read, { open: true }); r.m.setGroupOpen(r.nested, false); }, (r) => r.read.reader.open && !r.nested.open],
+    ['thinking opened, then redacted', (r) => { r.m.setReader(r.think, { open: true }); r.m.apply({ kind: 'thinking_redacted', msgId: 's1', blockIdx: 0, parentToolUseId: 'A' }); }, (r) => r.think.reader.open && r.think.redacted],
+  ];
+  for (const [name, arrange, arranged] of hidden) {
+    it(`${name} lets the outer run fold`, () => {
+      const r = richAgent();
+      arrange(r);
+      expect(arranged(r), 'control: expanded but hidden').toBe(true);
+      expect(r.outer.open, 'control').toBe(true);
+      r.m.apply(turnEnd());
+      expect(r.outer.open).toBe(false);
+    });
+  }
+
+  // Invariant: the decision is made once, when the run ends.
+  it('closing the row afterwards does not fold a kept-open run', () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash'));
+    const g = onlyGroup(m);
+    const card = g.children[0] as ToolNode;
+    m.setReader(card, { open: true });
+    expect(g.open, 'control').toBe(true);
+    feed(m, text('m1', 1, 'the prose'));
+    expect(g.open, 'kept open at the prose').toBe(true);
+    m.setReader(card, { open: false });
+    expect(g.open, 'after the card closed').toBe(true);
+    m.apply(turnEnd());
+    expect(g.open, 'after the turn end').toBe(true);
+    m.apply({ kind: 'user_echo', text: 'next' });
+    expect(g.open, 'after a new prompt').toBe(true);
   });
 });
 

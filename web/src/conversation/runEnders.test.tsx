@@ -2,12 +2,13 @@
 // open run of a sub-agent; a prompt sent while a sub-agent still runs leaves its run open; a process exit
 // folds the run whatever its exit code; a note the turn survives leaves the run open
 // and still collecting; and the reader's clicks inside an open group are clicks on
-// what they hit, never on the group, so the run's end still folds it.
+// what they hit, never on the group, so the run's end folds it unless a row is
+// still expanded, and a run kept open that way folds and opens by hand.
 import { describe, expect, it } from 'vitest';
 import { act, fireEvent } from '@testing-library/react';
 import { ConversationModel, type GroupNode, type ToolNode } from './model';
 import { flush, renderModel } from './renderModel';
-import { assistants, feed, groupsOf, groupText, text, tool, toolResult } from './testkit';
+import { assistants, feed, groupsOf, groupText, text, tool, toolResult, turnEnd } from './testkit';
 import type { UiEvent, UiEventOf } from '@shared/uiEvent';
 
 const onlyGroup = (m: ConversationModel) => groupsOf(assistants(m)[0])[0];
@@ -101,7 +102,8 @@ describe('run-enders', () => {
 });
 
 describe("the reader's clicks inside an open group", () => {
-  it("open and close what they hit, never mark the group as the reader's, so prose still folds it", async () => {
+  // Invariant: clicks inside a group never count as a toggle of the group; the card left open keeps the run open.
+  it("open and close what they hit, never mark the group as the reader's; the card left open keeps the run open when prose ends it", async () => {
     const m = new ConversationModel();
     feed(m, [
       ...tool('m1', 0, 'A', 'Agent', { result: null, input: { description: 'survey' } }),
@@ -130,8 +132,55 @@ describe("the reader's clicks inside an open group", () => {
 
     feed(m, text('m1', 1, 'prose ends the run'));
     await flush();
-    expect(g.open).toBe(false);
-    expect(groupTrigger.getAttribute('data-state')).toBe('closed');
+    expect(g.open).toBe(true);
+    expect(groupTrigger.getAttribute('data-state')).toBe('open');
+  });
+
+  /** A finished Bash call in a run still collecting, rendered. */
+  async function renderedBashRun() {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash', { input: { command: 'ls -la' } }));
+    const { root } = renderModel(m);
+    await flush();
+    const at = (sel: string) => root.querySelector(sel) as HTMLElement;
+    const click = async (sel: string) => { fireEvent.click(at(sel)); await flush(); };
+    const state = (sel: string) => at(sel).getAttribute('data-state');
+    expect(state('[data-group-trigger]'), 'precondition: the run is open while it collects').toBe('open');
+    return { m, root, click, state };
+  }
+
+  // Invariant: what is open when the run ends decides, not a past click.
+  it('a card opened and closed again leaves nothing open, so prose folds the run', async () => {
+    const { m, click, state } = await renderedBashRun();
+    await click('[data-tool-trigger]');
+    expect(state('[data-tool-trigger]'), 'control: the card opened').toBe('open');
+    await click('[data-tool-trigger]');
+    expect(state('[data-tool-trigger]'), 'control: the card closed').toBe('closed');
+    act(() => { feed(m, text('m1', 1, 'prose ends the run')); });
+    await flush();
+    expect(state('[data-group-trigger]')).toBe('closed');
+  });
+
+  // Invariant: a kept-open run folds and opens by hand, and closing its card does not fold it.
+  it('a run kept open folds and opens by hand, and closing its card does not fold it', async () => {
+    const { m, root, click, state } = await renderedBashRun();
+    await click('[data-tool-trigger]');
+    expect(state('[data-tool-trigger]'), 'control: the card opened').toBe('open');
+    act(() => { feed(m, text('m1', 1, 'prose ends the run')); });
+    await flush();
+    expect(state('[data-group-trigger]'), 'kept open at the prose').toBe('open');
+    expect(root.querySelector('pre')?.textContent, "the card's command is still on the page").toBe('ls -la');
+
+    await click('[data-tool-trigger]');
+    expect(state('[data-tool-trigger]'), 'control: the card closed').toBe('closed');
+    expect(state('[data-group-trigger]'), 'closing the card leaves the run open').toBe('open');
+    await click('[data-group-trigger]');
+    expect(state('[data-group-trigger]'), 'folds by hand').toBe('closed');
+    act(() => { m.apply(turnEnd()); });
+    await flush();
+    expect(state('[data-group-trigger]'), 'stays folded').toBe('closed');
+    await click('[data-group-trigger]');
+    expect(state('[data-group-trigger]'), 'opens by hand').toBe('open');
   });
 });
 
