@@ -1183,6 +1183,21 @@ export async function setSessionTitle({ title }: { title: string }, { instances,
   return { sessionId: callerId, title: stored };
 }
 
+// Tell the CALLING session's conductors something while its turn goes on. The
+// recipients are resolved by the idle-wake hub (notifyOwners), so there is no
+// target argument; the caller comes from the MCP URL path as above.
+export async function notifyConductor({ message }: { message: string }, { instances, callerId }: McpCtx) {
+  if (!instances) throw new Error('orchestrator has no InstanceManager');
+  if (!callerId) {
+    throw new Error(
+      'caller identity missing — call the MCP URL as `/mcp/<sessionId>`. ' +
+      'notify_conductor speaks for the calling session, so it only works for a code-conductor-managed instance.',
+    );
+  }
+  const r = await instances.notifyOwners(callerId, message);
+  return 'code' in r ? { ok: false, code: r.code, sessionId: callerId, reason: r.reason } : r;
+}
+
 // TWO FORMS, one tool.
 //
 // Bare (`{summary}`) — renew the CALLING session: capture a self-authored handoff

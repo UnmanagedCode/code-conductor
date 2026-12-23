@@ -72,7 +72,7 @@ export function buildSpawnArgs(this: Instance, launchPrefix: string[]): string[]
   if (this.mcpServerUrl) {
     // The worker's own PUBLIC sessionId names it in the MCP URL path, so the
     // MCP server can identify it when it calls caller-dependent tools
-    // (set_idle_timeout, renew_session, set_session_title) and attribute the
+    // (set_idle_timeout, renew_session, set_session_title, notify_conductor) and attribute the
     // ownership edge a turn_end wake is routed along. The public id names the
     // session for its whole life: a /clear, a renewal or a prune rotates only
     // the backing id, and a restart-resume pins the same public id again.
