@@ -164,13 +164,14 @@ async function boot(t, { realProcess = false } = {}) {
   const drain = (opts = {}) => watch(track(drainToIdle({ instances, log, graceMs: 60_000, ...opts })));
 
   // The production Restart or Shut down, with nothing prepared, spawned or exited.
-  const restart = (action = 'restart', ctxExtra = {}) => track(runRestart({
+  const restart = (action = 'restart', ctxExtra = {}, options = {}) => track(runRestart({
     action,
     ctx: { instances, log, graceMs: 60_000, ...ctxExtra },
     flags: { buildWeb: false, syncDeps: false },
     prep: { drift: () => null, installDeps: async () => {}, stageWeb: async () => {} },
     spawnAndExit: () => {},
     exitForShutdown: () => {},
+    ...options,
   }));
 
   return { ...ctx, launcher, warns, log, session, holdNext, drain, restart, track };
@@ -432,6 +433,70 @@ test('12: a CLI relaunched while the recorder is paused has a start time', async
   await waitFor(() => inst.proc);
   await waitFor(() => recorder.clis().find((c) => c.pid === inst.pid)?.start, { timeout: CEILING_MS });
   assert.deepEqual(readRunningRecord().clis, [], 'the paused recorder wrote');
+});
+
+// Invariant: a restart aborted after the drain gave up leaves nothing blocked:
+// sessions can be created, the recorder writes, wakes are delivered, the wait
+// has unsubscribed and the operation it gave up on runs to its end.
+test('16: an install that fails after the limit leaves nothing blocked', async (t) => {
+  const r = await boot(t);
+  const rewound = await r.session();
+  const busy = await r.session();
+  const caller = await r.session();
+  const recorder = createRunningRecorder({ instances: r.instances, platform: hostPlatform, log: r.log, debounceMs: 10 });
+  t.after(() => recorder.stop());
+  recorder.start();
+  const held = r.holdNext(rewound, 'launch');
+  const rewinding = r.track(settled(rewound.rewindToUserMessage(1, 'p2')));
+  await held.entered;
+  await turn(busy);
+  const listeners = r.instances.listenerCount('transition_settled');
+
+  await assert.rejects(within(r.restart('restart', { limitMs: 100 }, {
+    flags: { buildWeb: false, syncDeps: true },
+    prep: {
+      drift: () => ({ reason: 'a test' }),
+      installDeps: async () => { throw new Error('install failed'); },
+      stageWeb: async () => {},
+    },
+    recorder,
+  }), 'restart'), /install failed/);
+  for (const inst of [rewound, busy]) {
+    assert.ok(r.warns.some((l) => l.includes('drain limit') && l.includes(inst.sessionId)), 'premise: the limit was reached');
+  }
+  assert.equal(r.instances.listenerCount('transition_settled'), listeners);
+
+  const fresh = await within(r.instances.create({ project: 'p', mode: 'bypassPermissions' }), 'create');
+  await waitFor(() => fresh.status === 'idle' && fresh.proc);
+  await waitFor(() => readRunningRecord().instances.some((e) => e.sessionId === fresh.sessionId));
+
+  r.instances.noteDispatch(caller.sessionId, fresh.sessionId, 600_000);
+  await turn(fresh);
+  endTurn(fresh);
+  await wasSent(caller.proc, fresh.sessionId);
+
+  held.open();
+  assert.equal((await within(rewinding, 'rewind')).error, undefined);
+  assert.ok(rewound.proc);
+});
+
+// Invariant: a launch already past its own checks when the stop begins starts
+// no CLI.
+test('17: a respawn hydrating when the stop begins starts no CLI', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  await inst.kill({ graceMs: 50 });
+  // The last await of launch() ahead of spawn().
+  const held = r.holdNext(inst, '_hydrateAwaitingUser');
+  const respawning = r.track(settled(r.instances.respawn(inst.id)));
+  await held.entered;
+  const launched = r.launcher.children.length;
+  finishDrain({ instances: r.instances, log: r.log }, captureResumeFacts(r.instances));
+  held.open();
+  const { error } = await within(respawning, 'respawn');
+  assert.equal(error?.code, 'SERVER_RESTARTING');
+  assert.equal(inst.proc, null);
+  assert.equal(r.launcher.children.length, launched);
 });
 
 // Invariant: once the stop has begun, a rewind still at its checks rewrites
