@@ -35,6 +35,9 @@
 //   no-datab64    says hello, then answers with a payload frame that has none
 //   deaf          says hello, then IGNORES stdin EOF — a provider in breach of
 //                 the MUST that says a provider exits when its stdin closes
+//   list-script   says hello advertising `listEntries`, then answers each
+//                 `listEntries` with the frames its first path spells: `/` plus
+//                 the URI-encoded JSON array, sent on that id as they stand
 //   flood-read    says hello, then answers a readFile with FAR more data than
 //                 was asked for and never an `end` — the shape that makes cc's
 //                 own accumulation, not the far side, the thing that runs out
@@ -94,7 +97,7 @@ function handle(f) {
       type: 'hello',
       protocol: mode === 'bad-version' ? 99 : 1,
       provider: `fake-${mode}/0.1.0`,
-      capabilities: { processGroupSignal: true },
+      capabilities: { processGroupSignal: true, ...(mode === 'list-script' ? { listEntries: true } : {}) },
       // A provider written before the descriptor was deleted still sends it.
       ...(mode === 'legacy-hello'
         ? { system: { os: 'linux', pathSep: '/', shell: '/bin/bash', home: '/root' } }
@@ -116,6 +119,11 @@ function handle(f) {
   // when the misbehaviour below lands on it.
   if (mode === 'wedge' || mode === 'garbage' || mode === 'conn-error' || mode === 'late-hello') return;
   if (mode === 'crash-once' && launch === 1) { process.exit(4); }
+  if (mode === 'list-script' && f.type === 'listEntries') {
+    const script = f.paths[0].path.slice(1).split('/')[0];
+    for (const frame of JSON.parse(decodeURIComponent(script))) send({ ...frame, id: f.id });
+    return;
+  }
   // The behaving path: enough of the protocol for a restart to be observable.
   if (f.type === 'exec') {
     if (mode === 'bad-b64' || mode === 'no-datab64') {

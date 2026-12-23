@@ -16,11 +16,13 @@
 //
 // WHICH OF THE OPTIONAL CAPABILITIES (Capabilities, src/systems/protocol.ts)
 // THE MATRIX MOVES. It TOGGLES one — `processGroupSignal`, one row with the
-// fallback on. It carries `remotes` ON IN ROW 1 — folded into an existing pass
-// rather than given its own, and cleared on row 2 — and it does not exercise
-// `remoteDescriptors` or `remoteListing` at all. It folds `pty` into the
-// processGroupSignal toggle: on in row 1 (wherever this host's python3 runs the
-// pty helper), `--no-pty` in row 2.
+// fallback on — and folds `listEntries` into the same toggle: row 1 asks
+// look-ups as that request, row 2 (`--no-list-entries`) as commands. It carries
+// `remotes` ON IN ROW 1 — folded into an existing pass rather than given its
+// own, and cleared on row 2 — and it does not exercise `remoteDescriptors` or
+// `remoteListing` at all. It folds `pty` into the processGroupSignal toggle: on
+// in row 1 (wherever this host's python3 runs the pty helper), `--no-pty` in
+// row 2.
 //
 //   * `pty` is folded for the reason `remotes` is: a row of its own costs a
 //     whole suite. Row 1 proves the present-behaviour whole-suite, row 2 the
@@ -34,7 +36,8 @@
 //     no cell at all: no terminal row depends on group signalling.
 //
 //   * `remotes` is folded because a separate pass costs a WHOLE SUITE and buys the
-//     same field on the same frames. Measured across the two rows: byte-for-byte
+//     same field on the same frames. Measured across two rows that ask look-ups
+//     the same way: byte-for-byte
 //     identical request-frame counts — ~13,191 per row (9,890 `exec`, 2,314
 //     `writeFile`, 987 `readFile`), down to all 14 `signal` frames — differing only
 //     in +237KB of `remoteId` payload on 14.96MB, i.e. +1.6%. So an unfolded
@@ -140,7 +143,10 @@ const CONFIGS = [
     flags: ['--remote', `${GATE_REMOTE}=/`],
     remoteId: GATE_REMOTE,
   },
-  { name: 'processGroupSignal:false, pty:false', flags: ['--no-process-group-signal', '--no-pty'] },
+  {
+    name: 'processGroupSignal:false, pty:false, listEntries:false',
+    flags: ['--no-process-group-signal', '--no-pty', '--no-list-entries'],
+  },
 ];
 
 // A row's output is TEED, not swallowed: every chunk goes straight to this

@@ -50,8 +50,8 @@
 //                              argv's shape (a derivation is `env LC_ALL=C
 //                              find <path> …`). Logged before `--dead-file`
 //                              answers, so a refused exec is counted too.
-//   --dead-file <path>         while that file EXISTS, answer every `exec` with
-//                              an id-addressed ENOREMOTE instead of running it
+//   --dead-file <path>         while that file EXISTS, answer every `exec` and
+//                              `listEntries` with an id-addressed ENOREMOTE instead of running it
 //                              — the provider is UP and its handshake is the
 //                              same generation, but the machine behind it has
 //                              gone. Checked PER FRAME, never at startup, which
@@ -174,7 +174,7 @@ process.stdin.on('data', (chunk) => {
       const logged = Array.isArray(f.argv) ? f.argv : typeof f.shell === 'string' ? [f.shell] : null;
       if (logged) appendFileSync(execLog, `${JSON.stringify(logged)}\n`);
     }
-    if (deadFile && f.type === 'exec' && existsSync(deadFile)) {
+    if (deadFile && (f.type === 'exec' || f.type === 'listEntries') && existsSync(deadFile)) {
       write({ type: 'error', id: f.id, code: 'ENOREMOTE',
         message: 'the target is not running' });
       continue;

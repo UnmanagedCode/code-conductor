@@ -366,12 +366,16 @@ describe('remoteId: one system, many targets', () => {
     // other exec, and it is bound too.
     const derived = execs.filter(f => Array.isArray(f.argv) && f.argv[0] === 'env');
     const tools = derived.map(f => f.argv[2]);
-    for (const tool of ['mkdir', 'stat', 'find', 'realpath', 'chmod', 'unlink', 'rm']) {
+    for (const tool of ['mkdir', 'stat', 'realpath', 'chmod', 'unlink', 'rm']) {
       assert.ok(tools.includes(tool), `the ${tool} derivation was issued`);
     }
     for (const f of execs) {
       assert.equal(f.remoteId, 'a', `an exec running ${JSON.stringify(f.argv)} must name its target`);
     }
+    // `readDir` is a request of its own to this provider, and bound the same way.
+    const lists = (await wire(rec)).filter(f => f.type === 'listEntries');
+    assert.equal(lists.length, 1, 'the listEntries request was issued');
+    assert.equal(lists[0].remoteId, 'a');
   });
 
   // ── What `remoteId` means to system_bash ─────────────────────────────
