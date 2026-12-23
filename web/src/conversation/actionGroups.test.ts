@@ -445,6 +445,58 @@ describe('a run that ends while the reader has a row open', () => {
     });
   }
 
+  // Invariant: a run kept open is not marked as the reader's own toggle.
+  it('a run kept open for an open row is not marked as toggled by the reader', () => {
+    const m = new ConversationModel();
+    feed(m, tool('m1', 0, 'tu1', 'Bash'));
+    const g = onlyGroup(m);
+    m.setReader(g.children[0] as ToolNode, { open: true });
+    m.apply(turnEnd());
+    expect(g.open, 'control: kept open').toBe(true);
+    expect(g.userToggled).toBe(false);
+  });
+
+  // Invariant: a nested group kept open for a row does not count once that row is closed.
+  it('a nested group kept open for a row since closed lets the outer run fold', () => {
+    const r = richAgent();
+    r.m.setReader(r.read, { open: true });
+    r.m.apply({ kind: 'compaction', trigger: 'auto', preTokens: 1, postTokens: 1, durationMs: 1, parentToolUseId: 'A' });
+    expect(assistants(r.agent.sub!)[0].openGroup, 'control: the nested run has ended').toBeNull();
+    r.m.setReader(r.read, { open: false });
+    expect([r.nested.open, r.read.reader.open, r.outer.open], 'control: nested kept open, its row closed, outer collecting').toEqual([true, false, true]);
+    r.m.apply(turnEnd());
+    expect(r.outer.open).toBe(false);
+  });
+
+  // Invariant: a per-call usage line, which the reader cannot expand, does not keep a run open.
+  it('a run holding a usage line and nothing expanded folds', () => {
+    const m = new ConversationModel();
+    feed(m, [
+      ...tool('m1', 0, 'tu1', 'Bash'),
+      { kind: 'call_usage', msgId: 'm1', outputTokens: 1, thinkingTokens: null, inputTokens: null, cacheReadTokens: null, cacheCreationTokens: null },
+    ]);
+    const g = onlyGroup(m);
+    expect(g.children.map((c) => c.type), 'control: the usage line is in the run').toEqual(['tool', 'call_usage']);
+    expect(g.open, 'control').toBe(true);
+    m.apply(turnEnd());
+    expect(g.open).toBe(false);
+  });
+
+  // Invariant: prose in a sub-agent's section, which the reader cannot expand, does not keep the outer run open.
+  it('a sub-agent section holding only prose lets the outer run fold', () => {
+    const m = new ConversationModel();
+    feed(m, [
+      ...tool('m1', 0, 'A', 'Agent', { result: null }),
+      { kind: 'assistant_message', msgId: 's1', blockIdx: 0, parentToolUseId: 'A', message: { content: [{ type: 'text', text: 'sub reply' }] } },
+    ]);
+    const g = onlyGroup(m);
+    const agent = g.children[0] as ToolNode;
+    expect(assistants(agent.sub!)[0].children.map((c) => c.type), 'control: the prose is in the section').toEqual(['text']);
+    expect([agent.reader.subOpen, g.open], 'control: section and run open').toEqual([true, true]);
+    m.apply(turnEnd());
+    expect(g.open).toBe(false);
+  });
+
   // Invariant: the decision is made once, when the run ends.
   it('closing the row afterwards does not fold a kept-open run', () => {
     const m = new ConversationModel();
