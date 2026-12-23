@@ -78,9 +78,10 @@ async function boot(t) {
     return { c, w };
   }
 
-  // Holds the next call of `target[method]` until `open()`; with `fail`, that
-  // call then throws instead of running.
-  function holdNext(target, method, { fail = null } = {}) {
+  // Holds the next call of `target[method]` until `open()`, before the real call
+  // or, with `after`, once it has run; with `fail`, the held call then throws
+  // instead of running.
+  function holdNext(target, method, { fail = null, after = false } = {}) {
     let open;
     const opened = new Promise((r) => { open = r; });
     let enter;
@@ -89,11 +90,12 @@ async function boot(t) {
     const orig = target[method];
     target[method] = async function held(...args) {
       target[method] = orig;
+      const result = after ? await orig.apply(target, args) : undefined;
       called = true;
       enter();
       await opened;
       if (fail) throw new Error(fail);
-      return orig.apply(target, args);
+      return after ? result : orig.apply(target, args);
     };
     gates.push(open);
     return { open, entered: () => waitFor(() => called, { label: `${method} to be called` }).then(() => entered) };
@@ -340,6 +342,173 @@ test('11: a wake held over a respawn is sent after the history replay', async (t
   assert.ok(replayed !== -1 && echo > replayed, `replayed at ${replayed}, wake at ${echo}`);
 });
 
+// The wake is in the ring after the last replayed history.
+function followsReplay(cond) {
+  const ring = cond.ringSnapshot();
+  const replayed = ring.findLastIndex((ev) => ev.kind === 'system' && ev.subtype === 'history_replayed');
+  const echo = ring.findIndex((ev) => ev.kind === 'user_echo' && ev.text.includes(WAKE_CALLBACK_MARKER));
+  assert.ok(replayed !== -1 && echo > replayed, `replayed at ${replayed}, wake at ${echo}`);
+}
+
+// A whole fork of the conductor: its end announces that prompts are unblocked.
+async function forked(r, cond) {
+  await r.ok(r.track(api(r.baseUrl, 'POST', `/api/instances/${cond.id}/fork`, { userMessageIndex: 1, text: 'p2' })));
+}
+
+// Invariant: another operation ending while a respawn's replay still runs does
+// not send the held wake ahead of the history.
+test('15: a fork ending during a respawn\'s replay leaves the wake until the replay ends', async (t) => {
+  const r = await boot(t);
+  const { c, w } = await r.pair();
+  const fork = r.holdNext(c, '_readForkSnapshot');
+  const forking = r.track(api(r.baseUrl, 'POST', `/api/instances/${c.id}/fork`, { userMessageIndex: 1, text: 'p2' }));
+  await fork.entered();
+  await r.die(c);
+  const replay = r.holdNext(c, 'loadHistory');
+  const g = await r.gap(c, r.respawn);
+  await r.finish(w);
+  g.open();
+  await r.ok(g.done);
+  await replay.entered();
+  fork.open();
+  await forking;
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'sent before the replay ended');
+  replay.open();
+  await r.deliveredOnce(c);
+  followsReplay(c);
+});
+
+// Invariant: only the current process's replay releases a held wake — neither a
+// crashed run's late replay end, nor anything ending after it, does.
+test('16: a crashed run\'s late replay end does not release the wake into the next replay', async (t) => {
+  const r = await boot(t);
+  const { c, w } = await r.pair();
+  await c.kill({ graceMs: 50 });
+  const first = r.holdNext(c, 'loadHistory');
+  await r.ok(r.respawn(c));
+  await first.entered();
+  await r.die(c);
+  const second = r.holdNext(c, 'loadHistory');
+  const g = await r.gap(c, r.respawn);
+  await r.finish(w);
+  g.open();
+  await r.ok(g.done);
+  await second.entered();
+  first.open();
+  await waitFor(() => c.ringSnapshot().some((ev) => ev.subtype === 'history_replayed'), { label: 'the old replay to end' });
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'released by the old replay\'s end');
+  await forked(r, c);
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'released by a fork during the replay');
+  second.open();
+  await r.deliveredOnce(c);
+  followsReplay(c);
+});
+
+// Invariant: a replay that ends before the respawn does leaves nothing held for
+// good.
+test('17: a replay ending while the respawn still holds: the respawn\'s end sends the wake', async (t) => {
+  const r = await boot(t);
+  const { c, w } = await r.pair();
+  await c.kill({ graceMs: 50 });
+  const launched = r.holdNext(c, 'launch', { after: true });
+  const respawning = r.respawn(c);
+  await launched.entered();
+  await waitFor(() => c.status === 'idle');
+  await r.finish(w);
+  await r.kept(c);
+  launched.open();
+  await r.ok(respawning);
+  await r.deliveredOnce(c);
+});
+
+// ── what a held wake carries ─────────────────────────────────────────────────
+
+// Invariant: a held wake names its worker by sessionId after the worker has left
+// the registry, to the conductor and to the event log.
+async function namesRemovedWorker(t, { building }) {
+  const r = await boot(t);
+  const { c, w } = await r.pair();
+  const sid = w.sessionId;
+  const delivered = [];
+  r.instances.on('wake_delivered', (ev) => delivered.push(ev.targetSessionId));
+  let g;
+  if (building) {
+    // Held by the requeue of a send the rewind refused.
+    const stub = r.holdNext(r.hub, '_buildFoldedStub');
+    endTurn(w);
+    await stub.entered();
+    g = await r.gap(c, r.rewind);
+    await r.ok(r.remove(w));
+    stub.open();
+    await quiesceHub(r.hub);
+  } else {
+    g = await r.gap(c, r.rewind);
+    await r.finish(w);
+    await r.ok(r.remove(w));
+  }
+  g.open();
+  await r.ok(g.done);
+  const text = await r.deliveredOnce(c);
+  assert.ok(text.includes(sid), text);
+  assert.ok(!text.includes(w.id), `names the internal id: ${text}`);
+  assert.deepEqual(delivered, [sid]);
+}
+
+test('18: a held wake for a removed worker names its sessionId', (t) => namesRemovedWorker(t, { building: false }));
+test('19: a requeued wake for a removed worker names its sessionId', (t) => namesRemovedWorker(t, { building: true }));
+
+// Invariant: an operation ending while the session still waits leaves the held
+// wake alone, so a renewal decline still rides it.
+test('20: forks ending during a respawn keep the decline note on the held wake', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await r.session();
+  const res = await fetch(`${r.baseUrl}/mcp/${encodeURIComponent(c.sessionId)}?format=text`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'renew_session', arguments: { sessionId: w.sessionId } } }),
+  });
+  const { result } = await res.json();
+  assert.equal(result.isError ?? false, false, result.content?.[0]?.text);
+  await waitFor(() => w.status === 'turn');
+  await r.die(c);
+  const launched = r.holdNext(c, 'launch', { after: true });
+  const respawning = r.respawn(c);
+  await launched.entered();
+  await waitFor(() => c.status === 'idle');
+  await r.finish(w);
+  await forked(r, c);
+  await forked(r, c);
+  launched.open();
+  await r.ok(respawning);
+  assert.match(await r.deliveredOnce(c), /Renewal request DECLINED/);
+});
+
+// Invariant: a send that fails after its conductor was removed leaves no queue
+// behind once the operation it was requeued for ends.
+for (const [label, op] of [['21: rewind', 'rewind'], ['22: respawn', 'respawn']]) {
+  test(`${label}: a conductor removed while a wake is building leaves no queue`, async (t) => {
+    const r = await boot(t);
+    const { c, w } = await r.pair();
+    const stub = r.holdNext(r.hub, '_buildFoldedStub');
+    endTurn(w);
+    await stub.entered();
+    if (op === 'respawn') await r.die(c);
+    const g = await r.gap(c, r[op]);
+    await r.ok(r.remove(c));
+    stub.open();
+    await quiesceHub(r.hub);
+    assert.equal(r.hub._deferredWakes.get(c.id)?.length, 1, 'premise: the refused send was requeued');
+    g.open();
+    await g.done;
+    await r.nothingLeft(c);
+  });
+}
+
 // ── a conductor that dies ────────────────────────────────────────────────────
 
 // A persistent conductor mid-turn on a model that takes no mid-turn message,
@@ -437,7 +606,7 @@ test('13e: deleting a conductor in the gap leaves nothing behind', async (t) => 
   await r.nothingLeft(c);
 });
 
-test('13e: deleting a dead conductor with a held wake leaves nothing behind', async (t) => {
+test('13i: deleting a dead conductor with a held wake leaves nothing behind', async (t) => {
   const r = await boot(t);
   const { c } = await heldMidTurn(r);
   await r.die(c);

@@ -161,6 +161,9 @@ interface DeliverOpts {
   timeoutMs?: number;
   note?: string | null;
   stale?: boolean;
+  // The target's sessionId as of when the wake was held, for a target that has
+  // left the registry by the time it is sent. Set by deliver() itself.
+  heldSessionId?: string | null;
   // The turn being reported was force-aborted, so its output is partial and the
   // worker did not finish. Never folded — see deliver().
   interrupted?: boolean;
@@ -219,12 +222,13 @@ export class IdleSubscriptionHub {
   // Wakes held back because the RECIPIENT (a conductor) cannot take them now:
   // mid-turn on a model that cannot take an injected message, or waiting on its
   // own transition (`SessionTransition.deliveryWaits`). Keyed by
-  // callerInstanceId, flushed at that conductor's next turn_end or
-  // `prompts_unblocked`. A held wake is kept until it is delivered or its
-  // conductor leaves the registry; a wake that arrives when there is no process
-  // and none on its way is dropped. The decline note is taken at defer time and
-  // carried, because it belongs to the wake that was deferred, not to whatever
-  // else that pair does in between.
+  // callerInstanceId, flushed at that conductor's next turn_end,
+  // `prompts_unblocked` or `replay_ended`, never while its replay is running. A
+  // held wake is kept until it is delivered or its conductor leaves the
+  // registry; a wake that arrives when there is no process and none on its way
+  // is dropped. The decline note is taken at defer time and carried, because it
+  // belongs to the wake that was deferred, not to whatever else that pair does
+  // in between.
   _deferredWakes: Map<string, Array<{ targetInstanceId: string; opts?: DeliverOpts; note: string | null }>>;
   // Wakes consumed but not yet taken in by the CLI, keyed by callerInstanceId →
   // count. deliver() sends on a microtask after (for a folded stub) an async
@@ -1036,8 +1040,9 @@ export class IdleSubscriptionHub {
   }
 
   // Deliver every wake held back for this recipient, now that it has reached a
-  // boundary. Returns, keeping the queue, while it has no process or
-  // `deliveryWaits` — the end of a replacement or respawn flushes again, and
+  // boundary. Returns, keeping the queue, while it has no process,
+  // `deliveryWaits` or `replayPending` (a held wake follows the replayed
+  // history) — the end of a replacement, respawn or replay flushes again, and
   // purge() drops the queue when the recipient leaves the registry — and while a
   // steer is still parked on it: that steer starts a turn in a microtask, and
   // delivering here would race a second prompt() into the same instant.
@@ -1049,7 +1054,7 @@ export class IdleSubscriptionHub {
       this._deferredWakes.delete(callerInstanceId);
       return;
     }
-    if (!caller.proc || caller.transition.deliveryWaits || caller.steerPending) return;
+    if (!caller.proc || caller.transition.deliveryWaits || caller.replayPending || caller.steerPending) return;
     this._deferredWakes.delete(callerInstanceId);
     for (const p of pending) {
       // The worker may have gone busy again while the wake waited — say so
@@ -1077,6 +1082,8 @@ export class IdleSubscriptionHub {
     // Boundary: the stub names the worker by sessionId and points at
     // get_recent_messages (sessionId-addressed), so translate the target's
     // CURRENT sessionId here (a /clear-rotated target resolves to its new id).
+    const sessionId = opts?.exited?.sessionId
+      ?? this.manager.byId.get(targetInstanceId)?.sessionId ?? opts?.heldSessionId ?? null;
     // A recipient that cannot take a message injected into a running turn gets
     // the wake HELD until its own next turn_end — never a block-edge stop: an
     // idle report is not urgent, and aborting a conductor mid-turn would sever
@@ -1087,16 +1094,16 @@ export class IdleSubscriptionHub {
     // onPromptsUnblocked.
     if (waits || (caller.status === 'turn' && caller.acceptsMidTurnSteering === false)) {
       const queue = this._deferredWakes.get(callerInstanceId) ?? [];
-      queue.push({ targetInstanceId, opts, note: this._takeDecline(targetInstanceId, callerInstanceId) });
+      queue.push({ targetInstanceId, opts: { ...opts, heldSessionId: sessionId },
+        note: this._takeDecline(targetInstanceId, callerInstanceId) });
       this._deferredWakes.set(callerInstanceId, queue);
       return;
     }
-    const targetSessionId = opts?.exited?.sessionId
-      ?? this.manager.byId.get(targetInstanceId)?.sessionId ?? targetInstanceId;
+    const targetSessionId = sessionId ?? targetInstanceId;
     // The id the event-log wake signal names. Deliberately WITHOUT the instanceId
-    // fallback above: an instanceId is not a public id, so a target that left the
-    // registry with no exited record is not reported at all.
-    const wakeTarget = opts?.exited?.sessionId ?? this.manager.byId.get(targetInstanceId)?.sessionId ?? null;
+    // fallback above: an instanceId is not a public id, so a target whose
+    // sessionId is not known is not reported at all.
+    const wakeTarget = sessionId;
     // Fold the worker's recent output into the stub ONLY on a real turn_end
     // delivered to an already-idle caller. The heartbeat path and the
     // live mid-turn steering path keep the plain pointer stub. Decided here,
@@ -1164,7 +1171,7 @@ export class IdleSubscriptionHub {
         const requeue = !!caller.proc || caller.transition.deliveryWaits;
         if (requeue) {
           const queue = this._deferredWakes.get(callerInstanceId) ?? [];
-          queue.push({ targetInstanceId, opts, note });
+          queue.push({ targetInstanceId, opts: { ...opts, heldSessionId: sessionId }, note });
           this._deferredWakes.set(callerInstanceId, queue);
         }
         caller._emitUi({
@@ -1215,8 +1222,8 @@ export class IdleSubscriptionHub {
     this._clearTimer(h);
   }
 
-  // Something that held the caller's wakes may have ended (a rewrite, a fork or a
-  // respawn): deliver them if it can take them now.
+  // Something that held the caller's wakes may have ended (a rewrite, a fork, a
+  // respawn or a replay): deliver them if it can take them now.
   onPromptsUnblocked(callerInstanceId: string): void {
     this._flushDeferredWakes(callerInstanceId);
   }
