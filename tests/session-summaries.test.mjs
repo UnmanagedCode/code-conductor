@@ -1,10 +1,10 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf, registerLocalProject} from './helpers.mjs';
+import { mkdtemp } from './tmpRegistry.mjs';
 import { setSummary, getSummaries } from '../src/sessionStore.ts';
 import { orchStoreRoot, findSessionLocation, encodeCwd, localPlace} from '../src/projects.ts';
 import { summarySpawnDir } from '../src/sessionOneShot.ts';
@@ -209,7 +209,7 @@ test('POST title sends the title prompt (not the summary template) and persists 
   // Pre-seed a short summary — the title generation must not clobber it.
   await setSummary(sid, 'short', { summary: 'Pre-existing short.', generatedAt: 1, messageCount: 2 });
 
-  const stdinFile = path.join(os.tmpdir(), `cc-test-stdin-${Date.now()}.txt`);
+  const stdinFile = path.join(await mkdtemp('cc-test-stdin-'), 'out.txt');
   const origBin = process.env.CLAUDE_BIN;
   process.env.CLAUDE_BIN = `${process.execPath} ${FAKE_SUMMARIZE}`;
   process.env.FAKE_SUMMARIZE_STDIN_FILE = stdinFile;
@@ -235,7 +235,6 @@ test('POST title sends the title prompt (not the summary template) and persists 
     if (origBin === undefined) delete process.env.CLAUDE_BIN;
     else process.env.CLAUDE_BIN = origBin;
     delete process.env.FAKE_SUMMARIZE_STDIN_FILE;
-    await fs.unlink(stdinFile).catch(() => {});
   }
 });
 
@@ -247,7 +246,7 @@ test('POST short still sends the summary template, not the title prompt (mirror 
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } },
   ]);
 
-  const stdinFile = path.join(os.tmpdir(), `cc-test-stdin-${Date.now()}.txt`);
+  const stdinFile = path.join(await mkdtemp('cc-test-stdin-'), 'out.txt');
   const origBin = process.env.CLAUDE_BIN;
   process.env.CLAUDE_BIN = `${process.execPath} ${FAKE_SUMMARIZE}`;
   process.env.FAKE_SUMMARIZE_STDIN_FILE = stdinFile;
@@ -262,7 +261,6 @@ test('POST short still sends the summary template, not the title prompt (mirror 
     if (origBin === undefined) delete process.env.CLAUDE_BIN;
     else process.env.CLAUDE_BIN = origBin;
     delete process.env.FAKE_SUMMARIZE_STDIN_FILE;
-    await fs.unlink(stdinFile).catch(() => {});
   }
 });
 
@@ -329,7 +327,7 @@ test('POST spawns subprocess in .code-conductor/summaries dir (not a real projec
   ]);
 
   // Use a temp file to capture the subprocess's cwd reported by the fake.
-  const cwdOut = path.join(os.tmpdir(), `cc-test-cwd-${Date.now()}.txt`);
+  const cwdOut = path.join(await mkdtemp('cc-test-cwd-'), 'out.txt');
   const origBin = process.env.CLAUDE_BIN;
   process.env.CLAUDE_BIN = `${process.execPath} ${FAKE_SUMMARIZE}`;
   process.env.FAKE_SUMMARIZE_CWD_OUT = cwdOut;
@@ -345,7 +343,6 @@ test('POST spawns subprocess in .code-conductor/summaries dir (not a real projec
     if (origBin === undefined) delete process.env.CLAUDE_BIN;
     else process.env.CLAUDE_BIN = origBin;
     delete process.env.FAKE_SUMMARIZE_CWD_OUT;
-    await fs.unlink(cwdOut).catch(() => {});
   }
 });
 
@@ -366,8 +363,8 @@ test("POST generates through the fast tier's backend template, injecting the row
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } },
   ]);
 
-  const argvFile = path.join(os.tmpdir(), `cc-test-argv-${Date.now()}.json`);
-  const envFile = path.join(os.tmpdir(), `cc-test-env-${Date.now()}.json`);
+  const argvFile = path.join(await mkdtemp('cc-test-argv-'), 'out.json');
+  const envFile = path.join(await mkdtemp('cc-test-env-'), 'out.json');
   const origBin = process.env.CLAUDE_BIN;
   // FAKE_SUMMARIZE stands in for BOTH the claude binary and the wrapper command —
   // it only reacts to argv/stdin/env, never to which command name invoked it.
@@ -399,8 +396,6 @@ test("POST generates through the fast tier's backend template, injecting the row
     if (origBin === undefined) delete process.env.CLAUDE_BIN; else process.env.CLAUDE_BIN = origBin;
     delete process.env.FAKE_SUMMARIZE_ARGV_FILE;
     delete process.env.FAKE_SUMMARIZE_ENV_FILE;
-    await fs.unlink(argvFile).catch(() => {});
-    await fs.unlink(envFile).catch(() => {});
   }
 });
 
@@ -492,7 +487,7 @@ test('POST title for a .conduct session never hints "conduct" as the project', a
     { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } },
   ]);
 
-  const stdinFile = path.join(os.tmpdir(), `cc-test-stdin-conduct-${Date.now()}.txt`);
+  const stdinFile = path.join(await mkdtemp('cc-test-stdin-conduct-'), 'out.txt');
   const origBin = process.env.CLAUDE_BIN;
   process.env.CLAUDE_BIN = `${process.execPath} ${FAKE_SUMMARIZE}`;
   process.env.FAKE_SUMMARIZE_STDIN_FILE = stdinFile;
@@ -510,6 +505,5 @@ test('POST title for a .conduct session never hints "conduct" as the project', a
     if (origBin === undefined) delete process.env.CLAUDE_BIN;
     else process.env.CLAUDE_BIN = origBin;
     delete process.env.FAKE_SUMMARIZE_STDIN_FILE;
-    await fs.unlink(stdinFile).catch(() => {});
   }
 });
