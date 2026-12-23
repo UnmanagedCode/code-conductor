@@ -18,11 +18,12 @@ const RECORDER = fileURLToPath(new URL('./fixtures/recordingProvider.mjs', impor
 test('cc marks its own short file commands, and nothing else', async () => {
   const dir = await fs.realpath(await mkdtemp('cc-fileop-'));
   const record = path.join(dir, 'wire.ndjson');
+  // `--no-list-entries` so that `lstat`, `readDir` and `readDirs` are commands;
   // `--remote` because only a bound handle runs the health check; `--pty-fake`
   // so the terminal's frame is recorded without a terminal to open.
   const sys = new ProviderSystem({
     id: 'ref', remoteId: 'a',
-    launch: { argv: ['node', RECORDER, '--record', record, '--pty-fake', 'epty', '--remote', 'a=/'] },
+    launch: { argv: ['node', RECORDER, '--record', record, '--pty-fake', 'epty', '--no-list-entries', '--remote', 'a=/'] },
   });
   try {
     const sent = async () => (await fs.readFile(record, 'utf8').catch(() => '')).split('\n')

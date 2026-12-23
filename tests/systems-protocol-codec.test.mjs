@@ -236,6 +236,14 @@ test('pty is read only as a literal true, and alone', () => {
   assert.equal(readCapabilities({ processGroupSignal: true, remotes: true }).pty, false);
 });
 
+// PINS: `listEntries` is read only as a literal true, and alone.
+test('listEntries is read only as a literal true, and alone', () => {
+  assert.equal(NO_CAPABILITIES.listEntries, false);
+  assert.deepEqual(readCapabilities({ listEntries: true }), { ...NO_CAPABILITIES, listEntries: true });
+  assert.equal(readCapabilities({ listEntries: 'yes' }).listEntries, false);
+  assert.equal(readCapabilities({ pty: true }).listEntries, false);
+});
+
 // PINS: the pty frames are ordinary frames to the codec, `EPTY` is a protocol
 // code, and the credit window is a whole number of chunks.
 test('the pty frames decode, and EPTY is a protocol-level code', () => {

@@ -17,15 +17,15 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  CHUNK_BYTES, FS_ERROR_CODES, MAX_FILE_BYTES, PROTOCOL_ERROR_CODES, PROTOCOL_VERSION, readRemoteList,
+  CHUNK_BYTES, FS_ERROR_CODES, MAX_FILE_BYTES, MAX_LINE_BYTES, PROTOCOL_ERROR_CODES, PROTOCOL_VERSION, readRemoteList,
 } from '../src/systems/protocol.ts';
 import * as protocol from '../src/systems/protocol.ts';
 import { ProviderConnection } from '../src/systems/providerConnection.ts';
 import { parseFindLines } from '../src/systems/providerSystem.ts';
 import {
   CAPABILITY_CONFIGS, IS_REFERENCE_PROVIDER, NO_PTY_FLAG, REMOTE_ID_ENV, TOGGLED_CAPABILITIES, VERIFY_LISTING,
-  VERIFY_PTY, assertNegotiatedCapabilities, conformanceRemoteId, listRemotesRaw, makeProviderSystem, providerArgv,
-  ptyVerdict, remoteListingVerdict,
+  VERIFY_LIST_ENTRIES, VERIFY_PTY, assertNegotiatedCapabilities, conformanceRemoteId, listEntriesVerdict,
+  listRemotesRaw, makeProviderSystem, providerArgv, ptyVerdict, remoteListingVerdict,
 } from './referenceProviderHarness.mjs';
 import { TERMINAL_ROWS, openSession, terminalRowTest } from './terminalBattery.mjs';
 import { rmrf } from './rmrf.mjs';
@@ -1360,6 +1360,7 @@ test('a bound run is refused at the handshake unless the provider serves that ta
 test('the third-party capability assertion tolerates a superset but pins the toggle', () => {
   for (const config of CAPABILITY_CONFIGS) {
     const superset = { ...config.caps, remotes: true, remoteDescriptors: true, remoteListing: true };
+    assertNegotiatedCapabilities({ ...superset, listEntries: !config.caps.listEntries }, config, false);
     assertNegotiatedCapabilities(superset, config, false);
     assert.throws(() => assertNegotiatedCapabilities(superset, config, true), assert.AssertionError,
       'the reference provider is still held to the exact set');
@@ -1374,13 +1375,219 @@ test('the third-party capability assertion tolerates a superset but pins the tog
         assert.AssertionError, 'the reference provider is held to the host probe');
     }
     for (const cap of TOGGLED_CAPABILITIES) {
-      if (cap === 'pty') continue;
+      if (cap === 'pty' || cap === 'listEntries') continue;
       assert.throws(
         () => assertNegotiatedCapabilities({ ...superset, [cap]: !config.caps[cap] }, config, false),
         assert.AssertionError, `${cap} is pinned for a third-party provider too`);
     }
   }
 });
+
+// ── listEntries (§6.1) ───────────────────────────────────────────────
+//
+// Raw frames, so what is pinned is the provider's answer and not cc's reading of
+// it. Outside the per-configuration loop: these hold whenever `listEntries` is
+// advertised, and skip by `listEntriesVerdict` otherwise.
+
+// One raw `listEntries`, resolving with the frames it was answered with.
+function rawList(conn, paths, extra = {}) {
+  const id = conn.nextId('q');
+  const frames = [];
+  return within(new Promise((resolve) => {
+    conn.open(id, {
+      frame: (f) => {
+        frames.push(f);
+        if (f.type === 'end' || f.type === 'error') { conn.close(id); resolve(frames); }
+      },
+      down: (e) => { frames.push(e); resolve(frames); },
+    });
+    conn.send({ type: 'listEntries', id, ...BOUND, paths, ...extra });
+  }), 20_000, `listEntries ${id}`);
+}
+
+// The answer per path: its `pathResult`, and the children sent before it,
+// sorted by name.
+function answersOf(frames) {
+  const out = [];
+  let children = [];
+  assert.equal(frames.at(-1).type, 'end', `ended ${JSON.stringify(frames.at(-1))}`);
+  for (const f of frames.slice(0, -1)) {
+    if (f.type === 'entry') { children.push(f); continue; }
+    assert.equal(f.type, 'pathResult');
+    children.sort((x, y) => Buffer.compare(Buffer.from(x.nameB64, 'base64'), Buffer.from(y.nameB64, 'base64')));
+    out.push({ ...f, children });
+    children = [];
+  }
+  assert.deepEqual(children, [], 'entries after the last pathResult');
+  return out;
+}
+
+// What the wire owes for one entry, from node's own look at it.
+async function wireWant(p) {
+  const st = await fs.lstat(p, { bigint: true });
+  return {
+    mode: Number(st.mode), size: Number(st.size),
+    mtimeSec: Number(st.mtimeNs / 1000000000n), mtimeNsec: Number(st.mtimeNs % 1000000000n),
+    ...(st.isSymbolicLink() ? { targetB64: (await fs.readlink(p, { encoding: 'buffer' })).toString('base64') } : {}),
+  };
+}
+
+const wireFields = ({ type: _type, id: _id, nameB64: _name, ...rest }) => rest;
+
+async function withListing(t, fn) {
+  const dir = await mkdtemp('cc-list-');
+  const root = await fs.realpath(dir);
+  const conn = new ProviderConnection({ launch: { argv: providerArgv([]) } });
+  try {
+    const hs = await conn.ensureUp();
+    const v = listEntriesVerdict(hs.capabilities);
+    if (v !== VERIFY_LIST_ENTRIES) { t.skip(v); return; }
+    await fn(conn, root);
+  } finally {
+    conn.dispose();
+    await rmrf(dir);
+  }
+}
+
+// PINS: each path gets its own outcome, in request order — an entry, an entry
+// with its children, `over`, a look-up's code, and an entry beside a listing's.
+test('listEntries answers every path with its own outcome, in request order', async (t) => {
+  await withListing(t, async (conn, root) => {
+    const p = (rel) => path.join(root, rel);
+    await fs.mkdir(p('d/sub'), { recursive: true });
+    await fs.writeFile(p('d/file'), 'contents');
+    await fs.utimes(p('d/file'), 1700000000.5, 1700000000.5);
+    await fs.mkdir(p('two'));
+    await fs.writeFile(p('two/x'), '');
+    await fs.writeFile(p('two/y'), '');
+    await fs.mkdir(p('locked'));
+    await fs.chmod(p('locked'), 0o000);
+    try {
+      const got = answersOf(await rawList(conn, [
+        { path: p('d'), list: true }, { path: p('d/file') }, { path: p('d/file'), list: true },
+        { path: p('d') }, { path: p('nope'), list: true }, { path: p('d/file/x') },
+        { path: p('two'), list: true }, { path: p('locked'), list: true },
+      ], { maxEntries: 2 }));
+      const [listed, file, fileListed, bare, absent, under, atFence, locked] = got;
+      assert.equal(got.length, 8);
+      assert.deepEqual(listed.entry, await wireWant(p('d')));
+      assert.deepEqual(listed.children.map((c) => Buffer.from(c.nameB64, 'base64').toString()), ['file', 'sub']);
+      assert.deepEqual(listed.children.map(wireFields), [await wireWant(p('d/file')), await wireWant(p('d/sub'))]);
+      assert.equal(listed.children[0].mtimeNsec, 500000000, 'sub-second time survives');
+      assert.deepEqual(file.entry, await wireWant(p('d/file')));
+      assert.deepEqual([fileListed.entry, fileListed.children, fileListed.code], [file.entry, [], undefined],
+        '`list` on what is not a directory is not an error');
+      assert.deepEqual(bare.children, [], 'no `list`, no children');
+      assert.deepEqual([absent.code, absent.entry], ['ENOENT', undefined]);
+      assert.deepEqual([under.code, under.entry], ['ENOTDIR', undefined]);
+      assert.equal(atFence.children.length, 2, 'exactly `maxEntries` children are listed');
+      assert.equal(atFence.over, undefined);
+      if (process.getuid?.() !== 0) {
+        assert.deepEqual([locked.code, locked.entry], ['EACCES', await wireWant(p('locked'))]);
+      }
+      const [over] = answersOf(await rawList(conn, [{ path: p('two'), list: true }], { maxEntries: 1 }));
+      assert.deepEqual([over.over, over.children, over.entry], [true, [], await wireWant(p('two'))]);
+    } finally { await fs.chmod(p('locked'), 0o700); }
+  });
+});
+
+// PINS: a look-up is `lstat`, and the path reaches the kernel as sent — a
+// trailing `/.` follows a link to a directory and refuses a file.
+test('listEntries reports a link as one, and a trailing /. follows it', async (t) => {
+  await withListing(t, async (conn, root) => {
+    const p = (rel) => path.join(root, rel);
+    await fs.mkdir(p('d'));
+    await fs.writeFile(p('d/f'), '');
+    await fs.symlink('d', p('link'));
+    const [bare, followed, file] = answersOf(await rawList(conn, [
+      { path: p('link'), list: true }, { path: `${p('link')}/.`, list: true }, { path: `${p('d/f')}/.`, list: true },
+    ]));
+    assert.deepEqual([bare.entry, bare.children], [await wireWant(p('link')), []]);
+    assert.deepEqual(followed.entry, await wireWant(p('d')));
+    assert.deepEqual(followed.children.map((c) => c.nameB64), [Buffer.from('f').toString('base64')]);
+    assert.deepEqual([file.code, file.entry], ['ENOTDIR', undefined]);
+  });
+});
+
+// PINS: names and link targets are raw bytes — a newline, a tab and bytes that
+// are not UTF-8 arrive as they are on disk.
+test('listEntries carries names and link targets as raw bytes', async (t) => {
+  await withListing(t, async (conn, root) => {
+    const names = [Buffer.from('nl\nname'), Buffer.from('tab\tname'), Buffer.from([0x6e, 0xff, 0xfe])];
+    const at = (name) => Buffer.concat([Buffer.from(`${root}/`), name]);
+    const target = Buffer.from([0x74, 0x0a, 0x09, 0xff]);
+    for (const name of names) await fs.symlink(target, at(name));
+    const [r] = answersOf(await rawList(conn, [{ path: root, list: true }]));
+    assert.deepEqual(r.children.map((c) => c.nameB64),
+      [...names].sort(Buffer.compare).map((n) => n.toString('base64')));
+    assert.deepEqual([...new Set(r.children.map((c) => c.targetB64))], [target.toString('base64')]);
+  });
+});
+
+// PINS: a listing is not bounded by the line ceiling — it streams, one child to
+// a frame.
+test('listEntries streams a listing larger than one line may be', async (t) => {
+  await withListing(t, async (conn, root) => {
+    const target = 'x'.repeat(4000);
+    const count = Math.ceil(MAX_LINE_BYTES / target.length);
+    await Promise.all(Array.from({ length: count }, (_, n) => fs.symlink(target, path.join(root, `l${n}`))));
+    const frames = await rawList(conn, [{ path: root, list: true }]);
+    const bytes = frames.reduce((sum, f) => sum + JSON.stringify(f).length, 0);
+    assert.ok(bytes > MAX_LINE_BYTES, `the premise: ${bytes} bytes of frames`);
+    assert.equal(answersOf(frames)[0].children.length, count);
+  });
+});
+
+// PINS: two requests open at once are answered each on its own id.
+test('two listEntries at once do not mix their answers', async (t) => {
+  await withListing(t, async (conn, root) => {
+    for (const sub of ['a', 'b']) {
+      await fs.mkdir(path.join(root, sub));
+      for (let n = 0; n < 50; n++) await fs.writeFile(path.join(root, sub, `${sub}${n}`), '');
+    }
+    const both = await Promise.all(['a', 'b'].map((sub) => rawList(conn, [{ path: path.join(root, sub), list: true }])));
+    for (const [i, sub] of ['a', 'b'].entries()) {
+      const [r] = answersOf(both[i]);
+      assert.equal(r.children.length, 50);
+      assert.ok(r.children.every((c) => Buffer.from(c.nameB64, 'base64').toString().startsWith(sub)), sub);
+    }
+  });
+});
+
+// PINS: an unknown target is refused id-addressed, so the connection stays up.
+test('listEntries for an unknown remote is an id-addressed ENOREMOTE', async (t) => {
+  await withRemotes(async (_sys, { rootA }) => {
+    const conn = new ProviderConnection({
+      launch: { argv: providerArgv(['--remote', `a=${rootA}`]) },
+    });
+    try {
+      const hs = await conn.ensureUp();
+      const v = listEntriesVerdict(hs.capabilities);
+      if (v !== VERIFY_LIST_ENTRIES) { t.skip(v); return; }
+      const [refused] = await rawList(conn, [{ path: rootA }], { remoteId: 'nope' });
+      assert.equal(refused.type, 'error');
+      expectCode(refused, 'ENOREMOTE', 'listEntries for an unknown remote');
+      assert.equal(answersOf(await rawList(conn, [{ path: rootA }], { remoteId: 'a' })).length, 1);
+      assert.equal(conn.handshake, hs, 'the same connection generation answered both');
+    } finally { conn.dispose(); }
+  });
+});
+
+// PINS THE ABSENT-BEHAVIOUR on the reference provider: with `--no-list-entries`
+// the capability is not advertised and a stray frame is refused, id-addressed.
+test('a provider without listEntries refuses it EUNSUPPORTED, id-addressed',
+  { skip: IS_REFERENCE_PROVIDER ? false : 'a provider that does not advertise a capability may ignore its frame (§2); the reference provider refuses it' },
+  async () => {
+    const conn = new ProviderConnection({ launch: { argv: providerArgv(['--no-list-entries']) } });
+    try {
+      const hs = await conn.ensureUp();
+      assert.equal(hs.capabilities.listEntries, false);
+      const [refused] = await rawList(conn, [{ path: '/' }]);
+      assert.equal(refused.type, 'error');
+      expectCode(refused, 'EUNSUPPORTED', 'listEntries to a provider without it');
+      assert.equal(conn.handshake, hs);
+    } finally { conn.dispose(); }
+  });
 
 // ── Terminals on the wire ────────────────────────────────────────────
 //
@@ -1399,9 +1606,12 @@ function rawRead(conn, filePath) {
   });
 }
 
-const within = (p, ms, what) => Promise.race([
-  p, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} did not complete within ${ms}ms`)), ms)),
-]);
+const within = (p, ms, what) => {
+  let timer;
+  return Promise.race([
+    p, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} did not complete within ${ms}ms`)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+};
 
 // PINS the credit window (§5, "pty exec"): a terminal flooding output with no
 // `ack` has at most PTY_WINDOW_BYTES on the wire — and then nothing more, while

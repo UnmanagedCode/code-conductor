@@ -252,10 +252,15 @@ export interface Capabilities {
   // ignored by contract, so a provider that predates it would run the `exec`
   // with no terminal and drop every keystroke.
   pty: boolean;
+  // The provider answers `listEntries`: look up, or look up and list, many
+  // paths as structured entries (§6.1). Absent → cc never sends the frame, and
+  // asks the same questions as commands over `exec`.
+  listEntries: boolean;
 }
 
 export const NO_CAPABILITIES: Capabilities = {
   processGroupSignal: false, remotes: false, remoteDescriptors: false, remoteListing: false, pty: false,
+  listEntries: false,
 };
 
 export function readCapabilities(v: unknown): Capabilities {
@@ -268,6 +273,7 @@ export function readCapabilities(v: unknown): Capabilities {
     // a single-target provider.
     remoteListing: o.remotes === true && o.remoteListing === true,
     pty: o.pty === true,
+    listEntries: o.listEntries === true,
   };
 }
 
@@ -292,16 +298,16 @@ export interface HelloProviderFrame {
   capabilities?: Record<string, unknown>;
 }
 
-// ── The four REQUEST frames, and the one field they share ────────────
+// ── The REQUEST frames, and the one field they share ─────────────────
 //
 // `remoteId` names which of the provider's targets the operation is for. It is
-// carried by the four REQUESTS only (`exec`, `readFile`, `writeFile`,
-// `describeRemote`): every follow-on frame (`signal`, `close`, `detach`, `data`,
+// carried by the REQUESTS only (`exec`, `readFile`, `writeFile`,
+// `describeRemote`, `listEntries`): every follow-on frame (`signal`, `close`, `detach`, `data`,
 // `end`, `input`, `resize`, `ack`) is addressed by `id`, and AN ID IS BOUND TO ONE REMOTE FOR ITS WHOLE LIFETIME. The FIELD goes out only to
-// a provider that advertises `remotes`; `describeRemote` — the fourth — is
-// itself sent only to one that advertises `remoteDescriptors`. `listRemotes`
-// is a request frame OUTSIDE these four: it asks about the provider, not a
-// target, so it names none.
+// a provider that advertises `remotes`; `describeRemote` and `listEntries` are
+// themselves sent only to one that advertises `remoteDescriptors` or
+// `listEntries`. `listRemotes` is a request frame OUTSIDE these: it asks about
+// the provider, not a target, so it names none.
 export interface ExecFrame {
   type: 'exec';
   id: string;
@@ -355,9 +361,8 @@ export interface WriteFileFrame {
   mode?: number; atomic?: boolean; exclusive?: boolean;
 }
 
-// The FOURTH request frame carrying `remoteId`, and the only one with no
-// follow-on frames: it opens and closes in one exchange, so §4's
-// an-id-is-bound-to-one-remote rule has nothing to bind.
+// A request with no follow-on frames: it opens and closes in one exchange, so
+// §4's an-id-is-bound-to-one-remote rule has nothing to bind.
 export interface DescribeRemoteFrame { type: 'describeRemote'; id: string; remoteId?: string }
 // Both fields OPTIONAL. A descriptor with neither is a valid "I advertise
 // nothing" and takes the same path as a provider that never heard of the frame.
@@ -373,6 +378,26 @@ export interface ListRemotesFrame { type: 'listRemotes'; id: string }
 // under the unknown-field rule; a string array never could.
 export interface RemoteListEntry { remoteId: string }
 export interface RemoteListFrame { type: 'remoteList'; id: string; remotes: RemoteListEntry[] }
+
+// Sent only to a provider advertising `listEntries` (§6.1). `path` is handed to
+// the kernel as is: a trailing `/.` follows a link and refuses a file.
+export interface ListEntriesPath { path: string; list?: true }
+export interface ListEntriesFrame {
+  type: 'listEntries'; id: string; remoteId?: string;
+  paths: ListEntriesPath[]; maxEntries?: number;
+}
+// One entry as `lstat` reports it. `mode` is the full `st_mode`; `targetB64` is
+// present exactly for a symlink.
+export interface WireEntry {
+  mode: number; size: number; mtimeSec: number; mtimeNsec: number; targetB64?: string;
+}
+// One child of the path whose `pathResult` follows it.
+export interface EntryFrame extends WireEntry { type: 'entry'; id: string; nameB64: string }
+// The one result per requested path, in request order.
+export interface PathResultFrame {
+  type: 'pathResult'; id: string; entry?: WireEntry; over?: true;
+  code?: SystemErrorCode; message?: string;
+}
 
 export interface StreamFrame { type: 'stdout' | 'stderr'; id: string; seq: number; dataB64: string }
 // `code` is null only for a pty exec whose program a signal ended; a plain
@@ -406,12 +431,12 @@ export interface ErrorFrame {
 export type ClientFrame =
   | HelloClientFrame | ExecFrame | SignalFrame | CloseFrame | DetachFrame
   | ReadFileFrame | WriteFileFrame | DescribeRemoteFrame | ListRemotesFrame | DataFrame | EndFrame
-  | InputFrame | ResizeFrame | AckFrame;
+  | InputFrame | ResizeFrame | AckFrame | ListEntriesFrame;
 
 export type ProviderFrame =
   | HelloProviderFrame | StreamFrame | ExitFrame | PtyStartedFrame | InputAckFrame
   | ReadFileResultFrame | WriteFileResultFrame | RemoteDescriptorFrame | RemoteListFrame
-  | DataFrame | EndFrame | ErrorFrame;
+  | DataFrame | EndFrame | ErrorFrame | EntryFrame | PathResultFrame;
 
 // §2.2's validity table, executable: what cc will believe of a `remoteList`.
 //

@@ -417,6 +417,7 @@ anything — but it is lying in its own logs.
 | `writeFile` | `id`, `path`, `remoteId?`, `mode?`, `atomic?`, `exclusive?` | Open a write; `data`… then `end` follow |
 | `describeRemote` | `id`, `remoteId?` | Ask for a target's mirror advertisement (§2.1). **Requires `remoteDescriptors`** |
 | `listRemotes` | `id` | Ask which `remoteId`s the provider is configured to route to (§2.2). **Requires `remoteListing`.** Carries no `remoteId` |
+| `listEntries` | `id`, `paths`, `remoteId?`, `maxEntries?` | Look up, or look up and list, many paths (§6.1). **Requires `listEntries`** |
 | `data` | `id`, `seq`, `dataB64` | One chunk of a `writeFile` payload |
 | `end` | `id` | End of a `writeFile` payload |
 | `input` | `id`, `dataB64` | Bytes for a pty exec's terminal, chunked at `CHUNK_BYTES` and sent only against input credit (§5, "Input credit") |
