@@ -136,6 +136,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/resumeManifest.ts`](components/restart.md#srcresumemanifestts)
 - [`src/resumeRestart.ts`](components/restart.md#srcresumerestartts)
 - [`src/runningRecord.ts`](components/restart.md#srcrunningrecordts)
+- [`src/cliTermGrace.ts`](components/restart.md#srcclitermgracets)
 - [`src/pendingContinue.ts`](components/restart.md#srcpendingcontinuets)
 - [`src/resumeBoot.ts`](components/restart.md#srcresumebootts)
 - [`src/waitFor.ts`](components/restart.md#srcwaitforts)

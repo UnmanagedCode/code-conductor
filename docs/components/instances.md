@@ -128,13 +128,17 @@ The caller stops the process, closes the remote shells and emits `list_changed`.
 | `wakeWaits` | a prune; a renewal armed or clearing: a turn's end must not wake an owner yet |
 | `wakeOwed` | a respawn, any replacement, a fork, or a renewal armed or clearing: the session is not gone for good |
 | `renewing` | a renewal in any phase |
+| `clearing` | a renewal whose `/clear` is under way: its turn must not be interrupted |
+| `heldForRestart` | a respawn, any replacement, or a renewal clearing or reseeding: a cc restart waits for it |
 | `switchPair` | the pair of the model switch under way, until it ends |
+| `unconfirmedFrom` | the model and backend a model switch is leaving, until it is confirmed |
 | `leaving` | the removal mark below |
+| `startRefusal()` | not a boolean: the error refusing a launch or rewrite — `SESSION_REMOVED` while leaving, `SERVER_RESTARTING` once carried over — or null |
 | `wireFields()` | `{modelSwitch, rewriteBlocksPrompts}`, spread into the summary |
 
 - **Removal mark** — `leave()` marks the session as being removed and returns the function that takes back that one mark; `leaving` is true while any mark is held. It counts, so that a resume's reclaim and a project deletion can overlap.
-- **Refused while leaving**, all **409 `SESSION_REMOVED`** (`sessionRemovedError`): `Instance.launch` (on entry, before anything is minted; again before the launch is announced, tearing down its mount and session directories), `Instance.spawn` (status goes `crashed`), and both rewinds before their kill.
-- A restart model switch that meets the mark ends as cancelled, not as a failed switch.
+- **Refused by `startRefusal()`** — **409 `SESSION_REMOVED`** (`sessionRemovedError`) while leaving, **409 `SERVER_RESTARTING`** (`SERVER_RESTARTING`) once carried over: `Instance.launch` (on entry, before anything is minted; again before the launch is announced, tearing down its mount and session directories), `Instance.spawn` (status goes `crashed`), and both rewinds before their kill.
+- A restart model switch that meets either ends as cancelled, not as a failed switch.
 
 ## `src/contextChip.ts`
 

@@ -111,7 +111,7 @@ function oneIdleSession(calls) {
   };
   return {
     byId: new Map([['i1', inst]]), conductedSubtreeOf: () => [], isIdleCaller: () => false, liveForSession: () => null,
-    suspendWakes() { calls.push('suspendWakes'); }, resumeWakes() {}, shutdownForResumeSync() { calls.push('shutdownForResumeSync'); },
+    suspendWakes() { calls.push('suspendWakes'); }, resumeWakes() {}, refuseCreates() {}, on() {}, off() {}, shutdownForResumeSync() { calls.push('shutdownForResumeSync'); },
   };
 }
 

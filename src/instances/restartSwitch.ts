@@ -24,7 +24,7 @@ export const RELAUNCH_FAILED = 'RELAUNCH_FAILED';
 
 // How a restart switch names a `from` model that was never known — the CLI
 // launched with no `--model` runs the account default.
-const ACCOUNT_DEFAULT_MODEL_LABEL = '(account default)';
+export const ACCOUNT_DEFAULT_MODEL_LABEL = '(account default)';
 
 // The FUSE_BACKEND_UNRESOLVED refusal (see its call site in
 // InstanceManager._doCreateResolved for why it exists): a remote-system
@@ -212,8 +212,9 @@ export async function _runRestartSwitch(this: Instance, { from, to, fromBackend,
       await this._relaunchSegment(segment, resumable, 'model-switch');
       await this._awaitRelaunchConfirmed();
     } catch (err) {
-      // A removal is a stop too, whether or not a launch got as far as spawn().
-      const cancelled = this.transition.leaving || (this._procEnded !== replacedLatch && this._killing);
+      // A removal or a restart's stop is a stop too, whether or not a launch got
+      // as far as spawn().
+      const cancelled = this.transition.startRefusal() !== null || (this._procEnded !== replacedLatch && this._killing);
       const error = err instanceof Error ? err.message : String(err);
       if (this.proc) await this.kill({ graceMs: 300 });
       this.backend = prev.backend;

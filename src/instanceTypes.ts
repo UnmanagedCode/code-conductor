@@ -174,6 +174,8 @@ export interface InstanceLike {
   // every wake-consuming path so an owner hears "interrupted", not "finished", no
   // matter which path resolves the wake. See src/instances.ts.
   readonly turnForceAborted: boolean;
+  // Counts the turns begun, so one turn is told from the next.
+  readonly _turnStarts: number;
   // Read-and-clear of the above; the hub calls it at a turn start that no armed
   // wake survived into, i.e. when the qualifier can no longer describe anything.
   consumeTurnForceAborted(): boolean;
@@ -389,7 +391,7 @@ export interface InstanceManagerLike {
   // every socket (wsHub) — see Instance._emitUi.
   on(event: 'event', cb: (arg: { id: string; ev: UiEvent; replayed?: boolean; pullOnly?: boolean }) => void): void;
   on(event: 'status', cb: (summary: InstanceSummary) => void): void;
-  on(event: 'list_changed' | 'subscription_changed' | 'playbook_changed' | 'turn_marks', cb: () => void): void;
+  on(event: 'list_changed' | 'subscription_changed' | 'playbook_changed' | 'turn_marks' | 'transition_settled', cb: () => void): void;
   on(event: 'snapshot_reset', cb: (snap: ResetSnapshotPayload) => void): void;
   on(event: 'chip', cb: (arg: { id: string; chip: ContextChip | null }) => void): void;
   on(event: 'wake_delivered', cb: (arg: WakeDelivered) => void): void;
@@ -400,7 +402,7 @@ export interface InstanceManagerLike {
   on(event: 'enforcement_changed', cb: (arg: EnforcementChanged) => void): void;
   on(event: 'stdout_line', cb: (arg: StdoutLine) => void): void;
   off(event: 'status', cb: (summary: InstanceSummary) => void): void;
-  off(event: 'list_changed' | 'subscription_changed', cb: () => void): void;
+  off(event: 'list_changed' | 'subscription_changed' | 'transition_settled', cb: () => void): void;
   off(event: 'turn_started', cb: (arg: TurnStarted) => void): void;
   off(event: 'stdout_line', cb: (arg: StdoutLine) => void): void;
   // Resume-restart surface (src/resumeRestart.ts).
@@ -412,7 +414,8 @@ export interface InstanceManagerLike {
   inRunTree(rootId: string, inst: InstanceLike): boolean;
   suspendWakes(): void;
   resumeWakes(): void;
-  shutdownForResumeSync(): void;
+  shutdownForResumeSync(opts?: { stopSurvivors?: boolean }): void;
+  refuseCreates(refusal: { code: string; message: string }): void;
   create(input: CreateInstanceInput): Promise<InstanceLike>;
   _inUsageWindowFlow(inst: InstanceLike): boolean;
   _armRestoredAutoResume(inst: InstanceLike, fireAtMs: number): void;

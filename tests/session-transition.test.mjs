@@ -190,7 +190,8 @@ function stepsFrom(t, model) {
 
   const r = model.replacement;
   const move = (phase, call) => (tr, m) => { m.replacement.handle[call](); m.replacement.phase = phase; };
-  if (r?.kind === 'rewind' && r.phase === 'preparing') steps.push(['replacing', move('replacing', 'replacing')]);
+  // A carried-over session refuses the step past the checks.
+  if (r?.kind === 'rewind' && r.phase === 'preparing' && !model.carried) steps.push(['replacing', move('replacing', 'replacing')]);
   if (r?.kind === 'model-switch' && r.phase === 'replacing') steps.push(['confirmed', move('settling', 'confirmed')]);
   if (r && r.phase !== 'closing' && r.phase !== 'preparing') steps.push(['closing', move('closing', 'closing')]);
   if (r) steps.push(['end', (tr, m) => { m.replacement.handle.end(); m.replacement = null; }]);
@@ -240,6 +241,11 @@ test('every reachable state refuses exactly what the table refuses', (t) => {
       assert.equal(typeof transition[q], 'boolean', `${q} in ${sig}`);
     }
     assert.equal(transition.switchPair !== null, model.replacement?.kind === 'model-switch', sig);
+    assert.equal(transition.startRefusal()?.code ?? null, model.carried ? 'SERVER_RESTARTING' : null, sig);
+    const renewal = model.renewal?.phase ?? null;
+    assert.equal(transition.clearing, renewal === 'clearing', sig);
+    assert.equal(transition.heldForRestart,
+      !!model.respawn || !!model.replacement || (renewal !== null && renewal !== 'armed'), sig);
     for (const [, step] of stepsFrom(transition, model)) queue.push([...path_, step]);
   }
   t.diagnostic(`${states} states reached`);

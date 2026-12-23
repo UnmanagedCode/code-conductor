@@ -61,7 +61,7 @@ test('the resolve path clears the timer', async () => {
 });
 
 test('a value-returning onTimeout resolves, and detaches', async () => {
-  // The waitForIdleOnce / waitAllIdle disposition.
+  // The waitForIdleOnce / waitSettled disposition.
   const em = new EventEmitter();
   const result = await waitFor({
     subscribe: (settle) => {
@@ -146,7 +146,7 @@ test('the resolve path also tears down exactly once', async () => {
 });
 
 test('a multi-listener subscribe detaches all of them, on both paths', async () => {
-  // The waitAllIdle (N instances) shape.
+  // The N-instances shape.
   const subscribeTwo = (a, b) => (settle, fail) => {
     const onA = (v) => settle(v);
     const onB = () => fail(new Error('aborted'));

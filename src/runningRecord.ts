@@ -6,11 +6,12 @@
 // buildResumeEntries, src/resumeRestart.ts), so an unclean stop restores the
 // same sessions a Restart would, plus one `clis` row per locally spawned CLI
 // process for the boot-time orphan reap below. It writes on change only:
-// every manager `status`, `list_changed` and `subscription_changed` event
-// schedules a trailing-debounced flush, and a flush whose payload is
-// byte-equal to the last write writes nothing. finishDrain removes the file at
-// a clean stop; the restart and shutdown paths pause the recorder first, so
-// the closing CLIs cannot write it back.
+// every manager `status`, `list_changed`, `subscription_changed` and
+// `transition_settled` event schedules a trailing-debounced flush, and a flush
+// whose payload is byte-equal to the last write writes nothing. finishDrain
+// removes the file at a clean stop; the restart and shutdown paths pause the
+// recorder first, so the closing CLIs cannot write it back. Paused, it still
+// reads the start time of a CLI launched meanwhile.
 //
 // The reap: a CLI is not tied to cc's lifetime (spawnOptions('child')), so one
 // that outlived a crash or a kill of cc alone can still be writing its
@@ -24,9 +25,9 @@ import { pidIsAlive } from './systems/fuse/driver.ts';
 import { captureResumeFacts, buildResumeEntries } from './resumeRestart.ts';
 import { readRunningRecord, readResumeManifest, writeRunningRecord, type RunningCli } from './resumeManifest.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
+import { ORPHAN_CLI_TERM_GRACE_MS } from './cliTermGrace.ts';
 
 const RUNNING_RECORD_DEBOUNCE_MS = 250;
-const ORPHAN_CLI_TERM_GRACE_MS = 2000;
 // A start-time read that answers null is retried, START_TIME_RETRY_MS after the
 // first failure and doubling, until START_TIME_ATTEMPTS reads in all; the row
 // stays null after that.
@@ -48,7 +49,8 @@ const realTimers: RecorderTimers = { set: (fn, ms) => setTimeout(fn, ms), clear:
 export interface RunningRecorder {
   // Subscribe and write at once.
   start(): void;
-  // Cancel a scheduled write and write nothing until resume().
+  // Cancel a scheduled write and write nothing until resume(). Start times are
+  // still read.
   pause(): void;
   // Write the current state at once and keep recording.
   resume(): void;
@@ -147,7 +149,12 @@ export function createRunningRecorder({
     timer = timers.set(() => { timer = null; flush(); }, debounceMs);
   }
   const cancel = (): void => { if (timer) { timers.clear(timer); timer = null; } };
-  const onChange = (): void => schedule();
+  // Paused, nothing is written, but a CLI started meanwhile still has its start
+  // time read, for the rows `clis()` hands the manifest.
+  const onChange = (): void => {
+    if (state === 'paused') cliRows(instances.byId.values(), { group, startOf: resolveStart });
+    else schedule();
+  };
 
   return {
     start() {
@@ -156,6 +163,9 @@ export function createRunningRecorder({
       instances.on('status', onChange);
       instances.on('list_changed', onChange);
       instances.on('subscription_changed', onChange);
+      // The end of a respawn, replacement or renewal can change what is listed
+      // with no status frame.
+      instances.on('transition_settled', onChange);
       flush();
     },
     pause() {
@@ -175,6 +185,7 @@ export function createRunningRecorder({
         instances.off('status', onChange);
         instances.off('list_changed', onChange);
         instances.off('subscription_changed', onChange);
+        instances.off('transition_settled', onChange);
       }
       state = 'stopped';
       cancel();

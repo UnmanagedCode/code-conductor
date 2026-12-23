@@ -75,12 +75,18 @@ function liveInstance(order, { id, status, conducted = false, project = 'p' }) {
 
 function resumeInstances(order, specs, { idleCallers = [] } = {}) {
   const byId = new Map(specs.map((s) => [s.id, liveInstance(order, s)]));
+  // The manager forwards its instances' status events.
+  const listeners = new Set();
+  for (const inst of byId.values()) inst.on('status', (s) => { for (const fn of [...listeners]) fn(s); });
   return {
     byId,
+    on(ev, fn) { if (ev === 'status') listeners.add(fn); },
+    off(_ev, fn) { listeners.delete(fn); },
     conductedSubtreeOf: () => [],
     isIdleCaller: (id) => idleCallers.includes(id),
     suspendWakes() { order.push('suspendWakes'); },
     resumeWakes() { order.push('resumeWakes'); },
+    refuseCreates() {},
     shutdownForResumeSync() { order.push('shutdownForResumeSync'); },
   };
 }
