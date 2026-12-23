@@ -5395,6 +5395,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       await inst.launch({ resume: sessionId, cause: 'respawn', ...(actor ? { actor } : {}) });
     } finally {
       respawn.end();
+      // After the replay, so a held wake follows the history it is appended to.
+      void inst._replayDone.then(() => { inst.emit('prompts_unblocked'); })
+        .catch((err: unknown) => console.warn(
+          `instances: releasing held wakes for ${inst.sessionId} failed: ${err instanceof Error ? err.message : String(err)}`));
       await inst._announceOverageDrop();
     }
     this.emit('list_changed');
