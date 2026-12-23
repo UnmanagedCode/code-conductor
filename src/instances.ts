@@ -341,8 +341,8 @@ function attributedTo(root: InstanceLike, inst: InstanceLike): boolean {
 }
 
 // An instance with a process attached, or inside a window where one is coming
-// back (a rewind past its checks, a prune, a model switch or a respawn). The single PER-INSTANCE form of "is
-// this worker live"; isSessionLive and the resume reclaim in _doCreateResolved are its only readers, so
+// back (a rewind from its checks on, a prune, a model switch or a respawn). The
+// single PER-INSTANCE form of "is this worker live"; isSessionLive and the resume reclaim in _doCreateResolved are its only readers, so
 // neither can drift from the other — and that is load-bearing, because the
 // reclaim's safety rests on the guard being false only when every instance it
 // can then reach is settled.
