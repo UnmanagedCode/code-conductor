@@ -10,7 +10,7 @@ import { pidAlive } from '../src/plugins/ports.ts';
 import { readProjectRecord, writeProjectMeta, listWorkspaces, projectStoreDir, selfProjectDir, createProject, orchStoreRoot } from '../src/projects.ts';
 import { setPluginConventionsProvider } from '../src/projectConventions.ts';
 import { composeProjectConventionsDoc, ensureProjectConventionsMd, conventionsTargetPath, slugSelection } from '../src/projectClaudeMd.ts';
-import { makePluginRoot, readFixtureManifest, waitFor, FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
+import { makePluginRoot, readFixtureManifest, waitFor, stopHosts, exitRecorded, FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 
 const run = promisify(execFile);
 async function git(cwd, ...args) { await run('git', ['-C', cwd, ...args]); }
@@ -160,8 +160,9 @@ test('lazy ensureStarted → ready; repeat is a no-op; stop kills the child', as
     await host.stop('fake-plugin');
     await waitFor(() => !pidAlive(pid));
     assert.equal((await host.status('fake-plugin')).state, 'stopped');
+    await exitRecorded('fake-plugin', pid);
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -181,7 +182,7 @@ test('started plugin backend receives PROJECTS_ROOT (resolved) + CONDUCTOR_PROJE
     // recomputed by the plugin.
     assert.equal(childEnv.conductorProjectDir, selfProjectDir());
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -203,7 +204,7 @@ test('started plugin backend receives CONDUCTOR_PLUGIN_DATA_DIR keyed by manifes
     await assert.rejects(fs.stat(path.join(env.root, '.code-conductor', 'plugins', 'data')), { code: 'ENOENT' });
   } finally {
     if (prev === undefined) delete process.env.CONDUCTOR_PLUGIN_DATA_DIR; else process.env.CONDUCTOR_PLUGIN_DATA_DIR = prev;
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -265,7 +266,7 @@ test('running plugin flags stale once its checkout moves past the started-at sha
     assert.notEqual(restarted.gitHead, before.gitHead);
     assert.equal(restarted.stale, false);
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -287,7 +288,7 @@ test('start guards: not enabled 409, unknown 404, manifest id mismatch 400', asy
     assert.match(e.message, /does not match plugin 'fake-plugin'/);
     assert.equal((await host.list()).find(r => r.id === 'fake-plugin').state, 'stopped');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -364,7 +365,7 @@ test('adopt-don\'t-drain: live child adopted by a fresh host; dead record cleare
     assert.equal(row3.state, 'stopped');
     assert.equal(row3.port, null);
   } finally {
-    await host1.stopAll();
+    await stopHosts(host1);
     await env.restore();
   }
 });
@@ -386,7 +387,7 @@ test('status() live-probe flips a silently-dead child to crashed', async () => {
     await host.ensureStarted('fake-plugin');
     assert.equal(host.runtimeInfo('fake-plugin').status, 'ready');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -1303,9 +1304,10 @@ test("two concurrent stops both persist runtime.json — neither steals the othe
     // — not an independent pin on the tmp-uniqueness invariant; that
     // invariant's only independent pin is test 1, above.
     assert.equal(new Set(snapshot).size, N, 'the two concurrent writers must not share a tmp path');
+    for (const id of ['aplug', 'bplug']) await exitRecorded(id, rows.find(r => r.id === id).pid);
   } finally {
     restoreFsPatch();
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -1354,7 +1356,7 @@ test('a throwing platform.commandFor is that plugin\'s 502 start failure, not a 
     assert.notEqual(row.state, 'starting');
     assert.equal(row.state, 'crashed');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });

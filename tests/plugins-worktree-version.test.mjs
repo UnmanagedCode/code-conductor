@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createPluginHost } from '../src/plugins/registry.ts';
-import { makePluginRoot } from './plugin-helpers.mjs';
+import { makePluginRoot, stopHosts } from './plugin-helpers.mjs';
 
 const run = promisify(execFile);
 
@@ -71,7 +71,7 @@ test('switching to a worktree restarts from that checkout (and back)', async () 
     assert.equal(await healthPlugin(host), 'fake-plugin');
     assert.equal(back.gitHead, mainHead);
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -103,7 +103,7 @@ test('a checkout that is not this plugin is refused; previous state kept', async
       (e) => e.statusCode === 400,
     );
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -119,7 +119,7 @@ test('switch while stopped does not start; the next start uses the new cwd', asy
     await host.start('wtplug');
     assert.equal(await healthPlugin(host), 'from-worktree');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -167,7 +167,7 @@ test('bootstrap: worktree-only plugin starts from its worktree; switch-to-main g
     assert.equal(back.state, 'ready');
     assert.deepEqual(back.manifestSource, { type: 'main' });
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -217,8 +217,7 @@ test('deleted active-version worktree self-heals to main on read and stays start
     await host2.start('wtplug');
     assert.equal(await healthPlugin(host2), 'fake-plugin');
   } finally {
-    await host.stopAll();
-    await host2?.stopAll();
+    await stopHosts(...[host2, host].filter(Boolean));
     await env.restore();
   }
 });
