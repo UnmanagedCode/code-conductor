@@ -6,12 +6,12 @@
 // buildResumeEntries, src/resumeRestart.ts), so an unclean stop restores the
 // same sessions a Restart would, plus one `clis` row per locally spawned CLI
 // process for the boot-time orphan reap below. It writes on change only:
-// every manager `status`, `list_changed` and `subscription_changed` event
-// schedules a trailing-debounced flush, and a flush whose payload is
-// byte-equal to the last write writes nothing. finishDrain removes the file at
-// a clean stop; the restart and shutdown paths pause the recorder first, so
-// the closing CLIs cannot write it back. Paused, it still reads the start time
-// of a CLI launched meanwhile.
+// every manager `status`, `list_changed`, `subscription_changed` and
+// `transition_settled` event schedules a trailing-debounced flush, and a flush
+// whose payload is byte-equal to the last write writes nothing. finishDrain
+// removes the file at a clean stop; the restart and shutdown paths pause the
+// recorder first, so the closing CLIs cannot write it back. Paused, it still
+// reads the start time of a CLI launched meanwhile.
 //
 // The reap: a CLI is not tied to cc's lifetime (spawnOptions('child')), so one
 // that outlived a crash or a kill of cc alone can still be writing its
