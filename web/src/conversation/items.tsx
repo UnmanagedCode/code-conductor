@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   AlarmClockIcon, ArrowRightLeftIcon, BellIcon, BookOpenIcon, CircleAlertIcon, CircleCheckIcon, ClockIcon,
-  FileTextIcon, GitForkIcon, TextSelectIcon, ImageOffIcon, ListChecksIcon, MailIcon, MessageCircleIcon, MicIcon, PaperclipIcon, RecycleIcon,
+  FileTextIcon, GitForkIcon, TextSelectIcon, ImageOffIcon, ListChecksIcon, MailIcon, MessageCircleIcon, MessageSquareTextIcon, MicIcon, PaperclipIcon, RecycleIcon,
   RotateCcwIcon, ShrinkIcon, TriangleAlertIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -235,7 +235,11 @@ function UserBubble({ node, model, actions, currentSegment }: { node: UserNode; 
           {() => <FoldedBody text={node.skill!.text} {...body} />}
         </Folded>
       )}
-      {node.wake && (node.wake.body
+      {node.variant === 'wake-message' ? (
+        <Folded kind="wake-message" multiline icon={<MessageSquareTextIcon className="size-4" />} title={node.wake!.summary} {...fold}>
+          {() => <FoldedBody text={node.wake!.body} {...body} />}
+        </Folded>
+      ) : node.wake && (node.wake.body
         ? <Folded kind="wake" multiline icon={<BellIcon className="size-4" />} title={node.wake.summary} {...fold}>{() => <FoldedBody text={node.wake!.body!} render={() => <WakeBody body={node.wake!.body!} />} {...body} />}</Folded>
         : <div className="flex items-start gap-2 rounded-xl border bg-card px-3 py-2 text-sm whitespace-pre-line wrap-anywhere text-muted-foreground" data-wake-plain><BellIcon className="mt-0.5 size-4 shrink-0" />{node.wake.summary}</div>)}
       {node.idleNudge && (
@@ -255,7 +259,7 @@ function UserBubble({ node, model, actions, currentSegment }: { node: UserNode; 
       )}
     </>
   );
-  const injected = node.variant === 'wake' || node.variant === 'idle-nudge' || node.variant === 'renew' || !!node.skill;
+  const injected = node.variant === 'wake' || node.variant === 'wake-message' || node.variant === 'idle-nudge' || node.variant === 'renew' || !!node.skill;
   return (
     <div className="group/user flex flex-col gap-1.5" data-item="user" data-variant={node.variant} data-user-index={node.userIndex ?? undefined} data-prompt-origin={node.origin}>
       {(node.skill || node.wake || node.idleNudge || node.renew || node.forward) && <div className="space-y-2" data-user-folds>{folded}</div>}

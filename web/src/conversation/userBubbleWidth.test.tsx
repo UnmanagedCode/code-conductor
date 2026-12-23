@@ -2,7 +2,7 @@
 // a right-edge strip as its side cue. The geometry itself is web/e2e/user-bubble-width.shared.ts (happy-dom
 // reads 0); these pin the classes it rests on.
 import { describe, expect, it } from 'vitest';
-import { buildWakeStub } from '@shared/wakeCallback';
+import { buildWakeMessage, buildWakeStub } from '@shared/wakeCallback';
 import { buildRenewSeed } from '@shared/renewSeed';
 import { buildForwardFrame } from '@shared/forwardFrame';
 import { buildApprovePrompt, buildRejectPrompt } from '@shared/planApproval';
@@ -38,6 +38,7 @@ const VARIANTS: { name: string; events: UiEvent[]; item: string; fold?: string }
   { name: 'typed prompt', events: [PROMPT], item: '[data-item="user"]' },
   { name: 'prompt with attachments', events: [ATTACHED], item: '[data-item="user"]' },
   { name: 'wake stub', events: [WAKE], item: '[data-item="user"][data-variant="wake"]', fold: 'wake' },
+  { name: 'mid-turn message', events: [echo(buildWakeMessage({ targetSessionId: 'w1', message: 'found it', turnOver: false }))], item: '[data-item="user"][data-variant="wake-message"]', fold: 'wake-message' },
   { name: 'skill load', events: [echo('skill body', { skillLoad: { skill: 'k' } })], item: '[data-item="user"]', fold: 'skill' },
   { name: 'renew seed', events: [echo(buildRenewSeed({ summary: 'prose' }))], item: '[data-item="user"][data-variant="renew"]', fold: 'renew' },
   { name: 'forwarded output', events: [echo(buildForwardFrame({ messages: ['only'], instruction: 'go' }))], item: '[data-item="user"][data-variant="forward"]', fold: 'forward' },

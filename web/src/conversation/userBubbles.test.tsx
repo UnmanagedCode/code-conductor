@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, within } from '@testing-library/react';
-import { buildWakeStub, markPlainStub, WAKE_CALLBACK_MARKER } from '@shared/wakeCallback';
+import { buildWakeMessage, buildWakeStub, markPlainStub, WAKE_BODY_SEP, WAKE_CALLBACK_MARKER } from '@shared/wakeCallback';
 import { buildRenewSeed, RENEW_SUMMARY_SECTIONS, MECHANICAL_STATE_HEADER } from '@shared/renewSeed';
 import { buildForwardFrame } from '@shared/forwardFrame';
 import { buildIdleRenewNudge, IDLE_NUDGE_BODY_SEP, IDLE_NUDGE_MARKER } from '@shared/idleRenewNudge';
@@ -124,6 +124,46 @@ describe('wake-callback bubbles', () => {
     fireEvent.click(within(fold as HTMLElement).getByRole('button', { name: 'Copy text' }));
     await flush();
     expect(copied).toEqual([PAYLOAD]);
+  });
+});
+
+describe('mid-turn message bubbles', () => {
+  // The message holds a blank line and the report stubs' own body separator.
+  const MESSAGE = `**Found** the cause.\n\nSecond paragraph.${WAKE_BODY_SEP}after the separator`;
+  const TEXT = buildWakeMessage({ targetSessionId: 'abc12345', message: MESSAGE, turnOver: false });
+
+  it('is its own variant, open from the start, with the sender in the summary and no marker or tag shown', async () => {
+    // Invariant: a session's message is told apart from a report about it, and is read without a click.
+    const { bubble } = await echo(TEXT);
+    expect(bubble.getAttribute('data-variant')).toBe('wake-message');
+    expect(bubble.querySelector('[data-fold="wake"]')).toBeNull();
+    const fold = bubble.querySelector('[data-fold="wake-message"]')!;
+    expect(fold.getAttribute('data-state')).toBe('open');
+    const title = fold.querySelector('[data-fold-title]')!.textContent!;
+    expect(title).toContain('abc12345');
+    expect(title).not.toContain('Found');
+    expect(fold.querySelector('.md strong')!.textContent).toBe('Found');
+    expect(bubble.textContent).not.toContain(WAKE_CALLBACK_MARKER);
+    expect(bubble.textContent).not.toContain('[[cc:wake-message]]');
+  });
+
+  it('raw view and copy yield the message whole, whatever it contains', async () => {
+    // Invariant: the body is everything the session wrote, never cut at a separator inside it.
+    const { bubble } = await echo(TEXT);
+    const fold = bubble.querySelector('[data-fold="wake-message"]') as HTMLElement;
+    fireEvent.click(within(fold).getByRole('button', { name: 'Show raw text' }));
+    expect(fold.querySelector('[data-view="raw"]')!.textContent).toBe(MESSAGE);
+    fireEvent.click(within(fold).getByRole('button', { name: 'Copy text' }));
+    await flush();
+    expect(copied).toEqual([MESSAGE]);
+  });
+
+  it('the reader can close it', async () => {
+    // Invariant: open is where it starts, not where it is stuck.
+    const { bubble } = await echo(TEXT);
+    const fold = bubble.querySelector('[data-fold="wake-message"]')!;
+    await expand(fold);
+    expect(fold.getAttribute('data-state')).toBe('closed');
   });
 });
 

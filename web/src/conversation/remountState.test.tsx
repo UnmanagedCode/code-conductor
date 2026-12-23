@@ -15,7 +15,7 @@ import { appStore } from '@/state/app';
 import type { Instance } from '@/state/types';
 import type { UiEvent } from '@shared/uiEvent';
 import { buildForwardFrame } from '@shared/forwardFrame';
-import { buildWakeStub } from '@shared/wakeCallback';
+import { buildWakeMessage, buildWakeStub } from '@shared/wakeCallback';
 import { ConversationView } from './ConversationView';
 import { flush } from './renderModel';
 import { text, thinking, tool, toolResult, turnEnd } from './testkit';
@@ -221,6 +221,31 @@ describe('a full-page view round trip', () => {
     const back = mount();
     expect(stateOf(groupTrigger(back.el)), 'the action group, kept on its node').toBe('open');
     expect(folds(back.el)).toEqual(FOLDS_SET);
+  });
+});
+
+describe("a session's mid-turn message", () => {
+  const MESSAGE: UiEvent[] = [
+    { kind: 'user_echo', text: buildWakeMessage({ targetSessionId: 'w1', message: 'found **it**', turnOver: false }), userIndex: 0 },
+  ];
+  const state = (el: Element) => {
+    const item = q(el, '[data-item="user"]')!;
+    return [item.getAttribute('data-variant'), stateOf(fold(item, 'wake-message')), q(item, '.md')?.textContent?.trim() ?? null];
+  };
+
+  it('shows the same open bubble when the transcript is rebuilt from replay; a view round trip keeps it closed once closed', async () => {
+    // Invariant: the text alone carries what the bubble needs, so a reload shows what the live turn showed.
+    const first = mount();
+    await snapshot('i1', []);
+    await frame('event', { id: 'i1', ev: MESSAGE[0] });
+    const live = state(first.el);
+    expect(live).toEqual(['wake-message', 'open', 'found it']);
+    await snapshot('i1', MESSAGE);
+    expect(state(first.el), 'replayed').toEqual(live);
+    await click(q(fold(first.el, 'wake-message'), '[data-fold-trigger]')!);
+    first.unmount();
+    const back = mount();
+    expect(state(back.el)).toEqual(['wake-message', 'closed', null]);
   });
 });
 
