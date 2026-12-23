@@ -502,7 +502,8 @@ every other `exec`.
 - A marked `exec` is always `argv` with `cwd: "/"` and `stdin: "ignore"`, never
   carries `env`, `timeoutMs` or `pty`, and ends by itself.
 - `stdout`, `stderr`, `exit`, `error`, `signal` and `close` mean what they mean
-  for any `exec`.
+  for any `exec`, except that a provider may hold a marked command's `stdout`
+  and `stderr` until the command has ended.
 - A marked command may share a shell with other marked commands, so a provider
   must run each one so that it cannot affect the next (a subshell or
   equivalent).
