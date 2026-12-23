@@ -1086,20 +1086,84 @@ test('listRemotes enumerates exactly the configured targets; an unconfigured id 
   });
 });
 
-// One raw exec on a connection, resolving with its stdout and exit frame.
+// One raw exec on a connection, resolving with its output and exit frame.
 function rawExec(conn, frame) {
   return new Promise((resolve) => {
-    let stdout = '';
+    const out = [];
+    const err = [];
+    const done = (end) => {
+      const stdoutBytes = Buffer.concat(out);
+      resolve({ stdoutBytes, stdout: stdoutBytes.toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), end });
+    };
     conn.open(frame.id, {
       frame: (f) => {
-        if (f.type === 'stdout') stdout += Buffer.from(f.dataB64, 'base64').toString('utf8');
-        else if (f.type === 'exit' || f.type === 'error') { conn.close(frame.id); resolve({ stdout, end: f }); }
+        if (f.type === 'stdout') out.push(Buffer.from(f.dataB64, 'base64'));
+        else if (f.type === 'stderr') err.push(Buffer.from(f.dataB64, 'base64'));
+        else if (f.type === 'exit' || f.type === 'error') { conn.close(frame.id); done(f); }
       },
-      down: (e) => resolve({ stdout, end: e }),
+      down: done,
     });
     conn.send(frame);
   });
 }
+
+// PINS (§5, `fileOp`): a marked command gives exact stdout, stderr and exit
+// code, and leaves nothing behind for the next one — in sequence, beside another,
+// and after one is cancelled partway. A provider that keeps a shell open for
+// marked commands can break each of these while every row that judges results
+// through cc stays green.
+test('a marked command is exact, and leaves nothing behind for the next one', async () => {
+  const dir = await mkdtemp('cc-fileop-');
+  const root = await fs.realpath(dir);
+  const conn = new ProviderConnection({ launch: { argv: providerArgv([]) } });
+  const marked = (...argv) => ({
+    type: 'exec', id: conn.nextId('e'), ...BOUND, cwd: '/', stdin: 'ignore', fileOp: true,
+    argv: ['env', 'LC_ALL=C', ...argv],
+  });
+  const run = (argv) => within(rawExec(conn, marked(...argv)), 10_000, `marked ${argv[0]}`);
+  try {
+    await conn.ensureUp();
+    const link = path.join(root, 'sp ace \'single\' "double" $(echo x) back\\slash new\nline');
+    await fs.symlink('the target', link);
+    const commands = {
+      A: {
+        argv: ['sh', '-c', `cd '${root}'; export CC_FILEOP_LEAK=1; printf '\\377\\000a'; printf 'no newline' >&2; exit 3`],
+        want: { stdout: [0xff, 0x00, 0x61], stderr: 'no newline', code: 3 },
+      },
+      B: {
+        argv: ['readlink', '-v', '--', link],
+        want: { stdout: [...Buffer.from('the target\n')], stderr: '', code: 0 },
+      },
+      C: {
+        argv: ['sh', '-c', `pwd; printf '%s' "\${CC_FILEOP_LEAK-unset}"`],
+        want: { stdout: [...Buffer.from('/\nunset')], stderr: '', code: 0 },
+      },
+    };
+    const check = (name, r, when) => assert.deepEqual(
+      { stdout: [...r.stdoutBytes], stderr: r.stderr, code: r.end.code }, commands[name].want, `${name}, ${when}`);
+
+    for (const name of ['A', 'B', 'C', 'A', 'C']) check(name, await run(commands[name].argv), 'in sequence');
+
+    const names = ['A', 'B', 'C'];
+    const together = await Promise.all(names.map((name) => run(commands[name].argv)));
+    together.forEach((r, i) => check(names[i], r, 'at the same time'));
+
+    const long = marked('sh', '-c', 'printf out; printf err >&2; sleep 30');
+    await within(new Promise((resolve, reject) => {
+      conn.open(long.id, {
+        frame: (f) => { if (f.type === 'stdout' || f.type === 'stderr') resolve(); else reject(new Error(`ended ${f.type}`)); },
+        down: reject,
+      });
+      conn.send(long);
+    }), 10_000, 'the first output of the command to cancel');
+    conn.send({ type: 'close', id: long.id });
+    conn.close(long.id);
+    for (const name of ['B', 'C']) check(name, await run(commands[name].argv), 'after a cancelled one');
+  } finally {
+    conn.dispose();
+    await rmrf(dir);
+  }
+});
 
 // PINS: `listRemotes` is multiplexed like any other id — two open at once each
 // get their own answer — and answering them leaves another target's in-flight

@@ -313,6 +313,9 @@ export interface ExecFrame {
   timeoutMs?: number;
   killGraceMs?: number;
   stdin?: 'ignore' | 'pipe';
+  // One of cc's own short file commands (§5). A provider may run it in a shell
+  // it keeps open, or ignore the mark.
+  fileOp?: true;
   // Present → a PTY EXEC (§5, "pty exec"), sent only to a provider advertising
   // `pty`. It carries `argv` or neither — neither is the target user's login
   // shell, because the provider owns the interpreter — and never `shell`,

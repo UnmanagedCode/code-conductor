@@ -387,7 +387,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     });
   }
 
-  async #exec(spec: ExecSpec, opts: ShellExecOptions, env: NodeJS.ProcessEnv | null): Promise<ExecResult> {
+  // `fileOp` is a parameter rather than an option, so no caller outside this
+  // class can mark a command of its own.
+  async #exec(spec: ExecSpec, opts: ShellExecOptions, env: NodeJS.ProcessEnv | null, fileOp = false): Promise<ExecResult> {
     const started = Date.now();
     let hs: Handshake;
     try { hs = await this.#conn.ensureUp(); }
@@ -543,7 +545,7 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
         // side answering about the command, which keeps FS classification.
         down: (err) => finish(1, { timedOut: false, spawnError: err.message, transportFailure: true }),
       });
-      this.#conn.send(execFrame(id, this.remoteId, spec, opts, env));
+      this.#conn.send(execFrame(id, this.remoteId, spec, opts, env, fileOp));
     });
   }
 
@@ -916,11 +918,11 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   // far side's own environment, where a frame `env` would replace it — so the
   // command keeps the target's PATH and toolchain and still produces the
   // untranslated strerror() text classifyStderr matches on.
-  async #derive(what: string, argv: string[], cwd = '/', maxBufferBytes?: number): Promise<ExecResult> {
+  async #derive(what: string, argv: string[], cwd = '/', maxBufferBytes?: number, fileOp = true): Promise<ExecResult> {
     // Absolute paths only — the cwd is a placeholder, since the far side's
     // notion of "here" is not cc's.
     const r = await this.#exec({ argv: ['env', 'LC_ALL=C', ...argv] },
-      { cwd, stdin: 'ignore', ...(maxBufferBytes === undefined ? {} : { maxBufferBytes }) }, null);
+      { cwd, stdin: 'ignore', ...(maxBufferBytes === undefined ? {} : { maxBufferBytes }) }, null, fileOp);
     if (r.timedOut) {
       throw new SystemError('ETIMEDOUT', `${what}: no answer within ${this.#defaultOpTimeoutMs}ms`);
     }
@@ -952,8 +954,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     return r;
   }
 
-  async #deriveOk(what: string, argv: string[]): Promise<ExecResult> {
-    const r = await this.#derive(what, argv);
+  async #deriveOk(what: string, argv: string[], fileOp = true): Promise<ExecResult> {
+    const r = await this.#derive(what, argv, '/', undefined, fileOp);
     if (r.code !== 0) throw execFailure(what, r.code, r.stderr);
     return r;
   }
@@ -1116,7 +1118,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   async removeTree(p: string): Promise<void> {
     requireAbsolute('removeTree', 'path', p);
-    await this.#published(p, this.#deriveOk(`removeTree '${p}'`, ['rm', '-rf', '--', p]));
+    // Not marked: `rm -rf` has no short bound.
+    await this.#published(p, this.#deriveOk(`removeTree '${p}'`, ['rm', '-rf', '--', p], false));
   }
 
   async unlink(p: string): Promise<void> {
@@ -1260,6 +1263,7 @@ class ClosingLineScan {
 
 function execFrame(
   id: string, remoteId: string | null, spec: ExecSpec, opts: ExecOptions, env: NodeJS.ProcessEnv | null,
+  fileOp: boolean,
 ): ClientFrame {
   return {
     type: 'exec', id, ...(remoteId === null ? {} : { remoteId }), cwd: opts.cwd,
@@ -1268,6 +1272,7 @@ function execFrame(
     ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
     ...(opts.killGraceMs === undefined ? {} : { killGraceMs: opts.killGraceMs }),
     ...(opts.stdin === 'ignore' ? { stdin: 'ignore' as const } : {}),
+    ...(fileOp ? { fileOp: true as const } : {}),
   };
 }
 
