@@ -723,39 +723,41 @@ test('a failure to RECORD a confirmed switch is not a failed switch: the session
   const inst = await spawnSub();
   await seedTurn(inst);
   const release = holdConfirmation(inst);
-  const warnings = [];
-  const realWarn = console.warn;
-  await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
-  await inGrace(inst);
-  // The store becomes unwritable for the confirmation's ledger write: a
-  // directory where sessions.json was makes the strict in-lock read fail. Both
-  // swaps run under the store lock: an unlocked one can interleave with a late
-  // write, which would put the file back between the two calls.
-  const file = sessionsFile();
-  await withLock(file, async () => {
-    await fs.rename(file, `${file}.aside`);
-    await fs.mkdir(file);
-  });
-  console.warn = (...a) => { warnings.push(a.join(' ')); };
   try {
-    release();
-    await settled(inst);
-  } finally {
-    console.warn = realWarn;
+    const warnings = [];
+    const realWarn = console.warn;
+    await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
+    await inGrace(inst);
+    // The store becomes unwritable for the confirmation's ledger write: a
+    // directory where sessions.json was makes the strict in-lock read fail. Both
+    // swaps run under the store lock: an unlocked one can interleave with a late
+    // write, which would put the file back between the two calls.
+    const file = sessionsFile();
     await withLock(file, async () => {
-      await fs.rmdir(file);
-      await fs.rename(`${file}.aside`, file);
+      await fs.rename(file, `${file}.aside`);
+      await fs.mkdir(file);
     });
-  }
-  assert.equal(inst.model, B);
-  assert.equal(inst.effort, 'low');
-  assert.ok(inst.proc);
-  assert.equal(inst.status, 'idle');
-  assert.equal(inst.summary().modelSwitchFailure, null, 'no failure chip');
-  assert.equal(inst.summary().modelSwitch, null);
-  assert.equal(restartDividers(ringOf(inst)).length, 1, 'the live divider is still emitted');
-  assert.ok(warnings.some(w => /model switch/.test(w) && /recording/.test(w)), `the error is logged: ${JSON.stringify(warnings)}`);
-  assert.deepEqual(await getModelSwitchesForSegment(inst.backingSessionId), [], 'fixture check: the write really failed');
+    console.warn = (...a) => { warnings.push(a.join(' ')); };
+    try {
+      release();
+      await settled(inst);
+    } finally {
+      console.warn = realWarn;
+      await withLock(file, async () => {
+        await fs.rmdir(file);
+        await fs.rename(`${file}.aside`, file);
+      });
+    }
+    assert.equal(inst.model, B);
+    assert.equal(inst.effort, 'low');
+    assert.ok(inst.proc);
+    assert.equal(inst.status, 'idle');
+    assert.equal(inst.summary().modelSwitchFailure, null, 'no failure chip');
+    assert.equal(inst.summary().modelSwitch, null);
+    assert.equal(restartDividers(ringOf(inst)).length, 1, 'the live divider is still emitted');
+    assert.ok(warnings.some(w => /model switch/.test(w) && /recording/.test(w)), `the error is logged: ${JSON.stringify(warnings)}`);
+    assert.deepEqual(await getModelSwitchesForSegment(inst.backingSessionId), [], 'fixture check: the write really failed');
+  } finally { release(); }
 });
 
 test('during confirmation no context reading measured on the old model is reported', async () => {
@@ -792,28 +794,30 @@ test('a crash after confirmation, before the switch settles, is an ordinary cras
   const inst = await spawnSub();
   await seedTurn(inst);
   const release = holdConfirmation(inst);
-  launcher.plan.push({ hold: true });
-  await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
-  await inGrace(inst);
-  // Holding the store lock parks the confirmation's ledger write, so the window
-  // between "confirmed" and "settled" stays open until the crash has landed.
-  // Confirmation is released only once the lock is held.
-  await withLock(sessionsFile(), async () => {
-    release();
-    await waitFor(() => inst.transition.exitIgnored === false);
-    assert.ok(inst.transition.switchPair, 'fixture check: confirmed but not yet settled');
-    launcher.ctl.last.crash('late boom');
-    await waitFor(() => inst.status === 'crashed');
-  });
-  await settled(inst);
-  const cause = instances.exitCauseFor(inst.sessionId);
-  assert.ok(cause, 'the exit cause is recorded');
-  await waitFor(() => cause.stderrTail !== null && /late boom/.test(cause.stderrTail));
-  const failed = ringOf(inst).filter(e => e.kind === 'system' && e.subtype === 'launch_failed');
-  assert.equal(failed.length, 1);
-  assert.match(failed[0].data.stderr, /late boom/);
-  assert.equal(inst.summary().modelSwitchFailure, null, 'the switch itself was confirmed');
-  assert.equal(restartDividers(ringOf(inst)).length, 1);
+  try {
+    launcher.plan.push({ hold: true });
+    await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
+    await inGrace(inst);
+    // Holding the store lock parks the confirmation's ledger write, so the window
+    // between "confirmed" and "settled" stays open until the crash has landed.
+    // Confirmation is released only once the lock is held.
+    await withLock(sessionsFile(), async () => {
+      release();
+      await waitFor(() => inst.transition.exitIgnored === false);
+      assert.ok(inst.transition.switchPair, 'fixture check: confirmed but not yet settled');
+      launcher.ctl.last.crash('late boom');
+      await waitFor(() => inst.status === 'crashed');
+    });
+    await settled(inst);
+    const cause = instances.exitCauseFor(inst.sessionId);
+    assert.ok(cause, 'the exit cause is recorded');
+    await waitFor(() => cause.stderrTail !== null && /late boom/.test(cause.stderrTail));
+    const failed = ringOf(inst).filter(e => e.kind === 'system' && e.subtype === 'launch_failed');
+    assert.equal(failed.length, 1);
+    assert.match(failed[0].data.stderr, /late boom/);
+    assert.equal(inst.summary().modelSwitchFailure, null, 'the switch itself was confirmed');
+    assert.equal(restartDividers(ringOf(inst)).length, 1);
+  } finally { release(); }
 });
 
 test('a relaunch that never comes up idle is a failed switch at the deadline', async () => {
