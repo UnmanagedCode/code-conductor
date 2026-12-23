@@ -27,10 +27,10 @@ const SEND = 'mcp__code-conductor__send_prompt';
 // entry, the worker-tools PreToolUse entry LAST (src/settings.ts), and the
 // tool-result nudge PostToolUse entry (src/toolResultNudges.ts). A conductor
 // adds the read-nudge PreToolUse entry between the two (asserted against
-// GOLDEN_WORKER below). A redirected session widens the base PreToolUse matcher
-// and adds its own PostToolUse entry after the nudge entry.
+// GOLDEN_WORKER below). A redirected session widens the base PreToolUse matcher,
+// makes that entry block on a failed hook, and adds its own PostToolUse entry after the nudge entry.
 const GOLDEN_WORKER = '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write|NotebookEdit|Bash","hooks":[{"type":"http","url":"http://h","timeout":660}]},{"matcher":"*","hooks":[{"type":"http","url":"http://h/?policy=worker-tools","timeout":660}]}],"PostToolUse":[{"matcher":"^(mcp__code-conductor__spawn_instance|mcp__code-conductor__delete_worktree)$","hooks":[{"type":"http","url":"http://h","timeout":660}]}]},"disableAutoMode":"disable"}';
-const GOLDEN_REDIRECT = '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write|NotebookEdit|Bash|Glob|Grep|Read","hooks":[{"type":"http","url":"http://h","timeout":660}]},{"matcher":"*","hooks":[{"type":"http","url":"http://h/?policy=worker-tools","timeout":660}]}],"PostToolUse":[{"matcher":"^(mcp__code-conductor__spawn_instance|mcp__code-conductor__delete_worktree)$","hooks":[{"type":"http","url":"http://h","timeout":660}]},{"matcher":"Edit|Write|NotebookEdit|Bash","hooks":[{"type":"http","url":"http://h","timeout":660}]}]},"disableAutoMode":"disable","permissions":{"deny":["Glob","Grep"]},"includeGitInstructions":false}';
+const GOLDEN_REDIRECT = '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write|NotebookEdit|Bash|Glob|Grep|Read","hooks":[{"type":"http","url":"http://h#redirect-failed-nothing-was-run","timeout":660,"onFailure":"block"}]},{"matcher":"*","hooks":[{"type":"http","url":"http://h/?policy=worker-tools","timeout":660}]}],"PostToolUse":[{"matcher":"^(mcp__code-conductor__spawn_instance|mcp__code-conductor__delete_worktree)$","hooks":[{"type":"http","url":"http://h","timeout":660}]},{"matcher":"Edit|Write|NotebookEdit|Bash","hooks":[{"type":"http","url":"http://h","timeout":660}]}]},"disableAutoMode":"disable","permissions":{"deny":["Glob","Grep"]},"includeGitInstructions":false}';
 
 function observeMany(nudge, tool, n) {
   const out = [];
@@ -154,7 +154,8 @@ test('settings: the worker-tools entry is last on every variant, and the only on
     assert.deepEqual(pre.at(-1), {
       matcher: '*', hooks: [{ type: 'http', url: 'http://h/?policy=worker-tools', timeout: HOOK_HTTP_TIMEOUT_S }],
     }, JSON.stringify(opts));
-    for (const e of pre.slice(0, -1)) assert.equal(e.hooks[0].url, 'http://h', `${JSON.stringify(opts)}: ${e.matcher}`);
+    // A redirected session's base entry adds a fragment, which is never sent.
+    for (const e of pre.slice(0, -1)) assert.equal(e.hooks[0].url.split('#')[0], 'http://h', `${JSON.stringify(opts)}: ${e.matcher}`);
   }
 });
 

@@ -42,7 +42,9 @@ const RUN_TIMEOUT_MS = 180_000;
 // A hook endpoint shaped exactly like cc's: one URL, both events, discriminated
 // by `hook_event_name`. `reply(envelope, requestUrl)` returns the response body;
 // the request URL (path + query) tells apart entries that share the endpoint
-// and differ only by query, as cc's worker-tools entry does.
+// and differ only by query, as cc's worker-tools entry does. A `reply` that
+// returns a FUNCTION takes over the response: it is called with `(res, req)`,
+// which is how a case answers with a failure rather than a JSON body.
 export async function hookServer(reply) {
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -53,6 +55,7 @@ export async function hookServer(reply) {
       try { envelope = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* record it anyway */ }
       seen.push(envelope);
       const body = (await reply(envelope, req.url)) ?? {};
+      if (typeof body === 'function') { body(res, req); return; }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     });
@@ -61,7 +64,9 @@ export async function hookServer(reply) {
   return {
     seen,
     url: `http://127.0.0.1:${server.address().port}/hook`,
-    close: () => new Promise((r) => server.close(r)),
+    // closeAllConnections first: a reply that took over the response and never
+    // ended it would hold `close()` open.
+    close: () => { server.closeAllConnections(); return new Promise((r) => server.close(r)); },
     of: (event, tool) => seen.filter(e => e.hook_event_name === event && e.tool_name === tool),
   };
 }

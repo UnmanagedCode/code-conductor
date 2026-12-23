@@ -123,9 +123,21 @@ export const WORKER_TOOLS_POLICY = 'worker-tools';
 
 // Per-hook timeout (seconds) for the http hooks. Generous because the redirect
 // path needs the headroom: `SessionRedirect.postToolUse` awaits the daemon
-// settle, and a CLI-side hook timeout is a non-blocking error — the CLI runs
-// the tool with the unrewritten input.
+// settle. A CLI-side hook timeout counts as a failed hook (below).
 export const HOOK_HTTP_TIMEOUT_S = 660;
+
+// A FAILED HOOK IS NON-BLOCKING TO THE CLI: it runs the tool with the original
+// input, which for a redirected session means on cc's own machine. So the
+// redirect's PreToolUse entry asks the CLI to block instead. An empty 2xx or
+// `{}` is not a failure and still lets the call through, so the route must
+// answer a redirected call with a decision.
+//
+// NEEDS Claude Code 2.1.295 or later: an older CLI ignores `onFailure`.
+//
+// The CLI prints the hook URL, fragment included, in the blocked call's error
+// and does not send the fragment to the server, so the fragment is how the
+// worker is told that nothing ran.
+const REDIRECT_FAILED_FRAGMENT = 'redirect-failed-nothing-was-run';
 
 // `redirect` marks a worker session whose project lives on another system
 // (src/systems/toolRedirect.ts). It widens the hook surface rather than
@@ -147,10 +159,12 @@ export function buildSettingsJSON({ hookCallbackUrl, redirect = false, conductor
   // schema and read by the CLI's auto-mode gate.
   const out: Record<string, unknown> = { hooks: { PreToolUse: preToolUse }, disableAutoMode: 'disable' };
   if (hookCallbackUrl) {
-    preToolUse.push({
-      matcher: redirect ? REDIRECT_PRE_TOOL_MATCHER : MUTATING_TOOL_MATCHER,
-      hooks: httpHook(hookCallbackUrl),
-    });
+    preToolUse.push(redirect
+      ? {
+        matcher: REDIRECT_PRE_TOOL_MATCHER,
+        hooks: httpHook(`${hookCallbackUrl}#${REDIRECT_FAILED_FRAGMENT}`).map(h => ({ ...h, onFailure: 'block' })),
+      }
+      : { matcher: MUTATING_TOOL_MATCHER, hooks: httpHook(hookCallbackUrl) });
     if (conductor) preToolUse.push({ matcher: READ_NUDGE_MATCHER, hooks: httpHook(hookCallbackUrl) });
     const workerToolsUrl = new URL(hookCallbackUrl);
     workerToolsUrl.searchParams.set('policy', WORKER_TOOLS_POLICY);
