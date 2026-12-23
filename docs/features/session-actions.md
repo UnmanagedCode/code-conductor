@@ -46,7 +46,7 @@
   - **Fork the whole session:** `⋮` → **Fork session…** (grouped with **Prune context…** between separators, directly after it) forks the entire current transcript — the last prompt and its answer included — into a new session after a "Fork this session?" confirm, then selects it. The original is left intact.
     - Idle-only: disabled mid-turn with a between-turns title, and the server 409s it (mid-turn, fork from a bubble's `⑂`). Disabled with no `sessionId`.
     - Enabled while a plan or question awaits; the fork's transcript carries the same pending ask.
-    - Nothing is prefilled in the new composer. Otherwise it lands like a bubble fork: same project/worktree, mode, effort, thinking, backend + model + context window, `persistent`, and the `fork: <title>` title.
+    - Nothing is prefilled in the new composer. Otherwise it lands like a bubble fork: same project/worktree, mode, effort, thinking, backend + model + context window, `persistent`, playbook enforcement, plan auto-approve, debug capture, and the `fork: <title>` title.
     - Live sessions only, like every `⋮` session item.
   - Rewinding **to the first user message** is special-cased: the prefix holds no conversation (only the CLI's leading records — `queue-operation`, `ai-title`, a renewed segment's `mode`), so the orchestrator deletes the jsonl entirely and respawns with `--session-id <sid>` (not `--resume`, which the CLI rejects on a file with no conversation).
   - A rewind whose relaunch fails is reported by the `rewind failed: …` alert (the transcript is already rewound); a normal session is then archived, a persistent one left stopped and resumable.

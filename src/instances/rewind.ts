@@ -367,6 +367,11 @@ export async function _finishFork(this: Instance, backingId: string, newSessionI
     // from this fork's (source jsonl read-only, new id's jsonl + metadata
     // written).
     persistent: this.persistent,
+    // Explicit, false included: an omitted value takes create()'s default
+    // (debug-by-default, or a conductor's Settings enforcement level).
+    playbookEnforcement: this.playbookEnforcement,
+    autoApprovePlan: this.autoApprovePlan,
+    debug: this.debug,
     ...(prefill !== undefined ? { prefill } : {}),
   };
 }
