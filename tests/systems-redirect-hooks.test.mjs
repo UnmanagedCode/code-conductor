@@ -83,6 +83,24 @@ test('a redirected session hooks every file tool, keeps PostToolUse, and removes
   assert.doesNotMatch(local.hooks.PreToolUse[0].matcher, /\bRead\b/);
 });
 
+// PINS: a redirected session's file-and-shell entry asks the CLI to BLOCK the
+// call when the hook fails, and its URL, which the CLI prints in the error,
+// says nothing ran. No other entry, and no local or conductor session, has the
+// field: blocking there would stop a session's own tools over a lost nudge.
+test('only the redirect PreToolUse entry blocks on a failed hook, and its URL says so', () => {
+  const hooksOf = (opts) => {
+    const { hooks } = JSON.parse(buildSettingsJSON({ hookCallbackUrl: 'http://h', ...opts }));
+    return [...hooks.PreToolUse, ...hooks.PostToolUse].flatMap(e => e.hooks);
+  };
+  const [first, ...rest] = hooksOf({ redirect: true });
+  assert.equal(first.onFailure, 'block');
+  assert.equal(first.url, 'http://h#redirect-failed-nothing-was-run');
+  for (const h of [...rest, ...hooksOf({}), ...hooksOf({ conductor: true })]) {
+    assert.equal(h.onFailure, undefined, h.url);
+    assert.doesNotMatch(h.url, /#/);
+  }
+});
+
 // PINS: a redirected session asks the CLI NOT to inject its dynamic git
 // instructions. The CLI shells out to run that git itself — unmarked, and
 // outside cc's remote-forwarded Bash tool — and the union's project tier has no
@@ -179,7 +197,7 @@ test('with no server port, the hook URL and the forwarder URL degrade together',
   assert.notEqual(on.fwd, null);
   const sOn = JSON.parse(buildSettingsJSON({ hookCallbackUrl: on.hook ?? undefined, redirect: true }));
   assert.equal(sOn.hooks.PreToolUse.length, 2, 'the port is set and still no hook is registered');
-  assert.match(sOn.hooks.PreToolUse[0].hooks[0].url, /hook-callback$/);
+  assert.match(sOn.hooks.PreToolUse[0].hooks[0].url, /hook-callback#redirect-failed-nothing-was-run$/);
   assert.match(sOn.hooks.PreToolUse[1].hooks[0].url, /hook-callback\?policy=worker-tools$/, 'the worker-tools entry, last');
 });
 

@@ -26,6 +26,7 @@ import { adoptProject, orchStoreRoot} from '../src/projects.ts';
 import * as projects from '../src/projects.ts';
 import { rotate } from './segmentChain.mjs';
 import { sessionTmpDir, sweepSessionTmpDirs } from '../src/instances.ts';
+import { buildSettingsJSON } from '../src/settings.ts';
 import { resolveOnPath, resolveTierEntry } from '../src/systems/fuse/tierTable.ts';
 import { attachmentsDir, registeredWorktreeNames } from '../src/worktrees.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
@@ -442,6 +443,44 @@ describe('a worker session on a remote system', () => {
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(instances.get(r.body.id)._spawnEnv.CLAUDE_CODE_TMPDIR, process.env.CLAUDE_CODE_TMPDIR);
     assert.equal(instances.get(r.body.id)._redirect, null, 'a local session has no redirect, so no guard');
+  });
+
+  // PINS WHAT `onFailure: "block"` CANNOT COVER: the CLI reads an empty 2xx or
+  // `{}` as "no objection" and runs the original call on cc's machine. So over
+  // real HTTP every tool the redirect hooks is answered with a decision, a
+  // refusal included, and an allowed Bash command always carries the forwarder.
+  test('every redirected PreToolUse is answered with a decision, and an allowed Bash is rewritten', async () => {
+    const matcher = JSON.parse(buildSettingsJSON({ hookCallbackUrl: 'http://h', redirect: true }))
+      .hooks.PreToolUse[0].matcher.split('|');
+    const inputs = {
+      Bash: { command: 'true' },
+      Edit: { file_path: inSession('ONLY-ON-SYSTEM.txt') },
+      Write: { file_path: inSession('new.txt') },
+      Read: { file_path: inSession('ONLY-ON-SYSTEM.txt') },
+      NotebookEdit: { notebook_path: inSession('n.ipynb') },
+      Glob: { pattern: '*' },
+      Grep: { pattern: 'x' },
+    };
+    const decided = async (body, label) => {
+      const r = await hook(body);
+      assert.equal(r.status, 200, label);
+      const out = r.body?.hookSpecificOutput;
+      assert.ok(['allow', 'deny'].includes(out?.permissionDecision), `${label}: ${JSON.stringify(r.body)}`);
+      if (body.tool_name === 'Bash' && out.permissionDecision === 'allow') {
+        assert.match(out.updatedInput?.command ?? '', /bashForwarder/, label);
+      }
+    };
+    for (const tool of matcher) {
+      assert.ok(inputs[tool], `no input for ${tool}`);
+      await decided({ tool_name: tool, tool_input: inputs[tool] }, tool);
+      // Input the redirect cannot use is still answered.
+      if (tool !== 'Bash') await decided({ tool_name: tool, tool_input: {} }, `${tool}, no input`);
+    }
+    // And for an instance cc does not know.
+    const gone = await api(baseUrl, 'POST', '/api/instances/no-such-instance/hook-callback', {
+      hook_event_name: 'PreToolUse', tool_use_id: 'tu-gone', tool_name: 'Bash', tool_input: { command: 'true' },
+    });
+    assert.equal(gone.body.hookSpecificOutput.permissionDecision, 'deny');
   });
 
   // PINS THE HOT PATH, end to end: the rewritten command, run by a real shell
