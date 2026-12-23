@@ -281,6 +281,18 @@ test('a conductor: spawn, list, describe, drive, read', async () => {
   await ok('approve_plan', { sessionId: worker }, { caller: callerSid });
 });
 
+test('a session in its turn notifies its conductor', async () => {
+  const owner = await spawnRest('demo');
+  const sender = await spawnRest('demo');
+  await refused('notify_conductor', { message: 'news' }, 'NO_CONDUCTOR', { caller: sender });
+  srv.instances.noteDispatch(owner, sender);
+  const inst = instForSession(srv.instances, sender);
+  inst._handleStdoutLine(JSON.stringify({ type: 'stream_event', event: { type: 'message_start',
+    message: { id: 'msg_notify', role: 'assistant', usage: { input_tokens: 1, output_tokens: 1 } } } }));
+  assert.equal(inst.status, 'turn', 'premise: the sender is in a turn');
+  assert.deepEqual(await ok('notify_conductor', { message: 'news' }, { caller: sender }), { delivered: 1, held: 0 });
+});
+
 test('a playbook-tracked worker reports the tracked playbook_state', async () => {
   const solo = await ok('describe_playbook', { id: 'solo' });
   const tracked = await ok('spawn_instance', { project: 'demo', playbook: 'solo', stage: solo.entryStages[0] }, { caller: conductorSid });

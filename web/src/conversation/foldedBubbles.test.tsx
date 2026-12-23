@@ -2,7 +2,7 @@
 // lifecycle, and the plain user bubble's view controls.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, within } from '@testing-library/react';
-import { buildWakeStub, WAKE_CALLBACK_MARKER } from '@shared/wakeCallback';
+import { buildWakeMessage, buildWakeStub, WAKE_CALLBACK_MARKER } from '@shared/wakeCallback';
 import { buildForwardFrame, FORWARD_FRAME_HEADER } from '@shared/forwardFrame';
 import { buildRenewSeed } from '@shared/renewSeed';
 import { ConversationModel, type CompactionNode } from './model';
@@ -66,6 +66,7 @@ const button = (scope: HTMLElement, name: string) => within(scope).getByRole('bu
 const PAYLOAD = '{"sessionId":"abc12345","source":"live"}\n--- message 1/1 ---\n**bold** prose\n\n- item a';
 const META_LINE = PAYLOAD.split('\n')[0];
 const STUB = buildWakeStub({ targetSessionId: 'abc12345', payloadText: PAYLOAD });
+const MESSAGE_STUB = buildWakeMessage({ targetSessionId: 'abc12345', message: 'found it', turnOver: false });
 const SKILL_TEXT = '# Keybindings\n\nUse **this** skill when…';
 const SKILL = { skillLoad: { skill: 'keybindings-help' } };
 
@@ -364,10 +365,11 @@ describe('plain user bubble controls', () => {
 });
 
 describe('fold markers', () => {
-  // Invariant: wake, skill, renew and forward bubbles each carry exactly one [data-fold] of their own kind; a plain prompt carries none.
+  // Invariant: wake, mid-turn message, skill, renew and forward bubbles each carry exactly one [data-fold] of their own kind; a plain prompt carries none.
   it('every folded user-bubble kind, renew included, carries its own data-fold marker, and a plain prompt none', async () => {
     const cases: [string, object, string][] = [
       [STUB, {}, 'wake'],
+      [MESSAGE_STUB, {}, 'wake-message'],
       [SKILL_TEXT, SKILL, 'skill'],
       [buildRenewSeed({ summary: 'just some free-form prose with no headings at all.' }), {}, 'renew'],
       [buildForwardFrame({ messages: ['out'], instruction: 'go' }), {}, 'forward'],

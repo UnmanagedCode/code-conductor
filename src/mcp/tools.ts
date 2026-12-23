@@ -16,7 +16,7 @@ import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudie
 import { MODES as VALID_MODES } from '../sessionModes.ts';
 // The heartbeat window's single source: its default IS the schema ceiling, so
 // `idleTimeoutSeconds`/`timeoutSeconds` can only ever shorten it.
-import { DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS } from '../idleSubscriptions.ts';
+import { DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS, NOTIFY_MESSAGE_SCHEMA } from '../idleSubscriptions.ts';
 // The summary structure has ONE home (src/sessionRenew.ts) — the request prompt a
 // conductor-triggered renewal sends carries the same text.
 import { RENEW_SUMMARY_TEMPLATE, RENEW_SESSION_TOOL } from '../sessionRenew.ts';
@@ -558,6 +558,24 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
       audience: 'all',
       handler: h.setSessionTitle,
       annotations: { idempotentHint: true },
+    },
+    {
+      name: 'notify_conductor',
+      description:
+        'Tell your conductor something while you keep working: it gets the message now, and your turn goes on ' +
+        'without a reply. Use it for news that would change what your conductor does before your turn ends. ' +
+        'Not for your final result, which your turn end delivers, and not for a decision you are blocked on: ' +
+        'use AskUserQuestion. `held` counts conductors that cannot take a message right now; it is queued for ' +
+        'them, so do not send it again.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          message: NOTIFY_MESSAGE_SCHEMA,
+        },
+        required: ['message'],
+      },
+      audience: 'all',
+      handler: h.notifyConductor,
     },
     {
       name: RENEW_SESSION_TOOL,

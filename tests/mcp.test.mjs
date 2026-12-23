@@ -182,6 +182,7 @@ test('tools/list returns the full expected tool catalog', async () => {
     'list_playbooks', 'list_project_conventions', 'list_projects', 'list_sessions',
     'list_workspaces', 'list_worktrees',
     'merge_worktree',
+    'notify_conductor',
     'playbook_state',
     'prune_session',
     'project_bash', 'project_diff', 'project_read', 'project_status',

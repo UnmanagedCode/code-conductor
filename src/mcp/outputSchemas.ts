@@ -279,6 +279,7 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
   answer_question: SENT,
   set_idle_timeout: obj({ sessionId: str, armed: bool }),
   set_session_title: obj({ sessionId: str, title: nullable(str) }),
+  notify_conductor: obj({ delivered: int, held: int }),
   run_code: obj({
     result: nullable(str), logs: str, exitCode: nullable(int), timedOut: bool, truncated: bool, durationMs: num,
     resultKind: oneOf('text', 'json'), resultChars: int, logsTruncated: lit(true),

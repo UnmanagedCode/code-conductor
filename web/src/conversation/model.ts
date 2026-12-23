@@ -9,7 +9,7 @@
 // Mutation model: nodes are mutable; every change bumps the node's `rev` and its
 // ancestors', and schedules one notification. Components memoize on `rev`.
 
-import { parseWakeCallback } from '@shared/wakeCallback';
+import { parseWakeCallback, type ParsedWake } from '@shared/wakeCallback';
 import { parseIdleRenewNudge } from '@shared/idleRenewNudge';
 import { parseRenewSeed } from '@shared/renewSeed';
 import { parseForwardFrame, splitForwardedMessages } from '@shared/forwardFrame';
@@ -77,7 +77,7 @@ export type AssistantNode = Base & {
   /** The open action group, while the machinery run continues. */
   openGroup: GroupNode | null;
 };
-export type UserVariant = 'plain' | 'wake' | 'idle-nudge' | 'renew' | 'forward' | 'answer';
+export type UserVariant = 'plain' | 'wake' | 'wake-message' | 'idle-nudge' | 'renew' | 'forward' | 'answer';
 export type UserNode = Base & {
   type: 'user';
   variant: UserVariant;
@@ -89,7 +89,8 @@ export type UserNode = Base & {
   /** The context chip the composer sent this message with (shared/contextChip.ts); `displayText` is what was typed after it. */
   contextChip: { title: string; data: string } | null;
   skill: { name: string; text: string } | null;
-  wake: { summary: string; body: string | null } | null;
+  /** What cc woke this conductor with: its report about a session, or that session's own message. */
+  wake: ParsedWake | null;
   idleNudge: { summary: string; body: string } | null;
   renew: { text: string } | null;
   forward: { payload: string; count: number } | null;
@@ -100,7 +101,7 @@ export type UserNode = Base & {
   userIndex: number | null;
   segmentId: string | null;
   origin: string;
-  /** The prompt's view, and its fold (skill, wake, idle nudge, renew or forward) with the fold body's view. */
+  /** The prompt's view, and its fold (skill, wake or mid-turn message, idle nudge, renew or forward) with the fold body's view. */
   reader: { view: TextView; foldOpen: boolean; foldView: TextView };
 };
 /**
@@ -1212,8 +1213,7 @@ export class ConversationModel {
     if (chipParsed) text = chipParsed.rest;
     const skill = ev.skillLoad ? { name: ev.skillLoad.skill ?? 'skill', text } : null;
     // What follows a chip is the composer's typed text, never an injected turn's marker.
-    const wakeParsed = skill || chipParsed ? null : parseWakeCallback(text);
-    const wake = wakeParsed ? { summary: wakeParsed.summary, body: wakeParsed.body ?? null } : null;
+    const wake = skill || chipParsed ? null : parseWakeCallback(text);
     const idleNudge = skill || wake || chipParsed ? null : parseIdleRenewNudge(text);
     const injectedFold = !!(skill || wake || idleNudge);
     const renew = injectedFold || chipParsed ? null : parseRenewSeed(text) ? { text } : null;
@@ -1227,7 +1227,7 @@ export class ConversationModel {
     const answerQuestions = qa ? normalizeQuestions(qa.questions) : [];
     const answer = qa ? { questions: answerQuestions, answers: parseCanonicalUserQuestionAnswers(answerQuestions, text) } : null;
     const hasUserText = !!answer || (!injectedFold && !renew && text.length > 0);
-    const variant: UserVariant = wake ? 'wake' : idleNudge ? 'idle-nudge' : renew ? 'renew' : forward ? 'forward' : answer ? 'answer' : 'plain';
+    const variant: UserVariant = wake ? (wake.kind === 'message' ? 'wake-message' : 'wake') : idleNudge ? 'idle-nudge' : renew ? 'renew' : forward ? 'forward' : answer ? 'answer' : 'plain';
 
     const node = this.make<UserNode>({
       type: 'user', variant, rawText: evText,
@@ -1238,7 +1238,8 @@ export class ConversationModel {
       userIndex: Number.isInteger(ev.userIndex) ? ev.userIndex as number : null,
       segmentId: this.segmentId,
       origin: this.isSub ? 'synthetic' : hasUserText ? promptOrigin(ev) : 'synthetic',
-      reader: { view: 'rendered', foldOpen: false, foldView: 'rendered' },
+      // A message is short and the reason it was sent, so it starts open.
+      reader: { view: 'rendered', foldOpen: variant === 'wake-message', foldView: 'rendered' },
     }, this);
     if (isRenewalClearEcho(this.items.at(-1), node)) this.items.pop();
     this.pushRoot(node);
