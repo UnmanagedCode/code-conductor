@@ -7,7 +7,11 @@
 // is a passthrough around the reference provider that appends every CLIENT
 // frame, verbatim, one JSON line per frame, to the file named by `--record`.
 //
-//   node recordingProvider.mjs --record <file> [--pty-fake <mode>] [reference provider flags…]
+//   node recordingProvider.mjs --record <file> [--pids <file>] [--pty-fake <mode>] [reference provider flags…]
+//
+// `--pids` appends this process's pid, one line per launch, before it can
+// answer anything, so a test can wait until every provider it launched has
+// exited and the transcript can no longer grow.
 //
 // `--pty-fake` stands in for a pty target that misbehaves in one named way: the
 // hello advertises `pty` whatever the provider said, and every pty exec is
@@ -37,9 +41,11 @@ const REFERENCE = path.resolve(__dirname, '..', '..', 'src', 'systems', 'referen
 
 let record = null;
 let ptyFake = null;
+let pids = null;
 const passThrough = [];
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--record') record = process.argv[++i];
+  else if (process.argv[i] === '--pids') pids = process.argv[++i];
   else if (process.argv[i] === '--pty-fake') ptyFake = process.argv[++i];
   else passThrough.push(process.argv[i]);
 }
@@ -51,6 +57,8 @@ if (!record) {
   process.stderr.write('recordingProvider: --record <file> is required\n');
   process.exit(1);
 }
+
+if (pids) appendFileSync(pids, `${process.pid}\n`);
 
 const child = spawn(process.execPath, [REFERENCE, ...passThrough], {
   stdio: ['pipe', 'pipe', 'inherit'],

@@ -14,6 +14,8 @@ import { execFile as execFileCb } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { addSystem } from '../src/appSettings.ts';
+import { disposeSystemHandles } from '../src/systems/registry.ts';
+import { waitFor } from './poll.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,6 +83,18 @@ export async function bindRemoteSystem({ id = SYSTEM_ID, flags = [] } = {}) {
   const rec = await addSystem({ id, label: 'Reference box', launch: referenceLaunch(...flags) });
   const root = await fs.realpath(await mkdtemp('cc-remote-'));
   return { id: rec.id, root };
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// Dispose every handle and wait until the recording providers listed in
+// `pidsFile` (recordingProvider.mjs `--pids`) have exited. `dispose` does not
+// wait, and a provider still draining its stdin appends to its transcript.
+export async function disposeAndAwaitProviders(pidsFile) {
+  const pids = (await fs.readFile(pidsFile, 'utf8')).split('\n').filter(Boolean).map(Number);
+  if (pids.length === 0) throw new Error(`no provider recorded its pid in ${pidsFile}`);
+  disposeSystemHandles();
+  await waitFor(() => !pids.some(alive), { label: `providers ${pids.join(', ')} exited` });
 }
 
 export const git = (cwd, ...args) => new Promise((resolve, reject) => {
