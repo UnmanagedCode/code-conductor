@@ -135,6 +135,23 @@ async function seedTurnWithUsage(inst) {
 // Inside the grace window: the relaunch on B is up and idle, the switch not yet confirmed.
 const inGrace = (inst) => waitFor(() => inst.proc && inst.status === 'idle' && inst.transition.switchPair && inst.model === B);
 
+// Keeps a relaunch unconfirmed until the returned release(), however long the
+// test takes: confirmation waits on the gate as well as on the grace window.
+// Install it before the switch and release it in a `finally`. The process must
+// stay up while it is held — a confirmed switch has a live process — so one
+// that ends then fails the switch.
+function holdConfirmation(inst) {
+  const confirm = inst._awaitRelaunchConfirmed.bind(inst);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  inst._awaitRelaunchConfirmed = async () => {
+    await confirm();
+    await gate;
+    if (!inst.proc) throw new Error('the process ended while the test held its confirmation');
+  };
+  return release;
+}
+
 async function frame(c, inst, tier, reqId) {
   c.send({ t: 'model', id: inst.id, tier, reqId });
   return c.wait(m => m.t === 'ack' && m.reqId === reqId);
@@ -388,7 +405,7 @@ test('a live switch frame on a Claude session during a running turn is refused, 
 test('a second frame while a switch is in flight is refused — one restart only', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 300;
+  const release = holdConfirmation(inst);
   const launches = launcher.count;
   const c = await wsClient(wsUrl);
   try {
@@ -398,10 +415,11 @@ test('a second frame while a switch is in flight is refused — one restart only
     assert.equal(a1.ok, true);
     assert.equal(a2.ok, false);
     assert.match(a2.error, /in progress/);
+    release();
     await settled(inst);
     assert.equal(launcher.count, launches + 1, 'exactly one relaunch');
     assert.equal((await getModelSwitchesForSegment(inst.backingSessionId)).length, 1);
-  } finally { await c.close(); }
+  } finally { release(); await c.close(); }
 });
 
 test('re-selecting the running model is a no-op: no restart, no ledger entry, no divider', async () => {
@@ -425,7 +443,7 @@ test('re-selecting the running model is a no-op: no restart, no ledger entry, no
 test('the ack arrives once the switch is accepted, before it settles', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 400;
+  const release = holdConfirmation(inst);
   const c = await wsClient(wsUrl);
   try {
     c.send({ t: 'subscribe', id: inst.id });
@@ -443,10 +461,11 @@ test('the ack arrives once the switch is accepted, before it settles', async () 
     const statusMid = await c.wait(m => m.t === 'status' && m.id === inst.id && m.modelSwitch);
     assert.deepEqual(statusMid.modelSwitch, sw);
     assert.equal(statusMid.rewriteBlocksPrompts, true, 'the claim emit carries the hold');
+    release();
     const statusEnd = await c.wait(m => m.t === 'status' && m.id === inst.id && m.modelSwitch === null && m.model === B);
     assert.equal(statusEnd.rewriteBlocksPrompts, false, 'the settling frame lifts the hold');
     await settled(inst);
-  } finally { await c.close(); }
+  } finally { release(); await c.close(); }
 });
 
 test('a crash inside the grace window re-resumes on the old model with its effort and record', async () => {
@@ -515,7 +534,7 @@ test('when the re-resume also fails the session is left crashed and recorded on 
 test('a Terminate during the grace window is a stop: cancelled, not failed, and not re-resumed', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 5000;
+  inst._relaunchGraceMs = 60_000; // the kill ends the wait
   await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
   await inGrace(inst);
   const launches = launcher.count;
@@ -542,7 +561,7 @@ test('a Terminate during the grace window is a stop: cancelled, not failed, and 
 test('a prompt during the switch is refused on every surface and never delivered', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 600;
+  const release = holdConfirmation(inst);
   const gap = [];
   // The process-less gap: the old process's exit, before the relaunch spawns.
   const onStatus = (s) => {
@@ -573,10 +592,11 @@ test('a prompt during the switch is refused on every surface and never delivered
     const mcpGrace = await sendPrompt({ sessionId: inst.sessionId, text: 'grace' }, { instances });
     assert.equal(mcpGrace.code, 'SESSION_SWITCHING_MODEL');
     assert.ok(inst.transition.switchPair, 'still inside the switch — the refusals above were not after it');
+    release();
     await settled(inst);
     assert.deepEqual(ringOf(inst).filter(e => e.kind === 'user_echo').map(e => e.text), ['hello'],
       'only the seeded turn\'s replayed prompt — none of the refused ones reached the CLI');
-  } finally { inst.off('status', onStatus); await c.close(); }
+  } finally { release(); inst.off('status', onStatus); await c.close(); }
 });
 
 test('a normal conducted worker survives a switch as itself', async () => {
@@ -702,7 +722,7 @@ test('an identity Claude session still switches live through set_model — no re
 test('a failure to RECORD a confirmed switch is not a failed switch: the session stays on the new model, divider and all', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 300;
+  const release = holdConfirmation(inst);
   const warnings = [];
   const realWarn = console.warn;
   await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
@@ -718,6 +738,7 @@ test('a failure to RECORD a confirmed switch is not a failed switch: the session
   });
   console.warn = (...a) => { warnings.push(a.join(' ')); };
   try {
+    release();
     await settled(inst);
   } finally {
     console.warn = realWarn;
@@ -740,7 +761,7 @@ test('a failure to RECORD a confirmed switch is not a failed switch: the session
 test('during confirmation no context reading measured on the old model is reported', async () => {
   const inst = await spawnSub();
   await seedTurnWithUsage(inst);
-  inst._relaunchGraceMs = 400;
+  const release = holdConfirmation(inst);
   const c = await wsClient(wsUrl);
   try {
     await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
@@ -751,9 +772,10 @@ test('during confirmation no context reading measured on the old model is report
     c.send({ t: 'subscribe', id: inst.id });
     const snap = await c.wait(m => m.t === 'snapshot' && m.id === inst.id);
     assert.equal(snap.lastContextUsage, null, 'a late joiner is not seeded with it either');
+    release();
     await settled(inst);
     assert.equal(inst.summary().contextTokens, null);
-  } finally { await c.close(); }
+  } finally { release(); await c.close(); }
 });
 
 test('a failed switch re-resumes on the old model WITH its own context reading', async () => {
@@ -769,13 +791,15 @@ test('a failed switch re-resumes on the old model WITH its own context reading',
 test('a crash after confirmation, before the switch settles, is an ordinary crash: exit cause and launch_failed', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 30;
+  const release = holdConfirmation(inst);
   launcher.plan.push({ hold: true });
   await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
   await inGrace(inst);
   // Holding the store lock parks the confirmation's ledger write, so the window
   // between "confirmed" and "settled" stays open until the crash has landed.
+  // Confirmation is released only once the lock is held.
   await withLock(sessionsFile(), async () => {
+    release();
     await waitFor(() => inst.transition.exitIgnored === false);
     assert.ok(inst.transition.switchPair, 'fixture check: confirmed but not yet settled');
     launcher.ctl.last.crash('late boom');
@@ -833,12 +857,14 @@ test('a REST respawn during the switch\'s process-less gap is refused 409', asyn
 test('a conductor reading the session mid-switch sees the confirmed model, not the unconfirmed target', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 400;
-  await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
-  await inGrace(inst);
-  assert.equal(inst.summary().model, B, 'premise: the summary already names the target');
-  const during = (await describeSession({ sessionId: inst.sessionId }, { instances })).text().text;
-  assert.match(during, /model ollama\/alpha:cloud/);
+  const release = holdConfirmation(inst);
+  try {
+    await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
+    await inGrace(inst);
+    assert.equal(inst.summary().model, B, 'premise: the summary already names the target');
+    const during = (await describeSession({ sessionId: inst.sessionId }, { instances })).text().text;
+    assert.match(during, /model ollama\/alpha:cloud/);
+  } finally { release(); }
   await settled(inst);
   const after = (await describeSession({ sessionId: inst.sessionId }, { instances })).text().text;
   assert.match(after, /model ollama\/beta:cloud/);
@@ -847,12 +873,14 @@ test('a conductor reading the session mid-switch sees the confirmed model, not t
 test('Change effort during the grace window is refused and leaves the effort alone', async () => {
   const inst = await spawnSub();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 400;
-  await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
-  await inGrace(inst);
-  assert.throws(() => inst.setEffort('max'), e => e.statusCode === 409 && /switching model/.test(e.message));
-  assert.equal(inst.effort, 'low');
-  assert.equal(inst.status, 'idle', 'no /effort turn was started');
+  const release = holdConfirmation(inst);
+  try {
+    await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
+    await inGrace(inst);
+    assert.throws(() => inst.setEffort('max'), e => e.statusCode === 409 && /switching model/.test(e.message));
+    assert.equal(inst.effort, 'low');
+    assert.equal(inst.status, 'idle', 'no /effort turn was started');
+  } finally { release(); }
   await settled(inst);
   assert.equal(inst.effort, 'low');
 });
@@ -865,6 +893,7 @@ test('a crash after confirmation but before the switch settles does not wake the
     conducted: true, callerInstanceId: conductor.id });
   await waitFor(() => worker.status === 'idle');
   worker._relaunchGraceMs = 30;
+  const release = holdConfirmation(worker);
   await seedTurn(worker);
   launcher.plan.push({ hold: true });
   const exits = [];
@@ -875,6 +904,7 @@ test('a crash after confirmation but before the switch settles does not wake the
     await worker.switchModel({ model: B, backend: 'ollama', effort: 'low' });
     await inGrace(worker);
     await withLock(sessionsFile(), async () => {
+      release(); // only once the lock is held
       await waitFor(() => worker.transition.exitIgnored === false);
       launcher.ctl.last.crash('late boom');
       await waitFor(() => worker.status === 'crashed');
@@ -884,7 +914,7 @@ test('a crash after confirmation but before the switch settles does not wake the
     });
     await settled(worker);
     assert.ok(instances.exitCauseFor(worker.sessionId), 'the exit cause is still recorded');
-  } finally { hub.onTargetExit = realOnTargetExit; }
+  } finally { release(); hub.onTargetExit = realOnTargetExit; }
 });
 
 test('a relaunch that cannot resume records no anchor, even when the segment file has a uuid\'d line', async () => {
@@ -961,7 +991,7 @@ for (const [name, plan, act] of [
   test(`a normal session whose switch ends with no process — ${name} — is archived and dropped`, async () => {
     const inst = await spawnSub({ persistent: false });
     await seedTurn(inst);
-    inst._relaunchGraceMs = name.startsWith('a Terminate') ? 5000 : 30;
+    inst._relaunchGraceMs = name.startsWith('a Terminate') ? 60_000 : 30;
     launcher.plan.push(...plan);
     await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
     await act(inst);
@@ -1247,17 +1277,19 @@ test('a failed cross switch\'s divider and ledger entry name both backends', asy
 test('mid cross switch the summary names both backends, and a conductor sees the pair the session is still on', async () => {
   const inst = await spawnClaude();
   await seedTurn(inst);
-  inst._relaunchGraceMs = 400;
-  await inst.switchModel({ model: A, backend: 'ollama', effort: 'low' });
-  await waitFor(() => inst.proc && inst.status === 'idle' && inst.transition.switchPair && inst.model === A);
-  assert.deepEqual(inst.summary().modelSwitch, { from: HAIKU, to: A, fromBackend: 'claude', toBackend: 'ollama' });
-  assert.equal(inst.summary().backend, 'ollama', 'premise: the summary already names the target backend');
-  const during = (await describeSession({ sessionId: inst.sessionId }, { instances })).text().text;
-  assert.match(during, /model claude\/claude-haiku-4-5\b/);
-  const refused = await sendPrompt({ sessionId: inst.sessionId, text: 'x' }, { instances });
-  assert.equal(refused.code, 'SESSION_SWITCHING_MODEL');
-  assert.deepEqual([refused.fromBackend, refused.toBackend], ['claude', 'ollama']);
-  assert.match(refused.reason, /switch model claude-haiku-4-5 on claude → alpha:cloud on ollama;/);
+  const release = holdConfirmation(inst);
+  try {
+    await inst.switchModel({ model: A, backend: 'ollama', effort: 'low' });
+    await waitFor(() => inst.proc && inst.status === 'idle' && inst.transition.switchPair && inst.model === A);
+    assert.deepEqual(inst.summary().modelSwitch, { from: HAIKU, to: A, fromBackend: 'claude', toBackend: 'ollama' });
+    assert.equal(inst.summary().backend, 'ollama', 'premise: the summary already names the target backend');
+    const during = (await describeSession({ sessionId: inst.sessionId }, { instances })).text().text;
+    assert.match(during, /model claude\/claude-haiku-4-5\b/);
+    const refused = await sendPrompt({ sessionId: inst.sessionId, text: 'x' }, { instances });
+    assert.equal(refused.code, 'SESSION_SWITCHING_MODEL');
+    assert.deepEqual([refused.fromBackend, refused.toBackend], ['claude', 'ollama']);
+    assert.match(refused.reason, /switch model claude-haiku-4-5 on claude → alpha:cloud on ollama;/);
+  } finally { release(); }
   await settled(inst);
   const after = (await describeSession({ sessionId: inst.sessionId }, { instances })).text().text;
   assert.match(after, /model ollama\/alpha:cloud/);
@@ -1395,11 +1427,13 @@ async function spawnModelLess() {
 
 test('a model-less session\'s cross switch labels its from side, persisted and shown, and its divider survives replay', async () => {
   const inst = await spawnModelLess();
-  inst._relaunchGraceMs = 300;
-  await inst.switchModel({ model: A, backend: 'ollama', effort: 'low' });
-  assert.deepEqual(inst.summary().modelSwitch, { from: ACCOUNT_DEFAULT, to: A, fromBackend: 'claude', toBackend: 'ollama' });
-  const refused = await sendPrompt({ sessionId: inst.sessionId, text: 'x' }, { instances });
-  assert.equal(refused.from, ACCOUNT_DEFAULT);
+  const release = holdConfirmation(inst);
+  try {
+    await inst.switchModel({ model: A, backend: 'ollama', effort: 'low' });
+    assert.deepEqual(inst.summary().modelSwitch, { from: ACCOUNT_DEFAULT, to: A, fromBackend: 'claude', toBackend: 'ollama' });
+    const refused = await sendPrompt({ sessionId: inst.sessionId, text: 'x' }, { instances });
+    assert.equal(refused.from, ACCOUNT_DEFAULT);
+  } finally { release(); }
   await settled(inst);
   assert.deepEqual([inst.backend, inst.model], ['ollama', A], 'the restart itself is unaffected');
   const ledger = await getModelSwitchesForSegment(inst.backingSessionId);
