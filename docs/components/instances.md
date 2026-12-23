@@ -128,6 +128,8 @@ The caller stops the process, closes the remote shells and emits `list_changed`.
 | `wakeWaits` | a prune; a renewal armed or clearing: a turn's end must not wake an owner yet |
 | `wakeOwed` | a respawn, any replacement, a fork, or a renewal armed or clearing: the session is not gone for good |
 | `renewing` | a renewal in any phase |
+| `clearing` | a renewal whose `/clear` is under way: its turn must not be interrupted |
+| `heldForRestart` | a respawn, any replacement, or a renewal clearing or reseeding: a cc restart waits for it |
 | `switchPair` | the pair of the model switch under way, until it ends |
 | `unconfirmedFrom` | the model and backend a model switch is leaving, until it is confirmed |
 | `leaving` | the removal mark below |
