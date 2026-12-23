@@ -18,7 +18,7 @@ import { localPlace } from '../src/projects.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { addCustomModel } from '../src/appSettings.ts';
 import { DEFAULT_SUBSCRIBE_TIMEOUT_MS } from '../src/idleSubscriptions.ts';
-import { WAKE_CALLBACK_MARKER } from '../shared/wakeCallback.ts';
+import { WAKE_CALLBACK_MARKER, parseWakeCallback } from '../shared/wakeCallback.ts';
 
 const userLine = (uuid, text) => ({ type: 'user', uuid, message: { role: 'user', content: text } });
 const reply = (uuid, text) => ({ type: 'assistant', uuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } });
@@ -459,6 +459,38 @@ async function namesRemovedWorker(t, { building }) {
 
 test('18: a held wake for a removed worker names its sessionId', (t) => namesRemovedWorker(t, { building: false }));
 test('19: a requeued wake for a removed worker names its sessionId', (t) => namesRemovedWorker(t, { building: true }));
+
+// Invariant: a removed worker resumed under its sessionId is judged by that
+// live session — a held wake is marked stale while it is mid-turn, and not while
+// it is idle.
+for (const [label, busy] of [['23: busy', true], ['24: idle', false]]) {
+  test(`${label}: a held wake for a removed worker that was resumed`, async (t) => {
+    const r = await boot(t);
+    const { c, w } = await r.pair();
+    const sid = w.sessionId;
+    const g = await r.gap(c, r.rewind);
+    await r.finish(w);
+    await r.ok(r.remove(w));
+    const resumed = await r.instances.create({ project: 'p', resume: sid, mode: 'bypassPermissions', persistent: true });
+    await waitFor(() => resumed.status === 'idle' && resumed.proc);
+    assert.equal(resumed.sessionId, sid, 'premise: the same session');
+    assert.notEqual(resumed.id, w.id, 'premise: a new instance');
+    if (busy) {
+      await resumed.prompt('again');
+      assert.equal(resumed.status, 'turn', 'premise: mid-turn');
+    }
+    g.open();
+    await r.ok(g.done);
+    const wake = parseWakeCallback(await r.deliveredOnce(c));
+    if (busy) {
+      assert.match(wake.summary, /no longer idle/);
+      assert.equal(wake.body, '', 'partial output is not folded in as the result');
+    } else {
+      assert.doesNotMatch(wake.summary, /no longer idle/);
+      assert.notEqual(wake.body, '', 'folded');
+    }
+  });
+}
 
 // Invariant: an operation ending while the session still waits leaves the held
 // wake alone, so a renewal decline still rides it.

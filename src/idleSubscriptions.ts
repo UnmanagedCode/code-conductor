@@ -1058,8 +1058,10 @@ export class IdleSubscriptionHub {
     this._deferredWakes.delete(callerInstanceId);
     for (const p of pending) {
       // The worker may have gone busy again while the wake waited — say so
-      // rather than let a "finished its turn" stub misreport it.
-      const target = this.manager.byId.get(p.targetInstanceId);
+      // rather than let a "finished its turn" stub misreport it. A removed
+      // worker may be live again under its sessionId.
+      const sid = p.opts?.heldSessionId;
+      const target = this.manager.byId.get(p.targetInstanceId) ?? (sid ? this.manager.liveForSession(sid) : null);
       const stale = target != null && target.status === 'turn';
       this.deliver(callerInstanceId, p.targetInstanceId, { ...p.opts, note: p.note, stale });
     }
