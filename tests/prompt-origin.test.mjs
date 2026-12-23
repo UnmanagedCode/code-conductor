@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { promptOrigin, isPinEligible, isInjectedUserTurn } from '../shared/promptOrigin.ts';
 import { classifyUserTurn } from '../src/awaitingUser.ts';
-import { buildWakeStub, markPlainStub } from '../shared/wakeCallback.ts';
+import { buildWakeMessage, buildWakeStub, markPlainStub } from '../shared/wakeCallback.ts';
 import { buildIdleRenewNudge } from '../shared/idleRenewNudge.ts';
 import { buildRenewSeed } from '../shared/renewSeed.ts';
 import { formatUserQuestionAnswers, isQuestionAnswerShape } from '../shared/userQuestionAnswers.ts';
@@ -37,6 +37,8 @@ const WAKE = {
   'wake stub with a note (stale / declined-renewal path)':
     buildWakeStub({ targetSessionId: 'abcd1234', payloadText: 'worker output', note: 'Renewal declined.' }),
   'plain wake stub (heartbeat / interrupted / mid-turn)': markPlainStub('session abcd1234 did NOT finish'),
+  'mid-turn message, sender in its turn': buildWakeMessage({ targetSessionId: 'abcd1234', message: 'please look', turnOver: false }),
+  'mid-turn message, turn over': buildWakeMessage({ targetSessionId: 'abcd1234', message: 'please look', turnOver: true }),
 };
 const REBASE = {
   'rebase brief, dirty': buildRebasePrompt(META, 'dirty'),

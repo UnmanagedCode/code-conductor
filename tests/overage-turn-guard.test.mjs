@@ -23,6 +23,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { quiesceHub } from './hubQuiesce.mjs';
 import { setOnOverageAction } from '../src/appSettings.ts';
 import { installUsageSeamTripwire, assertUsageSeamInjected, assertUsageSeamsInstalled } from './overageUsageSeam.mjs';
 
@@ -289,6 +290,30 @@ test('G-T4 the guard severs the wake onTurnStart just re-armed', async () => {
     'no wake stub reached the conductor');
   assert.equal((await stdinOf(c.transcript)).length, cLinesBefore,
     'and nothing new was written to its stdin');
+});
+
+// Invariant: a conductor stopped for overage is started by nothing its worker
+// says. The worker is still in the turn the stop is cutting, and spawn ownership
+// survives the stop, so only the severed wake tells the two apart; the worker is
+// told its conductor cannot be reached.
+test('a worker\'s message to an overage-stopped conductor is refused and starts no turn', async () => {
+  await boot('stop-resume');
+  const c = await createInst({}, 'gm-cond');
+  const w = await createInst({ conducted: true, callerInstanceId: c.inst.id }, 'gm-work');
+  await warm(c.inst);
+  await c.inst.prompt('STAY');
+  await w.inst.prompt('WARM');
+  await waitFor(() => w.inst.status === 'idle');
+  await w.inst.prompt('STAY');
+  assert.equal(instances._idleHub.ownersOf(w.inst.id).includes(c.inst.id), true, 'precondition: owned');
+  trip();
+  assert.equal(w.inst.status, 'turn', 'precondition: the sender is still in its turn');
+  const before = userLinesIn(await stdinOf(c.transcript)).length;
+  assert.equal((await instances.notifyOwners(w.inst.sessionId, 'news')).code, 'CONDUCTOR_UNREACHABLE');
+  await waitFor(() => c.inst.status === 'idle' && w.inst.status === 'idle', { timeout: 10000 });
+  await quiesceHub(instances._idleHub);
+  assert.equal(c.inst.status, 'idle');
+  assert.equal(userLinesIn(await stdinOf(c.transcript)).length, before, 'nothing was written to the conductor');
 });
 
 // ── Each term of `_overageGate().active` gets its own killer ───────────────

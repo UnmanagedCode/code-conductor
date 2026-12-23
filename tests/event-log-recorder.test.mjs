@@ -138,6 +138,21 @@ test('a wake is recorded only when it reached a conductor: subject = the worker,
   ]);
 });
 
+// Invariant: a session's own message is a wake row marked `message: true`; a
+// report carries no such field, and nothing beyond the known fields is copied,
+// so the text cannot reach the log.
+test('a message wake is recorded with message:true and never its text', async () => {
+  const r = await rig();
+  const at = { callerSessionId: 'c1', callerProject: CONDUCT_PROJECT_NAME, heartbeat: false };
+  r.fire('wake_delivered', { ...at, targetSessionId: 'w1', message: true, text: 'secret words' });
+  r.fire('wake_delivered', { ...at, targetSessionId: 'w2' });
+  await r.drain(2);
+  assert.deepEqual(await r.rows(), [
+    { kind: 'wake', actor: SYS, subject: 'w1', recipient: 'c1', message: true },
+    { kind: 'wake', actor: SYS, subject: 'w2', recipient: 'c1' },
+  ]);
+});
+
 test('a conductor\'s launch writes its enforcement BIRTH right after the start, only while the log holds no level for it', async () => {
   const r = await rig();
   r.fire('session_launched', launched('c1', conductor, { playbookEnforcement: 'enforce' }));

@@ -492,6 +492,21 @@ for (const [label, busy] of [['23: busy', true], ['24: idle', false]]) {
   });
 }
 
+// Invariant: a worker's own mid-turn message survives its conductor's
+// replacement: it is reported as held and written once, whole, to the new process.
+test('25: a message sent in a rewind\'s gap reaches the new process once', async (t) => {
+  const r = await boot(t);
+  const { c, w } = await r.pair();
+  const g = await r.gap(c, r.rewind);
+  assert.deepEqual(await r.instances.notifyOwners(w.sessionId, 'found the cause'), { delivered: 0, held: 1 });
+  await r.kept(c);
+  g.open();
+  await r.ok(g.done);
+  const wake = parseWakeCallback(await r.deliveredOnce(c));
+  assert.equal(wake.kind, 'message');
+  assert.equal(wake.body, 'found the cause');
+});
+
 // Invariant: an operation ending while the session still waits leaves the held
 // wake alone, so a renewal decline still rides it.
 test('20: forks ending during a respawn keep the decline note on the held wake', async (t) => {

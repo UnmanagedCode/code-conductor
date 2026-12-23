@@ -64,12 +64,13 @@ export function attachSessionRecorder(
     });
   });
 
-  instances.on('wake_delivered', ({ callerSessionId, callerProject, targetSessionId, heartbeat }) => {
+  instances.on('wake_delivered', ({ callerSessionId, callerProject, targetSessionId, heartbeat, message }) => {
     // Only a conductor's wakes — what keeps `recipient` a conductor.
     if (!isConductorInstance({ project: callerProject })) return;
     void record({
       kind: 'wake', actor: SYSTEM, subject: targetSessionId, recipient: callerSessionId,
       ...(heartbeat ? { heartbeat: true as const } : {}),
+      ...(message ? { message: true as const } : {}),
     });
   });
 

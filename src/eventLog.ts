@@ -66,7 +66,7 @@ export interface SessionRow extends Envelope {
   cause?: SessionExitCause | ResumeCause | 'fork';
 }
 export interface TurnRow extends Envelope { kind: 'turn'; event: 'start' | 'end'; stopReason?: string }
-export interface WakeRow extends Envelope { kind: 'wake'; recipient: string; heartbeat?: true }
+export interface WakeRow extends Envelope { kind: 'wake'; recipient: string; heartbeat?: true; message?: true }
 export interface ConfigRow extends Envelope { kind: 'config'; key: 'enforcement'; from?: string; to: string }
 
 export type EventRow = CallRow | SessionRow | TurnRow | WakeRow | ConfigRow;

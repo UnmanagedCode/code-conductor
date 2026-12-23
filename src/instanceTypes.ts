@@ -33,6 +33,7 @@ import type { LineageSource } from './lineagePager.ts';
 import type { HumanPromptQuote } from './promptAuthor.ts';
 import type { PristineTracker } from './pristine.ts';
 import type { Actor, ResumeCause } from './eventLog.ts';
+import type { NotifyResult } from './idleSubscriptions.ts';
 import type { InstanceSummary, InstanceListRow, ModelSwitchState } from '../shared/wireRows.ts';
 import type { ResetSnapshotPayload } from '../shared/wsFrames.ts';
 import type { Usage } from '../shared/usage.ts';
@@ -302,12 +303,14 @@ export interface SubtreeRow {
 }
 
 // IdleSubscriptionHub.deliver() -> the playbook gate: a wake stub reached `callerSessionId`
-// about `targetSessionId`. `heartbeat` is a "did NOT finish" timeout wake.
+// about `targetSessionId`. `heartbeat` is a "did NOT finish" timeout wake; `message`
+// is the target's own mid-turn message, not a report about it.
 export interface WakeDelivered {
   callerSessionId: string;
   callerProject: string;
   targetSessionId: string;
   heartbeat: boolean;
+  message?: true;
 }
 
 // The manager's relays of an Instance's lifecycle, consumed by the event-log
@@ -450,6 +453,7 @@ export interface InstanceManagerLike {
   respawn(id: string, opts?: { actor?: Actor }): Promise<InstanceLike>;
   noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): void;
   setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean };
+  notifyOwners(senderSessionId: string, message: string): Promise<NotifyResult>;
   disarmIdleSilently(callerSessionId: string, targetInstanceId: string): void;
   armSessionRenew(instanceId: string, opts: { summary: string; followUp?: string | null }): void;
   requestSessionRenew(instanceId: string, opts: { followUp?: string | null; requestedBy?: string | null }): { requested: boolean; rerequested: boolean };

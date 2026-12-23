@@ -88,7 +88,7 @@ import { firstPromptHead, sessionLabel } from '../shared/promptPreview.ts';
 import { parseRenewSeed } from '../shared/renewSeed.ts';
 import { reconstructTasks } from './taskReconstruct.ts';
 import { buildArchive, currentSegmentScope } from './eventArchive.ts';
-import { IdleSubscriptionHub, PARKED_BACKSTOP_MS } from './idleSubscriptions.ts';
+import { IdleSubscriptionHub, PARKED_BACKSTOP_MS, type NotifyResult } from './idleSubscriptions.ts';
 import { reconcileBackgroundJobs, jobWaiters, type BackgroundJob } from './backgroundJobs.ts';
 import { OverageResumeController } from './overageResume.ts';
 import { UsageOverageMonitor } from './usageOverageMonitor.ts';
@@ -4103,6 +4103,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   }
   setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean } {
     return this._idleHub.setIdleTimeout(callerSessionId, targetSessionId, timeoutMs);
+  }
+  notifyOwners(senderSessionId: string, message: string): Promise<NotifyResult> {
+    return this._idleHub.notifyOwners(senderSessionId, message);
   }
   // Caller-scoped: only the interrupter's own wake is dropped. See the hub.
   disarmIdleSilently(callerSessionId: string, targetInstanceId: string): void {

@@ -1,4 +1,7 @@
-// Shared (server + client) marker format for the idle-wake stub.
+// Shared (server + client) marker format for the texts cc wakes a conductor
+// with: the idle-wake stubs, and a session's own mid-turn message
+// (notify_conductor). Both open with WAKE_CALLBACK_MARKER, so every reader that
+// asks only "did cc inject this" (shared/promptOrigin.ts) needs one check.
 //
 // When a worker finishes a turn while its conductor is idle, the
 // orchestrator folds the worker's recent-message content (the SAME payload a
@@ -13,6 +16,8 @@
 // web/src/conversation/model.ts (parse), mirroring shared/userQuestionAnswers.ts's cross-boundary sharing.
 
 export const WAKE_CALLBACK_MARKER: string = '[[cc:wake-callback]]';
+// Directly after WAKE_CALLBACK_MARKER on a mid-turn message, and on nothing else.
+export const WAKE_MESSAGE_TAG: string = '[[cc:wake-message]]';
 // Separates the always-visible summary line from the collapsible folded payload.
 export const WAKE_BODY_SEP: string = '\n[[cc:wake-body]]\n';
 
@@ -57,12 +62,48 @@ export function markPlainStub(summary: string): string {
   return `${WAKE_CALLBACK_MARKER}${summary}`;
 }
 
-// Parse a user-echo text into { summary, body } when it is a wake-callback stub,
-// else null. A stub without the body separator degrades to summary-only.
-export function parseWakeCallback(text: unknown): { summary: string; body: string } | null {
+// Ends a mid-turn message's one-paragraph summary; everything after it is the
+// message.
+const MESSAGE_BREAK = '\n\n';
+
+// Build the text that carries a session's own mid-turn message (notify_conductor)
+// to its conductor. The message is verbatim and last, and carries no
+// WAKE_BODY_SEP: that separator means "finished result". `turnOver` is whether
+// the sender's turn had ended by the time this was sent. The summary must stay
+// one paragraph (parseWakeCallback splits at the first blank line) and must not
+// use the phrases a conductor tells the other stubs by.
+export function buildWakeMessage({ targetSessionId, message, turnOver }: {
+  targetSessionId: string;
+  message: string;
+  turnOver: boolean;
+}): string {
+  const summary = `Worker \`${targetSessionId}\` sent you this message mid-turn with notify_conductor. ` + (turnOver
+    ? 'That turn has since ended; its end is reported separately.'
+    : 'It is still working: this is not its turn end, which wakes you separately.');
+  return `${WAKE_CALLBACK_MARKER}${WAKE_MESSAGE_TAG}${summary}${MESSAGE_BREAK}${message}`;
+}
+
+export interface ParsedWake {
+  // `report`: cc's own report about a session. `message`: the session's words.
+  kind: 'report' | 'message';
+  summary: string;
+  body: string;
+}
+
+// Parse a user-echo text when cc woke a conductor with it, else null. A text
+// without its separator — a body-less stub, or a head cut inside the summary —
+// degrades to summary-only.
+export function parseWakeCallback(text: unknown): ParsedWake | null {
   if (typeof text !== 'string' || !text.startsWith(WAKE_CALLBACK_MARKER)) return null;
   const rest = text.slice(WAKE_CALLBACK_MARKER.length);
-  const idx = rest.indexOf(WAKE_BODY_SEP);
-  if (idx === -1) return { summary: rest, body: '' };
-  return { summary: rest.slice(0, idx), body: rest.slice(idx + WAKE_BODY_SEP.length) };
+  // A message may itself contain WAKE_BODY_SEP, so that is never its split.
+  return rest.startsWith(WAKE_MESSAGE_TAG)
+    ? { kind: 'message', ...splitAt(rest.slice(WAKE_MESSAGE_TAG.length), MESSAGE_BREAK) }
+    : { kind: 'report', ...splitAt(rest, WAKE_BODY_SEP) };
+}
+
+function splitAt(text: string, sep: string): { summary: string; body: string } {
+  const idx = text.indexOf(sep);
+  if (idx === -1) return { summary: text, body: '' };
+  return { summary: text.slice(0, idx), body: text.slice(idx + sep.length) };
 }

@@ -15,7 +15,7 @@ import path from 'node:path';
 
 import { renderSessions, renderSession } from '../src/mcp/readRenderers.ts';
 import { readFirstPrompt } from '../src/projects.ts';
-import { buildWakeStub, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
+import { buildWakeMessage, buildWakeStub, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import { readablePrompt } from '../shared/promptPreview.ts';
 import { backgroundJobsNote } from '../src/backgroundJobs.ts';
 import { buildForwardFrame, FORWARD_FRAME_HEADER } from '../shared/forwardFrame.ts';
@@ -95,6 +95,28 @@ test('a wake-callback first prompt renders as Wake: <summary>, never the [[cc: m
     live: `title —   first Wake: Worker \`${WORKER}\` finished its turn. Its recent output is folded …`,
     inactive: `Wake: Worker \`${WORKER}\` finishe…`,
   });
+});
+
+// Invariant: a mid-turn message as a first prompt is labelled by its summary, and
+// neither of its two markers shows.
+test('a mid-turn message first prompt renders as Wake: <summary>, never a [[cc: marker', async t => {
+  await expectOnEverySurface(t, [userTurn(buildWakeMessage({ targetSessionId: WORKER, message: 'Found it.', turnOver: false }))], {
+    live: `title —   first Wake: Worker \`${WORKER}\` sent you this message mid-turn with notify_cond…`,
+    inactive: `Wake: Worker \`${WORKER}\` sent yo…`,
+  });
+});
+
+// Invariant: that holds wherever the stored head was cut, before or after the
+// summary's end; the message itself is never part of the label.
+test('a mid-turn message head cut anywhere past its markers reads as its summary', () => {
+  const text = buildWakeMessage({ targetSessionId: WORKER, message: 'Found it.', turnOver: true });
+  const summary = text.slice(text.indexOf('Worker'), text.indexOf('\n\n'));
+  for (const cut of [120, 200, text.length]) {
+    const label = readablePrompt(text.slice(0, cut));
+    assert.ok(`Wake: ${summary}`.startsWith(label), label);
+    assert.ok(label.startsWith('Wake: Worker'), label);
+  }
+  assert.equal(readablePrompt(text), `Wake: ${summary}`);
 });
 
 // The store cut never reaches a wake stub's body separator: for every stub
