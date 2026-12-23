@@ -708,17 +708,23 @@ test('a failure to RECORD a confirmed switch is not a failed switch: the session
   await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
   await inGrace(inst);
   // The store becomes unwritable for the confirmation's ledger write: a
-  // directory where sessions.json was makes the strict in-lock read fail.
+  // directory where sessions.json was makes the strict in-lock read fail. Both
+  // swaps run under the store lock: an unlocked one can interleave with a late
+  // write, which would put the file back between the two calls.
   const file = sessionsFile();
-  await fs.rename(file, `${file}.aside`);
-  await fs.mkdir(file);
+  await withLock(file, async () => {
+    await fs.rename(file, `${file}.aside`);
+    await fs.mkdir(file);
+  });
   console.warn = (...a) => { warnings.push(a.join(' ')); };
   try {
     await settled(inst);
   } finally {
     console.warn = realWarn;
-    await fs.rmdir(file);
-    await fs.rename(`${file}.aside`, file);
+    await withLock(file, async () => {
+      await fs.rmdir(file);
+      await fs.rename(`${file}.aside`, file);
+    });
   }
   assert.equal(inst.model, B);
   assert.equal(inst.effort, 'low');

@@ -99,6 +99,23 @@ function holdNext(inst, method) {
   return { open, entered: entered.opened };
 }
 
+// Like holdNext, but the real call runs first: what it started is up while its
+// caller is still waiting on it.
+function holdAfter(inst, method) {
+  const { open, opened } = gate();
+  const entered = gate();
+  const orig = inst[method];
+  inst[method] = async function held(...args) {
+    inst[method] = orig;
+    const result = await orig.apply(inst, args);
+    entered.open();
+    await opened;
+    return result;
+  };
+  unhook.push(open);
+  return { open, entered: entered.opened };
+}
+
 const settled = (p) => p.then((value) => ({ value }), (error) => ({ error }));
 
 // Each operation: the method its hold sits on, how it is started, and whether a
@@ -338,3 +355,45 @@ for (const [name, start] of REWRITES) {
     await resuming;
   });
 }
+
+// Invariant: a run tree with a worker that has no process only because it is
+// being relaunched is not finished.
+test('a tree is not quiescent while a worker in it is relaunching', async () => {
+  const root = await spawned();
+  await root.prompt('go');
+  await waitFor(() => root.status === 'idle' && (root.summary().liveTurnEnds ?? 0) >= 1);
+  const { inst } = await resumed();
+  instances.noteDispatch(root.sessionId, inst.sessionId, 600_000);
+  assert.equal(instances.isTreeQuiescent(root.id), true, 'premise: nothing under way');
+  const held = holdNext(inst, 'launch');
+  launcher.plan.push({ hold: true });
+  const running = settled(inst.rewindToUserMessage(1, 'p2'));
+  await held.entered;
+  assert.equal(inst.proc, null, 'premise: the old process is gone');
+  assert.match(inst.status, /^(exited|crashed)$/, 'premise: and the worker reads dead');
+  assert.equal(instances.isTreeQuiescent(root.id), false);
+  held.open();
+  assert.equal((await running).error, undefined);
+  await waitFor(() => instances.isTreeQuiescent(root.id));
+});
+
+// Invariant: a CLI that dies while its respawn is still under way is a death the
+// respawn expects: the owner is not woken for it, and its wake stays armed.
+test('a crash during a respawn\'s launch does not wake the owner', async () => {
+  const { inst } = await resumed();
+  const sent = await owned(inst);
+  await inst.kill({ graceMs: 50 });
+  launcher.plan.push({ hold: true });
+  const held = holdAfter(inst, 'launch');
+  const respawning = settled(instances.respawn(inst.id));
+  await held.entered;
+  launcher.ctl.last.crash('boom');
+  await waitFor(() => !inst.proc);
+  await quiesceHub(instances._idleHub);
+  assert.equal(sent.length, 0, sent.join('\n---\n'));
+  held.open();
+  await respawning;
+  await quiesceHub(instances._idleHub);
+  assert.equal(sent.length, 0, sent.join('\n---\n'));
+  assert.ok(instances._idleHub.hasArmedWake(inst.id), 'the wake is still owed');
+});
