@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { bootServer, api, freshProjectsRoot, rmrf, registerLocalProject, waitFor } from './helpers.mjs';
-import { git, seedRepo, referenceLaunch } from './remoteSystem.mjs';
+import { disposeAndAwaitProviders, git, seedRepo, referenceLaunch } from './remoteSystem.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { createWorktree } from '../src/worktrees.ts';
 import { adoptProject } from '../src/projects.ts';
@@ -313,10 +313,11 @@ describe('POST /api/exec with remoteSystems off', () => {
   // nothing) — while `local` still runs.
   test('direct form: a non-local system is 501 before any provider launches; local still runs', async () => {
     const record = path.join(scratch, 'wire.jsonl');
-    await addSystem({ id: 'recbox', label: 'rec', launch: ['node', RECORDING, '--record', record] });
+    const pids = path.join(scratch, 'providers.pids');
+    await addSystem({ id: 'recbox', label: 'rec', launch: ['node', RECORDING, '--record', record, '--pids', pids] });
     // Registration verifies the provider by launching it once; that probe's
     // transcript is not the request's.
-    disposeSystemHandles();
+    await disposeAndAwaitProviders(pids);
     await fs.rm(record, { force: true });
     const r = await exec({ system: 'recbox', cwd: '/', argv: ['true'] });
     assert.equal(r.status, 501);

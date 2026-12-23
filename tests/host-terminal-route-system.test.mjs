@@ -12,7 +12,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { bootServer, freshProjectsRoot, rmrf } from './helpers.mjs';
-import { flakyLaunch, seedRepo } from './remoteSystem.mjs';
+import { disposeAndAwaitProviders, flakyLaunch, seedRepo } from './remoteSystem.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { adoptProject } from '../src/projects.ts';
 import { addSystem } from '../src/appSettings.ts';
@@ -175,12 +175,13 @@ describe('GET /api/terminal with remoteSystems off', () => {
   // the project comes first, as on POST /api/exec.)
   test('a non-local system is 501 SYSTEMS_UNAVAILABLE; by system, before any provider launches', async () => {
     const record = path.join(root, 'wire.jsonl');
-    await addSystem({ id: 'recbox', label: 'rec', launch: ['node', RECORDING, '--record', record] });
+    const pids = path.join(root, 'providers.pids');
+    await addSystem({ id: 'recbox', label: 'rec', launch: ['node', RECORDING, '--record', record, '--pids', pids] });
     const tree = await seedRepo(path.join(root, 'app'));
     assert.equal((await adoptProject('app', tree, { system: 'recbox' })).ok, true);
     // Registration and adoption launch the provider; their transcript is not
     // the request's.
-    disposeSystemHandles();
+    await disposeAndAwaitProviders(pids);
     await fs.rm(record, { force: true });
     const bySystem = await refused(ctx.baseUrl, { system: 'recbox', cwd: root, ...SIZE, argv: ['cat'] });
     assert.equal(bySystem.status, 501, JSON.stringify(bySystem.body));
