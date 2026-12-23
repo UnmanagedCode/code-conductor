@@ -1148,14 +1148,17 @@ test('a marked command is exact, and leaves nothing behind for the next one', as
     const together = await Promise.all(names.map((name) => run(commands[name].argv)));
     together.forEach((r, i) => check(names[i], r, 'at the same time'));
 
-    const long = marked('sh', '-c', 'printf out; printf err >&2; sleep 30');
-    await within(new Promise((resolve, reject) => {
+    const started = path.join(root, 'started');
+    const long = marked('sh', '-c', `printf out; printf err >&2; touch '${started}'; sleep 30`);
+    const ended = new Promise((_resolve, reject) => {
       conn.open(long.id, {
-        frame: (f) => { if (f.type === 'stdout' || f.type === 'stderr') resolve(); else reject(new Error(`ended ${f.type}`)); },
+        frame: (f) => { if (f.type === 'exit' || f.type === 'error') reject(new Error(`ended ${f.type} before it started`)); },
         down: reject,
       });
       conn.send(long);
-    }), 10_000, 'the first output of the command to cancel');
+    });
+    await Promise.race([ended, waitFor(() => fs.access(started).then(() => true, () => false),
+      { timeout: 10_000, label: 'the command to cancel to create its started file' })]);
     conn.send({ type: 'close', id: long.id });
     conn.close(long.id);
     for (const name of ['B', 'C']) check(name, await run(commands[name].argv), 'after a cancelled one');
