@@ -1,7 +1,7 @@
 // cc's side of `listEntries` (docs/systems-protocol.md §6.1): which route
-// `lstat`, `readDir` and `readDirs` take, and what cc does with an answer it
-// cannot use. That both routes give the same results is
-// tests/systems-provider-parity.test.mjs's.
+// `lstat`, `readDir` and `readDirs` take, what each route carries, and what cc
+// does with an answer it cannot use. That both routes give the same results
+// for every other entry is tests/systems-provider-parity.test.mjs's.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,12 +67,45 @@ test('a provider not offering listEntries is sent the commands, and no such fram
   });
 });
 
-// PINS: what a command's text cannot carry — a tab in a `lstat` target, a time
-// before 1970 — is `EUNKNOWN` on both routes.
-test('both routes refuse the same entries', async () => {
+// PINS: `listEntries` carries a name and a symlink target holding a tab or a
+// newline exactly: `lstat` returns the target, `readDir` the name, as on disk.
+test('listEntries carries a tab or a newline in a name or a link target exactly', async () => {
   await withDir(async (dir) => {
-    const tab = path.join(dir, 'tab-link');
-    await fs.symlink('a\tb', tab);
+    await fs.writeFile(path.join(dir, 'n\tm'), '');
+    await fs.writeFile(path.join(dir, 'n\nm'), '');
+    await fs.symlink('a\tb', path.join(dir, 'tab-link'));
+    await fs.symlink('a\nb', path.join(dir, 'nl-link'));
+    await withSystem(['node', REFERENCE_PROVIDER], {}, async (sys) => {
+      assert.equal((await sys.lstat(path.join(dir, 'tab-link'))).target, 'a\tb');
+      assert.equal((await sys.lstat(path.join(dir, 'nl-link'))).target, 'a\nb');
+      const kids = await sys.readDir(dir);
+      assert.deepEqual(kids.map((c) => c.name).sort(), ['n\nm', 'n\tm', 'nl-link', 'tab-link'].sort());
+      assert.equal(kids.find((c) => c.name === 'tab-link').target, 'a\tb');
+      assert.equal(kids.find((c) => c.name === 'nl-link').target, 'a\nb');
+    });
+  });
+});
+
+// PINS: the commands cannot carry a tab in a link target, nor a tab or a newline
+// in a name, so on that route `lstat` and `readDir` fail `EUNKNOWN`.
+test('the commands refuse a tab in a link target, and a tab or a newline in a name', async () => {
+  await withDir(async (dir) => {
+    await fs.symlink('a\tb', path.join(dir, 'tab-link'));
+    const names = path.join(dir, 'names');
+    await fs.mkdir(names);
+    await fs.writeFile(path.join(names, 'n\tm'), '');
+    await fs.writeFile(path.join(names, 'n\nm'), '');
+    await withSystem(['node', REFERENCE_PROVIDER, '--no-list-entries'], {}, async (sys) => {
+      await assert.rejects(() => sys.lstat(path.join(dir, 'tab-link')), { code: 'EUNKNOWN' }, 'tab target');
+      await assert.rejects(() => sys.readDir(names), { code: 'EUNKNOWN' }, 'tab and newline names');
+    });
+  });
+});
+
+// PINS: a time before 1970 is `EUNKNOWN` on both routes, for `lstat` and
+// `readDirs` alike.
+test('both routes refuse a time before 1970', async () => {
+  await withDir(async (dir) => {
     const old = path.join(dir, 'old');
     await fs.writeFile(old, '');
     // A `Date`: a negative number means "now" to `utimes`.
@@ -80,7 +113,6 @@ test('both routes refuse the same entries', async () => {
     assert.ok((await fs.stat(old)).mtimeMs < 0, 'the premise: the file predates 1970');
     for (const flags of [[], ['--no-list-entries']]) {
       await withSystem(['node', REFERENCE_PROVIDER, ...flags], {}, async (sys) => {
-        await assert.rejects(() => sys.lstat(tab), { code: 'EUNKNOWN' }, `tab ${flags}`);
         await assert.rejects(() => sys.lstat(old), { code: 'EUNKNOWN' }, `old ${flags}`);
         await assert.rejects(() => sys.readDirs([{ path: old }]), { code: 'EUNKNOWN' }, `old ${flags}`);
       });

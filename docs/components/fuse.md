@@ -39,7 +39,7 @@ the **FUSE-union chroot**, MANDATORY for a remote-backed worker and refused by n
     | the listing has the exact name (it appeared since the session last looked) | proceeds as an overwrite | the listing |
     | the listing lacks it, the second stat finds nothing | `READY`, a new file | the listing, and the path as absent |
     | the listing lacks it, the second stat finds an entry | `REFUSED`/`EEXIST`, no fault, nothing changed on the remote | the listing, and the path as absent |
-    | the parent is one the remote will not list: `unreadable` with code `EACCES` (permission refused), `notdir`, or `over-fence` with a `source.list` that failed too (any failure; one name holding a tab or newline is enough) | proceeds as an overwrite: no evidence of a collision | no listing; the `FETCH`'s own stats of the parent and the path stand |
+    | the parent is one the remote will not list: `unreadable` with code `EACCES` (permission refused), `notdir`, or `over-fence` with a `source.list` that failed too (any failure; on the command route one name holding a tab or newline is enough) | proceeds as an overwrite: no evidence of a collision | no listing; the `FETCH`'s own stats of the parent and the path stand |
     | the parent is answered absent (`listed`, `children: null`): it went away during the check | proceeds as an overwrite, whose transfer then finds no file: `ABSENT`/`ENOENT` | as the row above |
     | the parent is `unreadable` with any other code (an I/O error, too many open files: `EUNKNOWN`), the second stat is `unreadable` with any code, or the whole call failed | `REFUSED`/`EIO`: cc could not find out | the path and the parent's listing are staled |
 

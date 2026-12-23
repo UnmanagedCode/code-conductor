@@ -1018,12 +1018,13 @@ export class ControlServer {
   // ANY OTHER FAILURE IS AN ERROR, not 'own': a listing that failed in passing
   // says nothing about the name, and proceeding would overwrite on a guess.
   //
-  // `readDirs` AND NOT `list`: it carries every name exactly (a tab or newline
-  // in one fails the whole of a `list`), it answers "cannot be listed" apart
-  // from "could not be asked", and it brings the second stat in the same call.
-  // ONLY AN OVER-FENCE PARENT is then asked through `list`, which has no fence;
-  // where that fails the create proceeds, since one odd name in the directory
-  // fails it and must not fail a create on a remote that tells names apart.
+  // `readDirs` AND NOT `list`: it carries every name exactly, it answers
+  // "cannot be listed" apart from "could not be asked", and it brings the second
+  // stat in the same call. On the command route a tab or newline in one name
+  // fails the whole of a `list`. ONLY AN OVER-FENCE PARENT is then asked through
+  // `list`, which has no fence; where that fails the create proceeds, since one
+  // odd name in the directory can fail it and must not fail a create on a remote
+  // that tells names apart.
   async #nameHolder(p: string): Promise<'own' | 'gone' | 'other' | SourceError> {
     const batch = this.#opts.source.readDirs;
     if (batch === undefined) return 'own';

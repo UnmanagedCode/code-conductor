@@ -476,29 +476,29 @@ for (const config of CAPABILITY_CONFIGS) {
     });
   });
 
-  test(`${tag} a filename containing a newline OR A TAB is an ERROR, never a silently dropped entry`, async () => {
+  test(`${tag} a filename containing a newline OR A TAB ${config.caps.listEntries ? 'is carried exactly' : 'is an ERROR, never a silently dropped entry'}`, async () => {
     await withSystem(config.flags, async (sys, root) => {
-      // TWO DIRECTIONS, because the widened `-printf` is parsed by FIELD COUNT:
-      // a newline gives too few fields and a tab gives too many, and a guard
-      // that checked only one bound would let the other through as a
-      // MISATTRIBUTED entry — a name read as a mode, silently.
-      // THREE SHAPES, because the field count alone has a hole. A name whose
-      // LAST character is a newline emits a well-formed six-field record plus
-      // an EMPTY line, so the count check passes and the entry came back named
-      // `trailing` — COLLIDING with the real sibling of that name below. A
-      // silent mis-naming, not a dropped entry, in the exact class the rule
-      // exists for.
+      // Each name sits beside the sibling a trailing newline would be mistaken
+      // FOR: `trailing\n` next to `trailing` is a collision if either is misnamed.
       for (const bad of ['two\nlines', 'two\ttabs', 'trailing\n']) {
         const dir = path.join(root, `weird-${Buffer.from(bad).toString('hex')}`);
+        const sibling = bad.replace(/[\n\t]/g, '');
         await fs.mkdir(dir);
         await fs.writeFile(path.join(dir, 'plain'), 'x');
-        // The sibling a trailing newline would be mistaken FOR. Its presence is
-        // what makes the mis-naming a collision rather than a curiosity.
-        await fs.writeFile(path.join(dir, bad.replace(/[\n\t]/g, '')), 'x');
+        await fs.writeFile(path.join(dir, sibling), 'x');
         await fs.writeFile(path.join(dir, bad), 'x');
-        await assert.rejects(() => sys.readDir(dir),
-          (e) => expectCode(e, 'EUNKNOWN', `a listing cc cannot parse (${JSON.stringify(bad)})`),
-          'a listing that quietly drops an entry is indistinguishable from one that does not have it');
+        if (config.caps.listEntries) {
+          // The listEntries route carries every name as its bytes are.
+          assert.deepEqual((await sys.readDir(dir)).map((e) => e.name).sort(),
+            ['plain', sibling, bad].sort(), `every name comes back (${JSON.stringify(bad)})`);
+        } else {
+          // The command route's text cannot carry them: a tab gives too many
+          // fields and a newline too few, and a trailing newline a well-formed
+          // record plus an empty line. Each is refused, never a mis-named entry.
+          await assert.rejects(() => sys.readDir(dir),
+            (e) => expectCode(e, 'EUNKNOWN', `a listing cc cannot parse (${JSON.stringify(bad)})`),
+            'a listing that quietly drops or renames an entry is indistinguishable from one that does not have it');
+        }
       }
     });
   });

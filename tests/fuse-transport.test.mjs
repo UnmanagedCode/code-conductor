@@ -101,9 +101,9 @@ async function frames(log) {
   return out;
 }
 
-async function withSource(fn, { log } = {}) {
+async function withSource(fn, { log, flags } = {}) {
   const box = await fs.realpath(await mkdtemp('cc-transport-'));
-  const sys = handle({ log });
+  const sys = handle({ log, flags });
   try { return await fn(systemSource(sys), box, sys); }
   finally { sys.dispose(); }
 }
@@ -160,22 +160,31 @@ describe('systemSource — the remote source over a real System handle', () => {
     });
   });
 
-  // PINS: an unparseable listing line is an ERROR, never a skipped entry — a
-  // listing that quietly drops an entry is indistinguishable from one that does
-  // not have it. BOTH BOUNDS, because the guard is a field count.
-  // DIES UNDER: `if (fields.length !== 6) continue`; a one-sided bound.
-  test('T3 — a name containing a tab or a newline is a refusal, not a dropped entry', async () => {
-    await withSource(async (src, box) => {
-      for (const bad of ['two\ttabs', 'two\nlines']) {
-        const dir = path.join(box, `weird-${bad.length}-${bad.charCodeAt(3)}`);
-        await fs.mkdir(dir);
-        await fs.writeFile(path.join(dir, 'plain'), 'x');
-        await fs.writeFile(path.join(dir, bad), 'x');
-        const got = await src.list(dir);
-        assert.ok(isSourceError(got), `${JSON.stringify(bad)} was not refused: ${JSON.stringify(got)}`);
-        assert.match(got.error, /EUNKNOWN/);
-      }
-    });
+  // PINS: a name holding a tab or a newline is listed under its exact bytes on
+  // the listEntries route, and on the command route an unparseable listing line
+  // is an ERROR, never a skipped entry — a listing that quietly drops an entry
+  // is indistinguishable from one that does not have it. BOTH BOUNDS on the
+  // command route, because its guard is a field count.
+  // DIES UNDER: `if (fields.length !== 6) continue`; a one-sided bound; a
+  // listEntries route that drops or renames a name.
+  test('T3 — a name with a tab or a newline is listed exactly on listEntries, and refused on the commands', async () => {
+    for (const { flags, carried } of [{ flags: undefined, carried: true }, { flags: ['--no-list-entries'], carried: false }]) {
+      await withSource(async (src, box) => {
+        for (const bad of ['two\ttabs', 'two\nlines']) {
+          const dir = path.join(box, `weird-${bad.length}-${bad.charCodeAt(3)}`);
+          await fs.mkdir(dir);
+          await fs.writeFile(path.join(dir, 'plain'), 'x');
+          await fs.writeFile(path.join(dir, bad), 'x');
+          const got = await src.list(dir);
+          if (carried) {
+            assert.deepEqual(got.map((c) => c.name).sort(), ['plain', bad].sort(), `${JSON.stringify(bad)} on listEntries`);
+          } else {
+            assert.ok(isSourceError(got), `${JSON.stringify(bad)} was not refused: ${JSON.stringify(got)}`);
+            assert.match(got.error, /EUNKNOWN/);
+          }
+        }
+      }, { flags });
+    }
   });
 
   // PINS: a listing of N children is ONE round trip and carries every field
