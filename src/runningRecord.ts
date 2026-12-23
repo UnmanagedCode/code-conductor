@@ -163,6 +163,9 @@ export function createRunningRecorder({
       instances.on('status', onChange);
       instances.on('list_changed', onChange);
       instances.on('subscription_changed', onChange);
+      // The end of a respawn, replacement or renewal can change what is listed
+      // with no status frame.
+      instances.on('transition_settled', onChange);
       flush();
     },
     pause() {
@@ -182,6 +185,7 @@ export function createRunningRecorder({
         instances.off('status', onChange);
         instances.off('list_changed', onChange);
         instances.off('subscription_changed', onChange);
+        instances.off('transition_settled', onChange);
       }
       state = 'stopped';
       cancel();

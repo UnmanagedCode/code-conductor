@@ -74,6 +74,38 @@ test('the record holds the manifest\'s facts for the same live state', async () 
   }
 });
 
+// Invariant: a respawn that fails before its CLI starts leaves no entry in the
+// record, with no further event: the session was stopped, and the next boot must
+// not restore it.
+test('a respawn that fails before spawn() drops out of the record when it ends', async () => {
+  await api(ctx.baseUrl, 'POST', '/api/projects', { name: 'rec' });
+  const stopped = await createWithScenario(BASIC, { project: 'rec', persistent: true });
+  const other = await createWithScenario(BASIC, { project: 'rec' });
+  await stopped.kill({ graceMs: 500 });
+  const recorder = createRunningRecorder({ instances, platform: hostPlatform, log: QUIET, debounceMs: 10 });
+  recorder.start();
+  const listed = () => recordInstances().map((e) => e.sessionId);
+  let fail;
+  const held = new Promise((_, reject) => { fail = reject; });
+  // A step of launch() ahead of spawn().
+  stopped._hydrateAwaitingUser = () => held;
+  try {
+    assert.deepEqual(listed(), [other.sessionId], 'premise: a stopped session is not listed');
+    const respawning = instances.respawn(stopped.id);
+    respawning.catch(() => {});
+    // Another session's status frame makes the recorder write mid-respawn.
+    other.setAutoApprovePlan(true);
+    await waitFor(() => listed().includes(stopped.sessionId));
+    fail(new Error('launch failed'));
+    await assert.rejects(respawning, /launch failed/);
+    await waitFor(() => !listed().includes(stopped.sessionId));
+    assert.deepEqual(listed(), [other.sessionId]);
+  } finally {
+    delete stopped._hydrateAwaitingUser;
+    recorder.stop();
+  }
+});
+
 // A manager stand-in whose live set the test edits by hand, with an
 // EventEmitter-shaped subscription surface.
 function fakeManager() {
@@ -154,6 +186,7 @@ test('debounced, change-only, pausable, atomic writes', async () => {
   recorder.pause();
   mgr.byId.set('i2', fakeInst(2));
   mgr.emit('status');
+  mgr.emit('transition_settled');
   assert.equal(timers.pending(), 0, 'paused: nothing is scheduled');
   await timers.runAll();
   assert.equal(writes.length, 2, 'paused: no write');
@@ -165,6 +198,7 @@ test('debounced, change-only, pausable, atomic writes', async () => {
   assert.equal(mgr.listenerCount(), 0, 'stop unsubscribes');
   mgr.byId.delete('i1');
   mgr.emit('status');
+  mgr.emit('transition_settled');
   assert.equal(timers.pending(), 0, 'stopped: nothing is scheduled');
   await timers.runAll();
   assert.equal(writes.length, 3, 'stopped: no write');
