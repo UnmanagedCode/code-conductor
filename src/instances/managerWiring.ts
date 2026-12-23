@@ -21,6 +21,8 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
   // The Instance signals (rather than self-handles) an overage trip — central
   // routing lives on the manager where the idle-wake graph is reachable.
   inst.on('overage', (info: { resetsAt: number | null }) => this._handleOverageTrip(inst, info));
+  // The resume claim is the manager's; the session's transition asks for it.
+  inst._resumeClaimed = (sessionId) => this._resumingPublicIds.has(sessionId);
   // Live GLOBAL-overage gate, injected as a small callback (not a manager ref).
   // active ⇒ this session must queue every non-internal send. SAFETY RAIL: only
   // engages when the window is active in stop-resume mode AND there is a valid
@@ -86,7 +88,7 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
       this._armAutoResume(inst);
     }
     // Stopped mid-turn and dead before idle: no deadline was ever armed, so nothing else ends this pause.
-    if (inst.persistent && !inst.proc && !inst._exitSuppressed &&
+    if (inst.persistent && !inst.proc && !inst.transition.dropWaits &&
         inst.autoStoppedForOverage && inst.autoResumeAt === null) {
       this._cancelAutoResume(inst.id);
     }
@@ -97,11 +99,11 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
     // exit/crash so the sidebar doesn't pile up dim ghost rows the user
     // would have to delete by hand. `inst.persistent` is read at event
     // time, so a session made persistent via /persist survives this path.
-    // `_exitSuppressed` is also checked here (not just in _handleExit's archive call) — a rewind's
+    // `dropWaits` is also checked here (not just in _handleExit's archive call) — a rewind's
     // kill-then-respawn passes through this same exited/crashed transition, and
     // without the guard the instance would vanish from byId before the respawn
     // lands, even though it was never archived on disk.
-    if (!inst.persistent && !inst.proc && !inst._exitSuppressed &&
+    if (!inst.persistent && !inst.proc && !inst.transition.dropWaits &&
         (summary.status === 'exited' || summary.status === 'crashed') &&
         this.byId.has(id)) {
       this._forget(inst);
@@ -117,12 +119,15 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
   // the cause has to outlive the instance, and the purge would clear the armed
   // wakes without waking anyone. A null cause (a commanded exit) clears the
   // entry, so an earlier crash's cause can never describe a later death. No
-  // wake inside a relaunch, whose own turn or rotation still owes it.
+  // wake inside a relaunch, whose own turn or rotation still owes it; a
+  // confirmed switch that then ends with no process sends it (`exit_wake`).
+  const wakeExited = (cause: ExitCause): void => {
+    this._idleHub.onTargetExit(inst.id, { sessionId: inst.sessionId, code: cause.code, signal: cause.signal });
+  };
+  inst.on('exit_wake', wakeExited);
   inst.on('exit_cause', (cause: ExitCause | null) => {
     if (inst.sessionId) this._noteExitCause(inst.sessionId, cause);
-    if (cause && !inst.relaunching) {
-      this._idleHub.onTargetExit(inst.id, { sessionId: inst.sessionId, code: cause.code, signal: cause.signal });
-    }
+    if (cause && !inst.transition.deathExpected) wakeExited(cause);
     // After the EXITED wake: purging first would let the hub consume it as a finished turn.
     this._sessionRenew.purge(inst.id);
   });

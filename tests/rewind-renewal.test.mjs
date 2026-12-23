@@ -8,6 +8,7 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -247,24 +248,24 @@ async function assertRefusalChangesNothing({ inst, publicId, ids }, body, { stat
   assert.ok(inst.proc === proc, 'the process was not killed');
 }
 
-test('a refused undo changes nothing: a held _mutating claim is refused 409', async () => {
+test('a refused undo changes nothing: a held rewrite claim is refused 409', async () => {
     const { P, N, segments } = managedChain('h');
     const { inst, publicId } = await resumeChain(segments);
-    inst._mutating = 'fork';
+    const release = hold(inst, 'fork');
     try {
       await assertRefusalChangesNothing({ inst, publicId, ids: [P, N] }, { boundary: N },
         { status: 409, error: /another rewind\/fork\/prune is in progress/ });
-      assert.equal(inst._mutating, 'fork', 'the other claim is left alone');
-    } finally { inst._mutating = null; }
+      assert.equal(inst.transition.blockedBy('rewind'), 'fork', 'the other claim is left alone');
+    } finally { release(); }
 });
 
 test('a refused undo changes nothing: a rotation in flight is refused 409 SESSION_ROTATING', async () => {
     const { P, N, segments } = managedChain('r');
     const { inst, publicId } = await resumeChain(segments);
-    inst.beginRenewal();
+    const release = hold(inst, 'renewal');
     try {
       await assertRefusalChangesNothing({ inst, publicId, ids: [P, N] }, { boundary: N }, { status: 409, code: 'SESSION_ROTATING' });
-    } finally { inst.endRenewal(); }
+    } finally { release(); }
 });
 
 test('a refused undo changes nothing: a bad or mixed body is refused 400', async () => {
@@ -326,8 +327,8 @@ test('a failure before the record write leaves P byte-identical and relaunches t
   assert.deepEqual(await ledger(publicId), ledgerBefore, 'the model-switch ledger is untouched');
   await waitFor(() => inst.status === 'idle' && inst.proc);
   assert.equal(inst.backingSessionId, N, 'the post segment runs again');
-  assert.equal(inst._mutating, null);
-  assert.equal(inst.relaunching, false);
+  assert.equal(inst.transition.blockedBy('rewind'), null);
+  assert.equal(inst.transition.comingBack, false);
 });
 
 test('a relaunch failure after the undo reports 500 with the undone state kept', async () => {
@@ -342,8 +343,8 @@ test('a relaunch failure after the undo reports 500 with the undone state kept',
   assert.equal(existsSync(sessionFilePath(place(), N)), false);
   assert.equal(inst.backingSessionId, P);
   assert.equal(inst.proc, null, 'nothing left running');
-  assert.equal(inst.relaunching, false, 'the window is closed');
-  assert.equal(inst._mutating, null, 'the claim is released');
+  assert.equal(inst.transition.comingBack, false, 'the window is closed');
+  assert.equal(inst.transition.blockedBy('rewind'), null, 'the claim is released');
 });
 
 test('the undo logs session exit + resume with cause rewind', async () => {

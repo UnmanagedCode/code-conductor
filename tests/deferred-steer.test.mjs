@@ -10,6 +10,7 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -238,7 +239,7 @@ test('a steer whose delivery FAILS is annotated, rejects its caller, and settles
   const unhandled = captureUnhandled();
   const call = inst.queueSteerAfterStop('DOOMED');
   await waitFor(() => inst.steerPending, { timeout: 2_000 });
-  inst._mutating = 'rewind';
+  const release = hold(inst, 'rewind');
   inject(inst, turnEnd());                       // natural end → flush → prompt() refuses
 
   await assert.rejects(() => call, /being rewritten/);
@@ -248,7 +249,7 @@ test('a steer whose delivery FAILS is annotated, rejects its caller, and settles
   assert.ok(evs.some(e => e.kind === 'system' && e.subtype === 'steer_settled'));
   await settleUnhandled();
   assert.deepEqual(unhandled.map(e => e.message), []);
-  inst._mutating = null;
+  release();
 });
 
 // ── the replay invariant the note must not break ────────────────────────────

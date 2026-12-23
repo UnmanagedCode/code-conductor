@@ -7,6 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -452,13 +453,13 @@ test('a normal source killed mid-fork does not corrupt the copy, and archives on
   } finally { await ctx.close(); }
 });
 
-// ── the `_mutating` interlock, now owned by Instance.forkAtUserMessage ────
+// ── the rewrite interlock, owned by Instance.forkAtUserMessage ────
 // Fork reads a jsonl a concurrent rewind/prune may be rewriting, so it claims
 // the same flag those two do. These three pin the guard sequence surviving on
 // the instance rather than the route: refuse while the flag is held, release it
 // on the way out, and refuse a session that has no jsonl to read yet.
 
-test('fork refuses 409 while another rewrite holds the _mutating flag', async () => {
+test('fork refuses 409 while another rewrite holds the session', async () => {
   const ctx = await bootServer({ scenarioPath: SCENARIO });
   try {
     const sid = 'fffffff8-2222-3333-4444-555555555555';
@@ -478,14 +479,14 @@ test('fork refuses 409 while another rewrite holds the _mutating flag', async ()
     await waitFor(() => ctx.instances.get(id).status === 'idle' && ctx.instances.get(id).backingSessionId);
 
     // Stand in for a rewind/prune mid-flight on the same instance.
-    ctx.instances.get(id)._mutating = 'rewind';
+    hold(ctx.instances.get(id), 'rewind');
     const fk = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, { userMessageIndex: 0, text: 'first' });
     assert.equal(fk.status, 409);
     assert.match(fk.body.error, /another rewind\/fork\/prune is in progress/);
   } finally { await ctx.close(); }
 });
 
-test('a successful fork releases the _mutating flag', async () => {
+test('a successful fork releases its hold', async () => {
   const ctx = await bootServer({ scenarioPath: SCENARIO });
   try {
     const sid = 'fffffff9-2222-3333-4444-555555555555';
@@ -510,7 +511,7 @@ test('a successful fork releases the _mutating flag', async () => {
 
     const fk = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, { userMessageIndex: 1, text: 'second' });
     assert.equal(fk.status, 201);
-    assert.equal(ctx.instances.get(id)._mutating, null,
+    assert.equal(ctx.instances.get(id).transition.blockedBy('rewind'), null,
       'the finally released the flag, so a second fork is not locked out');
 
     // Proof the release is real and not just observably-false: fork again.
@@ -801,23 +802,23 @@ test('a half-anchored fork body is refused 400', async () => {
   } finally { await ctx.close(); }
 });
 
-test('an anchorless fork refuses 409 while another rewrite holds _mutating, and a successful one releases it', async () => {
+test('an anchorless fork refuses 409 while another rewrite holds the session, and a successful one releases it', async () => {
   const ctx = await bootServer({ scenarioPath: SCENARIO });
   try {
     const sid = 'ffffff10-2222-3333-4444-555555555555';
     const { id } = await resumeSeeded(ctx, 'forkwholebusy', sid, SEED_LINES);
     const inst = ctx.instances.get(id);
 
-    inst._mutating = 'rewind';
+    const release = hold(inst, 'rewind');
     const busy = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(busy.status, 409);
     assert.match(busy.body.error, /another rewind\/fork\/prune is in progress/);
-    assert.equal(inst._mutating, 'rewind', 'a refusal leaves the other rewrite\'s claim alone');
-    inst._mutating = null;
+    assert.equal(inst.transition.blockedBy('rewind'), 'rewind', 'a refusal leaves the other rewrite\'s claim alone');
+    release();
 
     const ok = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(ok.status, 201);
-    assert.equal(inst._mutating, null, 'the finally released the flag');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the finally released the flag');
     const again = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(again.status, 201, 'the release is real: a second fork succeeds');
   } finally { await ctx.close(); }
@@ -834,7 +835,7 @@ test('an anchorless fork before the first turn is refused 400', async () => {
     const fk = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, {});
     assert.equal(fk.status, 400);
     assert.match(fk.body.error, /has not yet received a turn/);
-    assert.equal(ctx.instances.get(id)._mutating, null, 'a refusal before the claim holds no flag');
+    assert.equal(ctx.instances.get(id).transition.blockedBy('rewind'), null, 'a refusal before the claim holds no flag');
   } finally { await ctx.close(); }
 });
 
@@ -967,7 +968,7 @@ test('a request that was the segment\'s first prompt refuses 400 nothing to fork
     assert.equal(fk.status, 400, JSON.stringify(fk.body));
     assert.match(fk.body.error, /nothing before this prompt to fork from/);
     assert.deepEqual((await fs.readdir(dir)).sort(), files, 'nothing was written');
-    assert.equal(inst._mutating, null, 'the claim is released');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the claim is released');
   } finally { await ctx.close(); }
 });
 
@@ -983,7 +984,7 @@ test('a boundary fork whose pre segment is gone refuses 409 PRE_RENEWAL_GONE', a
     const fk = await forkBoundary(ctx, inst, N);
     assert.equal(fk.status, 409, JSON.stringify(fk.body));
     assert.equal(fk.body.code, PRE_RENEWAL_GONE);
-    assert.equal(inst._mutating, null);
+    assert.equal(inst.transition.blockedBy('rewind'), null);
   } finally { await ctx.close(); }
 });
 

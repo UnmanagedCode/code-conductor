@@ -1,7 +1,6 @@
-// Instance's model-switch restart and the relaunch window it shares with
-// rewind and prune: the live Claude switch and the restart dispatcher, the
-// restart's checks, run and rollback, the window's open and close, the segment
-// relaunch and its confirmation. Each function runs as the instance
+// Instance's model-switch restart and the relaunch steps it shares with rewind
+// and prune: the live Claude switch and the restart dispatcher, the restart's
+// checks, run and rollback, the segment relaunch and its confirmation. Each function runs as the instance
 // (`this: Instance`); the class keeps a same-name one-line delegate for each.
 // setEffort, _assertBetweenTurns and _wipeForResume stay on Instance.
 import { randomUUID } from 'node:crypto';
@@ -17,6 +16,8 @@ import { resolveBackendLaunch, resolveClaudeBin } from '../claudeLauncher.ts';
 import { resolveOnPath } from '../systems/fuse/tierTable.ts';
 import type { Platform } from '../platform/index.ts';
 import { httpError } from '../httpError.ts';
+import type { SwitchHold } from '../sessionTransition.ts';
+import { rewriteRefusedError } from '../sessionTransition.ts';
 
 // `code` of the error a relaunch that was never confirmed rejects with.
 export const RELAUNCH_FAILED = 'RELAUNCH_FAILED';
@@ -118,13 +119,11 @@ export async function switchModel(this: Instance, { model, backend, effort }: { 
   return this._beginRestartSwitch({ model, backend, effort });
 }
 
-// Every check runs and `_mutating` is claimed with no await in between (fork's
-// discipline), so two frames cannot both start a restart.
+// Every check runs and the switch's hold is claimed with no await in between
+// (fork's discipline), so two frames cannot both start a restart.
 export function _beginRestartSwitch(this: Instance, { model, backend, effort }: { model: string; backend: string; effort: string | null }): { restart: boolean } {
-  this._assertNoRotationInFlight();
-  if (this._mutating) {
-    throw httpError(409, 'another rewind/fork/prune/model switch is in progress');
-  }
+  const held = this.transition.blockedBy('model-switch');
+  if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork/prune/model switch is in progress');
   if (!this.proc) throw httpError(409, 'not running');
   const busy = (why: string): Error => httpError(409, `cannot switch model ${why} — switching restarts the session`,
     { code: 'SESSION_BUSY' });
@@ -154,11 +153,11 @@ export function _beginRestartSwitch(this: Instance, { model, backend, effort }: 
   // rollback restores this.model itself, never this label.
   const from = this.model ?? ACCOUNT_DEFAULT_MODEL_LABEL;
   const fromBackend = this.backend;
-  this._modelSwitch = { from, to, fromBackend, toBackend: backend };
   this._modelSwitchFailure = null;
+  const sw = this.transition.beginSwitch({ from, to, fromBackend, toBackend: backend });
   // One status emit carrying both `modelSwitch` and the hold.
-  this._beginMutation('model_switch');
-  this._modelSwitchRun = this._runRestartSwitch({ from, to, fromBackend, toBackend: backend, effort });
+  this.emit('status', this.summary());
+  this._modelSwitchRun = this._runRestartSwitch({ from, to, fromBackend, toBackend: backend, effort }, sw);
   return { restart: true };
 }
 
@@ -169,7 +168,7 @@ export function _beginRestartSwitch(this: Instance, { model, backend, effort }: 
 // cold resume comes back on. On failure the session is resumed again on the
 // previous pair — it was idle and healthy there a moment ago — and the
 // record is rewritten to it. Never rejects.
-export async function _runRestartSwitch(this: Instance, { from, to, fromBackend, toBackend, effort }: ModelSwitchState & { effort: string | null }): Promise<void> {
+export async function _runRestartSwitch(this: Instance, { from, to, fromBackend, toBackend, effort }: ModelSwitchState & { effort: string | null }, sw: SwitchHold): Promise<void> {
   const prev = {
     backend: this.backend, model: this.model, effort: this.effort,
     contextWindowTokens: this.contextWindowTokens, acceptsMidTurnSteering: this.acceptsMidTurnSteering,
@@ -187,9 +186,6 @@ export async function _runRestartSwitch(this: Instance, { from, to, fromBackend,
     ...(error ? { error } : {}), ...(cancelled ? { cancelled } : {}), ...backends,
   });
   // Neither process's exit is an exit cause — that outcome is the switch's.
-  // The window's suppression ends at confirmation; `_relaunching` is held for
-  // the whole run (see the confirmation below).
-  this._beginRelaunch();
   // The process being replaced's terminal latch: spawn() swaps in a new one,
   // which is how the failure path tells "the relaunch was killed" (a user's
   // Terminate) from the `_killing` this run's own kill left behind.
@@ -264,12 +260,10 @@ export async function _runRestartSwitch(this: Instance, { from, to, fromBackend,
     }
     // Confirmed: the session runs on `to`. Nothing below can make the SWITCH
     // fail — a failure to record or announce it is logged, and the session
-    // stays on `to`. Only the exit suppression ends here, ahead of
-    // _endRelaunch: an exit from now on records its cause and `launch_failed`
-    // (both gate on it). `_relaunching` is held to `finally` with `_mutating`:
-    // until the switch settles, an exit must not wake the owner and a resume
-    // must not reclaim this instance.
-    this._exitSuppressed = false;
+    // stays on `to`. From here an exit records its cause and `launch_failed`,
+    // but the hold lasts to `finally`: until the switch settles, an exit must
+    // not wake the owner and a resume must not reclaim this instance.
+    sw.confirmed();
     const ok = entry(true, afterUuid);
     const confirmedButFailed = (what: string, err: unknown): void => {
       console.warn(`instances: model switch ${fromName} → ${toName} on ${this.sessionId} is confirmed, but ${what} failed: `
@@ -295,35 +289,9 @@ export async function _runRestartSwitch(this: Instance, { from, to, fromBackend,
     console.warn(`instances: model switch ${fromName} → ${toName} on ${this.sessionId} failed: ${error}`);
   } finally {
     await this._announceOverageDrop();
-    this._endMutation();
-    this._modelSwitch = null;
-    this._endRelaunch();
+    this._openPrompts(sw);
+    this._endReplacement(sw);
   }
-}
-
-// THE relaunch window, shared by rewind, prune and the restart model switch:
-// opened immediately before the kill, closed by _endRelaunch once the
-// relaunch is confirmed (_awaitRelaunchConfirmed) or abandoned. Inside it no
-// exit archives a normal session and no status emit (the kill's exit, the
-// attempt's own crash, launch()'s _hydrateAwaitingUser) drops it from the
-// manager — the manager's exit drop reads `_exitSuppressed`.
-export function _beginRelaunch(this: Instance): void {
-  this._exitSuppressed = true;
-  this._relaunching = true;
-}
-
-// Still suppressed ⇒ the relaunch was never confirmed, so any exit it ended in
-// was suppressed: archive a normal session left without a process here, as
-// its exit would have (the status emit then lets the manager drop it).
-export function _endRelaunch(this: Instance): void {
-  const suppressed = this._exitSuppressed;
-  this._exitSuppressed = false;
-  this._relaunching = false;
-  // A relaunch that ended with no process is the session's end (its dead
-  // statuses were held back by the window), so the chip goes with it.
-  if (!this.proc) this.contextChip.clear();
-  if (suppressed && !this.proc && !this.persistent) this.emit('exit_archive', this._retireOnExit());
-  this.emit('status', this.summary());
 }
 
 // Wipe and relaunch `segment` on the current this.model. A segment with no

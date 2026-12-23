@@ -1,5 +1,5 @@
-// The three states _goneForGood must NOT mistake for death: a rotation gap, and
-// the _relaunching / _mutating gaps. Each has a wake still owed on the far side.
+// The three states _goneForGood must NOT mistake for death: a prune's gap, a
+// respawn's and a transcript rewrite's. Each has a wake still owed on the far side.
 //
 // The one case a heartbeat DOES consume — a target gone for good — is in
 // tests/idle-wake-heartbeat.test.mjs.
@@ -10,6 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { api, waitFor, instForSession } from './helpers.mjs';
 import {
   setupIdleWake, callTool, spawnReady, spawnDriver, countUserEchoes, findStubFor,
@@ -41,8 +42,8 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
   await waitFor(() => instances._idleHub.hasArmedWake(worker.id));
 
   // Enter the gap: rotation open, subprocess gone — exactly pruneSession's
-  // `beginRotation` -> `kill` -> (transform) -> `launch` shape.
-  worker.beginRotation('prune');
+  // `beginPrune` -> `kill` -> (transform) -> `launch` shape.
+  const release = hold(worker, 'prune');
   await worker.kill();
   await waitFor(() => !worker.proc);
 
@@ -51,7 +52,7 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
     'a beat inside the gap reports, but must NOT retire a wake that is still owed');
   // …and the wake it kept is still deliverable: the rotation coming up idle is the
   // only wake point a prune will ever offer, and it finds the entry armed.
-  worker.endRotation({ ok: true, comesUpIdle: true });
+  release();
   instances.emit('event', { id: worker.id, ev: {
     kind: 'system', subtype: 'rotation_complete', data: { comesUpIdle: true },
   } });
@@ -60,13 +61,11 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
 });
 
 // The other two states `_goneForGood` must not mistake for death. Each is staged
-// the way the rotation-gap pin stages its own: set the flag the real operation
-// sets, kill the subprocess, let a beat land in the gap.
+// the way the rotation-gap pin stages its own: hold what the real operation
+// takes, kill the subprocess, let a beat land in the gap.
 for (const gap of [
-  { name: '_relaunching (rewind / respawn)', enter: (inst) => { inst._relaunching = true; },
-    leave: (inst) => { inst._relaunching = false; } },
-  { name: '_mutating (transcript rewrite)', enter: (inst) => { inst._mutating = 'rewind'; },
-    leave: (inst) => { inst._mutating = null; } },
+  { name: 'respawn', enter: (inst) => hold(inst, 'respawn') },
+  { name: 'transcript rewrite', enter: (inst) => hold(inst, 'rewind') },
 ]) {
   test(`a heartbeat inside the ${gap.name} gap does NOT retire`, async () => {
     await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
@@ -81,7 +80,7 @@ for (const gap of [
     await waitFor(() => worker.status === 'turn');
     await waitFor(() => instances._idleHub.hasArmedWake(worker.id));
 
-    gap.enter(worker);
+    const leave = gap.enter(worker);
     await worker.kill();
     await waitFor(() => !worker.proc);
 
@@ -90,7 +89,7 @@ for (const gap of [
       'the beat reports, but the wake is still owed once the relaunch lands');
     // …and once the gap closes with the process still gone, the SAME heartbeat
     // retires: the guard delays the retirement, it does not cancel it.
-    gap.leave(worker);
+    leave();
     const atGapEnd = beats();
     await waitFor(() => beats() > atGapEnd);
     assert.equal(instances._idleHub.hasArmedWake(worker.id), false,

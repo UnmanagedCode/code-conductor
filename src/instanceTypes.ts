@@ -17,6 +17,7 @@
 // The summary row itself (InstanceSummary) lives in shared/wireRows.ts and is
 // re-exported here.
 
+import type { RenewalHold, TransitionQuestions } from './sessionTransition.ts';
 import type { UiEvent, PromptAuthor } from '../shared/uiEvent.ts';
 import type { TaskRecord } from './taskReconstruct.ts';
 import type { TranscriptPlacement } from './projects.ts';
@@ -98,10 +99,6 @@ export interface CreateInstanceInput {
   actor?: Actor;
   launchCause?: 'restore' | 'fork';
 }
-
-// The destructive transcript rewrite holding an instance's `_mutating`.
-// `model_switch` is Instance.switchModel's restart, which claims the same slot.
-export type RewriteKind = 'rewind' | 'fork' | 'prune' | 'model_switch';
 
 export interface InstanceLike {
   readonly id: string;
@@ -188,26 +185,15 @@ export interface InstanceLike {
   reconstructActiveTasks(beforeSeq: number): Promise<TaskRecord[]>;
   consumePrefill(): string | null;
   clearContext(): void;
-  // Rotation window (a managed `/clear` renewal, or a prune). IdleSubscriptionHub
-  // defers the armed wake while `rotationPending`, and the two mechanisms refuse
-  // to interleave on it. See src/instances.ts for the comesUpIdle contract.
-  readonly rotationPending: boolean;
+  // What this session is going through (src/sessionTransition.ts).
+  readonly transition: TransitionQuestions;
   // Set when a commanded stop interrupted a busy turn: that turn's turn_end is
   // not a turn finishing.
   readonly _stopInterruptedTurn: boolean;
-  readonly rotationInFlight: 'renew' | 'prune' | null;
-  // Wider than rotationPending: covers the reseed window the rotation flag
-  // deliberately leaves open. Any destructive rewrite must check the union.
-  readonly renewalPending: boolean;
-  // A rewindToUserMessage/InstanceManager.respawn relaunch in flight — the
-  // liveness-only sibling of rotationPending, deliberately outside the
-  // renew/prune `_rotation` machinery (see src/instances.ts). Read by
-  // InstanceManager.isSessionLive only.
-  readonly relaunching: boolean;
-  beginRotation(reason: 'renew' | 'prune'): void;
-  endRotation(opts: { ok: boolean; comesUpIdle: boolean }): void;
-  beginRenewal(): void;
-  endRenewal(): void;
+  // A renewal's hold (src/sessionRenew.ts).
+  openRenewal(): RenewalHold;
+  // The renewal's `/clear` is done (`ok`) or abandoned: announce it.
+  renewalSettled(ok: boolean, comesUpIdle: boolean): void;
   signalRotationTurnLost(reason: 'renew' | 'prune'): void;
   // Await this instance's durable session-lineage writes, rethrowing the first
   // failure since the last flush (see src/instances.ts). SessionRenewController
@@ -234,7 +220,6 @@ export interface InstanceLike {
   // The WS "Change model" dispatcher: live for Claude→Claude, a restart onto
   // the target backend for every other pair.
   switchModel(opts: { model: string; backend: string; effort: string | null }): Promise<{ restart: boolean }>;
-  readonly modelSwitch: ModelSwitchState | null;
   // Synchronous on purpose: `/effort` is a CLI-LOCAL slash command written to
   // stdin, so there is no control_response to await. See src/instances.ts.
   setEffort(effort: string): string;
@@ -269,16 +254,9 @@ export interface InstanceLike {
   queueToolNudge(toolUseId: string, text: string): void;
   // Route surface: the three destructive session rewrites and debug mutation
   // (src/routes/instances.ts) and the hook-callback envelope
-  // (src/routes/instanceHooks.ts). `_mutating` names the rewrite
-  // fork/rewind/prune claim synchronously (any holder excludes the other two and
-  // a prune pre-check); `rewriteBlocksPrompts` is whether that holder makes
-  // prompt() refuse. Both stay on the contract for the MCP-side interlock,
-  // which reads them directly (src/mcp/handlers.ts).
+  // (src/routes/instanceHooks.ts).
   readonly debug: boolean;
   readonly debugDir: string | null;
-  _mutating: RewriteKind | null;
-  _beginMutation(kind: RewriteKind): void;
-  readonly rewriteBlocksPrompts: boolean;
   // `userMessageIndex` is the bubble's live ordinal, `expectedText` its text.
   rewindToUserMessage(userMessageIndex: number, expectedText: string): Promise<{ droppedText: string }>;
   // Fork at the Nth user prompt, leaving THIS session intact. Owns the whole

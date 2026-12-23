@@ -1,5 +1,5 @@
 // The relaunch window rewind and prune share with the restart model switch
-// (Instance._beginRelaunch → _awaitRelaunchConfirmed → _endRelaunch): from the
+// (hold → _awaitRelaunchConfirmed → Instance._endReplacement): from the
 // kill until the relaunched CLI is confirmed, an exit neither archives a normal
 // session nor drops it from the manager, and a relaunch that is never confirmed
 // reaches the caller as an error with nothing left running. Also pins the route
@@ -177,7 +177,7 @@ test('a persistent rewind whose relaunch dies at startup errors and leaves a res
   assert.equal(instances.get(inst.id), inst, 'still registered');
   assert.ok(['exited', 'crashed'].includes(inst.status), inst.status);
   assert.equal(inst.proc, null);
-  assert.equal(inst.relaunching, false, 'the window is closed');
+  assert.equal(inst.transition.comingBack, false, 'the window is closed');
   assert.equal(instances.isSessionLive(sid), false);
   const rs = await api(baseUrl, 'POST', `/api/instances/${inst.id}/respawn`);
   assert.equal(rs.status, 200, JSON.stringify(rs.body));

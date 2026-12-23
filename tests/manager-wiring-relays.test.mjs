@@ -32,7 +32,7 @@ async function spawnIdle() {
   return inst;
 }
 
-// Invariant: an Instance's `prompts_unblocked` (emitted by `_endMutation`)
+// Invariant: an Instance's `prompts_unblocked` (emitted by `_openPrompts`)
 // reaches the manager's idle hub for that instance's id, which flushes the
 // wake held while its rewrite made prompt() refuse.
 test('ending a mutation delivers the wake the hub held for that caller', async () => {
@@ -41,12 +41,13 @@ test('ending a mutation delivers the wake the hub held for that caller', async (
   caller.on('event', (ev) => { if (ev.kind === 'user_echo') echoes.push(ev.text); });
   const hub = instances._idleHub;
 
-  caller._beginMutation('prune');
-  assert.equal(caller.rewriteBlocksPrompts, true, 'premise: prompt() refuses during a prune');
+  const prune = caller.transition.beginPrune();
+  assert.equal(caller.transition.blockedBy('prompt') !== null, true, 'premise: prompt() refuses during a prune');
   hub.deliver(caller.id, 'w-gone', { exited: { sessionId: 'ws-gone', code: 1, signal: null } });
   assert.equal(hub._deferredWakes.get(caller.id)?.length, 1, 'premise: the wake is held, not sent');
 
-  caller._endMutation();
+  caller._openPrompts(prune);
+  prune.end();
   assert.equal(hub._deferredWakes.has(caller.id), false, 'the unblock flushed the hold');
   await waitFor(() => echoes.some((t) => t.includes('Worker `ws-gone` EXITED')));
 });

@@ -3,6 +3,7 @@
 // exactly-once consumption through the WS `prompt` frame.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
@@ -250,26 +251,25 @@ test('exit drops the chip; PUT after exit → 404', async () => {
 // Invariant: a dead status inside a relaunch window (rewind, prune, a restart
 // model switch) is not the session's end — the chip survives it; a relaunch that
 // ends with no process is the end, and drops it.
-test('a dead status while _relaunching keeps the chip; the window ending with no process drops it', async () => {
+test('a dead status inside a relaunch window keeps the chip; the window ending with no process drops it', async () => {
   await withSession(async ({ put, inst }) => {
     await put('sel', 'x');
-    inst._beginRelaunch();
+    const release = hold(inst, 'rewind-replacing');
     await inst.kill();
     await waitFor(() => inst.status === 'exited' || inst.status === 'crashed');
     assert.equal(inst.contextChip.get()?.title, 'sel', 'kept across the window');
-    inst._endRelaunch();
+    release();
     assert.equal(inst.contextChip.get(), null, 'dropped when the window ends with no process');
   });
 });
 
 // Invariant: a relaunch that succeeds keeps the chip — ending the window with a live process is not the
-// session's end, so _endRelaunch leaves the chip held and unchanged.
+// session's end, so it leaves the chip held and unchanged.
 test('ending a relaunch window with a live process keeps the chip', async () => {
   await withSession(async ({ put, inst }) => {
     const chip = (await put('sel', 'x')).body.chip;
     assert.ok(inst.proc, 'precondition: the process is live');
-    inst._beginRelaunch();
-    inst._endRelaunch();
+    hold(inst, 'rewind-replacing')();
     assert.ok(inst.proc, 'the process is still live');
     assert.deepEqual(inst.contextChip.get(), chip);
   });

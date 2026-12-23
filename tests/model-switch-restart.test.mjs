@@ -12,6 +12,7 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -132,7 +133,7 @@ async function seedTurnWithUsage(inst) {
     [TURN[0], { ...TURN[1], message: { ...TURN[1].message, usage: OLD_USAGE } }]);
 }
 // Inside the grace window: the relaunch on B is up and idle, the switch not yet confirmed.
-const inGrace = (inst) => waitFor(() => inst.proc && inst.status === 'idle' && inst.modelSwitch && inst.model === B);
+const inGrace = (inst) => waitFor(() => inst.proc && inst.status === 'idle' && inst.transition.switchPair && inst.model === B);
 
 async function frame(c, inst, tier, reqId) {
   c.send({ t: 'model', id: inst.id, tier, reqId });
@@ -219,7 +220,7 @@ test('a switch frame during a running turn is refused and kills nothing', async 
     assert.equal(inst.proc, proc, 'the running process was not killed');
     assert.equal(inst.model, A);
     assert.equal(inst.effort, 'high');
-    assert.equal(inst._mutating, null, 'nothing was claimed');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'nothing was claimed');
   } finally { await c.close(); }
 });
 
@@ -336,7 +337,7 @@ test('a model frame is refused, with nothing restarted, unless it names exactly 
         assert.match(ack.error, error);
         assert.equal(launcher.count, launches, 'no relaunch');
         assert.equal(inst.model, A);
-        assert.equal(inst._mutating, null);
+        assert.equal(inst.transition.blockedBy('rewind'), null);
       } finally { await c.close(); await inst.kill(); }
     });
   }
@@ -545,7 +546,7 @@ test('a prompt during the switch is refused on every surface and never delivered
   const gap = [];
   // The process-less gap: the old process's exit, before the relaunch spawns.
   const onStatus = (s) => {
-    if (inst.modelSwitch && !inst.proc && (s.status === 'exited' || s.status === 'crashed') && gap.length === 0) {
+    if (inst.transition.switchPair && !inst.proc && (s.status === 'exited' || s.status === 'crashed') && gap.length === 0) {
       gap.push(sendPrompt({ sessionId: inst.sessionId, text: 'gap' }, { instances }));
       gap.push(inst.prompt('gap').then(() => null, e => e));
     }
@@ -563,7 +564,7 @@ test('a prompt during the switch is refused on every surface and never delivered
     assert.equal(promptGap?.statusCode, 409);
 
     // The grace window: alive and idle on the unconfirmed model.
-    await waitFor(() => inst.proc && inst.status === 'idle' && inst.modelSwitch);
+    await waitFor(() => inst.proc && inst.status === 'idle' && inst.transition.switchPair);
     c.send({ t: 'prompt', id: inst.id, text: 'grace', reqId: 'p2' });
     const ack = await c.wait(m => m.t === 'ack' && m.reqId === 'p2');
     assert.equal(ack.ok, false);
@@ -571,7 +572,7 @@ test('a prompt during the switch is refused on every surface and never delivered
     await assert.rejects(inst.prompt('grace'), e => e.statusCode === 409 && /switching model/.test(e.message));
     const mcpGrace = await sendPrompt({ sessionId: inst.sessionId, text: 'grace' }, { instances });
     assert.equal(mcpGrace.code, 'SESSION_SWITCHING_MODEL');
-    assert.ok(inst.modelSwitch, 'still inside the switch — the refusals above were not after it');
+    assert.ok(inst.transition.switchPair, 'still inside the switch — the refusals above were not after it');
     await settled(inst);
     assert.deepEqual(ringOf(inst).filter(e => e.kind === 'user_echo').map(e => e.text), ['hello'],
       'only the seeded turn\'s replayed prompt — none of the refused ones reached the CLI');
@@ -675,7 +676,7 @@ test('the graceful-restart drain waits for an in-flight switch and manifests the
   await seedTurn(inst);
   inst._relaunchGraceMs = 300;
   await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
-  assert.ok(inst.modelSwitch);
+  assert.ok(inst.transition.switchPair);
   const entries = await drainToManifest({ server: null, wss: null, instances, log: QUIET, graceMs: 5000 });
   const entry = entries.find(e => e.sessionId === inst.sessionId);
   assert.ok(entry, 'the switching session is in the manifest');
@@ -707,17 +708,23 @@ test('a failure to RECORD a confirmed switch is not a failed switch: the session
   await inst.switchModel({ model: B, backend: 'ollama', effort: 'low' });
   await inGrace(inst);
   // The store becomes unwritable for the confirmation's ledger write: a
-  // directory where sessions.json was makes the strict in-lock read fail.
+  // directory where sessions.json was makes the strict in-lock read fail. Both
+  // swaps run under the store lock: an unlocked one can interleave with a late
+  // write, which would put the file back between the two calls.
   const file = sessionsFile();
-  await fs.rename(file, `${file}.aside`);
-  await fs.mkdir(file);
+  await withLock(file, async () => {
+    await fs.rename(file, `${file}.aside`);
+    await fs.mkdir(file);
+  });
   console.warn = (...a) => { warnings.push(a.join(' ')); };
   try {
     await settled(inst);
   } finally {
     console.warn = realWarn;
-    await fs.rmdir(file);
-    await fs.rename(`${file}.aside`, file);
+    await withLock(file, async () => {
+      await fs.rmdir(file);
+      await fs.rename(`${file}.aside`, file);
+    });
   }
   assert.equal(inst.model, B);
   assert.equal(inst.effort, 'low');
@@ -769,8 +776,8 @@ test('a crash after confirmation, before the switch settles, is an ordinary cras
   // Holding the store lock parks the confirmation's ledger write, so the window
   // between "confirmed" and "settled" stays open until the crash has landed.
   await withLock(sessionsFile(), async () => {
-    await waitFor(() => inst._exitSuppressed === false);
-    assert.ok(inst.modelSwitch, 'fixture check: confirmed but not yet settled');
+    await waitFor(() => inst.transition.exitIgnored === false);
+    assert.ok(inst.transition.switchPair, 'fixture check: confirmed but not yet settled');
     launcher.ctl.last.crash('late boom');
     await waitFor(() => inst.status === 'crashed');
   });
@@ -795,7 +802,7 @@ test('a relaunch that never comes up idle is a failed switch at the deadline', a
   assert.equal(inst.model, A);
   assert.equal(inst.status, 'idle');
   assert.ok(inst.proc, 'resumed on the old model');
-  assert.equal(inst._mutating, null, 'the claim is released');
+  assert.equal(inst.transition.blockedBy('rewind'), null, 'the claim is released');
   assert.match(inst.summary().modelSwitchFailure.error, /did not come up idle/);
   const ledger = await getModelSwitchesForSegment(inst.backingSessionId);
   assert.deepEqual(ledger.map(e => e.ok), [false]);
@@ -807,7 +814,7 @@ test('a REST respawn during the switch\'s process-less gap is refused 409', asyn
   inst._relaunchGraceMs = 300;
   const attempts = [];
   const onStatus = (s) => {
-    if (inst.modelSwitch && !inst.proc && (s.status === 'exited' || s.status === 'crashed') && attempts.length === 0) {
+    if (inst.transition.switchPair && !inst.proc && (s.status === 'exited' || s.status === 'crashed') && attempts.length === 0) {
       attempts.push(instances.respawn(inst.id).then(() => null, e => e));
     }
   };
@@ -852,7 +859,7 @@ test('Change effort during the grace window is refused and leaves the effort alo
 
 // ── review round 2 ──────────────────────────────────────────────────────────
 
-test('a crash after confirmation but before the switch settles does not wake the owner, and the session stays live', async () => {
+test('a crash after confirmation but before the switch settles does not wake the owner while the switch holds it, and the session stays live', async () => {
   const conductor = await spawnSub();
   const worker = await instances.create({ persistent: true, project: 'p', mode: 'bypassPermissions', model: A, backend: 'ollama',
     conducted: true, callerInstanceId: conductor.id });
@@ -868,10 +875,10 @@ test('a crash after confirmation but before the switch settles does not wake the
     await worker.switchModel({ model: B, backend: 'ollama', effort: 'low' });
     await inGrace(worker);
     await withLock(sessionsFile(), async () => {
-      await waitFor(() => worker._exitSuppressed === false);
+      await waitFor(() => worker.transition.exitIgnored === false);
       launcher.ctl.last.crash('late boom');
       await waitFor(() => worker.status === 'crashed');
-      assert.ok(worker.modelSwitch, 'fixture check: still inside the switch');
+      assert.ok(worker.transition.switchPair, 'fixture check: still inside the switch');
       assert.deepEqual(exits, [], 'no owner wake while the switch holds the session');
       assert.equal(instances.isSessionLive(worker.sessionId), true, 'still live to a resume\'s guard: nothing may reclaim it');
     });
@@ -968,10 +975,10 @@ for (const [name, plan, act] of [
 test('REST respawn is refused 409 while a prune\'s rotation window is open', async () => {
   const inst = await spawnSub();
   await inst.kill();
-  inst.beginRotation('prune');
+  const release = hold(inst, 'prune');
   try {
     await assert.rejects(instances.respawn(inst.id), e => e.statusCode === 409 && /relaunch/.test(e.message));
-  } finally { inst._rotation = null; }
+  } finally { release(); }
   await instances.respawn(inst.id); // control: the window was the reason
   await waitFor(() => inst.status === 'idle');
 });
@@ -990,7 +997,7 @@ test('a status listener throwing during the relaunch\'s replay tail is logged, n
   // Throws on the replay tail's own transition to idle (spawning → idle) while switching.
   const boom = (s) => {
     if (s.status === 'spawning') spawning = true;
-    if (!thrown && spawning && inst.modelSwitch && s.status === 'idle') { thrown = true; throw new Error('status boom'); }
+    if (!thrown && spawning && inst.transition.switchPair && s.status === 'idle') { thrown = true; throw new Error('status boom'); }
   };
   inst.on('status', boom);
   try {
@@ -1242,7 +1249,7 @@ test('mid cross switch the summary names both backends, and a conductor sees the
   await seedTurn(inst);
   inst._relaunchGraceMs = 400;
   await inst.switchModel({ model: A, backend: 'ollama', effort: 'low' });
-  await waitFor(() => inst.proc && inst.status === 'idle' && inst.modelSwitch && inst.model === A);
+  await waitFor(() => inst.proc && inst.status === 'idle' && inst.transition.switchPair && inst.model === A);
   assert.deepEqual(inst.summary().modelSwitch, { from: HAIKU, to: A, fromBackend: 'claude', toBackend: 'ollama' });
   assert.equal(inst.summary().backend, 'ollama', 'premise: the summary already names the target backend');
   const during = (await describeSession({ sessionId: inst.sessionId }, { instances })).text().text;
@@ -1279,8 +1286,8 @@ test('a cross switch is refused with nothing claimed or relaunched', async (t) =
       assert.equal(launcher.count, launches, 'no relaunch');
       assert.equal(inst.proc, proc);
       assert.equal(inst.backend, 'claude');
-      assert.equal(inst._mutating, null);
-      assert.equal(inst.modelSwitch, null);
+      assert.equal(inst.transition.blockedBy('rewind'), null);
+      assert.equal(inst.transition.switchPair, null);
       inst._backgroundJobs.clear();
       await inst.kill();
     });
@@ -1349,8 +1356,8 @@ test('on a remote-system session a switch whose target launch command does not r
     await assert.rejects(inst.switchModel({ model: 'u:v1', backend: 'unresolvable', effort: 'low' }),
       e => e.statusCode === 501 && e.code === 'FUSE_BACKEND_UNRESOLVED'
         && e.message.includes(`launches '${BAD}'`) && e.message.includes("system 'remote-1'"));
-    assert.equal(inst._mutating, null);
-    assert.equal(inst.modelSwitch, null);
+    assert.equal(inst.transition.blockedBy('rewind'), null);
+    assert.equal(inst.transition.switchPair, null);
     assert.equal(inst.backend, 'claude');
   } finally {
     inst._launcher = realLauncher;
@@ -1435,7 +1442,7 @@ test('a restart switch ends with prompts_unblocked, emitted after rewriteBlocksP
   const inst = await spawnSub();
   await seedTurn(inst);
   const blockedAtEmit = [];
-  inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.rewriteBlocksPrompts));
+  inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.transition.blockedBy('prompt') !== null));
   const c = await wsClient(wsUrl);
   try {
     assert.equal((await frame(c, inst, 'balanced', 'u1')).ok, true);
@@ -1449,7 +1456,7 @@ test('a failed restart switch also ends with prompts_unblocked after rewriteBloc
   await seedTurn(inst);
   launcher.plan.push({ crash: `Error: model '${B}' not found` });
   const blockedAtEmit = [];
-  inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.rewriteBlocksPrompts));
+  inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.transition.blockedBy('prompt') !== null));
   const c = await wsClient(wsUrl);
   try {
     assert.equal((await frame(c, inst, 'balanced', 'u2')).ok, true);

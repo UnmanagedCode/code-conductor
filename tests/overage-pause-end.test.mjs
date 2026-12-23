@@ -1,5 +1,6 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf, seedSessionJsonl } from './helpers.mjs';
@@ -207,7 +208,7 @@ test('a deadline due during a respawn gap is rescheduled, and the respawn still 
   const gap = holdLaunch(a);
   const respawn = ROUTES.respawn(a);
   await waitFor(gap.reached);
-  assert.equal(a.rewriteBlocksPrompts, false, 'precondition: no rewrite is holding');
+  assert.equal(a.transition.blockedBy('prompt') !== null, false, 'precondition: no rewrite is holding');
   const usage = holdUsage();
   makeDue(a);
   instances._fireAutoResumeNow(a.id);
@@ -258,13 +259,13 @@ test('under plain Stop, terminating a session keeps the one-shot flag', async ()
 test('a deadline due during a rewrite is rescheduled and keeps the queue', async () => {
   const a = await session({ persistent: true }); await pause(a);
   instances._overageResume.fetchUsage = async () => ({ five_hour: { utilization: 10 } });
-  a._beginMutation('rewind');
+  const release = hold(a, 'rewind');
   makeDue(a);
   instances._fireAutoResumeNow(a.id);
   await waitFor(() => instances._overageResume._checking.size === 0);
   assert.equal(a._overageQueue.length, 1, 'queue kept');
   assertRescheduled(a);
-  a._endMutation();
+  release();
 });
 test('a persistent session stopped mid-turn that exits before idle releases the lockout', async () => {
   const a = await session({ persistent: true });
@@ -275,6 +276,36 @@ test('a persistent session stopped mid-turn that exits before idle releases the 
   assert.equal(instances._overageActive, true);
   await a.kill({ graceMs: 100 });
   assert.equal(instances._overageActive, false);
+});
+// Invariant: a persistent session's overage pause is not cancelled while a
+// replacement still holds the session, even by a death that leaves no process.
+test('a pause stopped mid-turn during a rewrite is kept until the rewrite ends', async () => {
+  const other = await session();
+  await pause(other);
+  const a = await session({ persistent: true });
+  const worker = await session();
+  // `a` waits on a worker: a stop that cuts that wait off marks `a` as paused.
+  instances.noteDispatch(a.sessionId, worker.sessionId);
+  instances._idleHub.onTurnStart(worker.id);
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const confirm = a._awaitRelaunchConfirmed.bind(a);
+  a._awaitRelaunchConfirmed = async (...args) => { entered.resolve(); await gate.promise; return confirm(...args); };
+  launcher.plan.push({ hold: true });
+  const rewind = ROUTES.rewind(a);
+  await entered.promise;
+  await waitFor(() => a.status === 'idle' && a.proc);
+  // The relaunched CLI opens a turn of its own under the lockout, which is
+  // stopped mid-turn, then dies before it is idle.
+  launcher.ctl.last.stdout.write(`${JSON.stringify({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'msg_cli', role: 'assistant', content: [], usage: { input_tokens: 10 } } } })}\n`);
+  await waitFor(() => a.autoStoppedForOverage);
+  assert.equal(a.autoResumeAt, null, 'premise: no deadline was armed');
+  launcher.ctl.last.crash('boom');
+  await waitFor(() => !a.proc && a.status === 'crashed');
+  assert.equal(a.autoStoppedForOverage, true, 'the pause is kept');
+  gate.resolve();
+  assert.equal((await rewind).status, 500);
+  assert.equal(a.autoStoppedForOverage, false, 'and ends with the rewrite');
 });
 // Stopped mid-turn and gone before idle: no deadline was armed, so only the
 // session's own flags say a pause is ending, and they are read through its

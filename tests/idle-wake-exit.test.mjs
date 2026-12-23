@@ -16,6 +16,7 @@ import {
   SCENARIO_OPEN,
 } from './idleWakeCase.mjs';
 import { parseWakeCallback } from '../shared/wakeCallback.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 let baseUrl, instances;
 setupIdleWake((c) => { ({ baseUrl, instances } = c); });
@@ -84,12 +85,12 @@ test('an EXITED wake held for a mid-turn recipient still names the sessionId aft
   const cond = {
     id: 'cond-inst', sessionId: 'cond-sess', project: 'p', proc: { pid: 999 }, status: 'turn',
     acceptsMidTurnSteering: false, steerPending: false, activeAgentTaskCount: 0,
-    taskNotificationPending: false, rotationPending: false, _emitUi() {},
+    taskNotificationPending: false, transition: new SessionTransition(), _emitUi() {},
     async prompt(text) { prompts.push(text); },
   };
   const work = {
     id: 'work-inst', sessionId: 'work-sess', project: 'p', proc: { pid: 998 }, status: 'idle',
-    activeAgentTaskCount: 0, taskNotificationPending: false, rotationPending: false,
+    activeAgentTaskCount: 0, taskNotificationPending: false, transition: new SessionTransition(),
   };
   instances.byId.set(cond.id, cond);
   instances.byId.set(work.id, work);

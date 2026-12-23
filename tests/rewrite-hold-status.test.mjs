@@ -105,7 +105,7 @@ test('a rewind refused after the claim still announces the hold ending', async (
   await waitFor(() => log.some(e => e.blocked === false));
   assert.ok(log.some(e => e.blocked === true), JSON.stringify(log));
   assert.equal(log.filter(e => typeof e === 'object').at(-1).blocked, false);
-  assert.equal(instances.get(id).rewriteBlocksPrompts, false);
+  assert.equal(instances.get(id).transition.blockedBy('prompt') !== null, false);
 });
 
 test('prune: the hold is visible from claim to release', async () => {

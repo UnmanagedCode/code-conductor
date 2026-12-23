@@ -15,8 +15,8 @@ import { hasResumableConversation } from '../transcript.ts';
 import { completeLinesOf, forkSessionAtUserMessage, forkSessionWhole, truncateSessionAtUserMessage, verifyUserPrompt } from '../sessionEdit.ts';
 import { currentSegmentScope, measureSegmentEchoOffset, type SeqEvent } from '../eventArchive.ts';
 import { httpError } from '../httpError.ts';
-import { sessionRemovedError } from '../sessionTransition.ts';
 import { errCode } from '../../shared/basics.ts';
+import { rewriteRefusedError } from '../sessionTransition.ts';
 
 // How long a fork waits for the clicked prompt's line to reach the transcript
 // (Instance.forkAtUserMessage), and how often it re-checks the file's size.
@@ -83,10 +83,8 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
   // Same interlock as pruneSession, for the same reason: a rewind kills the proc
   // and rewrites the transcript, so one landing inside a renewal's reseed window
   // makes the reseed 409 and loses the handoff summary.
-  this._assertNoRotationInFlight();
-  if (this._mutating) {
-    throw httpError(409, 'another rewind/fork is in progress');
-  }
+  const held = this.transition.blockedBy('rewind');
+  if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork is in progress');
   const backingId = this.backingSessionId;
   if (!backingId) {
     throw httpError(400, 'no sessionId — instance has not yet received a turn');
@@ -94,23 +92,21 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
   if (this.status === 'turn') {
     throw httpError(409, 'cannot rewind during a running turn — interrupt first');
   }
-  this._beginMutation('rewind');
+  const rewind = this.transition.beginRewind();
+  // Prompts are refused from here.
+  this.emit('status', this.summary());
   let windowOpen = false;
   let rewound = false;
   try {
-    // prompt() refuses while `_mutating` is set, so no prompt lands between
+    // prompt() refuses under the rewind's hold, so no prompt lands between
     // this check and the kill — nor before the relaunch is confirmed.
     // setEffort does not check it: an `/effort` sent in that window is
     // persisted after the target and so falls in the truncated tail — and
     // truncate re-checks the target itself.
     const fileIdx = await this._fileOrdinalFor(userMessageIndex) ?? promptUnresolved();
     await verifyUserPrompt({ place: this.transcriptPlace, sessionId: backingId, userMessageIndex: fileIdx, expectedText });
-    // Deliberately NOT beginRotation: this is not a `renew`/`prune` rotation
-    // (no reason string, no rotation_complete event, no interaction with
-    // _assertNoRotationInFlight's messaging).
     // Before the kill: no transcript is cut for a session that is already gone.
-    if (this.transition.leaving) throw sessionRemovedError();
-    this._beginRelaunch();
+    rewind.replacing();
     windowOpen = true;
     // Kill the subprocess first so the CLI can't flush a stale tail
     // into the jsonl mid-truncate.
@@ -153,8 +149,16 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
     );
   } finally {
     await this._announceOverageDrop();
-    this._endMutation();
-    if (windowOpen) this._endRelaunch();
+    if (windowOpen) {
+      this._openPrompts(rewind);
+      this._endReplacement(rewind);
+    } else {
+      // Refused before the stop: released ahead of the frames, the last a
+      // stopped session sends.
+      rewind.end();
+      this.emit('prompts_unblocked');
+      this.emit('status', this.summary());
+    }
   }
 }
 
@@ -175,10 +179,8 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
 // model-switch re-anchor runs after the commit, so nothing else needs undoing.
 // A failure after the commit gets no fail-safe, as with rewind.
 export async function rewindAcrossRenewal(this: Instance, label: string): Promise<{ droppedText: null }> {
-  this._assertNoRotationInFlight();
-  if (this._mutating) {
-    throw httpError(409, 'another rewind/fork/prune is in progress');
-  }
+  const held = this.transition.blockedBy('rewind');
+  if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork/prune is in progress');
   const liveId = this.backingSessionId;
   const publicId = this.sessionId;
   if (!liveId || !publicId) {
@@ -187,7 +189,8 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
   if (this.status === 'turn') {
     throw httpError(409, 'cannot rewind during a running turn — interrupt first');
   }
-  this._beginMutation('rewind');
+  const rewind = this.transition.beginRewind();
+  this.emit('status', this.summary());
   let windowOpen = false;
   let committed = false;
   let preFile: string | null = null;
@@ -210,8 +213,7 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
     const postText = (await readTranscriptOrNull(sessionFilePath(place, b.post[0].id)))?.toString('utf8') ?? '';
     const cut = renewalCut(preBytes.toString('utf8'), postText);
 
-    if (this.transition.leaving) throw sessionRemovedError();
-    this._beginRelaunch();
+    rewind.replacing();
     windowOpen = true;
     if (this.proc) await this.kill({ graceMs: 300 });
 
@@ -276,8 +278,16 @@ export async function rewindAcrossRenewal(this: Instance, label: string): Promis
     );
   } finally {
     await this._announceOverageDrop();
-    this._endMutation();
-    if (windowOpen) this._endRelaunch();
+    if (windowOpen) {
+      this._openPrompts(rewind);
+      this._endReplacement(rewind);
+    } else {
+      // Refused before the stop: released ahead of the frames, the last a
+      // stopped session sends.
+      rewind.end();
+      this.emit('prompts_unblocked');
+      this.emit('status', this.summary());
+    }
   }
 }
 
@@ -290,9 +300,9 @@ export async function forkAtRenewal(this: Instance, label: string): Promise<{ ne
   // Allowed mid-turn, like a fork from a message, and with no post-read
   // turn-start re-check (forkAtTip's): that guards a snapshot of the LIVE file,
   // while this reads a retired segment no turn writes. Its only writer,
-  // rewindAcrossRenewal, is excluded by this `_mutating` claim. The pin is
+  // rewindAcrossRenewal, is excluded by this fork's hold. The pin is
   // unused for the same reason.
-  this._claimForkSource({ requireIdle: false });
+  const { release } = this._claimForkSource({ requireIdle: false });
   let pre: string;
   let newSessionId: string;
   try {
@@ -311,7 +321,7 @@ export async function forkAtRenewal(this: Instance, label: string): Promise<{ ne
       })
       : await forkSessionWhole({ place, sessionId: pre, snapshot: preText, mode: this.mode }));
   } finally {
-    this._endMutation();
+    release();
   }
   return { newSessionId, createArgs: await this._finishFork(pre, newSessionId, undefined) };
 }
@@ -348,7 +358,7 @@ export async function _finishFork(this: Instance, backingId: string, newSessionI
     // without this the fork of a persistent session comes out silently
     // normal. Set, spawn() marks the new backing id and the child stays
     // listed when it exits; unset, it archives on its own exit.
-    // Fork deliberately takes no `_exitSuppressed` the way rewind and
+    // Fork deliberately withholds no exit the way rewind and
     // prune do: those kill their source and respawn it, so the archive
     // would fire on a session about to come back. Fork never kills
     // anything, so a source exiting mid-fork is a REAL exit and must

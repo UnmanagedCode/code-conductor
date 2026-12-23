@@ -47,7 +47,7 @@ for (const persistent of [true, false]) for (const [phase, enter] of Object.entr
     await quiesceHub(instances._idleHub);
     assert.equal(sent.length, 1, sent.join('\n---\n')); assert.match(sent[0], /EXITED/);
     assert.equal(instances._sessionRenew.pending.has(w.id), false, 'pending dropped');
-    assert.equal(w.rotationPending, false); assert.equal(w.renewalPending, false);
+    assert.equal(w.transition.wakeWaits, false); assert.equal(w.transition.renewing, false);
   });
   test(`stopping a ${k} worker with a renewal ${phase} drops the renewal without waking its owner`, async () => {
     const { o, w, sent } = await pair({ persistent });
@@ -56,7 +56,7 @@ for (const persistent of [true, false]) for (const [phase, enter] of Object.entr
     await quiesceHub(instances._idleHub);
     assert.deepEqual(sent, []);
     assert.equal(instances._sessionRenew.pending.has(w.id), false, 'pending dropped');
-    assert.equal(w.rotationPending, false); assert.equal(w.renewalPending, false);
+    assert.equal(w.transition.wakeWaits, false); assert.equal(w.transition.renewing, false);
   });
 }
 for (const how of ['respawn', 'resume']) for (const end of ['crash', 'stop']) {
@@ -85,9 +85,9 @@ test('a stop during the reseed wakes nobody', async () => {
   let release; w.flushLineage = () => new Promise(r => { release = r; });
   w.backingSessionId = 'rotated'; w._setStatus('idle'); w._emitUi({ kind: 'turn_end' });
   await waitFor(() => release);
-  assert.equal(w.rotationPending, false); assert.equal(w.renewalPending, true);
+  assert.equal(w.transition.wakeWaits, false); assert.equal(w.transition.renewing, true);
   await w.kill({ graceMs: 50 });
-  release(); await waitFor(() => !w.renewalPending);
+  release(); await waitFor(() => !w.transition.renewing);
   await quiesceHub(instances._idleHub);
   assert.deepEqual(sent, []);
 });
@@ -101,7 +101,7 @@ test('a crash during the reseed wakes the owner once, as EXITED, and announces n
   assert.equal(instances._sessionRenew.pending.has(w.id), false, 'precondition: the renewal has left pending');
   const events = []; w.on('event', (ev) => events.push(ev));
   child.crash('boom'); await waitFor(() => !w.proc);
-  release(); await waitFor(() => !w.renewalPending);
+  release(); await waitFor(() => !w.transition.renewing);
   await quiesceHub(instances._idleHub);
   assert.ok(events.some(e => e.subtype === 'renew_error' && e.data.stage === 'reseed'), 'precondition: the reseed failed');
   assert.deepEqual(events.filter(e => e.subtype === 'rotation_complete' && e.data.comesUpIdle), []);
@@ -121,7 +121,7 @@ test('a handoff waiting for the lineage write is not sent to a replacement proce
   await waitFor(() => w.proc && w.status === 'idle');
   let turns = 0; w.on('turn_start', () => { turns += 1; });
   const events = []; w.on('event', (ev) => events.push(ev));
-  release(); await waitFor(() => !w.renewalPending);
+  release(); await waitFor(() => !w.transition.renewing);
   await quiesceHub(instances._idleHub);
   assert.equal(turns, 0, 'the replacement process starts no turn');
   assert.equal(events.filter(e => e.subtype === 'renew_error' && e.data.stage === 'reseed').length, 1);
@@ -158,7 +158,7 @@ for (const [state, { starting, turn }] of Object.entries(REPLACEMENT_TURN)) {
     if (!starting) await waitFor(() => w.status === 'idle');
     const events = []; w.on('event', (ev) => events.push(ev));
     const prompted = turn(w);
-    release(); await waitFor(() => !w.renewalPending);
+    release(); await waitFor(() => !w.transition.renewing);
     await prompted;
     await quiesceHub(instances._idleHub);
     assert.ok(events.some(e => e.subtype === 'renew_error' && e.data.stage === 'reseed'), 'precondition: the handoff was refused');
@@ -170,6 +170,38 @@ for (const [state, { starting, turn }] of Object.entries(REPLACEMENT_TURN)) {
     loaded?.();
   });
 }
+
+// Work the replacement still owes a turn for defers the wake like a turn does:
+// the refused handoff must leave it for that work's turn.
+test('a handoff refused while the replacement has a background agent running leaves the wake for its turn', async () => {
+  const { w, sent } = await pair();
+  await PHASE.clearing(w);
+  let release; w.flushLineage = () => new Promise(r => { release = r; });
+  const rotated = '00000000-0000-4000-8000-0000000000cc';
+  await seedSessionJsonl(w.transcriptPlace, rotated, [{ type: 'user', uuid: 'u1', message: { role: 'user', content: 'hello' } }, { type: 'assistant', uuid: 'a1', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'hi' }] } }]);
+  w.backingSessionId = rotated; w._setStatus('idle'); w._emitUi({ kind: 'turn_end' });
+  await waitFor(() => release);
+  await w.kill({ graceMs: 50 });
+  launcher.plan.push({ hold: true });
+  await instances.respawn(w.id);
+  await waitFor(() => w.status === 'idle');
+  const frame = (subtype, extra) => launcher.ctl.last.stdout.write(JSON.stringify({
+    type: 'system', subtype, task_id: 't1', tool_use_id: 'tu1', session_id: w.backingSessionId, ...extra,
+  }) + '\n');
+  frame('task_started', { task_type: 'mcp_task', description: 'still running' });
+  await waitFor(() => w.activeAgentTaskCount === 1);
+  const events = []; w.on('event', (ev) => events.push(ev));
+  release(); await waitFor(() => !w.transition.renewing);
+  await quiesceHub(instances._idleHub);
+  assert.ok(events.some(e => e.subtype === 'renew_error' && e.data.stage === 'reseed'), 'precondition: the handoff was refused');
+  assert.equal(w.status, 'idle', 'precondition: no turn is running, only the agent');
+  assert.deepEqual(sent, [], 'no wake while the replacement still has work owed');
+  frame('task_updated', { patch: { status: 'completed' } });
+  await waitFor(() => w.activeAgentTaskCount === 0);
+  w._setStatus('turn'); w._setStatus('idle'); w._emitUi({ kind: 'turn_end' });
+  await quiesceHub(instances._idleHub);
+  assert.equal(sent.length, 1, sent.join('\n---\n'));
+});
 
 test('a prune of a worker with a requested renewal keeps its own rotation window and drops the request', async () => {
   const w = await spawn({ persistent: true });

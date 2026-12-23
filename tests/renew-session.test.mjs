@@ -13,6 +13,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -789,7 +790,7 @@ test('the rotation tell reaches the conductor view, and the backing id never doe
     await callTool(srv.baseUrl, 'renew_session', { summary: 'tell-check' }, { caller: publicId });
     await callTool(srv.baseUrl, 'send_prompt', { sessionId: publicId, text: 'go1' });
     await waitFor(() => inst.backingSessionId === NEW_SID);
-    await waitFor(() => inst.rotationPending === false);
+    await waitFor(() => inst.transition.wakeWaits === false);
 
     // After: the same public id, now carrying the tell.
     const view = await callTool(srv.baseUrl, 'set_mode', { sessionId: publicId, mode: 'bypassPermissions' });
@@ -814,7 +815,7 @@ test('the rotation tell reaches the conductor view, and the backing id never doe
 });
 
 test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING)', async () => {
-  // Prune sets `_mutating`, which makes prompt() 409 — and a renewal's reseed IS a
+  // A prune's hold makes prompt() 409 — and a renewal's reseed IS a
   // prompt(). Interleaving them clears the context and then loses the summary: no
   // memory, no signal. Unreachable today only because nothing external triggers a
   // prune; reachable the moment prune is MCP-exposed. So the two are made mutually
@@ -830,8 +831,8 @@ test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING
     // ── direction 1: renewal armed, then a prune arrives ──────────────────────
     const armed = await callTool(srv.baseUrl, 'renew_session', { summary: 'do not lose me' }, { caller: sid1 });
     assert.equal(armed.ok, true);
-    assert.equal(inst.rotationPending, true, 'arming opens the rotation window');
-    assert.equal(inst.rotationInFlight, 'renew');
+    assert.equal(inst.transition.wakeWaits, true, 'arming opens the rotation window');
+    assert.equal(inst.transition.blockedBy('rewind'), 'renewal');
 
     const pr = await api(srv.baseUrl, 'POST', `/api/instances/${inst.id}/prune`, { cutTurnIndex: 0 });
     assert.equal(pr.status, 409, `prune must be refused: ${JSON.stringify(pr.body)}`);
@@ -850,14 +851,14 @@ test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING
     await waitFor(() => rotated.ringSnapshot().some(ev => ev.kind === 'user_echo'
       && typeof ev.text === 'string' && ev.text.includes('do not lose me')));
     // Window closed on the success path, and the completed rotation is recorded.
-    await waitFor(() => rotated.rotationPending === false);
+    await waitFor(() => rotated.transition.wakeWaits === false);
     assert.equal(rotated.rotationReason, 'renew');
     assert.ok(rotated.lastRotatedAt > 0, 'the completion is stamped');
 
     // ── direction 2: prune in flight, then a renewal arrives ─────────────────
     // Hold the window open by hand rather than racing a real prune: the refusal
-    // reads `rotationInFlight`, which is exactly what a live prune sets.
-    rotated.beginRotation('prune');
+    // reads `transition.blockedBy`, which answers the same for a live prune.
+    const release = hold(rotated, 'prune');
     try {
       const refused = await callTool(srv.baseUrl, 'renew_session', { summary: 'too late' }, { caller: sid1 });
       assert.equal(refused.ok, false, `renew must soft-refuse: ${JSON.stringify(refused)}`);
@@ -865,7 +866,7 @@ test('rotation interlock: renew and prune refuse to interleave (SESSION_ROTATING
       assert.equal(refused.sessionId, sid1, 'and the refusal names the public id');
       assert.match(refused.reason, /prune is in progress/i);
     } finally {
-      rotated.endRotation({ ok: false, comesUpIdle: true });
+      release();
     }
 
     // Re-arming a RENEWAL over its own window stays idempotent — same instance,
@@ -895,22 +896,22 @@ test('a bare renew_session refuses under a prompt-blocking rewrite and arms unde
 
     for (const kind of ['prune', 'rewind']) {
       await t.test(`a '${kind}' holder refuses SESSION_ROTATING`, async () => {
-        inst._mutating = kind;
+        const release = hold(inst, kind);
         try {
           const refused = await callTool(srv.baseUrl, 'renew_session', { summary: 'held' }, { caller: sid1 });
           assert.equal(refused.ok, false, JSON.stringify(refused));
           assert.equal(refused.code, 'SESSION_ROTATING');
-          assert.equal(inst.renewalPending, false, 'nothing was armed');
-        } finally { inst._mutating = null; }
+          assert.equal(inst.transition.renewing, false, 'nothing was armed');
+        } finally { release(); }
       });
     }
     await t.test("a 'fork' holder lets the renewal arm", async () => {
-      inst._mutating = 'fork';
+      const release = hold(inst, 'fork');
       try {
         const armed = await callTool(srv.baseUrl, 'renew_session', { summary: 'during a fork' }, { caller: sid1 });
         assert.equal(armed.ok, true, JSON.stringify(armed));
-        assert.equal(inst.rotationInFlight, 'renew', 'the renewal is armed');
-      } finally { inst._mutating = null; }
+        assert.equal(inst.transition.blockedBy('rewind'), 'renewal', 'the renewal is armed');
+      } finally { release(); }
     });
   } finally {
     await srv.close();
@@ -918,13 +919,12 @@ test('a bare renew_session refuses under a prompt-blocking rewrite and arms unde
 });
 
 test('the interlock covers the RESEED window, not just arming', async () => {
-  // The gap review round 1 found. `_rotation` is closed at the /clear's own
-  // turn_end — it has to be, or the idle hub would never deliver at the reseed's
-  // turn_end — which leaves a window where _rotation is null, _mutating is null
-  // and status is 'idle': every guard a prune or a rewind checks. A request landing
-  // there kills the proc, and the reseed then 409s in prompt(): context cleared,
-  // handoff summary LOST, conductor silent until the watchdog. The second flag
-  // (_renewing) exists to cover exactly this window.
+  // The wake stops being deferred at the /clear's own turn_end — it has to, or
+  // the idle hub would never deliver at the reseed's turn_end — which leaves a
+  // window where no wake waits, no rewrite is under way and status is 'idle'. A
+  // request landing there would kill the proc, and the reseed would then 409 in
+  // prompt(): context cleared, handoff summary LOST, conductor silent until the
+  // watchdog. The renewal's hold covers exactly this window.
   const srv = await bootServer({ scenarioPath: SCENARIO });
   try {
     await api(srv.baseUrl, 'POST', '/api/projects', { name: 'p' });
@@ -945,10 +945,10 @@ test('the interlock covers the RESEED window, not just arming', async () => {
 
     // Park: rotated, hub window CLOSED (so the wake can still be delivered by the
     // reseed's turn_end), but the renewal is not finished.
-    await waitFor(() => inst.backingSessionId === NEW_SID && inst.rotationPending === false);
+    await waitFor(() => inst.backingSessionId === NEW_SID && inst.transition.wakeWaits === false);
     assert.equal(inst.status, 'idle', 'precondition: idle, so the status guard would not refuse');
-    assert.equal(inst._mutating, null, 'precondition: _mutating is clear too');
-    assert.equal(inst.renewalPending, true, 'the renewal window is still open — this is the fix');
+    assert.equal(inst.transition.blockedBy('prompt'), null, 'precondition: no rewrite holds prompts either');
+    assert.equal(inst.transition.renewing, true, 'the renewal window is still open — this is the fix');
 
     // All three destructive rewrites must refuse in this window.
     const pr = await api(srv.baseUrl, 'POST', `/api/instances/${inst.id}/prune`, { cutTurnIndex: 0 });
@@ -959,8 +959,7 @@ test('the interlock covers the RESEED window, not just arming', async () => {
     assert.match(rw.body.error, /renewal is in progress/i);
     const fk = await api(srv.baseUrl, 'POST', `/api/instances/${inst.id}/fork`, { userMessageIndex: 0, text: 'go1' });
     assert.equal(fk.status, 409, `fork must be refused mid-reseed: ${JSON.stringify(fk.body)}`);
-    // Same message as prune/rewind now: fork routes through the shared
-    // _assertNoRotationInFlight rather than re-checking the two flags locally.
+    // Same message as prune and rewind: all three ask `blockedBy`.
     assert.match(fk.body.error, /renewal is in progress/i);
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 0 }),
       (e) => e.code === 'SESSION_ROTATING' && e.statusCode === 409);
@@ -969,10 +968,10 @@ test('the interlock covers the RESEED window, not just arming', async () => {
     releaseFlush();
     await waitFor(() => inst.ringSnapshot().some(ev => ev.kind === 'user_echo'
       && typeof ev.text === 'string' && ev.text.includes('must not be lost')));
-    await waitFor(() => inst.renewalPending === false);
+    await waitFor(() => inst.transition.renewing === false);
     // …and once closed, a prune is allowed again — the guard is a window, not a latch.
-    assert.equal(inst.rotationPending, false);
-    assert.doesNotThrow(() => inst._assertNoRotationInFlight());
+    assert.equal(inst.transition.wakeWaits, false);
+    assert.equal(inst.transition.blockedBy('prune'), null);
   } finally {
     await srv.close();
   }
@@ -1054,7 +1053,7 @@ test('a failed DURABLE FLUSH is reported and the reseed happens anyway', async (
     // The in-memory rotation is still authoritative for this process, and the
     // renewal window is released even though the flush threw.
     assert.equal(inst.sessionId, sid1, 'the public id is untouched by a flush failure');
-    await waitFor(() => inst.renewalPending === false);
+    await waitFor(() => inst.transition.renewing === false);
   } finally {
     await srv.close();
   }
@@ -1132,7 +1131,7 @@ test('a TRANSIENT lineage-flush failure is retried, leaving the store correct an
 });
 
 test('a FAILED reseed wakes its owner instead of stranding it on the heartbeat', async () => {
-  // endRotation closed the hub's window with comesUpIdle:false on the promise that
+  // The settled renewal released the wake with comesUpIdle:false on the promise that
   // a reseed turn was coming. When that promise breaks, the promise has to be
   // retracted: `renew_error` is a UI event on the WORKER's stream and reaches no
   // conductor, so without this the conductor waits out the full watchdog and is
@@ -1174,7 +1173,7 @@ test('a FAILED reseed wakes its owner instead of stranding it on the heartbeat',
     assert.equal(srv.instances._idleHub.hasArmedWake(inst.id), false, 'the wake was consumed');
     // The renewal window is released even though the reseed threw, so the session
     // is not left permanently un-prunable.
-    await waitFor(() => inst.renewalPending === false);
+    await waitFor(() => inst.transition.renewing === false);
   } finally {
     await srv.close();
   }
@@ -1202,7 +1201,7 @@ test('an ABANDONED renewal closes the rotation window and wakes its owner', asyn
     // that this test cannot pass by timing out.
     armWake(srv.instances, watcherSid, sid1, 600_000);
     await callTool(srv.baseUrl, 'renew_session', { summary: 'never delivered' }, { caller: sid1 });
-    assert.equal(inst.rotationPending, true);
+    assert.equal(inst.transition.wakeWaits, true);
 
     // Abandon it: clearContext throws, which is the wedged/hung-subprocess path.
     inst.clearContext = () => { throw new Error('simulated clearContext failure'); };
@@ -1210,7 +1209,7 @@ test('an ABANDONED renewal closes the rotation window and wakes its owner', asyn
 
     // Window closed, nothing stamped (it never completed), and the session is
     // untouched — same backing id, no clear.
-    await waitFor(() => inst.rotationPending === false);
+    await waitFor(() => inst.transition.wakeWaits === false);
     assert.equal(inst.lastRotatedAt, null, 'an abandoned rotation is not stamped as completed');
     assert.equal(inst.rotationReason, null);
     assert.equal(inst.sessionId, sid1, 'and the public id is untouched');
@@ -1318,24 +1317,24 @@ test('a targeted renew_session refuses a worker under a prompt-blocking rewrite 
     const { condSid, wSid, worker } = await pair(srv);
     for (const kind of ['rewind', 'prune']) {
       await t.test(`a '${kind}' holder on the worker refuses SESSION_ROTATING`, async () => {
-        worker._mutating = kind;
+        const release = hold(worker, kind);
         try {
           const refused = await callTool(srv.baseUrl, 'renew_session',
             { sessionId: wSid, directive: `${DIRECTIVE}: roster` }, { caller: condSid });
           assert.equal(refused.ok, false, JSON.stringify(refused));
           assert.equal(refused.code, 'SESSION_ROTATING');
           assert.equal(srv.instances._sessionRenew.pending.has(worker.id), false, 'nothing registered');
-        } finally { worker._mutating = null; }
+        } finally { release(); }
       });
     }
     await t.test("a 'fork' holder on the worker lets the request through", async () => {
-      worker._mutating = 'fork';
+      const release = hold(worker, 'fork');
       try {
         const req = await callTool(srv.baseUrl, 'renew_session',
           { sessionId: wSid, directive: `${DIRECTIVE}: roster` }, { caller: condSid });
         assert.equal(req.requested, true, JSON.stringify(req));
         assert.equal(srv.instances._sessionRenew.pending.has(worker.id), true, 'the request is registered');
-      } finally { worker._mutating = null; }
+      } finally { release(); }
     });
   } finally {
     await srv.close();

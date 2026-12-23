@@ -10,10 +10,11 @@ import { posixPlatform } from '../src/platform/posix.ts';
 import { InstanceManager } from '../src/instances.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 import { PARKED_BACKSTOP_MS } from '../src/idleSubscriptions.ts';
+import { hold } from './transitionHolds.mjs';
 
 const mkFake = (id, sessionId, over = {}) => ({
   id, sessionId, project: 'p', proc: { pid: 1 }, status: 'idle', acceptsMidTurnSteering: true,
-  steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false, rotationPending: false,
+  steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false,
   _stopInterruptedTurn: false, _emitUi() {}, ring: { trimmedBefore: 0 }, ringSnapshot() { return []; },
   async prompt() {}, async interrupt() {}, transition: new SessionTransition(), ...over,
 });
@@ -159,8 +160,9 @@ test('a parked hold is dropped by purge and released by an exit event', async ()
 // Invariant: a wake for a caller whose rewrite (rewind, prune, model switch)
 // makes prompt() refuse is held without calling prompt, and the unblock event
 // delivers it.
-test('a wake to a caller with rewriteBlocksPrompts is held and delivered on prompts_unblocked', async () => {
-  const r = rig({ rewriteBlocksPrompts: true });
+test('a wake to a caller whose rewrite blocks prompts is held and delivered on prompts_unblocked', async () => {
+  const r = rig();
+  const rewritten = hold(r.conductor, 'rewind');
   const sent = [];
   r.conductor.prompt = async (text) => { sent.push(text); r.conductor.status = 'turn'; };
   r.finishWorker();
@@ -169,7 +171,7 @@ test('a wake to a caller with rewriteBlocksPrompts is held and delivered on prom
   assert.deepEqual(sent, [], 'prompt was not called');
   assert.equal(r.hub._deferredWakes.get('c')?.length, 1, 'held');
   assert.equal(r.instances.isIdleCaller('c'), true);
-  r.conductor.rewriteBlocksPrompts = false;
+  rewritten();
   r.hub.onPromptsUnblocked('c');
   await r.settle();
   assert.deepEqual(sent, ['stub']);

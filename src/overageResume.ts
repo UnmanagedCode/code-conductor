@@ -295,7 +295,7 @@ export class OverageResumeController {
     // Running on would send a resume prompt into a session no longer marked for one.
     if (!inst.autoStoppedForOverage && inst.autoResumeAt === null) { this._failCount.delete(id); return; }
     // Mid-rewrite or mid-relaunch: prompt() would refuse the resume, or the gap would read as a dead process.
-    if (inst.rewriteBlocksPrompts || inst.relaunching) { this._reschedule(inst, id); return; }
+    if (inst.transition.comingBack) { this._reschedule(inst, id); return; }
     if (inst.proc) {
       // Still alive → usage-gate the resume.
       const over = usage == null ? null : usageOverThreshold(usage);

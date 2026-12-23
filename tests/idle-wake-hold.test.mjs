@@ -14,6 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sleep, waitFor } from './poll.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
+import { hold } from './transitionHolds.mjs';
 
 // Module-load-time constant, so it is set before the dynamic import.
 process.env.ORCH_IDLE_DRAIN_SETTLE_MS = '40';
@@ -39,7 +40,7 @@ function rig() {
     const inst = {
       id, sessionId: `${id}-s`, project: 'p', proc: { pid: 1 }, status: 'idle',
       acceptsMidTurnSteering: true, steerPending: false, activeAgentTaskCount: 0, backgroundJobs: [],
-      taskNotificationPending: false, rotationPending: false, idleWindowDirty: false,
+      taskNotificationPending: false, idleWindowDirty: false,
       transition: new SessionTransition(),
       _stopInterruptedTurn: false, turnForceAborted: false,
       consumeTurnForceAborted() { const was = inst.turnForceAborted; inst.turnForceAborted = false; return was; },
@@ -596,9 +597,9 @@ test('the idle-drain settle and an idle rotation hold too', async (t) => {
       const r = rig();
       const { P, C, G } = chain(r);
       if (!held) { G.status = 'idle'; r.hub.disarmSilently('G', 'C'); }
-      C.rotationPending = true;
+      const rotated = hold(C, 'prune');
       r.end(C);
-      C.rotationPending = false;
+      rotated();
       r.emit(C, { kind: 'system', subtype: 'rotation_complete', data: { comesUpIdle: true } });
       if (!held) await r.landed(() => P.calls.length >= 1); else await r.quiesce();
       assert.equal(P.calls.length, held ? 0 : 1);

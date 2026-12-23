@@ -113,7 +113,7 @@ test('a soft-SIGTERM host sends no interrupt on kill', async () => {
 
 const mkFake = (id, sessionId) => ({
   id, sessionId, project: 'p', proc: { pid: 1 }, status: 'turn', acceptsMidTurnSteering: true,
-  steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false, rotationPending: false,
+  steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false,
   _stopInterruptedTurn: false, _emitUi() {}, ring: { trimmedBefore: 0 }, ringSnapshot() { return []; },
   async prompt() {}, async interrupt() {}, transition: new SessionTransition(),
 });
@@ -165,7 +165,7 @@ function fakeLive({ ignoresEof, persistent = false, pid }) {
   const log = [];
   return {
     proc: { stdin: { end() { log.push('eof'); } } }, pid, persistent, log, get ended() { return log.filter(e => e === 'eof').length; },
-    ignoresEof, _exitSuppressed: false, _fuse: null, interruptTurnForStop() { log.push('interrupt'); },
+    ignoresEof, transition: new SessionTransition(), _fuse: null, interruptTurnForStop() { log.push('interrupt'); },
   };
 }
 

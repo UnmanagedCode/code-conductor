@@ -23,6 +23,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { sleep, waitFor } from './poll.mjs';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 // The default heartbeat window is a module-load-time constant
 // (src/idleSubscriptions.ts DEFAULT_SUBSCRIBE_TIMEOUT_MS ←
@@ -46,6 +47,7 @@ function makeFake({ id, sessionId, activeAgentTaskCount = 0, taskNotificationPen
     id,
     sessionId,
     project: 'test-project',
+    transition: new SessionTransition(),
     proc: { pid: 999 },
     status: 'idle',
     activeAgentTaskCount,

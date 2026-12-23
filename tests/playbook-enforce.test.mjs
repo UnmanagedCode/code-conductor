@@ -576,7 +576,7 @@ test('enforce: a stage binding survives a renewal — one row, and capacity is r
     assert.equal(armed.ok, true, JSON.stringify(armed));
     await t.call('send_prompt', { sessionId: publicId, text: 'go1' });
     await waitFor(() => inst.backingSessionId === RENEW_NEW_SID);
-    await waitFor(() => inst.rotationPending === false);
+    await waitFor(() => inst.transition.wakeWaits === false);
 
     const evs = await t.events();
     const proj = foldPlaybookState(evs);
@@ -1519,14 +1519,14 @@ test('enforce: a stage may deny a renewal REQUEST, while the conductor\'s own ba
     assert.match(denied.reason, /renew_session is denied for a worker in stage 'locked'/);
     assert.equal(t.instances._sessionRenew.pending.has(inst.id), false,
       'a denied request must not register anything on the worker');
-    assert.equal(inst.renewalPending, false);
+    assert.equal(inst.transition.renewing, false);
 
     // (2) The conductor's OWN bare renewal still arms: it names no worker, so the
     // stage policy that denied (1) is never even looked up.
     const bare = await t.call('renew_session', { summary: 'my own handoff' });
     assert.equal(bare.ok, true, `the bare form must not be gated: ${JSON.stringify(bare)}`);
     assert.equal(bare.willClearAtTurnEnd, true);
-    assert.equal(t.instances.get(t.conductorId).renewalPending, true, 'and it really is armed');
+    assert.equal(t.instances.get(t.conductorId).transition.renewing, true, 'and it really is armed');
 
     // (3) The worker's own self-call is ungoverned too — same tool, same denied
     // stage, but the caller is the worker rather than the conductor.

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { freshHome as scratchHome, spawnServer, onlyJson, finishedRun, baseOf, SEEDED } from './headlessProcess.mjs';
+import { freshHome as scratchHome, spawnServer, onlyJson, finishedRun, baseOf, until, SEEDED } from './headlessProcess.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HOLDER = path.join(__dirname, 'rootLockHolder.mjs');
@@ -33,6 +33,8 @@ test('replay serves the finished session read-only, spawns nothing, and stops on
   const before = fs.readFileSync(path.join(store, 'sessions.json'));
   const dump = path.join(home, 'view-argv');
   const { view, base } = await startReplay(t, home, [], { FAKE_CLAUDE_ARGV_DUMP: dump });
+  // Its own write after the banner's, so it may not have arrived with it.
+  await until(() => /replaying session [^\n]*\n/.test(view.out.stderr), 'the replaying line');
   assert.match(view.out.stderr, new RegExp(`replaying session ${sessionId} \\(--ui view\\)`));
   const health = await (await fetch(`${base}/api/health`)).json();
   assert.equal(health.uiMode, 'view');

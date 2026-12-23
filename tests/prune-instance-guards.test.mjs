@@ -8,6 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import { Instance } from '../src/instances.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -25,16 +26,16 @@ async function makeInstance() {
 }
 
 // Invariant: pruneSession itself refuses 409 while another rewrite holds
-// `_mutating`, and leaves that claim (and the rotation window) untouched.
-test('pruneSession refuses 409 while a rewind or fork holds _mutating, leaving the claim in place', async () => {
+// the session, and leaves that claim (and the rotation window) untouched.
+test('pruneSession refuses 409 while a rewind or fork holds the session, leaving the claim in place', async () => {
   const { inst, cwd, unblocked } = await makeInstance();
   try {
     inst.sessionId = 'sess-pub';
     inst.backingSessionId = 'sess-backing';
-    inst._mutating = 'fork';
+    hold(inst, 'fork');
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }), (e) => e.statusCode === 409);
-    assert.equal(inst._mutating, 'fork', 'the holder keeps its claim');
-    assert.equal(inst.rotationInFlight, null, 'no rotation window was opened');
+    assert.equal(inst.transition.blockedBy('rewind'), 'fork', 'the holder keeps its claim');
+    assert.equal(inst.transition.wakeWaits, false, 'no rotation window was opened');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
 });
@@ -46,11 +47,11 @@ test('pruneSession refuses 409 SESSION_ROTATING while a rotation is in flight', 
   try {
     inst.sessionId = 'sess-pub';
     inst.backingSessionId = 'sess-backing';
-    inst.beginRotation('renew');
+    hold(inst, 'renewal');
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }),
       (e) => e.statusCode === 409 && e.code === 'SESSION_ROTATING');
-    assert.equal(inst.rotationInFlight, 'renew', 'the renewal still owns the rotation window');
-    assert.equal(inst._mutating, null, 'no mutation was claimed');
+    assert.equal(inst.transition.blockedBy('rewind'), 'renewal', 'the renewal still owns the rotation window');
+    assert.equal(inst.transition.blockedBy('prompt'), null, 'no mutation was claimed');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
 });
@@ -62,8 +63,8 @@ test('pruneSession refuses 400 on an instance that has no backing session yet', 
   try {
     assert.equal(inst.backingSessionId, null, 'premise: a fresh instance has no backing id');
     await assert.rejects(() => inst.pruneSession({ cutTurnIndex: 1 }), (e) => e.statusCode === 400);
-    assert.equal(inst._mutating, null, 'no mutation was claimed');
-    assert.equal(inst.rotationInFlight, null, 'no rotation window was opened');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'no mutation was claimed');
+    assert.equal(inst.transition.wakeWaits, false, 'no rotation window was opened');
     assert.deepEqual(unblocked, [], 'no mutation was claimed or released');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
 });

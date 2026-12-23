@@ -390,7 +390,7 @@ test('a rewind ends with prompts_unblocked, emitted after rewriteBlocksPrompts c
   await waitFor(() => instances.get(id).status === 'idle');
   const inst = instances.get(id);
   const blockedAtEmit = [];
-  inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.rewriteBlocksPrompts));
+  inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.transition.blockedBy('prompt') !== null));
   const rew = await api(baseUrl, 'POST', `/api/instances/${id}/rewind`, { userMessageIndex: 1, text: 'second prompt' });
   assert.equal(rew.status, 200);
   assert.deepEqual(blockedAtEmit, [false]);

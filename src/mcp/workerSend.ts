@@ -4,7 +4,7 @@
 import { getInst, type SoftRefusal } from './sessionLookup.ts';
 import { TEXT_LIMITS } from './limits.ts';
 import type { McpCtx } from './handlers.ts';
-import type { InstanceLike, ModelSwitchState } from '../instanceTypes.ts';
+import type { InstanceLike } from '../instanceTypes.ts';
 
 // Record the caller's OWNERSHIP of the target before every turn-starting call,
 // so the wake the turn arms belongs to the conductor that drove it. Called
@@ -44,7 +44,8 @@ function senderActor(callerId: string | null | undefined): { actor?: { type: 'co
   return callerId ? { actor: { type: 'conductor', sessionId: callerId } } : {};
 }
 
-function switchingModelRefusal(sessionId: string, switching: ModelSwitchState) {
+function switchingModelRefusal(sessionId: string, inst: InstanceLike) {
+  const switching = inst.transition.switchPair!;
   const crossed = switching.fromBackend !== switching.toBackend;
   const what = crossed
     ? `${switching.from} on ${switching.fromBackend} → ${switching.to} on ${switching.toBackend}`
@@ -54,11 +55,11 @@ function switchingModelRefusal(sessionId: string, switching: ModelSwitchState) {
     reason: `session is restarting to switch model ${what}; no prompt was sent — retry once it is idle.` };
 }
 
-// The session is being switched or rewritten. The switch first: it holds prompts
-// too, so `rewriteBlocksPrompts` is true during it.
+// The session is being switched or rewritten.
 function rewriteRefusal(inst: InstanceLike | null | undefined, sessionId: string): SoftRefusal | null {
-  if (inst?.modelSwitch) return switchingModelRefusal(sessionId, inst.modelSwitch);
-  if (!inst?.rewriteBlocksPrompts) return null;
+  const held = inst?.transition.blockedBy('prompt');
+  if (!held) return null;
+  if (held === 'model-switch') return switchingModelRefusal(sessionId, inst!);
   return { ok: false, code: 'SESSION_ROTATING', sessionId,
     reason: 'the session is being rewritten (rewind or prune); nothing was sent or changed — '
       + 'retry once it completes.' };

@@ -16,6 +16,7 @@ import { InstanceManager } from '../src/instances.ts';
 import { posixPlatform } from '../src/platform/posix.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 import { sleep, waitFor } from './poll.mjs';
+import { hold } from './transitionHolds.mjs';
 
 const tick = () => sleep(15);
 
@@ -26,7 +27,7 @@ function rig() {
     const inst = {
       id, sessionId: `${id}-s`, project: 'p', proc: { pid: 1 }, status: 'idle', callerInstanceId: null,
       acceptsMidTurnSteering: true, steerPending: false, activeAgentTaskCount: 0, backgroundJobs: [],
-      taskNotificationPending: false, rotationPending: false, idleWindowDirty: false, relaunching: false,
+      taskNotificationPending: false, idleWindowDirty: false,
       transition: new SessionTransition(),
       _stopInterruptedTurn: false, turnForceAborted: false, liveTurnEnds: 1, awaitingUserSource: null,
       consumeTurnForceAborted() { const was = inst.turnForceAborted; inst.turnForceAborted = false; return was; },
@@ -147,16 +148,17 @@ test('an idle section lead waiting on its own mid-turn worker blocks the root', 
 });
 
 test('a target-side defer on an owned session blocks', async (t) => {
-  for (const [name, over] of [
+  for (const [name, over, held] of [
     ['a live background agent', { activeAgentTaskCount: 1 }],
     ['a pending task notification', { taskNotificationPending: true }],
-    ['a pending rotation', { rotationPending: true }],
+    ['a pending rotation', {}, 'prune'],
     ['a parked steer', { steerPending: true }],
   ]) {
     await t.test(name, async () => {
       const r = rig();
       r.mk('R');
-      r.mk('W', { callerInstanceId: 'R', ...over });
+      const W = r.mk('W', { callerInstanceId: 'R', ...over });
+      if (held) hold(W, held);
       assert.equal(r.instances.isTreeQuiescent('R'), false);
       await r.teardown();
     });

@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IdleSubscriptionHub } from '../src/idleSubscriptions.ts';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 function rig({ callerOver = {}, targets = { 't-inst': { sessionId: 'worker-sid' } } } = {}) {
   const emitted = [];
@@ -18,7 +19,7 @@ function rig({ callerOver = {}, targets = { 't-inst': { sessionId: 'worker-sid' 
     proc: {}, status: 'turn', acceptsMidTurnSteering: true,
     sessionId: 'conductor-sid', project: '.conduct',
     prompt: async (text) => { prompts.push(text); await new Promise(r => setImmediate(r)); state.settled++; },
-    _emitUi() {},
+    _emitUi() {}, transition: new SessionTransition(),
     ...callerOver,
   };
   const byId = new Map([['c-inst', caller], ...Object.entries(targets)]);

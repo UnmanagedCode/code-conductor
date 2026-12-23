@@ -162,7 +162,7 @@ function holdsBackgroundWork(i: InstanceLike | null): boolean {
 // confirmed (Instance.switchModel).
 function waitAllIdle(instances: InstanceManagerLike, graceMs: number): Promise<{ timedOut: boolean; stragglers: InstanceLike[] }> {
   const all = [...instances.byId.values()];
-  const pending = new Set(all.filter((i) => (i.proc && i.status === 'turn') || i.modelSwitch));
+  const pending = new Set(all.filter((i) => (i.proc && i.status === 'turn') || i.transition.switchPair));
   return waitFor<{ timedOut: boolean; stragglers: InstanceLike[] }>({
     initial: () => pending.size === 0 ? { value: { timedOut: false, stragglers: [] } } : null,
     // The N-listener case is exactly why subscribe() returns an opaque teardown
@@ -171,7 +171,7 @@ function waitAllIdle(instances: InstanceManagerLike, graceMs: number): Promise<{
       const listeners: Array<[InstanceLike, (s: InstanceSummary) => void]> = [];
       for (const inst of pending) {
         function fn(s: InstanceSummary): void {
-          if (s.modelSwitch || s.status === 'turn' || s.status === 'spawning') return;
+          if (inst.transition.switchPair || s.status === 'turn' || s.status === 'spawning') return;
           pending.delete(inst);
           if (pending.size === 0) settle({ timedOut: false, stragglers: [] });
         }

@@ -11,7 +11,7 @@
 //
 // The mechanism under test, in the order it runs — one mechanism, five parts:
 //   (1) isLiveOrComingUp(inst): the ONE per-instance "live, or a process is
-//       coming back" predicate (proc attached, rotationPending, _relaunching),
+//       coming back" predicate (proc attached, a prune, a replacement or respawn),
 //       shared so the oracle and the reclaim cannot drift apart.
 //   (2) isSessionLive: `.some()` over EVERY instance answering to the session,
 //       never anyForSession's first match, so a corpse cannot shadow a live one.
@@ -26,7 +26,7 @@
 //       exist to prove; do not "simplify" the two back together.
 //   (5) InstanceManager.respawn refuses 409 while (3)'s claim is held, so a
 //       revival cannot land inside the reclaim's await window. The reverse
-//       order needs no guard: respawn sets _relaunching in its synchronous
+//       order needs no guard: respawn takes its hold in its synchronous
 //       prefix, which (2) reads. The F1 tests pin both orders.
 //
 // The `.some()` is LOAD-BEARING for the reclaim's safety, not cosmetic: the
@@ -38,8 +38,10 @@
 
 import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SessionTransition } from '../src/sessionTransition.ts';
 import { InstanceManager, Instance } from '../src/instances.ts';
 import { spawnInstance } from '../src/mcp/handlers.ts';
 import {
@@ -52,15 +54,14 @@ const SCENARIO_RESUME = path.join(__dirname, 'fixtures', 'scenario-resume.json')
 
 // A registry-entry stand-in — the same idiom as tests/instance-liveness.test.mjs:
 // enough for answersTo() (sessionId/_segments) and for isLiveOrComingUp's own
-// reads (proc, rotationPending, relaunching).
+// reads (proc, transition).
 function stubInstance({ id, sessionId, proc = null }) {
   const inst = Object.create(Instance.prototype);
   inst.id = id;
   inst.sessionId = sessionId;
   inst._segments = [];
   inst.proc = proc;
-  inst._rotation = null;
-  inst._relaunching = false;
+  inst.transition = new SessionTransition();
   inst._emitUi = () => {};
   return inst;
 }
@@ -158,7 +159,7 @@ test('P4 the guard\'s 409 names WHICH window refused — all three branches, dis
     const im = new InstanceManager();
     const sid = 'sid-relaunch-only';
     const inst = stubInstance({ id: 'i-relaunch', sessionId: sid, proc: null });
-    inst._relaunching = true;
+    hold(inst, 'respawn');
     im.byId.set(inst.id, inst);
     assert.equal(im.liveForSession(sid), null, 'premise: proc null — not the live branch');
     assert.equal(im._resumingPublicIds.has(sid), false, 'premise: no claim — not the resume branch');
@@ -283,7 +284,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
     assert.ok(inst.proc, 'its process is untouched');
   });
 
-  for (const window of ['relaunching', 'rotationPending']) {
+  for (const window of ['respawn', 'prune']) {
     test(`R5 a resume during a ${window} relaunch window is refused 409, and the window survives`, async () => {
       // The second double-spawn hole, independent of the corpse: create()'s old
       // guards read `proc` only, while a prune's kill→relaunch and a
@@ -291,8 +292,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
       // coming back. A resume issued inside one really did start two CLIs on
       // one transcript.
       const { project, sessionId, inst } = await settledHusk();
-      if (window === 'relaunching') inst._relaunching = true;
-      else inst.beginRotation('prune');
+      const release = hold(inst, window);
       try {
         assert.equal(instances.isSessionLive(sessionId), true, 'premise: the window reads live');
         await assert.rejects(
@@ -302,8 +302,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
         assert.equal(instances.get(inst.id), inst,
           'and the reclaim did not eat an in-flight prune/rewind: the instance is still registered');
       } finally {
-        if (window === 'relaunching') inst._relaunching = false;
-        else inst.endRotation({ ok: true, comesUpIdle: true });
+        release();
       }
     });
   }
@@ -420,7 +419,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
   });
 
   test('F1 the reverse order: a resume inside respawn\'s relaunch WINDOW — proc still null — is refused 409', async () => {
-    // respawn() sets `_relaunching = true` with NO await between it and the
+    // respawn() takes its hold with NO await between it and the
     // `if (inst.proc)` check, so the widened isSessionLive guard sees the relaunch
     // and refuses before the reclaim can be reached at all. This is the half that
     // needs no new guard — it pins that the synchronous prefix stays synchronous.
@@ -431,7 +430,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
     // instead — so mutants that drop the RELAUNCH disjunct (or revert the guard to
     // liveForSession) left the ungated form green, passing for a mechanism it was
     // not exercising. Holding launch() keeps proc null across the whole check, so
-    // a 409 here can only come from `_relaunching`.
+    // a 409 here can only come from the respawn's hold.
     const { project, sessionId, oldId } = await settledHusk();
     const inst = instances.get(oldId);
     const realLaunch = inst.launch.bind(inst);
@@ -441,7 +440,7 @@ describe('resuming a session retires the in-memory instances it supersedes', () 
 
     const relaunch = instances.respawn(oldId);           // NOT awaited
     try {
-      assert.equal(inst.relaunching, true,
+      assert.equal(inst.transition.comingBack, true,
         'premise: respawn marked the relaunch window before yielding');
       assert.equal(inst.proc, null,
         'premise: and with NO proc attached — the proc disjunct is unavailable, so a 409 below '

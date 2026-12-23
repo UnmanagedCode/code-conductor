@@ -11,6 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hold } from './transitionHolds.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -208,7 +209,7 @@ test('no ctx reading, no baseline: the analysis right after a prune has none', a
 test('a prompt landing mid-rewrite is refused instead of corrupting the transform', async (t) => {
   // Between the caller's idle check and the kill completing, the subprocess is
   // still writable: a prompt landing there would have its partial tail persisted
-  // by the CLI and folded into the rewritten file. `_mutating` closes that window
+  // by the CLI and folded into the rewritten file. The rewrite's hold closes that window
   // for prune and rewind. A fork holding it does not: it copies from one
   // snapshot, so a concurrent prompt cannot reach the copy.
   const ctx = await bootServer({ scenarioPath: SCENARIO });
@@ -224,10 +225,10 @@ test('a prompt landing mid-rewrite is refused instead of corrupting the transfor
 
     for (const kind of ['rewind', 'prune']) {
       await t.test(`a '${kind}' holder refuses the prompt`, async () => {
-        inst._mutating = kind;
+        const release = hold(inst, kind);
         try {
           await assert.rejects(() => inst.prompt('sneaky'), /being rewritten/);
-        } finally { inst._mutating = null; }
+        } finally { release(); }
       });
     }
 
@@ -237,16 +238,16 @@ test('a prompt landing mid-rewrite is refused instead of corrupting the transfor
     });
 
     await t.test("a 'fork' holder accepts the prompt", async () => {
-      inst._mutating = 'fork';
+      const release = hold(inst, 'fork');
       try {
         await inst.prompt('during a fork');
-      } finally { inst._mutating = null; }
+      } finally { release(); }
     });
   } finally { await ctx.close(); }
 });
 
 test('fork holds the flag as a \'fork\' — excluding other rewrites, never prompts', async () => {
-  // Fork claims `_mutating` so a rewind/prune cannot rewrite the file it reads,
+  // Fork claims a hold so a rewind/prune cannot rewrite the file it reads,
   // but tagged 'fork', which prompt() does not refuse: a steer or a conductor
   // wake landing during the fork is accepted. Observe the flag directly rather
   // than trying to win a race: an accessor records every write the route makes,
@@ -263,17 +264,17 @@ test('fork holds the flag as a \'fork\' — excluding other rewrites, never prom
     const inst = ctx.instances.get(id);
 
     const writes = [];
-    let flag = null;
-    Object.defineProperty(inst, '_mutating', {
-      configurable: true,
-      get: () => flag,
-      set: (v) => { flag = v; writes.push(v); },
-    });
+    const holdFork = inst.transition.holdFork.bind(inst.transition);
+    inst.transition.holdFork = () => {
+      const fork = holdFork();
+      writes.push('fork');
+      return { end: () => { writes.push(null); fork.end(); } };
+    };
     const read = inst._readForkSnapshot.bind(inst);
     let heldDuringRead = null;
     let promptDuringRead = null;
     inst._readForkSnapshot = async (...args) => {
-      heldDuringRead = flag;
+      heldDuringRead = inst.transition.blockedBy('rewind');
       promptDuringRead = inst.prompt('steer during the fork').then(() => 'resolved', (e) => e);
       await promptDuringRead;
       return read(...args);
@@ -284,25 +285,25 @@ test('fork holds the flag as a \'fork\' — excluding other rewrites, never prom
     assert.deepEqual(writes, ['fork', null], 'fork must claim the flag as \'fork\' and release it to null');
     assert.equal(heldDuringRead, 'fork', 'the flag is held while the fork reads');
     assert.equal(await promptDuringRead, 'resolved', 'a prompt sent while the fork holds the flag is accepted');
-    assert.equal(inst._mutating, null, 'the flag is cleared even though fork leaves the source alive');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the flag is cleared even though fork leaves the source alive');
 
     // …and fork refuses to read a jsonl another rewrite is already rewriting.
-    inst._mutating = 'rewind';
+    const release = hold(inst, 'rewind');
     try {
       const clash = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/fork`, { userMessageIndex: 1, text: 'second' });
       assert.equal(clash.status, 409);
-    } finally { inst._mutating = null; }
+    } finally { release(); }
   } finally { await ctx.close(); }
 });
 
-test('Instance.forkAtUserMessage claims _mutating with no await after the check', async () => {
+test('Instance.forkAtUserMessage claims its hold with no await after the check', async () => {
   // The guard is only worth anything if the check and the claim are atomic. An
   // await between them lets two requests both pass the check, both set the flag,
   // and the first one's `finally` clear it while the second is still reading —
   // the exact unprotected read the flag exists to prevent.
   //
   // This is asserted structurally, which needs justifying. The interleave is NOT
-  // reachable over HTTP: traced with an accessor on `_mutating`, two concurrent
+  // reachable over HTTP: traced with an accessor on the claim, two concurrent
   // fork requests produce `get:false | set:true | get:true | set:false` whether
   // or not the await is present — the second request simply doesn't arrive
   // within the first's microtask-scale import window. So a behavioural test
@@ -314,18 +315,18 @@ test('Instance.forkAtUserMessage claims _mutating with no await after the check'
   const method = src.slice(src.indexOf('async forkAtUserMessage('));
   assert.ok(method, 'Instance.forkAtUserMessage must exist — the guard sequence lives there');
   const check = method.indexOf('another rewind/fork/prune is in progress');
-  const claim = method.indexOf("this._beginMutation('fork')");
-  assert.ok(check > 0 && claim > check, 'forkAtUserMessage must check _mutating before claiming it');
+  const claim = method.indexOf('holdFork(');
+  assert.ok(check > 0 && claim > check, 'forkAtUserMessage must check the hold before claiming it');
   assert.doesNotMatch(
     method.slice(check, claim), /\bawait\b/,
-    'no await may sit between the _mutating check and the claim — see this test\'s comment',
+    'no await may sit between the check and the claim — see this test\'s comment',
   );
   // And the route must NOT have kept a copy of the guard.
   const routes = await fs.readFile(new URL('../src/routes/instances.ts', import.meta.url), 'utf8');
   const at = routes.indexOf("r.post('/instances/:id/fork'");
   assert.ok(at >= 0, 'the fork route lives in src/routes/instances.ts');
   const route = routes.slice(at, at + 1200);
-  assert.doesNotMatch(route, /_mutating/,
+  assert.doesNotMatch(route, /blockedBy|\.transition\b/,
     'the route must delegate the flag to the instance, not re-check it');
 });
 
@@ -351,7 +352,7 @@ test('two concurrent forks cannot both claim the flag', async () => {
     assert.deepEqual(codes, [201, 409],
       `exactly one concurrent fork may proceed, got ${codes.join(' + ')}`);
     // The loser must not have left the flag stuck on the source instance.
-    assert.equal(ctx.instances.get(id)._mutating, null);
+    assert.equal(ctx.instances.get(id).transition.blockedBy('rewind'), null);
   } finally { await ctx.close(); }
 });
 
@@ -628,7 +629,7 @@ test('a subscriber woken by a prune does not hang, and is not told the worker fa
     assert.equal(ctx.instances._idleHub.hasArmedWake(tInst.id), false, 'the wake was consumed');
     // …and the target really did come up idle with no turn of its own.
     assert.equal(tInst.status, 'idle');
-    assert.equal(tInst.rotationPending, false, 'the rotation window is closed');
+    assert.equal(tInst.transition.wakeWaits, false, 'the rotation window is closed');
     assert.equal(tInst.rotationReason, 'prune', 'and the completed rotation is recorded as a prune');
   } finally { await ctx.close(); }
 });
@@ -716,7 +717,7 @@ for (const [name, fail] of [['succeeds', false], ['fails', true]]) {
         };
       }
       const blockedAtEmit = [];
-      inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.rewriteBlocksPrompts));
+      inst.on('prompts_unblocked', () => blockedAtEmit.push(inst.transition.blockedBy('prompt') !== null));
       const pr = await api(ctx.baseUrl, 'POST', `/api/instances/${id}/prune`, { cutTurnIndex: 1 });
       assert.equal(pr.status, fail ? 500 : 200);
       assert.deepEqual(blockedAtEmit, [false]);

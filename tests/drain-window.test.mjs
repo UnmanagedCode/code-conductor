@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-drain-window.json');
@@ -165,7 +166,7 @@ test('a queued write severed by the drain clears queuedPromptPending; a later id
   const worker = {
     id: 'w-drain', sessionId: 'w-drain-sid', project: 'demo', proc: { pid: 1 }, status: 'turn',
     acceptsMidTurnSteering: true, steerPending: false, activeAgentTaskCount: 0, taskNotificationPending: false,
-    rotationPending: false, _stopInterruptedTurn: false, _emitUi() {}, ring: { trimmedBefore: 0 },
+    transition: new SessionTransition(), _stopInterruptedTurn: false, _emitUi() {}, ring: { trimmedBefore: 0 },
     ringSnapshot() { return []; }, async prompt() {}, async interrupt() {},
   };
   instances.byId.set(worker.id, worker);

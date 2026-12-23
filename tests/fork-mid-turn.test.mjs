@@ -110,7 +110,7 @@ test('fork of a past prompt mid-turn copies exactly the lines before it', async 
     assert.equal(inst.status, 'turn', 'the source keeps running');
     assert.ok(inst.proc === proc, 'the source process was not replaced');
     assert.equal(await fs.readFile(file, 'utf8'), sourceBefore, 'the fork wrote nothing to the source');
-    assert.equal(inst._mutating, null);
+    assert.equal(inst.transition.blockedBy('rewind'), null);
   } finally { await ctx.close(); }
 });
 
@@ -169,7 +169,7 @@ test('a steer and a renew_session arm sent while the fork waits are accepted', a
     let renew = null;
     traceReads(inst, async (n) => {
       if (n !== 1) return;
-      assert.equal(inst._mutating, 'fork', 'precondition: the fork holds the flag');
+      assert.equal(inst.transition.blockedBy('rewind'), 'fork', 'precondition: the fork holds the flag');
       steer = await inst.prompt('steer while forking').then(() => 'accepted', (e) => e);
       const res = await fetch(`${ctx.baseUrl}/mcp/${encodeURIComponent(inst.sessionId)}?format=text`, {
         method: 'POST',
@@ -184,7 +184,7 @@ test('a steer and a renew_session arm sent while the fork waits are accepted', a
     assert.equal(fk.status, 201, JSON.stringify(fk.body));
     assert.equal(steer, 'accepted', 'prompt() is not refused during the fork hold');
     assert.equal(renew?.ok, true, `renew_session arms during the fork hold: ${JSON.stringify(renew)}`);
-    assert.equal(inst.rotationInFlight, 'renew');
+    assert.equal(inst.transition.blockedBy('rewind'), 'renewal');
   } finally { await ctx.close(); }
 });
 
@@ -198,7 +198,7 @@ test('an in-flight prompt that never persists refuses PROMPT_NOT_PERSISTED', asy
     assert.equal(fk.body.code, PROMPT_NOT_PERSISTED);
     assert.match(fk.body.error, /hasn't been written to the session transcript yet/);
     assert.deepEqual(await sessionFiles(), before, 'no fork file was written');
-    assert.equal(inst._mutating, null, 'the flag is released');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the flag is released');
   } finally { await ctx.close(); }
 });
 
@@ -245,7 +245,7 @@ test('killing the source mid-wait ends the wait with FORK_SOURCE_CHANGED', async
     assert.equal(fk.body.code, FORK_SOURCE_CHANGED);
     assert.ok(snaps.length <= 2, `at most one more read after the kill, got ${snaps.length}`);
     assert.deepEqual(await sessionFiles(), before, 'no fork file was written');
-    assert.equal(inst._mutating, null);
+    assert.equal(inst.transition.blockedBy('rewind'), null);
   } finally { await ctx.close(); }
 });
 
@@ -327,7 +327,7 @@ test('a throw while building the fork\'s pin leaves the flag released', async ()
     const bad = await fork(1, 'second');
     assert.equal(bad.status, 500, JSON.stringify(bad.body));
     assert.match(bad.body.error, /not a backing id/);
-    assert.equal(inst._mutating, null, 'the flag is not left held');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the flag is not left held');
     inst.backingSessionId = sid;
     const ok = await fork(1, 'second');
     assert.equal(ok.status, 201, `a later fork is not locked out: ${JSON.stringify(ok.body)}`);
@@ -397,7 +397,7 @@ test('a respawn onto the same file during the wait refuses FORK_SOURCE_CHANGED, 
     assert.equal(fk.body.code, FORK_SOURCE_CHANGED);
     assert.equal(snaps.length, 1, 'no read after the source changed');
     assert.deepEqual(await sessionFiles(), before, 'no fork file was written');
-    assert.equal(inst._mutating, null);
+    assert.equal(inst.transition.blockedBy('rewind'), null);
   } finally { await ctx.close(); }
 });
 
@@ -429,7 +429,7 @@ test('an anchorless fork mid-turn is refused 409 between-turns and writes nothin
     assert.match(fk.body.error, /between turns/);
     assert.equal(snaps.length, 0, 'refused before any read of the transcript');
     assert.deepEqual(await sessionFiles(), before, 'no fork file was written');
-    assert.equal(inst._mutating, null, 'no flag is left held');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'no flag is left held');
 
     // The same source, once its turn ends, forks whole.
     endTurn(inst);
@@ -454,7 +454,7 @@ async function forkWholeRacingATurn(raceDuringRead) {
     assert.equal(fk.status, 409, JSON.stringify(fk.body));
     assert.match(fk.body.error, /between turns/);
     assert.deepEqual(await sessionFiles(), before, 'no fork file was written');
-    assert.equal(inst._mutating, null, 'the flag is released');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the flag is released');
   } finally { await ctx.close(); }
 }
 
@@ -513,7 +513,7 @@ test('status changes during an anchorless fork\'s read that start no turn do not
     const copy = copied(await fs.readFile(path.join(sessionDir, `${fk.body.newSessionId}.jsonl`), 'utf8'));
     assert.deepEqual(copy.map(r => r.uuid ?? r.type), ['u1', 'a1', 'u2', 'a2', 'queue-operation', 'queue-operation', 'u3', 'a3', 'r3'],
       'the whole transcript was copied');
-    assert.equal(inst._mutating, null, 'the flag is released');
+    assert.equal(inst.transition.blockedBy('rewind'), null, 'the flag is released');
   } finally { await ctx.close(); }
 });
 
@@ -522,7 +522,7 @@ test('Instance.forkAtTip reads _turnStarts with no await after the claim', async
   // await between the claim and that read would let a turn start unseen, and
   // the check would compare against a count that already includes it. No HTTP
   // race can open a microtask-scale window like that, so the shape is pinned
-  // (the house pattern: prune-flow's "claims _mutating with no await after the
+  // (the house pattern: prune-flow's "claims its hold with no await after the
   // check").
   const src = await fs.readFile(new URL('../src/instances.ts', import.meta.url), 'utf8');
   const start = src.indexOf('  async forkAtTip(');
@@ -565,6 +565,6 @@ test('a boundary fork mid-turn succeeds', async () => {
     assert.deepEqual(copied(forked).filter(isPureUserPromptLine).map(o => o.message.content), ['mid brief', declinedRequest('mid')]);
     assert.equal(inst.status, 'turn', 'the source keeps running');
     assert.ok(inst.proc === proc, 'the source process was not replaced');
-    assert.equal(inst._mutating, null);
+    assert.equal(inst.transition.blockedBy('rewind'), null);
   } finally { await ctx.close(); }
 });

@@ -31,6 +31,7 @@ import path from 'node:path';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { fileURLToPath } from 'node:url';
 import { sleep } from './poll.mjs';
+import { SessionTransition } from '../src/sessionTransition.ts';
 
 const { InstanceManager, Instance } = await import('../src/instances.ts');
 const { bootServer, api, waitFor, settle, instForSession, freshProjectsRoot, rmrf, driveTurn, seedSessionJsonl } =
@@ -61,6 +62,7 @@ function makeFake({ id, sessionId, activeAgentTaskCount = 0, taskNotificationPen
     id,
     sessionId,
     project: 'test-project',
+    transition: new SessionTransition(),
     proc: { pid: 999 },
     status: 'idle',
     activeAgentTaskCount,
