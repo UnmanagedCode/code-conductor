@@ -212,8 +212,8 @@ const NO_CONDUCTOR: NotifyResult = {
 };
 const CONDUCTOR_UNREACHABLE: NotifyResult = {
   code: 'CONDUCTOR_UNREACHABLE',
-  reason: 'Your conductor cannot be woken by this turn (a restart or an overage stop is under way, '
-    + 'or it interrupted this turn), so the message was not delivered. Put it in your final message instead.',
+  reason: 'Your conductor cannot be woken by this turn, so the message was not delivered. '
+    + 'Put it in your final message instead.',
 };
 
 // The wording for a declined renewal request, prefixed into the wake stub's

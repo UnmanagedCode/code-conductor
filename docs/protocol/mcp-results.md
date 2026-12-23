@@ -127,7 +127,7 @@ On success the result gains `forwarded:<int>` (the forwarded message count); eve
 
 **`notify_conductor`** returns `{delivered, held}`: how many conductors have the message, and how many get it once they can take one (do not send it again). It carries no annotation: it writes to another session and a repeat sends the message twice. Refusals are `{ok:false, code, sessionId, reason}`, `sessionId` being the caller's, and nothing was sent:
 - `NO_CONDUCTOR` — no live owner, or every send was dropped.
-- `CONDUCTOR_UNREACHABLE` — an owner is live but has no armed wake on the sender (an overage stop severed it, or that owner force-interrupted this turn), or a restart drain is under way.
+- `CONDUCTOR_UNREACHABLE` — an owner is live but has no armed wake on the sender — for example after an overage stop, after its own force-interrupt of this turn, or when its only claim is a `set_idle_timeout` made mid-turn — or a restart drain is under way. The `reason` names no cause.
 
 **`ok` / refusals.**
 `ok` is reserved for **soft refusals** only.

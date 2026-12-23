@@ -237,11 +237,13 @@ test('a refused send counts as held and is redelivered', async (t) => {
 
 // The phrases a conductor tells the other stubs by.
 const REPORT_PHRASES = /finished its turn|did NOT finish|EXITED/;
+// A promise of another wake, which a killed or interrupted sender would break.
+const LATER_WAKE = /separately|wakes? you|will be woken/;
 
-// Invariant: the summary names the sender and says whether it is still in the
-// turn it wrote from, judged when the message is sent; it never reads as one of
-// the turn-end, heartbeat or exit reports.
-test('the summary says still working, or that the turn has ended', async (t) => {
+// Invariant: the summary names the sender and says whether it is in a turn,
+// judged when the message is sent; it promises no later wake, and never reads as
+// one of the turn-end, heartbeat or exit reports.
+test('the summary says still working, or no longer in a turn', async (t) => {
   const cases = {
     'still in its turn': [() => {}, true],
     'turn ended': [(r, C) => r.end(C), false],
@@ -260,10 +262,27 @@ test('the summary says still working, or that the turn has ended', async (t) => 
       assert.equal(body, 'news');
       assert.ok(summary.includes('`C-s`'), summary);
       assert.equal(/still working/.test(summary), working, summary);
-      assert.equal(/has since ended/.test(summary), !working, summary);
+      assert.equal(/no longer in a turn/.test(summary), !working, summary);
       assert.doesNotMatch(summary, REPORT_PHRASES);
+      assert.doesNotMatch(summary, LATER_WAKE);
     });
   }
+});
+
+// Invariant: a sender that is idle while its owner's wake is held can still send
+// its owner a message, which says it is no longer in a turn and leaves the hold.
+test('an idle lead whose wake is held reaches its owner', async (t) => {
+  const r = rig(t);
+  const { P, L } = lead(r);
+  r.end(L);
+  assert.equal(r.hub._holding.has('L'), true, 'premise: held');
+  assert.equal(L.status, 'idle', 'premise: not in a turn');
+  assert.deepEqual(await r.notify(L, 'early news'), DELIVERED);
+  await r.landed(P, 1);
+  assert.deepEqual([P.calls[0].kind, P.calls[0].body], ['message', 'early news']);
+  assert.match(P.calls[0].summary, /no longer in a turn/);
+  assert.doesNotMatch(P.calls[0].summary, LATER_WAKE);
+  assert.equal(r.hub._holding.has('L'), true, 'still held');
 });
 
 // Invariant: a message spends nothing that belongs to the turn-end wake. The

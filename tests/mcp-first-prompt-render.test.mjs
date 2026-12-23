@@ -101,7 +101,7 @@ test('a wake-callback first prompt renders as Wake: <summary>, never the [[cc: m
 // neither of its two markers shows.
 test('a mid-turn message first prompt renders as Wake: <summary>, never a [[cc: marker', async t => {
   await expectOnEverySurface(t, [userTurn(buildWakeMessage({ targetSessionId: WORKER, message: 'Found it.', turnOver: false }))], {
-    live: `title —   first Wake: Worker \`${WORKER}\` sent you this message mid-turn with notify_cond…`,
+    live: `title —   first Wake: Worker \`${WORKER}\` sent you this message with notify_conductor. It…`,
     inactive: `Wake: Worker \`${WORKER}\` sent yo…`,
   });
 });
@@ -111,7 +111,7 @@ test('a mid-turn message first prompt renders as Wake: <summary>, never a [[cc: 
 test('a mid-turn message head cut anywhere past its markers reads as its summary', () => {
   const text = buildWakeMessage({ targetSessionId: WORKER, message: 'Found it.', turnOver: true });
   const summary = text.slice(text.indexOf('Worker'), text.indexOf('\n\n'));
-  for (const cut of [120, 200, text.length]) {
+  for (const cut of [120, text.length - 4, text.length]) {
     const label = readablePrompt(text.slice(0, cut));
     assert.ok(`Wake: ${summary}`.startsWith(label), label);
     assert.ok(label.startsWith('Wake: Worker'), label);

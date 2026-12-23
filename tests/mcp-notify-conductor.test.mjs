@@ -79,11 +79,13 @@ for (const [who, project] of [['a worker', 'p'], ['a section lead', CONDUCT_PROJ
   });
 }
 
-// Invariant: a call that names no session is an error, not a delivery or a
-// refusal about some session.
+// Invariant: a call that names no session throws — the uncoded TOOL_ERROR result,
+// not a delivery or a refusal with a code of its own.
 test('an anonymous call errors', async () => {
-  const { result, error } = await notify(null, 'hello');
-  assert.match(error?.message ?? result?.structuredContent?.reason ?? '', /caller identity missing/);
+  const { result } = await notify(null, 'hello');
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredContent.code, 'TOOL_ERROR');
+  assert.match(result.structuredContent.reason, /caller identity missing/);
 });
 
 // Invariant: plan mode does not stand in the way. The tool's own call succeeds,
@@ -127,8 +129,8 @@ test('a session without a conductor is refused with NO_CONDUCTOR', async (t) => 
   }
 });
 
-// Invariant: a blank or over-long message is refused before anything is sent, the
-// over-long one naming the limit; one exactly at the limit arrives whole.
+// Invariant: a blank or over-long message is refused by the schema (ARGS_INVALID)
+// before anything is sent, the over-long one naming the limit; one exactly at the limit arrives whole.
 test('blank and over-long messages are refused; one at the limit arrives whole', async (t) => {
   const { cond, sender } = await owned('p');
   const cases = { empty: ['', /message/], blank: [' \n\t ', /message/],
@@ -136,8 +138,8 @@ test('blank and over-long messages are refused; one at the limit arrives whole',
   for (const [name, [message, says]] of Object.entries(cases)) {
     await t.test(name, async () => {
       const body = await notify(sender, message);
-      assert.ok(body.error || body.result.isError, JSON.stringify(body));
-      assert.match(JSON.stringify(body), says);
+      assert.equal(body.error?.data?.code, 'ARGS_INVALID', JSON.stringify(body));
+      assert.match(body.error.data.reason, says);
       await quiesceHub(ctx.instances._idleHub);
       assert.equal(messagesTo(cond).length, 0);
     });

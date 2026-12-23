@@ -69,7 +69,8 @@ const MESSAGE_BREAK = '\n\n';
 // Build the text that carries a session's own mid-turn message (notify_conductor)
 // to its conductor. The message is verbatim and last, and carries no
 // WAKE_BODY_SEP: that separator means "finished result". `turnOver` is whether
-// the sender's turn had ended by the time this was sent. The summary must stay
+// the sender was gone or not in a turn when this was sent. The summary promises
+// no later wake: a killed or force-interrupted sender may owe none. It must stay
 // one paragraph (parseWakeCallback splits at the first blank line) and must not
 // use the phrases a conductor tells the other stubs by.
 export function buildWakeMessage({ targetSessionId, message, turnOver }: {
@@ -77,9 +78,9 @@ export function buildWakeMessage({ targetSessionId, message, turnOver }: {
   message: string;
   turnOver: boolean;
 }): string {
-  const summary = `Worker \`${targetSessionId}\` sent you this message mid-turn with notify_conductor. ` + (turnOver
-    ? 'That turn has since ended; its end is reported separately.'
-    : 'It is still working: this is not its turn end, which wakes you separately.');
+  const summary = `Worker \`${targetSessionId}\` sent you this message with notify_conductor. ` + (turnOver
+    ? 'It is no longer in a turn.'
+    : 'It is still working: this is not its turn end.');
   return `${WAKE_CALLBACK_MARKER}${WAKE_MESSAGE_TAG}${summary}${MESSAGE_BREAK}${message}`;
 }
 

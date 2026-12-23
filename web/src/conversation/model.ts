@@ -101,7 +101,7 @@ export type UserNode = Base & {
   userIndex: number | null;
   segmentId: string | null;
   origin: string;
-  /** The prompt's view, and its fold (skill, wake, idle nudge, renew or forward) with the fold body's view. */
+  /** The prompt's view, and its fold (skill, wake or mid-turn message, idle nudge, renew or forward) with the fold body's view. */
   reader: { view: TextView; foldOpen: boolean; foldView: TextView };
 };
 /**
