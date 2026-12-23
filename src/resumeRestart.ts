@@ -26,7 +26,8 @@
 import { waitFor } from './waitFor.ts';
 import { CLAUDE_BACKEND_ID } from './modelVersions.ts';
 import { getOnOverageAction } from './appSettings.ts';
-import { softInterruptDeadlineMs } from './instances.ts';
+import { isLiveOrComingUp, softInterruptDeadlineMs } from './instances.ts';
+import { ACCOUNT_DEFAULT_MODEL_LABEL } from './instances/restartSwitch.ts';
 import {
   writeResumeManifest,
   clearRunningRecord,
@@ -185,6 +186,15 @@ function waitAllIdle(instances: InstanceManagerLike, graceMs: number): Promise<{
   });
 }
 
+// The model and backend an entry carries. A model switch not yet confirmed is
+// carried on the pair it was leaving; a `from` model that was never known is
+// none.
+function carriedPair(inst: InstanceLike, s: InstanceSummary): { model: string | null; backend: string } {
+  const from = inst.transition.unconfirmedFrom;
+  if (from) return { model: from.model === ACCOUNT_DEFAULT_MODEL_LABEL ? null : from.model, backend: from.backend };
+  return { model: (s.model ?? null) as string | null, backend: (s.backend ?? CLAUDE_BACKEND_ID) as string };
+}
+
 // The live-set facts the resume entries are built from: what drainToIdle
 // captures before the stop for finishDrain or abortDrain, and what the running
 // recorder captures at each flush.
@@ -199,7 +209,7 @@ export type DrainState = ResumeFacts;
 // Capture the facts from the live instances. A hand-spawned session gets no
 // subtree (it cannot spawn), so it gets the plain notice.
 export function captureResumeFacts(instances: InstanceManagerLike): ResumeFacts {
-  const live = [...instances.byId.values()].filter((i) => i.proc);
+  const live = [...instances.byId.values()].filter(isLiveOrComingUp);
   const subtreeOf = new Map<string, SubtreeRow[]>();
   for (const inst of live) {
     if (groupOf(inst) === 'conductor') subtreeOf.set(inst.id, instances.conductedSubtreeOf(inst.id));
@@ -281,17 +291,19 @@ export async function drainToIdle({ instances, log = console, graceMs = RESUME_D
   return facts;
 }
 
-// One resume entry per live, prompted session.
+// One resume entry per live, prompted session. A session with no process
+// because it is being replaced or respawned counts as live.
 export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, busy }: ResumeFacts): ResumeEntry[] {
   const entries: ResumeEntry[] = [];
   for (const inst of instances.byId.values()) {
-    // LIVE instances only — byId retains recently exited/crashed instances
-    // (proc === null), which are not active sessions and must not be
-    // resurrected. Idle sessions keep proc alive, so they're still included.
-    if (!inst.proc || !inst.sessionId) continue;
+    // LIVE instances only — byId retains recently exited/crashed instances,
+    // which are not active sessions and must not be resurrected. Idle sessions
+    // keep their process, so they're included.
+    if (!isLiveOrComingUp(inst) || !inst.sessionId) continue;
     // Never prompted, so there is no transcript to --resume (src/pristine.ts).
     if (inst.pristine) continue;
     const s = inst.summary();
+    const { model, backend } = carriedPair(inst, s);
     const group = groupOf(inst);
     const workers = subtreeOf.get(inst.id) ?? [];
     // Background work a stop kills, held by a top-level session itself or
@@ -310,7 +322,7 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
       mode: s.mode,
       effort: (s.effort ?? null) as string | null,
       thinking: (s.thinking ?? null) as string | null,
-      model: (s.model ?? null) as string | null,
+      model,
       // Last known context capacity. A FALLBACK for the restored session, used
       // only if the model's custom-model row is gone by the time we boot; live
       // registry resolution wins otherwise.
@@ -319,7 +331,7 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
       // resume; carried here too as belt-and-braces so a restart reconstructs it
       // directly. The model itself rides in `model` above (recovered from jsonl
       // uniformly for every backend).
-      backend: (s.backend ?? CLAUDE_BACKEND_ID) as string,
+      backend,
       worktreeName: ((s.worktree as { worktreeName: string | null } | null)?.worktreeName ?? null),
       persistent: !!s.persistent,
       conducted: !!s.conducted,

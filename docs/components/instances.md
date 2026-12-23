@@ -129,6 +129,7 @@ The caller stops the process, closes the remote shells and emits `list_changed`.
 | `wakeOwed` | a respawn, any replacement, a fork, or a renewal armed or clearing: the session is not gone for good |
 | `renewing` | a renewal in any phase |
 | `switchPair` | the pair of the model switch under way, until it ends |
+| `unconfirmedFrom` | the model and backend a model switch is leaving, until it is confirmed |
 | `leaving` | the removal mark below |
 | `wireFields()` | `{modelSwitch, rewriteBlocksPrompts}`, spread into the summary |
 

@@ -35,7 +35,7 @@ const ALLOWED_IN_CLOSING: ReadonlySet<TransitionOp> = new Set(['prompt', 'renew'
 // two.
 export type TransitionQuestions = Pick<SessionTransition,
   | 'blockedBy' | 'comingBack' | 'deathExpected' | 'exitIgnored' | 'dropWaits' | 'wakeWaits' | 'wakeOwed'
-  | 'renewing' | 'switchPair' | 'leaving' | 'wireFields'>;
+  | 'renewing' | 'switchPair' | 'unconfirmedFrom' | 'leaving' | 'wireFields'>;
 
 // One operation's hold. `end()` acts only while this hold is still the current
 // one, so a late end cannot release a later operation's.
@@ -154,6 +154,13 @@ export class SessionTransition {
   // The pair a model switch under way is moving between, or null.
   get switchPair(): ModelSwitchState | null {
     return this.#replacement?.kind === 'model-switch' ? this.#replacement.pair : null;
+  }
+
+  // The pair a model switch not yet confirmed is leaving, or null.
+  get unconfirmedFrom(): { model: string; backend: string } | null {
+    const r = this.#replacement;
+    if (r?.kind !== 'model-switch' || r.confirmed) return null;
+    return { model: r.pair.from, backend: r.pair.fromBackend };
   }
 
   #ending(replacement: Replacement): ReplacementHold {

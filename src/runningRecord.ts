@@ -10,7 +10,8 @@
 // schedules a trailing-debounced flush, and a flush whose payload is
 // byte-equal to the last write writes nothing. finishDrain removes the file at
 // a clean stop; the restart and shutdown paths pause the recorder first, so
-// the closing CLIs cannot write it back.
+// the closing CLIs cannot write it back. Paused, it still reads the start time
+// of a CLI launched meanwhile.
 //
 // The reap: a CLI is not tied to cc's lifetime (spawnOptions('child')), so one
 // that outlived a crash or a kill of cc alone can still be writing its
@@ -48,7 +49,8 @@ const realTimers: RecorderTimers = { set: (fn, ms) => setTimeout(fn, ms), clear:
 export interface RunningRecorder {
   // Subscribe and write at once.
   start(): void;
-  // Cancel a scheduled write and write nothing until resume().
+  // Cancel a scheduled write and write nothing until resume(). Start times are
+  // still read.
   pause(): void;
   // Write the current state at once and keep recording.
   resume(): void;
@@ -147,7 +149,12 @@ export function createRunningRecorder({
     timer = timers.set(() => { timer = null; flush(); }, debounceMs);
   }
   const cancel = (): void => { if (timer) { timers.clear(timer); timer = null; } };
-  const onChange = (): void => schedule();
+  // Paused, nothing is written, but a CLI started meanwhile still has its start
+  // time read, for the rows `clis()` hands the manifest.
+  const onChange = (): void => {
+    if (state === 'paused') cliRows(instances.byId.values(), { group, startOf: resolveStart });
+    else schedule();
+  };
 
   return {
     start() {

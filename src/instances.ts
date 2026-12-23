@@ -342,11 +342,11 @@ function attributedTo(root: InstanceLike, inst: InstanceLike): boolean {
 
 // An instance with a process attached, or inside a window where one is coming
 // back (a rewind from its checks on, a prune, a model switch or a respawn). The
-// single PER-INSTANCE form of "is this worker live"; isSessionLive and the resume reclaim in _doCreateResolved are its only readers, so
-// neither can drift from the other — and that is load-bearing, because the
-// reclaim's safety rests on the guard being false only when every instance it
-// can then reach is settled.
-function isLiveOrComingUp(inst: Instance): boolean {
+// single PER-INSTANCE form of "is this worker live", read by isSessionLive (the
+// guard the resume reclaim in _doCreateResolved runs behind) and by the resume
+// entries (src/resumeRestart.ts). The reclaim's safety rests on it being false
+// only when every instance the reclaim can then reach is settled.
+export function isLiveOrComingUp(inst: Pick<InstanceLike, 'proc' | 'transition'>): boolean {
   return inst.proc != null || inst.transition.comingBack;
 }
 

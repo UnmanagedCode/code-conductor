@@ -24,7 +24,7 @@ export const RELAUNCH_FAILED = 'RELAUNCH_FAILED';
 
 // How a restart switch names a `from` model that was never known — the CLI
 // launched with no `--model` runs the account default.
-const ACCOUNT_DEFAULT_MODEL_LABEL = '(account default)';
+export const ACCOUNT_DEFAULT_MODEL_LABEL = '(account default)';
 
 // The FUSE_BACKEND_UNRESOLVED refusal (see its call site in
 // InstanceManager._doCreateResolved for why it exists): a remote-system
