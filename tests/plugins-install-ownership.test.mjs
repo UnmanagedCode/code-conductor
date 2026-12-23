@@ -14,6 +14,7 @@ import { attachmentsDir } from '../src/worktrees.ts';
 import { makePluginRoot } from './plugin-helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { rmrf } from './rmrf.mjs';
+import { pathWithout, withSystemEnv } from './systemEnv.mjs';
 
 const run = promisify(execFile);
 const git = async (cwd, ...args) => (await run('git',
@@ -169,18 +170,14 @@ test('anything else at the target is refused and left alone', async (t) => {
 
 test('a kept clone git refuses to read passes on git\'s error and survives', async () => {
   const s = await setup();
-  const knob = 'GIT_TEST_ASSUME_DIFFERENT_OWNER';
-  const prev = process.env[knob];
   try {
     await keptClone(s);
-    process.env[knob] = '1';
-    const e = await rejection(s.library().install('owned'));
+    const e = await withSystemEnv({ GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' },
+      () => rejection(s.library().install('owned')));
     await assertKept(s.target);
     assert.equal(e.code, 'GIT_DUBIOUS_OWNERSHIP');
     assert.equal(await readProjectRecord(NAME), null);
   } finally {
-    if (prev === undefined) delete process.env[knob];
-    else process.env[knob] = prev;
     await s.restore();
   }
 });
@@ -196,7 +193,8 @@ async function bytes(dir) {
   return out;
 }
 
-// Matching clones git cannot answer about, each with what git says of it.
+// Matching clones git cannot answer about, each with what git says of it:
+// `damage` breaks the clone, `env` the environment git is looked up in.
 const UNANSWERED = {
   'a broken .git/config': {
     says: /bad config/,
@@ -224,26 +222,22 @@ const UNANSWERED = {
   },
   'no git on PATH': {
     says: /ENOENT/,
-    damage: (s) => { process.env.PATH = s.work; },
+    env: async () => ({ PATH: await pathWithout('git') }),
   },
 };
 
 test('a kept clone git fails to answer about is reported with git\'s error and left alone', async (t) => {
-  for (const [label, { says, damage }] of Object.entries(UNANSWERED)) {
+  for (const [label, { says, damage, env }] of Object.entries(UNANSWERED)) {
     await t.test(label, async () => {
       const s = await setup();
-      const prevPath = process.env.PATH;
       try {
         await keptClone(s);
-        await damage(s);
-        const damagedPath = process.env.PATH;
-        process.env.PATH = prevPath;
+        await damage?.(s);
         const before = await bytes(s.target);
-        process.env.PATH = damagedPath;
         let validated = 0;
 
-        const e = await rejection(s.library().install('owned', { onValidated: () => { validated++; } }));
-        process.env.PATH = prevPath;
+        const install = () => rejection(s.library().install('owned', { onValidated: () => { validated++; } }));
+        const e = env ? await withSystemEnv(await env(), install) : await install();
 
         assert.deepEqual(await bytes(s.target), before);
         assert.equal(e.statusCode, 500);
@@ -254,7 +248,6 @@ test('a kept clone git fails to answer about is reported with git\'s error and l
         assert.equal(validated, 0);
         assert.equal(await readProjectRecord(NAME), null);
       } finally {
-        process.env.PATH = prevPath;
         await s.restore();
       }
     });

@@ -21,6 +21,7 @@ import {
 } from '../src/worktreeLandings.ts';
 import { removeProjectStoreDir } from '../src/projects.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
+import { withSystemEnv } from './systemEnv.mjs';
 import { LANDING_RENEW_NUDGE } from '../src/mcp/handlers.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -274,15 +275,13 @@ test('a delete clears the landing: a re-created same-name worktree is not nudged
 });
 
 // Runs fn with a `git` shim first on PATH that logs each invocation's argv, and
-// returns the logged lines. The server and these helpers all spawn from process.env.
+// returns the logged lines.
 async function gitCallsDuring(fn) {
   const real = (await new Promise((res, rej) => execFile('sh', ['-c', 'command -v git'], (e, o) => e ? rej(e) : res(o)))).trim();
   const dir = await mkdtemp('cc-gitshim-');
   const log = path.join(dir, 'calls.log');
   await fs.writeFile(path.join(dir, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
-  const savedPath = process.env.PATH;
-  process.env.PATH = `${dir}${path.delimiter}${savedPath}`;
-  try { await fn(); } finally { process.env.PATH = savedPath; }
+  await withSystemEnv({ PATH: `${dir}${path.delimiter}${process.env.PATH}` }, fn);
   return (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean);
 }
 const aheadCountCalls = (calls) => calls.filter(c => c.includes('rev-list') && c.includes('--left-right'));

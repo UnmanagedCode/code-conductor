@@ -21,6 +21,7 @@ import { bootServer, api, freshProjectsRoot, rmrf, waitFor, seedSessionJsonl } f
 import { InProcessClaudeLauncher } from './inProcessLauncher.mjs';
 import { bindRemoteSystem, git, seedRepo } from './remoteSystem.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
+import { pathWithout } from './systemEnv.mjs';
 import { adoptProject, orchStoreRoot} from '../src/projects.ts';
 import * as projects from '../src/projects.ts';
 import { rotate } from './segmentChain.mjs';
@@ -35,23 +36,11 @@ const SCENARIO = new URL('./fixtures/scenario-instance.json', import.meta.url).p
 
 const exists = (p) => fs.access(p).then(() => true, () => false);
 
-// PATH without `cmd` and with everything else still on it, whether or not this
-// machine has `cmd` installed. A directory holding one is replaced, in place, by
-// a scratch directory of links to its other entries: dropping the directory
-// would take `sudo`, `git` and the rest along, and a spawn would then be refused
-// for one of those instead of for `cmd`.
+// cc's own PATH lookups with `cmd` hidden (`pathWithout`). The System under test
+// here is a registered one, so the `local` handle's environment is not at stake.
 async function withPathWithout(cmd, fn) {
   const saved = process.env.PATH;
-  const dirs = [];
-  for (const dir of (saved ?? '').split(path.delimiter)) {
-    if (!dir) continue;
-    if (!(await exists(path.join(dir, cmd)))) { dirs.push(dir); continue; }
-    const links = await mkdtemp('cc-path-without-');
-    for (const name of await fs.readdir(dir))
-      if (name !== cmd) await fs.symlink(path.join(dir, name), path.join(links, name));
-    dirs.push(links);
-  }
-  process.env.PATH = dirs.join(path.delimiter);
+  process.env.PATH = await pathWithout(cmd);
   try {
     assert.equal(resolveOnPath(cmd), '', `premise: ${cmd} is still on PATH`);
     return await fn();

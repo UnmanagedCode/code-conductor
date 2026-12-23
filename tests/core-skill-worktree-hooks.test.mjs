@@ -10,6 +10,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { api, bootServer, freshProjectsRoot, rmrf, registerLocalProject } from './helpers.mjs';
+import { withSystemEnv } from './systemEnv.mjs';
 import { createWorktree, mergeWorktreeIntoParent, removeWorktree, runWorktreeHook } from '../src/worktrees.ts';
 import { projectStoreDir } from '../src/projects.ts';
 import { LocalSystem } from '../src/systems/localSystem.ts';
@@ -250,9 +251,8 @@ async function windowsStubs(cmdBody) {
   await stub('cygpath', '[ "$1" = -w ] && echo "WIN:$2"');
   await stub('cmd', cmdBody ?? `for a in "$@"; do echo "$a" >> ${JSON.stringify(cmdLog)}; done; echo --- >> ${JSON.stringify(cmdLog)}; echo "Junction created for $4"`);
   await stub('ln', `echo "ln $*" >> ${JSON.stringify(lnLog)}; exit 1`);
-  const prev = process.env.PATH;
-  process.env.PATH = `${bin}${path.delimiter}${prev}`;
-  try { return { wt: await createWorktree('demo'), cmdLog, lnLog }; } finally { process.env.PATH = prev; }
+  const wt = await withSystemEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }, () => createWorktree('demo'));
+  return { wt, cmdLog, lnLog };
 }
 
 test('create-link-from-parent on Windows: a directory becomes a junction, a file a hard link, never ln', async () => {
@@ -403,9 +403,7 @@ async function withFakeNpm(body) {
   await fs.writeFile(path.join(bin, 'npm'),
     `#!/bin/sh\necho "$(pwd -P) $*" >> ${JSON.stringify(log)}\nmkdir -p node_modules && touch node_modules/.fake\n`,
     { mode: 0o755 });
-  const prev = process.env.PATH;
-  process.env.PATH = `${bin}${path.delimiter}${prev}`;
-  try { await body(); } finally { process.env.PATH = prev; }
+  await withSystemEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }, body);
   return fs.readFile(log, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
 }
 
