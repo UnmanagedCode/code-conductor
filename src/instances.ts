@@ -662,6 +662,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   _overageReportedUntilMs: number = 0;
   readonly transition = new SessionTransition({
     resuming: () => this.sessionId != null && !!this._resumeClaimed?.(this.sessionId),
+    settled: () => { this.emit('transition_settled'); },
   });
   // Set by the manager: whether it holds a resume claim on a session.
   _resumeClaimed: ((sessionId: string) => boolean) | null = null;

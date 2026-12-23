@@ -190,6 +190,187 @@ async function conductorMidRewind(r) {
   return { conductor, worker, held, rewinding };
 }
 
+// ── the wait ─────────────────────────────────────────────────────────────────
+
+// Invariant: the drain does not end while a conductor's rewind is replacing its
+// process, and ends once the rewind has.
+test('1: a restart waits for a conductor\'s rewind to end', async (t) => {
+  const r = await boot(t);
+  const { held, rewinding } = await conductorMidRewind(r);
+  const w = r.drain();
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended during the rewind');
+  held.open();
+  assert.equal((await within(rewinding, 'rewind')).error, undefined);
+  await within(w.promise, 'drain');
+});
+
+// Invariant: a session with no process because it is being replaced keeps its
+// entry, its worker list and its busy mark when the drain gives up on it.
+test('2: limit reached mid-rewind: the conductor is carried, with its workers, marked busy', async (t) => {
+  const r = await boot(t);
+  const { conductor, worker } = await conductorMidRewind(r);
+  // The wake armed on the worker's turn is what makes the conductor busy.
+  await turn(worker);
+  const w = r.drain({ limitMs: 100 });
+  await waitFor(() => interrupts(worker.proc.sent).length === 1);
+  endTurn(worker);
+  const facts = await within(w.promise, 'drain');
+  const entry = entryFor(finishDrain({ instances: r.instances, log: r.log }, facts), conductor);
+  assert.ok(entry, 'the conductor has an entry');
+  assert.deepEqual(entry.workers.map((x) => x.sessionId), [worker.sessionId]);
+  assert.equal(entry.wasBusy, true);
+});
+
+// Invariant: a turn that ends into an armed renewal does not end the drain: the
+// `/clear` and its reseed are waited for, a turn end without a rotation included.
+test('3: an armed renewal: the wait does not end during the /clear', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  await turn(inst);
+  r.instances.armSessionRenew(inst.id, { summary: 'HANDOFF' });
+  const w = r.drain();
+  await waitFor(() => interrupts(inst.proc.sent).length === 1);
+  endTurn(inst);
+  await wasSent(inst.proc, '/clear');
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended during the /clear');
+  // A turn end that rotated nothing: the `/clear` is still to run.
+  endTurn(inst);
+  await waitFor(() => inst.status === 'idle');
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended between the /clear and its rotation');
+  rotate(inst);
+  await wasSent(inst.proc, 'HANDOFF');
+  endTurn(inst);
+  await within(w.promise, 'drain');
+});
+
+// Invariant: the `/clear` turn gets neither the soft nor the forced interrupt,
+// while the grace loop forces every other turn, also one on a session that had
+// no process when the drain began.
+test('4: a /clear that outlasts the grace is not interrupted; the wait ends after the seed turn', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  const late = await r.session();
+  await late.kill({ graceMs: 50 });
+  await turn(inst);
+  r.instances.armSessionRenew(inst.id, { summary: 'HANDOFF' });
+  endTurn(inst);
+  await wasSent(inst.proc, '/clear');
+
+  const w = r.drain({ graceMs: 50 });
+  await waitFor(() => r.warns.some((l) => l.includes('drain grace')));
+  await ticks();
+  assert.equal(interrupts(sentAfter(inst.proc, '/clear')).length, 0, 'the /clear was interrupted');
+  assert.equal(inst.turnForceAborted, false);
+
+  await r.instances.respawn(late.id);
+  await waitFor(() => late.status === 'idle' && late.proc);
+  await turn(late, 'late work');
+  await waitFor(() => late.turnForceAborted);
+  assert.equal(interrupts(late.proc.sent).length, 2, 'one soft stop, then one forced');
+  assert.equal(interrupts(sentAfter(inst.proc, '/clear')).length, 0, 'the escalation reached the /clear');
+  assert.equal(inst.turnForceAborted, false);
+  endTurn(late);
+
+  await waitFor(() => late.status === 'idle');
+  assert.equal(w.done, false);
+  rotate(inst);
+  await wasSent(inst.proc, 'HANDOFF');
+  endTurn(inst);
+  await within(w.promise, 'drain');
+});
+
+// A session whose renewal is past its `/clear` and waiting on the lineage write:
+// idle, with the reseed still to send.
+async function midReseed(r) {
+  const inst = await r.session();
+  await turn(inst);
+  r.instances.armSessionRenew(inst.id, { summary: 'HANDOFF' });
+  const held = r.holdNext(inst, 'flushLineage');
+  endTurn(inst);
+  await wasSent(inst.proc, '/clear');
+  rotate(inst);
+  await held.entered;
+  await waitFor(() => inst.status === 'idle');
+  return { inst, held };
+}
+
+// Invariant: a turn that begins during the drain is softly stopped, once, and
+// its session is marked busy.
+test('5: the turn a reseed opens gets one soft interrupt; the session is busy', async (t) => {
+  const r = await boot(t);
+  const { inst, held } = await midReseed(r);
+  const w = r.drain();
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended before the reseed');
+  held.open();
+  await waitFor(() => interrupts(sentAfter(inst.proc, 'HANDOFF')).length === 1);
+  // A second look at the same turn adds no second stop.
+  r.instances.emit('status', inst.summary());
+  await ticks();
+  assert.equal(interrupts(sentAfter(inst.proc, 'HANDOFF')).length, 1);
+  assert.equal(inst.turnForceAborted, false);
+  endTurn(inst);
+  const facts = await within(w.promise, 'drain');
+  assert.ok(facts.busy.has(inst.id));
+});
+
+// Invariant: the end of a respawn alone ends the drain — no status frame has to
+// follow it.
+test('6: a held respawn is waited for, and its end ends the wait', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  await inst.kill({ graceMs: 50 });
+  const held = r.holdNext(inst, 'launch', { after: true });
+  const respawning = r.track(r.instances.respawn(inst.id));
+  await held.entered;
+  await waitFor(() => inst.status === 'idle' && inst.proc);
+  const w = r.drain();
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended during the respawn');
+  held.open();
+  await within(respawning, 'respawn');
+  await within(w.promise, 'drain');
+});
+
+// Invariant: the end of a renewal alone ends the drain — a reseed that fails
+// emits no status frame.
+test('7: a held reseed that then fails is waited for, and its end ends the wait', async (t) => {
+  const r = await boot(t);
+  const { inst, held } = await midReseed(r);
+  const w = r.drain();
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended before the reseed');
+  inst.prompt = async () => { throw new Error('refused'); };
+  held.open();
+  await within(w.promise, 'drain');
+});
+
+// Invariant: the drain gives up at its limit, naming each session still
+// unsettled, and no CLI starts once the stop has begun.
+test('8: a rewind that never ends: the wait gives up at the limit and a late launch is refused', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  const held = r.holdNext(inst, 'launch');
+  const rewinding = r.track(settled(inst.rewindToUserMessage(1, 'p2')));
+  await held.entered;
+  const launched = r.launcher.children.length;
+  const w = r.drain({ limitMs: 100 });
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended before its limit');
+  const facts = await within(w.promise, 'drain');
+  assert.equal(facts.limitReached, true);
+  assert.ok(r.warns.some((l) => l.includes(inst.sessionId) && l.includes(inst.status)), r.warns.join('\n'));
+  finishDrain({ instances: r.instances, log: r.log }, facts);
+  held.open();
+  const { error } = await within(rewinding, 'rewind');
+  assert.equal(error?.code, 'SERVER_RESTARTING');
+  assert.equal(inst.proc, null);
+  assert.equal(r.launcher.children.length, launched);
+});
+
 // ── the stop ─────────────────────────────────────────────────────────────────
 
 // Invariant: a session carried over mid-replacement is in the manifest, and the
@@ -213,6 +394,44 @@ test('9: carried over, then the replacement fails: not archived, sub-agent files
   assert.ok(existsSync(path.join(subAgents, 'agent-a1.jsonl')));
   assert.ok(entryFor(entries, inst), 'the session has an entry');
   assert.equal(error?.code, 'SERVER_RESTARTING');
+});
+
+// Invariant: a CLI still in a turn when the limit is reached is stopped by the
+// time the drain is finished, by SIGTERM first, and its session is marked busy.
+async function limitWithATurnRunning(t, action) {
+  const r = await boot(t, { realProcess: true });
+  const inst = await r.session();
+  const real = inst.proc._real;
+  const pid = real.pid;
+  const died = once(real, 'exit');
+  // The fake child's kill() no longer reaches the real process.
+  r.launcher.orphanAll();
+  await turn(inst);
+  r.instances._syncStop = { ...r.instances._syncStop, graceMs: 50, termGraceMs: 100 };
+  await within(r.restart(action, { limitMs: 100 }), action);
+  const [, signal] = await within(died, `CLI pid ${pid} outlived the ${action}`);
+  assert.equal(signal, 'SIGTERM');
+  assert.equal(pidIsAlive(pid), false);
+  assert.equal(entryFor(readResumeManifest().instances, inst).wasBusy, true);
+}
+
+test('10: the limit reached with a turn running, Restart: the CLI is stopped', (t) => limitWithATurnRunning(t, 'restart'));
+test('11: the limit reached with a turn running, Shut down: the CLI is stopped', (t) => limitWithATurnRunning(t, 'shutdown'));
+
+// Invariant: a CLI started while the recorder is paused has a start time in the
+// rows the manifest takes, so the next boot can reap it; nothing is written.
+test('12: a CLI relaunched while the recorder is paused has a start time', async (t) => {
+  const r = await boot(t, { realProcess: true });
+  const inst = await r.session();
+  await inst.kill({ graceMs: 50 });
+  const recorder = createRunningRecorder({ instances: r.instances, platform: hostPlatform, log: r.log });
+  t.after(() => recorder.stop());
+  recorder.start();
+  recorder.pause();
+  await r.instances.respawn(inst.id);
+  await waitFor(() => inst.proc);
+  await waitFor(() => recorder.clis().find((c) => c.pid === inst.pid)?.start, { timeout: CEILING_MS });
+  assert.deepEqual(readRunningRecord().clis, [], 'the paused recorder wrote');
 });
 
 // Invariant: once the stop has begun, a rewind still at its checks rewrites
@@ -250,6 +469,27 @@ test('13: a create under way when the stop begins is refused', async (t) => {
   }
 });
 
+// ── what a restart carries ───────────────────────────────────────────────────
+
+// Invariant: a prune under way is waited for, and the entry then resolves to the
+// pruned transcript.
+test('14a: a restart during a prune carries the pruned transcript', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  const original = inst.backingSessionId;
+  const held = r.holdNext(inst, '_awaitRelaunchConfirmed');
+  const pruning = r.track(settled(inst.pruneSession({ cutTurnIndex: 1 })));
+  await held.entered;
+  const w = r.drain();
+  await ticks();
+  assert.equal(w.done, false, 'the drain ended during the prune');
+  held.open();
+  assert.equal((await within(pruning, 'prune')).error, undefined);
+  const entry = entryFor(buildResumeEntries(r.instances, await within(w.promise, 'drain')), inst);
+  assert.notEqual(await resolveBacking(entry.sessionId), original);
+  assert.equal(await resolveBacking(entry.sessionId), inst.backingSessionId);
+});
+
 // Invariant: a fork still reading when the stop begins creates no session, and
 // its source is carried.
 test('14b: a restart during a fork refuses the fork and carries its source', async (t) => {
@@ -267,37 +507,6 @@ test('14b: a restart during a fork refuses the fork and carries its source', asy
   assert.deepEqual(readResumeManifest().instances.map((e) => e.sessionId), [inst.sessionId]);
 });
 
-// ── what a restart carries ───────────────────────────────────────────────────
-
-// Invariant: a session with no process because it is being replaced keeps its
-// entry, its worker list and its busy mark.
-test('2: a conductor mid-rewind has an entry, with its workers, marked busy', async (t) => {
-  const r = await boot(t);
-  const { conductor, worker } = await conductorMidRewind(r);
-  // The wake armed on the worker's turn is what makes the conductor busy.
-  await turn(worker);
-  const entry = entryFor(buildResumeEntries(r.instances, captureResumeFacts(r.instances)), conductor);
-  assert.ok(entry, 'the conductor has an entry');
-  assert.deepEqual(entry.workers.map((x) => x.sessionId), [worker.sessionId]);
-  assert.equal(entry.wasBusy, true);
-});
-
-// Invariant: a CLI started while the recorder is paused has a start time in the
-// rows the manifest takes, so the next boot can reap it; nothing is written.
-test('12: a CLI relaunched while the recorder is paused has a start time', async (t) => {
-  const r = await boot(t, { realProcess: true });
-  const inst = await r.session();
-  await inst.kill({ graceMs: 50 });
-  const recorder = createRunningRecorder({ instances: r.instances, platform: hostPlatform, log: r.log });
-  t.after(() => recorder.stop());
-  recorder.start();
-  recorder.pause();
-  await r.instances.respawn(inst.id);
-  await waitFor(() => inst.proc);
-  await waitFor(() => recorder.clis().find((c) => c.pid === inst.pid)?.start, { timeout: CEILING_MS });
-  assert.deepEqual(readRunningRecord().clis, [], 'the paused recorder wrote');
-});
-
 async function ollamaModels() {
   for (const model of ['alpha:cloud', 'beta:cloud']) {
     await addCustomModel({ label: model, model, backend: 'ollama', contextWindow: 100_000 });
@@ -306,8 +515,8 @@ async function ollamaModels() {
 const TO_BETA = { model: 'beta:cloud', backend: 'ollama', effort: null };
 
 // Invariant: a switch not yet confirmed is carried on the pair it was leaving —
-// no model, where it was never known.
-test('14c: an unconfirmed switch\'s entry carries the previous pair', async (t) => {
+// no model, where it was never known — and a restart records no failed switch.
+test('14c: a restart during an unconfirmed switch carries the previous pair', async (t) => {
   for (const [from, want] of [
     [{ model: 'alpha:cloud', backend: 'ollama' }, { model: 'alpha:cloud', backend: 'ollama' }],
     [{}, { model: null, backend: 'claude' }],
@@ -318,10 +527,14 @@ test('14c: an unconfirmed switch\'s entry carries the previous pair', async (t) 
     const held = r.holdNext(inst, 'launch');
     await inst.switchModel(TO_BETA);
     await held.entered;
-    const { model, backend } = entryFor(buildResumeEntries(r.instances, captureResumeFacts(r.instances)), inst);
+    await within(r.restart('restart', { limitMs: 100 }), 'restart');
+    const { model, backend } = entryFor(readResumeManifest().instances, inst);
     assert.deepEqual({ model, backend }, want);
     held.open();
     await within(inst._modelSwitchRun, 'switch');
+    const ledger = await getModelSwitchesForSegment(inst.backingSessionId);
+    assert.deepEqual(ledger.map((e) => [e.ok, e.cancelled]), [[false, true]]);
+    assert.equal(inst.summary().modelSwitchFailure, null);
   }
 });
 
@@ -335,4 +548,19 @@ test('14d: a confirmed switch still settling is carried on the new pair', async 
   await held.entered;
   const entry = entryFor(buildResumeEntries(r.instances, captureResumeFacts(r.instances)), inst);
   assert.deepEqual([entry.model, entry.backend], ['beta:cloud', 'ollama']);
+});
+
+// Invariant: an armed renewal that background work is holding back is not waited
+// for, and stays armed.
+test('15: an armed renewal behind a background task is not waited for', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  await turn(inst);
+  r.instances.armSessionRenew(inst.id, { summary: 'HANDOFF' });
+  say(inst.proc, { type: 'system', subtype: 'task_started', task_id: 'bg1', tool_use_id: 'tu1', description: 'bg', subagent_type: 'Explore', task_type: 'local_agent', prompt: 'look' });
+  endTurn(inst);
+  await waitFor(() => inst.status === 'idle' && inst.activeAgentTaskCount === 1);
+  await within(r.drain().promise, 'drain');
+  assert.equal(inst.transition.renewing, true);
+  assert.equal(inst.proc.sent.some((m) => textOf(m) === '/clear'), false);
 });

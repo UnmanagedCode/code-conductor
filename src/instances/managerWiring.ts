@@ -57,6 +57,8 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
     if (inst.sessionId) this.emit('turn_started', { sessionId: inst.sessionId, conducted: inst.conducted, project: inst.project, actor: turnActor });
   });
   inst.on('prompts_unblocked', () => this._idleHub.onPromptsUnblocked(inst.id));
+  // Read by the restart drain (src/resumeRestart.ts).
+  inst.on('transition_settled', () => this.emit('transition_settled'));
   inst.on('turn_ended', ({ stopReason }: { stopReason?: string }) => {
     if (inst.sessionId) {
       this.emit('turn_ended', { sessionId: inst.sessionId, conducted: inst.conducted, project: inst.project, ...(stopReason !== undefined ? { stopReason } : {}) });

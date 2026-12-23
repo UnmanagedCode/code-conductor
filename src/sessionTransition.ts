@@ -35,7 +35,7 @@ const ALLOWED_IN_CLOSING: ReadonlySet<TransitionOp> = new Set(['prompt', 'renew'
 // two.
 export type TransitionQuestions = Pick<SessionTransition,
   | 'blockedBy' | 'comingBack' | 'deathExpected' | 'exitIgnored' | 'dropWaits' | 'wakeWaits' | 'wakeOwed'
-  | 'renewing' | 'switchPair' | 'unconfirmedFrom' | 'leaving' | 'startRefusal' | 'wireFields'>;
+  | 'renewing' | 'clearing' | 'heldForRestart' | 'switchPair' | 'unconfirmedFrom' | 'leaving' | 'startRefusal' | 'wireFields'>;
 
 // One operation's hold. `end()` acts only while this hold is still the current
 // one, so a late end cannot release a later operation's.
@@ -88,10 +88,13 @@ export class SessionTransition {
   // session, and either giving up must not take back the other's mark.
   #leaving = 0;
   #resuming: () => boolean;
+  #settled: () => void;
 
   // `resuming`: whether the manager holds a resume claim on this session.
-  constructor({ resuming = () => false }: { resuming?: () => boolean } = {}) {
+  // `settled`: called whenever a respawn, a replacement or a renewal ends.
+  constructor({ resuming = () => false, settled = () => {} }: { resuming?: () => boolean; settled?: () => void } = {}) {
     this.#resuming = resuming;
+    this.#settled = settled;
   }
 
   get leaving(): boolean { return this.#leaving > 0; }
@@ -176,7 +179,10 @@ export class SessionTransition {
     return {
       closing: () => { if (this.#replacement === replacement) replacement.phase = 'closing'; },
       end: () => {
-        if (this.#replacement === replacement) this.#replacement = null;
+        if (this.#replacement === replacement) {
+          this.#replacement = null;
+          this.#settled();
+        }
         if (this.#carryOver) return 'carried';
         return replacement.kind === 'model-switch' && replacement.confirmed ? 'counted' : 'withheld';
       },
@@ -186,7 +192,13 @@ export class SessionTransition {
   // A dead session is being started again.
   beginRespawn(): Hold {
     this.#admit('respawn');
-    const hold: Hold = { end: () => { if (this.#respawn === hold) this.#respawn = null; } };
+    const hold: Hold = {
+      end: () => {
+        if (this.#respawn !== hold) return;
+        this.#respawn = null;
+        this.#settled();
+      },
+    };
     this.#respawn = hold;
     return hold;
   }
@@ -214,6 +226,7 @@ export class SessionTransition {
       end: () => {
         if (!is()) return false;
         this.#renewal = null;
+        this.#settled();
         return true;
       },
     };
@@ -223,6 +236,17 @@ export class SessionTransition {
 
   // Whether a renewal is under way, in any phase.
   get renewing(): boolean { return this.#renewal !== null; }
+
+  // Whether the renewal's `/clear` is under way: its turn must not be
+  // interrupted, or the handoff summary is lost.
+  get clearing(): boolean { return this.#renewal?.phase === 'clearing'; }
+
+  // Whether a cc restart must wait for what the session is going through: a
+  // respawn, a replacement, or a renewal whose `/clear` is sent and whose reseed
+  // has not finished. An armed renewal is not waited for.
+  get heldForRestart(): boolean {
+    return this.comingBack || (this.#renewal !== null && this.#renewal.phase !== 'armed');
+  }
 
   // Whether a turn's end must not yet wake an owner: the end of the session's
   // rotation is still to come.

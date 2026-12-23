@@ -44,13 +44,14 @@ import { normalizePlaybookEnforcement, type PlaybookEnforcement } from './playbo
 import type { InstanceLike, InstanceManagerLike, InstanceSummary, SubtreeRow } from './instanceTypes.ts';
 import { errMsg, sleep } from '../shared/basics.ts';
 
-// Wait-and-retry grace: after the drain's soft interrupts, wait this long (`RESUME_DRAIN_GRACE_MS`) for every live
-// instance to leave its turn on its own. If the grace elapses, log a warning,
-// ESCALATE any straggler still in turn to the forced tier, and keep waiting.
-// (The soft arms themselves are also bounded — see softInterruptDeadlineMs —
-// so a stop that never reaches a block boundary escalates on its own deadline;
-// this loop is the outer backstop for a turn that is running fine but long.)
+// The drain's grace window. Each time it expires with a session still unsettled,
+// the drain escalates every turn to the forced tier and waits another. (The soft
+// arms are bounded too — see softInterruptDeadlineMs — so a stop that never
+// reaches a block boundary escalates on its own deadline; this is the outer
+// backstop for a turn that is running fine but long.)
 const RESUME_DRAIN_GRACE_MS = 60000;
+// How long a drain waits in all before the restart goes ahead regardless.
+const RESUME_DRAIN_LIMIT_MS = 300_000;
 // Gap between staggered respawns on boot — N concurrent claude spawns is a
 // resource spike on Termux/Android.
 const RESUME_STAGGER_MS = 1500;
@@ -155,34 +156,41 @@ function holdsBackgroundWork(i: InstanceLike | null): boolean {
   return !!i && (i.backgroundJobs.length > 0 || i.activeAgentTaskCount > 0);
 }
 
-// Resolve once every live instance has left `turn` (idle/exited/crashed), or on
-// the grace timeout. Returns { timedOut, stragglers } where stragglers are the
-// instances still mid-turn at timeout.
-// A restart model switch counts as busy for its whole run, process-less gap
-// included: the manifest must carry the model it settles on, not one it has not
-// confirmed (Instance.switchModel).
-function waitAllIdle(instances: InstanceManagerLike, graceMs: number): Promise<{ timedOut: boolean; stragglers: InstanceLike[] }> {
-  const all = [...instances.byId.values()];
-  const pending = new Set(all.filter((i) => (i.proc && i.status === 'turn') || i.transition.switchPair));
-  return waitFor<{ timedOut: boolean; stragglers: InstanceLike[] }>({
-    initial: () => pending.size === 0 ? { value: { timedOut: false, stragglers: [] } } : null,
-    // The N-listener case is exactly why subscribe() returns an opaque teardown
-    // rather than naming one event: the helper never has to know how many.
+// Whether a restart still has something to wait for on this session: a turn, or
+// an operation under way on it.
+function unsettled(inst: InstanceLike): boolean {
+  return (!!inst.proc && inst.status === 'turn') || inst.transition.heldForRestart;
+}
+
+// A `/clear` gets neither interrupt: the renewal would lose its summary.
+function interruptible(inst: InstanceLike): boolean {
+  return !inst.transition.clearing;
+}
+
+// Resolves true once `look` finds nothing unsettled, false after `timeoutMs`.
+// It looks on every status frame and every ended operation, always a turn of
+// the event loop later: a turn's end reads idle before what it sets off has run.
+function waitSettled(instances: InstanceManagerLike, look: () => boolean, timeoutMs: number): Promise<boolean> {
+  return waitFor<boolean>({
     subscribe: (settle) => {
-      const listeners: Array<[InstanceLike, (s: InstanceSummary) => void]> = [];
-      for (const inst of pending) {
-        function fn(s: InstanceSummary): void {
-          if (inst.transition.switchPair || s.status === 'turn' || s.status === 'spawning') return;
-          pending.delete(inst);
-          if (pending.size === 0) settle({ timedOut: false, stragglers: [] });
-        }
-        listeners.push([inst, fn]);
-        inst.on('status', fn);
-      }
-      return () => { for (const [inst, fn] of listeners) inst.off('status', fn); };
+      let next: NodeJS.Immediate | null = null;
+      const schedule = (): void => {
+        next ??= setImmediate(() => {
+          next = null;
+          if (look()) settle(true);
+        });
+      };
+      instances.on('status', schedule);
+      instances.on('transition_settled', schedule);
+      schedule();
+      return () => {
+        instances.off('status', schedule);
+        instances.off('transition_settled', schedule);
+        if (next) clearImmediate(next);
+      };
     },
-    timeoutMs: graceMs,
-    onTimeout: () => ({ timedOut: true, stragglers: [...pending] }),
+    timeoutMs,
+    onTimeout: () => false,
   });
 }
 
@@ -204,7 +212,10 @@ export interface ResumeFacts {
   // Instance ids with resumable work.
   busy: Set<string>;
 }
-export type DrainState = ResumeFacts;
+export interface DrainState extends ResumeFacts {
+  // The drain gave up with a session still unsettled.
+  limitReached?: boolean;
+}
 
 // Capture the facts from the live instances. A hand-spawned session gets no
 // subtree (it cannot spawn), so it gets the plain notice.
@@ -234,13 +245,13 @@ export function captureResumeFacts(instances: InstanceManagerLike): ResumeFacts 
   return { subtreeOf, busy };
 }
 
-// Steps 1–3 of the drain: snapshot, suspend wakes, soft-stop, wait for all-idle
-// (never forced). Every live turn has ended when it resolves; networking is
-// untouched.
-export async function drainToIdle({ instances, log = console, graceMs = RESUME_DRAIN_GRACE_MS }: {
-  instances: InstanceManagerLike; log?: RestartLog; graceMs?: number;
+// Steps 1–3 of the drain: snapshot, suspend wakes, soft-stop, wait until no
+// session is unsettled. It resolves then, or after `limitMs` with
+// `limitReached`; networking is untouched.
+export async function drainToIdle({ instances, log = console, graceMs = RESUME_DRAIN_GRACE_MS, limitMs = RESUME_DRAIN_LIMIT_MS }: {
+  instances: InstanceManagerLike; log?: RestartLog; graceMs?: number; limitMs?: number;
 }): Promise<DrainState> {
-  const live = [...instances.byId.values()].filter((i) => i.proc);
+  const deadline = Date.now() + limitMs;
 
   // (1) Snapshot the facts BEFORE draining — instance ids become meaningless
   // across the restart, and a drained session is no longer mid-turn.
@@ -254,41 +265,59 @@ export async function drainToIdle({ instances, log = console, graceMs = RESUME_D
   // (2) Stop mid-turn instances — the SOFT tier, so completed work and finished
   // tool results survive and no tool_use is left dangling. wss/http stay UP
   // throughout. A stop, not a steer: a wind-down message is silently dropped by a
-  // model that cannot take a mid-turn injection, and step 3 waits forever without
-  // forcing, so a swallowed steer hangs the restart indefinitely. The explanation
-  // the steer used to carry is re-delivered on boot by RESUME_TEXT /
-  // buildWorkersResumeText, which is its durable owner either way.
-  for (const inst of live) {
-    if (inst.status !== 'turn') continue;
+  // model that cannot take a mid-turn injection, so a swallowed steer would hold
+  // the restart to its limit. The explanation the steer would carry is delivered
+  // on boot by RESUME_TEXT / buildWorkersResumeText, which is its durable owner
+  // either way. Once per turn: a turn that begins during the drain (a reseed's)
+  // is stopped too, and its session has resumable work.
+  const stopped = new Map<InstanceLike, number>();
+  const stopSoftly = (inst: InstanceLike): void => {
+    if (!inst.proc || inst.status !== 'turn' || !interruptible(inst)) return;
+    if (stopped.has(inst) && stopped.get(inst) === inst._turnStarts) return;
+    stopped.set(inst, inst._turnStarts);
+    facts.busy.add(inst.id);
     // BOUNDED: nothing here is watching the arm, so an undischargeable one must
-    // escalate on its own rather than hold the drain open forever.
+    // escalate on its own rather than hold the drain to its limit.
     inst.interrupt({ deadlineMs: softInterruptDeadlineMs() })
       .catch((e: unknown) => log.warn?.('resume-restart: interrupt failed', errMsg(e)));
-  }
+  };
+  // Every session in the registry, not only those live when the drain began.
+  const look = (): boolean => {
+    let settled = true;
+    for (const inst of instances.byId.values()) {
+      if (!unsettled(inst)) continue;
+      settled = false;
+      stopSoftly(inst);
+    }
+    return settled;
+  };
+  look();
 
-  // (3) Wait for all-idle. Step 2's stop is the armed SOFT tier — it lands at the
-  // model's next block edge — and this loop never escalates to FORCED. If the grace
-  // window expires, log a warning and keep waiting; repeat every graceMs until
-  // all instances finish their turns on their own.
-  { let { timedOut, stragglers } = await waitAllIdle(instances, graceMs);
-    while (timedOut) {
-      log.warn?.(`resume-restart: drain grace (${graceMs}ms) elapsed; ${stragglers.length} straggler(s) still in turn — escalating`);
-      for (const inst of live) {
-        // Already forced once ⇒ leave it alone; a second control_request buys
-        // nothing and the turn is already severed as far as we can sever it.
-        // No status check: BOTH tiers are contracted to no-op off-turn
-        // (docs/protocol/subprocess.md → Two-tier interrupt), pinned for the forced tier by
-        // tests/instances.test.mjs → 'forced interrupt is a no-op when not in a
-        // turn'. Re-adding one here would duplicate a guarantee the callee owns.
-        if (inst.turnForceAborted) continue;
-        inst.interrupt({ force: true })
-          .catch((e: unknown) => log.warn?.('resume-restart: forced interrupt failed', errMsg(e)));
+  // (3) Wait. A grace window that expires escalates to the FORCED tier and
+  // re-arms, until the limit.
+  for (;;) {
+    const left = deadline - Date.now();
+    if (await waitSettled(instances, look, Math.max(0, Math.min(graceMs, left)))) return facts;
+    const stragglers = [...instances.byId.values()].filter(unsettled);
+    if (left <= graceMs) {
+      for (const inst of stragglers) {
+        log.warn?.(`resume-restart: drain limit (${limitMs}ms) reached with session ${inst.sessionId} still unsettled (status ${inst.status}); going ahead`);
       }
-      ({ timedOut, stragglers } = await waitAllIdle(instances, graceMs));
+      return stragglers.length ? { ...facts, limitReached: true } : facts;
+    }
+    log.warn?.(`resume-restart: drain grace (${graceMs}ms) elapsed; ${stragglers.length} session(s) still unsettled — escalating`);
+    for (const inst of instances.byId.values()) {
+      // Already forced once ⇒ leave it alone; a second control_request buys
+      // nothing and the turn is already severed as far as we can sever it.
+      // No status check: BOTH tiers are contracted to no-op off-turn
+      // (docs/protocol/subprocess.md → Two-tier interrupt), pinned for the forced tier by
+      // tests/instances.test.mjs → 'forced interrupt is a no-op when not in a
+      // turn'. Re-adding one here would duplicate a guarantee the callee owns.
+      if (inst.turnForceAborted || !interruptible(inst)) continue;
+      inst.interrupt({ force: true })
+        .catch((e: unknown) => log.warn?.('resume-restart: forced interrupt failed', errMsg(e)));
     }
   }
-
-  return facts;
 }
 
 // One resume entry per live, prompted session. A session with no process
@@ -403,7 +432,7 @@ export function finishDrain(
   catch (e) { log.warn?.('resume-restart: manifest write failed', errMsg(e)); }
 
   // (5) Gracefully close subprocesses (stdin EOF) WITHOUT archiving normal sessions.
-  try { instances.shutdownForResumeSync(); }
+  try { instances.shutdownForResumeSync({ stopSurvivors: !!facts.limitReached }); }
   catch (e) { log.warn?.('resume-restart: shutdownForResumeSync error', errMsg(e)); }
 
   // (6) Drop the record only now. A crash anywhere before this leaves both

@@ -54,6 +54,8 @@ export interface RestartCtx {
   instances?: InstanceManagerLike | null;
   log?: RestartLog;
   graceMs?: number;
+  // How long the drain waits before it gives up (RESUME_DRAIN_LIMIT_MS).
+  limitMs?: number;
 }
 
 export type ExitForShutdown = (opts: { log?: RestartLog; rootLock?: RootLock | null; supervised?: boolean }) => void | Promise<void>;
@@ -107,7 +109,7 @@ export async function runRestart({
   const drain = async () => {
     recorder?.pause();
     onChunk('drain', 'Winding live sessions down to idle\n');
-    return drainToIdle({ instances: instances!, log, graceMs: ctx.graceMs });
+    return drainToIdle({ instances: instances!, log, graceMs: ctx.graceMs, limitMs: ctx.limitMs });
   };
 
   if (action === 'shutdown') {

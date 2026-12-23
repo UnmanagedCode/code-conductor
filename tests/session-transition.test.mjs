@@ -242,6 +242,10 @@ test('every reachable state refuses exactly what the table refuses', (t) => {
     }
     assert.equal(transition.switchPair !== null, model.replacement?.kind === 'model-switch', sig);
     assert.equal(transition.startRefusal()?.code ?? null, model.carried ? 'SERVER_RESTARTING' : null, sig);
+    const renewal = model.renewal?.phase ?? null;
+    assert.equal(transition.clearing, renewal === 'clearing', sig);
+    assert.equal(transition.heldForRestart,
+      !!model.respawn || !!model.replacement || (renewal !== null && renewal !== 'armed'), sig);
     for (const [, step] of stepsFrom(transition, model)) queue.push([...path_, step]);
   }
   t.diagnostic(`${states} states reached`);
