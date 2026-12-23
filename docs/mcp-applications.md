@@ -15,7 +15,7 @@ Router: `buildMcpRouter` in `src/mcp/server.ts`, mounted at `/mcp` by `server.ts
 
 - `<sessionId>` must be the **exact public sessionId of a live session** (`InstanceManager.liveCallerForPublicId`). The public id is pinned for a session's life, so it keeps resolving across a `/clear`, a `renew_session`, a `prune_session` and a cc restart that resumes the session.
 - Anything else is refused `CALLER_UNKNOWN` **before dispatch** and never served anonymously. That includes an unknown id, a prefix, a backing/segment id (a rotated-away CLI session id), an instanceId, and a killed or retired session.
-- Being the caller matters to the caller-dependent tools (`set_session_title`, `set_idle_timeout`, `renew_session`), to ownership (a `spawn_instance` or a dispatch from `/mcp/<sid>` makes `<sid>` the owner and wakes it), to playbook policy (a conductor caller is governed), and to which tools it is offered (a core or plugin tool's `audience` decides whether a session sees it; an anonymous caller sees every tool; plugin tools also get the caller forwarded).
+- Being the caller matters to the caller-dependent tools (`set_session_title`, `notify_conductor`, `set_idle_timeout`, `renew_session`), to ownership (a `spawn_instance` or a dispatch from `/mcp/<sid>` makes `<sid>` the owner and wakes it), to playbook policy (a conductor caller is governed), and to which tools it is offered (a core or plugin tool's `audience` decides whether a session sees it; an anonymous caller sees every tool; plugin tools also get the caller forwarded).
 - The only query parameter is `format`:
 
 | `?format=` | Result |
