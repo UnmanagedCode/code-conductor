@@ -805,7 +805,8 @@ children), then exactly one `pathResult`. After the last path, one `end`.
 | `nameB64` | base64 | raw bytes of the child's name |
 | `targetB64` | base64 | raw bytes of the link target; present exactly for a symlink |
 | `mode` | integer | full `st_mode`, type bits included, as `readFileResult.mode` |
-| `size`, `mtimeSec`, `mtimeNsec` | non-negative integers | whole seconds and the nanosecond rest, so no precision is lost |
+| `size`, `mtimeNsec` | non-negative integers | bytes, and the nanoseconds past `mtimeSec` |
+| `mtimeSec` | integer, negative before 1970 | whole seconds, so no precision is lost. cc refuses a negative one, failing the call `EUNKNOWN` |
 | `pathResult.entry` | object | the path's own entry: the fields above, no name |
 | `pathResult.over` | `true`, optional | more than `maxEntries` children; none sent |
 | `pathResult.code`, `message` | a §8 code, string | this path failed |
