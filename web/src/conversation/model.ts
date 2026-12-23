@@ -89,7 +89,7 @@ export type UserNode = Base & {
   /** The context chip the composer sent this message with (shared/contextChip.ts); `displayText` is what was typed after it. */
   contextChip: { title: string; data: string } | null;
   skill: { name: string; text: string } | null;
-  /** What cc woke this conductor with: its report about a session, or that session's own mid-turn message. */
+  /** What cc woke this conductor with: its report about a session, or that session's own message. */
   wake: ParsedWake | null;
   idleNudge: { summary: string; body: string } | null;
   renew: { text: string } | null;

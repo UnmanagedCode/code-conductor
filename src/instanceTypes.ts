@@ -304,7 +304,7 @@ export interface SubtreeRow {
 
 // IdleSubscriptionHub.deliver() -> the playbook gate: a wake stub reached `callerSessionId`
 // about `targetSessionId`. `heartbeat` is a "did NOT finish" timeout wake; `message`
-// is the target's own mid-turn message, not a report about it.
+// is the target's own message, not a report about it.
 export interface WakeDelivered {
   callerSessionId: string;
   callerProject: string;

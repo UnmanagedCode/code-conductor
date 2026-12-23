@@ -1183,7 +1183,7 @@ export async function setSessionTitle({ title }: { title: string }, { instances,
   return { sessionId: callerId, title: stored };
 }
 
-// Tell the CALLING session's conductors something while its turn goes on. The
+// Send the CALLING session's conductors a message without ending a turn. The
 // recipients are resolved by the idle-wake hub (notifyOwners), so there is no
 // target argument; the caller comes from the MCP URL path as above.
 export async function notifyConductor({ message }: { message: string }, { instances, callerId }: McpCtx) {

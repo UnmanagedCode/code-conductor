@@ -59,10 +59,10 @@
 // turn_end can ever arrive, so that ping is the last one (see _arm).
 //
 // Everything sent to a conductor goes through deliver(): the wakes of the five
-// paths, the heartbeat's "did NOT finish", and a session's own mid-turn message
+// paths, the heartbeat's "did NOT finish", and a session's own message
 // (notifyOwners, behind notify_conductor). A message shares the hold, steer and
 // drop rules and nothing else — it consumes no armed entry, note or human prompt,
-// so the sender's turn-end wake is still owed after it.
+// so whatever wake the sender owed, it still owes.
 //
 // Cross-instance lookups (idsForSession / byId / liveForSession) and event
 // emission go through the owning InstanceManager passed in at construction.
@@ -857,8 +857,8 @@ export class IdleSubscriptionHub {
     return { armed: true };
   }
 
-  // Send a session's own words to the conductors waiting on it, while it keeps
-  // working (notify_conductor). The recipients are the live owners with an ARMED
+  // Send a session's own words to the conductors waiting on it, without
+  // ending a turn (notify_conductor). The recipients are the live owners with an ARMED
   // wake on the sender, not every owner: ownership by spawn survives an overage
   // stop, and a delivery there would start a turn on a stopped conductor. Reads
   // the armed entries and changes none of the sender's wake state.

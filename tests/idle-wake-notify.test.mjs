@@ -1,4 +1,4 @@
-// A session's own mid-turn message to its conductors (IdleSubscriptionHub
+// A session's own message to its conductors (IdleSubscriptionHub
 // .notifyOwners → deliver, behind the notify_conductor tool): who gets it, when,
 // how it reads, and that the sender's turn-end wake is still owed afterwards.
 // Also the send-time re-check deliver() makes for every wake.
@@ -241,8 +241,8 @@ const REPORT_PHRASES = /finished its turn|did NOT finish|EXITED/;
 const LATER_WAKE = /separately|wakes? you|will be woken/;
 
 // Invariant: the summary names the sender and says whether it is in a turn,
-// judged when the message is sent; it promises no later wake, and never reads as
-// one of the turn-end, heartbeat or exit reports.
+// judged when the message is sent; it never says "mid-turn", promises no later
+// wake, and never reads as one of the turn-end, heartbeat or exit reports.
 test('the summary says still working, or no longer in a turn', async (t) => {
   const cases = {
     'still in its turn': [() => {}, true],
@@ -265,6 +265,7 @@ test('the summary says still working, or no longer in a turn', async (t) => {
       assert.equal(/no longer in a turn/.test(summary), !working, summary);
       assert.doesNotMatch(summary, REPORT_PHRASES);
       assert.doesNotMatch(summary, LATER_WAKE);
+      assert.doesNotMatch(summary, /mid-turn/i);
     });
   }
 });
@@ -282,6 +283,7 @@ test('an idle lead whose wake is held reaches its owner', async (t) => {
   assert.deepEqual([P.calls[0].kind, P.calls[0].body], ['message', 'early news']);
   assert.match(P.calls[0].summary, /no longer in a turn/);
   assert.doesNotMatch(P.calls[0].summary, LATER_WAKE);
+  assert.doesNotMatch(P.calls[0].summary, /mid-turn/i);
   assert.equal(r.hub._holding.has('L'), true, 'still held');
 });
 

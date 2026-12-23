@@ -1,5 +1,5 @@
 // Shared (server + client) marker format for the texts cc wakes a conductor
-// with: the idle-wake stubs, and a session's own mid-turn message
+// with: the idle-wake stubs, and a session's own message
 // (notify_conductor). Both open with WAKE_CALLBACK_MARKER, so every reader that
 // asks only "did cc inject this" (shared/promptOrigin.ts) needs one check.
 //
@@ -16,7 +16,7 @@
 // web/src/conversation/model.ts (parse), mirroring shared/userQuestionAnswers.ts's cross-boundary sharing.
 
 export const WAKE_CALLBACK_MARKER: string = '[[cc:wake-callback]]';
-// Directly after WAKE_CALLBACK_MARKER on a mid-turn message, and on nothing else.
+// Directly after WAKE_CALLBACK_MARKER on a session's own message, and on nothing else.
 export const WAKE_MESSAGE_TAG: string = '[[cc:wake-message]]';
 // Separates the always-visible summary line from the collapsible folded payload.
 export const WAKE_BODY_SEP: string = '\n[[cc:wake-body]]\n';
@@ -62,11 +62,11 @@ export function markPlainStub(summary: string): string {
   return `${WAKE_CALLBACK_MARKER}${summary}`;
 }
 
-// Ends a mid-turn message's one-paragraph summary; everything after it is the
+// Ends a session message's one-paragraph summary; everything after it is the
 // message.
 const MESSAGE_BREAK = '\n\n';
 
-// Build the text that carries a session's own mid-turn message (notify_conductor)
+// Build the text that carries a session's own message (notify_conductor)
 // to its conductor. The message is verbatim and last, and carries no
 // WAKE_BODY_SEP: that separator means "finished result". `turnOver` is whether
 // the sender was gone or not in a turn when this was sent. The summary promises

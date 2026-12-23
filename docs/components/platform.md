@@ -118,7 +118,7 @@ The answer text is the only persisted record of the picks, so its grammar is sel
 
 ## `shared/wakeCallback.ts`
 
-the format of what cc wakes a conductor with: the wake stubs (`WAKE_CALLBACK_MARKER`/`WAKE_BODY_SEP` + `buildWakeStub`/`markPlainStub`) and a session's mid-turn message (`WAKE_MESSAGE_TAG` + `buildWakeMessage`). `parseWakeCallback` reads both, `kind` (`report` / `message`) telling them apart; a message is split at its first blank line, never at `WAKE_BODY_SEP`. `buildWakeStub`'s optional `humanNote` (the human notice) opens the summary; without it the stub is unchanged. Same cross-boundary shared-import pattern as `userQuestionAnswers.ts`: `src/idleSubscriptions.ts` builds the text, `ConversationModel.renderUserEcho` (`web/src/conversation/model.ts`) parses it into the wake-callback or mid-turn message bubble. In-band marker (like `<transcribed>`/`SOFT_INTERRUPT_MARKER`) so it survives resume/replay.
+the format of what cc wakes a conductor with: the wake stubs (`WAKE_CALLBACK_MARKER`/`WAKE_BODY_SEP` + `buildWakeStub`/`markPlainStub`) and a session's own message (`WAKE_MESSAGE_TAG` + `buildWakeMessage`). `parseWakeCallback` reads both, `kind` (`report` / `message`) telling them apart; a message is split at its first blank line, never at `WAKE_BODY_SEP`. `buildWakeStub`'s optional `humanNote` (the human notice) opens the summary; without it the stub is unchanged. Same cross-boundary shared-import pattern as `userQuestionAnswers.ts`: `src/idleSubscriptions.ts` builds the text, `ConversationModel.renderUserEcho` (`web/src/conversation/model.ts`) parses it into the wake-callback or mid-turn message bubble. In-band marker (like `<transcribed>`/`SOFT_INTERRUPT_MARKER`) so it survives resume/replay.
 
 ## `shared/idleRenewNudge.ts`
 
