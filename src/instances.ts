@@ -1022,6 +1022,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // tail); never rejects — spawn() logs a throw from it. A restart switch's failure arm awaits it so nothing
   // it emits can land amid — or after a wipe, ahead of — that replay.
   _replayDone: Promise<void> = Promise.resolve();
+  // Whether the current launch's replay is still to end. An earlier launch's
+  // replay ending does not clear it.
+  replayPending = false;
   _skipUsageSeed: boolean = false; // one-shot: suppress the pre-prune ctx seed on replay
   _spawnArgv: string[] | null = null; // full launch argv, remembered for enableDebug's meta.json
   // The env the last launch actually used. Recorded for the same reason as
@@ -2528,7 +2531,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // is alive and stdin is writable, we're idle. If we're resuming, replay
     // the persisted transcript into the ring buffer first so the UI shows
     // prior history alongside the new live stream.
-    this._replayDone = (async () => {
+    const replay = (async () => {
       if (resume && this.backingSessionId) {
         try { await this.loadHistory(this.backingSessionId); }
         catch (err) {
@@ -2543,6 +2546,15 @@ export class Instance extends EventEmitter implements InstanceLike {
       // idle transition) rejects the tail. Nothing awaits it on most paths, so
       // an unhandled rejection would take the server down: log it instead.
       console.warn(`instances: replay tail for ${this.sessionId} threw: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    this._replayDone = replay;
+    this.replayPending = true;
+    void replay.then(() => {
+      if (this._replayDone !== replay) return;
+      this.replayPending = false;
+      this.emit('replay_ended');
+    }).catch((err: unknown) => {
+      console.warn(`instances: announcing the replay's end for ${this.sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
     });
     return facts;
   }
@@ -5395,6 +5407,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       await inst.launch({ resume: sessionId, cause: 'respawn', ...(actor ? { actor } : {}) });
     } finally {
       respawn.end();
+      // The replay may have ended under the hold.
+      inst.emit('prompts_unblocked');
       await inst._announceOverageDrop();
     }
     this.emit('list_changed');

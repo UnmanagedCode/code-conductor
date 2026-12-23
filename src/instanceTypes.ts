@@ -214,6 +214,9 @@ export interface InstanceLike {
   // IdleSubscriptionHub's defer gate. See src/instances.ts.
   readonly acceptsMidTurnSteering: boolean;
   readonly steerPending: boolean;
+  // True while the current launch's history replay runs — read by
+  // IdleSubscriptionHub's flush.
+  readonly replayPending: boolean;
   readonly needsPostStopSteer: boolean;
   queueSteerAfterStop(text: string, opts?: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor }): Promise<void>;
   promptOrQueueSteer(text: string, attachments?: unknown[], opts?: { author?: PromptAuthor; actor?: Actor }): Promise<void>;

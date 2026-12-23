@@ -34,7 +34,7 @@ const ALLOWED_IN_CLOSING: ReadonlySet<TransitionOp> = new Set(['prompt', 'renew'
 // The questions other modules may ask. Each caller asks one and never combines
 // two.
 export type TransitionQuestions = Pick<SessionTransition,
-  | 'blockedBy' | 'comingBack' | 'deathExpected' | 'exitIgnored' | 'dropWaits' | 'wakeWaits' | 'wakeOwed'
+  | 'blockedBy' | 'comingBack' | 'deathExpected' | 'deliveryWaits' | 'exitIgnored' | 'dropWaits' | 'wakeWaits' | 'wakeOwed'
   | 'renewing' | 'clearing' | 'heldForRestart' | 'switchPair' | 'unconfirmedFrom' | 'leaving' | 'startRefusal' | 'wireFields'>;
 
 // One operation's hold. `end()` acts only while this hold is still the current
@@ -212,6 +212,11 @@ export class SessionTransition {
   get deathExpected(): boolean {
     return this.#respawn !== null || (this.#replacement !== null && this.#replacement.phase !== 'preparing');
   }
+
+  // Whether a wake arriving FOR this session must be held: it refuses prompts, or
+  // a respawn is bringing its process back. The end of either announces
+  // `prompts_unblocked`, which delivers what is held if there is a process.
+  get deliveryWaits(): boolean { return this.#respawn !== null || this.blockedBy('prompt') !== null; }
 
   // A renewal is armed. Arming again while one is armed or clearing is the same
   // renewal; while one is reseeding it is a new one, which the old one's end

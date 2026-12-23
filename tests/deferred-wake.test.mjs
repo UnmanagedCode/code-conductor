@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { InstanceManager } from '../src/instances.ts';
 import { parseWakeCallback } from '../shared/wakeCallback.ts';
 import { waitFor } from './poll.mjs';
+import { quiesceHub } from './hubQuiesce.mjs';
 import { SessionTransition } from '../src/sessionTransition.ts';
 
 const instances = new InstanceManager();
@@ -151,7 +152,7 @@ test('a held wake whose worker went busy again is MARKED stale, not folded and n
   cleanup(cond, work);
 });
 
-test('a held wake for a conductor that dies is dropped silently', async () => {
+test('a held wake for a conductor that dies is kept, and delivered once its process is back', async () => {
   const cond = makeFake({ id: 'c4', sessionId: 'cs4', status: 'turn', acceptsMidTurnSteering: false });
   const work = makeFake({ id: 'w4', sessionId: 'ws4' });
   inject(cond, work);
@@ -159,11 +160,34 @@ test('a held wake for a conductor that dies is dropped silently', async () => {
   emitTurnEnd('w4');
   assert.equal(instances._idleHub._deferredWakes.get('c4')?.length, 1, 'premise: the wake is held for c4');
 
+  const proc = cond.proc;
   cond.proc = null;
   emitTurnEnd('c4');
-  await tick();
-  assert.equal(cond._promptCalls.length, 0, 'no delivery, no throw');
-  assert.equal(instances._idleHub._deferredWakes.has('c4'), false, 'and the queue is released');
+  await quiesceHub(instances._idleHub);
+  assert.equal(cond._promptCalls.length, 0, 'no delivery without a process');
+  assert.equal(instances._idleHub._deferredWakes.get('c4')?.length, 1, 'and the wake is kept');
+
+  cond.proc = proc;
+  cond.status = 'idle';
+  instances._idleHub.onPromptsUnblocked('c4');
+  await landed(instances._idleHub, () => cond._promptCalls.length >= 1, 'c4');
+  assert.equal(cond._promptCalls.length, 1, 'delivered exactly once');
+  assert.equal(instances._idleHub._deferredWakes.has('c4'), false);
+  cleanup(cond, work);
+});
+
+test('purging a dead conductor drops the wake held for it', async () => {
+  const cond = makeFake({ id: 'c11', sessionId: 'cs11', status: 'turn', acceptsMidTurnSteering: false });
+  const work = makeFake({ id: 'w11', sessionId: 'ws11' });
+  inject(cond, work);
+  armWake('cs11', 'ws11');
+  emitTurnEnd('w11');
+  cond.proc = null;
+  emitTurnEnd('c11');
+  assert.equal(instances._idleHub._deferredWakes.get('c11')?.length, 1, 'premise: kept for the dead conductor');
+
+  instances._idleHub.purge('c11');
+  assert.equal(instances._idleHub._deferredWakes.has('c11'), false);
   cleanup(cond, work);
 });
 

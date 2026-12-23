@@ -11,9 +11,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 import { bootServer, api, waitFor, seedSessionJsonl } from './helpers.mjs';
 import { ControllableLauncher } from './controllableLauncher.mjs';
+import { listen, say, textOf, endTurn } from './playedCli.mjs';
+import { quiesceHub } from './hubQuiesce.mjs';
+import { WAKE_CALLBACK_MARKER } from '../shared/wakeCallback.ts';
 import { drainToIdle, finishDrain, captureResumeFacts, buildResumeEntries } from '../src/resumeRestart.ts';
 import { runRestart } from '../src/restart.ts';
 import { createRunningRecorder } from '../src/runningRecord.ts';
@@ -54,31 +56,10 @@ const settled = (p) => p.then((value) => ({ value }), (error) => ({ error }));
 
 // ── the played CLI ───────────────────────────────────────────────────────────
 
-// Reads what cc writes to the child, and acks every control request.
-function listen(child) {
-  child.sent = [];
-  readline.createInterface({ input: child.stdin }).on('line', (line) => {
-    const msg = JSON.parse(line);
-    child.sent.push(msg);
-    if (msg.type === 'control_request') {
-      say(child, { type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: null } });
-    }
-  });
-}
-
-function say(child, ev) {
-  if (!child._exited) child.stdout.write(`${JSON.stringify(ev)}\n`);
-}
-
-const textOf = (msg) => (msg.type === 'user' ? msg.message.content.map((c) => c.text ?? '').join(' ') : '');
 const interrupts = (msgs) => msgs.filter((m) => m.type === 'control_request' && m.request.subtype === 'interrupt');
 // What the child was sent after the first user message holding `text`.
 const sentAfter = (child, text) => child.sent.slice(child.sent.findIndex((m) => textOf(m).includes(text)) + 1);
 const wasSent = (child, text) => waitFor(() => child.sent.some((m) => textOf(m).includes(text)));
-
-const endTurn = (inst) => say(inst.proc, {
-  type: 'result', subtype: 'success', stop_reason: 'end_turn', is_error: false, duration_ms: 1, total_cost_usd: 0.0001,
-});
 
 let rotations = 0;
 // What a `/clear` makes the CLI do: announce a new session id, then end the turn.
@@ -221,6 +202,23 @@ test('2: limit reached mid-rewind: the conductor is carried, with its workers, m
   assert.ok(entry, 'the conductor has an entry');
   assert.deepEqual(entry.workers.map((x) => x.sessionId), [worker.sessionId]);
   assert.equal(entry.wasBusy, true);
+});
+
+// Invariant: a wake held for a conductor when a restart stops its rewind is
+// carried as the restart notice: the conductor is marked busy, and no wake is
+// sent.
+test('2b: a wake held mid-rewind when the limit is reached: the conductor is marked busy', async (t) => {
+  const r = await boot(t);
+  const { conductor, worker } = await conductorMidRewind(r);
+  await turn(worker);
+  endTurn(worker);
+  await waitFor(() => worker.status === 'idle');
+  await quiesceHub(r.instances._idleHub);
+  const facts = await within(r.drain({ limitMs: 100 }).promise, 'drain');
+  const entry = entryFor(finishDrain({ instances: r.instances, log: r.log }, facts), conductor);
+  assert.equal(entry.wasBusy, true);
+  const sent = r.launcher.children.flatMap((c) => c.sent);
+  assert.equal(sent.some((m) => textOf(m).includes(WAKE_CALLBACK_MARKER)), false, 'a wake was sent');
 });
 
 // Invariant: a turn that ends into an armed renewal does not end the drain: the
