@@ -90,6 +90,10 @@ export const IS_REFERENCE_PROVIDER = !process.env[PROVIDER_ARGV_ENV]?.trim();
 // `assertNegotiatedCapabilities` below is the one reader, and the one place the
 // third-party relaxation lives.
 //
+// The `--no-list-entries` configuration is the reference provider's alone: a
+// third-party provider need not accept the flag, and may advertise
+// `listEntries` or not.
+//
 // `pty` in the first is THIS HOST's answer, not a constant: the reference
 // provider advertises it exactly when its python3 runs the pty helper, which is
 // the probe below, on the same PATH. The second passes `--no-pty`.
@@ -108,17 +112,24 @@ export const HOST_PTY = (await probePtyHelper()).ok;
 
 export const NO_PTY_FLAG = '--no-pty';
 
+export const NO_LIST_ENTRIES_FLAG = '--no-list-entries';
+
 export const CAPABILITY_CONFIGS = [
   {
     name: 'all capabilities',
     flags: [],
-    caps: { processGroupSignal: true, remotes: false, remoteDescriptors: false, remoteListing: false, pty: HOST_PTY },
+    caps: { processGroupSignal: true, remotes: false, remoteDescriptors: false, remoteListing: false, pty: HOST_PTY, listEntries: true },
   },
   {
     name: 'processGroupSignal:false, pty:false',
     flags: ['--no-process-group-signal', NO_PTY_FLAG],
-    caps: { processGroupSignal: false, remotes: false, remoteDescriptors: false, remoteListing: false, pty: false },
+    caps: { processGroupSignal: false, remotes: false, remoteDescriptors: false, remoteListing: false, pty: false, listEntries: true },
   },
+  ...(IS_REFERENCE_PROVIDER ? [{
+    name: 'listEntries:false',
+    flags: [NO_LIST_ENTRIES_FLAG],
+    caps: { processGroupSignal: true, remotes: false, remoteDescriptors: false, remoteListing: false, pty: HOST_PTY, listEntries: false },
+  }] : []),
 ];
 
 // A ProviderSystem over a freshly launched reference provider. The caller
@@ -187,7 +198,8 @@ export function assertNegotiatedCapabilities(caps, config, isReference = IS_REFE
     assert.equal(caps.pty, false, `pty: a provider launched with ${NO_PTY_FLAG} advertises no terminals`);
   }
   for (const cap of TOGGLED_CAPABILITIES) {
-    if (cap === 'pty') continue;
+    // `pty` is held above; `listEntries` is accepted either way.
+    if (cap === 'pty' || cap === 'listEntries') continue;
     assert.equal(caps[cap], config.caps[cap],
       `${cap}: the flag the provider was launched with is what it advertises`);
   }
@@ -204,6 +216,15 @@ export function remoteListingVerdict(caps, isReference = IS_REFERENCE_PROVIDER) 
   return isReference || caps.remoteListing === true
     ? VERIFY_LISTING
     : 'the provider does not advertise remoteListing — optional (§2); nothing to verify';
+}
+
+// THE `listEntries` ROWS' GATE, on the pattern of the enumeration rows'.
+export const VERIFY_LIST_ENTRIES = 'verify';
+
+export function listEntriesVerdict(caps, isReference = IS_REFERENCE_PROVIDER) {
+  return isReference || caps.listEntries === true
+    ? VERIFY_LIST_ENTRIES
+    : 'the provider does not advertise listEntries — optional (§2); nothing to verify';
 }
 
 // THE TERMINAL ROWS' GATE. `pty` is optional, so they run iff the handshake

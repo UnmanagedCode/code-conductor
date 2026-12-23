@@ -15,9 +15,10 @@ import type { Terminal, TerminalHandlers, TerminalSpec } from './terminal.ts';
 // side (`stat -c`, `find`, `mkdir -p`, `rm -rf`, `unlink`, `realpath`,
 // `chmod`, `ln -sfn`, `readlink`, `rm -d`). They are cc-side helpers rather
 // than provider surface, which
-// is why they live on this interface but will not appear in the wire protocol:
-// a provider implements three operations, this interface exposes the shapes cc
-// actually calls. `LocalSystem` implements each one natively, so routing
+// is why they live on this interface: a provider implements three operations,
+// this interface exposes the shapes cc actually calls. `lstat`, `readDir` and
+// `readDirs` alone also have a request of their own, `listEntries`, for a
+// provider that offers it. `LocalSystem` implements each one natively, so routing
 // through it is exactly today's behaviour.
 //
 // DELIBERATELY ABSENT, each for a reason that would otherwise be re-litigated:
@@ -234,6 +235,17 @@ export interface SystemStat {
   mtimeMs: number;
 }
 
+// The kind the POSIX file-type bits of a full `mode` name, the same ones
+// fs.Stats.mode carries.
+export function kindFromMode(mode: number): SystemEntryKind {
+  switch (mode & 0o170000) {
+    case 0o040000: return 'dir';
+    case 0o100000: return 'file';
+    case 0o120000: return 'symlink';
+    default: return 'other';
+  }
+}
+
 // THE POSIX FILE-TYPE BITS FOR A KIND — the inverse of `kindFromMode`, and
 // what lets `lstat` and `readDir` report a FULL mode from a derivation that
 // carries permission bits alone (`find -printf '%m'`). A caller reading
@@ -337,6 +349,11 @@ export type ReadDirsResult =
 // A directory with more children than this is answered `over-fence`. Counted
 // in entries rather than bytes so both implementations reach the same verdict.
 export const READ_DIRS_MAX_ENTRIES = 1000;
+
+// THE WIRE FENCE on one `readDirs`, past which it fails EFBIG. A chain of
+// directories at the entry fence is a few hundred kilobytes; this is far above
+// that and far below what threatens cc's heap.
+export const READ_DIRS_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface WriteFileOptions {
   // Write to a temp file and rename over the target, so a reader never sees a

@@ -10,6 +10,10 @@
 // text: src/systems/protocol.ts's `classifyStderr` owns that translation, and
 // an unmatched failure surfaces raw rather than being guessed at.
 //
+// `lstat`, `readDir` and `readDirs` are the exception: a provider advertising
+// `listEntries` is asked with that request instead, and `#lookups` is the one
+// place the two routes part.
+//
 // NO `env` FIELD IS EVER PUT ON A FRAME unless a caller named one. Every
 // command — cc's own plumbing and a caller's alike — runs in THE PROVIDER'S
 // OWN ENVIRONMENT, which is the far side's: its PATH, its HOME, its toolchain. A
@@ -28,15 +32,18 @@
 import { randomBytes } from 'node:crypto';
 import {
   CHUNK_BYTES, MAX_FILE_BYTES, NO_CAPABILITIES, PTY_INPUT_WINDOW_BYTES, PTY_WINDOW_BYTES, SystemError, classifySpawnError, execFailure, isSystemErrorCode,
-  readRemoteList, type AnyFrame, type Capabilities, type ClientFrame, type SystemErrorCode,
+  readRemoteList, type AnyFrame, type Capabilities, type ClientFrame, type ListEntriesPath, type SystemErrorCode,
 } from './protocol.ts';
+import { ListEntriesReader, toLstat, toReadDir, toReadDirs, type ListAnswer } from './listEntries.ts';
 import { ExecOutputCollector } from './execCollector.ts';
 import { argvWrapper, assertEnvOverlay, shellWithPrelude, unwrapResult } from './execWrap.ts';
 import { NO_ADVERTISEMENT, validateAdvertisement, type MirrorAdvertisement } from './mirror.ts';
 import { ProviderConnection, type ConnectionOptions, type Handshake } from './providerConnection.ts';
 import { ProviderShell, type ShellExecOptions, type ShellHost } from './providerShell.ts';
 import { closingTailMatches } from './shellFraming.ts';
-import { READ_DIRS_MAX_ENTRIES, msFromFindStamp, requireAbsolute, typeBitsFor } from './system.ts';
+import {
+  READ_DIRS_MAX_BYTES, READ_DIRS_MAX_ENTRIES, kindFromMode, msFromFindStamp, requireAbsolute, typeBitsFor,
+} from './system.ts';
 import {
   InputGauge, TerminalSlots, assertDims, openCancelled, systemNoPty, toBuffer, validateTerminalSpec,
   type Terminal, type TerminalEnd, type TerminalHandlers, type TerminalSpec,
@@ -108,6 +115,9 @@ export interface ProviderSystemOptions extends ConnectionOptions {
   // shrink it.
   maxTerminals?: number;
 }
+
+// The operations `listEntries` can answer in place of a command.
+type Lookups = Pick<System, 'lstat' | 'readDir' | 'readDirs'>;
 
 // What a BOUND VIEW is built from: the OWNER's live connection rather than a
 // launch spec. Not exported — `bindRemote` is the only way to make one, because
@@ -387,7 +397,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     });
   }
 
-  async #exec(spec: ExecSpec, opts: ShellExecOptions, env: NodeJS.ProcessEnv | null): Promise<ExecResult> {
+  // `fileOp` is a parameter rather than an option, so no caller outside this
+  // class can mark a command of its own.
+  async #exec(spec: ExecSpec, opts: ShellExecOptions, env: NodeJS.ProcessEnv | null, fileOp = false): Promise<ExecResult> {
     const started = Date.now();
     let hs: Handshake;
     try { hs = await this.#conn.ensureUp(); }
@@ -543,7 +555,7 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
         // side answering about the command, which keeps FS classification.
         down: (err) => finish(1, { timedOut: false, spawnError: err.message, transportFailure: true }),
       });
-      this.#conn.send(execFrame(id, this.remoteId, spec, opts, env));
+      this.#conn.send(execFrame(id, this.remoteId, spec, opts, env, fileOp));
     });
   }
 
@@ -916,11 +928,11 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   // far side's own environment, where a frame `env` would replace it — so the
   // command keeps the target's PATH and toolchain and still produces the
   // untranslated strerror() text classifyStderr matches on.
-  async #derive(what: string, argv: string[], cwd = '/', maxBufferBytes?: number): Promise<ExecResult> {
+  async #derive(what: string, argv: string[], cwd = '/', maxBufferBytes?: number, fileOp = true): Promise<ExecResult> {
     // Absolute paths only — the cwd is a placeholder, since the far side's
     // notion of "here" is not cc's.
     const r = await this.#exec({ argv: ['env', 'LC_ALL=C', ...argv] },
-      { cwd, stdin: 'ignore', ...(maxBufferBytes === undefined ? {} : { maxBufferBytes }) }, null);
+      { cwd, stdin: 'ignore', ...(maxBufferBytes === undefined ? {} : { maxBufferBytes }) }, null, fileOp);
     if (r.timedOut) {
       throw new SystemError('ETIMEDOUT', `${what}: no answer within ${this.#defaultOpTimeoutMs}ms`);
     }
@@ -952,8 +964,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     return r;
   }
 
-  async #deriveOk(what: string, argv: string[]): Promise<ExecResult> {
-    const r = await this.#derive(what, argv);
+  async #deriveOk(what: string, argv: string[], fileOp = true): Promise<ExecResult> {
+    const r = await this.#derive(what, argv, '/', undefined, fileOp);
     if (r.code !== 0) throw execFailure(what, r.code, r.stderr);
     return r;
   }
@@ -985,12 +997,87 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     };
   }
 
+  // ── Look-ups: a request where the provider offers it, else commands ──
+
+  readonly #byCommand: Lookups = {
+    lstat: (p) => this.#lstatByCommand(p),
+    readDir: (p) => this.#readDirByCommand(p),
+    readDirs: (reqs) => this.#readDirsByCommand(reqs),
+  };
+
+  readonly #byRequest: Lookups = {
+    lstat: (p) => this.#lstatByRequest(p),
+    readDir: (p) => this.#readDirByRequest(p),
+    readDirs: (reqs) => this.#readDirsByRequest(reqs),
+  };
+
+  async #lookups(what: string): Promise<Lookups> {
+    let hs: Handshake;
+    try { hs = await this.#conn.ensureUp(); }
+    catch (e) {
+      throw new SystemError('ETRANSPORT', `${what}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return hs.capabilities.listEntries ? this.#byRequest : this.#byCommand;
+  }
+
+  async lstat(p: string): Promise<SystemLstat | null> {
+    requireAbsolute('lstat', 'path', p);
+    return (await this.#lookups(`lstat '${p}'`)).lstat(p);
+  }
+
+  async readDir(p: string): Promise<SystemDirent[]> {
+    requireAbsolute('readDir', 'path', p);
+    return (await this.#lookups(`readDir '${p}'`)).readDir(p);
+  }
+
+  async readDirs(reqs: readonly ReadDirsRequest[]): Promise<ReadDirsResult[]> {
+    for (const r of reqs) requireAbsolute('readDirs', 'path', r.path);
+    if (reqs.length === 0) return [];
+    return (await this.#lookups(readDirsWhat(reqs))).readDirs(reqs);
+  }
+
+  // One `listEntries` exchange: an answer per path, in order.
+  async #listEntries(
+    what: string, paths: ListEntriesPath[], { maxEntries, maxBytes }: { maxEntries?: number; maxBytes?: number } = {},
+  ): Promise<ListAnswer[]> {
+    const reader = new ListEntriesReader(what, paths.length, maxBytes);
+    return this.#request<ListAnswer[]>('q', (id) => ({
+      type: 'listEntries', id, ...this.#binding(), paths, ...(maxEntries === undefined ? {} : { maxEntries }),
+    }), (_id, f, resolve, fail) => {
+      const bad = reader.push(f);
+      if (bad) fail(bad);
+      else if (f.type === 'end') resolve(reader.answers);
+    });
+  }
+
+  async #lstatByRequest(p: string): Promise<SystemLstat | null> {
+    const what = `lstat '${p}'`;
+    const [answer] = await this.#listEntries(what, [{ path: p }]);
+    return toLstat(answer, what);
+  }
+
+  // The trailing `/.` follows a link to a directory and refuses a file, as the
+  // command's operand does.
+  async #readDirByRequest(p: string): Promise<SystemDirent[]> {
+    const what = `readDir '${p}'`;
+    const [answer] = await this.#listEntries(what, [{ path: `${listOperand(p)}/.`, list: true }]);
+    return toReadDir(answer, what);
+  }
+
+  async #readDirsByRequest(reqs: readonly ReadDirsRequest[]): Promise<ReadDirsResult[]> {
+    const answers = await this.#listEntries(
+      readDirsWhat(reqs),
+      reqs.map((q) => q.statOnly ? { path: q.path } : { path: listOperand(q.path), list: true as const }),
+      { maxEntries: READ_DIRS_MAX_ENTRIES, maxBytes: READ_DIRS_MAX_BYTES },
+    );
+    return toReadDirs(answers, reqs);
+  }
+
   // `stat` FOLLOWS symlinks and therefore cannot report one; this is the
   // other question, and the union's remote tier asks it. `-P` is find's
   // DEFAULT, so `%y` of a symlink is `l` and `%l` is its target — kind, perms,
   // size, ms-precision mtime and the target in ONE round trip.
-  async lstat(p: string): Promise<SystemLstat | null> {
-    requireAbsolute('lstat', 'path', p);
+  async #lstatByCommand(p: string): Promise<SystemLstat | null> {
     const what = `lstat '${p}'`;
     const r = await this.#derive(what, ['find', p, '-maxdepth', '0', '-printf', `${FIND_FIELDS}\\n`]);
     if (r.code !== 0) {
@@ -1011,8 +1098,7 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     return parseFindFields(fields, what);
   }
 
-  async readDir(p: string): Promise<SystemDirent[]> {
-    requireAbsolute('readDir', 'path', p);
+  async #readDirByCommand(p: string): Promise<SystemDirent[]> {
     // The trailing `/.` is what makes a FILE report ENOTDIR rather than an
     // empty listing — `find <file> -mindepth 1` exits 0 with no output, which
     // would read as "an empty directory".
@@ -1027,10 +1113,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   // ONE `exec` FOR THE WHOLE CHAIN (READ_DIRS_SCRIPT). Fenced at
   // READ_DIRS_MAX_BYTES, because its output scales with what it lists: past
   // the fence the call fails EFBIG rather than accumulate in cc.
-  async readDirs(reqs: readonly ReadDirsRequest[]): Promise<ReadDirsResult[]> {
-    for (const r of reqs) requireAbsolute('readDirs', 'path', r.path);
-    if (reqs.length === 0) return [];
-    const what = `readDirs ${JSON.stringify(reqs.map(r => r.path))}`;
+  async #readDirsByCommand(reqs: readonly ReadDirsRequest[]): Promise<ReadDirsResult[]> {
+    const what = readDirsWhat(reqs);
     const r = await this.#derive(what, [
       'sh', '-c', READ_DIRS_SCRIPT, 'sh', READ_DIRS_FIELDS, String(READ_DIRS_MAX_ENTRIES),
       ...reqs.map(q => q.statOnly ? `S${q.path}` : `L${listOperand(q.path)}`),
@@ -1116,7 +1200,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   async removeTree(p: string): Promise<void> {
     requireAbsolute('removeTree', 'path', p);
-    await this.#published(p, this.#deriveOk(`removeTree '${p}'`, ['rm', '-rf', '--', p]));
+    // Not marked: `rm -rf` has no short bound.
+    await this.#published(p, this.#deriveOk(`removeTree '${p}'`, ['rm', '-rf', '--', p], false));
   }
 
   async unlink(p: string): Promise<void> {
@@ -1260,6 +1345,7 @@ class ClosingLineScan {
 
 function execFrame(
   id: string, remoteId: string | null, spec: ExecSpec, opts: ExecOptions, env: NodeJS.ProcessEnv | null,
+  fileOp: boolean,
 ): ClientFrame {
   return {
     type: 'exec', id, ...(remoteId === null ? {} : { remoteId }), cwd: opts.cwd,
@@ -1268,6 +1354,7 @@ function execFrame(
     ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
     ...(opts.killGraceMs === undefined ? {} : { killGraceMs: opts.killGraceMs }),
     ...(opts.stdin === 'ignore' ? { stdin: 'ignore' as const } : {}),
+    ...(fileOp ? { fileOp: true as const } : {}),
   };
 }
 
@@ -1295,14 +1382,8 @@ function frameMessage(f: AnyFrame): string {
   return typeof f.message === 'string' ? f.message : `provider error (${String(f.code)})`;
 }
 
-// POSIX file-type bits, the same ones fs.Stats.mode carries.
-function kindFromMode(mode: number): SystemEntryKind {
-  switch (mode & 0o170000) {
-    case 0o040000: return 'dir';
-    case 0o100000: return 'file';
-    case 0o120000: return 'symlink';
-    default: return 'other';
-  }
+function readDirsWhat(reqs: readonly ReadDirsRequest[]): string {
+  return `readDirs ${JSON.stringify(reqs.map(r => r.path))}`;
 }
 
 // `/` + `/.` is `//.`, and POSIX lets a leading `//` mean something else.
@@ -1376,11 +1457,6 @@ const READ_DIRS_SCRIPT = [
   "  printf '#l%s\\0%s\\0' \"$r\" \"$e\"",
   'done',
 ].join('\n');
-
-// THE WIRE FENCE on one `readDirs`. A chain of directories at the entry fence
-// is a few hundred kilobytes; this is far above that and far below what
-// threatens cc's heap.
-export const READ_DIRS_MAX_BYTES = 4 * 1024 * 1024;
 
 export function parseReadDirs(stdout: string, reqs: readonly ReadDirsRequest[], what: string): ReadDirsResult[] {
   const t = stdout.split('\0');

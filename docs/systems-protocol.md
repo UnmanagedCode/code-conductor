@@ -61,7 +61,8 @@ Provider MUSTs:
 5. **Answer every operation it accepts, or refuse it.** Each `id` cc opens
    terminates in a frame for that `id` — `exit` (for a pty exec, after
    `ptyStarted`), `readFileResult` + `end`,
-   `writeFileResult`, `remoteDescriptor`, `remoteList`, or an `error` frame from §8's
+   `writeFileResult`, `remoteDescriptor`, `remoteList`, a `pathResult` per path +
+   `end`, or an `error` frame from §8's
    taxonomy — unless cc ends it first with `close` or `detach`, after which the
    provider emits nothing for it (§5's rules). Accepting an operation and then
    answering nothing is a breach.
@@ -75,7 +76,7 @@ broken, because that boundary is easy to assume wrongly in both directions.
   `DEFAULT_OP_TIMEOUT_MS` (`src/systems/providerSystem.ts`; override
   `ORCH_OP_TIMEOUT_MS`, `docs/environment.md`), and **the operation
   fails with a named code** — `{code:124, timedOut:true}` from an `exec`,
-  `ETIMEDOUT` from `readFile` / `writeFile` / `describeRemote`. Expiry sends
+  `ETIMEDOUT` from `readFile` / `writeFile` / `describeRemote` / `listEntries`. Expiry sends
   `close`, which is this protocol's instruction to kill the command; a provider
   that ignores `close` keeps running it, and cc cannot reap what it started
   (MUST 3). See *Backstop* in §5's rules for the deadlines cc arms and their
@@ -196,6 +197,7 @@ a user-visible difference, **and a test that runs the fallback**.
 | **`remoteDescriptors`** | **2 — OPTIONAL** | cc **never sends `describeRemote`**. The answer is the NARROWEST mirror root — `mirrorRoot = systemPath`, nothing excluded | None in traffic or geometry: a session on such a system is byte-identical to one before the capability existed. **Known wording defect:** an `outside-mirror-root` refusal still calls that default root "the mirror root that system advertises" and names the one path twice (`outsideMirrorRefusal`, `src/systems/fuse/tierTable.ts`, receives no advertised-vs-defaulted signal) | `tests/systems-mirror-fallback.test.mjs` — the recording provider with no `--mirror` flag: no `describeRemote` frame is on the wire, and the resolved scope is `{mirrorRoot: systemPath, exclude: []}` with no local image composed for it. Plus the `remoteDescriptors:false` row asserted in every configuration of `tests/systems-protocol-conformance.test.mjs`. `npm run gate:systems` does NOT exercise the present-behaviour, on purpose: `mirror()` is unreachable for the system id `local` whatever class backs it, and a `--mirror` gate configuration was measured receiving zero `describeRemote` frames across the whole suite |
 | **`remoteListing`** | **2 — OPTIONAL** | Without it cc **never sends `listRemotes`**; the System is reported **not enumerable** — never as having no remotes — and a `remoteId` is named by hand. **Read as absent unless `remotes` is also advertised** — a single-target provider has no `remoteId`s to list | With it, cc's Remote field offers the listed ids, plus a way to type another, and cc's remote enumeration reports them; without it, the Remote field is free text and the enumeration reports the System not enumerable | `tests/systems-remote-listing-fallback.test.mjs` → "no listRemotes frame reaches a provider that does not advertise remoteListing": a recording provider that does not advertise the capability, driven through cc's one sender by every surface on it, receives no `listRemotes` frame, and each surface reports it not enumerable with no list. Also `tests/systems-protocol-codec.test.mjs` → "remoteListing is read only alongside remotes"; the `remoteListing:false` asserted in every configuration's handshake row of `tests/systems-protocol-conformance.test.mjs`; and that suite's reference-only row "a provider without remoteListing refuses listRemotes EUNSUPPORTED, id-addressed". Under `npm run gate:systems` row 1 advertises the capability because it carries `--remote`, but the application never sends `listRemotes` to the gate's `local` stand-in: enumeration decides `local` by id (`enumerateSystemRemotes`, `src/systems/remoteEnumeration.ts`). The suites that do send it register their own providers and run inside every row |
 | **`pty`** | **2 — OPTIONAL** | cc **never sends** a pty `exec`, `input`, `resize` or `ack`, and expects no `inputAck`; `System.openTerminal` on that system is refused **`SYSTEM_NO_PTY` (501)** before anything goes on the wire. Flag: `--no-pty` (§10) | Terminals on that system are refused, naming the system and its provider. Everything else on the system is unchanged | `tests/systems-pty-fallback.test.mjs` — a recording provider launched `--no-pty` is refused by name and receives no pty frame, and a reference provider with no python3 on its `PATH` advertises `pty:false` on its own. Plus the `--no-pty` configuration's refusal row in `tests/systems-protocol-conformance.test.mjs`, and row 2 of `npm run gate:systems`, whose fold is made meaningful by `tests/systems-terminal-seam.test.mjs` (a terminal through the `local` handle) |
+| **`listEntries`** | **2 — OPTIONAL** | cc **never sends `listEntries`**; `lstat`, `readDir` and `readDirs` are commands over `exec` (§7). Flag: `--no-list-entries` (§10) | None in results or error codes. More shell commands run on the far side, and look-ups can be slower | `tests/systems-list-entries.test.mjs` → "a provider not offering listEntries is sent the commands, and no such frame", and the `--no-list-entries` configuration of `tests/systems-protocol-conformance.test.mjs` and `tests/systems-provider-parity.test.mjs`, and of row 2 of `npm run gate:systems` |
 | `watch` | **3 — NOT SUPPORTED** | Absent from the protocol | cc has no filesystem watching to replace | — |
 | `rename` | **not in the protocol** | — | cc never renames on a system: a cross-tier rename is `EXDEV` and a project-tier directory rename refuses, so nothing can ask for one | — |
 | `symlink` | **not in the protocol — a DERIVATION** | — | cc does create symlinks on a system (the union's reconcile carries one), but over `exec` as `ln -sfn` (§7). Still not a frame and still not a capability: a provider implements nothing for it | — |
@@ -215,8 +217,7 @@ cc  →  {"type":"describeRemote","id":"d1","remoteId":"ctr-a"}
   descriptor is one-per-connection (§2) and a `remotes` provider's targets
   plausibly differ — `/app` on one target, `/srv/thing` on another.
 - `remoteId` **omitted** asks about the provider's default target, the same
-  convention the other three request frames use. It is the **fourth** request
-  frame carrying `remoteId`, and the only one with no follow-on frames, so §4's
+  convention the other request frames use. It has no follow-on frames, so §4's
   id-binding rule has nothing to bind.
 - **Both response fields are optional.** A `remoteDescriptor` with neither is a
   valid "I advertise nothing" and takes the same path as a provider that never
@@ -409,7 +410,7 @@ anything — but it is lying in its own logs.
 | Frame | Fields | Meaning |
 |---|---|---|
 | `hello` | `protocol`, `client` | Opens the connection |
-| `exec` | `id`, `cwd`, **`argv`** *or* **`shell`**, `remoteId?`, `env?`, `timeoutMs?`, `killGraceMs?`, `stdin?`, `pty?` | Run a command. With **`pty`** (`{cols, rows, term, envOverlay?}`) it is a **pty exec** (§5): `argv` or neither, never `shell`/`env`/`timeoutMs`/`stdin`. **Requires `pty`** |
+| `exec` | `id`, `cwd`, **`argv`** *or* **`shell`**, `remoteId?`, `env?`, `timeoutMs?`, `killGraceMs?`, `stdin?`, `fileOp?`, `pty?` | Run a command. With **`pty`** (`{cols, rows, term, envOverlay?}`) it is a **pty exec** (§5): `argv` or neither, never `shell`/`env`/`timeoutMs`/`stdin`. **Requires `pty`** |
 | `signal` | `id`, `signal`, `processGroup` | Signal a running command. **`signal` is a POSIX signal NAME in `SIG*` form** (`"SIGTERM"`, `"SIGKILL"`) — never a bare name and never a number |
 | `close` | `id` | Abandon the operation **and kill the command** |
 | `detach` | `id` | The command is over: stop reporting, **kill nothing**. **`exec` ids only** |
@@ -417,13 +418,15 @@ anything — but it is lying in its own logs.
 | `writeFile` | `id`, `path`, `remoteId?`, `mode?`, `atomic?`, `exclusive?` | Open a write; `data`… then `end` follow |
 | `describeRemote` | `id`, `remoteId?` | Ask for a target's mirror advertisement (§2.1). **Requires `remoteDescriptors`** |
 | `listRemotes` | `id` | Ask which `remoteId`s the provider is configured to route to (§2.2). **Requires `remoteListing`.** Carries no `remoteId` |
+| `listEntries` | `id`, `paths`, `remoteId?`, `maxEntries?` | Look up, or look up and list, many paths (§6.1). **Requires `listEntries`** |
 | `data` | `id`, `seq`, `dataB64` | One chunk of a `writeFile` payload |
 | `end` | `id` | End of a `writeFile` payload |
 | `input` | `id`, `dataB64` | Bytes for a pty exec's terminal, chunked at `CHUNK_BYTES` and sent only against input credit (§5, "Input credit") |
 | `resize` | `id`, `cols`, `rows` | Resize a pty exec's terminal |
 | `ack` | `id`, `bytes` | Return `bytes` of credit for a pty exec's `stdout` (§5) |
 
-**`remoteId` is carried by those four REQUEST frames and by nothing else.**
+**`remoteId` is carried by the REQUEST frames — `exec`, `readFile`, `writeFile`,
+`describeRemote`, `listEntries` — and by nothing else.**
 It names which of the provider's targets the operation is for, and it is sent
 only to a provider that advertises `remotes` — see §4 for why every follow-on
 frame omits it, and the `remotes` row in §2 for why an optimistically-sent field
@@ -441,7 +444,9 @@ about the provider, not a target (§2.2).
 | `inputAck` | `id`, `bytes` | Return `bytes` (a positive integer) of input credit for a pty exec: that many more `input` bytes were written into its terminal (§5, "Input credit"). Not terminal for the id |
 | `readFileResult` | `id`, `size`, `mode`, `isBinary` | Opens a read; `data`… then `end` follow |
 | `data` | `id`, `seq`, `dataB64` | One chunk of a read |
-| `end` | `id` | Terminal for a `readFile` |
+| `entry` | `id`, `nameB64`, `mode`, `size`, `mtimeSec`, `mtimeNsec`, `targetB64?` | One child of the path whose `pathResult` follows (§6.1) |
+| `pathResult` | `id`, `entry?`, `over?`, `code?`, `message?` | One per path of a `listEntries`, in order (§6.1) |
+| `end` | `id` | Terminal for a `readFile` or a `listEntries` |
 | `writeFileResult` | `id`, `ok:true` | Terminal for a `writeFile` |
 | `remoteDescriptor` | `id`, `mirrorRoot?`, `exclude?` | Terminal for a `describeRemote`; both fields optional (§2.1) |
 | `remoteList` | `id`, `remotes` | Terminal for a `listRemotes`; `remotes` is `[{remoteId}]` (§2.2) |
@@ -458,8 +463,8 @@ Ids are generated by cc, are never reused, and are opaque to the provider.
 
 **AN ID IS BOUND TO ONE REMOTE FOR ITS WHOLE LIFETIME.** The `remoteId` on the
 opening `exec` / `readFile` / `writeFile` is the operation's target for every
-frame that follows it (`describeRemote`, the fourth request frame, has no
-follow-on frames — it opens and closes in one exchange — and neither has
+frame that follows it (`describeRemote` and `listEntries` have no follow-on
+frames — each opens and closes in one exchange — and neither has
 `listRemotes`, which names no remote at all) — `signal`, `close`,
 `detach`, `data`, `end`, `input`, `resize`, `ack` carry no `remoteId` and a provider must not look for one on them; nor does the provider's `inputAck`. A provider
 that re-derived the target per frame would have to answer "which target" for a
@@ -488,6 +493,23 @@ cc  →  {"type":"exec","id":"e7","remoteId":"ctr-a","cwd":"/app","argv":["git",
 | `timeoutMs` | The **provider** enforces it: SIGTERM the command (its whole group where the capability allows), SIGKILL after `killGraceMs`, then report `{"code":124,"timedOut":true}`. 124 is `timeout(1)`'s convention. |
 | `killGraceMs` | SIGTERM → SIGKILL delay. Default 100 ms. |
 | `stdin` | `"ignore"` gives the command a **closed stdin**, so an interactive one sees EOF instead of blocking until the timeout. Default `"pipe"`. No frame carries bytes into an exec: cc delivers a caller's stdin as a staged file the command is redirected from (§7), so a provider needs nothing beyond `writeFile` for it. |
+
+**`fileOp: true` marks one of cc's own short file commands.** A provider may run
+it in a shell it keeps open, and never needs to look inside the command; it may
+also ignore the mark, so there is no capability for it. The field is absent on
+every other `exec`.
+
+- A marked `exec` is always `argv` with `cwd: "/"` and `stdin: "ignore"`, never
+  carries `env`, `timeoutMs` or `pty`, and ends by itself.
+- `stdout`, `stderr`, `exit`, `error`, `signal` and `close` mean what they mean
+  for any `exec`.
+- A marked command may share a shell with other marked commands, so a provider
+  must run each one so that it cannot affect the next (a subshell or
+  equivalent).
+
+| Marked | Not marked |
+|---|---|
+| The §7 commands of `stat`, `lstat`, `readDir`, `readDirs`, `readlink`, `symlink`, `removeEntry` (its removal of staged stdin included), `realpath`, `mkdir`, `unlink`, `chmod` | `removeTree` (`rm -rf` has no short bound); the `true` cc runs to check a remote is served, which must test a new connection; every caller's `exec`, redirected shell command and terminal |
 
 Rules:
 
@@ -534,7 +556,7 @@ Rules:
   `abandonedAfterMs` carrying that timer's own value —
   **the bound cc actually waited, which is longer than the deadline the provider
   was given**. Every non-`exec` request — `readFile`, `writeFile`,
-  `describeRemote`, `listRemotes` — carries the same ceiling and fails
+  `describeRemote`, `listRemotes`, `listEntries` — carries the same ceiling and fails
   `ETIMEDOUT`. The ceiling is a
   liveness fence, not a performance budget: it sits above the slowest legitimate
   operation cc issues, so it can only ever turn a hang into a reported failure.
@@ -686,154 +708,10 @@ unmeasured.
 
 ### The redirected shell command (cc-side framing)
 
-There is **no shell operation in this protocol**, and nothing long-lived. A
-redirected shell command is **one `exec` per command** of a script cc frames
-itself (`src/systems/shellFraming.ts`) — the shape a LOCAL `Bash` call already
-has, where nothing outlives the command either. A provider implements nothing
-for it beyond `exec`.
-
-For each command cc sends:
-
-```sh
-printf '\n__CC_<nonce>_BEGIN__\n'; printf '\n__CC_<nonce>_BEGIN__\n' >&2
-{ <user command>
-} < /dev/null
-__cc_rc=$?; printf '\n__CC_<nonce>__ %d %s\n' "$__cc_rc" "$(printf %s "$PWD" | base64 | tr -d '\n')"
-printf '\n__CC_<nonce>__\n' >&2
-```
-
-Braces rather than a subshell, so a `cd` inside the command is the shell's own
-and `$PWD` reports it; `$PWD` rides as base64 because a path may contain spaces
-or newlines. Each stream is bracketed by its OWN pair of sentinels, so cc knows
-both where a command's output starts and when it is done.
-
-**THE SENTINEL'S `$?` IS THE ONLY EXIT CODE THERE IS**, and it is not redundant
-with the `exit` frame. Measured: the framed script's own `exec` exits **0** while
-the user command exits **2** (`ls /nope`) — the script's last statement is a
-`printf`. A provider MUST NOT synthesise a command's exit code from the `exec`'s.
-
-**THE CLOSING SENTINEL — NOT THE `exit` FRAME — IS WHAT SETTLES A REDIRECTED
-COMMAND.** Once it has arrived at the start of a complete line on **both**
-streams, cc has the command's whole output and its exit code, sends `detach`,
-and returns. The `exit` frame may arrive later, or never.
-
-**So cc does NOT require a provider to report `exit` promptly after the process
-exits — and this protocol deliberately does not ask for it.** Measured on the
-reference provider, both same-host and across a real container boundary, in
-both capability configurations:
-
-- A provider that reports `exit` when the child's **streams close** never
-  reports it for a command that backgrounded a job, because the job inherits the
-  command's stdout pipe and holds it open: `cmd &`, `cmd & disown`,
-  `setsid cmd &`, and `nohup cmd &` **without** an explicit output redirect all
-  produce **zero** `exit` frames.
-- A provider that reports `exit` on the child's **process exit** instead drops
-  output: measured, up to 64 KB of a command's stdout was silently lost because
-  the streams had not drained. There is **no zero-heuristic way for a provider
-  to know a drain is complete**, so demanding promptness would demand a magic
-  number the reference implementation could not supply.
-
-**Known limitation: an ordinary `exec` has no sentinel, so a background process
-that keeps its output holds it.** This covers `project_bash`, `system_bash` and
-the worktree hooks on a system. A command like `server & exit 0` returns only
-when the process ends, or at `timeoutMs` — then reported
-`{"code":124,"timedOut":true}` although the command itself finished — or, where
-the provider's kill cannot reach the process, at cc's backstop. Redirecting the
-process's output (`>/dev/null 2>&1`) avoids it. On cc's own machine the runner
-settles on the command's exit instead and flags `outputMayBeIncomplete`
-([components/platform.md](components/platform.md), "The stdio drain").
-
-The backstop above is still what bounds a command that produces **no sentinel at
-all** — the shell died, the provider wedged. That is a different failure mode,
-not a redundant guard. It is also the only bound on a stream-held `exec` the
-provider cannot reap: measured on the reference provider, its own `timeoutMs`
-does not settle one under `processGroupSignal: false`, and a `setsid` job
-escapes the group kill in both configurations.
-
-**Why a background job outlives its command locally:** the CLI's local Bash
-hands the command's stdout a deleted file, not a pipe, so the command returns
-at process exit, the job survives at ppid 1 and its later output is dropped.
-Settling on the sentinel and sending `detach` is what reproduces that over a
-provider.
-
-**CAPTURE, NOT CARRY.** cc reads `$PWD` back so it can TELL the worker where its
-command ended; it never feeds that value into the next command's `cwd`. Every
-command starts at the project root, and a command that ended elsewhere gets a
-notice saying so — because a discarded `cd` that is never mentioned is the
-silent divergence this whole layer exists to prevent.
-
-Five rules, each earned by a measured or reasoned failure:
-
-1. **The nonce is random and unguessable** — 128 bits, so a command cannot emit
-   the sentinel by accident. A CONSTANT nonce is forgeable: a command that echoed
-   it was measured desynchronising the parser — five frames for four commands,
-   the forgery parsed as `rc=999`. cc generates one per command, but that
-   FRESHNESS is no longer what makes anything safe: it mattered when one byte
-   stream carried every command, and each command now has its own `exec`, its own
-   stream and its own parser, so a forgery is confined to its own command by
-   construction. What IS load-bearing is that a command is parsed with the nonce
-   it was framed with.
-2. **First match wins, then stop parsing.** A forgery can then truncate only its
-   own output; **a desync cannot propagate past one command.**
-3. **`< /dev/null` on the command group**, matching `project_bash`'s
-   `stdin:'ignore'` and the CLI's own Bash tool, which has no stdin parameter.
-4. **EVERY sentinel line — opening and closing, on BOTH streams — is emitted
-   with an injected leading newline.** A sentinel only counts when it STARTS a
-   line, and whatever precedes it may have no trailing newline of its own: a
-   command ending in `printf err >&2`, or a login profile printing an
-   unterminated banner. Without the injected newline the marker glues itself to
-   that text, never matches, and the command runs to its deadline instead of
-   returning — on EVERY command, because every command gets its own shell and its
-   own copy of that banner. This is the rule to keep if any line of the script is
-   ever edited; the four sentinels are just today's instances of it.
-5. **cc strips the injected newline back off the CLOSING sentinels**, so a blank
-   line is never attributed to the command. The opening ones need no strip:
-   everything before them is discarded by definition.
-
-**The opening sentinel is what separates the shell's output from the command's**,
-and it is load-bearing on EVERY command. Whatever the interpreter prints before
-cc's first `printf` — a login shell's MOTD, an `nvm` banner — arrives on the
-stream ahead of the command's own output, and everything up to and including the
-opening sentinel line is discarded. This is why the interpreter is the provider's
-choice (§2): a login shell is safe because the banner is discarded, and a
-non-login shell is safe because there is nothing to discard.
-
-**THE WEDGE CLASS IS GONE.** A command that destroys its own framing — an
-unterminated quote, a syntax error, an `exit` — takes its own shell with it and
-fails `ESHELLGONE`, immediately (measured: 17 ms, against the 1504 ms full
-deadline the long-lived shell took to notice the same input). It costs the next
-command nothing, because the next command has its own shell. **Nothing is
-serialised**: N commands of one session are N independent processes, exactly as
-a local fan-out produces, bounded by the same thing that bounds it locally.
-
-**The deadline is PER COMMAND, it is cc's, and no caller can move it.**
-`DEFAULT_COMMAND_TIMEOUT_MS` is 605 000 ms = the built-in Bash tool's documented
-600 000 ms max plus 5 s of slack, so that for any tool timeout **up to that
-documented max** the caller's own timer expires first and cc's never decides the
-outcome; `ORCH_SHELL_COMMAND_TIMEOUT_MS` overrides it. A tool timeout **above**
-the documented max is unmeasured; if the CLI honours one it outruns this ceiling,
-and raising that var is what restores the ordering.
-
-It is enforced by the **provider**, as the `exec` frame's own `timeoutMs`, and
-expiry kills the command and reports `{code:124,timedOut:true}` exactly as any
-other bounded `exec` does — **except when the provider reports nothing**, where
-what fires is cc's own backstop at `timeoutMs + EXEC_TIMEOUT_SLACK_MS` and the
-failure carries `abandonedAfterMs` instead (§5's rules). It does **one** job — the longest a command may run.
-It is not also a cap on how long a wedged shell stays wedged or how long a
-queued command waits for its turn: there is no long-lived shell and no queue
-for it to bound.
-
-The tool timeout a redirected `Bash` carries reaches cc **not at all**, and cc
-needs it for nothing. At the tool timeout the CLI **detaches** the forwarder and
-hands the agent a background task — measured at CLI 2.1.258, for a rewritten
-forwarder command and for the same command left un-rewritten alike, and whether
-its output was flowing or silent. The command keeps running, bounded by this
-ceiling, which is why the ceiling sits **above** the documented max rather than
-at it. The CLI's **kill** of the forwarder, on an
-interrupt or a stopped background task, closes the socket, and that is cc's
-cancellation channel; it carries no number either. Cancellation is a **kill,
-not a rollback**: cc makes no claim about effects the command had already
-produced, and nothing in cc inspects or undoes them.
+There is no shell operation in this protocol: a redirected shell command is one
+ordinary `exec` per command, and **a provider implements nothing for it beyond
+`exec`**. Its framing, settling rule and ceiling are in
+[systems-shell-framing.md](systems-shell-framing.md).
 
 ## 6. `readFile` and `writeFile`
 
@@ -891,11 +769,82 @@ have always been base64 of raw bytes; the distinction is entirely in cc's own
 cc never sends the read frame's `offset`, so every transfer it makes is the
 whole file and the 32 MiB cap is a real ceiling rather than a chunking hint.
 
+### 6.1 `listEntries`
+
+Look up, or look up and list, many paths, answered as structured entries. Sent
+only to a provider advertising `listEntries`, for `lstat`, `readDir` and
+`readDirs`.
+
+```
+cc  →  {"type":"listEntries","id":"q5","remoteId":"ctr-a","maxEntries":1000,
+        "paths":[{"path":"/app","list":true},{"path":"/app/x"}]}
+   ←  {"type":"entry","id":"q5","nameB64":"eA==","mode":33188,"size":12,"mtimeSec":1700000000,"mtimeNsec":123456789}
+   ←  {"type":"pathResult","id":"q5","entry":{"mode":16877,"size":4096,"mtimeSec":1700000000,"mtimeNsec":0}}
+   ←  {"type":"pathResult","id":"q5","code":"ENOENT","message":"no such file or directory"}
+   ←  {"type":"end","id":"q5"}
+```
+
+(One line per frame on the wire.)
+
+| Request field | Type | Meaning |
+|---|---|---|
+| `id` | string | as every request |
+| `remoteId` | string, optional | as on `exec` and `readFile` |
+| `paths` | array, not empty | answered in this order |
+| `paths[].path` | absolute path | **pass it to the kernel as is**: the provider must not normalise it, because a trailing `/.` follows a link to a directory and refuses a file with `ENOTDIR` |
+| `paths[].list` | `true`, optional | also list the children, if the entry is a directory. Absent: look up only |
+| `maxEntries` | integer, optional | a directory with more children is answered `over` and not listed |
+
+A look-up is `lstat`: a link is reported, not followed.
+
+**The answer:** for each path in order, zero or more `entry` frames (its
+children), then exactly one `pathResult`. After the last path, one `end`.
+
+| Response field | Type | Meaning |
+|---|---|---|
+| `nameB64` | base64 | raw bytes of the child's name |
+| `targetB64` | base64 | raw bytes of the link target; present exactly for a symlink |
+| `mode` | integer | full `st_mode`, type bits included, as `readFileResult.mode` |
+| `size`, `mtimeNsec` | non-negative integers | bytes, and the nanoseconds past `mtimeSec` |
+| `mtimeSec` | integer, negative before 1970 | whole seconds, so no precision is lost. cc refuses a negative one, failing the call `EUNKNOWN` |
+| `pathResult.entry` | object | the path's own entry: the fields above, no name |
+| `pathResult.over` | `true`, optional | more than `maxEntries` children; none sent |
+| `pathResult.code`, `message` | a §8 code, string | this path failed |
+
+**A per-path outcome is a value**, never an `error` frame:
+
+| `pathResult` | Meaning |
+|---|---|
+| `entry` only | looked up; where it is a directory and `list` was set, the `entry` frames before it are all its children |
+| `entry` + `over` | directory too large, not listed |
+| `code` only | the look-up failed (`ENOENT`, `ENOTDIR`, `EACCES`, …) |
+| `entry` + `code` | the look-up worked and the listing failed; cc discards any children sent |
+
+- `list` on something that is not a directory is not an error: answer `entry`
+  only.
+- A child that vanishes during the listing is left out. Any other failure to look
+  at a child fails that path's listing with its code, because cc reads a listing
+  as complete.
+- §7's rule that a provider adds missing mount entries to a listing applies here.
+- **A whole-request failure** is an id-addressed `error` frame (`ENOREMOTE`;
+  `EFBIG` for a request the provider cannot take, refused whole;
+  `EUNSUPPORTED` when not advertised). Nothing follows on that id, and cc drops
+  what it had received. cc puts no limit of its own on a request.
+- **`close` and the deadline** are as for `readFile`: after `close` the provider
+  sends nothing more for the id.
+- **No chunking**: one child is one frame, so a line holds at most one name and
+  one target, and a listing of any size streams.
+- cc fails a call `EUNKNOWN` on an answer it cannot attribute — a malformed
+  entry, a `pathResult` with neither `entry` nor `code`, a wrong number of
+  results at `end`, entries after the last result — and the connection stays up.
+
 ## 7. Everything else, derived from `exec`
 
 These are **cc-side helpers, not provider surface** — a provider implements none
 of them. They are listed so a provider author knows what its `exec` will be
-asked to run, and so the POSIX assumption is concrete.
+asked to run, and so the POSIX assumption is concrete. **`lstat`, `readDir` and
+`readDirs` are commands only when the provider does not advertise `listEntries`**
+(§6.1).
 
 | Operation | Command cc runs |
 |---|---|
@@ -1044,7 +993,7 @@ provider's choice — it follows from what failed:
 | `readFile` / `writeFile` above `MAX_FILE_BYTES` | `EFBIG` |
 | an `exec` whose command **never started** | the FS code of the spawn failure — usually `ENOENT` (no such binary, or a cwd that is gone), `EACCES` |
 | a pty exec that could not get a terminal | `EPTY`, **id-addressed** |
-| an `exec`, `readFile`, `writeFile` or `describeRemote` naming a `remoteId` it does not serve (§2.2's configuration or reachability refusal), or naming none while it advertises `remotes` — never a `listRemotes`, which names no remote by design (§2.2) | `ENOREMOTE`, **id-addressed** |
+| an `exec`, `readFile`, `writeFile`, `describeRemote` or `listEntries` naming a `remoteId` it does not serve (§2.2's configuration or reachability refusal), or naming none while it advertises `remotes` — never a `listRemotes`, which names no remote by design (§2.2) | `ENOREMOTE`, **id-addressed** |
 | a `listRemotes` it cannot answer completely this time, because its configuration is unreadable — a provider that can never list its configured set completely does not advertise `remoteListing` and falls under the next row | `EUNKNOWN`, **id-addressed**, the reason in `message` — never a partial list (§2.2) |
 | a `listRemotes` while not advertising `remoteListing`, if it answers at all | `EUNSUPPORTED`, **id-addressed** |
 | a frame it could not read at all | `EPROTO`, **id-less** — that is a connection-level failure |
@@ -1124,7 +1073,8 @@ A passing battery prints its counts and skip lines only; prefix
 
 `CC_CONFORMANCE_PROVIDER` is a JSON argv array. The suite **appends flags** to
 it: the `flags` of every entry in `CAPABILITY_CONFIGS`
-(`tests/referenceProviderHarness.mjs` owns that list) for the core battery, and
+(`tests/referenceProviderHarness.mjs` owns that list) for the core battery —
+`--no-list-entries` excepted, which only the reference provider is given — and
 the target/mirror flags below in the `remotes` and `remoteDescriptors` fixtures,
 which launch providers of their own. **Every configuration runs whatever the
 provider does with those flags**: one that accepts a flag and ignores it fails
@@ -1144,6 +1094,7 @@ that passes them, so renaming one reds the suite.
 |---|---|---|
 | `--no-process-group-signal` | send a `signal` to the direct child only (§5) | `processGroupSignal: false` |
 | `--no-pty` | advertise no terminals. A provider without pty support simply accepts the flag | `pty: false` |
+| `--no-list-entries` | **the reference provider's only**: advertise no `listEntries` | `listEntries: false` |
 | `--remote <id>=<absolute root>` | serve that target — the id is its whole address; the root is where the suite places that target's fixtures, not a fence it asks you to enforce. An unknown or absent id is an id-addressed `ENOREMOTE` (§8, §9) | `remotes: true`, and `remoteListing: true` if the provider implements §2.2 — its `remoteList` must then be exactly the `--remote` ids — its configured set (§2.2) |
 | `--mirror <[id=]absolute root>` | answer `describeRemote` with that `mirrorRoot` (§2.1) | `remoteDescriptors: true` |
 | `--exclude <[id=]absolute path>` | add that path to the same descriptor's `exclude` | `remoteDescriptors: true` |
@@ -1158,6 +1109,11 @@ env-overlay row reads the pty helper's environment from `/proc` and so holds a
 provider whose program's parent is a copy of `ptyHelper.py` on the test
 process's own machine. Under
 `--no-pty` it must advertise `pty: false`, which the handshake row asserts.
+
+**The `listEntries` rows (§6.1) are gated on the handshake.** A provider that
+does not advertise `listEntries` gets them skipped with a printed reason; it may
+advertise it or not. The marked-command row (§5, `fileOp`) runs for every
+provider.
 
 **The enumeration rows (§2.2) are gated on the handshake.** A provider that does
 not advertise `remoteListing` gets them **skipped with a printed reason** — the
@@ -1267,6 +1223,8 @@ ten of each.
 | Protocol | Docker |
 |---|---|
 | `exec` | `docker exec -w <cwd> -e … <ctr> sh -c …`, where `<ctr>` is the frame's `remoteId` |
+| `fileOp` | May be ignored. A provider that keeps a shell open in the container runs each marked command there, in a subshell |
+| `listEntries` | Optional. `true` for a provider that can `lstat` and list inside the container and send the entries as §6.1 frames; `false` leaves cc's §7 commands |
 | `remotes` | `true` — the daemon serves every container it knows. An unknown `<ctr>` is `ENOREMOTE`, id-addressed |
 | `signal`, `processGroup:true` | `docker exec … kill -- -<pgid>` → `processGroupSignal: true` |
 | `detach` | Drop the exec from the provider's bookkeeping and stop forwarding its frames. **Signal nothing** — this frame's whole content is that the command is over and is not to be killed. It is then **out of MUST 3's exit reap too**, which covers operations still open: a detached `docker exec` keeps running, exactly as a detached local one does |

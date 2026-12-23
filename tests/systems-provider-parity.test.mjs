@@ -37,22 +37,31 @@ function normalise(r, root) {
 
 // Run one scenario against both implementations and return both answers.
 // Each gets its OWN tree, built by `setup`, so a scenario can write freely.
-async function both(setup, scenario) {
-  const out = [];
-  const local = new LocalSystem();
-  const provider = makeProviderSystem([]);
-  try {
-    for (const sys of [local, provider]) {
-      const dir = await mkdtemp('cc-parity-');
-      const root = await fs.realpath(dir);
-      try {
-        await setup?.(root);
-        out.push(await scenario(sys, root));
-      } finally { await rmrf(dir); }
-    }
-  } finally { provider.dispose(); }
-  return out;
+// Under more than one configuration the provider answers must also agree with
+// each other; the first is the one returned.
+async function both(setup, scenario, configs = [CAPABILITY_CONFIGS[0]]) {
+  const run = async (sys) => {
+    const dir = await mkdtemp('cc-parity-');
+    const root = await fs.realpath(dir);
+    try {
+      await setup?.(root);
+      return await scenario(sys, root);
+    } finally { await rmrf(dir); }
+  };
+  const local = await run(new LocalSystem());
+  const answers = [];
+  for (const config of configs) {
+    const provider = makeProviderSystem(config.flags);
+    try { answers.push(await run(provider)); }
+    finally { provider.dispose(); }
+    assert.deepEqual(answers.at(-1), answers[0], config.name);
+  }
+  return [local, answers[0]];
 }
+
+// For the members whose route a capability picks (`lstat`, `readDir`,
+// `readDirs`): every configuration, so both routes are held to `local`.
+const onEveryRoute = (setup, scenario) => both(setup, scenario, CAPABILITY_CONFIGS);
 
 // `code`/`message` only: the two implementations report the same FAILURE, not
 // necessarily the same prose (one has a node errno, the other a tool's stderr).
@@ -276,7 +285,7 @@ test('exec: byte mode returns raw output identically on both', async () => {
 });
 
 test('the file operations agree on results AND on error codes', async () => {
-  const [a, b] = await both(
+  const [a, b] = await onEveryRoute(
     async (root) => {
       await fs.mkdir(path.join(root, 'dir/sub'), { recursive: true });
       await fs.writeFile(path.join(root, 'dir/file'), 'contents\n');
@@ -405,7 +414,7 @@ test('every capability configuration is observationally equal to the local syste
 // tolerance, and no second formula that could disagree with the first.
 test('lstat, the widened readDir, readlink, symlink, removeEntry and writeFileBytes agree', async () => {
   const BINARY = Buffer.from([0x00, 0x01, 0xff, 0xfe, 0x0a, 0x00, 0x80]);
-  const [a, b] = await both(
+  const [a, b] = await onEveryRoute(
     async (root) => {
       await fs.mkdir(path.join(root, 'dir/sub'), { recursive: true });
       await fs.writeFile(path.join(root, 'dir/file'), 'contents\n');
@@ -566,7 +575,7 @@ test('readlink of a non-symlink is EINVAL on both, not EUNKNOWN on one', async (
 // provider that answered EUNKNOWN for either would make the two disagree on a
 // path the caller passed.
 test('a path that cannot resolve is ENAMETOOLONG or ELOOP on both, not EUNKNOWN on one', async () => {
-  const [a, b] = await both(
+  const [a, b] = await onEveryRoute(
     async (root) => {
       await fs.symlink('loopB', path.join(root, 'loopA'));
       await fs.symlink('loopA', path.join(root, 'loopB'));
@@ -593,6 +602,62 @@ test('a path that cannot resolve is ENAMETOOLONG or ELOOP on both, not EUNKNOWN 
   assert.equal(a.statMissing, null);
 });
 
+// PINS: a look-up that fails, or a listing that does, gives the same code on
+// every route — an unsearchable or unreadable directory (empty ones included),
+// a link to a directory and the trailing slash that follows one, a loop and a
+// name too long.
+test('lstat and readDir agree on their error codes, on every route', async () => {
+  const [a, b] = await onEveryRoute(
+    async (root) => {
+      await fs.mkdir(path.join(root, 'dir'));
+      await fs.writeFile(path.join(root, 'dir/file'), '');
+      await fs.symlink('dir', path.join(root, 'dirlink'));
+      await fs.symlink('loop', path.join(root, 'loop'));
+      for (const [name, mode] of [['closed', 0o000], ['unsearchable', 0o600], ['unlistable', 0o100]]) {
+        await fs.mkdir(path.join(root, name));
+        await fs.chmod(path.join(root, name), mode);
+      }
+    },
+    async (sys, root) => {
+      const p = (rel) => `${root}/${rel}`;
+      const answer = async (fn) => {
+        try {
+          const r = await fn();
+          if (Array.isArray(r)) return r.map((e) => e.name ?? e.status + (e.code ?? '')).sort();
+          return r && r.kind;
+        } catch (e) { return e.code; }
+      };
+      const out = {};
+      for (const rel of [
+        'closed', 'closed/x', 'unsearchable', 'unsearchable/x', 'unlistable', 'dirlink', 'dirlink/',
+        'dir/file/', 'loop', 'loop/x', 'x'.repeat(300), 'nope',
+      ]) {
+        out[rel] = {
+          lstat: await answer(() => sys.lstat(p(rel))),
+          readDir: await answer(() => sys.readDir(p(rel))),
+          readDirs: await answer(() => sys.readDirs([{ path: p(rel) }, { path: p(rel), statOnly: true }])),
+        };
+      }
+      for (const name of ['closed', 'unsearchable', 'unlistable']) await fs.chmod(p(name), 0o700);
+      return out;
+    },
+  );
+  // `local` lists an empty directory it cannot search, where every provider
+  // route refuses it; the routes are what agree there.
+  const { unsearchable: _local, ...localRest } = a;
+  const { unsearchable, ...providerRest } = b;
+  assert.deepEqual(localRest, providerRest);
+  assert.equal(b.loop.readDir, 'ELOOP');
+  assert.equal(b.nope.lstat, null);
+  assert.equal(b.dirlink.lstat, 'symlink');
+  assert.equal(b['dirlink/'].lstat, 'dir');
+  if (process.getuid?.() !== 0) {
+    assert.equal(b.closed.readDir, 'EACCES');
+    assert.equal(unsearchable.readDir, 'EACCES', 'an empty directory that cannot be searched');
+    assert.equal(b['unsearchable/x'].lstat, 'EACCES');
+  }
+});
+
 // PINS: `readDirs` answers every request in order, each with its own status,
 // and the two implementations agree on every status and every field — a real
 // directory (`ok`, its children with modes, sizes and link targets), a file
@@ -602,7 +667,7 @@ test('a path that cannot resolve is ENAMETOOLONG or ELOOP on both, not EUNKNOWN 
 // exactly), a directory past READ_DIRS_MAX_ENTRIES (`over-fence`, unlisted),
 // and `statOnly` requests (present, absent).
 test('readDirs agrees on every status, in request order, on both', async () => {
-  const [a, b] = await both(
+  const [a, b] = await onEveryRoute(
     async (root) => {
       await fs.mkdir(path.join(root, 'dir/sub'), { recursive: true });
       await fs.writeFile(path.join(root, 'dir/file'), 'contents\n');
@@ -673,7 +738,7 @@ test('readDirs agrees on every status, in request order, on both', async () => {
 // implementations; one more child makes it `over-fence`, with no `entries`, on
 // both.
 test('readDirs: exactly READ_DIRS_MAX_ENTRIES children is listed in full, one more is over-fence, on both', async () => {
-  const [a, b] = await both(
+  const [a, b] = await onEveryRoute(
     async (root) => {
       for (const [dir, n] of [['exact', READ_DIRS_MAX_ENTRIES], ['over', READ_DIRS_MAX_ENTRIES + 1]]) {
         await fs.mkdir(path.join(root, dir));

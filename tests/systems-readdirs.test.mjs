@@ -1,4 +1,5 @@
-// The listing derivations on the wire: what only they have — the operands
+// The listing derivations on the wire, so every provider here is launched
+// `--no-list-entries`: what only they have — the operands
 // `find` is given, `readDirs`'s byte fence and its parser's refusals. What both implementations answer is compared in
 // tests/systems-provider-parity.test.mjs.
 
@@ -8,8 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { READ_DIRS_MAX_BYTES, parseReadDirs } from '../src/systems/providerSystem.ts';
-import { READ_DIRS_MAX_ENTRIES } from '../src/systems/system.ts';
+import { parseReadDirs } from '../src/systems/providerSystem.ts';
+import { READ_DIRS_MAX_BYTES, READ_DIRS_MAX_ENTRIES } from '../src/systems/system.ts';
 import { makeProviderSystem, providerArgv } from './referenceProviderHarness.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { rmrf } from './rmrf.mjs';
@@ -26,7 +27,7 @@ async function withRecordedFind(fn) {
   await fs.writeFile(path.join(box, 'find'),
     `#!/bin/sh\n{ printf '%s\\037' "$@"; printf '\\036'; } >> '${argsLog}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
   const sys = makeProviderSystem([], { launch: { argv: [
-    'env', `PATH=${box}:${process.env.PATH}`, 'node', RECORDER, '--log', wireLog, '--', ...providerArgv(),
+    'env', `PATH=${box}:${process.env.PATH}`, 'node', RECORDER, '--log', wireLog, '--', ...providerArgv(['--no-list-entries']),
   ] } });
   const read = (f) => fs.readFile(f, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
   // What one call sent: the argv of every `find` it ran, and its `exec` frames.
@@ -98,7 +99,7 @@ test('a listing below / reaches find unchanged, in one exec per call', async () 
 // the byte fence and not the entry fence that answers.
 test('a readDirs past the byte fence fails EFBIG as a whole', async () => {
   const dir = await fs.realpath(await mkdtemp('cc-readdirs-fence-'));
-  const sys = makeProviderSystem([]);
+  const sys = makeProviderSystem(['--no-list-entries']);
   try {
     // TWO directories, each under READ_DIRS_MAX_ENTRIES, together past the
     // byte fence — so neither is answered `over-fence` and the bytes are what

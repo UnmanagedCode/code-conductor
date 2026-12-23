@@ -73,11 +73,14 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RECORDER = path.join(HERE, 'recordingProvider.mjs');
 
 // A handle on the reference provider, optionally through the frame recorder.
-// The caller disposes; nothing is shared between cases.
-function handle({ log } = {}) {
+// The caller disposes; nothing is shared between cases. A recorded handle is
+// launched `--no-list-entries` unless asked otherwise, so that the counts below
+// are in `exec` frames.
+function handle({ log, flags = log ? ['--no-list-entries'] : [] } = {}) {
+  const provider = ['node', REFERENCE_PROVIDER, ...flags];
   const argv = log
-    ? ['node', RECORDER, '--log', log, '--', 'node', REFERENCE_PROVIDER]
-    : ['node', REFERENCE_PROVIDER];
+    ? ['node', RECORDER, '--log', log, '--', ...provider]
+    : provider;
   return new ProviderSystem({ id: 'ref', launch: { argv } });
 }
 
@@ -207,6 +210,27 @@ describe('systemSource — the remote source over a real System handle', () => {
       assert.equal(by.lnk.kind, 'symlink');
       assert.equal(by.lnk.target, 'over/there', 'and so does the symlink target');
       assert.ok(by.f0.mtimeMs > 0, 'and the mtime, which is what revalidate compares');
+    } finally { sys.dispose(); }
+  });
+
+  // PINS: the same listing from a provider that offers `listEntries` is one
+  // request, and no command.
+  test('T4 — list is ONE listEntries request where the provider offers it', async () => {
+    const box = await fs.realpath(await mkdtemp('cc-transport-'));
+    const log = path.join(box, 'frames.log');
+    const dir = path.join(box, 'many');
+    await fs.mkdir(dir);
+    for (let i = 0; i < 50; i++) await fs.writeFile(path.join(dir, `f${i}`), '');
+
+    const sys = handle({ log, flags: [] });
+    try {
+      await sys.connect();
+      const before = await frames(log);
+      assert.equal((await systemSource(sys).list(dir)).length, 50);
+      const after = await frames(log);
+      const sent = (k) => (after[k] ?? 0) - (before[k] ?? 0);
+      assert.equal(sent('c2p:listEntries'), 1, 'a listing of 50 children cost more than one round trip');
+      assert.equal(sent('c2p:exec:argv'), 0);
     } finally { sys.dispose(); }
   });
 
@@ -1462,7 +1486,8 @@ describe('the launch probe — is the box still there, asked now', () => {
     const execLog = path.join(box, 'execs.log');
     await addSystem({
       id, label: id,
-      launch: ['node', FIXTURE, '--dead-file', deadFile, '--exec-log', execLog,
+      // `--no-list-entries`: the probe is counted in `--exec-log`.
+      launch: ['node', FIXTURE, '--dead-file', deadFile, '--exec-log', execLog, '--no-list-entries',
         // A BOUND handle needs the provider to serve that target, or cc refuses
         // on its own side at the handshake and the probe is never reached.
         ...(remote === null ? [] : ['--remote', `${remote}=/`]),
@@ -1538,7 +1563,7 @@ describe('the launch probe — is the box still there, asked now', () => {
     const deadFile = path.join(box, '.dead');
     const execLog = path.join(box, 'execs.log');
     const sys = new ProviderSystem({ id: 'probe-unit', launch: { argv:
-      ['node', FIXTURE, '--dead-file', deadFile, '--exec-log', execLog] } });
+      ['node', FIXTURE, '--dead-file', deadFile, '--exec-log', execLog, '--no-list-entries'] } });
     try {
       // 1. A SUCCESSFUL probe, so any memo a mutant would keep is populated by
       //    the path that actually writes one.

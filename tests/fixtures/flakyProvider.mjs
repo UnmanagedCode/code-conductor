@@ -14,8 +14,9 @@
 // operation, not a canned error.
 //
 // Death is chosen by argv, so it is baked into the registry row rather than
-// read from an environment the handle may already have been spawned with. Both
-// forms count `exec` REQUEST frames, the only frames that do work:
+// read from an environment the handle may already have been spawned with. Each
+// form counts and matches the REQUEST frames a command or a look-up arrives as,
+// `exec` and `listEntries` (both called an exec below):
 //
 //   --budget N     serve exactly N execs, then die BEFORE forwarding the next.
 //                  Deterministic: the first N complete normally and the (N+1)th
@@ -103,7 +104,7 @@ process.stdin.on('data', (chunk) => {
     if (!line.trim()) continue;
 
     let isExec = false;
-    try { isExec = JSON.parse(line)?.type === 'exec'; } catch { /* forward it anyway */ }
+    try { isExec = ['exec', 'listEntries'].includes(JSON.parse(line)?.type); } catch { /* forward it anyway */ }
 
     // Answered here rather than forwarded: the command never reaches the real
     // provider, which is what "never started" means.

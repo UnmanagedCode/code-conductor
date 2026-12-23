@@ -40,6 +40,12 @@ test('the reference provider refuses at launch a --remote id cc would refuse', a
   });
 });
 
+// PINS: `--no-list-entries` is parsed, and the default is to offer it.
+test('the reference provider takes --no-list-entries, and offers listEntries by default', () => {
+  assert.equal(parseProviderArgs([]).listEntries, true);
+  assert.equal(parseProviderArgs(['--no-list-entries']).listEntries, false);
+});
+
 // PINS: `--no-pty` is parsed — the provider then never advertises `pty`, and
 // never probes for one — and the default is to offer terminals.
 test('the reference provider takes --no-pty, and offers terminals by default', () => {

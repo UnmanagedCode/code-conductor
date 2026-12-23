@@ -13,7 +13,7 @@
 // operations, no cc imports beyond the shared frame vocabulary.
 //
 //   node src/systems/referenceProvider.ts [--no-process-group-signal]
-//                                         [--no-pty]
+//                                         [--no-pty] [--no-list-entries]
 //                                         [--remote <id>=<absolute root>]…
 //                                         [--mirror <[id=]absolute root>]…
 //                                         [--exclude <[id=]absolute path>]…
@@ -41,6 +41,9 @@
 // helper (src/systems/ptyHost.ts — the same code LocalSystem runs in-process),
 // probed once at launch, and never under `--no-pty`.
 //
+// `listEntries` (§6.1) is advertised unless `--no-list-entries`. The `fileOp`
+// mark on an `exec` is ignored: this provider keeps no shell open.
+//
 // Speaks NDJSON on stdin/stdout and EXITS WHEN STDIN CLOSES, which is how a
 // provider is reaped when cc goes away.
 
@@ -50,7 +53,7 @@ import path from 'node:path';
 import {
   BINARY_SNIFF_BYTES, CHUNK_BYTES, MAX_FILE_BYTES, NdjsonDecoder, PROTOCOL_VERSION, PTY_DIM_MAX, PTY_WINDOW_BYTES,
   SystemError, encodeFrame, isSystemErrorCode, remoteIdDefect,
-  type AnyFrame, type FsErrorCode, type ProviderFrame, type SystemErrorCode,
+  type AnyFrame, type FsErrorCode, type ListEntriesFrame, type ProviderFrame, type SystemErrorCode, type WireEntry,
 } from './protocol.ts';
 import { FS_ERROR_CODES } from './protocol.ts';
 import { posixLoginShell, probePtyHelper, spawnPty, type PtyProcess } from './ptyHost.ts';
@@ -62,7 +65,7 @@ const KILL_GRACE_MS = 100;
 //
 // `listRemotes` OPENS an operation too and is DELIBERATELY ABSENT: it names no
 // remote, so the routing gate below would refuse it ENOREMOTE.
-const REQUEST_FRAMES = new Set(['exec', 'readFile', 'writeFile', 'describeRemote']);
+const REQUEST_FRAMES = new Set(['exec', 'readFile', 'writeFile', 'describeRemote', 'listEntries']);
 
 // THE ONE CWD A REMOTE'S ROOT DOES NOT FENCE, and it is cc's, not this
 // emulation's: every DERIVED operation (`stat`, `realpath`, `mkdir`, `readDir`,
@@ -88,6 +91,8 @@ interface Options {
   processGroupSignal: boolean;
   // False under `--no-pty`: no probe, and `pty` is never advertised.
   pty: boolean;
+  // False under `--no-list-entries`.
+  listEntries: boolean;
   // remote id → the absolute root that target is scoped to. EMPTY means this
   // provider serves exactly one target, does not advertise `remotes`, and
   // behaves byte-identically to one that never heard of them.
@@ -109,7 +114,7 @@ function parseTargeted(flag: string, spec: string): { id: string; value: string 
 
 export function parseProviderArgs(argv: string[]): Options {
   const o: Options = {
-    processGroupSignal: true, pty: true, remotes: new Map(), mirrors: new Map(),
+    processGroupSignal: true, pty: true, listEntries: true, remotes: new Map(), mirrors: new Map(),
     name: 'reference-local',
   };
   const mirrorFor = (id: string): { mirrorRoot: string | null; exclude: string[] } => {
@@ -121,6 +126,7 @@ export function parseProviderArgs(argv: string[]): Options {
     const a = argv[i];
     if (a === '--no-process-group-signal') o.processGroupSignal = false;
     else if (a === '--no-pty') o.pty = false;
+    else if (a === '--no-list-entries') o.listEntries = false;
     else if (a === '--remote') {
       const spec = argv[++i] ?? '';
       const eq = spec.indexOf('=');
@@ -161,6 +167,19 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+// `p`'s own entry, a link never followed. Whole seconds and the nanosecond rest
+// are split from the exact integer, rounding the seconds down.
+async function wireEntry(p: string | Buffer): Promise<WireEntry> {
+  const st = await fs.lstat(p, { bigint: true });
+  const second = 1_000_000_000n;
+  const nanos = ((st.mtimeNs % second) + second) % second;
+  return {
+    mode: Number(st.mode), size: Number(st.size),
+    mtimeSec: Number((st.mtimeNs - nanos) / second), mtimeNsec: Number(nanos),
+    ...(st.isSymbolicLink() ? { targetB64: (await fs.readlink(p, { encoding: 'buffer' })).toString('base64') } : {}),
+  };
+}
+
 interface PtyState {
   proc: PtyProcess;
   seq: number;
@@ -191,6 +210,8 @@ export class ReferenceProvider {
   readonly #ptys = new Map<string, PtyState>();
   // The helper's interpreter when `pty` is advertised, else null.
   readonly #ptyInterpreter: string | null;
+  // The `listEntries` ids still wanted.
+  readonly #lists = new Set<string>();
   readonly #writes = new Map<string, { path: string; mode?: number; atomic: boolean; exclusive: boolean; chunks: Buffer[]; bytes: number; failed: boolean }>();
   #greeted = false;
   #onFatal: (msg: string) => void;
@@ -227,6 +248,7 @@ export class ReferenceProvider {
           remoteDescriptors: this.#opts.mirrors.size > 0,
           remoteListing: this.#opts.remotes.size > 0,
           pty: this.#ptyInterpreter !== null,
+          listEntries: this.#opts.listEntries,
         },
       });
       return;
@@ -253,6 +275,8 @@ export class ReferenceProvider {
       // refusal is the only thing standing between a mis-bound operation and a
       // plausible-looking answer.
       const root = this.#opts.remotes.get(named) as string;
+      // `listEntries` paths are not fenced: the commands it stands in for are
+      // not either, and cc may look outside the root (§7).
       const reach = f.type === 'exec' ? f.cwd : f.path;
       if (typeof reach === 'string'
         && !(f.type === 'exec' && reach === PLACEHOLDER_CWD)
@@ -270,6 +294,7 @@ export class ReferenceProvider {
       case 'readFile': return void this.#readFile(f);
       case 'describeRemote': return this.#describeRemote(f);
       case 'listRemotes': return this.#listRemotes(f);
+      case 'listEntries': return void this.#listEntries(f);
       case 'writeFile': return this.#writeOpen(f);
       case 'data': return this.#writeData(f);
       case 'end': return void this.#writeEnd(f);
@@ -394,6 +419,7 @@ export class ReferenceProvider {
       this.#terminate({ ...state, closed: false }, 'SIGKILL', true);
     }
     this.#writes.delete(id);
+    this.#lists.delete(id);
     this.#ptyClose(id);
   }
 
@@ -547,6 +573,54 @@ export class ReferenceProvider {
     this.#write({ type: 'remoteList', id, remotes: [...this.#opts.remotes.keys()].map(remoteId => ({ remoteId })) });
   }
 
+  // ── listEntries ────────────────────────────────────────────────────
+
+  async #listEntries(f: AnyFrame): Promise<void> {
+    const id = String(f.id);
+    if (!this.#opts.listEntries) {
+      this.#fail(id, 'EUNSUPPORTED', 'this provider does not advertise listEntries');
+      return;
+    }
+    const { paths, maxEntries = Infinity } = f as unknown as ListEntriesFrame;
+    this.#lists.add(id);
+    for (const { path: p, list } of paths) {
+      let entry: WireEntry | undefined;
+      try {
+        entry = await wireEntry(p);
+        const over = list === true && (entry.mode & 0o170000) === 0o040000
+          && await this.#listChildren(id, p, maxEntries);
+        if (!this.#lists.has(id)) return;
+        this.#write({ type: 'pathResult', id, entry, ...(over ? { over: true } : {}) });
+      } catch (e) {
+        if (!this.#lists.has(id)) return;
+        this.#write({ type: 'pathResult', id, ...(entry ? { entry } : {}), code: fsCode(e), message: errMsg(e) });
+      }
+    }
+    this.#lists.delete(id);
+    this.#write({ type: 'end', id });
+  }
+
+  // One `entry` frame per child of the directory `p`. True, having sent none,
+  // when it holds more than `maxEntries`.
+  async #listChildren(id: string, p: string, maxEntries: number): Promise<boolean> {
+    // `<p>/.`, the operand `find` is given: a directory that is readable but not
+    // searchable is refused even when it is empty.
+    const names = await fs.readdir(`${p}/.`, { encoding: 'buffer' });
+    if (names.length > maxEntries) return true;
+    for (const name of names) {
+      let child: WireEntry;
+      try { child = await wireEntry(Buffer.concat([Buffer.from(`${p}/`), name])); }
+      catch (e) {
+        // Gone since the names were read. Any other failure is the listing's.
+        if (fsCode(e) === 'ENOENT') continue;
+        throw e;
+      }
+      if (!this.#lists.has(id)) break;
+      this.#write({ type: 'entry', id, nameB64: name.toString('base64'), ...child });
+    }
+    return false;
+  }
+
   // ── readFile ───────────────────────────────────────────────────────
 
   async #readFile(f: AnyFrame): Promise<void> {
@@ -659,6 +733,7 @@ export class ReferenceProvider {
       } catch { /* already gone */ }
     }
     this.#execs.clear();
+    this.#lists.clear();
     for (const id of [...this.#ptys.keys()]) this.#ptyClose(id);
   }
 }
