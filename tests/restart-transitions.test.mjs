@@ -20,7 +20,7 @@ import { createRunningRecorder } from '../src/runningRecord.ts';
 import { readResumeManifest, readRunningRecord } from '../src/resumeManifest.ts';
 import { getModelSwitchesForSegment, isArchived } from '../src/sessionStore.ts';
 import { resolveBacking } from '../src/sessionLineage.ts';
-import { localPlace, subAgentDirPath } from '../src/projects.ts';
+import { localPlace, sessionFilePath, subAgentDirPath } from '../src/projects.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { addCustomModel } from '../src/appSettings.ts';
 import { hostPlatform } from '../src/platform/index.ts';
@@ -189,6 +189,83 @@ async function conductorMidRewind(r) {
   assert.equal(conductor.proc, null, 'premise: the old process is gone');
   return { conductor, worker, held, rewinding };
 }
+
+// ── the stop ─────────────────────────────────────────────────────────────────
+
+// Invariant: a session carried over mid-replacement is in the manifest, and the
+// replacement failing afterwards archives nothing.
+test('9: carried over, then the replacement fails: not archived, sub-agent files kept, entry written', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session({ persistent: false });
+  assert.equal(inst.persistent, false, 'premise: a normal session');
+  const sid = inst.backingSessionId;
+  const subAgents = subAgentDirPath(inst.transcriptPlace, sid);
+  const held = r.holdNext(inst, 'launch');
+  const rewinding = r.track(settled(inst.rewindToUserMessage(1, 'p2')));
+  await held.entered;
+  await fs.mkdir(subAgents, { recursive: true });
+  await fs.writeFile(path.join(subAgents, 'agent-a1.jsonl'), '{}\n');
+  const entries = finishDrain({ instances: r.instances, log: r.log }, captureResumeFacts(r.instances));
+  held.open();
+  const { error } = await within(rewinding, 'rewind');
+  await Promise.all([...r.instances._exitArchives]);
+  assert.equal(await isArchived(sid), false, 'the carried session was archived');
+  assert.ok(existsSync(path.join(subAgents, 'agent-a1.jsonl')));
+  assert.ok(entryFor(entries, inst), 'the session has an entry');
+  assert.equal(error?.code, 'SERVER_RESTARTING');
+});
+
+// Invariant: once the stop has begun, a rewind still at its checks rewrites
+// nothing.
+test('8b: a rewind still at its checks when the stop begins cuts no transcript', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  const transcript = sessionFilePath(inst.transcriptPlace, inst.backingSessionId);
+  const before = await fs.readFile(transcript, 'utf8');
+  const held = r.holdNext(inst, '_fileOrdinalFor');
+  const rewinding = r.track(settled(inst.rewindToUserMessage(1, 'p2')));
+  await held.entered;
+  finishDrain({ instances: r.instances, log: r.log }, captureResumeFacts(r.instances));
+  held.open();
+  const { error } = await within(rewinding, 'rewind');
+  assert.equal(error?.code, 'SERVER_RESTARTING');
+  assert.equal(await fs.readFile(transcript, 'utf8'), before);
+});
+
+// Invariant: a create that had already started when the stop began registers no
+// session and starts no process.
+test('13: a create under way when the stop begins is refused', async (t) => {
+  for (const action of ['restart', 'shutdown']) {
+    const r = await boot(t);
+    const held = r.holdNext(r.instances, '_doCreateResolved');
+    const creating = r.track(settled(r.instances.create({ project: 'p', mode: 'bypassPermissions' })));
+    await held.entered;
+    await within(r.restart(action), action);
+    held.open();
+    const { error } = await within(creating, 'create');
+    assert.equal(error?.code, 'SERVER_RESTARTING', action);
+    assert.equal(error.statusCode, 409, action);
+    assert.equal(r.instances.byId.size, 0, action);
+    assert.equal(r.launcher.children.length, 0, action);
+  }
+});
+
+// Invariant: a fork still reading when the stop begins creates no session, and
+// its source is carried.
+test('14b: a restart during a fork refuses the fork and carries its source', async (t) => {
+  const r = await boot(t);
+  const inst = await r.session();
+  const held = r.holdNext(inst, '_readForkSnapshot');
+  const forking = r.track(api(r.baseUrl, 'POST', `/api/instances/${inst.id}/fork`, { userMessageIndex: 1, text: 'p2' }));
+  await held.entered;
+  await within(r.restart(), 'restart');
+  held.open();
+  const res = await within(forking, 'fork');
+  assert.equal(res.body.code, 'SERVER_RESTARTING');
+  assert.equal(res.status, 409);
+  assert.equal(r.instances.byId.size, 1);
+  assert.deepEqual(readResumeManifest().instances.map((e) => e.sessionId), [inst.sessionId]);
+});
 
 // ── what a restart carries ───────────────────────────────────────────────────
 

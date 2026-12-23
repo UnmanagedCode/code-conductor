@@ -412,7 +412,8 @@ export interface InstanceManagerLike {
   inRunTree(rootId: string, inst: InstanceLike): boolean;
   suspendWakes(): void;
   resumeWakes(): void;
-  shutdownForResumeSync(): void;
+  shutdownForResumeSync(opts?: { stopSurvivors?: boolean }): void;
+  refuseCreates(refusal: { code: string; message: string }): void;
   create(input: CreateInstanceInput): Promise<InstanceLike>;
   _inUsageWindowFlow(inst: InstanceLike): boolean;
   _armRestoredAutoResume(inst: InstanceLike, fireAtMs: number): void;

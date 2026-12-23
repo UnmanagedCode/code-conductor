@@ -187,3 +187,41 @@ test('shutdownForResumeSync EOFs every live instance and tree-kills survivors wh
   assert.deepEqual(normal.log, ['eof']);
   assert.equal(kills.length, 2, 'every instance still alive at the deadline is killed');
 });
+
+// Every signal shutdownForResumeSync sends to two CLIs that outlive its grace,
+// on a clock that jumps past each deadline. The kill is only recorded; the first
+// SIGTERM "ends" one CLI, which loses its pid.
+function stopSurvivorsOn({ softSigterm, opts }) {
+  const signals = [];
+  const obeys = fakeLive({ pid: process.pid });
+  const ignores = fakeLive({ pid: process.pid });
+  const killProcess = (_pid, signal) => {
+    if (signal === 'SIGTERM') obeys.pid = null;
+    signals.push(signal);
+  };
+  const mgr = new InstanceManager({ platform: { ...posixPlatform, softSigterm, killProcess } });
+  mgr._usageMonitor.stop();
+  mgr.byId.set('obeys', obeys); mgr.byId.set('ignores', ignores);
+  let now = 1_000_000;
+  const realNow = Date.now;
+  Date.now = () => (now += 10_000);
+  try { mgr.shutdownForResumeSync(opts); } finally { Date.now = realNow; }
+  return signals;
+}
+
+// Invariant: asked to stop survivors where SIGTERM is soft, the stop SIGTERMs
+// each CLI that outlived the grace, then SIGKILLs only those SIGTERM left.
+test('shutdownForResumeSync({stopSurvivors}) sends SIGTERM, then SIGKILL to what is left', () => {
+  assert.deepEqual(stopSurvivorsOn({ softSigterm: true, opts: { stopSurvivors: true } }), ['SIGTERM', 'SIGTERM', 'SIGKILL']);
+});
+
+// Invariant: without stopSurvivors, a soft-SIGTERM host signals nothing.
+test('shutdownForResumeSync() signals no survivor where SIGTERM is soft', () => {
+  assert.deepEqual(stopSurvivorsOn({ softSigterm: true }), []);
+});
+
+// Invariant: where SIGTERM is not soft, stopSurvivors adds nothing to the tree
+// kill.
+test('shutdownForResumeSync({stopSurvivors}) only tree-kills where SIGTERM is not soft', () => {
+  assert.deepEqual(stopSurvivorsOn({ softSigterm: false, opts: { stopSurvivors: true } }), ['SIGKILL', 'SIGKILL']);
+});

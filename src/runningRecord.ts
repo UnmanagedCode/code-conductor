@@ -25,9 +25,9 @@ import { pidIsAlive } from './systems/fuse/driver.ts';
 import { captureResumeFacts, buildResumeEntries } from './resumeRestart.ts';
 import { readRunningRecord, readResumeManifest, writeRunningRecord, type RunningCli } from './resumeManifest.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
+import { ORPHAN_CLI_TERM_GRACE_MS } from './cliTermGrace.ts';
 
 const RUNNING_RECORD_DEBOUNCE_MS = 250;
-const ORPHAN_CLI_TERM_GRACE_MS = 2000;
 // A start-time read that answers null is retried, START_TIME_RETRY_MS after the
 // first failure and doubling, until START_TIME_ATTEMPTS reads in all; the row
 // stays null after that.

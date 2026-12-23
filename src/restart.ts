@@ -21,6 +21,7 @@ import type { Server } from 'node:http';
 import type { WebSocketServer } from 'ws';
 import { drainToIdle, finishDrain, abortDrain } from './resumeRestart.ts';
 import { relaunchPrep, type RelaunchPrep } from './relaunchPrep.ts';
+import { SERVER_RESTARTING } from './sessionTransition.ts';
 import type { InstanceManagerLike } from './instanceTypes.ts';
 import type { Deliver } from './resumeManifest.ts';
 import type { RunningRecorder } from './runningRecord.ts';
@@ -113,7 +114,10 @@ export async function runRestart({
     const idle = instances ? await drain() : null;
     onCommit?.();
     teardownNetworking(ctx);
-    if (instances && idle) finishDrain({ instances, log }, idle, { deliver: 'gated', clis: recorder?.clis() ?? [] });
+    if (instances && idle) {
+      instances.refuseCreates(SERVER_RESTARTING);
+      finishDrain({ instances, log }, idle, { deliver: 'gated', clis: recorder?.clis() ?? [] });
+    }
     await exitForShutdown({ log, rootLock, supervised });
     return;
   }
@@ -138,6 +142,8 @@ export async function runRestart({
     }
     onCommit?.();
     teardownNetworking(ctx);
+    // No session may be created behind the manifest.
+    instances.refuseCreates(SERVER_RESTARTING);
     finishDrain({ instances, log }, idle, { deliver, clis: recorder?.clis() ?? [] });
   } else {
     if (drift) { await install(); await stage(); }

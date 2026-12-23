@@ -35,7 +35,7 @@ const ALLOWED_IN_CLOSING: ReadonlySet<TransitionOp> = new Set(['prompt', 'renew'
 // two.
 export type TransitionQuestions = Pick<SessionTransition,
   | 'blockedBy' | 'comingBack' | 'deathExpected' | 'exitIgnored' | 'dropWaits' | 'wakeWaits' | 'wakeOwed'
-  | 'renewing' | 'switchPair' | 'unconfirmedFrom' | 'leaving' | 'wireFields'>;
+  | 'renewing' | 'switchPair' | 'unconfirmedFrom' | 'leaving' | 'startRefusal' | 'wireFields'>;
 
 // One operation's hold. `end()` acts only while this hold is still the current
 // one, so a late end cannot release a later operation's.
@@ -68,7 +68,7 @@ export interface ReplacementHold {
 }
 export interface RewindHold extends ReplacementHold {
   // The checks passed; the old process is about to be stopped. Throws
-  // sessionRemovedError() for a session that is being removed.
+  // startRefusal()'s answer.
   replacing(): void;
 }
 export interface SwitchHold extends ReplacementHold {
@@ -108,6 +108,14 @@ export class SessionTransition {
     };
   }
 
+  // Why nothing may start a CLI for this session, or rewrite its transcript
+  // ahead of one: it is being removed, or carried over a cc restart. Null
+  // otherwise.
+  startRefusal(): Error | null {
+    if (this.leaving) return sessionRemovedError();
+    return this.#carryOver ? httpError(409, SERVER_RESTARTING.message, { code: SERVER_RESTARTING.code }) : null;
+  }
+
   // A fork is reading the transcript.
   holdFork(): Hold {
     this.#admit('fork');
@@ -122,7 +130,8 @@ export class SessionTransition {
     this.#replacement = rewind;
     return {
       replacing: () => {
-        if (this.leaving) throw sessionRemovedError();
+        const refusal = this.startRefusal();
+        if (refusal) throw refusal;
         if (this.#replacement === rewind) rewind.phase = 'replacing';
       },
       ...this.#ending(rewind),
@@ -303,6 +312,9 @@ export function rewriteRefusedError(held: Held, sessionId: string | null, busy: 
   if (held === 'resume') return httpError(409, beingResumed(sessionId));
   return httpError(409, busy);
 }
+
+// The refusal once a cc restart's or shut down's stop has begun.
+export const SERVER_RESTARTING = { code: 'SERVER_RESTARTING', message: 'cc is restarting' } as const;
 
 // The refusal of a launch, or a rewrite ahead of one, for a session that is
 // being removed or has left the registry, whatever took it out.

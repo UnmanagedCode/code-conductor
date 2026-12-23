@@ -81,6 +81,7 @@ function resumeInstances(order, specs, { idleCallers = [] } = {}) {
     isIdleCaller: (id) => idleCallers.includes(id),
     suspendWakes() { order.push('suspendWakes'); },
     resumeWakes() { order.push('resumeWakes'); },
+    refuseCreates() {},
     shutdownForResumeSync() { order.push('shutdownForResumeSync'); },
   };
 }

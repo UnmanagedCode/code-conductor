@@ -103,7 +103,8 @@ import { assertBackendLaunchResolvable } from './instances/restartSwitch.ts';
 import { wireInstance } from './instances/managerWiring.ts';
 import { buildSpawnArgs, buildSpawnEnvironment } from './instances/spawnCommand.ts';
 import { removeSessionDirs } from './instances/sessionTmp.ts';
-import { SessionTransition, sessionRemovedError, rewriteRefusedError, beingResumed, RELAUNCH_IN_PROGRESS, type RenewalHold, type ReplacementHold } from './sessionTransition.ts';
+import { ORPHAN_CLI_TERM_GRACE_MS } from './cliTermGrace.ts';
+import { SessionTransition, rewriteRefusedError, beingResumed, RELAUNCH_IN_PROGRESS, type RenewalHold, type ReplacementHold } from './sessionTransition.ts';
 import * as prune from './instances/prune.ts';
 import { attachRemote } from './instances/remoteAttach.ts';
 import { segmentsOf } from './instances/segments.ts';
@@ -1986,10 +1987,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `cause` names why a non-fresh launch re-enters the session (absent for a
   // plain resume), or `fork` for a fork's first launch.
   async launch({ resume, cause, actor = SYSTEM_ACTOR }: { resume?: string; cause?: LaunchCause; actor?: Actor } = {}): Promise<void> {
-    // A session being removed is refused three times: here, before anything is
-    // minted; after the last refusal below, before the announcement; and in
-    // spawn(), past the last await.
-    if (this.transition.leaving) throw sessionRemovedError();
+    // A session being removed, or carried over a restart (startRefusal), is
+    // refused three times: here, before anything is minted; after the last
+    // refusal below, before the announcement; and in spawn(), past the last
+    // await.
+    const refusedAtEntry = this.transition.startRefusal();
+    if (refusedAtEntry) throw refusedAtEntry;
     // THE one mint site in the codebase. It lives here rather than in spawn()
     // because minting is async (it persists the lineage row under the store
     // lock) and must complete BEFORE the process starts and before the first
@@ -2102,9 +2105,10 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._fuse.unionBinary = await ensureUnionBinary();
       await this._fuse.prepare();
     }
-    if (this.transition.leaving) {
+    const refused = this.transition.startRefusal();
+    if (refused) {
       await this._reclaimRefusedLaunch();
-      throw sessionRemovedError();
+      throw refused;
     }
     // THE one place every launch is announced: a fresh spawn as `start`, every
     // non-fresh launch as `resume` (a fork's resume of its new transcript
@@ -2125,14 +2129,14 @@ export class Instance extends EventEmitter implements InstanceLike {
     try {
       facts = this.spawn({ resume });
     } catch (e) {
-      if (this.transition.leaving) await this._reclaimRefusedLaunch();
+      if (this.transition.startRefusal()) await this._reclaimRefusedLaunch();
       throw e;
     }
     if (this._fuse) await this._awaitFuseMount();
     await facts;
   }
 
-  // What a launch refused by a removal has made so far. The removal's own
+  // What a refused launch (startRefusal) has made so far. A removal's own
   // clean-up may already have run, so nothing else would reclaim it.
   async _reclaimRefusedLaunch(): Promise<void> {
     await this._fuse?.teardown().catch(() => {});
@@ -2265,11 +2269,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   // re-asserted at the next turn end. launch() awaits it.
   spawn({ resume }: { resume?: string } = {}): Promise<void> {
     if (this.proc) throw new Error('already running');
-    // This method is synchronous, so no removal can land between this check and
-    // the process.
-    if (this.transition.leaving) {
+    // This method is synchronous, so neither a removal nor a restart's stop can
+    // land between this check and the process.
+    const refusal = this.transition.startRefusal();
+    if (refusal) {
       this._setStatus('crashed');
-      throw sessionRemovedError();
+      throw refusal;
     }
     // A reused instance object (respawn) may carry _killing from its prior
     // teardown — clear it so this fresh launch's exit is judged on its own.
@@ -3912,7 +3917,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   _claudeLauncher: LauncherLike;
   _platform: Platform;
   // How the synchronous stop (shutdownForResumeSync) treats live CLIs.
-  _syncStop: { graceMs: number; killSurvivors: boolean };
+  _syncStop: { graceMs: number; killSurvivors: boolean; termGraceMs: number };
   // RELAUNCH_GRACE_MS, copied onto every Instance this manager constructs, so a
   // test can shrink every relaunch's confirmation at once.
   relaunchGraceMs: number;
@@ -3947,7 +3952,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   _exitCauses: Map<string, ExitCause>;
   serverPort: number | null;
   // When set, every create() rejects with this refusal before any guard or spawn
-  // (a `--replay` under `--ui view`, src/headless/replay.ts).
+  // (a `--replay` under `--ui view`, src/headless/replay.ts; refuseCreates).
   _refuseCreates: CreateRefusal | null;
   _claudePluginDirsResolver: () => Promise<string[]>;
   _coreClaudePluginRoot: string;
@@ -3985,8 +3990,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       graceMs: () => this.pristineGraceMs,
     });
     this._syncStop = platform.softSigterm
-      ? { graceMs: 2000, killSurvivors: false }
-      : { graceMs: CLEAN_STOP_GRACE_MS, killSurvivors: true };
+      ? { graceMs: 2000, killSurvivors: false, termGraceMs: ORPHAN_CLI_TERM_GRACE_MS }
+      : { graceMs: CLEAN_STOP_GRACE_MS, killSurvivors: true, termGraceMs: ORPHAN_CLI_TERM_GRACE_MS };
     this.byId = new Map<string, Instance>();
     // Injected launcher, passed to every Instance so it spawns through the
     // seam rather than child_process.spawn directly. Production default is the
@@ -4566,6 +4571,18 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return out;
   }
 
+  // From here on every create() is refused with `refusal`, one already under way
+  // included: it is asked again before it registers.
+  refuseCreates(refusal: CreateRefusal): void {
+    this._refuseCreates = refusal;
+  }
+
+  private _createRefusal(): Error | null {
+    if (!this._refuseCreates) return null;
+    const { message, code } = this._refuseCreates;
+    return Object.assign(new Error(message), { statusCode: 409, code });
+  }
+
   // Thin wrapper over _doCreate that serialises concurrent resumes of the same
   // session. The corruption-prevention checks live HERE, in the synchronous
   // prefix (no `await` before they run), so two concurrent resume calls — the
@@ -4573,10 +4590,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // stop+resume — can't both slip past during the await gap _doCreate opens
   // before spawn() attaches `.proc`.
   create(opts: CreateInstanceInput = {}): Promise<Instance> {
-    if (this._refuseCreates) {
-      const { message, code } = this._refuseCreates;
-      return Promise.reject(Object.assign(new Error(message), { statusCode: 409, code }));
-    }
+    const refused = this._createRefusal();
+    if (refused) return Promise.reject(refused);
     const { resume } = opts;
     if (!resume) return this._doCreate(opts);
     // Already fully live: a running instance owns this session. `claude
@@ -5199,8 +5214,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // any earlier means a REFUSED resume destroys the session's existing in-memory
     // instance on its way out (measured: `create({resume, thinking:'garbage'})` over
     // a settled husk left the session with zero instances). The span from `new
-    // Instance(…)` to here is pure listener wiring — no await, no throw — so nothing
-    // between the reclaim and `byId.set` can fail either.
+    // Instance(…)` to here is pure listener wiring — no await, no throw — so the
+    // one thing between the reclaim and `byId.set` that can fail is the create
+    // refusal asked below, set by a restart after which the process ends.
     //
     // WHAT IT DOES: past _doCreate's guard, isSessionLive(publicId) was false, so
     // every in-memory instance answering to this session is a superseded husk of the
@@ -5229,6 +5245,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       }
     }
 
+    const refusedCreate = this._createRefusal();
+    if (refusedCreate) throw refusedCreate;
     this.byId.set(id, inst);
     if (autoApprovePlan) inst.autoApprovePlan = true;
     // An explicit create-time value WINS over the persisted Settings default:
@@ -5505,38 +5523,43 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   }
 
   // The drain's end (finishDrain, src/resumeRestart.ts): gracefully close every
-  // live subprocess (normal AND persistent) via stdin EOF — all turns are already
-  // done before this is called, so no orphan can still be writing the jsonl we
-  // are about to carry over. DO NOT delete any jsonl. Mark each carried over
-  // first so each normal instance's _handleExit skips _archiveSession(),
-  // preserving the transcript for `--resume` on boot.
-  shutdownForResumeSync(): void {
+  // live subprocess (normal AND persistent) via stdin EOF. DO NOT delete any
+  // jsonl. Every instance is marked carried over first, with a process or not:
+  // no exit archives its session, keeping the transcript for `--resume` on boot,
+  // and nothing starts a CLI behind the manifest (startRefusal).
+  // `stopSurvivors`: the drain gave up on a turn still running, so a CLI that
+  // outlives the grace is stopped on every platform.
+  shutdownForResumeSync({ stopSurvivors = false }: { stopSurvivors?: boolean } = {}): void {
     this._usageMonitor.stop();
     this._idleRenewNudge.clearAll();
     const live: Instance[] = [];
     for (const inst of this.byId.values()) {
-      if (!inst.proc) continue;
       inst.transition.carryOver();
+      if (!inst.proc) continue;
       live.push(inst);
-      // Graceful close: end stdin so the CLI exits normally when idle.
-      // All turns are already complete before this is called (the drain
-      // waits for all-idle), so the session JSONL is fully flushed.
+      // Graceful close: end stdin so the CLI exits normally when idle, its
+      // session JSONL flushed.
       try { inst.proc.stdin?.end(); } catch { /* gone */ }
     }
     // The pid polled is the recorded inner one under the FUSE wrap (killablePid),
     // and this path CANNOT run the mount teardown — it is async and process.exit
     // follows immediately. sweepFuseSessions() at the next boot is what unmounts
     // and reaps the daemon.
-    this._stopAllSync(live, this._syncStop);
+    this._stopAllSync(live, this._syncStop, stopSurvivors);
   }
 
   // Bounded sync wait for every instance's process to exit (they were already
   // sent EOF), polled together so the worst case is `graceMs` in total, then
   // optionally a SIGKILL — a tree kill where the platform has no soft signal —
-  // for any pid still alive. Atomics.wait is Node's only non-spinning sync sleep.
-  private _stopAllSync(live: Instance[], { graceMs, killSurvivors }: { graceMs: number; killSurvivors: boolean }): void {
+  // for any pid still alive. `stopSurvivors` where SIGTERM is soft: SIGTERM
+  // first, so a CLI can end its own tool processes, and SIGKILL after
+  // `termGraceMs`. Atomics.wait is Node's only non-spinning sync sleep.
+  private _stopAllSync(
+    live: Instance[],
+    { graceMs, killSurvivors, termGraceMs }: { graceMs: number; killSurvivors: boolean; termGraceMs: number },
+    stopSurvivors: boolean,
+  ): void {
     const sab = new Int32Array(new SharedArrayBuffer(4));
-    const deadline = Date.now() + graceMs;
     const survivors = (): number[] => {
       const out: number[] = [];
       for (const inst of live) {
@@ -5546,11 +5569,21 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       }
       return out;
     };
-    while (Date.now() < deadline && survivors().length) Atomics.wait(sab, 0, 0, 20);
-    if (!killSurvivors) return;
-    for (const victim of survivors()) {
-      try { this._platform.killProcess(victim, 'SIGKILL'); } catch { /* gone */ }
+    const waitOut = (ms: number): void => {
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline && survivors().length) Atomics.wait(sab, 0, 0, 20);
+    };
+    const signalSurvivors = (signal: 'SIGTERM' | 'SIGKILL'): void => {
+      for (const victim of survivors()) {
+        try { this._platform.killProcess(victim, signal); } catch { /* gone */ }
+      }
+    };
+    waitOut(graceMs);
+    if (stopSurvivors && !killSurvivors) {
+      signalSurvivors('SIGTERM');
+      waitOut(termGraceMs);
     }
+    if (stopSurvivors || killSurvivors) signalSurvivors('SIGKILL');
   }
 
   // Enumerate every session spawned under rootId via MCP — its workers, their
