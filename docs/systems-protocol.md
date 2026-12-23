@@ -733,6 +733,16 @@ both capability configurations:
   to know a drain is complete**, so demanding promptness would demand a magic
   number the reference implementation could not supply.
 
+**Known limitation: an ordinary `exec` has no sentinel, so a background process
+that keeps its output holds it.** This covers `project_bash`, `system_bash` and
+the worktree hooks on a system. A command like `server & exit 0` returns only
+when the process ends, or at `timeoutMs` — then reported
+`{"code":124,"timedOut":true}` although the command itself finished — or, where
+the provider's kill cannot reach the process, at cc's backstop. Redirecting the
+process's output (`>/dev/null 2>&1`) avoids it. On cc's own machine the runner
+settles on the command's exit instead and flags `outputMayBeIncomplete`
+([components/platform.md](components/platform.md), "The stdio drain").
+
 The backstop above is still what bounds a command that produces **no sentinel at
 all** — the shell died, the provider wedged. That is a different failure mode,
 not a redundant guard. It is also the only bound on a stream-held `exec` the

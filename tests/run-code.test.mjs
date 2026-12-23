@@ -9,6 +9,8 @@ import { api, waitFor } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { bootWithSession, spawnIdle, runCodeRest, runCodeText, pidAlive } from './codeModeClient.mjs';
 import { RUN_RESULT_CAP, RUN_LOGS_CAP } from '../src/codeMode/limits.ts';
+import { LocalSystem } from '../src/systems/localSystem.ts';
+import { localSystem } from '../src/systems/registry.ts';
 
 let srv, inst, sid, planSid;
 
@@ -212,7 +214,7 @@ test('a computed unknown name falls through to the runtime TOOL_UNKNOWN (404)', 
   assert.deepEqual(JSON.parse(body.result), ['TOOL_UNKNOWN', 404]);
 });
 
-test('timeout kills the whole process group, reports timedOut with a null exit code, and cc stays responsive', async () => {
+test('timeout kills the whole process group, reports timedOut with a null exit code, and cc stays responsive', async (t) => {
   const { body } = await run(`
     const { spawn } = await import('node:child_process');
     const c = spawn('sleep', ['30'], { stdio: 'ignore' });
@@ -225,7 +227,13 @@ test('timeout kills the whole process group, reports timedOut with a null exit c
   assert.ok('result' in body);
   assert.equal(body.result, null);
   const { pid, child } = JSON.parse(body.logs.trim().split('\n')[0]);
-  await waitFor(() => !pidAlive(pid) && !pidAlive(child));
+  t.after(() => { try { process.kill(child, 'SIGKILL'); } catch { /* gone */ } });
+  await waitFor(() => !pidAlive(pid));
+  // A provider without `processGroupSignal` reaches the direct child only
+  // (docs/systems-protocol.md §2), so there the grandchild surviving is the contract.
+  const sys = localSystem();
+  if (sys instanceof LocalSystem || sys.capabilities.processGroupSignal) await waitFor(() => !pidAlive(child));
+  else assert.ok(pidAlive(child), 'without group reach the grandchild outlives the timeout');
   const health = await fetch(`${srv.baseUrl}/api/health`);
   assert.equal(health.status, 200);
 });
@@ -361,6 +369,11 @@ test('a run-result body past what the caps allow is refused 413 before it is par
 });
 
 test('a detached grandchild holding the pipes does not hold the call or its token past the run', async (t) => {
+  if (!(localSystem() instanceof LocalSystem)) {
+    t.skip('a provider reports a command\'s end only when its output streams close, so the grandchild holds the call; '
+      + 'run_code is refused for a session on another system, so its program always runs on the in-process runner');
+    return;
+  }
   const t0 = Date.now();
   const { body } = await run(`
     const { spawn } = await import('node:child_process');

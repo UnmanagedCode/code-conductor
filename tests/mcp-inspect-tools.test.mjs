@@ -11,6 +11,8 @@ import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bootServer, freshProjectsRoot, rmrf, registerLocalProject} from './helpers.mjs';
 import { _resetForTest as resetShellEnvCache } from '../src/claudeShellEnv.ts';
+import { LocalSystem } from '../src/systems/localSystem.ts';
+import { localSystem } from '../src/systems/registry.ts';
 import { MCP_RESULT_CHAR_BUDGET } from '../src/toolContent.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
 
@@ -188,6 +190,11 @@ describe('project_bash', () => {
   });
 
   test('a command that backgrounds a silent process is not "truncated at the cap": it says output may be incomplete, and (on POSIX) the process is stopped', async (t) => {
+    if (!(localSystem() instanceof LocalSystem)) {
+      t.skip('a provider reports a command\'s end only when its output streams close, so the background process holds '
+        + 'the call: a known limitation of projects on a system (docs/systems-protocol.md §5)');
+      return;
+    }
     await makeRealRepo('demo');
     const pidFile = path.join(await mkdtemp('cc-bash-held-'), 'pid');
     const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
