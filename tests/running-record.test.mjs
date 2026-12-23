@@ -87,15 +87,17 @@ test('a respawn that fails before spawn() drops out of the record when it ends',
   const listed = () => recordInstances().map((e) => e.sessionId);
   let fail;
   const held = new Promise((_, reject) => { fail = reject; });
-  // A step of launch() ahead of spawn().
-  stopped._hydrateAwaitingUser = () => held;
+  // A step of launch() ahead of spawn(). The record can list the session before
+  // launch() gets here, and `held` must not reject before it is awaited.
+  let reached = false;
+  stopped._hydrateAwaitingUser = () => { reached = true; return held; };
   try {
     assert.deepEqual(listed(), [other.sessionId], 'premise: a stopped session is not listed');
     const respawning = instances.respawn(stopped.id);
     respawning.catch(() => {});
     // Another session's status frame makes the recorder write mid-respawn.
     other.setAutoApprovePlan(true);
-    await waitFor(() => listed().includes(stopped.sessionId));
+    await waitFor(() => reached && listed().includes(stopped.sessionId));
     fail(new Error('launch failed'));
     await assert.rejects(respawning, /launch failed/);
     await waitFor(() => !listed().includes(stopped.sessionId));

@@ -9,7 +9,7 @@ import { createPluginHost } from '../src/plugins/registry.ts';
 import { pidAlive } from '../src/plugins/ports.ts';
 import { orchStoreRoot } from '../src/projects.ts';
 import { hasMarker } from './procTree.mjs';
-import { makePluginRoot, waitFor } from './plugin-helpers.mjs';
+import { makePluginRoot, stopHosts, waitFor } from './plugin-helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OLD_CC = path.join(here, 'fixtures', 'plugin-host-parent.mjs');
@@ -62,7 +62,8 @@ const killGroup = async (pid) => {
 test('a spawned child\'s exit is recorded durably, across a host restart and a later start', async (t) => {
   const env = await makePluginRoot();
   const host = createPluginHost();
-  t.after(async () => { await host.stopAll(); await env.restore(); });
+  const hosts = [host];
+  t.after(async () => { await stopHosts(...hosts); await env.restore(); });
   await env.addPluginProject('aplug');
   await host.enable('fake-plugin');
   await host.start('fake-plugin');
@@ -75,7 +76,7 @@ test('a spawned child\'s exit is recorded durably, across a host restart and a l
   assert.equal(rec.stopRequested, false);
 
   const host2 = createPluginHost(); // a restarted cc
-  t.after(() => host2.stopAll());
+  hosts.unshift(host2);
   assert.deepEqual((await rowOf(host2)).exits[0], rec, 'a fresh host lists the same record');
 
   await host2.start('fake-plugin'); // overwrites runtime.json
@@ -185,7 +186,8 @@ test('status() trims an over-cap log; ensureStarted\'s check is throttled', asyn
   const env = await makePluginRoot();
   const sizeOf = async () => (await fs.stat(path.join(orchStoreRoot(), 'plugins', 'logs', 'fake-plugin', 'backend.log'))).size;
   const host = createPluginHost({ _logMaxBytes: 4096, _logKeepBytes: 1024, _logCheckMinMs: 0 });
-  t.after(async () => { await host.stopAll(); await env.restore(); });
+  const hosts = [host];
+  t.after(async () => { await stopHosts(...hosts); await env.restore(); });
   await env.addPluginProject('aplug');
   await host.enable('fake-plugin');
   await host.start('fake-plugin');
@@ -200,7 +202,7 @@ test('status() trims an over-cap log; ensureStarted\'s check is throttled', asyn
   // Default throttle: the first ensureStarted check runs (nothing is throttled yet)
   // and, over a grown log, trims; a second one inside the 60 s window does not.
   const host2 = createPluginHost({ _logMaxBytes: 4096, _logKeepBytes: 1024 });
-  t.after(() => host2.stopAll());
+  hosts.push(host2);
   await rowOf(host2); // adopts
   await get(port, '/say?n=500');
   assert.ok(await sizeOf() > 4096);

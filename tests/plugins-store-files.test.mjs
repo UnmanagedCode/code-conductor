@@ -7,7 +7,7 @@ import { createPluginHost } from '../src/plugins/registry.ts';
 import { createPluginStore } from '../src/plugins/store.ts';
 import { pidAlive } from '../src/plugins/ports.ts';
 import { orchStoreRoot, writeFileAtomic } from '../src/projects.ts';
-import { makePluginRoot } from './plugin-helpers.mjs';
+import { makePluginRoot, stopHosts } from './plugin-helpers.mjs';
 
 // Characterization pin for the ON-DISK envelopes of the two persisted files
 // the plugin host owns:
@@ -76,7 +76,7 @@ test('runtime.json record shape after a start', async () => {
     assert.equal(typeof rec.startedAt, 'string');
     assert.equal(rec.gitHead, null, 'the tmp project copy is not a git repo');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -132,7 +132,7 @@ test('adopt leaves a LIVE record on disk untouched', async () => {
       'adopting a live child must not rewrite or clear its record');
     assert.ok(pidAlive(pid), 'the adopted child is still running');
   } finally {
-    await host1.stopAll();
+    await stopHosts(host1);
     await env.restore();
   }
 });

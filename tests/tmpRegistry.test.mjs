@@ -5,12 +5,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fsp, realpathSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdtemp, mkdtempSync, cleanupAll, _forTesting } from './tmpRegistry.mjs';
 import { _forTesting as storeRootTesting, ensureSafeStoreEnv } from './safeStoreRoot.mjs';
 
 const REAL_TMP = realpathSync(os.tmpdir());
+// An mkdtemp-shaped suffix of this process's own, for the entries a test must
+// create by hand: a fixed name is shared with every other run on this machine.
+const UNIQUE = randomBytes(3).toString('hex');
 
 async function exists(p) {
   try { await fsp.lstat(p); return true; } catch { return false; }
@@ -55,8 +59,8 @@ test('mkdtemp and mkdtempSync refuse a missing or empty prefix', async () => {
 // also prove a bad entry never blocks cleanup of a good one alongside it.
 test('validateForDeletion refuses a symlink, a non-direct-child, and a wrong-shape entry — each survives — while a good entry alongside them is still removed', async () => {
   const symlinkTarget = await mkdtemp('cc-f3-symlink-target-');
-  const symlinkPath = path.join(REAL_TMP, 'cc-f3-link-AbC123');
-  const shapePath = path.join(REAL_TMP, 'cc-f3-shape-TOOLONGSUFFIX');
+  const symlinkPath = path.join(REAL_TMP, `cc-f3-link-${UNIQUE}`);
+  const shapePath = path.join(REAL_TMP, `cc-f3-shape-${UNIQUE}TOOLONG`);
   let nestOuter;
   let nestedPath;
   let goodDir;
@@ -144,8 +148,8 @@ test('an rmrf failure leaves its entry registered for the backstop, without bloc
 // independently of how cleanupAll happens to report it.
 test('validateForDeletion throws a specific, distinguishable reason per malformed entry', async () => {
   const symlinkTarget = await mkdtemp('cc-f3b-symlink-target-');
-  const symlinkPath = path.join(REAL_TMP, 'cc-f3b-link-Zz9Yy8');
-  const shapePath = path.join(REAL_TMP, 'cc-f3b-shape-TOOLONGSUFFIX');
+  const symlinkPath = path.join(REAL_TMP, `cc-f3b-link-${UNIQUE}`);
+  const shapePath = path.join(REAL_TMP, `cc-f3b-shape-${UNIQUE}TOOLONG`);
   let nestOuter;
   let nestedPath;
 

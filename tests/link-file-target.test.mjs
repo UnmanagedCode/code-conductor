@@ -11,6 +11,7 @@ import { freshProjectsRoot, rmrf, registerLocalProject } from './helpers.mjs';
 import { createWorktree } from '../src/worktrees.ts';
 import { resolveFileTarget } from '../src/links/fileTarget.ts';
 import { resolveLinkRequest } from '../src/links/kinds.ts';
+import { localSystem } from '../src/systems/registry.ts';
 
 const run = promisify(execFile);
 let home, projectsRoot;
@@ -36,10 +37,11 @@ const rejectsCode = async (p, code) => {
 };
 
 // PINS: an explicit project link resolves to the main checkout, the '/'-separated normalised relative path and its absolute twin.
+// The target is the local handle's own: null in-process (tests/systems-local.test.mjs), the bound one under a gate row.
 test('explicit project: root is the main checkout, path normalised', async () => {
   const dir = await makeRepo('demo');
   assert.deepEqual(await resolveFileTarget(params({ project: 'demo', path: './src//a.ts', line: 3, endLine: 5, col: 2, endCol: 9 })), {
-    project: 'demo', worktree: null, system: 'local', remoteId: null, root: dir,
+    project: 'demo', worktree: null, system: 'local', remoteId: localSystem().remoteId, root: dir,
     path: 'src/a.ts', absPath: path.join(dir, 'src', 'a.ts'), line: 3, endLine: 5, col: 2, endCol: 9,
   });
 });

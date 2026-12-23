@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createPluginHost } from '../src/plugins/registry.ts';
-import { makePluginRoot, readFixtureManifest } from './plugin-helpers.mjs';
+import { makePluginRoot, readFixtureManifest, stopHosts } from './plugin-helpers.mjs';
 
 // Characterization pin for the PluginRow view-model — the projection
 // describeRow() builds, serialized verbatim by GET /api/plugins and consumed
@@ -102,7 +102,7 @@ test('a running row carries the same field set, with the UI-read fields populate
     assert.equal(row.crashTail, null, 'a healthy row reports no crash tail');
     assert.deepEqual(row.exits, [], 'a fresh row has no exit history');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -285,7 +285,7 @@ test('a start that re-reads a changed manifest refreshes warnings with it, in bo
     assert.equal(row.icon, null, 'fixture check: the row follows the re-read manifest');
     assert.deepEqual(row.warnings, [WARNING('space-ship')]);
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -351,7 +351,7 @@ test('crashTail carries the child output after a crash', async () => {
     assert.equal(typeof row.crashTail, 'string');
     assert.match(row.crashTail, /boom/, 'the crash tail is what the Plugins section renders as its crash output');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });

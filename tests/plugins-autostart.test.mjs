@@ -6,7 +6,7 @@ import { createPluginHost } from '../src/plugins/registry.ts';
 import { pidAlive } from '../src/plugins/ports.ts';
 import { orchStoreRoot, adoptProject } from '../src/projects.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
-import { makePluginRoot, waitFor } from './plugin-helpers.mjs';
+import { makePluginRoot, stopHosts, waitFor } from './plugin-helpers.mjs';
 import { bindRemoteSystem, seedRepo } from './remoteSystem.mjs';
 import { rmrf } from './rmrf.mjs';
 
@@ -157,7 +157,7 @@ test('boot: an enabled plugin with the flag on and no running backend is started
     assert.equal(row.state, 'ready');
     assert.ok(pidAlive(row.pid), 'the started backend is a live process');
   } finally {
-    await hostB.stopAll();
+    await stopHosts(hostB);
     await env.restore();
   }
 });
@@ -179,7 +179,7 @@ test('boot: a backend adopted from the previous process is left running, not res
     assert.equal(row.pid, running.pid, 'same process');
     assert.equal(row.startedAt, running.startedAt, 'not restarted');
   } finally {
-    await hostA.stopAll();
+    await stopHosts(hostA);
     await env.restore();
   }
 });
@@ -209,7 +209,7 @@ test('boot: a backend already starting is skipped — not reported started, and 
     assert.equal(ready.pid, starting.pid, 'the same process');
     assert.equal(ready.startedAt, starting.startedAt, 'started once');
   } finally {
-    await host.stopAll();
+    await stopHosts(host);
     await env.restore();
   }
 });
@@ -225,7 +225,7 @@ test('boot: an enabled plugin with the flag off is left stopped', async () => {
     assert.equal((await rowOf(hostB, 'fake-plugin')).state, 'stopped');
     assert.equal(hostB.runtimeInfo('fake-plugin').port, null);
   } finally {
-    await hostB.stopAll();
+    await stopHosts(hostB);
     await env.restore();
   }
 });
@@ -244,7 +244,7 @@ test('boot: a disabled plugin whose flag is on never starts', async () => {
     assert.equal((await rowOf(hostB, 'fake-plugin')).state, 'disabled');
     assert.equal(hostB.runtimeInfo('fake-plugin').port, null);
   } finally {
-    await hostB.stopAll();
+    await stopHosts(hostB);
     await env.restore();
   }
 });
@@ -277,7 +277,7 @@ test('boot: one failing auto-start blocks no other, does not reject, and lands o
     assert.match(warnings.find(w => w.includes('auto-start')), /^plugins: auto-start of 'crasher' failed: /);
   } finally {
     console.warn = realWarn;
-    await hostB.stopAll();
+    await stopHosts(hostB);
     await env.restore();
   }
 });
