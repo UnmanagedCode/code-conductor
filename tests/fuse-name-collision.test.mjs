@@ -43,7 +43,7 @@ const ROOT_SKIP = process.getuid?.() === 0 && 'root bypasses DAC, so an unreadab
 
 // `files` seeds the remote before the session looks at it. `wrapSource`
 // composes over the real `systemSource`, to land a change at a chosen instant.
-async function rig(t, { fold = false, files = {}, wrapSource = (s) => s } = {}) {
+async function rig(t, { fold = false, files = {}, wrapSource = (s) => s, flags = [] } = {}) {
   const box = await fs.realpath(await mkdtemp('cc-collide-'));
   const root = path.join(box, 'srv', 'app');
   const mirror = path.join(box, 'mirror');
@@ -56,7 +56,7 @@ async function rig(t, { fold = false, files = {}, wrapSource = (s) => s } = {}) 
   };
   for (const [rel, body] of Object.entries(files)) await seed(rel, body);
 
-  const provider = new ProviderSystem({ id: 'ref', launch: { argv: ['node', REFERENCE_PROVIDER] } });
+  const provider = new ProviderSystem({ id: 'ref', launch: { argv: ['node', REFERENCE_PROVIDER, ...flags] } });
   const system = fold ? foldingSystem(provider, root) : provider;
   const ops = [];
   const clock = { t: 0 };
@@ -375,13 +375,13 @@ test('over the fence, a name the listing lacks is decided by the second stat', a
 
 // PINS: without evidence of a collision a create or a rename onto a file that
 // appeared under exactly this name lands — in a directory the remote will not
-// list, in an oversized one, and in an oversized one whose listing fails (a
-// name holding a tab fails the whole of `list`).
+// list, in an oversized one, and in an oversized one whose listing fails (on the
+// command route a name holding a tab fails the whole of `list`).
 test('a create and a rename onto a file that appeared land, whatever the directory allows to be listed', async (t) => {
   const arms = [
     { name: 'no read permission', skip: ROOT_SKIP, prepare: (r) => fs.chmod(r.abs('d'), 0o300) },
     { name: 'over READ_DIRS_MAX_ENTRIES', prepare: oversize },
-    { name: 'over READ_DIRS_MAX_ENTRIES, and its listing fails', prepare: async (r) => {
+    { name: 'over READ_DIRS_MAX_ENTRIES, and its listing fails', flags: ['--no-list-entries'], prepare: async (r) => {
       await oversize(r);
       await fs.writeFile(r.abs('d/tab\there'), '');
       await assert.rejects(r.system.readDir(r.abs('d')), 'the premise: the directory cannot be listed');
@@ -389,7 +389,7 @@ test('a create and a rename onto a file that appeared land, whatever the directo
   ];
   for (const arm of arms) {
     await t.test(arm.name, { skip: arm.skip }, async (t) => {
-      const r = await rig(t, { files: { 'd/seed': '' } });
+      const r = await rig(t, { files: { 'd/seed': '' }, flags: arm.flags });
       await arm.prepare(r);
       assert.deepEqual(await r.write('d/t.tmp', 'renamed'), OK);
       assert.deepEqual([await r.stat('d/a.txt'), await r.stat('d/b.txt')], [GONE, GONE]);

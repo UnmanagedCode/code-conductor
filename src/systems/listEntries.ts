@@ -1,10 +1,6 @@
 // cc's reading of a `listEntries` answer (docs/systems-protocol.md §6.1): the
 // frames gathered into one answer per requested path, and the mapping of those
 // answers to what `lstat`, `readDir` and `readDirs` return. No I/O.
-//
-// What `lstat` and `readDir` refuse here — a tab or a newline they cannot take
-// from their commands' output — they refuse so that both routes give a caller
-// the same result.
 
 import { SystemError, isBase64, isSystemErrorCode, type AnyFrame, type SystemErrorCode } from './protocol.ts';
 import {
@@ -113,17 +109,11 @@ export function toLstat(a: ListAnswer, what: string): SystemLstat | null {
     if (isAbsence(a.failure.code)) return null;
     throw failed(what, a.failure);
   }
-  if (a.entry?.target?.includes('\t')) {
-    throw new SystemError('EUNKNOWN', `${what}: a symlink target containing a tab cannot be reported`);
-  }
   return a.entry;
 }
 
 export function toReadDir(a: ListAnswer, what: string): SystemDirent[] {
   if (a.failure !== null) throw failed(what, a.failure);
-  if (a.children.some((c) => /[\t\n]/.test(c.name) || /[\t\n]/.test(c.target ?? ''))) {
-    throw new SystemError('EUNKNOWN', `${what}: a name or symlink target containing a tab or a newline cannot be listed`);
-  }
   return a.children;
 }
 
