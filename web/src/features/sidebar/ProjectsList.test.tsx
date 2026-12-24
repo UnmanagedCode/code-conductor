@@ -101,6 +101,19 @@ beforeEach(() => {
   location.hash = '';
 });
 
+describe('an empty project list', () => {
+  it('says it is loading until a first list has landed, and "No projects yet" only once one landed empty', () => {
+    // Invariant: the sidebar never claims there are no projects before the server said so.
+    seed({ projectsLoaded: false });
+    renderSidebar();
+    expect(screen.queryByText('No projects yet')).toBeNull();
+    expect(screen.getByRole('status', { name: 'Loading projects' })).toBeTruthy();
+    act(() => appStore.set({ projectsLoaded: true }));
+    expect(screen.getByText('No projects yet')).toBeTruthy();
+    expect(screen.queryByRole('status', { name: 'Loading projects' })).toBeNull();
+  });
+});
+
 describe('Projects tree', () => {
   it('a live session row opens its instance with a gesture; a disk-only row resumes in its own place, main checkout or worktree', async () => {
     // Invariant: a live row selects its instance as a user gesture; a disk-only row resumes with its own place's project and worktree.

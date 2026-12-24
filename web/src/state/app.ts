@@ -4,7 +4,7 @@ import { CONDUCT_PROJECT, type SpawnedProject } from '@shared/conductors';
 
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting';
 
-/** The side lists `projectReads` keeps across a failed read: AppState keys. */
+/** The side lists `sideReads` keeps across a failed read: AppState keys. */
 export type StaleList = 'workspaces' | 'conductSessions' | 'conductorSpawns';
 
 export type AppState = {
@@ -12,6 +12,8 @@ export type AppState = {
   /** True once the socket has dropped at least once after the first open. */
   everDropped: boolean;
   projects: Project[];
+  /** A project list has landed, so an empty `projects` means there are none. */
+  projectsLoaded: boolean;
   workspaces: string[];
   /** `.conduct` sessions on disk (the Conductors lens). */
   conductSessions: SessionRow[];
@@ -33,6 +35,7 @@ export const appStore = createStore<AppState>({
   connection: 'connecting',
   everDropped: false,
   projects: [],
+  projectsLoaded: false,
   workspaces: [],
   conductSessions: [],
   conductorSpawns: {},

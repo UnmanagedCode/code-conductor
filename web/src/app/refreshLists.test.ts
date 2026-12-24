@@ -2,7 +2,8 @@
 // /api/instances rejects with the server's reason, and the store keeps the
 // last list it applied rather than blanking the sidebar.
 import { describe, expect, it, vi } from 'vitest';
-import { routeFetch, type RouteAnswer } from '@/test/routeFetch';
+import { held, routeFetch, type RouteAnswer } from '@/test/routeFetch';
+import { settle } from '@/test/settle';
 
 vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: vi.fn(), send: vi.fn() }));
 
@@ -210,12 +211,76 @@ describe('refreshing the lists', () => {
     });
   });
 
+  describe('the project list and the side lists land apart', () => {
+    const SIDE = {
+      'GET /api/projects/.conduct/sessions': { json: [{ sessionId: 'cond-1' }] },
+      'GET /api/workspaces': { json: [{ name: 'ws-1' }] },
+      'GET /api/conductors/projects': { json: { 'cond-1': [{ project: 'p1' }] } },
+    };
+    const blank = () => appStore.set({ projects: [], projectsLoaded: false, workspaces: [], conductSessions: [], conductorSpawns: {}, staleLists: [] });
+
+    it('the side lists are applied while the project read is held', async () => {
+      // Invariant: workspaces and conductor data never wait for the project list.
+      blank();
+      const projects = held<RouteAnswer>();
+      routeFetch({
+        'GET /api/projects/.conduct/sessions': () => SIDE['GET /api/projects/.conduct/sessions'],
+        'GET /api/projects': () => projects.answer,
+        'GET /api/workspaces': () => SIDE['GET /api/workspaces'],
+        'GET /api/conductors/projects': () => SIDE['GET /api/conductors/projects'],
+      });
+      const refresh = refreshProjects();
+      await vi.waitFor(() => expect(appStore.get()).toMatchObject({
+        workspaces: ['ws-1'], conductSessions: [{ sessionId: 'cond-1' }], conductorSpawns: { 'cond-1': [{ project: 'p1' }] },
+      }));
+      expect(appStore.get()).toMatchObject({ projects: [], projectsLoaded: false });
+      projects.release({ json: [{ name: 'late' }] });
+      await refresh;
+      expect(appStore.get()).toMatchObject({ projects: [{ name: 'late' }], projectsLoaded: true });
+    });
+
+    it('the project list is applied while a side read is held, and refreshProjects waits for both', async () => {
+      // Invariant: the project list never waits for a side list; the refresh's promise covers all four reads.
+      blank();
+      const workspaces = held<RouteAnswer>();
+      routeFetch({
+        'GET /api/projects/.conduct/sessions': () => ({ json: [] }),
+        'GET /api/projects': () => ({ json: [{ name: 'early' }] }),
+        'GET /api/workspaces': () => workspaces.answer,
+        'GET /api/conductors/projects': () => ({ json: {} }),
+      });
+      let done = false;
+      const refresh = refreshProjects().then(() => { done = true; });
+      await vi.waitFor(() => expect(appStore.get().projects).toEqual([{ name: 'early' }]));
+      await settle();
+      expect(done).toBe(false);
+      workspaces.release({ json: [{ name: 'ws-late' }] });
+      await refresh;
+      expect(appStore.get().workspaces).toEqual(['ws-late']);
+    });
+
+    it('a refused project read still applies the side lists, and does not count as loaded', async () => {
+      // Invariant: only a list that landed marks the projects loaded.
+      blank();
+      routeFetch({
+        'GET /api/projects/.conduct/sessions': () => SIDE['GET /api/projects/.conduct/sessions'],
+        'GET /api/projects': () => ({ status: 500, json: { error: 'store locked' } }),
+        'GET /api/workspaces': () => SIDE['GET /api/workspaces'],
+        'GET /api/conductors/projects': () => SIDE['GET /api/conductors/projects'],
+      });
+      await expect(refreshProjects()).rejects.toThrow('store locked');
+      await vi.waitFor(() => expect(appStore.get().workspaces).toEqual(['ws-1']));
+      expect(appStore.get().projectsLoaded).toBe(false);
+    });
+  });
+
   it("a server hint whose read is refused is logged, not left unhandled, and keeps the last list", async () => {
     // Invariant: the hint listeners catch a refused refresh (an unhandled rejection fails this run).
     const live = { id: 'i2', sessionId: 's2', project: 'alpha', status: 'idle', mode: 'default' };
     appStore.set({ instances: [live], projects: [{ name: 'beta' }] as unknown as Project[] });
     routeFetch({
       'GET /api/instances': () => ({ status: 500, json: { error: 'hint read refused' } }),
+      'GET /api/projects/.conduct/sessions': () => ({ json: [] }),
       'GET /api/projects': () => ({ status: 500, json: { error: 'hint read refused' } }),
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

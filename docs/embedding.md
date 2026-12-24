@@ -99,7 +99,7 @@ Unknown fields are ignored. In the message, `scope: null` clears the scope, so t
 
 **Effects.**
 
-- Only the Projects lens's project list is narrowed. A workspace band with no in-scope project is hidden, and a scope that matches nothing shows a "No projects in this window" note when cc has projects but none is in scope (with no projects at all it is "No projects yet"). A typed workspace-name query does not bring back a band with no in-scope project.
+- Only the Projects lens's project list is narrowed. A workspace band with no in-scope project is hidden, and a scope that matches nothing shows a "No projects in this window" note when cc has projects but none is in scope (with no projects at all it is "No projects yet", and before the first list has landed "Loading projects…"). A typed workspace-name query does not bring back a band with no in-scope project.
 - The typed query and the owner filter apply on top of the scope, and a typed query loads session lists only for in-scope projects. Nothing in cc's UI clears or widens the scope: Clear filter, `/` and switching lens leave it.
 - Not affected: the Conductors lens, the Strip, the `lenses` and `hostViews` options.
 - The scope is in effect only while the page is the sidebar page; anywhere else the option and the message are ignored.

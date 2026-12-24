@@ -461,6 +461,7 @@ describe('a first connect whose list read is refused', () => {
     const kept = [{ name: 'kept-project' }];
     b.appStore.set({ projects: kept as unknown as Project[] });
     routeFetch({
+      'GET /api/projects/.conduct/sessions': () => ({ json: [] }),
       'GET /api/projects': () => ({ status: 500, json: { error: 'projects read refused' } }),
       'GET /api/workspaces': () => ({ json: [] }),
       'GET /api/conductors/projects': () => ({ json: {} }),

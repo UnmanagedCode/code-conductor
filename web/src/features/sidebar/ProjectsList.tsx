@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ChevronRightIcon, FoldersIcon, LayersIcon, LoaderCircleIcon, PencilIcon, ServerOffIcon } from 'lucide-react';
-import { useSignal } from '@/state/createStore';
+import { appStore } from '@/state/app';
+import { useSignal, useStore } from '@/state/createStore';
 import { inProjectsScope, useProjectsScope } from '@/state/embed';
 import { stageText, worktreeOwnership } from '@shared/conductors';
 import { cn } from '@/lib/utils';
@@ -278,6 +279,14 @@ export function ProjectsList({ m: full }: { m: SidebarModel }) {
   const tf = useProjectsTextFilter(m, ui);
   const searching = useSearchPending();
   const ctx = { m, ui, tf };
+  const loaded = useStore(appStore, (s) => s.projectsLoaded);
+  if (full.projects.length === 0 && !loaded) {
+    return (
+      <div role="status" aria-label="Loading projects" className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
+        <LoaderCircleIcon className="size-4 animate-spin" />Loading projects…
+      </div>
+    );
+  }
   if (full.projects.length === 0) {
     return <div className="px-3 py-6 text-center text-sm text-muted-foreground">No projects yet</div>;
   }
