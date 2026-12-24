@@ -233,19 +233,20 @@ describe("a session's mid-turn message", () => {
     return [item.getAttribute('data-variant'), stateOf(fold(item, 'wake-message')), q(item, '.md')?.textContent?.trim() ?? null];
   };
 
-  it('shows the same open bubble when the transcript is rebuilt from replay; a view round trip keeps it closed once closed', async () => {
+  it('shows the same closed bubble when the transcript is rebuilt from replay; a view round trip keeps it open once opened', async () => {
     // Invariant: the text alone carries what the bubble needs, so a reload shows what the live turn showed.
     const first = mount();
     await snapshot('i1', []);
     await frame('event', { id: 'i1', ev: MESSAGE[0] });
     const live = state(first.el);
-    expect(live).toEqual(['wake-message', 'open', 'found it']);
+    expect(live).toEqual(['wake-message', 'closed', null]);
     await snapshot('i1', MESSAGE);
     expect(state(first.el), 'replayed').toEqual(live);
     await click(q(fold(first.el, 'wake-message'), '[data-fold-trigger]')!);
+    expect(state(first.el), 'opened').toEqual(['wake-message', 'open', 'found it']);
     first.unmount();
     const back = mount();
-    expect(state(back.el)).toEqual(['wake-message', 'closed', null]);
+    expect(state(back.el)).toEqual(['wake-message', 'open', 'found it']);
   });
 });
 
