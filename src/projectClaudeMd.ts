@@ -392,7 +392,7 @@ async function writeUnlocked(
   });
   await system.writeFile(target, withEol(content, eolOf(existing)));
   // The listing reports each project's selection (GET /api/projects).
-  markProjectsChanged();
+  markProjectsChanged(projectName);
   if (log?.log) {
     log.log(missing.length
       ? `CONVENTIONS.md regenerated without unresolvable ${missing.join(', ')}: ${target}`

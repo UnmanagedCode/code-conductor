@@ -12,6 +12,7 @@
 
 import path from 'node:path';
 import { orchStoreRoot, projectsBySystem } from './projects.ts';
+import { markProjectsChanged, projectsOperation } from './projectsChanged.ts';
 import { jsonDocument } from './jsonDocument.ts';
 import { isRecord } from '../shared/basics.ts';
 import {
@@ -669,7 +670,15 @@ export async function addSystem(
       id: cleanId, label, ...(launch ? { launch } : {}), ...(worktreesDir ? { worktreesDir } : {}),
     }]);
   });
+  await announceSystemChanged(cleanId);
   return { id: cleanId, label, managed: false, ...(launch ? { launch } : {}), ...(worktreesDir ? { worktreesDir } : {}) };
+}
+
+// The id now answers for another provider: what was measured on the projects
+// that name it says nothing about where they are now.
+async function announceSystemChanged(id: string): Promise<void> {
+  const refs = (await projectsBySystem())[id] ?? [];
+  await projectsOperation(async () => { for (const { name } of refs) markProjectsChanged(name); });
 }
 
 // The managed row has nothing editable: its id and label both come from code.
@@ -709,7 +718,10 @@ export async function updateSystem(
   });
   // The live handle was built from the old command; once the new one is saved
   // it must not keep being served by the process the old one started.
-  if (launchChanged) disposeSystemHandle(id);
+  if (launchChanged) {
+    disposeSystemHandle(id);
+    await announceSystemChanged(id);
+  }
   return getSystem(id);
 }
 

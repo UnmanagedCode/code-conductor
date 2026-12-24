@@ -16,7 +16,7 @@
 
 import { WebSocket } from 'ws';
 import type { WebSocketServer } from 'ws';
-import { invalidateAll } from './projectsCache.ts';
+import { invalidate } from './projectsCache.ts';
 import { onProjectsChanged } from './projectsChanged.ts';
 import { onTopicsChanged } from './topics.ts';
 import { PLAYBOOK_ENFORCEMENT_MODES, isPlaybookEnforcement } from './playbooks.ts';
@@ -116,11 +116,12 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
     broadcastAll(JSON.stringify({ t: 'projects' } satisfies ProjectsHintFrame));
   });
 
-  // A committed change to the project list, a workspace or a worktree record,
-  // from any surface (src/projectsChanged.ts). The cached git facts may predate
-  // it — a new worktree is one of them.
-  onProjectsChanged(() => {
-    invalidateAll();
+  // A change cc made to the project list, a workspace, a worktree or a
+  // project's refs, from any surface (src/projectsChanged.ts). Dropping the
+  // named projects' cached facts comes first, so the read a frame causes cannot
+  // be answered from them.
+  onProjectsChanged((projects) => {
+    for (const name of projects) invalidate(name);
     broadcastAll(JSON.stringify({ t: 'projects' } satisfies ProjectsHintFrame));
   });
 

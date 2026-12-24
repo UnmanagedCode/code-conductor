@@ -10,11 +10,13 @@ import path from 'node:path';
 import { WebSocket } from 'ws';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
-import { bindRemoteSystem } from './remoteSystem.mjs';
+import { bindRemoteSystem, git, referenceLaunch } from './remoteSystem.mjs';
+import { liveSystemProto } from './systemHandle.mjs';
 import { createProject, addWorkspace } from '../src/projects.ts';
-import { createWorktree } from '../src/worktrees.ts';
+import { createWorktree, mergeWorktreeIntoParent, removeWorktree, syncWorktree } from '../src/worktrees.ts';
+import { addSystem, updateSystem } from '../src/appSettings.ts';
 import { _resetForTest as resetProjectsCache } from '../src/projectsCache.ts';
-import { disposeSystemHandles } from '../src/systems/registry.ts';
+import { disposeSystemHandles, localSystem } from '../src/systems/registry.ts';
 
 let rpcId = 1;
 /** One MCP tools/call's raw result. */
@@ -63,6 +65,38 @@ async function framesFor(client, act) {
   await act();
   return (await client.projectsFrames()) - before;
 }
+
+/**
+ * Commit an empty change with git alone: nothing in cc is told. The message is
+ * unique, or two such commits on one parent in one second are the same commit.
+ */
+let commits = 0;
+const commit = (dir) => git(dir, 'commit', '-q', '--allow-empty', '-m', `behind cc ${++commits}`);
+const rowOf = async (baseUrl, name) => (await api(baseUrl, 'GET', '/api/projects')).body.find((p) => p.name === name);
+const divergence = async (baseUrl, project, wt) =>
+  (await rowOf(baseUrl, project)).worktrees.find((w) => w.worktreeName === wt)?.mergeStatus;
+
+/** Run `body` with a cache that serves what it holds for longer than any test takes. */
+async function withWarmCache(body) {
+  resetProjectsCache(60_000);
+  try { return await body(); } finally { resetProjectsCache(0); }
+}
+
+/** Run `body` with `answer(run, argv)` standing in for every git command whose args include `words`. */
+async function withGit(words, answer, body) {
+  const proto = liveSystemProto(localSystem());
+  const orig = proto.exec;
+  proto.exec = function (spec, opts) {
+    const run = () => orig.call(this, spec, opts);
+    return spec.argv?.[0] === 'git' && words.every((w) => spec.argv.includes(w)) ? answer(run) : run();
+  };
+  try { return await body(); } finally { proto.exec = orig; }
+}
+const execResult = (over) => ({
+  code: 0, stdout: '', stderr: '', output: '', timedOut: false, truncated: false, durationMs: 1, spawnError: null, ...over,
+});
+/** The command ran to its end on the far side, and the answer never came back. */
+const lostAnswer = async (run) => { await run(); return execResult({ code: 1, spawnError: 'provider exited', transportFailure: true }); };
 
 const names = async (baseUrl) => (await api(baseUrl, 'GET', '/api/projects')).body.map((p) => p.name).sort();
 
@@ -306,6 +340,196 @@ describe('the projects hint on the local system', () => {
   });
 });
 
+describe('a git change cc made shows in the next read of a warm listing', () => {
+  let ctx, baseUrl, wsUrl, home, client;
+  before(async () => { ctx = await bootServer(); ({ baseUrl, wsUrl } = ctx); });
+  after(async () => { await ctx.close(); });
+  beforeEach(async () => {
+    ({ home } = await freshProjectsRoot());
+    await identified('p');
+    client = await connect(wsUrl);
+  });
+  afterEach(async () => {
+    client.close();
+    await ctx.instances.shutdown();
+    await rmrf(home);
+  });
+  /** A project whose repo has a git identity, for the commits made here and by cc's merges. */
+  async function identified(name) {
+    const { path: dir } = await createProject(name);
+    await git(dir, 'config', 'user.name', 'Test');
+    await git(dir, 'config', 'user.email', 'test@example.com');
+  }
+  const parent = () => path.join(process.env.PROJECTS_ROOT, 'p');
+  const land = {
+    REST: (verb, wt) => api(baseUrl, 'POST', `/api/projects/p/worktrees/${wt}/${verb}`, {}).then((r) => r.body),
+    MCP: (verb, wt) => mcp(baseUrl, `${verb}_worktree`, { project: 'p', worktree: wt }),
+  };
+
+  // PINS: a merge that landed, a fast-forward and a rebase each send exactly one
+  // frame and are in the next read, on both surfaces, though the cache is warm.
+  for (const surface of Object.keys(land)) {
+    test(`merge, fast-forward and rebase through ${surface}`, async () => {
+      const { worktreeName: wt, worktreePath: dir } = await createWorktree('p', { name: 'w' });
+      const act = async (verb, want) => {
+        let result = null;
+        assert.equal(await framesFor(client, async () => { result = await land[surface](verb, wt); }), 1, `${verb}: ${JSON.stringify(result)}`);
+        assert.equal(result.ok, true, JSON.stringify(result));
+        if (want.action) assert.equal(result.action, want.action);
+        assert.deepEqual(await divergence(baseUrl, 'p', wt), want.shows, verb);
+      };
+      await withWarmCache(async () => {
+        await commit(dir);
+        assert.deepEqual(await divergence(baseUrl, 'p', wt), { ahead: 1, behind: 0 });
+        await act('merge', { shows: { ahead: 0, behind: 0 } });
+        await commit(parent());
+        assert.deepEqual(await divergence(baseUrl, 'p', wt), { ahead: 0, behind: 0 }, 'control: the cache is serving');
+        await act('sync', { action: 'fast-forwarded', shows: { ahead: 0, behind: 0 } });
+        await commit(dir);
+        await commit(parent());
+        await act('sync', { action: 'rebased', shows: { ahead: 1, behind: 0 } });
+      });
+    });
+  }
+
+  // PINS: a call that moved no ref sends no frame — already in sync, nothing to
+  // merge, a dirty tree, behind its base, a conflict git refused and rolled back.
+  test('a merge or sync that changed nothing sends no frame', async () => {
+    const { worktreeName: wt, worktreePath: dir } = await createWorktree('p', { name: 'w' });
+    const quiet = async (surface, verb, check) => {
+      let result = null;
+      assert.equal(await framesFor(client, async () => { result = await land[surface](verb, wt); }), 0, `${surface} ${verb} ${JSON.stringify(result)}`);
+      check(result);
+    };
+    for (const surface of Object.keys(land)) {
+      await quiet(surface, 'sync', (r) => assert.equal(r.action, 'already-in-sync'));
+      await quiet(surface, 'merge', (r) => assert.equal(r.code, 'NOTHING_TO_MERGE'));
+    }
+    const write = async (at, text) => {
+      await fs.writeFile(path.join(at, 'same.txt'), text);
+      await git(at, 'add', 'same.txt');
+      await git(at, 'commit', '-q', '-m', text);
+    };
+    await write(dir, 'theirs');
+    await write(parent(), 'ours');
+    for (const surface of Object.keys(land)) {
+      await quiet(surface, 'merge', (r) => assert.equal(r.ok, false));
+      await quiet(surface, 'sync', (r) => assert.equal(r.action, 'rebase-conflict'));
+    }
+    await fs.writeFile(path.join(dir, 'dirty.txt'), 'x');
+    for (const surface of Object.keys(land)) await quiet(surface, 'sync', (r) => assert.equal(r.action, 'commit-required'));
+    // git itself refusing the merge it was asked for.
+    await fs.rm(path.join(dir, 'dirty.txt'));
+    await git(dir, 'rebase', '-q', '-X', 'theirs', 'HEAD');
+    await git(dir, 'merge', '-q', '-X', 'ours', '-m', 'm', (await git(parent(), 'symbolic-ref', '--short', 'HEAD')).stdout.trim());
+    await withGit(['merge', '--no-ff'], async () => execResult({ code: 1, stderr: 'refused' }), async () => {
+      await quiet('REST', 'merge', (r) => assert.equal(r.code, 'MERGE_FAILED'));
+    });
+  });
+
+  // PINS: when git's answer to the command that moves refs is lost, the change
+  // may have landed, so the listing is told and measures again.
+  test('a merge, a sync and a removal whose answer was lost each send one frame and are measured again', async () => {
+    const { worktreeName: wt, worktreePath: dir } = await createWorktree('p', { name: 'w' });
+    await withWarmCache(async () => {
+      await commit(dir);
+      assert.deepEqual(await divergence(baseUrl, 'p', wt), { ahead: 1, behind: 0 });
+      assert.equal(await framesFor(client, () => withGit(['merge', '--no-ff'], lostAnswer, async () => {
+        assert.equal((await mergeWorktreeIntoParent('p', wt)).mayHaveCompleted, true);
+      })), 1, 'merge');
+      assert.deepEqual(await divergence(baseUrl, 'p', wt), { ahead: 0, behind: 1 });
+
+      assert.equal(await framesFor(client, () => withGit(['merge', '--ff-only'], lostAnswer, async () => {
+        assert.equal((await syncWorktree('p', wt)).ok, false);
+      })), 1, 'fast-forward');
+      assert.deepEqual(await divergence(baseUrl, 'p', wt), { ahead: 0, behind: 0 });
+
+      await commit(dir);
+      await commit(parent());
+      assert.equal(await framesFor(client, () => withGit(['rebase', '--rebase-merges'], lostAnswer, async () => {
+        assert.equal((await syncWorktree('p', wt)).ok, false);
+      })), 1, 'rebase');
+      assert.deepEqual(await divergence(baseUrl, 'p', wt), { ahead: 1, behind: 0 });
+
+      assert.equal(await framesFor(client, () => withGit(['worktree', 'remove'], lostAnswer, async () => {
+        await assert.rejects(removeWorktree('p', wt, { force: true }));
+      })), 1, 'removal');
+      assert.equal(await divergence(baseUrl, 'p', wt), undefined);
+    });
+  });
+
+  // PINS: a removal git reports failed counts as a change only when git dropped
+  // the worktree all the same.
+  test('a failed worktree removal sends a frame only if git no longer lists the worktree', async () => {
+    const { worktreeName: wt } = await createWorktree('p', { name: 'w' });
+    const failed = (first) => () => withGit(['worktree', 'remove'], async (run) => {
+      if (first) await run();
+      return execResult({ code: 255, stderr: 'failed to delete' });
+    }, () => assert.rejects(removeWorktree('p', wt, { force: true }), /git worktree remove failed/));
+    await withWarmCache(async () => {
+      assert.notEqual(await divergence(baseUrl, 'p', wt), undefined);
+      assert.equal(await framesFor(client, failed(false)), 0, 'git refused and touched nothing');
+      assert.equal(await framesFor(client, failed(true)), 1, 'git dropped it and still failed');
+      assert.equal(await divergence(baseUrl, 'p', wt), undefined);
+    });
+  });
+
+  // PINS: a merge is announced when it lands, not when the project's
+  // post-merge hook ends.
+  test('the frame of a merge does not wait for the post-merge hook', async () => {
+    const release = path.join(home, 'release');
+    await fs.mkdir(path.join(parent(), '.code-conductor'), { recursive: true });
+    await fs.writeFile(path.join(parent(), '.code-conductor', 'post-worktree-merge.sh'),
+      `#!/bin/bash\nwhile [ ! -e '${release}' ]; do sleep 0.02; done\n`);
+    await git(parent(), 'add', '-A');
+    await git(parent(), 'commit', '-q', '-m', 'hook');
+    const { worktreeName: wt, worktreePath: dir } = await createWorktree('p', { name: 'w' });
+    await commit(dir);
+    const before = await client.projectsFrames();
+    let done = false;
+    const merged = mergeWorktreeIntoParent('p', wt).finally(() => { done = true; });
+    try {
+      await waitFor(async () => (await client.projectsFrames()) > before);
+      assert.equal(done, false);
+      assert.deepEqual(await divergence(baseUrl, 'p', wt), { ahead: 0, behind: 0 });
+    } finally { await fs.writeFile(release, ''); }
+    const result = await merged;
+    assert.equal(result.postWorktreeMerge.ran, true, JSON.stringify(result));
+    assert.equal(await client.projectsFrames(), before + 1, 'one frame in all');
+  });
+
+  // PINS: a change to one project, or to no project's tree, leaves the other
+  // projects' measured facts in the cache.
+  test('only the changed project is measured again', async () => {
+    await identified('other');
+    const mine = await createWorktree('p', { name: 'w' });
+    const theirs = await createWorktree('other', { name: 'w' });
+    const shown = async () => [await divergence(baseUrl, 'p', mine.worktreeName), await divergence(baseUrl, 'other', theirs.worktreeName)].map((d) => d.ahead);
+    await withWarmCache(async () => {
+      assert.deepEqual(await shown(), [0, 0]);
+      await commit(mine.worktreePath);
+      await commit(theirs.worktreePath);
+      await api(baseUrl, 'PUT', '/api/projects/p/workspace', { workspace: 'W' });
+      assert.deepEqual(await shown(), [0, 0], 'a workspace is not a git fact');
+      assert.equal((await rowOf(baseUrl, 'p')).workspace, 'W', 'and is current all the same');
+      await createWorktree('p', { name: 'second' });
+      assert.deepEqual(await shown(), [1, 0]);
+    });
+  });
+
+  // PINS: a deleted name used again is measured as the new project.
+  test('a project recreated under a deleted name is not given the old one\'s facts', async () => {
+    await withWarmCache(async () => {
+      assert.equal((await rowOf(baseUrl, 'p')).isGitRepo, true);
+      assert.equal((await api(baseUrl, 'DELETE', '/api/projects/p')).status, 200);
+      const plain = path.join(process.env.PROJECTS_ROOT, 'plain');
+      await fs.mkdir(plain);
+      assert.equal((await api(baseUrl, 'POST', '/api/projects/external', { name: 'p', path: plain })).body.ok, true);
+      assert.equal((await rowOf(baseUrl, 'p')).isGitRepo, false);
+    });
+  });
+});
+
 describe('the projects hint for a target change', () => {
   let ctx, baseUrl, wsUrl, home, sandbox, remote, client;
   before(async () => { ctx = await bootServer(); ({ baseUrl, wsUrl } = ctx); });
@@ -343,5 +567,47 @@ describe('the projects hint for a target change', () => {
       viaMcp = await mcp(baseUrl, 'set_project_remote', { project: 'app', remoteId: 'a' });
     }), 1, 'MCP');
     assert.equal(viaMcp.remoteId, 'a');
+  });
+
+  // PINS: retargeting shows the new target's facts though the cache is warm.
+  test('a retargeted project is measured on its new target', async () => {
+    const dir = path.join(sandbox, 'app');
+    await api(baseUrl, 'POST', '/api/projects', { name: 'app', system: remote.id, remoteId: 'a', systemPath: dir });
+    await withWarmCache(async () => {
+      assert.equal((await rowOf(baseUrl, 'app')).unbornHead, false);
+      await fs.rm(path.join(dir, '.git'), { recursive: true });
+      assert.equal((await rowOf(baseUrl, 'app')).isGitRepo, true, 'control: the cache is serving');
+      assert.equal((await api(baseUrl, 'PUT', '/api/projects/app/remote', { remoteId: 'b' })).status, 200);
+      assert.equal((await rowOf(baseUrl, 'app')).isGitRepo, false);
+    });
+  });
+
+  // PINS: a System whose provider command changed answers for a different
+  // place: every project on it is measured again and one frame says so. Editing
+  // anything else about it does neither.
+  test('a changed provider command re-measures the projects on that system, a new label does not', async () => {
+    const elsewhere = await fs.realpath(await mkdtemp('cc-elsewhere-'));
+    for (const name of ['one', 'two']) {
+      const made = await api(baseUrl, 'POST', '/api/projects', { name, system: remote.id, remoteId: 'a', systemPath: path.join(sandbox, name) });
+      assert.equal(made.status, 201, JSON.stringify(made.body));
+    }
+    await createProject('near');
+    const repos = async () => (await api(baseUrl, 'GET', '/api/projects')).body.map((p) => [p.name, p.isGitRepo]);
+    await withWarmCache(async () => {
+      assert.deepEqual(await repos(), [['near', true], ['one', true], ['two', true]]);
+      for (const dir of [path.join(sandbox, 'one'), path.join(sandbox, 'two'), path.join(process.env.PROJECTS_ROOT, 'near')]) {
+        await fs.rm(path.join(dir, '.git'), { recursive: true });
+      }
+      assert.equal(await framesFor(client, () => updateSystem(remote.id, { label: 'Renamed' })), 0, 'label');
+      assert.deepEqual(await repos(), [['near', true], ['one', true], ['two', true]], 'control: the cache is serving');
+      const launch = referenceLaunch('--remote', `a=${sandbox}`, '--remote', `b=${sandbox}`, '--remote', `c=${elsewhere}`);
+      assert.equal(await framesFor(client, () => api(baseUrl, 'PATCH', `/api/settings/systems/${remote.id}`, { launch })), 1, 'launch');
+      assert.deepEqual(await repos(), [['near', true], ['one', false], ['two', false]]);
+    });
+  });
+
+  // PINS: registering a system that no project names changes no row.
+  test('adding a system no project names sends no frame', async () => {
+    assert.equal(await framesFor(client, () => addSystem({ id: 'spare', label: 'Spare', launch: referenceLaunch() })), 0);
   });
 });

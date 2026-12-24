@@ -13,15 +13,40 @@ import { createProject } from '../src/projects.ts';
 let signals = 0;
 /** Runs inside the listener, so it sees the state at the moment of the signal. */
 let atSignal = null;
-onProjectsChanged(() => { signals++; atSignal?.(); });
+let named = [];
+onProjectsChanged((projects) => { signals++; named = [...projects].sort(); atSignal?.(); });
 
 const { home, projectsRoot } = await freshProjectsRoot();
 after(async () => { await rmrf(home); });
 
 test('a write outside any operation signals at once', () => {
   const before = signals;
-  markProjectsChanged();
+  markProjectsChanged('a');
   assert.equal(signals - before, 1);
+  assert.deepEqual(named, ['a']);
+  markProjectsChanged();
+  assert.equal(signals - before, 2);
+  assert.deepEqual(named, [], 'a change to no project\'s facts names none');
+});
+
+// PINS: one signal carries every project its operation changed, nested ones
+// included, and nothing from an operation running beside it.
+test('an operation signals the names of all the projects it changed, each once', async () => {
+  const seen = [];
+  atSignal = () => { seen.push(named); };
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  try {
+    const slow = projectsOperation(async () => { markProjectsChanged('slow'); await gate; });
+    await projectsOperation(async () => {
+      markProjectsChanged('b');
+      await projectsOperation(async () => { markProjectsChanged('a'); markProjectsChanged('b'); });
+      markProjectsChanged();
+    });
+    release();
+    await slow;
+  } finally { atSignal = null; }
+  assert.deepEqual(seen, [['a', 'b'], ['slow']]);
 });
 
 test('nested operations signal once, when the outermost ends', async () => {

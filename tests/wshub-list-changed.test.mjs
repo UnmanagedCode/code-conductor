@@ -66,7 +66,7 @@ test('list_changed broadcasts both hints and keeps cached git facts', async () =
   } finally { await client.close(); await hub.close(); _resetForTest(); }
 });
 
-test('a projectsChanged signal still invalidates cached git facts', async () => {
+test('a projectsChanged signal invalidates the cached git facts of the projects it names', async () => {
   _resetForTest(60_000);
   const hub = await bootHub();
   const client = await wsClient(hub.url);
@@ -76,9 +76,13 @@ test('a projectsChanged signal still invalidates cached git facts', async () => 
     let computed = 0;
     const compute = async () => ++computed;
     await getOrCompute('local:p', compute);
-    markProjectsChanged();
-    await waitFor(() => client.messages.some(m => m.t === 'projects'));
+    markProjectsChanged('other');
+    await waitFor(() => client.messages.filter(m => m.t === 'projects').length === 1);
     await getOrCompute('local:p', compute);
-    assert.equal(computed, 2, 'a committed project/worktree record change recomputes');
+    assert.equal(computed, 1, 'a change to another project keeps them');
+    markProjectsChanged('p');
+    await waitFor(() => client.messages.filter(m => m.t === 'projects').length === 2);
+    await getOrCompute('local:p', compute);
+    assert.equal(computed, 2, 'a change to this one recomputes');
   } finally { await client.close(); await hub.close(); _resetForTest(); }
 });

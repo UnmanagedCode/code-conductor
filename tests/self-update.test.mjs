@@ -13,6 +13,7 @@ import { makePluginRoot } from './plugin-helpers.mjs';
 import { registerLocalProject } from './helpers.mjs';
 import { bindRemoteSystem } from './remoteSystem.mjs';
 import { adoptProject, findSelfProject } from '../src/projects.ts';
+import { onProjectsChanged } from '../src/projectsChanged.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
 import { withMaintenanceLock } from '../src/relaunchPrep.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -404,6 +405,35 @@ test('applySelfUpdate: a registered checkout with cc-generated dirt pulls an ups
     assert.deepEqual(await snapshot(r.clone), after, 'the checkout holds a fresh regeneration');
     assert.equal(after.claude, '# cc\n', 'the tracked CLAUDE.md is never written');
     assert.equal(after.local, '@CONVENTIONS.md\n');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
+// PINS: a pull that moved a registered checkout's refs announces that project's
+// change — a refused pull too, when its fetch moved the upstream — and a pull
+// that moved nothing announces none.
+test('applySelfUpdate: the registered checkout is announced as changed exactly when the pull moved a ref', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  const seen = [];
+  onProjectsChanged((projects) => { seen.push([...projects]); });
+  const pull = async () => {
+    seen.length = 0;
+    return applySelfUpdate({ repoRoot: r.clone, npmCmd: 'true' }).then(() => null, (e) => e);
+  };
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [], 'already up to date');
+    await r.pushUpstream('v2', { 'server.txt': 'v2' });
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [['cc-self']]);
+    await git(r.clone, 'commit', '-q', '--allow-empty', '-m', 'local');
+    await r.pushUpstream('v3', { 'server.txt': 'v3' });
+    assert.equal((await pull())?.statusCode, 502, 'diverged');
+    assert.deepEqual(seen, [['cc-self']], 'the fetch moved the upstream');
   } finally {
     await r.cleanup();
     await env.restore();

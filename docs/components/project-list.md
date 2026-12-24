@@ -30,8 +30,30 @@ measures what one project's tree says about itself, for every listing.
 
 ## `src/projectsCache.ts`
 
-short-TTL (default `PRODUCTION_TTL_MS` in `src/projectsCache.ts`) cache of per-project git facts with in-flight coalescing, to cut the `GET /api/projects` fan-out load. `getOrCompute()`/`invalidate()`/`invalidateAll()`, plus `projectCacheKey(systemId, name)` — the key is `<systemId>:<name>` and the composer is exported so key and invalidation cannot drift. The system is not there to disambiguate (names are globally unique): the FACTS are measured on that system, and an entry keyed on the name alone would survive a placement change and be served as facts about the machine the project left. `invalidateAll()` runs on a `projectsChanged` signal (a project, workspace or worktree record write), not on instance spawn or exit: the cached facts hold nothing derived from the instance list. `invalidate()` correspondingly takes the PROJECT NAME and clears every key for it — its callers are mutations that know which project changed and not which system it is on, and a placement change is itself a reason to invalidate.
+a short-lived (`PRODUCTION_TTL_MS`) cache of each project's facts for `GET /api/projects`. Concurrent reads share one measurement (`getOrCompute`).
+
+- **Key.** `projectCacheKey(systemId, name)`: names are globally unique, but the facts are measured on a system, so an entry must not outlive the project's move to another one.
+- **`invalidate(name)`** drops one project's entry, whatever its system, and a measurement already running for it is not stored. `src/wsHub.ts` calls it for each project a `projectsChanged` signal names, and nothing else does. An instance starting or ending invalidates nothing: the facts hold nothing derived from the instance list.
 
 ## `src/projectsChanged.ts`
 
-the `projects` hint's source for cc's own records. The write primitives (`writeProjectRecord`, `updateWorkspaces` and `removeProjectStoreDir` in `src/projects.ts`; `writeMeta` and `dropWorktreeStoreEntry` in `src/worktrees.ts`; the `CONVENTIONS.md` writer in `src/projectClaudeMd.ts`) call `markProjectsChanged()` once their write lands. `projectsOperation(fn)` scopes an operation of several writes through `AsyncLocalStorage`: the outermost one signals once when it ends, on a return or a throw, if any write landed, and a nested one joins it; a write it starts must be awaited within it, since a detached write's mark is lost. Every call path that makes more than one write after the server listens runs inside one (`grep projectsOperation(`): `removeAllWorktreesForProject` and `repairWorktreesAfterProjectMove` are collapsed by their callers' operations, and the `DELETE /api/projects/:name` cascade in `src/routes/projects.ts` is one of its own. The boot seed `ensureSelfProjectWorkspace` runs unscoped before `listenWithRetry` (`server.ts`), so its signals reach no client; `createProject`'s scope also holds its signal until `git init` and the seed files are done. `src/wsHub.ts` subscribes with `onProjectsChanged`. Tests: `tests/projects-changed.test.mjs` (frames per surface, counted through a same-socket probe), `tests/projects-operation.test.mjs` (the scope rules).
+the signal that cc changed the project list. `markProjectsChanged(project?)` is called once a change has landed, naming the project whose measured facts no longer hold; `onProjectsChanged(fn)` hands every signal's set of names to `fn`. `src/wsHub.ts` subscribes: it invalidates the named projects, then sends one `projects` frame.
+
+| Marked by | Names a project |
+|---|---|
+| `writeProjectRecord` (`src/projectRegistry.ts`) | only when the write carries a `location`; a workspace is not a measured fact |
+| `updateWorkspaces` (`src/projectRegistry.ts`) | no |
+| `removeProjectStoreDir` (`src/projectLifecycle.ts`), the `CONVENTIONS.md` writer (`src/projectClaudeMd.ts`) | yes |
+| `writeMeta`, `dropWorktreeStoreEntry` (`src/worktrees.ts`) | yes |
+| `mergeWorktreeIntoParent` | yes, once the merge landed and the worktree was fast-forwarded, ahead of the post-merge hook |
+| `syncWorktree` | yes, once the fast-forward or rebase landed |
+| `removeWorktree` | yes, also when git reports the removal failed but no longer lists the worktree |
+| `pullPastGeneratedConventions` (`src/conventionsCheckout.ts`: Plugin Library update, self-update) | yes, when HEAD or its upstream moved, a refused pull included |
+| `updateSystem` when the provider command changed, `addSystem` (`src/appSettings.ts`) | every project on that system |
+
+- **Lost answers count as changes.** A merge, sync or worktree removal whose git command never answered (`isSystemRefusal`) may have landed, so it is marked.
+- **No change, no signal.** A refusal, a no-op, and a git command that answered it moved nothing (a refused merge, a conflicting rebase that was rolled back) mark nothing. `removeSystem` needs no mark: it is refused while a project names the system.
+- **`projectsOperation(fn)`** scopes an operation of several changes through `AsyncLocalStorage`: the outermost one signals once when it ends, on a return or a throw, with every name marked in it, if anything was marked. A nested one joins it. A write it starts must be awaited within it, since a detached write's mark is lost. `removeAllWorktreesForProject` and `repairWorktreesAfterProjectMove` run inside their callers' operations, and the `DELETE /api/projects/:name` cascade in `src/routes/projects.ts` is one of its own. `createProject`'s holds its signal until `git init` and the seed files are done.
+- The boot seed `ensureSelfProjectWorkspace` runs unscoped before `listenWithRetry` (`server.ts`), so its signals reach no client.
+
+Tests: `tests/projects-changed.test.mjs` (frames and the next read, per surface), `tests/projects-operation.test.mjs` (the scope rules and the names).

@@ -10,6 +10,7 @@ import { createPluginLibrary, resolveRepoUrl } from '../src/plugins/library.ts';
 import { getPluginLibrarySettings } from '../src/appSettings.ts';
 import { orchStoreRoot, adoptProject, listProjects, readProjectRecord } from '../src/projects.ts';
 import { ensureProjectConventionsMd } from '../src/projectClaudeMd.ts';
+import { onProjectsChanged } from '../src/projectsChanged.ts';
 import { makePluginRoot } from './plugin-helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { rmrf } from './rmrf.mjs';
@@ -824,7 +825,11 @@ test('update(): pulls new commits, runs postPull, and triggers a rescan', async 
       _runHookImpl: async (command, cwd) => { hookCalls.push({ command, cwd }); return { code: 0, output: 'ran' }; },
     });
 
+    // PINS: the pulled project is announced as changed, by name.
+    const changed = [];
+    onProjectsChanged((projects) => { changed.push([...projects]); });
     const result = await lib.update('code-x');
+    assert.deepEqual(changed, [['code-x']]);
     assert.equal(result.name, 'code-x');
     assert.deepEqual(result.postPull, { ran: true, ok: true, code: 0, tail: 'ran' });
     assert.equal(result.restarted, null, 'no running rows for this project ⇒ nothing to restart');

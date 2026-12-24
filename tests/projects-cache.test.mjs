@@ -14,7 +14,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, freshProjectsRoot, rmrf, registerLocalProject} from './helpers.mjs';
-import { getOrCompute, invalidate, invalidateAll, _resetForTest } from '../src/projectsCache.ts';
+import { getOrCompute, invalidate, _resetForTest } from '../src/projectsCache.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-instance.json');
@@ -132,21 +132,16 @@ test('invalidate discards in-flight result if it completes after invalidation', 
   assert.equal(freshResult.n, 11, 'cache was not polluted by the invalidated in-flight');
 });
 
-test('invalidateAll clears all TTL-cached entries', async () => {
+test('invalidate leaves the other projects cached', async () => {
   _resetForTest(2000);
-  let calls = { a: 0, b: 0 };
-
-  await getOrCompute('a', async () => { calls.a++; return 'aaa'; }); // cached
-  await getOrCompute('b', async () => { calls.b++; return 'bbb'; }); // cached
-  assert.equal(calls.a, 1);
-  assert.equal(calls.b, 1);
-
-  invalidateAll();
-
-  await getOrCompute('a', async () => { calls.a++; return 'aaa'; }); // recomputed
-  await getOrCompute('b', async () => { calls.b++; return 'bbb'; }); // recomputed
-  assert.equal(calls.a, 2, 'key a recomputed after invalidateAll');
-  assert.equal(calls.b, 2, 'key b recomputed after invalidateAll');
+  const calls = { a: 0, b: 0 };
+  const read = (k) => getOrCompute(k, async () => ++calls[k]);
+  await read('a');
+  await read('b');
+  invalidate('a');
+  await read('a');
+  await read('b');
+  assert.deepEqual(calls, { a: 2, b: 1 });
 });
 
 // ── Integration tests via the REST API ────────────────────────────────────────

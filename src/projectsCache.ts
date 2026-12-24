@@ -11,9 +11,8 @@
 //      simultaneous burst of refreshes triggers only one git fan-out.
 //   2. Short TTL (`PRODUCTION_TTL_MS`) — sequential refreshes within the TTL are served
 //      from the cache. Staleness is bounded and acceptable for passive sidebar
-//      updates; targeted invalidate() calls cover every user-triggered mutation
-//      (merge/sync/worktree delete) so those always see fresh
-//      state immediately.
+//      updates; a change cc makes itself invalidates the project it changed
+//      (src/projectsChanged.ts), so its next read sees fresh state.
 //
 // A generation counter prevents an in-flight result that completes after an
 // invalidate() call from being written back as fresh data.
@@ -105,18 +104,6 @@ export function invalidate(projectName: string): void {
   const suffix = `:${projectName}`;
   for (const [key, entry] of _entries) {
     if (key !== projectName && !key.endsWith(suffix)) continue;
-    _entries.set(key, { data: null, ts: 0, inflight: null, gen: (entry.gen ?? 0) + 1 });
-  }
-}
-
-/**
- * Invalidate all cached entries. Called on a projectsChanged signal (a project,
- * workspace or worktree record write landed) since we don't know which project
- * was affected. An instance spawn or exit does not call it: the cached facts hold
- * nothing derived from the instance list.
- */
-export function invalidateAll(): void {
-  for (const [key, entry] of _entries) {
     _entries.set(key, { data: null, ts: 0, inflight: null, gen: (entry.gen ?? 0) + 1 });
   }
 }

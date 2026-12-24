@@ -855,7 +855,7 @@ describe('a system that dies mid-operation', () => {
     assert.doesNotMatch(err.message, /left behind|was not deleted/, err.message);
   });
 
-  // PINS: the DELETE route invalidates the projects cache on the MUTATING throw
+  // PINS: a DELETE drops the project's cached facts on the MUTATING throw
   // path. A refusal at the branch delete comes after the directory is gone and
   // the store entry dropped, so an `invalidate()` reached on the success path
   // alone left the cached row listing a worktree that no longer exists — a

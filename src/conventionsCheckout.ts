@@ -27,6 +27,7 @@ import path from 'node:path';
 import type { System } from './systems/system.ts';
 import { runGit } from './worktrees.ts';
 import { httpError } from './httpError.ts';
+import { markProjectsChanged } from './projectsChanged.ts';
 import { withConventionsImport } from './conventionsImport.ts';
 import { firstLine, withEol } from './lineEndings.ts';
 import { buildMarker, selectionOf, ensureProjectConventionsMd } from './projectClaudeMd.ts';
@@ -56,6 +57,29 @@ export async function pullPastGeneratedConventions<T>({ system, dir, project, no
   run: () => Promise<T>;
 }): Promise<T> {
   if (project === null) return run();
+  const before = await comparedRefs(system, dir);
+  try {
+    return await pullPastDirt({ system, dir, project, note, run });
+  } finally {
+    // A refused pull has fetched all the same, so it can move the upstream.
+    if (await comparedRefs(system, dir) !== before) markProjectsChanged(project);
+  }
+}
+
+// The two commits the project's divergence is counted between, or null when git
+// cannot say.
+async function comparedRefs(system: System, dir: string): Promise<string | null> {
+  const r = await runGit(system, dir, ['rev-parse', 'HEAD', '@{upstream}']).catch(() => null);
+  return r?.code === 0 ? r.stdout : null;
+}
+
+async function pullPastDirt<T>({ system, dir, project, note, run }: {
+  system: System;
+  dir: string;
+  project: string;
+  note?: (text: string) => void;
+  run: () => Promise<T>;
+}): Promise<T> {
   const dirt = await classifyOrNull(system, dir);
   if (dirt === null) return run();
 

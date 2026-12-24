@@ -6,7 +6,7 @@ import { suggestAdoptableDirs } from '../projectSuggestions.ts';
 import { removeAllWorktreesForProject } from '../worktrees.ts';
 import { listedWorktrees, measureWithinDeadline } from '../projectFacts.ts';
 import { projectPlacement } from '../systems/registry.ts';
-import { getOrCompute, invalidate, projectCacheKey } from '../projectsCache.ts';
+import { getOrCompute, projectCacheKey } from '../projectsCache.ts';
 import { projectsOperation } from '../projectsChanged.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../conduct.ts';
 import { getCatalog as getProjectConventionsCatalog } from '../projectConventions.ts';
@@ -224,7 +224,6 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
         await removeAllWorktreesForProject(proj.name);
         return deleteProject(proj.name, { deleteDirectory });
       });
-      invalidate(proj.name);
       // `directoryDeleted` repeats after the click what the confirm dialog
       // stated before it: deleting a project deregisters it, and the tree goes
       // only when the caller asked for it.
@@ -274,7 +273,6 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
         raw === '' || raw === undefined ? null : raw,
         { liveInstanceIds: () => (instances ? instances.sessionIdsForProject(req.params.name) : []) },
       );
-      invalidate(req.params.name);
       res.json({ ok: true, ...result });
     } catch (e) {
       // The 409 is RENDERED HERE rather than handed to the shared error
