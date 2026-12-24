@@ -174,7 +174,7 @@ The reseeded prompt also carries a server-generated mechanical state block — s
   - Summary while the sender is in a turn: `Worker \`<sid>\` sent you this message with notify_conductor. It is still working: this is not its turn end.` When at send time the sender is gone or not in a turn, the second half reads `It is no longer in a turn.`
   - It is parsed by its first blank line, never at `[[cc:wake-body]]`, which the message may contain.
   - It carries no fold, jobs block, decline note, human notice or stale note, and consumes no armed entry. It promises no later wake: after a commanded kill, a project delete or the owner's own force-interrupt none is guaranteed.
-  - The UI renders `data-variant="wake-message"`, a fold (`data-fold="wake-message"`) that starts open.
+  - The UI renders `data-variant="wake-message"`, a fold (`data-fold="wake-message"`) that starts closed.
 
 All of them keep `internal:true` semantics (bypass the overage queue intercept, never cancel a pending auto-resume) — including **Interrupted**, which is the abort path, i.e. exactly where not cancelling a pending auto-resume matters.
 

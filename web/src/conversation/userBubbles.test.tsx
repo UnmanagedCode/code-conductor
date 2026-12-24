@@ -132,16 +132,19 @@ describe('mid-turn message bubbles', () => {
   const MESSAGE = `**Found** the cause.\n\nSecond paragraph.${WAKE_BODY_SEP}after the separator`;
   const TEXT = buildWakeMessage({ targetSessionId: 'abc12345', message: MESSAGE, turnOver: false });
 
-  it('is its own variant, open from the start, with the sender in the summary and no marker or tag shown', async () => {
-    // Invariant: a session's message is told apart from a report about it, and is read without a click.
+  it('is its own variant, closed from the start, with the sender in the summary; opened, the message body shows and no marker or tag does', async () => {
+    // Invariant: a session's message is told apart from a report about it; its summary alone shows until the reader opens it.
     const { bubble } = await echo(TEXT);
     expect(bubble.getAttribute('data-variant')).toBe('wake-message');
     expect(bubble.querySelector('[data-fold="wake"]')).toBeNull();
     const fold = bubble.querySelector('[data-fold="wake-message"]')!;
-    expect(fold.getAttribute('data-state')).toBe('open');
+    expect(fold.getAttribute('data-state')).toBe('closed');
     const title = fold.querySelector('[data-fold-title]')!.textContent!;
     expect(title).toContain('abc12345');
     expect(title).not.toContain('Found');
+    expect(fold.querySelector('.md'), 'the body is not built while closed').toBeNull();
+    await expand(fold);
+    expect(fold.getAttribute('data-state')).toBe('open');
     expect(fold.querySelector('.md strong')!.textContent).toBe('Found');
     expect(bubble.textContent).not.toContain(WAKE_CALLBACK_MARKER);
     expect(bubble.textContent).not.toContain('[[cc:wake-message]]');
@@ -151,6 +154,7 @@ describe('mid-turn message bubbles', () => {
     // Invariant: the body is everything the session wrote, never cut at a separator inside it.
     const { bubble } = await echo(TEXT);
     const fold = bubble.querySelector('[data-fold="wake-message"]') as HTMLElement;
+    await expand(fold);
     fireEvent.click(within(fold).getByRole('button', { name: 'Show raw text' }));
     expect(fold.querySelector('[data-view="raw"]')!.textContent).toBe(MESSAGE);
     fireEvent.click(within(fold).getByRole('button', { name: 'Copy text' }));
@@ -158,10 +162,12 @@ describe('mid-turn message bubbles', () => {
     expect(copied).toEqual([MESSAGE]);
   });
 
-  it('the reader can close it', async () => {
-    // Invariant: open is where it starts, not where it is stuck.
+  it('the reader can open it and close it again', async () => {
+    // Invariant: closed is where it starts, not where it is stuck.
     const { bubble } = await echo(TEXT);
     const fold = bubble.querySelector('[data-fold="wake-message"]')!;
+    await expand(fold);
+    expect(fold.getAttribute('data-state')).toBe('open');
     await expand(fold);
     expect(fold.getAttribute('data-state')).toBe('closed');
   });

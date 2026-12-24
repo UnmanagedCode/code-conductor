@@ -1255,8 +1255,7 @@ export class ConversationModel {
       userIndex: Number.isInteger(ev.userIndex) ? ev.userIndex as number : null,
       segmentId: this.segmentId,
       origin: this.isSub ? 'synthetic' : hasUserText ? promptOrigin(ev) : 'synthetic',
-      // A message is short and the reason it was sent, so it starts open.
-      reader: { view: 'rendered', foldOpen: variant === 'wake-message', foldView: 'rendered' },
+      reader: { view: 'rendered', foldOpen: false, foldView: 'rendered' },
     }, this);
     if (isRenewalClearEcho(this.items.at(-1), node)) this.items.pop();
     this.pushRoot(node);
