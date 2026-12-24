@@ -16,9 +16,10 @@ import { httpError } from '../../httpError.ts';
 
 export const FUSE_UNAVAILABLE = 'FUSE_UNAVAILABLE';
 
-// The binaries the bootstrap chain needs, in the order it needs them.
+// The binaries the bootstrap chain needs, in the order it needs them, then the
+// one only teardown's unmounts do (UMOUNT_EACH_SH, driver.ts).
 export const REQUIRED_BINARIES = [
-  'unshare', 'stat', 'rm', 'mount', 'umount', 'nsenter', 'chroot', 'setpriv', 'fusermount3',
+  'unshare', 'stat', 'rm', 'mount', 'umount', 'nsenter', 'chroot', 'setpriv', 'fusermount3', 'timeout',
 ] as const;
 
 export interface PreflightProbes {

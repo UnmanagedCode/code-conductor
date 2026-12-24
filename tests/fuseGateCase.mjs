@@ -517,7 +517,7 @@ export function setupFuseGate(label, onReady) {
 // CC_FUSE_RUNDIR in /proc/<pid>/environ, scoped to THIS run's run root — never
 // on comm or cmdline. `sleep infinity` is as generic a needle as exists here.
 export async function attributableProcesses() {
-  const { ok, rows } = await scanProcesses({ withEnviron: true });
+  const { ok, rows } = await scanProcesses();
   // A scan that could not run is a FAILURE, not an empty result — that
   // distinction is the whole point of the control in arm 4.
   assert.equal(ok, true, 'the process scan could not run; no emptiness below is evidence');

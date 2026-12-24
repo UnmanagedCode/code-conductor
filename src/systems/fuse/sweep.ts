@@ -114,13 +114,6 @@ async function sweepOnce(opts: SweepOptions): Promise<TeardownReport[]> {
         if (!report.wedged && report.eventPaths.length) {
           buffer.warn(`cc-fuse sweep: ${name} — ${report.notes.filter(n => n.startsWith('cc-fuse: ')).join(' | ')}`);
         }
-        // Reported, NEVER acted on: stale minors free nothing, survive abort and
-        // are inert. A count of fusectl
-        // entries is not a count of live daemons, so aborting an unrecorded one
-        // would be aborting somebody else's filesystem on a guess.
-        if (report.strayConnections > 0) {
-          buffer.warn(`cc-fuse sweep: ${name} — ${report.strayConnections} fusectl connection(s) with no record of ours; NOT aborted`);
-        }
 
         const text = lines.join('\n');
         if (report.removedRunDir) lastReported.delete(name);

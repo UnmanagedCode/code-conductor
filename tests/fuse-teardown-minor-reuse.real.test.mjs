@@ -67,9 +67,10 @@ describe('a FUSE teardown and another session that reused its minor', { skip: !E
       const driverErrors = [];
       const driver = {
         ...realMountDriver,
-        async umountIn(nsPid, mp, opts) {
-          const ok = await realMountDriver.umountIn(nsPid, mp, opts);
-          if (!ok || mp !== recA.root || rootUnmounts++ > 0) return ok;
+        async umountIn(nsPid, mps) {
+          const results = await realMountDriver.umountIn(nsPid, mps);
+          const rootAt = mps.indexOf(recA.root);
+          if (rootAt < 0 || results[rootAt] === 'failed' || rootUnmounts++ > 0) return results;
           // A thrown error would be contained by runTeardown into a wedge, so
           // it is carried out and rethrown after the call returns.
           try {
@@ -83,7 +84,7 @@ describe('a FUSE teardown and another session that reused its minor', { skip: !E
             }, { timeout: TURN_TIMEOUT_MS });
             if (recB === 'gone') throw new Error(`B never mounted: ${exitText(instB)}`);
           } catch (e) { driverErrors.push(e); }
-          return ok;
+          return results;
         },
       };
 

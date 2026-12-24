@@ -22,7 +22,7 @@ import { wrapLaunch, renderEnvFile, shellQuote, PLAN_KEYS, BOOTSTRAP } from '../
 import { assertFuseAvailable, REQUIRED_BINARIES } from '../src/systems/fuse/preflight.ts';
 import { parseProcStat, unescapeMountPath, createRealMountDriver } from '../src/systems/fuse/driver.ts';
 import { localExec, renderMountinfo } from './fuseAbortSeam.mjs';
-import { reclaimOrphanProcesses } from '../src/systems/fuse/orphans.ts';
+import { reclaimOrphanProcesses, reclaimProcess } from '../src/systems/fuse/orphans.ts';
 import { parseScan, membersOf, orphansUnder } from '../src/systems/fuse/procScan.ts';
 import { FuseSession } from '../src/systems/fuse/session.ts';
 import { Instance, InstanceManager } from '../src/instances.ts';
@@ -89,10 +89,19 @@ function fakeDriver({ procs = {}, nsMounts = [], hostMounts = [], mounts = {}, c
       const p = procs[pid];
       return p ? (p.threads ?? [String(pid)]) : null;
     },
-    async umountIn(nsPid, mp, { lazy }) {
-      rec('umount', mp, lazy ? 'lazy' : 'plain');
-      if (umountFails.has(mp)) return false;                 // neither works
-      if (lazyOnly.has(mp) && !lazy) return false;            // plain fails, lazy will do
+    // One `umount-call` per driver call, then one `umount` per try it models.
+    async umountIn(nsPid, mps) {
+      rec('umount-call', [...mps]);
+      return mps.map(mp => {
+        rec('umount', mp, 'plain');
+        if (!umountFails.has(mp) && !lazyOnly.has(mp)) { d.detach(mp); return 'plain'; }
+        rec('umount', mp, 'lazy');
+        if (umountFails.has(mp)) return 'failed';
+        d.detach(mp);
+        return 'lazy';
+      });
+    },
+    detach(mp) {
       let removed = false;
       for (const list of [nsMounts, hostMounts, ...Object.values(mounts)]) {
         const i = list.indexOf(mp);
@@ -104,7 +113,6 @@ function fakeDriver({ procs = {}, nsMounts = [], hostMounts = [], mounts = {}, c
         for (let i = connTable.length - 1; i >= 0; i--) if (connTable[i].minor === minor) connTable.splice(i, 1);
         onSuperblockGone(minor, connTable);
       }
-      return true;
     },
     // THE SHIPPING ABORT, not a model of it: the real driver's abort path
     // (tests/fuseAbortSeam.mjs) decides, against this namespace's table
@@ -121,7 +129,6 @@ function fakeDriver({ procs = {}, nsMounts = [], hostMounts = [], mounts = {}, c
       }
       return shipping(fusectl, minor).abortOwnConnection(nsPid, fusectl, minor, root);
     },
-    async listConnections() { return connTable.map(c => c.minor); },
     // A signalled process dies, unless the fixture marks it `undead` — which
     // is how the wedged shapes (a `D`-state worker, a zombie leader with a live
     // sibling thread) are built.
@@ -135,12 +142,11 @@ function fakeDriver({ procs = {}, nsMounts = [], hostMounts = [], mounts = {}, c
     // The /proc enumeration seam. One row per LIVE process, so a fixture that
     // kills something also removes it from the namespace — which is what the
     // clean verdict is taken from.
-    scan: async ({ withEnviron = false } = {}) => {
+    scan: async () => {
       if (!scanOk) return { ok: false, raw: '' };
       const rows = Object.entries(procs).map(([pid, p]) => [
         pid, p.starttime, p.ns ?? nsMntId,
-        withEnviron ? (p.instanceId ?? '') : '',
-        withEnviron ? (p.rundir ?? '') : '',
+        p.instanceId ?? '', p.rundir ?? '',
       ].join('\t'));
       return { ok: true, raw: rows.join('\n') };
     },
@@ -262,9 +268,25 @@ describe('FUSE teardown state machine (fake driver, virtual clock)', () => {
     assert.ok(!beforeAbort.includes(record.fusectl), 'fusectl was unmounted before the abort, which makes the abort a no-op');
     assert.ok(!beforeAbort.includes(record.root), 'the union root was unmounted before the abort, which frees the minor it proves ours');
     assert.deepEqual(seq[abortAt + 1], ['umount', record.root, 'plain'], 'the union root was not the next unmount after the abort');
-    // Nothing is unmounted after the daemon dies here, because the mount
-    // namespace goes with its last process. The held-back fusectl mount IS
-    // unmounted when something is still in the namespace — next test.
+  });
+
+  // PINS (B1): a healthy teardown issues exactly two unmount calls — every
+  // other mount deepest-first, then the two held back, root before fusectl —
+  // and the second lands after the abort and before the anchor, the namespace's
+  // handle, is signalled.
+  test('a healthy teardown makes two unmount calls, the held-back pair between the abort and the anchor', async () => {
+    const { rundir, record } = await seedRun();
+    const driver = fakeDriver({ procs: liveBoth(), nsMounts: healthyMounts(record), conns: ['77'], devs: ownDev(record) });
+    const report = await runTeardown({ rundir, driver, scan: driver.scan, log: { warn() {} } });
+    const others = healthyMounts(record).filter(mp => mp !== record.root && mp !== record.fusectl)
+      .sort((a, b) => b.length - a.length);
+    assert.deepEqual(driver.calls.filter(c => c[0] === 'umount-call').map(c => c[1]),
+      [others, [record.root, record.fusectl]]);
+    const at = (pred) => driver.calls.findIndex(pred);
+    const second = driver.calls.findLastIndex(c => c[0] === 'umount-call');
+    assert.ok(at(c => c[0] === 'abort') >= 0 && at(c => c[0] === 'abort') < second, 'the held-back pair went before the abort');
+    assert.ok(second < at(c => c[0] === 'signal' && c[1] === ANCHOR), 'the held-back pair went after the anchor');
+    assert.deepEqual(report.unmounted, [...others, record.root, record.fusectl]);
   });
 
   // PINS: fusectl is held back for the abort and then unmounted, so the
@@ -493,18 +515,6 @@ describe('FUSE teardown state machine (fake driver, virtual clock)', () => {
     assert.equal(r2.source, 'NO-RECORD');
     assert.equal(r2.terminalState, 'NO-PID');
     assert.deepEqual(d2.calls, []);
-  });
-
-  // PINS: a count of fusectl entries is not a count of live daemons. Stale
-  // minors are COUNTED and never aborted.
-  test('a fusectl minor with no record of ours is counted, never aborted', async () => {
-    const { rundir, record } = await seedRun();
-    const procs = liveBoth();
-    delete procs[WORKER];
-    const driver = fakeDriver({ procs, nsMounts: healthyMounts(record), conns: ['56', '59', '77'], devs: ownDev(record) });
-    const report = await runTeardown({ rundir, driver, scan: driver.scan, log: { warn() {} } });
-    assert.equal(report.strayConnections, 2);
-    assert.deepEqual(driver.calls.filter(c => c[0] === 'abort'), [['abort', '77']]);
   });
 
   // PINS: the abort is not attempted when fusectl has no entry for the
@@ -2710,9 +2720,10 @@ describe('the criterion-9 refusal', () => {
   // PINS: the required-binary list is the bootstrap chain's, not a subset.
   // `stat` and `rm` are step 0's — step 0 runs before every other line of the
   // script, and `rm` is captured there precisely so that step 10 never looks it
-  // up against the caller's PATH.
-  test('the required binary list covers the whole bootstrap chain', () => {
-    for (const b of ['unshare', 'stat', 'rm', 'mount', 'umount', 'nsenter', 'chroot', 'setpriv', 'fusermount3']) {
+  // up against the caller's PATH. `timeout` is teardown's: without it no
+  // unmount runs at all.
+  test('the required binary list covers the bootstrap chain and teardown', () => {
+    for (const b of ['unshare', 'stat', 'rm', 'mount', 'umount', 'nsenter', 'chroot', 'setpriv', 'fusermount3', 'timeout']) {
       assert.ok(REQUIRED_BINARIES.includes(b), b);
     }
   });
@@ -3235,9 +3246,9 @@ describe('the clean verdict comes from namespace membership, not the recorded se
     const { rundir, record } = await seedRun({}, { intentOnly: true });
     const driver = fakeDriver({ procs: {}, nsMounts: [], conns: [] });
     // The bootstrap finishes its handshake at the moment teardown scans.
-    const scan = async (opts) => {
+    const scan = async () => {
       await fs.writeFile(path.join(rundir, 'mount.json'), JSON.stringify({ ...record, stage: 'mounted' }));
-      return driver.scan(opts);
+      return driver.scan();
     };
     const report = await runTeardown({ rundir, driver, scan, log: { warn() {} } });
     assert.equal(report.wedged, true);
@@ -3281,25 +3292,23 @@ describe('the clean verdict comes from namespace membership, not the recorded se
     assert.ok(report.notes.some(n => n.includes('threw and was contained')), report.notes.join(' | '));
   });
 
-  // T1 — PINS the lazy-unmount SUCCESS path. The old fixture failed plain and
-  // lazy alike, so this branch was unreachable and deleting it kept the suite
-  // green.
-  test('a mount that refuses a plain unmount is unmounted lazily, and recorded as such', async () => {
+  // T1/B2 — PINS the per-path accounting of one batch: a lazily detached path is
+  // in both lists, a path that never unmounts is in neither and is named by its
+  // note, and neither affects the rest of the batch. (That lazy is only tried
+  // after plain is the driver script's, pinned in fuse-driver-umount.test.mjs.)
+  test('a batch reports exactly which mounts went lazily and which never went', async () => {
     const { rundir, record } = await seedRun();
     const procs = liveBoth();
     delete procs[WORKER];
     const stubborn = path.join(record.root, 'proc');
+    const stuck = path.join(record.root, 'sys');
     const driver = fakeDriver({
-      procs, nsMounts: healthyMounts(record), conns: ['77'], lazyOnly: new Set([stubborn]),
+      procs, nsMounts: healthyMounts(record), conns: ['77'], lazyOnly: new Set([stubborn]), umountFails: new Set([stuck]),
     });
     const report = await runTeardown({ rundir, driver, scan: driver.scan, log: { warn() {} } });
     assert.deepEqual(report.lazyUnmounted, [stubborn]);
-    assert.ok(report.unmounted.includes(stubborn), 'a lazily-unmounted path is still an unmount');
-    // Plain was tried FIRST and only then lazy — a lazy-first implementation
-    // detaches mounts it could have removed properly.
-    const tries = driver.calls.filter(c => c[0] === 'umount' && c[1] === stubborn).map(c => c[2]);
-    assert.deepEqual(tries, ['plain', 'lazy']);
-    assert.equal(report.wedged, false);
+    assert.deepEqual([...report.unmounted].sort(), healthyMounts(record).filter(mp => mp !== stuck).sort());
+    assert.deepEqual(report.notes.filter(n => n.startsWith('could not unmount')), [`could not unmount ${stuck}, even lazily`]);
   });
 
   // T4 — PINS the abort-failed branch: the write to `abort` is refused. The
@@ -3695,6 +3704,21 @@ describe('the record-independent orphan backstop', () => {
     assert.equal(driver.calls.find(c => c[0] === 'signal')[3], 'sudo');
   });
 
+  // PINS (B3): the reclaim makes one unmount call for all of a process's mounts,
+  // and reports only the paths that went.
+  test('a reclaim unmounts in one call and omits a path that failed', async () => {
+    const rundir = await mkdtemp('cc-fuse-orphan-');
+    const root = path.join(rundir, 'root'), proc = path.join(root, 'proc'), sys = path.join(root, 'dev', 'pts');
+    const driver = fakeDriver({
+      procs: { 900: { starttime: '999', state: 'S' } }, mounts: { 900: [root, proc, sys] },
+      umountFails: new Set([proc]), lazyOnly: new Set([root]),
+    });
+    const res = await reclaimProcess({ pid: 900, starttime: '999', nsMnt: '', instanceId: 'x', rundir }, rundir, driver);
+    assert.deepEqual(driver.calls.filter(c => c[0] === 'umount-call'), [['umount-call', [sys, proc, root]]]);
+    assert.deepEqual(res.unmounted, [sys, root]);
+    assert.equal(res.killed, true);
+  });
+
   test('a pid whose starttime moved since the scan is NOT signalled', async () => {
     const rundir = await mkdtemp('cc-fuse-orphan-');
     const driver = fakeDriver({ procs: { 901: { starttime: 'DIFFERENT', state: 'S' } }, mounts: { 901: [] } });
@@ -3797,7 +3821,7 @@ describe('two teardowns of the same run directory at once', () => {
     const driver = fakeDriver({ procs: liveBoth(), nsMounts: healthyMounts(record), conns: ['77'], undead: new Set([DAEMON]) });
     // The concurrent pass reclaims the directory just as this one starts
     // deciding — modelled by removing it during the enumeration.
-    const scan = async (opts) => { await fs.rm(rundir, { recursive: true, force: true }); return driver.scan(opts); };
+    const scan = async () => { await fs.rm(rundir, { recursive: true, force: true }); return driver.scan(); };
     const report = await runTeardown({ rundir, driver, scan, log: { warn() {} } });
     assert.equal(report.wedged, true, 'the undead daemon should still be a wedge');
     await assert.rejects(() => fs.stat(rundir), 'the wedge write resurrected the reclaimed directory');
@@ -3839,10 +3863,9 @@ describe('round-2: the verdict observes rather than trusts', () => {
   });
 
   // PINS: `ok` must mean "this pass enumerated", not "the command exited 0".
-  // On a host missing awk/sed/tr every row is skipped and the shell still exits
-  // 0 — zero rows would read as a clean namespace with everything alive. The
-  // scanning shell is itself a process in /proc, so a pass that cannot see its
-  // OWN pid saw nothing.
+  // Zero rows would read as a clean namespace with everything alive. The
+  // scanning process is itself in /proc, so a pass that cannot see its OWN pid
+  // saw nothing.
   test('realProcScan requires its own pid in its own output', async () => {
     const { passEnumerated } = await import('../src/systems/fuse/procScan.ts');
     assert.equal(passEnumerated('canary\t4242\n4242\t111\tmnt:[1]\t\t\n'), true);
@@ -3865,7 +3888,7 @@ describe('round-2: the verdict observes rather than trusts', () => {
       if (armed) { armed = false; await fs.writeFile(path.join(rundir, 'mount.json'), JSON.stringify({ ...record, stage: 'mounted' })); }
       return orig(pid);
     };
-    const scan = async (opts) => { armed = true; return driver.scan(opts); };
+    const scan = async () => { armed = true; return driver.scan(); };
     const report = await runTeardown({ rundir, driver, scan, log: { warn() {} } });
     assert.equal(report.removedRunDir, false, 'deleted over a record that appeared after the scan');
     await fs.stat(path.join(rundir, 'mount.json'));
@@ -3941,7 +3964,7 @@ describe('round-2: the verdict observes rather than trusts', () => {
     const driver = fakeDriver({ procs, nsMounts: [], conns: [], undead: new Set([DAEMON]) });
     // Step 7's scan runs after reapBounded has already returned WEDGED; the
     // daemon finally dies there, so survivingPids is empty.
-    const scan = async (opts) => { delete procs[DAEMON]; return driver.scan(opts); };
+    const scan = async () => { delete procs[DAEMON]; return driver.scan(); };
     const report = await runTeardown({ rundir, driver, scan, log: { warn() {} } });
 
     assert.match(report.terminalState, /^WEDGED\(threads=2/);
@@ -5150,15 +5173,17 @@ describe('the two seams the mutation prover could not reach', () => {
     ['the privileged pass fails — no sudo', CANARY(11), null, false],
     ['neither pass runs', null, null, false],
     ['a pass exits 0 having enumerated nothing', CANARY(11), '', false],
+    ['a pass is cut off before its canary', CANARY(11), '12\t111\tmnt:[1]\t\t\n', false],
   ];
   for (const [name, own, root, expected] of cases) {
     test(`realProcScan: ${name} → ok=${expected}`, async () => {
-      const { makeProcScan } = await import('../src/systems/fuse/procScan.ts');
+      const { makeProcScan, scanPassArgs } = await import('../src/systems/fuse/procScan.ts');
       const seen = [];
-      const scan = makeProcScan(async (cmd) => { seen.push(cmd); return cmd === 'sudo' ? root : own; });
-      const { ok } = await scan({ withEnviron: false });
+      const scan = makeProcScan(async (cmd, args) => { seen.push([cmd, ...args]); return cmd === 'sudo' ? root : own; });
+      const { ok } = await scan();
       assert.equal(ok, expected);
-      assert.deepEqual(seen.sort(), ['/bin/sh', 'sudo'], 'both uid passes must be attempted');
+      assert.deepEqual(seen, [[process.execPath, ...scanPassArgs()], ['sudo', '-n', process.execPath, ...scanPassArgs()]],
+        'both uid passes must be attempted');
     });
   }
 

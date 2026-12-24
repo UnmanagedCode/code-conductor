@@ -1,0 +1,113 @@
+// ONE PASS OF THE /proc SCAN, run exactly as it ships — `scanPassArgs` under
+// this node, as its own process — against a fixture directory standing in for
+// /proc, with no sudo.
+//
+// PINS (S1): the stat fields are counted from the LAST ')', so no process name
+// can hide its process or shift its start time.
+// PINS (S2): each field fails on its own: an unreadable one is empty, and costs
+// neither the row's other fields nor the neighbouring rows.
+// PINS (S3): the two identities are read from whole NUL-separated `environ`
+// entries, and no value can forge a field or a row.
+// PINS (S4): a pass that cannot list its proc root exits non-zero, printing nothing.
+// PINS (S5): a pass over the real /proc enumerates itself with no external command.
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { mkdtemp } from './tmpRegistry.mjs';
+import * as procScan from '../src/systems/fuse/procScan.ts';
+
+const { parseScan, passEnumerated } = procScan;
+
+function pass(proc, env = process.env) {
+  return new Promise((resolve) => {
+    execFile(process.execPath, procScan.scanPassArgs(proc), { env },
+      (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));
+  });
+}
+
+// `/proc/<pid>/stat` with `starttime` as field 22.
+const stat = (pid, comm, starttime) =>
+  `${pid} (${comm}) S ${Array.from({ length: 18 }, (_, i) => i).join(' ')} ${starttime} 0 0\n`;
+
+// `procs` maps pid → { comm, start, ns, environ }; an absent key is an absent file.
+async function fixture(procs) {
+  const root = await mkdtemp('cc-proc-scan-');
+  for (const [pid, p] of Object.entries(procs)) {
+    await fs.mkdir(path.join(root, pid, 'ns'), { recursive: true });
+    if (p.start) await fs.writeFile(path.join(root, pid, 'stat'), stat(pid, p.comm ?? 'sh', p.start));
+    if (p.ns) await fs.symlink(p.ns, path.join(root, pid, 'ns', 'mnt'));
+    if (p.environ !== undefined) await fs.writeFile(path.join(root, pid, 'environ'), p.environ);
+  }
+  return root;
+}
+
+const environ = (id, rundir) => `PATH=/bin\0CC_FUSE_INSTANCE_ID=${id}\0CC_FUSE_RUNDIR=${rundir}\0`;
+
+async function rowsOf(procs) {
+  const { code, stdout, stderr } = await pass(await fixture(procs));
+  assert.equal(code, 0, stderr);
+  return parseScan(stdout);
+}
+
+describe('one pass of the /proc scan', () => {
+  test('a process name holding newlines, spaces and parentheses hides nothing', async () => {
+    assert.deepEqual(await rowsOf({
+      100: { comm: 'a) S 1\n2 (b) c', start: '5001', ns: 'mnt:[1]', environ: environ('i', '/run/i') },
+    }), [{ pid: 100, starttime: '5001', nsMnt: 'mnt:[1]', instanceId: 'i', rundir: '/run/i' }]);
+  });
+
+  test('a pid with no stat is skipped and its neighbours are not', async () => {
+    const rows = await rowsOf({ 100: { start: '1', ns: 'mnt:[1]' }, 101: { ns: 'mnt:[1]' }, 102: { start: '3', ns: 'mnt:[1]' } });
+    assert.deepEqual(rows.map(r => r.pid), [100, 102]);
+  });
+
+  test('an unreadable namespace link leaves the other fields', async () => {
+    assert.deepEqual(await rowsOf({ 100: { start: '1', environ: environ('i', '/run/i') } }),
+      [{ pid: 100, starttime: '1', nsMnt: '', instanceId: 'i', rundir: '/run/i' }]);
+  });
+
+  test('an unreadable environ leaves the other fields', {
+    skip: process.getuid?.() === 0 && 'root bypasses DAC, so 0000 constrains nothing',
+  }, async () => {
+    const root = await fixture({ 100: { start: '1', ns: 'mnt:[1]', environ: environ('i', '/run/i') } });
+    await fs.chmod(path.join(root, '100', 'environ'), 0o000);
+    const { code, stdout, stderr } = await pass(root);
+    assert.equal(code, 0, stderr);
+    assert.deepEqual(parseScan(stdout), [{ pid: 100, starttime: '1', nsMnt: 'mnt:[1]', instanceId: '', rundir: '' }]);
+  });
+
+  test('a run directory is read only from its own environ entry', async () => {
+    const [row] = await rowsOf({
+      100: { start: '1', ns: 'mnt:[1]', environ: 'OTHER=x\nCC_FUSE_RUNDIR=/x\0CC_FUSE_INSTANCE_ID=i\0' },
+    });
+    assert.equal(row.rundir, '');
+    assert.equal(row.instanceId, 'i');
+  });
+
+  test('invalid UTF-8 in another variable is harmless', async () => {
+    const [row] = await rowsOf({
+      100: { start: '1', environ: Buffer.concat([Buffer.from('BAD='), Buffer.from([0xff, 0xc3, 0x00]), Buffer.from(environ('i', '/run/i'))]) },
+    });
+    assert.deepEqual([row.instanceId, row.rundir], ['i', '/run/i']);
+  });
+
+  test('an identity value holding a tab or newline comes back empty and forges no row', async () => {
+    assert.deepEqual(await rowsOf({
+      100: { start: '1', ns: 'mnt:[1]', environ: environ('i\n999\t9\tmnt:[1]\ti\t/run/i', '/run/a\tb') },
+    }), [{ pid: 100, starttime: '1', nsMnt: 'mnt:[1]', instanceId: '', rundir: '' }]);
+  });
+
+  test('a proc root that cannot be listed exits non-zero with no output', async () => {
+    const { code, stdout } = await pass(path.join(await mkdtemp('cc-proc-scan-'), 'absent'));
+    assert.notEqual(code, 0);
+    assert.equal(stdout, '');
+  });
+
+  test('a pass over the real /proc enumerates itself with nothing on PATH', async () => {
+    const { stdout, stderr } = await pass(undefined, { PATH: '/nonexistent' });
+    assert.equal(passEnumerated(stdout), true, stderr);
+  });
+});

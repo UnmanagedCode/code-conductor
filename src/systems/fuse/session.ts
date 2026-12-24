@@ -116,10 +116,6 @@ export interface TeardownReport {
   abort: AbortOutcome;
   minor: string | null;
   residualMounts: string[];
-  // fusectl entries with no record of ours. REPORTED, NEVER ACTED ON: stale
-  // minors free nothing, survive abort and are inert, so a count of fusectl
-  // entries is not a count of live daemons.
-  strayConnections: number;
   wedged: boolean;
   // Diverged files whose bytes were copied out of the mirror before the reclaim,
   // and those whose copy FAILED (a failure keeps the run dir as a wedge).
@@ -522,7 +518,7 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     terminalState: 'NO-PID',
     unmounted: [], lazyUnmounted: [],
     abort: 'skipped', minor: null,
-    residualMounts: [], strayConnections: 0,
+    residualMounts: [],
     wedged: false, removedRunDir: false, eventPaths: [], notes, rescued: [], rescueFailed: [],
   };
 
@@ -618,7 +614,7 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   //        started — including the BOOTSTRAP ITSELF, which is what stops a
   //        mid-handshake write rather than racing it.
   if (!record) {
-    const scanned = await scanProcesses({ withEnviron: true }, input.scan);
+    const scanned = await scanProcesses(input.scan);
     report.enumerated = scanned.ok;
     if (!scanned.ok) {
       notes.push('could not enumerate processes — this run directory cannot be declared clean');
@@ -653,10 +649,13 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   const nsPid = await pickNsPid(driver, record);
   if (record && nsPid === null) notes.push('no recorded pid is alive — the mount namespace is reachable only through an unrecorded member, if any');
 
-  const unmount = async (pid: number, mp: string): Promise<void> => {
-    if (await driver.umountIn(pid, mp, { lazy: false })) { report.unmounted.push(mp); return; }
-    if (await driver.umountIn(pid, mp, { lazy: true })) { report.unmounted.push(mp); report.lazyUnmounted.push(mp); return; }
-    notes.push(`could not unmount ${mp}, even lazily`);
+  const unmount = async (pid: number, mps: readonly string[]): Promise<void> => {
+    const results = await driver.umountIn(pid, mps);
+    for (const [i, mp] of mps.entries()) {
+      if (results[i] === 'failed') { notes.push(`could not unmount ${mp}, even lazily`); continue; }
+      report.unmounted.push(mp);
+      if (results[i] === 'lazy') report.lazyUnmounted.push(mp);
+    }
   };
 
   // ── 2. unmount DEEPEST-FIRST, every mount but two BEFORE the abort, so no
@@ -670,11 +669,11 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     const targets = mounts.filter(mp => under(mp, rundir)
       && !(fusectlOk && mp === rec.fusectl) && !(rootOk && mp === rec.root))
       .sort((a, b) => b.length - a.length);
-    for (const mp of targets) await unmount(nsPid, mp);
+    await unmount(nsPid, targets);
   }
 
   // ── 3. abort the FUSE connection BY THE MINOR CAPTURED AT MOUNT TIME, and
-  //       ONLY WHILE OWNERSHIP IS PROVEN, then unmount the root.
+  //       ONLY WHILE OWNERSHIP IS PROVEN, then unmount the root and fusectl.
   //
   //       A fusectl listing is never proof: fusectl is one global superblock
   //       and lists every connection on the host. Unmounting the union root
@@ -692,8 +691,6 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   const nsPid3 = await pickNsPid(driver, record);
   if (record && nsPid3 !== null && fusectlOk) {
     const rec = record;
-    const conns = await driver.listConnections(nsPid3, rec.fusectl);
-    report.strayConnections = conns.filter(c => c !== rec.minor).length;
     if (!rec.minor || !minorOk) { report.abort = 'no-minor'; notes.push('no usable connection minor was recorded at mount time — nothing to abort'); }
     else if (rootOk) {
       const result = await driver.abortOwnConnection(nsPid3, rec.fusectl, rec.minor, rec.root);
@@ -705,8 +702,10 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
       else { report.abort = 'abort-failed'; notes.push(`the write to ${rec.fusectl}/${rec.minor}/abort failed`); }
     }
   }
-  if (record && nsPid3 !== null && rootOk && ((await driver.readMounts(nsPid3)) ?? []).includes(record.root)) {
-    await unmount(nsPid3, record.root);
+  if (record && nsPid3 !== null) {
+    const mounted = (await driver.readMounts(nsPid3)) ?? [];
+    const heldBack = [...(rootOk ? [record.root] : []), ...(fusectlOk ? [record.fusectl] : [])];
+    await unmount(nsPid3, heldBack.filter(mp => mounted.includes(mp)));
   }
 
   // ── 4. and only now the daemon. ────────────────────────────────────────
@@ -720,16 +719,6 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   // ── 5. bounded poll of /proc/<daemonPid>/task. REPORTED, never blocked on.
   if (record?.daemonPid && record.daemonStart) {
     report.terminalState = await reapBounded(driver, record.daemonPid, record.daemonStart, d.daemonReapMs, d.pollMs);
-  }
-
-  // The fusectl mount, held back for step 3, goes last.
-  const nsPid5 = await pickNsPid(driver, record);
-  if (record && nsPid5 !== null && fusectlOk) {
-    const mounts = (await driver.readMounts(nsPid5)) ?? [];
-    if (mounts.includes(record.fusectl)) {
-      if (await driver.umountIn(nsPid5, record.fusectl, { lazy: false })) report.unmounted.push(record.fusectl);
-      else if (await driver.umountIn(nsPid5, record.fusectl, { lazy: true })) { report.unmounted.push(record.fusectl); report.lazyUnmounted.push(record.fusectl); }
-    }
   }
 
   // ── 6. the anchor goes LAST. It is the only thing still holding the mount
@@ -767,7 +756,7 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   //       process-group kill on this path, so a live worker child holds mounts
   //       open while naming nothing cc recorded. Anything cc cannot enumerate
   //       is a wedge, not a pass.
-  const scanned = record ? await scanProcesses({ withEnviron: true }, input.scan) : { ok: report.enumerated, rows: intentRows };
+  const scanned = record ? await scanProcesses(input.scan) : { ok: report.enumerated, rows: intentRows };
   if (record) report.enumerated = scanned.ok;
   const members = membersOf(scanned.rows, { nsMntId: record?.nsMntId, rundir });
   report.namespaceMembers = members.map(m => m.pid);

@@ -242,8 +242,7 @@ describe('a worker inside a FUSE-union chroot: the lifecycle gate', { skip: !ENA
     // reached it, so the connection was provably this session's to abort.
     assert.equal(mine.abort, 'aborted', JSON.stringify(mine));
     console.log(`fuse gate: boot sweep reclaimed ${inst.id} → ${mine.terminalState}`
-      + `, unmounted ${mine.unmounted.length} (lazily ${mine.lazyUnmounted.length}), abort=${mine.abort}`
-      + `, fusectl entries with no record of ours: ${mine.strayConnections} (reported, never aborted)`);
+      + `, unmounted ${mine.unmounted.length} (lazily ${mine.lazyUnmounted.length}), abort=${mine.abort}`);
 
     assertNoResidue(before, runRoot, record, 'arm 4');
     await assert.rejects(() => fs.stat(fuseRunDir(inst.id)));
