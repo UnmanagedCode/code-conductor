@@ -14,7 +14,8 @@ import { registerLocalProject } from './helpers.mjs';
 import { bindRemoteSystem } from './remoteSystem.mjs';
 import { adoptProject, findSelfProject } from '../src/projects.ts';
 import { onProjectsChanged } from '../src/projectsChanged.ts';
-import { disposeSystemHandles } from '../src/systems/registry.ts';
+import { pullPastGeneratedConventions } from '../src/conventionsCheckout.ts';
+import { disposeSystemHandles, localSystem } from '../src/systems/registry.ts';
 import { withMaintenanceLock } from '../src/relaunchPrep.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
 
@@ -467,6 +468,32 @@ test('applySelfUpdate: regenerating the convention files around a pull announces
     await r.pushUpstream('v3', { 'server.txt': 'v3' });
     assert.equal((await pull())?.statusCode, 502, 'diverged');
     assert.deepEqual(seen, [['cc-self']], 'one for the refused pull');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
+// PINS: a pull cut off after it wrote CONVENTIONS.md but before it moved a ref
+// leaves another selection in the tree, and that is one change; one cut off
+// before it wrote anything is none.
+test('pullPastGeneratedConventions: a selection changed by an interrupted pull is announced once', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  const seen = [];
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    await ensureProjectConventionsMd('cc-self');
+    onProjectsChanged((projects) => { seen.push([...projects]); });
+    const cutOff = (write) => assert.rejects(pullPastGeneratedConventions({
+      system: localSystem(), dir: r.clone, project: 'cc-self',
+      run: async () => { await write(); throw new Error('cut off'); },
+    }), /cut off/);
+    await cutOff(async () => {});
+    assert.deepEqual(seen, []);
+    await cutOff(() => fs.writeFile(path.join(r.clone, 'CONVENTIONS.md'), '<!-- cc:conventions :none -->\n\nFrom upstream.\n'));
+    assert.match((await snapshot(r.clone)).conv, /^<!-- cc:conventions :none -->/, 'premise: the new selection is in the tree');
+    assert.deepEqual(seen, [['cc-self']]);
   } finally {
     await r.cleanup();
     await env.restore();

@@ -70,10 +70,13 @@ function rig(t, { ttlMs = TTL } = {}) {
     runs.push({ p, signal, land: (facts) => resolve({ facts }), miss: (reason) => resolve({ missed: reason }) });
   });
   r.cache = projectsCache.createFactsCache({ measure, ttlMs, boundMs: () => BOUND, onOutdated: () => { r.frames++; } });
-  /** A read, and whether it has been answered yet. */
-  r.read = (p = P) => {
+  /**
+   * A read of a project listed at `asOf`, just now unless said otherwise, and
+   * whether it has been answered yet.
+   */
+  r.read = (p = P, asOf) => {
     const got = { done: false, value: null };
-    r.cache.read(p).then((v) => { got.done = true; got.value = v; });
+    r.cache.read(p, asOf).then((v) => { got.done = true; got.value = v; });
     return got;
   };
   r.tick = async (ms) => { t.mock.timers.tick(ms); await drain(); };
@@ -225,6 +228,58 @@ describe('when a read waits', () => {
     const again = r.read({ ...P, path: '/srv/elsewhere' });
     await drain();
     assert.deepEqual([behindOf(again), r.runs.length, r.frames], [6, 3, 0]);
+  });
+
+  // PINS: a read of a project listed before its registration last changed is
+  // answered for where it was, and touches nothing the current placement has:
+  // its running refresh still lands, is announced and is served.
+  test('a read listed before a move leaves the new placement\'s facts and refresh alone', async (t) => {
+    const r = rig(t);
+    const before = r.cache.asOf();
+    r.cache.forget('p');
+    await r.seeded(upstreamAt(1));
+    r.read();
+    await drain();
+    const stale = r.read({ ...P, path: '/srv/before' }, before);
+    await drain();
+    r.runs[1].land(upstreamAt(2));
+    await drain();
+    assert.equal(r.frames, 1);
+    const now = r.read();
+    await drain();
+    assert.deepEqual([now.done && behindOf(now), stale.done, r.runs.length], [2, false, 3]);
+    r.runs[2].land(upstreamAt(9));
+    await drain();
+    assert.deepEqual([behindOf(stale), r.frames], [9, 1]);
+  });
+
+  // PINS: the same when that read is the first after the move: the current
+  // placement is cached and announced as ever, and the old one never is, not
+  // even when its answer came at the deadline and its result later.
+  test('a read listed before a move does not take the new placement\'s place by arriving first', async (t) => {
+    const r = rig(t);
+    const before = r.cache.asOf();
+    r.cache.forget('p');
+    const stale = r.read({ ...P, path: '/srv/before' }, before);
+    await drain();
+    const first = r.read();
+    await drain();
+    r.runs[1].land(upstreamAt(1));
+    await drain();
+    assert.equal(behindOf(first), 1);
+    await r.tick(BOUND);
+    assert.equal(typeof stale.value.facts.systemUnreachable, 'string');
+    r.runs[0].land(upstreamAt(9));
+    await drain();
+    assert.equal(r.frames, 0, 'the old placement is not announced');
+    const aged = r.read();
+    await drain();
+    assert.deepEqual([behindOf(aged), r.runs.length], [1, 3], 'served at once, one refresh behind it');
+    r.runs[2].land(upstreamAt(2));
+    await drain();
+    const now = r.read();
+    await drain();
+    assert.deepEqual([r.frames, behindOf(now), r.runs.length], [1, 2, 3]);
   });
 
   // PINS: with no lifetime every read waits for live data.

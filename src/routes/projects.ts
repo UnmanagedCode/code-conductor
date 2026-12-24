@@ -6,7 +6,7 @@ import { suggestAdoptableDirs } from '../projectSuggestions.ts';
 import { removeAllWorktreesForProject } from '../worktrees.ts';
 import { listedWorktrees } from '../projectFacts.ts';
 import { projectPlacement } from '../systems/registry.ts';
-import { readProjectFacts } from '../projectsCache.ts';
+import { factsAsOf, readProjectFacts } from '../projectsCache.ts';
 import { projectsOperation } from '../projectsChanged.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../conduct.ts';
 import { getCatalog as getProjectConventionsCatalog } from '../projectConventions.ts';
@@ -29,6 +29,7 @@ import type { ProjectRow, WorktreeRow } from '../../shared/wireRows.ts';
 export function mountProjects(r: express.Router, { instances, capabilities }: { instances?: InstanceManagerLike | null; capabilities: PlatformCapabilities }): void {
   r.get('/projects', async (_req, res, next) => {
     try {
+      const asOf = factsAsOf();
       const projects = await listProjects();
       // One catalog read per request, so a slug the catalog has lost reads as
       // unresolved on the next list read, cache or not.
@@ -36,7 +37,7 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
       const enriched = await Promise.all(projects.map(async (p): Promise<ProjectRow> => {
         // The tree facts are the last known ones (src/projectsCache.ts);
         // everything else in the row is read per request.
-        const { facts: gitFacts, notRefreshed } = await readProjectFacts(p);
+        const { facts: gitFacts, notRefreshed } = await readProjectFacts(p, asOf);
         // Attach a lightweight session count + last-active timestamp to
         // each worktree too, so the sidebar can decide whether to show
         // its "Sessions (N)" subnode without an extra fetch.

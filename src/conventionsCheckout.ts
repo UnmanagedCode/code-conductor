@@ -49,8 +49,8 @@ interface Dirt {
 // `dir`, the tree of registered project `project`. `project: null` means cc
 // never writes into this tree, so `run` goes ahead untouched. `note` receives
 // progress lines for the caller's pull phase. The project is announced as
-// changed once, when a ref moved: setting cc's files aside and writing them back
-// keeps the selection, the one thing the listing reads from them.
+// changed once, when what the listing reads from the tree changed; setting cc's
+// files aside and writing them back does not.
 export async function pullPastGeneratedConventions<T>({ system, dir, project, note, run }: {
   system: System;
   dir: string;
@@ -59,20 +59,22 @@ export async function pullPastGeneratedConventions<T>({ system, dir, project, no
   run: () => Promise<T>;
 }): Promise<T> {
   if (project === null) return run();
-  const before = await comparedRefs(system, dir);
+  const before = await listedState(system, dir);
   try {
     return await pullPastDirt({ system, dir, project, note, run });
   } finally {
     // A refused pull has fetched all the same, so it can move the upstream.
-    if (await comparedRefs(system, dir) !== before) markProjectsChanged(project);
+    if (await listedState(system, dir) !== before) markProjectsChanged(project);
   }
 }
 
-// The two commits the project's divergence is counted between, or null when git
-// cannot say.
-async function comparedRefs(system: System, dir: string): Promise<string | null> {
+// The two commits the project's divergence is counted between (none when git
+// cannot say), and its convention selection, which a pull cut off before it moved
+// HEAD can have changed on its own.
+async function listedState(system: System, dir: string): Promise<string> {
   const r = await runGit(system, dir, ['rev-parse', 'HEAD', '@{upstream}']).catch(() => null);
-  return r?.code === 0 ? r.stdout : null;
+  const conventions = await system.readFile(path.join(dir, 'CONVENTIONS.md')).catch(() => null);
+  return JSON.stringify([r?.code === 0 ? r.stdout : null, selectionOf(conventions)]);
 }
 
 async function pullPastDirt<T>({ system, dir, project, note, run }: {

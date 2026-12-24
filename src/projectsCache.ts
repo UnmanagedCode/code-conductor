@@ -52,7 +52,9 @@ interface Entry {
 }
 
 export interface FactsCache {
-  read(p: Measurable): Promise<FactsView>;
+  // The moment to pass to `read`: taken before `p` is read from its record.
+  asOf(): number;
+  read(p: Measurable, asOf?: number): Promise<FactsView>;
   invalidate(name: string): void;
   forget(name: string): void;
   clear(): void;
@@ -81,14 +83,19 @@ export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheO
   // so a project read somewhere else starts a new entry. The replaced one still
   // answers the reads already waiting on it, and nothing else.
   const entries = new Map<string, Entry>();
+  // Registration changes counted, and the count at each project's last one.
+  let registrations = 0;
+  const registeredAt = new Map<string, number>();
 
-  function entryOf(p: Measurable): Entry {
+  // A `p` read from its record before its registration last changed may name a
+  // place the project has left, so it gets an entry that is never stored.
+  function entryOf(p: Measurable, asOf: number): Entry {
     const placement = JSON.stringify([p.system, p.remoteId, p.path]);
-    let e = entries.get(p.name);
-    if (e?.placement !== placement) {
-      e = { placement, facts: null, missed: null, endedAt: 0, required: true, attempt: null };
-      entries.set(p.name, e);
-    }
+    const stored = entries.get(p.name);
+    const outdated = asOf < (registeredAt.get(p.name) ?? 0);
+    if (!outdated && stored?.placement === placement) return stored;
+    const e: Entry = { placement, facts: null, missed: null, endedAt: 0, required: true, attempt: null };
+    if (!outdated) entries.set(p.name, e);
     return e;
   }
 
@@ -146,8 +153,10 @@ export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheO
   }
 
   return {
-    async read(p) {
-      const e = entryOf(p);
+    asOf: () => registrations,
+
+    async read(p, asOf = registrations) {
+      const e = entryOf(p, asOf);
       if (!e.required && ttlMs > 0) {
         if (!e.attempt && Date.now() - e.endedAt >= ttlMs) start(e, p);
         return serve(e);
@@ -171,9 +180,12 @@ export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheO
     // The registration was written or removed: the name may stand for another
     // project now, so not even a missed deadline is answered with earlier facts.
     forget(name) {
+      registeredAt.set(name, ++registrations);
       const e = entries.get(name);
+      if (!e) return;
       drop(e);
-      if (e) Object.assign(e, { facts: null, missed: null });
+      Object.assign(e, { facts: null, missed: null }); // for the reads waiting on it
+      entries.delete(name);
     },
 
     clear() {
@@ -193,7 +205,11 @@ const production = (ttlMs: number, measure: Measure): FactsCache => createFactsC
 
 let cache = production(PRODUCTION_TTL_MS, measureProjectFacts);
 
-export const readProjectFacts = (p: Measurable): Promise<FactsView> => cache.read(p);
+/** The moment a listing starts, taken before it reads the project records. */
+export const factsAsOf = (): number => cache.asOf();
+
+/** `p`'s facts, for a listing begun at `asOf`; left out, `p` counts as read just now. */
+export const readProjectFacts = (p: Measurable, asOf?: number): Promise<FactsView> => cache.read(p, asOf);
 
 export const invalidate = (name: string): void => cache.invalidate(name);
 

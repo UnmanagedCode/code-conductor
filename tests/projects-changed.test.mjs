@@ -16,7 +16,7 @@ import { createProject, addWorkspace } from '../src/projects.ts';
 import { createWorktree, mergeWorktreeIntoParent, removeWorktree, syncWorktree } from '../src/worktrees.ts';
 import { addSystem, updateSystem } from '../src/appSettings.ts';
 import { _resetForTest as resetProjectsCache } from '../src/projectsCache.ts';
-import { measureProjectFacts } from '../src/projectFacts.ts';
+import { measureProjectFacts, unreachableFacts } from '../src/projectFacts.ts';
 import { disposeSystemHandles, localSystem } from '../src/systems/registry.ts';
 
 let rpcId = 1;
@@ -624,6 +624,35 @@ describe('the projects hint for a target change', () => {
       assert.deepEqual(factsOf(await rowOf(baseUrl, 'app')), NOTHING_KNOWN);
     });
   });
+
+  // PINS: a listing that read the records before a retarget and the facts after
+  // it reports its own row and leaves the new target's facts cached, whichever of
+  // the two listings reads its facts first.
+  for (const [order, staleFirst] of [['after', false], ['before', true]]) {
+    test(`a listing begun before a retarget, reading its facts ${order} the next one, does not disturb the new target`, async (t) => {
+      await api(baseUrl, 'POST', '/api/projects', { name: 'app', system: remote.id, remoteId: 'a', systemPath: path.join(sandbox, 'app') });
+      const measured = [];
+      resetProjectsCache(60_000, async (p) => { measured.push(p.remoteId); return { facts: unreachableFacts(`on ${p.remoteId}`) }; });
+      // The first listing stops at the catalog read between its two steps.
+      const { promise: gate, resolve: open } = Promise.withResolvers();
+      let held = false;
+      const readFile = fs.readFile;
+      t.mock.method(fs, 'readFile', async (file, ...rest) => {
+        if (!held && path.dirname(String(file)).endsWith(path.join('conventions', 'project'))) { held = true; await gate; }
+        return readFile.call(fs, file, ...rest);
+      });
+      try {
+        const stale = rowOf(baseUrl, 'app');
+        await waitFor(() => held);
+        assert.equal((await api(baseUrl, 'PUT', '/api/projects/app/remote', { remoteId: 'b' })).status, 200);
+        const current = async () => { assert.equal((await rowOf(baseUrl, 'app')).systemUnreachable, 'on b'); };
+        const steps = [current, async () => { open(); const row = await stale; assert.deepEqual([row.remoteId, row.systemUnreachable], ['a', 'on a']); }];
+        for (const step of staleFirst ? steps.reverse() : steps) await step();
+        await current();
+        assert.deepEqual(measured.sort(), ['a', 'b'], 'the new target was measured once');
+      } finally { open(); resetProjectsCache(0); }
+    });
+  }
 
   // PINS: a System whose provider command changed answers for a different
   // place: every project on it is measured again and one frame says so. Editing

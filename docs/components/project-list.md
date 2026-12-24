@@ -42,6 +42,7 @@ the last known facts of each project, for `GET /api/projects`: `readProjectFacts
 
 - **An established failure replaces the facts** (`systemUnreachable`, `gitRefusal`); a missed deadline never does. `notRefreshed` stays set until a measurement establishes an answer, an established failure included.
 - **One entry per project name, holding its placement**: system, target and path. Read at another placement, the project is unknown; a measurement of the old one that is still running answers only the reads already waiting for it.
+- **A listing begun before a registration change stays out of the cache.** `GET /api/projects` takes `factsAsOf()` before it reads the records and passes it to `readProjectFacts(p, asOf)`. When the project was re-registered since, that read is measured for itself: nothing is stored and no frame follows. The order in which the old and the new listing read their facts makes no difference.
 - **`forget(name)`** is `invalidate` that also drops the facts, so a missed deadline cannot bring them back. `src/wsHub.ts` calls it instead for a project whose registration was written with a `location` or removed: the name may stand for another tree.
 - **One attempt per entry.** Concurrent reads share it. It counts as missed once the deadline passes, but the measurement runs on (it may still be queued) and its result still lands.
 - **`invalidate(name)`** aborts the running attempt, whose result never lands, and makes the next read wait. Reads already waiting go on to the next attempt within their own bound. The earlier facts are kept only for the missed-deadline answer, where they carry `notRefreshed`. `src/wsHub.ts` calls it for the projects a `projectsChanged` signal names, and nothing else does; an instance starting or ending invalidates nothing.
@@ -64,7 +65,7 @@ the signal that cc changed the project list. `markProjectsChanged(project?)` is 
 | `mergeWorktreeIntoParent` | yes, once the merge landed and the worktree was fast-forwarded, ahead of the post-merge hook |
 | `syncWorktree` | yes, once the fast-forward or rebase landed |
 | `removeWorktree` | yes, also when git reports the removal failed but no longer lists the worktree |
-| `pullPastGeneratedConventions` (`src/conventionsCheckout.ts`: Plugin Library update, self-update) | yes, once, when HEAD or its upstream moved, a refused pull included; writing the generated files back is no change of its own |
+| `pullPastGeneratedConventions` (`src/conventionsCheckout.ts`: Plugin Library update, self-update) | yes, once, when HEAD, its upstream or the convention selection changed, a refused or interrupted pull included; writing the generated files back is no change of its own |
 | `updateSystem` when the provider command changed, `addSystem` (`src/appSettings.ts`) | every project on that system |
 
 - **Lost answers count as changes.** A merge, sync or worktree removal whose git command never answered (`isSystemRefusal`) may have landed, so it is marked.
