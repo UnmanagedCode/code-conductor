@@ -383,15 +383,15 @@ test('PUT …/lock: validation, 404, response shape, cache invalidation and the 
     const cache = await import('../src/projectsCache.ts');
     cache._resetForTest(60_000);
     try {
-      const lockedOf = async () => (await api(baseUrl, 'GET', '/api/projects')).body
-        .find(p => p.name === 'demo').worktrees.find(w => w.worktreeName === 'held').locked;
-      assert.equal(await lockedOf(), undefined);
-      // Behind the server's back: the cache has not seen this write.
-      await fs.writeFile(metaFile('held'), JSON.stringify({ ...await readMetaFile('held'), locked: true }, null, 2));
-      assert.equal(await lockedOf(), undefined, 'control: the cache is serving');
-      await fs.writeFile(metaFile('held'), JSON.stringify((({ locked, ...rest }) => rest)(await readMetaFile('held')), null, 2));
+      const listed = async () => (await api(baseUrl, 'GET', '/api/projects')).body
+        .find(p => p.name === 'demo').worktrees.find(w => w.worktreeName === 'held');
+      const { locked, mergeStatus, worktreePath } = await listed();
+      assert.equal(locked, undefined);
+      // Behind the server's back: the cache has not seen this commit.
+      await git(worktreePath, 'commit', '-q', '--allow-empty', '-m', 'behind cc');
+      assert.deepEqual((await listed()).mergeStatus, mergeStatus, 'control: the cache is serving');
       await lock('held');
-      assert.equal(await lockedOf(), true);
+      assert.equal((await listed()).locked, true);
     } finally { cache._resetForTest(0); }
   });
 

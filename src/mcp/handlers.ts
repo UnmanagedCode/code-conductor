@@ -27,14 +27,15 @@ import { CONDUCT_PROJECT_NAME } from '../conduct.ts';
 import { capabilityRefusal, capabilitySoftRefusal, remotePlacementRefused } from '../capabilities.ts';
 import { hostPlatform, type PlatformCapabilities } from '../platform/index.ts';
 import {
-  isGitRepo, isGitOwnershipRefusal, hasUnbornHead, listWorktrees as fsListWorktrees, getWorktreeMergeStatus,
+  listWorktrees as fsListWorktrees, getWorktreeMergeStatus,
   createWorktree as fsCreateWorktree, removeWorktree, getWorktree, requireWorktree, unknownWorktreeMessage,
   syncWorktree as fsSyncWorktree, mergeWorktreeIntoParent,
   worktreeDirtyLines, runGit,
   listDependentWorktrees, dependentsRefusal, worktreeLockedRefusal, worktreeWorkLanded,
   type WorktreeMeta,
 } from '../worktrees.ts';
-import { isSystemRefusal, resolveSystem } from '../systems/registry.ts';
+import { listedWorktrees, measureWithinDeadline } from '../projectFacts.ts';
+import { resolveSystem } from '../systems/registry.ts';
 import type { System } from '../systems/system.ts';
 import { buildApprovePrompt, buildRejectPrompt } from '../../shared/planApproval.ts';
 // DOM-free formatter shared with the UI question card
@@ -233,56 +234,20 @@ function conductorRowView(
 export async function listProjects(_args: McpArgs, { instances }: McpCtx) {
   const projects = await fsListProjects();
   const enriched = await Promise.all(projects.map(async (p) => {
-    // tryResolveProject, not resolveProjectDir: one project cc cannot resolve
-    // must degrade to its own row, not reject this Promise.all and take the
-    // whole listing down with it. The whole project, not just its system — a
-    // record naming a reachable system but carrying no path has no tree to
-    // measure, and measuring it against an empty path would be wrong rather
-    // than absent.
-    const { system, unreachable } = await tryResolveProject(p.name);
-    // Worktree registrations are store-derived and need no System, so they still
-    // list; only their git-measured divergence goes unknown.
-    const worktrees = await fsListWorktrees(p.name).catch(() => []);
-    const worktreesWithSessions = await Promise.all(worktrees.map(async (w) => ({
+    // Always measured, never the REST listing's cached facts: a conductor acts on
+    // what it reads here.
+    const facts = await measureWithinDeadline(p);
+    const worktreesWithSessions = await Promise.all((await listedWorktrees(p, facts)).map(async (w) => ({
       ...w,
       sessions: await summarizeSessions(placeOf(p, w.worktreePath)).catch(() => ({ count: 0, archivedCount: 0, handCount: 0, lastActivity: 0 })),
-      mergeStatus: system
-        ? await getWorktreeMergeStatus(system, w).catch(() => ({ ahead: null, behind: null }))
-        : { ahead: null, behind: null },
     })));
-    // undefined, not false — "could not look" must not print as the claim
-    // `! not a git repo`. deviations() skips an absent field, and the
-    // `! system unreachable` line beside it says why it is absent.
-    // The try covers a system that dies DURING the listing rather than at
-    // resolution: one project's mid-listing death degrades its own row instead
-    // of rejecting the Promise.all and failing the tool for every project.
-    // Git's ownership refusal prints as `! git refused` instead: the system
-    // answered, so it is not `! system unreachable` either.
-    let projIsGitRepo: boolean | undefined;
-    let unborn = false;
-    let deadMidListing: string | null = null;
-    let gitRefusal: string | null = null;
-    if (system) {
-      // BOTH probes inside one try: a death in the window between them must not
-      // yield `unbornHead: false` — a measured-looking fact — on a row that carries
-      // no reason for its other facts being absent.
-      try {
-        projIsGitRepo = await isGitRepo(system, p.path);
-        if (projIsGitRepo) unborn = await hasUnbornHead(system, p.path);
-      } catch (e) {
-        if (!isSystemRefusal(e)) throw e;
-        if (isGitOwnershipRefusal(e)) gitRefusal = e.message;
-        else deadMidListing = e.message;
-        projIsGitRepo = undefined;
-      }
-    }
     return {
       ...p,
       liveCount: instances ? instances.liveCountForProject(p.name) : 0,
-      systemUnreachable: unreachable ?? deadMidListing,
-      gitRefusal,
-      isGitRepo: projIsGitRepo,
-      unbornHead: unborn,
+      systemUnreachable: facts.systemUnreachable,
+      gitRefusal: facts.gitRefusal,
+      isGitRepo: facts.isGitRepo,
+      unbornHead: facts.unbornHead,
       worktrees: worktreesWithSessions,
       sessions: await summarizeSessions(placeOf(p, p.path)).catch(() => ({ count: 0, archivedCount: 0, handCount: 0, lastActivity: 0 })),
     };

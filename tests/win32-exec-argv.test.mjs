@@ -14,6 +14,7 @@ import * as win32 from '../src/platform/win32.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { runHostExec } from '../src/hostExec.ts';
 import { hostPlatform } from '../src/platform/index.ts';
+import * as projectFacts from '../src/projectFacts.ts';
 
 // The reporter's list, then the cases that separate the two encoders and the
 // other MSYS triggers (glob, brace, tilde, @file, non-ASCII, whitespace).
@@ -102,6 +103,15 @@ test('msvcrtQuote round-trips every argument through a CommandLineToArgvW decode
 
 test('msysQuote round-trips every argument through the MSYS build_argv/globify decoder', () => {
   assert.deepEqual(decodeMsys(ARGS.map(win32.msysQuote).join(' ')), ARGS);
+});
+
+// PINS: the listing's probe — a whole script as one argument, then paths and
+// branch names — reaches Git's sh.exe unchanged.
+test('msysQuote carries the project-facts probe argv losslessly', () => {
+  const worktrees = [{ parentPath: 'C:\\Users\\a b\\p', baseBranch: "q'$(x)`y`", branch: 'cc/{a,b}' }];
+  const argv = projectFacts.probeArgv('C:\\Users\\a b\\p', worktrees);
+  assert.deepEqual(argv.slice(-4), ['C:\\Users\\a b\\p', 'C:\\Users\\a b\\p', "q'$(x)`y`", 'cc/{a,b}']);
+  assert.deepEqual(decodeMsys(argv.slice(1).map(win32.msysQuote).join(' ')), argv.slice(1));
 });
 
 test('msvcrtQuote is not lossless under MSYS: each pair of backslashes collapses to one', () => {

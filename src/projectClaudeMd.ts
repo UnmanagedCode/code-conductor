@@ -263,14 +263,6 @@ export async function composeProjectConventionsDoc(
   return (await composeProjectConventionsDocWithMeta(selection, opts)).text;
 }
 
-// The project selection recorded in a CONVENTIONS.md at `projPath` on
-// `system`: its line-1 marker's, else unset (no file or a non-marker first
-// line; a zero-slug marker is unset too). Any read failure but ENOENT is
-// rethrown. The one reader the sweep, the listing and the edit share.
-export async function readProjectSelection(system: System, projPath: string): Promise<ProjectConventionSelection> {
-  return selectionOf(await readExisting(system, conventionsTargetPath(projPath)));
-}
-
 async function readExisting(system: System, target: string): Promise<string | null> {
   try { return await system.readFile(target); }
   catch (e) { if (errCode(e) !== 'ENOENT') throw e; return null; }

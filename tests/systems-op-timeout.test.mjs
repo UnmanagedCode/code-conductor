@@ -6,8 +6,7 @@
 // on it, because it has not died, has not broken the framing, and answered the
 // hello. So the only thing that settles an operation against it is
 // DEFAULT_OP_TIMEOUT_MS, and every surface cc has that issues an untimed `exec`
-// waits that ceiling out: a session lookup once, the project list three times
-// in sequence.
+// waits that ceiling out. The project listing alone bounds its own probe.
 //
 // What these pin is one bound and one failure mode. cc does not model,
 // classify, retry or recover from such a provider — see
@@ -42,6 +41,7 @@ const { ProviderSystem, EXEC_TIMEOUT_SLACK_MS } = await import('../src/systems/p
 const { createWorktree, listWorktrees, registeredWorktreeNames, runGit } = await import('../src/worktrees.ts');
 const { adoptProject, findSessionLocation } = await import('../src/projects.ts');
 const { updateSystem } = await import('../src/appSettings.ts');
+const { _setProbeLimitsForTest } = await import('../src/projectFacts.ts');
 const { disposeSystemHandles, isSystemRefusal } = await import('../src/systems/registry.ts');
 
 // A handle straight onto the non-answering provider, with no server and no
@@ -234,7 +234,10 @@ describe('a provider that accepts every operation and answers none', () => {
   //     project whose worktrees vanish is indistinguishable from one with none.
   test('the project row reports git facts as ABSENT, names the system, and still lists worktrees', async () => {
     await goMute();
-    const { status, body } = await api(baseUrl, 'GET', '/api/projects');
+    // The listing brings its own deadline, so the ceiling above is not what ends
+    // the wait here.
+    _setProbeLimitsForTest({ deadlineMs: CEILING_MS });
+    const { status, body } = await api(baseUrl, 'GET', '/api/projects').finally(() => _setProbeLimitsForTest());
     assert.equal(status, 200);
     const row = body.find(p => p.name === 'app');
     assert.ok(row, JSON.stringify(body));
