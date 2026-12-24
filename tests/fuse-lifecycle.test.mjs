@@ -3311,6 +3311,20 @@ describe('the clean verdict comes from namespace membership, not the recorded se
     assert.deepEqual(report.notes.filter(n => n.startsWith('could not unmount')), [`could not unmount ${stuck}, even lazily`]);
   });
 
+  // PINS: a lazy detach is a success, not a wedge — with every mount gone, one of
+  // them lazily, the verdict is clean and the run directory is reclaimed.
+  test('a teardown whose only irregularity is a lazy unmount is clean', async () => {
+    const { rundir, record } = await seedRun();
+    const stubborn = path.join(record.root, 'proc');
+    const driver = fakeDriver({
+      procs: liveBoth(), nsMounts: healthyMounts(record), conns: ['77'], devs: ownDev(record), lazyOnly: new Set([stubborn]),
+    });
+    const report = await runTeardown({ rundir, driver, scan: driver.scan, log: { warn() {} } });
+    assert.deepEqual(report.lazyUnmounted, [stubborn]);
+    assert.equal(report.wedged, false, report.notes.join(' | '));
+    assert.equal(report.removedRunDir, true);
+  });
+
   // T4 — PINS the abort-failed branch: the write to `abort` is refused. The
   // fixture has carried the knob for it since the beginning and no case set it.
   test('a refused abort is reported as abort-failed and does not stop the machine', async () => {

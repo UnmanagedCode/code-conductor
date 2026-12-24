@@ -92,9 +92,12 @@ export function passEnumerated(raw: string): boolean {
   return parseScan(raw).some(r => r.pid === canary);
 }
 
+// Without NODE_OPTIONS: a preload meant for cc could fail the pass or print into
+// its rows.
 function run(cmd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, { timeout: 60_000, maxBuffer: 16 << 20 },
+    const env = { ...process.env, NODE_OPTIONS: undefined };
+    const child = execFile(cmd, args, { env, timeout: 60_000, maxBuffer: 16 << 20 },
       (err, stdout) => resolve(err ? null : String(stdout)));
     child.on('error', () => resolve(null));
   });

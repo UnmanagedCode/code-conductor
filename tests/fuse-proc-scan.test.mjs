@@ -10,6 +10,7 @@
 // entries, and no value can forge a field or a row.
 // PINS (S4): a pass that cannot list its proc root exits non-zero, printing nothing.
 // PINS (S5): a pass over the real /proc enumerates itself with no external command.
+// PINS (S6): NODE_OPTIONS in cc's own environment reaches neither uid pass.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ import path from 'node:path';
 import { mkdtemp } from './tmpRegistry.mjs';
 import * as procScan from '../src/systems/fuse/procScan.ts';
 
-const { parseScan, passEnumerated } = procScan;
+const { parseScan, passEnumerated, realProcScan } = procScan;
 
 function pass(proc, env = process.env) {
   return new Promise((resolve) => {
@@ -110,4 +111,31 @@ describe('one pass of the /proc scan', () => {
     const { stdout, stderr } = await pass(undefined, { PATH: '/nonexistent' });
     assert.equal(passEnumerated(stdout), true, stderr);
   });
+});
+
+describe('the shipping scan under a hostile NODE_OPTIONS', () => {
+  const FORGED = '999999999\t1\tmnt:[forged]\t\t';
+  for (const [name, preload] of [
+    ['a preload that throws', 'throw new Error("hostile preload");'],
+    ['a preload that prints a row', `console.log(${JSON.stringify(FORGED)});`],
+  ]) {
+    test(`${name} reaches neither pass`, async () => {
+      const dir = await mkdtemp('cc-proc-scan-');
+      await fs.writeFile(path.join(dir, 'preload.cjs'), preload);
+      // Stands in for `sudo -n <cmd…>` and passes its whole environment on, so
+      // the privileged pass is not spared by a sudoers env_reset.
+      await fs.writeFile(path.join(dir, 'sudo'), '#!/bin/sh\nshift\nexec "$@"\n', { mode: 0o755 });
+      const saved = { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS };
+      let result;
+      try {
+        process.env.PATH = `${dir}:${saved.PATH}`;
+        process.env.NODE_OPTIONS = `--require ${path.join(dir, 'preload.cjs')}`;
+        result = await realProcScan();
+      } finally {
+        for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+      assert.equal(result.ok, true);
+      assert.equal(result.raw.includes(FORGED), false, 'the preload wrote into the row stream');
+    });
+  }
 });
