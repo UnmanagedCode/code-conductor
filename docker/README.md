@@ -216,13 +216,13 @@ Socket access is root-equivalent on the host either way; `CC_WITH_DOCKER=1` is t
 | `sudo -n true` — cc's **only** sudo requirement | `CC_WITH_SUDO` (default on) + an account for the uid |
 | `unshare`, `nsenter`, `setpriv` | `util-linux` |
 | `mount`, `umount` | `mount` (Debian splits these out of `util-linux`) |
-| `chroot`, `stat`, `rm` | `coreutils` |
+| `chroot`, `stat`, `rm`, `timeout` | `coreutils` |
 | `fusermount3` | `fuse3` |
 | `fusectl` in `/proc/filesystems` | **the host kernel** — not installable |
 | `gcc` | `gcc` (+ `libc6-dev`, for the union daemon's compile) |
 | `pkg-config --exists fuse3` | `pkg-config` + `libfuse3-dev` |
 
-Also needed but not probed: `awk`, `sed`, `tr`, `head`, `printf`, `readlink` — the namespace scan shells out to them, and a missing one yields an empty scan rather than an error.
+Also needed but not probed: `awk`, which the mount bootstrap and teardown's connection abort shell out to, plus `grep` and the other `coreutils`/`util-linux` tools `src/systems/fuse/bootstrap.sh` calls.
 
 **Two of those the image cannot provide.** `/dev/fuse` needs the device passthrough (the same flag chains it — the entrypoint warns at boot if the `-f` is missing), and `fusectl` is a property of the **host kernel**. A green build can therefore still refuse at spawn time on a host whose kernel lacks fusectl support.
 

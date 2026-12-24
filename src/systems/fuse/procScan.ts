@@ -37,6 +37,7 @@
 // must treat the namespace as non-empty.
 
 import { execFile } from 'node:child_process';
+import { parseProcStat } from './driver.ts';
 
 export interface ProcRow {
   pid: number;
@@ -56,39 +57,32 @@ export interface ScanResult {
   rows: ProcRow[];
 }
 
-// `withEnviron` is off by default because it is the expensive half — one extra
-// read per pid — and the common caller (the membership verdict) already has an
-// `nsMntId` to compare against. The intent-only path and the boot sweep's
-// backstop have no record to compare against, and turn it on.
-export interface ScanOptions { withEnviron?: boolean }
-
-// One pass over /proc. Emits `pid \t starttime \t nsMnt \t instanceId \t rundir`,
-// every field best-effort and empty where unreadable; the parser fails closed on
-// the ones a given caller needs.
-function scanScript(withEnviron: boolean): string {
-  return `
-for d in /proc/[0-9]*; do
-  st=$(awk '{ q = index($0, ")"); split(substr($0, q + 2), f, " "); print f[20] }' "$d/stat" 2>/dev/null)
-  [ -n "$st" ] || continue
-  ns=$(readlink "$d/ns/mnt" 2>/dev/null || echo "")
-  id=""; rd=""
-${withEnviron ? `  if [ -r "$d/environ" ]; then
-    id=$(tr '\\0' '\\n' < "$d/environ" 2>/dev/null | sed -n 's/^CC_FUSE_INSTANCE_ID=//p' | head -1)
-    rd=$(tr '\\0' '\\n' < "$d/environ" 2>/dev/null | sed -n 's/^CC_FUSE_RUNDIR=//p' | head -1)
-  fi` : ''}
-  printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "\${d#/proc/}" "$st" "$ns" "$id" "$rd"
-done
-printf 'canary\\t%s\\n' "$$"
-`;
+// One pass over `proc`. Runs in its own process AS SOURCE, so it may use only its
+// parameters and globals. A field that cannot be read is empty; one holding a tab
+// or newline would break the row, so it is dropped too.
+function scanPass(parseStat: typeof parseProcStat, proc: string): void {
+  const fs = process.getBuiltinModule('node:fs');
+  const read = (get: () => string): string => { try { return get(); } catch { return ''; } };
+  const out: string[] = [];
+  for (const pid of fs.readdirSync(proc).filter(n => /^\d+$/.test(n))) {
+    const start = parseStat(read(() => fs.readFileSync(`${proc}/${pid}/stat`, 'latin1')))?.starttime;
+    if (!start) continue;
+    const env = read(() => fs.readFileSync(`${proc}/${pid}/environ`, 'utf8')).split('\0');
+    const value = (key: string): string => env.find(e => e.startsWith(`${key}=`))?.slice(key.length + 1) ?? '';
+    out.push([pid, start, read(() => fs.readlinkSync(`${proc}/${pid}/ns/mnt`)), value('CC_FUSE_INSTANCE_ID'), value('CC_FUSE_RUNDIR')]
+      .map(f => /[\t\n]/.test(f) ? '' : f).join('\t'));
+  }
+  console.log([...out, `canary\t${process.pid}`].join('\n'));
 }
 
+export const scanPassArgs = (proc = '/proc'): string[] =>
+  ['-e', `(${scanPass})(${parseProcStat}, process.argv[1])`, proc];
+
 // THE CANARY. `ok` must mean "this pass enumerated", not "the command exited
-// 0". On a host missing `awk`, `sed` or `tr` every row is skipped by the
-// `[ -n "$st" ] || continue` guard, the shell still exits 0, and zero rows
-// would read as an empty namespace with everything in it still alive — the
-// same "clean because nothing was seen" that this ticket has produced five
-// times. The scanning shell is itself a process in /proc, so a pass that
-// cannot see its OWN pid saw nothing.
+// 0": a pass that died, was cut off or could not see /proc must never read as an
+// empty namespace with everything in it still alive. The scanning process is
+// itself in /proc and prints its own pid last, so a pass without that line, or
+// without a row for that pid, saw nothing it can vouch for.
 export function passEnumerated(raw: string): boolean {
   let canary: number | null = null;
   for (const line of raw.split('\n')) {
@@ -98,15 +92,18 @@ export function passEnumerated(raw: string): boolean {
   return parseScan(raw).some(r => r.pid === canary);
 }
 
+// Without NODE_OPTIONS: a preload meant for cc could fail the pass or print into
+// its rows.
 function run(cmd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, { timeout: 60_000, maxBuffer: 16 << 20 },
+    const env = { ...process.env, NODE_OPTIONS: undefined };
+    const child = execFile(cmd, args, { env, timeout: 60_000, maxBuffer: 16 << 20 },
       (err, stdout) => resolve(err ? null : String(stdout)));
     child.on('error', () => resolve(null));
   });
 }
 
-export type RawScan = (opts: ScanOptions) => Promise<{ ok: boolean; raw: string }>;
+export type RawScan = () => Promise<{ ok: boolean; raw: string }>;
 
 export type ScanRunner = (cmd: string, args: string[]) => Promise<string | null>;
 
@@ -117,11 +114,10 @@ export type ScanRunner = (cmd: string, args: string[]) => Promise<string | null>
 // verdict fail closed, and every injected `RawScan` double replaces it wholesale
 // — leaving the one line that implements the requirement unobservable.
 export function makeProcScan(runner: ScanRunner): RawScan {
-  return async ({ withEnviron = false } = {}) => {
-    const script = scanScript(withEnviron);
+  return async () => {
     const [own, root] = await Promise.all([
-      runner('/bin/sh', ['-c', script]),
-      runner('sudo', ['-n', '/bin/sh', '-c', script]),
+      runner(process.execPath, scanPassArgs()),
+      runner('sudo', ['-n', process.execPath, ...scanPassArgs()]),
     ]);
     // BOTH passes must have enumerated. Exiting 0 is not enough (the canary),
     // and a missing half is a blind spot rather than an empty result.
@@ -152,8 +148,8 @@ export function parseScan(raw: string): ProcRow[] {
   return [...byPid.values()].sort((a, b) => a.pid - b.pid);
 }
 
-export async function scanProcesses(opts: ScanOptions = {}, scan: RawScan = realProcScan): Promise<ScanResult> {
-  const { ok, raw } = await scan(opts);
+export async function scanProcesses(scan: RawScan = realProcScan): Promise<ScanResult> {
+  const { ok, raw } = await scan();
   return { ok, rows: parseScan(raw) };
 }
 

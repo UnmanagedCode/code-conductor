@@ -33,13 +33,11 @@ export async function reclaimProcess(
   row: ProcRow, rundir: string, driver: MountDriver,
 ): Promise<OrphanReclaim> {
   const res: OrphanReclaim = { instanceId: row.instanceId, pid: row.pid, unmounted: [], killed: false };
-  for (const mp of ((await driver.readMounts(row.pid)) ?? [])
+  const targets = ((await driver.readMounts(row.pid)) ?? [])
     .filter(mp => mp === rundir || mp.startsWith(rundir + '/'))
-    .sort((a, b) => b.length - a.length)) {
-    if (await driver.umountIn(row.pid, mp, { lazy: false }) || await driver.umountIn(row.pid, mp, { lazy: true })) {
-      res.unmounted.push(mp);
-    }
-  }
+    .sort((a, b) => b.length - a.length);
+  const results = await driver.umountIn(row.pid, targets);
+  res.unmounted = targets.filter((_, i) => results[i] !== 'failed');
   const stat = await driver.readProcStat(row.pid);
   if (!stat) { res.note = 'gone before it could be signalled'; return res; }
   if (stat.starttime !== row.starttime) { res.note = 'pid recycled since the scan — NOT signalled'; return res; }
@@ -66,7 +64,7 @@ export async function reclaimOrphanProcesses(
   const driver = opts.driver ?? realMountDriver;
   const log = opts.log ?? console;
   const keep = new Set(opts.liveIds ?? []);
-  const { ok, rows } = await scanProcesses({ withEnviron: true }, opts.scan);
+  const { ok, rows } = await scanProcesses(opts.scan);
   const out: OrphanSweepResult = { enumerated: ok, reclaimed: [] };
   if (!ok) {
     log.warn('cc-fuse sweep: the process scan could not run — an empty orphan set proves nothing here');

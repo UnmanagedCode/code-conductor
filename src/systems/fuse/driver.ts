@@ -37,6 +37,17 @@ export const ABORT_OWN_CONNECTION_SH = `awk -v p="$3" -v m="$2" '$5 == p { d = $
 [ -e "$1/$2/abort" ] || exit 4
 printf 1 > "$1/$2/abort"`;
 
+export type UmountResult = 'plain' | 'lazy' | 'failed';
+
+// Each of "$@" in order: a plain unmount, else a lazy one, one result line per
+// path. Per path, so a busy child is detached before its parent is tried, and
+// each try keeps its own 10 s.
+export const UMOUNT_EACH_SH = `for mp; do
+  if timeout 10 umount "$mp"; then echo plain
+  elif timeout 10 umount -l "$mp"; then echo lazy
+  else echo failed; fi
+done`;
+
 export interface MountDriver {
   // Mountpoints listed in /proc/<pid>/mounts, in file order. Null when the pid
   // is gone. NEVER `mountpoint -q`: it stat()s the path and reports "not
@@ -45,8 +56,9 @@ export interface MountDriver {
   readProcStat(pid: number): Promise<ProcStat | null>;
   // The thread ids in /proc/<pid>/task. Null when the pid is gone.
   readTaskDir(pid: number): Promise<string[] | null>;
-  // `nsenter --mount=/proc/<nsPid>/ns/mnt -- umount [-l] <mp>`, as root.
-  umountIn(nsPid: number, mountpoint: string, opts: { lazy: boolean }): Promise<boolean>;
+  // UMOUNT_EACH_SH over `mountpoints`, as root, inside the namespace: one result
+  // per path, in the given order.
+  umountIn(nsPid: number, mountpoints: readonly string[]): Promise<UmountResult[]>;
   // `echo 1 > <fusectl>/<minor>/abort`, as root, inside the namespace — but
   // ONLY while `root` is attached in that namespace on connection `minor`,
   // checked in the same root shell as the write (ABORT_OWN_CONNECTION_SH).
@@ -54,8 +66,6 @@ export interface MountDriver {
   // owner, and once this session's superblock is gone its minor is any other
   // session's to reuse.
   abortOwnConnection(nsPid: number, fusectl: string, minor: string, root: string): Promise<AbortOwnResult>;
-  // The connection minors listed under <fusectl> inside the namespace.
-  listConnections(nsPid: number, fusectl: string): Promise<string[]>;
   // `privileged` routes through sudo, for the root-owned daemon; the worker has
   // had privilege dropped back to cc's own uid and is signalled directly.
   signal(pid: number, sig: 'SIGTERM' | 'SIGKILL', opts: { privileged: boolean }): Promise<void>;
@@ -102,10 +112,13 @@ export function runStatus(cmd: string, args: string[], timeoutMs: number): Promi
   });
 }
 
-function capture(cmd: string, args: string[], timeoutMs: number): Promise<string | null> {
+export type OutputRunner = (cmd: string, args: string[], timeoutMs: number) => Promise<string>;
+
+// Whatever stdout arrived, even from a command that failed or was killed: the
+// caller decides what a missing line means.
+export function capture(cmd: string, args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 1 << 20 }, (err, stdout) => resolve(err ? null : String(stdout)));
-    child.on('error', () => resolve(null));
+    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 1 << 20 }, (_err, stdout) => resolve(String(stdout)));
   });
 }
 
@@ -135,11 +148,13 @@ export function pidIsAlive(pid: number, kill: (p: number, sig: number) => void =
   catch (e) { return (e as NodeJS.ErrnoException)?.code !== 'ESRCH'; }
 }
 
-// `exec` is the runner the abort path's one command goes through. Injectable so
-// a test can run the shipping argv — the ownership-checked script, its
-// positionals and the exit mapping — against files standing in for a
-// namespace's mountinfo and fusectl, with no sudo.
-export function createRealMountDriver({ exec = runStatus }: { exec?: StatusRunner } = {}): MountDriver {
+// `exec` is the runner the abort path's one command goes through, `output` the
+// unmount path's. Injectable so a test can run the shipping argv — each script,
+// its positionals and the mapping of its result — with no sudo, against files
+// standing in for a namespace's mountinfo and fusectl, or a stub `umount`.
+export function createRealMountDriver(
+  { exec = runStatus, output = capture }: { exec?: StatusRunner; output?: OutputRunner } = {},
+): MountDriver {
   return {
     async readMounts(pid) {
       let raw: string;
@@ -155,11 +170,11 @@ export function createRealMountDriver({ exec = runStatus }: { exec?: StatusRunne
       try { return await fsp.readdir(`/proc/${pid}/task`); }
       catch { return null; }
     },
-    umountIn(nsPid, mountpoint, { lazy }) {
-      const args = ['-n', 'nsenter', `--mount=/proc/${nsPid}/ns/mnt`, '--', 'umount'];
-      if (lazy) args.push('-l');
-      args.push(mountpoint);
-      return run('sudo', args, 10_000);
+    async umountIn(nsPid, mountpoints) {
+      if (!mountpoints.length) return [];
+      const lines = (await output('sudo', ['-n', 'nsenter', `--mount=/proc/${nsPid}/ns/mnt`, '--',
+        '/bin/sh', '-c', UMOUNT_EACH_SH, 'sh', ...mountpoints], 20_000 * mountpoints.length)).split('\n');
+      return mountpoints.map((_, i) => lines[i] === 'plain' || lines[i] === 'lazy' ? lines[i] : 'failed');
     },
     async abortOwnConnection(nsPid, fusectl, minor, root) {
       // The write is done by a shell inside the namespace: fusectl's `abort` is a
@@ -167,11 +182,6 @@ export function createRealMountDriver({ exec = runStatus }: { exec?: StatusRunne
       const status = await exec('sudo', ['-n', 'nsenter', `--mount=/proc/${nsPid}/ns/mnt`, '--',
         '/bin/sh', '-c', ABORT_OWN_CONNECTION_SH, 'sh', fusectl, minor, root, '/proc/self/mountinfo'], 10_000);
       return status === 0 ? 'aborted' : status === 3 ? 'not-mounted' : status === 4 ? 'no-entry' : 'failed';
-    },
-    async listConnections(nsPid, fusectl) {
-      const out = await capture('sudo', ['-n', 'nsenter', `--mount=/proc/${nsPid}/ns/mnt`, '--',
-        '/bin/sh', '-c', 'ls "$1" 2>/dev/null || true', 'sh', fusectl], 10_000);
-      return (out ?? '').split('\n').map(s => s.trim()).filter(Boolean);
     },
     async signal(pid, sig, { privileged }) {
       if (privileged) { await run('sudo', ['-n', 'kill', `-${sig.slice(3)}`, String(pid)], 10_000); return; }
