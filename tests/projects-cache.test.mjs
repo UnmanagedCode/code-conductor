@@ -469,6 +469,22 @@ describe('a measurement that misses its deadline', () => {
     assert.deepEqual([behindOf(got), got.value.notRefreshed], [0, 'did not arrive']);
   });
 
+  // PINS: a registration change reaches the reads already waiting: when their
+  // renewed measurement misses, they do not fall back on the earlier facts.
+  test('a read waiting when its project is forgotten is not answered with the earlier facts', async (t) => {
+    const r = rig(t);
+    await r.seeded();
+    r.cache.invalidate('p');
+    const waiting = r.read();
+    await drain();
+    r.cache.forget('p');
+    await drain();
+    assert.deepEqual([waiting.done, r.runs.length], [false, 3], 'measured again from after the change');
+    r.runs[2].miss('did not arrive');
+    await drain();
+    assert.deepEqual([waiting.value.facts.systemUnreachable, waiting.value.facts.isGitRepo, waiting.value.notRefreshed], ['did not arrive', undefined, null]);
+  });
+
   // PINS: a read's own wait is bounded however often its project changes.
   test('repeated invalidations do not extend a read past its deadline', async (t) => {
     const r = rig(t);

@@ -328,6 +328,25 @@ describe('the projects hint on the local system', () => {
     assert.equal(status, 409);
   });
 
+  // PINS: an edited selection is in the next read though the cache is warm.
+  test('a conventions edit shows in the next read of a warm listing', async () => {
+    const { path: dir } = await createProject('conv');
+    const shown = async () => {
+      const { mode, slugs } = (await rowOf(baseUrl, 'conv')).conventions;
+      return { mode, slugs };
+    };
+    await withWarmCache(async () => {
+      const unset = { mode: 'unset', slugs: undefined };
+      assert.deepEqual(await shown(), unset);
+      await fs.writeFile(path.join(dir, 'CONVENTIONS.md'), '<!-- cc:conventions :none -->\n');
+      assert.deepEqual(await shown(), unset, 'control: the cache is serving');
+      const selection = { mode: 'selected', slugs: ['design-guidelines'] };
+      const edit = await api(baseUrl, 'PUT', '/api/projects/conv/conventions', { selection, expected: { mode: 'none' } });
+      assert.equal(edit.status, 200, JSON.stringify(edit.body));
+      assert.deepEqual(await shown(), selection);
+    });
+  });
+
   test('a project custom-convention add regenerates every project and sends exactly one frame', async () => {
     await api(baseUrl, 'POST', '/api/projects', { name: 'sweep-a' });
     await api(baseUrl, 'POST', '/api/projects', { name: 'sweep-b' });

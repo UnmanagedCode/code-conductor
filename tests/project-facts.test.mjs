@@ -410,4 +410,36 @@ describe('the deadline and the pool', () => {
       assert.deepEqual(ran.sort(), names.sort());
     });
   });
+
+  // PINS: abandoning queued probes, more of them than there are slots, costs the
+  // pool nothing: once the busy ones end, exactly a full pool runs at once again.
+  test('probes aborted in the queue leave the pool at full capacity', async () => {
+    const size = projectFacts.PROBE_POOL_SIZE;
+    await repoProject('p');
+    const start = (n, signal) => Array.from({ length: n }, () => facts('p', signal));
+    let started = 0;
+    let open;
+    let gate;
+    const hold = () => { started = 0; gate = new Promise((r) => { open = r; }); };
+    hold();
+    await withExec(localSystem(), async (run) => { started++; await gate; return run(); }, async () => {
+      try {
+        const busy = start(size);
+        await waitFor(() => started === size);
+        const ctl = new AbortController();
+        const abandoned = start(size + 1, ctl.signal);
+        await waitFor(() => projectFacts._queuedProbes() === size + 1);
+        ctl.abort();
+        for (const m of await Promise.all(abandoned)) assert.equal(typeof m.missed, 'string');
+        open();
+        await Promise.all(busy);
+
+        hold();
+        const next = start(size + 1);
+        await waitFor(() => started === size && projectFacts._queuedProbes() === 1);
+        open();
+        for (const m of await Promise.all(next)) assert.equal(m.facts?.isGitRepo, true, JSON.stringify(m));
+      } finally { open(); }
+    });
+  });
 });
