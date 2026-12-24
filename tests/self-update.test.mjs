@@ -440,6 +440,39 @@ test('applySelfUpdate: the registered checkout is announced as changed exactly w
   }
 });
 
+// PINS: a pull that set cc's generated files aside and wrote them back is one
+// change when it moved a ref, refused or not, and no change when it moved none.
+test('applySelfUpdate: regenerating the convention files around a pull announces nothing of its own', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  const seen = [];
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    await ensureProjectConventionsMd('cc-self');
+    onProjectsChanged((projects) => { seen.push([...projects]); });
+    const pull = async () => {
+      const [held, notes] = [await snapshot(r.clone), []];
+      seen.length = 0;
+      const failed = await applySelfUpdate({ repoRoot: r.clone, npmCmd: 'true', onChunk: (...a) => { notes.push(JSON.stringify(a)); } }).then(() => null, (e) => e);
+      assert.match(notes.join(''), /regenerated CONVENTIONS\.md/, 'premise: the files were set aside and written back');
+      assert.deepEqual(await snapshot(r.clone), held);
+      return failed;
+    };
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [], 'already up to date');
+    await r.pushUpstream('v2', { 'server.txt': 'v2' });
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [['cc-self']], 'one for the pull');
+    await git(r.clone, 'commit', '-q', '--allow-empty', '-m', 'local');
+    await r.pushUpstream('v3', { 'server.txt': 'v3' });
+    assert.equal((await pull())?.statusCode, 502, 'diverged');
+    assert.deepEqual(seen, [['cc-self']], 'one for the refused pull');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
 // INVARIANT: an untracked CLAUDE.local.md that is exactly cc's own write is
 // proven discardable, so an upstream that adds that path still pulls; after the
 // pull the import is regenerated into whatever the checkout now holds.

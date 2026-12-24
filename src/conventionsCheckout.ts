@@ -48,7 +48,9 @@ interface Dirt {
 // Run `run` (the pull, which throws on failure) past cc's generated files in
 // `dir`, the tree of registered project `project`. `project: null` means cc
 // never writes into this tree, so `run` goes ahead untouched. `note` receives
-// progress lines for the caller's pull phase.
+// progress lines for the caller's pull phase. The project is announced as
+// changed once, when a ref moved: setting cc's files aside and writing them back
+// keeps the selection, the one thing the listing reads from them.
 export async function pullPastGeneratedConventions<T>({ system, dir, project, note, run }: {
   system: System;
   dir: string;
@@ -189,7 +191,7 @@ async function mustGit(system: System, dir: string, args: string[]): Promise<{ s
 // Never throws: the error text, or null on success.
 async function regenerate(project: string, note?: (text: string) => void): Promise<string | null> {
   try {
-    const r = await ensureProjectConventionsMd(project, { log: console });
+    const r = await ensureProjectConventionsMd(project, { log: console, announce: false });
     if ('regenerated' in r) note?.('[regenerated CONVENTIONS.md]\n');
     else if (r.skipped === 'catalog-degraded') note?.('[CONVENTIONS.md left as upstream: catalog degraded]\n');
     else note?.('[CONVENTIONS.md not regenerated: project not found]\n');

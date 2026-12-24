@@ -9,26 +9,31 @@
 // projects' cached facts and sends one `{t:'projects'}` frame to every client.
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-type Scope = { changed: boolean; projects: Set<string> };
-type Listener = (projects: ReadonlySet<string>) => void;
+type Scope = { changed: boolean; projects: Set<string>; reregistered: Set<string> };
+type Listener = (projects: ReadonlySet<string>, reregistered: ReadonlySet<string>) => void;
 
 const scope = new AsyncLocalStorage<Scope>();
 const listeners: Listener[] = [];
 
-function signal(projects: ReadonlySet<string>): void {
-  for (const fn of listeners) fn(projects);
+const emptyScope = (): Scope => ({ changed: false, projects: new Set(), reregistered: new Set() });
+
+function signal({ projects, reregistered }: Scope): void {
+  for (const fn of listeners) fn(projects, reregistered);
 }
 
 /**
  * A change to the project list has landed. `project` is the one whose measured
  * facts (src/projectFacts.ts) no longer hold; leave it out for a change that
- * touches no project's tree, such as a workspace.
+ * touches no project's tree, such as a workspace. `reregistered` says its
+ * registration was written or removed, so the name may stand for another tree.
  */
-export function markProjectsChanged(project?: string): void {
-  const s = scope.getStore();
-  if (!s) return signal(new Set(project === undefined ? [] : [project]));
+export function markProjectsChanged(project?: string, { reregistered = false }: { reregistered?: boolean } = {}): void {
+  const outer = scope.getStore();
+  const s = outer ?? emptyScope();
   s.changed = true;
   if (project !== undefined) s.projects.add(project);
+  if (project !== undefined && reregistered) s.reregistered.add(project);
+  if (!outer) signal(s);
 }
 
 /**
@@ -41,15 +46,15 @@ export function markProjectsChanged(project?: string): void {
  */
 export async function projectsOperation<T>(fn: () => Promise<T>): Promise<T> {
   if (scope.getStore()) return fn();
-  const s: Scope = { changed: false, projects: new Set() };
+  const s = emptyScope();
   try {
     return await scope.run(s, fn);
   } finally {
-    if (s.changed) signal(s.projects);
+    if (s.changed) signal(s);
   }
 }
 
-/** Calls `fn` on every signal, with the projects whose facts no longer hold. */
+/** Calls `fn` on every signal, with the projects whose facts no longer hold and those of them that were re-registered. */
 export function onProjectsChanged(fn: Listener): void {
   listeners.push(fn);
 }

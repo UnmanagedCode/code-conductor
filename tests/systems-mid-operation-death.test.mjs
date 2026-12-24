@@ -855,34 +855,34 @@ describe('a system that dies mid-operation', () => {
     assert.doesNotMatch(err.message, /left behind|was not deleted/, err.message);
   });
 
-  // PINS: a DELETE drops the project's cached facts on the MUTATING throw
-  // path. A refusal at the branch delete comes after the directory is gone and
-  // the store entry dropped, so an `invalidate()` reached on the success path
-  // alone left the cached row listing a worktree that no longer exists — a
-  // client re-fetching on the 502 got it back, and a 404 for clicking it
-  // (card 2026-0308 §G10, superseding §1.5's harmless ruling).
-  test('the DELETE route does not serve a removed worktree from a stale cached row', async () => {
-    // The harness pins the projects cache to TTL 0 (tests/helpers.mjs), where a
-    // completed result is never served back at all — so this restores a TTL, or
-    // the assertion below would hold whether or not the route invalidates. The
-    // magnitude is deliberately far above the production 2 s
-    // (`src/projectsCache.ts`): it has only to outlast this test's own steps, so
-    // that the sole thing which can empty the row is an invalidation and not an
-    // expiry, and no wall clock is being raced.
+  // PINS: a DELETE drops the project's cached facts on the MUTATING throw path:
+  // a refusal at the branch delete comes after the directory is gone and the
+  // store entry dropped. The registrations are read from the store on every
+  // request, so what shows it is a git fact — a commit on another worktree, made
+  // with git alone.
+  test('a DELETE that failed at the branch delete still has the project measured again', async () => {
+    const other = await createWorktree('app', { name: 'other' });
+    // Before the cache is warm: changing the provider command drops the facts by
+    // itself.
+    await dieAtBranchDelete();
+    // A lifetime this test's own steps cannot outlast, so only an invalidation
+    // can empty the entry.
     resetProjectsCache(60_000);
     try {
-      const warm = await api(baseUrl, 'GET', '/api/projects');
-      assert.deepEqual(warm.body.find(p => p.name === 'app').worktrees.map(w => w.worktreeName),
-        [wt.worktreeName], 'the entry is cached with the worktree listed');
+      const listed = async () => {
+        const row = (await api(baseUrl, 'GET', '/api/projects')).body.find(p => p.name === 'app');
+        return { unreachable: row.systemUnreachable, ahead: Object.fromEntries(row.worktrees.map(w => [w.worktreeName, w.mergeStatus.ahead])) };
+      };
+      const warm = await listed();
+      assert.deepEqual(warm, { unreachable: null, ahead: { [wt.worktreeName]: warm.ahead[wt.worktreeName], [other.worktreeName]: 0 } });
+      await git(other.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'behind cc\'s back');
+      assert.deepEqual(await listed(), warm, 'control: the cache is serving');
 
-      await dieAtBranchDelete();
       const del = await api(baseUrl, 'DELETE', `/api/projects/app/worktrees/${wt.worktreeName}?force=1`);
       assert.equal(del.status, 502, JSON.stringify(del.body));
-      await heal();
-
-      const after = await api(baseUrl, 'GET', '/api/projects');
-      assert.deepEqual(after.body.find(p => p.name === 'app').worktrees.map(w => w.worktreeName),
-        [], 'the row was recomputed, not served from the entry cached before the removal');
+      // A new connection to the same provider, with nothing announced.
+      disposeSystemHandles();
+      assert.deepEqual(await listed(), { unreachable: null, ahead: { [other.worktreeName]: 1 } });
     } finally {
       resetProjectsCache(0);
     }

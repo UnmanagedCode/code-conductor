@@ -308,7 +308,8 @@ export async function writeProjectRecord(
   const onDisk: Record<string, unknown> = { ...(workspace ? { workspace } : {}), location };
   await writeFileAtomic(recordFile(name), JSON.stringify(onDisk, null, 2) + '\n');
   // Only a placement decides what the project's tree answers; a workspace does not.
-  markProjectsChanged(patch.location ? name : undefined);
+  if (patch.location) markProjectsChanged(name, { reregistered: true });
+  else markProjectsChanged();
   return next;
 }
 

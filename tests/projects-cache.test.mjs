@@ -188,6 +188,45 @@ describe('when a read waits', () => {
     });
   }
 
+  // PINS: a project has one placement at a time. One that went elsewhere and came
+  // back is unknown there again: a miss does not bring back what was measured
+  // before it left.
+  test('a project that moved away and back is not answered with what was measured before', async (t) => {
+    const r = rig(t);
+    await r.seeded(upstreamAt(5));
+    r.read({ ...P, path: '/srv/elsewhere' });
+    await drain();
+    r.runs[1].land(upstreamAt(6));
+    await drain();
+    r.cache.invalidate('p');
+    const back = r.read();
+    await drain();
+    assert.equal(back.done, false);
+    r.runs[2].miss('did not arrive');
+    await drain();
+    assert.deepEqual([back.value.facts.systemUnreachable, back.value.facts.isGitRepo, back.value.notRefreshed], ['did not arrive', undefined, null]);
+  });
+
+  // PINS: a measurement of the old placement still running when the project is
+  // read at its new one answers nobody there, and is not announced.
+  test('a measurement of the old placement never lands in the new one', async (t) => {
+    const r = rig(t);
+    await r.seeded(upstreamAt(0));
+    r.read();
+    await drain();
+    const there = r.read({ ...P, path: '/srv/elsewhere' });
+    await drain();
+    r.runs[1].land(upstreamAt(5));
+    await drain();
+    assert.deepEqual([there.done, r.frames], [false, 0]);
+    r.runs[2].land(upstreamAt(6));
+    await drain();
+    assert.equal(behindOf(there), 6);
+    const again = r.read({ ...P, path: '/srv/elsewhere' });
+    await drain();
+    assert.deepEqual([behindOf(again), r.runs.length, r.frames], [6, 3, 0]);
+  });
+
   // PINS: with no lifetime every read waits for live data.
   test('a zero lifetime never serves what is known', async (t) => {
     const r = rig(t, { ttlMs: 0 });

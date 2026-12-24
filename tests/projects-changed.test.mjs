@@ -16,6 +16,7 @@ import { createProject, addWorkspace } from '../src/projects.ts';
 import { createWorktree, mergeWorktreeIntoParent, removeWorktree, syncWorktree } from '../src/worktrees.ts';
 import { addSystem, updateSystem } from '../src/appSettings.ts';
 import { _resetForTest as resetProjectsCache } from '../src/projectsCache.ts';
+import { measureProjectFacts } from '../src/projectFacts.ts';
 import { disposeSystemHandles, localSystem } from '../src/systems/registry.ts';
 
 let rpcId = 1;
@@ -81,6 +82,19 @@ async function withWarmCache(body) {
   resetProjectsCache(60_000);
   try { return await body(); } finally { resetProjectsCache(0); }
 }
+
+/**
+ * Run `body(miss)` with a warm cache whose measurements are real until `miss()`,
+ * and from then on all miss their deadline.
+ */
+async function withMissableCache(body) {
+  let missing = false;
+  resetProjectsCache(60_000, async (p, opts) => (missing ? { missed: 'did not arrive' } : measureProjectFacts(p, opts)));
+  try { return await body(() => { missing = true; }); } finally { resetProjectsCache(0); }
+}
+/** What a row says about its git facts. */
+const factsOf = ({ isGitRepo, systemUnreachable, notRefreshed }) => ({ isGitRepo, systemUnreachable, notRefreshed });
+const NOTHING_KNOWN = { isGitRepo: undefined, systemUnreachable: 'did not arrive', notRefreshed: null };
 
 /** Run `body` with `answer(run, argv)` standing in for every git command whose args include `words`. */
 async function withGit(words, answer, body) {
@@ -528,6 +542,23 @@ describe('a git change cc made shows in the next read of a warm listing', () => 
       assert.equal((await rowOf(baseUrl, 'p')).isGitRepo, false);
     });
   });
+
+  // PINS: facts die with the registration. A project created again under a
+  // deleted name, at the same path, is unknown: a miss does not answer with the
+  // deleted one's facts, where a project that only changed keeps its own, labelled.
+  test('a project recreated at the same path is not answered with the deleted one\'s facts on a miss', async () => {
+    const dir = parent();
+    await withMissableCache(async (miss) => {
+      assert.equal((await rowOf(baseUrl, 'p')).isGitRepo, true);
+      miss();
+      await createWorktree('p', { name: 'w' });
+      assert.deepEqual(factsOf(await rowOf(baseUrl, 'p')), { isGitRepo: true, systemUnreachable: null, notRefreshed: 'did not arrive' }, 'control: a changed project keeps them');
+      assert.equal((await api(baseUrl, 'DELETE', '/api/projects/p')).status, 200);
+      await fs.mkdir(dir, { recursive: true });
+      assert.equal((await api(baseUrl, 'POST', '/api/projects/external', { name: 'p', path: dir })).body.ok, true);
+      assert.deepEqual(factsOf(await rowOf(baseUrl, 'p')), NOTHING_KNOWN);
+    });
+  });
 });
 
 describe('the projects hint for a target change', () => {
@@ -579,6 +610,18 @@ describe('the projects hint for a target change', () => {
       assert.equal((await rowOf(baseUrl, 'app')).isGitRepo, true, 'control: the cache is serving');
       assert.equal((await api(baseUrl, 'PUT', '/api/projects/app/remote', { remoteId: 'b' })).status, 200);
       assert.equal((await rowOf(baseUrl, 'app')).isGitRepo, false);
+    });
+  });
+
+  // PINS: a target changed and changed back, with no read between, leaves nothing
+  // known: a miss does not answer with what was measured before the move.
+  test('a project retargeted there and back is not answered with its earlier facts on a miss', async () => {
+    await api(baseUrl, 'POST', '/api/projects', { name: 'app', system: remote.id, remoteId: 'a', systemPath: path.join(sandbox, 'app') });
+    await withMissableCache(async (miss) => {
+      assert.equal((await rowOf(baseUrl, 'app')).isGitRepo, true);
+      miss();
+      for (const remoteId of ['b', 'a']) assert.equal((await api(baseUrl, 'PUT', '/api/projects/app/remote', { remoteId })).status, 200);
+      assert.deepEqual(factsOf(await rowOf(baseUrl, 'app')), NOTHING_KNOWN);
     });
   });
 

@@ -491,7 +491,7 @@ export async function removeProjectStoreDir(name: string): Promise<void> {
   forgetWorktreeLandings(name);
   try { await fs.rm(projectStoreDir(name), { recursive: true, force: true }); }
   catch { /* best-effort */ }
-  markProjectsChanged(name);
+  markProjectsChanged(name, { reregistered: true });
 }
 
 // Is `inner` the same directory as `outer`, or inside it? Decided with

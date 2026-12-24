@@ -17,7 +17,7 @@
 
 import { WebSocket } from 'ws';
 import type { WebSocketServer } from 'ws';
-import { invalidate, onFactsOutdated } from './projectsCache.ts';
+import { forget, invalidate, onFactsOutdated } from './projectsCache.ts';
 import { onProjectsChanged } from './projectsChanged.ts';
 import { onTopicsChanged } from './topics.ts';
 import { PLAYBOOK_ENFORCEMENT_MODES, isPlaybookEnforcement } from './playbooks.ts';
@@ -121,8 +121,8 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
   // project's refs, from any surface (src/projectsChanged.ts). Dropping the
   // named projects' cached facts comes first, so the read a frame causes cannot
   // be answered from them.
-  onProjectsChanged((projects) => {
-    for (const name of projects) invalidate(name);
+  onProjectsChanged((projects, reregistered) => {
+    for (const name of projects) (reregistered.has(name) ? forget : invalidate)(name);
     broadcastAll(JSON.stringify({ t: 'projects' } satisfies ProjectsHintFrame));
   });
 

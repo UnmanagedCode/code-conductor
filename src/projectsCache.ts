@@ -40,7 +40,8 @@ interface Attempt {
 }
 
 interface Entry {
-  name: string;
+  // Where the project was when `facts` were measured.
+  placement: string;
   facts: ProjectFacts | null;
   // Why the last attempt established nothing, or null when it did.
   missed: string | null;
@@ -53,6 +54,7 @@ interface Entry {
 export interface FactsCache {
   read(p: Measurable): Promise<FactsView>;
   invalidate(name: string): void;
+  forget(name: string): void;
   clear(): void;
 }
 
@@ -75,14 +77,18 @@ function visible({ facts, notRefreshed }: FactsView): unknown {
 const sameView = (a: FactsView, b: FactsView): boolean => isDeepStrictEqual(visible(a), visible(b));
 
 export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheOptions): FactsCache {
-  // Keyed on the project AND where it is: facts measured in one place say
-  // nothing about another.
+  // One per project name. Facts measured in one place say nothing about another,
+  // so a project read somewhere else starts a new entry. The replaced one still
+  // answers the reads already waiting on it, and nothing else.
   const entries = new Map<string, Entry>();
 
   function entryOf(p: Measurable): Entry {
-    const key = JSON.stringify([p.name, p.system, p.remoteId, p.path]);
-    let e = entries.get(key);
-    if (!e) entries.set(key, e = { name: p.name, facts: null, missed: null, endedAt: 0, required: true, attempt: null });
+    const placement = JSON.stringify([p.system, p.remoteId, p.path]);
+    let e = entries.get(p.name);
+    if (e?.placement !== placement) {
+      e = { placement, facts: null, missed: null, endedAt: 0, required: true, attempt: null };
+      entries.set(p.name, e);
+    }
     return e;
   }
 
@@ -110,7 +116,7 @@ export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheO
       const outdated = a.views.some(v => !sameView(v, now));
       if (outdated) a.views = [];
       settle();
-      if (outdated) onOutdated();
+      if (outdated && entries.get(p.name) === e) onOutdated();
     };
     const a: Attempt = {
       ctl: new AbortController(), views: [], settled, settle,
@@ -128,7 +134,8 @@ export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheO
     return a;
   }
 
-  function drop(e: Entry): void {
+  function drop(e: Entry | undefined): void {
+    if (!e) return;
     const a = e.attempt;
     e.required = true;
     e.attempt = null;
@@ -158,7 +165,15 @@ export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheO
     // The project changed: the next read waits for a measurement that starts
     // from here, and one already running is given up and never lands.
     invalidate(name) {
-      for (const e of entries.values()) if (e.name === name) drop(e);
+      drop(entries.get(name));
+    },
+
+    // The registration was written or removed: the name may stand for another
+    // project now, so not even a missed deadline is answered with earlier facts.
+    forget(name) {
+      const e = entries.get(name);
+      drop(e);
+      if (e) Object.assign(e, { facts: null, missed: null });
     },
 
     clear() {
@@ -181,6 +196,8 @@ let cache = production(PRODUCTION_TTL_MS, measureProjectFacts);
 export const readProjectFacts = (p: Measurable): Promise<FactsView> => cache.read(p);
 
 export const invalidate = (name: string): void => cache.invalidate(name);
+
+export const forget = (name: string): void => cache.forget(name);
 
 /** Calls `fn` whenever a measurement landed that outdates an answer already given. */
 export function onFactsOutdated(fn: () => void): void {
