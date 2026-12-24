@@ -5,7 +5,6 @@ import {
 import {
   getWorktreeDiff, getWorktreeFileDiff, getCommitDiff, getCommitFileDiff, getProjectUncommittedDiff, getProjectUncommittedFileDiff,
 } from '../gitDiff.ts';
-import { invalidate } from '../projectsCache.ts';
 import type { InstanceLike, InstanceManagerLike } from '../instanceTypes.ts';
 import { httpError } from '../httpError.ts';
 import { jsonBody } from './shared.ts';
@@ -122,7 +121,6 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
     try {
       const wt = await requireWorktree(req.params.name, req.params.wt);
       const result = await syncWorktree(req.params.name, wt.worktreeName);
-      invalidate(req.params.name);
       res.json(result);
     } catch (e) { next(e); }
   });
@@ -140,7 +138,7 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
       const wt = await requireWorktree(req.params.name, req.params.wt);
       // The behind-guard lives inside mergeWorktreeIntoParent (shared with the
       // MCP handler); map its typed refusal to this surface's exact wording
-      // + status (HTTP 200, no cache invalidation — nothing changed).
+      // + status (HTTP 200).
       const allowDirty = jsonBody(req).allowDirty === true;
       const result = await mergeWorktreeIntoParent(req.params.name, wt.worktreeName, { allowDirty });
       if (result.ok === false && result.code === 'WORKTREE_BEHIND') {
@@ -150,7 +148,6 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
         });
         return;
       }
-      invalidate(req.params.name);
       res.json(result);
     } catch (e) { next(e); }
   });
@@ -163,7 +160,6 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
       const locked = jsonBody(req).locked;
       if (typeof locked !== 'boolean') throw httpError(400, 'locked must be a boolean');
       const result = await setWorktreeLock(req.params.name, req.params.wt, locked);
-      invalidate(req.params.name);
       res.json({ ok: true, ...result });
     } catch (e) { next(e); }
   });
@@ -195,17 +191,6 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
           await Promise.all(running.map(i => i.kill({ graceMs: 300, actor: { type: 'human' } }).catch(() => {})));
         }
       }
-      // INVALIDATE ON THE THROW PATH TOO, because the removal MUTATES before it
-      // can throw: `git worktree remove` succeeds, the store entry is dropped,
-      // and only then can the best-effort branch delete raise a system refusal.
-      // Called on the success path alone, the cached row went on listing a
-      // worktree the call had already removed until the TTL expired, so a client
-      // that re-fetched on the 502 was handed it back and got a 404 for clicking
-      // it. A refusal that changed nothing pays one recompute for the same
-      // call. This held before the store entry moved above the branch delete
-      // too — the DIRECTORY was already gone at that throw, and listWorktrees
-      // prunes by `git worktree list`, so the cached row was already the only
-      // thing still showing it. (card 2026-0308 §G10, superseding §1.5.)
       let removed: Awaited<ReturnType<typeof removeWorktree>>;
       try {
         removed = await removeWorktree(req.params.name, wtName, { force });
@@ -215,8 +200,6 @@ export function mountWorktrees(r: express.Router, { instances }: { instances?: I
         if (err.code !== 'PRE_DELETE_HOOK_FAILED') throw e;
         res.status(409).json({ error: err.message, code: err.code, preWorktreeDelete: err.preWorktreeDelete });
         return;
-      } finally {
-        invalidate(req.params.name);
       }
       res.json({ ok: true, preWorktreeDelete: removed.preWorktreeDelete });
     } catch (e) { next(e); }

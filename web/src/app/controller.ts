@@ -150,15 +150,19 @@ type SideRead = { ok: true; value: unknown } | { ok: false; error: unknown };
 const sideRead = (url: string, signal: AbortSignal): Promise<SideRead> =>
   apiFetch(url, { signal }).then((value): SideRead => ({ ok: true, value }), (error: unknown): SideRead => ({ ok: false, error }));
 
-const projectReads = coalescedReads((signal) => Promise.all([
-    apiFetch('/api/projects', { signal }),
+const projectReads = coalescedReads(
+  (signal) => apiFetch('/api/projects', { signal }),
+  (projects) => { appStore.set({ projects: Array.isArray(projects) ? projects : [], projectsLoaded: true }); },
+);
+
+const sideReads = coalescedReads((signal) => Promise.all([
     sideRead('/api/workspaces', signal),
     sideRead('/api/projects/.conduct/sessions', signal),
     sideRead('/api/conductors/projects', signal),
-  ]), ([projects, workspaces, conductSessions, conductorSpawns]) => {
+  ]), ([workspaces, conductSessions, conductorSpawns]) => {
   const prev = appStore.get().staleLists;
   const failed: StaleList[] = [];
-  const patch: Partial<AppState> = { projects: Array.isArray(projects) ? projects : [] };
+  const patch: Partial<AppState> = {};
   const settle = (list: StaleList, read: SideRead, write: (value: unknown) => void) => {
     if (read.ok) { write(read.value); return; }
     failed.push(list);
@@ -174,7 +178,14 @@ const projectReads = coalescedReads((signal) => Promise.all([
   const same = failed.length === prev.length && failed.every((l, i) => l === prev[i]);
   appStore.set({ ...patch, staleLists: same ? prev : failed });
 });
-export const refreshProjects = projectReads.refresh;
+/**
+ * Read the project list and the side lists, each applied when it lands: the
+ * project list may wait on git, and the others must not wait with it. Resolves
+ * once reads of all four that started after the call have landed, and rejects
+ * when the project read fails; a side list that fails keeps its last value.
+ */
+export const refreshProjects = (): Promise<void> =>
+  Promise.all([projectReads.refresh(), sideReads.refresh()]).then(() => {});
 
 const instanceReads = coalescedReads(
   (signal) => apiFetch<Instance[]>('/api/instances', { signal }),

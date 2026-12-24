@@ -175,8 +175,6 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/accountUsage.ts`](components/web.md#srcaccountusagets)
 - [`src/cacheEstimate.ts`](components/web.md#srccacheestimatets)
 - [`src/costTracking.ts`](components/web.md#srccosttrackingts)
-- [`src/projectsCache.ts`](components/web.md#srcprojectscachets)
-- [`src/projectsChanged.ts`](components/web.md#srcprojectschangedts)
 - [`src/health.ts`](components/web.md#srchealthts)
 - [`src/claudeAuthStatus.ts`](components/web.md#srcclaudeauthstatusts)
 - [`src/claudeLogin.ts`](components/web.md#srcclaudelogints)
@@ -193,6 +191,12 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`harness/mutation/`](components/web.md#harnessmutation)
 - [`harness/pluginDir.mjs`](components/web.md#harnessplugindirmjs)
 - [`migrations/`](components/web.md#migrations)
+
+## [project-list.md](components/project-list.md) — the project listing's git facts, cache and change signal
+
+- [`src/projectFacts.ts`](components/project-list.md#srcprojectfactsts)
+- [`src/projectsCache.ts`](components/project-list.md#srcprojectscachets)
+- [`src/projectsChanged.ts`](components/project-list.md#srcprojectschangedts)
 
 ## [headless.md](components/headless.md) — the projects-root lock and headless mode
 

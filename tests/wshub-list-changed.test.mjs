@@ -1,8 +1,9 @@
-// wsHub's 'list_changed' listener — the manager event an instance spawn or
-// exit fires. It hints clients to re-read both lists, and leaves the cached git
+// wsHub's `projects` hints. 'list_changed', the manager event an instance spawn
+// or exit fires, hints clients to re-read both lists and leaves the cached git
 // facts alone: those facts hold nothing derived from the instance list (session
 // ids and counts are computed per request), and a worktree record write
-// invalidates them through projectsChanged.
+// invalidates them through projectsChanged. The project listing's own two
+// signals are a change cc made, and a measurement that outdated an answer.
 //
 // Same bare-EventEmitter hub as tests/wshub-playbook-hint.test.mjs.
 
@@ -12,9 +13,12 @@ import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
 import { attachWsHub } from '../src/wsHub.ts';
-import { getOrCompute, _resetForTest } from '../src/projectsCache.ts';
+import { readProjectFacts, _resetForTest } from '../src/projectsCache.ts';
+import { unreachableFacts } from '../src/projectFacts.ts';
 import { markProjectsChanged } from '../src/projectsChanged.ts';
 import { waitFor } from './helpers.mjs';
+
+const P = { name: 'p', system: 'local', remoteId: null, path: '/srv/p' };
 
 async function bootHub() {
   const server = http.createServer();
@@ -50,35 +54,59 @@ function wsClient(url) {
 }
 
 test('list_changed broadcasts both hints and keeps cached git facts', async () => {
-  _resetForTest(60_000);
+  let computed = 0;
+  _resetForTest(60_000, async () => { computed++; return { facts: unreachableFacts('x') }; });
   const hub = await bootHub();
   const client = await wsClient(hub.url);
   try {
     await waitFor(() => client.messages.some(m => m.t === 'hello'));
     client.messages.length = 0;
-    let computed = 0;
-    const compute = async () => ++computed;
-    await getOrCompute('local:p', compute);
+    await readProjectFacts(P);
     hub.instances.emit('list_changed');
     await waitFor(() => client.messages.some(m => m.t === 'instances') && client.messages.some(m => m.t === 'projects'));
-    await getOrCompute('local:p', compute);
+    await readProjectFacts(P);
     assert.equal(computed, 1, 'the cached facts survived the spawn/exit hint');
   } finally { await client.close(); await hub.close(); _resetForTest(); }
 });
 
-test('a projectsChanged signal still invalidates cached git facts', async () => {
-  _resetForTest(60_000);
+test('a projectsChanged signal invalidates the cached git facts of the projects it names', async () => {
+  let computed = 0;
+  _resetForTest(60_000, async () => { computed++; return { facts: unreachableFacts('x') }; });
   const hub = await bootHub();
   const client = await wsClient(hub.url);
   try {
     await waitFor(() => client.messages.some(m => m.t === 'hello'));
     client.messages.length = 0;
-    let computed = 0;
-    const compute = async () => ++computed;
-    await getOrCompute('local:p', compute);
-    markProjectsChanged();
-    await waitFor(() => client.messages.some(m => m.t === 'projects'));
-    await getOrCompute('local:p', compute);
-    assert.equal(computed, 2, 'a committed project/worktree record change recomputes');
+    await readProjectFacts(P);
+    markProjectsChanged('other');
+    await waitFor(() => client.messages.filter(m => m.t === 'projects').length === 1);
+    await readProjectFacts(P);
+    assert.equal(computed, 1, 'a change to another project keeps them');
+    markProjectsChanged('p');
+    await waitFor(() => client.messages.filter(m => m.t === 'projects').length === 2);
+    await readProjectFacts(P);
+    assert.equal(computed, 2, 'a change to this one recomputes');
   } finally { await client.close(); await hub.close(); _resetForTest(); }
+});
+
+// PINS: a measurement that lands different from what a read was answered with
+// reaches every client as exactly one `projects` frame.
+test('a background measurement that outdates an answer sends each client one projects frame', async () => {
+  const land = [];
+  _resetForTest(1, () => new Promise((r) => { land.push((facts) => r({ facts })); }));
+  const hub = await bootHub();
+  const clients = await Promise.all([wsClient(hub.url), wsClient(hub.url)]);
+  const sent = () => clients.map(c => c.messages.filter(m => m.t === 'projects').length);
+  try {
+    const first = readProjectFacts(P);
+    land[0](unreachableFacts('gone'));
+    await first;
+    await waitFor(async () => { await readProjectFacts(P); return land.length === 2; });
+    assert.deepEqual(sent(), [0, 0]);
+    land[1]({ ...unreachableFacts('gone'), systemUnreachable: null, isGitRepo: false });
+    await waitFor(() => sent().every(n => n > 0));
+    hub.instances.emit('subscription_changed');
+    await waitFor(() => clients.every(c => c.messages.some(m => m.t === 'instances')));
+    assert.deepEqual(sent(), [1, 1]);
+  } finally { await Promise.all(clients.map(c => c.close())); await hub.close(); _resetForTest(); }
 });

@@ -13,7 +13,9 @@ import { makePluginRoot } from './plugin-helpers.mjs';
 import { registerLocalProject } from './helpers.mjs';
 import { bindRemoteSystem } from './remoteSystem.mjs';
 import { adoptProject, findSelfProject } from '../src/projects.ts';
-import { disposeSystemHandles } from '../src/systems/registry.ts';
+import { onProjectsChanged } from '../src/projectsChanged.ts';
+import { pullPastGeneratedConventions } from '../src/conventionsCheckout.ts';
+import { disposeSystemHandles, localSystem } from '../src/systems/registry.ts';
 import { withMaintenanceLock } from '../src/relaunchPrep.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
 
@@ -404,6 +406,94 @@ test('applySelfUpdate: a registered checkout with cc-generated dirt pulls an ups
     assert.deepEqual(await snapshot(r.clone), after, 'the checkout holds a fresh regeneration');
     assert.equal(after.claude, '# cc\n', 'the tracked CLAUDE.md is never written');
     assert.equal(after.local, '@CONVENTIONS.md\n');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
+// PINS: a pull that moved a registered checkout's refs announces that project's
+// change — a refused pull too, when its fetch moved the upstream — and a pull
+// that moved nothing announces none.
+test('applySelfUpdate: the registered checkout is announced as changed exactly when the pull moved a ref', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  const seen = [];
+  onProjectsChanged((projects) => { seen.push([...projects]); });
+  const pull = async () => {
+    seen.length = 0;
+    return applySelfUpdate({ repoRoot: r.clone, npmCmd: 'true' }).then(() => null, (e) => e);
+  };
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [], 'already up to date');
+    await r.pushUpstream('v2', { 'server.txt': 'v2' });
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [['cc-self']]);
+    await git(r.clone, 'commit', '-q', '--allow-empty', '-m', 'local');
+    await r.pushUpstream('v3', { 'server.txt': 'v3' });
+    assert.equal((await pull())?.statusCode, 502, 'diverged');
+    assert.deepEqual(seen, [['cc-self']], 'the fetch moved the upstream');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
+// PINS: a pull that set cc's generated files aside and wrote them back is one
+// change when it moved a ref, refused or not, and no change when it moved none.
+test('applySelfUpdate: regenerating the convention files around a pull announces nothing of its own', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  const seen = [];
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    await ensureProjectConventionsMd('cc-self');
+    onProjectsChanged((projects) => { seen.push([...projects]); });
+    const pull = async () => {
+      const [held, notes] = [await snapshot(r.clone), []];
+      seen.length = 0;
+      const failed = await applySelfUpdate({ repoRoot: r.clone, npmCmd: 'true', onChunk: (...a) => { notes.push(JSON.stringify(a)); } }).then(() => null, (e) => e);
+      assert.match(notes.join(''), /regenerated CONVENTIONS\.md/, 'premise: the files were set aside and written back');
+      assert.deepEqual(await snapshot(r.clone), held);
+      return failed;
+    };
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [], 'already up to date');
+    await r.pushUpstream('v2', { 'server.txt': 'v2' });
+    assert.equal(await pull(), null);
+    assert.deepEqual(seen, [['cc-self']], 'one for the pull');
+    await git(r.clone, 'commit', '-q', '--allow-empty', '-m', 'local');
+    await r.pushUpstream('v3', { 'server.txt': 'v3' });
+    assert.equal((await pull())?.statusCode, 502, 'diverged');
+    assert.deepEqual(seen, [['cc-self']], 'one for the refused pull');
+  } finally {
+    await r.cleanup();
+    await env.restore();
+  }
+});
+
+// PINS: a pull cut off after it wrote CONVENTIONS.md but before it moved a ref
+// leaves another selection in the tree, and that is one change; one cut off
+// before it wrote anything is none.
+test('pullPastGeneratedConventions: a selection changed by an interrupted pull is announced once', async () => {
+  const env = await makePluginRoot();
+  const r = await setupRegisterableRepo();
+  const seen = [];
+  try {
+    await registerLocalProject('cc-self', r.clone);
+    await ensureProjectConventionsMd('cc-self');
+    onProjectsChanged((projects) => { seen.push([...projects]); });
+    const cutOff = (write) => assert.rejects(pullPastGeneratedConventions({
+      system: localSystem(), dir: r.clone, project: 'cc-self',
+      run: async () => { await write(); throw new Error('cut off'); },
+    }), /cut off/);
+    await cutOff(async () => {});
+    assert.deepEqual(seen, []);
+    await cutOff(() => fs.writeFile(path.join(r.clone, 'CONVENTIONS.md'), '<!-- cc:conventions :none -->\n\nFrom upstream.\n'));
+    assert.match((await snapshot(r.clone)).conv, /^<!-- cc:conventions :none -->/, 'premise: the new selection is in the tree');
+    assert.deepEqual(seen, [['cc-self']]);
   } finally {
     await r.cleanup();
     await env.restore();

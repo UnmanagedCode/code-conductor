@@ -33,7 +33,7 @@ import {
 import { createWorktree } from '../src/worktrees.ts';
 import { disposeSystemHandles, projectPlacement } from '../src/systems/registry.ts';
 import { systemById } from '../src/systems/registry.ts';
-import { getOrCompute, projectCacheKey, _resetForTest } from '../src/projectsCache.ts';
+import { onProjectsChanged } from '../src/projectsChanged.ts';
 
 const NO_INSTANCES = { liveInstanceIds: () => [] };
 
@@ -48,15 +48,12 @@ describe('changing a project target', () => {
   let home, sandbox, remote;
   beforeEach(async () => {
     ({ home } = await freshProjectsRoot());
-    // A real TTL, so a cached entry is genuinely served from cache and the
-    // invalidation below is what makes the next read recompute.
-    _resetForTest(60_000);
     sandbox = await fs.realpath(await mkdtemp('cc-remote-'));
     // Both targets over one sandbox, so a change of target is not also a change
     // of reachability — the question here is the RECORD and what is invalidated.
     remote = await bindRemoteSystem({ flags: ['--remote', `a=${sandbox}`, '--remote', `b=${sandbox}`] });
   });
-  afterEach(async () => { _resetForTest(0); disposeSystemHandles(); await rmrf(home); });
+  afterEach(async () => { disposeSystemHandles(); await rmrf(home); });
 
   const seed = async (name = 'app', remoteId = 'a') => {
     await createProject(name, { system: remote.id, remoteId, systemPath: path.join(sandbox, name) });
@@ -242,16 +239,17 @@ describe('changing a project target', () => {
     assert.equal((await listProjects()).find(p => p.name === 'app')?.remoteId, 'b', 'the change did not take');
   });
 
-  // PINS: the git-facts cache is invalidated, so the next read measures the new
-  // target rather than serving facts about the machine the project left.
-  test('a permitted change invalidates the cached git facts', async () => {
+  // PINS: a permitted change announces the project, which is what drops the git
+  // facts measured on the target it left; setting the target it already has
+  // announces nothing.
+  test('a permitted change announces the project, a no-op one does not', async () => {
     await seed();
-    const key = projectCacheKey(remote.id, 'app');
-    assert.equal(await getOrCompute(key, async () => 'from-a'), 'from-a');
-    assert.equal(await getOrCompute(key, async () => 'never'), 'from-a', 'the fixture really cached');
-
+    const seen = [];
+    onProjectsChanged((projects) => { seen.push([...projects]); });
+    await setProjectRemote('app', 'a', NO_INSTANCES);
+    assert.deepEqual(seen, []);
     await setProjectRemote('app', 'b', NO_INSTANCES);
-    assert.equal(await getOrCompute(key, async () => 'from-b'), 'from-b');
+    assert.deepEqual(seen, [['app']]);
   });
 
   // PINS: setting the target it already has is not an error. Re-running a

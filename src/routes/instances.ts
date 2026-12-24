@@ -2,7 +2,6 @@ import express from 'express';
 import { buildRebasePrompt, syncWorktree, worktreeDirtyLines } from '../worktrees.ts';
 import { resolveSystem } from '../systems/registry.ts';
 import { spawnFromBody } from '../spawnRequest.ts';
-import { invalidate } from '../projectsCache.ts';
 import { pageInstanceEvents } from '../eventArchive.ts';
 import { pageLineageEvents } from '../lineagePager.ts';
 import type { CreateInstanceInput, InstanceManagerLike } from '../instanceTypes.ts';
@@ -291,7 +290,6 @@ export function mountInstances(r: express.Router, { instances, playbookGate }: {
       if (!inst) throw httpError(404, 'instance not found');
       if (!inst.worktree) throw httpError(400, 'instance is not attached to a worktree');
       const result = await syncWorktree(inst.project, inst.worktree.worktreeName);
-      invalidate(inst.project);
       res.json(result);
     } catch (e) { next(e); }
   });

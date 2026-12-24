@@ -408,10 +408,7 @@ export async function setProjectRemote(
   // reads the project's tree through the union at its real path on the system,
   // so retargeting leaves no cc-owned copy of the old target's bytes behind.
 
-  await writeProjectRecord(name, { location: { ...location, remoteId: next } });
-  // The cached git facts were measured on the target the project just left.
-  const { invalidate } = await import('./projectsCache.ts');
-  invalidate(name);
+  if (next !== (location.remoteId ?? null)) await writeProjectRecord(name, { location: { ...location, remoteId: next } });
   return { name, system: location.system, remoteId: next, systemPath: location.path };
 }
 
@@ -494,7 +491,7 @@ export async function removeProjectStoreDir(name: string): Promise<void> {
   forgetWorktreeLandings(name);
   try { await fs.rm(projectStoreDir(name), { recursive: true, force: true }); }
   catch { /* best-effort */ }
-  markProjectsChanged();
+  markProjectsChanged(name, { reregistered: true });
 }
 
 // Is `inner` the same directory as `outer`, or inside it? Decided with
@@ -872,10 +869,7 @@ async function adoptProjectSteps(
         name, real);
       if (why) return { ok: false, code: 'TRANSCRIPT_DIR_COLLISION', reason: why };
       await writeProjectRecord(name, { location });
-      // The cached git facts were measured at the path the project just left.
-      const { invalidate } = await import('./projectsCache.ts');
-      invalidate(name);
-      // And so were its worktrees' back-references, in both directions. Lazy
+      // Its worktrees' back-references name the old path, in both directions. Lazy
       // import for the projects.ts ↔ worktrees.ts edge, as everywhere here.
       //
       // NON-FATAL, for the same reason deliverAdopted below is: the

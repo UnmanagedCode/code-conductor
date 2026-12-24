@@ -101,6 +101,32 @@ beforeEach(() => {
   location.hash = '';
 });
 
+describe('known facts that could not be refreshed', () => {
+  it('says so on the row, with the reason, beside the facts it still shows', () => {
+    // Invariant: a row whose git facts are older than the last attempt says so and why; no other row does.
+    const facts = { isGitRepo: true, mergeStatus: { ahead: 0, behind: 2, upstream: 'origin/main' } };
+    seed({ projects: [proj('stale', { ...facts, notRefreshed: 'box did not answer' }), proj('current', { ...facts, notRefreshed: null })] });
+    renderSidebar();
+    const row = (name: string) => within(el(`[data-project-list] [data-project-row="${name}"]`));
+    expect(row('stale').getByTitle('box did not answer').textContent).toBe('not refreshed');
+    expect(row('stale').getByText('↓2')).toBeTruthy();
+    expect(row('current').queryByText('not refreshed')).toBeNull();
+  });
+});
+
+describe('an empty project list', () => {
+  it('says it is loading until a first list has landed, and "No projects yet" only once one landed empty', () => {
+    // Invariant: the sidebar never claims there are no projects before the server said so.
+    seed({ projectsLoaded: false });
+    renderSidebar();
+    expect(screen.queryByText('No projects yet')).toBeNull();
+    expect(screen.getByRole('status', { name: 'Loading projects' })).toBeTruthy();
+    act(() => appStore.set({ projectsLoaded: true }));
+    expect(screen.getByText('No projects yet')).toBeTruthy();
+    expect(screen.queryByRole('status', { name: 'Loading projects' })).toBeNull();
+  });
+});
+
 describe('Projects tree', () => {
   it('a live session row opens its instance with a gesture; a disk-only row resumes in its own place, main checkout or worktree', async () => {
     // Invariant: a live row selects its instance as a user gesture; a disk-only row resumes with its own place's project and worktree.

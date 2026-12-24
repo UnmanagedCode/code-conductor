@@ -268,6 +268,7 @@ export type WorktreeRow = WorktreeMeta & { mergeStatus: MergeStatus; sessions: S
 export type ProjectRow = ProjectInfo & {
   sessionIds: string[];
   systemUnreachable: string | null;
+  notRefreshed: string | null;
   gitRefusal: string | null;
   isGitRepo?: boolean;
   unbornHead: boolean;

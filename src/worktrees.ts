@@ -21,7 +21,7 @@ import {
   transcriptCollisionReason, transcriptCwdCollision,
 } from './systems/transcriptKey.ts';
 import { classifySpawnError, type FsErrorCode } from './systems/protocol.ts';
-import type { System, SystemStat } from './systems/system.ts';
+import type { ExecResult, System, SystemStat } from './systems/system.ts';
 import { createKeyedQueue } from './keyedQueue.ts';
 import { REBASE_PROMPT_LEAD } from '../shared/injectedTurns.ts';
 import { errCode } from '../shared/basics.ts';
@@ -163,14 +163,11 @@ export const GIT_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024;
 // returned.
 const SPAWN_CODES_SILENT_ON_CWD: ReadonlySet<FsErrorCode> = new Set(['ENAMETOOLONG', 'ELOOP']);
 
-export async function runGit(system: System, cwd: string, args: string[]): Promise<GitResult> {
-  const r = await system.exec({ argv: ['git', '-C', cwd, ...args] }, { cwd, maxBufferBytes: GIT_OUTPUT_LIMIT_BYTES });
-  // THE SUBCOMMAND, NOT `args[0]`, and shared by BOTH throws below so they
-  // cannot drift: the diff argv builders (src/gitDiff.ts) lead with
-  // `--literal-pathspecs` and `-c core.quotePath=false`, so `args[0]` renders
-  // "git -c did not answer" / "git -c could not be run" and names nothing a
-  // reader can act on. First non-option that is not `-c`'s value.
-  const sub = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c') ?? '';
+// Why a command's result is no answer from the far side, or null when it is
+// one: the refusal to throw when it timed out, or never ran for a reason that is
+// not about the command itself. `what` names the command in the message. A
+// command-level spawn error is null here — `spawnError` is still set on it.
+export function noAnswerRefusal(system: System, cwd: string, what: string, r: ExecResult): Error | null {
   // A COMMAND WHOSE ANSWER NEVER ARRIVED IS THE SAME EPISTEMIC STATE AS ONE
   // THAT NEVER RAN, so it takes the same route out (see the spawn-error
   // reasoning above). Read as git answering, the `{code:124, stdout:''}` of a
@@ -178,7 +175,7 @@ export async function runGit(system: System, cwd: string, args: string[]): Promi
   // cc never got an answer from.
   // 504, and its own code: the repair is fix the provider, not fix the path.
   if (r.timedOut) {
-    throw httpError(504, `git ${sub} did not answer on system '${system.id}' in ${cwd} `
+    return httpError(504, `${what} did not answer on system '${system.id}' in ${cwd} `
       + 'before the operation deadline', { code: 'GIT_TIMED_OUT', systemRefusal: true });
   }
   if (r.spawnError) {
@@ -196,8 +193,8 @@ export async function runGit(system: System, cwd: string, args: string[]): Promi
     // command, and the throw was skipped. That decay compounds, because the tail
     // is then captured into the backoff refusal every later call gets.
     //
-    // The command-level branch returns the result as-is deliberately: the
-    // diagnostic in `stderr` names the real cause, callers already surface it,
+    // The command-level branch is an answer deliberately: `runGit` returns it as
+    // a result whose `stderr` names the real cause, callers already surface it,
     // and the safety property holds because a non-zero code reads as UNKNOWN at
     // every guard rather than as "passed". `local` does not set
     // `transportFailure` — but this branch turns on the CLASSIFICATION too, and
@@ -208,43 +205,62 @@ export async function runGit(system: System, cwd: string, args: string[]): Promi
     // SPAWN_CODES_SILENT_ON_CWD fails the third. Both reach the 502 on `local`
     // too (`spawn git EMFILE` under fd pressure, `spawn E2BIG` from an over-long
     // argv). The CLASSIFIED case — a missing cwd or a non-executable git —
-    // returns here, diagnostic in `stderr`.
+    // is null here.
     const spawnCode = classifySpawnError(r.spawnError);
     if (!r.transportFailure && spawnCode !== 'EUNKNOWN' && !SPAWN_CODES_SILENT_ON_CWD.has(spawnCode)) {
-      return { stdout: r.stdout, stderr: r.stderr || r.spawnError, code: r.code };
+      return null;
     }
-    throw httpError(502, `git ${sub} could not be run on system '${system.id}' in ${cwd}: ${r.spawnError}`,
+    return httpError(502, `${what} could not be run on system '${system.id}' in ${cwd}: ${r.spawnError}`,
       { code: 'GIT_DID_NOT_RUN', systemRefusal: true });
   }
-  // GIT'S OWNERSHIP REFUSAL IS NOT GIT'S ANSWER. When the uid git runs as does
-  // not own the repository, git refuses EVERY command in it with exit 128 —
-  // the exit a genuine non-repo gets — so read as an answer it made a
-  // foreign-owned repo "not a git repo", its HEAD "unborn", and adoptable as a
-  // plain directory, while the fix never reached the user.
-  //
-  // The discriminator is git's own hint line, `git config --global --add
-  // safe.directory <path>`: the surrounding prose is translated and has been
-  // reworded across git versions, but that command is printed verbatim in every
-  // locale and every version that has the check, so no `LC_ALL=C` is needed.
-  // Gated on 128 so a hook merely printing that text on a non-fatal exit does
-  // not match. The captured path is git's (the work tree's toplevel — a linked
-  // worktree's own path for one) — the one the fix needs, which may differ
-  // from `cwd`.
-  //
-  // Tagged a system refusal: like a timeout, git did not answer about the tree,
-  // so every path that already degrades "could not measure" handles it as-is.
-  // The CODE is what lets the listings name it rather than call the system
-  // unreachable. cc only reports it; it never sets `safe.directory`.
+  return null;
+}
+
+// GIT'S OWNERSHIP REFUSAL IS NOT GIT'S ANSWER. When the uid git runs as does
+// not own the repository, git refuses EVERY command in it with exit 128 —
+// the exit a genuine non-repo gets — so read as an answer it made a
+// foreign-owned repo "not a git repo", its HEAD "unborn", and adoptable as a
+// plain directory, while the fix never reached the user.
+//
+// The discriminator is git's own hint line, `git config --global --add
+// safe.directory <path>`: the surrounding prose is translated and has been
+// reworded across git versions, but that command is printed verbatim in every
+// locale and every version that has the check, so no `LC_ALL=C` is needed.
+// Gated on 128 so a hook merely printing that text on a non-fatal exit does
+// not match. The captured path is git's (the work tree's toplevel — a linked
+// worktree's own path for one) — the one the fix needs, which may differ
+// from `cwd`.
+//
+// Tagged a system refusal: like a timeout, git did not answer about the tree,
+// so every path that already degrades "could not measure" handles it as-is.
+// The CODE is what lets the listings name it rather than call the system
+// unreachable. cc only reports it; it never sets `safe.directory`.
+export function ownershipRefusal(system: System, r: { code: number; stderr: string }): Error | null {
   if (r.code === 128) {
     const hint = /^\s*git config --global --add safe\.directory (.+?)\s*$/m.exec(r.stderr);
     if (hint) {
       const safeDir = hint[1];
-      throw httpError(403, `git on system '${system.id}' refused the repository at '${safeDir}': detected `
+      return httpError(403, `git on system '${system.id}' refused the repository at '${safeDir}': detected `
         + 'dubious ownership — it is owned by a different user than the one cc runs git as. To trust it, '
         + `run as that user on that system: git config --global --add safe.directory ${safeDir}`,
       { code: GIT_DUBIOUS_OWNERSHIP, systemRefusal: true });
     }
   }
+  return null;
+}
+
+export async function runGit(system: System, cwd: string, args: string[]): Promise<GitResult> {
+  const r = await system.exec({ argv: ['git', '-C', cwd, ...args] }, { cwd, maxBufferBytes: GIT_OUTPUT_LIMIT_BYTES });
+  // THE SUBCOMMAND, NOT `args[0]`: the diff argv builders (src/gitDiff.ts) lead with
+  // `--literal-pathspecs` and `-c core.quotePath=false`, so `args[0]` renders
+  // "git -c did not answer" / "git -c could not be run" and names nothing a
+  // reader can act on. First non-option that is not `-c`'s value.
+  const sub = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c') ?? '';
+  const refusal = noAnswerRefusal(system, cwd, `git ${sub}`, r);
+  if (refusal) throw refusal;
+  if (r.spawnError) return { stdout: r.stdout, stderr: r.stderr || r.spawnError, code: r.code };
+  const unowned = ownershipRefusal(system, r);
+  if (unowned) throw unowned;
   return { stdout: r.stdout, stderr: r.stderr, code: r.code };
 }
 
@@ -307,7 +323,7 @@ export async function getHeadBranchAndSha(system: System, projectPath: string): 
 // worktree that vanishes from every listing, so its merge and delete 404.
 async function writeMeta(project: string, worktreeName: string, meta: WorktreeMeta): Promise<void> {
   await writeFileAtomic(metaPath(project, worktreeName), JSON.stringify(meta, null, 2) + '\n');
-  markProjectsChanged();
+  markProjectsChanged(project);
 }
 
 // THE read-modify-write of an existing record: re-read under the record's
@@ -784,13 +800,7 @@ export async function listWorktrees(projectName: string): Promise<WorktreeMeta[]
     const proj = await getProject(projectName);
     if (await isGitRepo(proj.system, proj.path)) {
       const r = await runGit(proj.system, proj.path, ['worktree', 'list', '--porcelain']);
-      if (r.code === 0) {
-        live = new Set(
-          r.stdout.split('\n')
-            .filter(l => l.startsWith('worktree '))
-            .map(l => path.basename(l.slice('worktree '.length))),
-        );
-      }
+      if (r.code === 0) live = liveWorktreeNames(r.stdout);
     }
   } catch (e) {
     // Only a system refusal degrades to "no filter". Anything else is a real
@@ -798,9 +808,24 @@ export async function listWorktrees(projectName: string): Promise<WorktreeMeta[]
     if (!isSystemRefusal(e)) throw e;
   }
 
+  const all = await registeredWorktrees(projectName);
+  return live ? all.filter(w => live.has(w.worktreeName)) : all;
+}
+
+// The worktree names a `git worktree list --porcelain` answer holds.
+export function liveWorktreeNames(porcelain: string): Set<string> {
+  return new Set(
+    porcelain.split('\n')
+      .filter(l => l.startsWith('worktree '))
+      .map(l => path.basename(l.slice('worktree '.length))),
+  );
+}
+
+// Every worktree REGISTRATION of a project, oldest first: a read of cc's own
+// store that reaches no system and filters by nothing git reports.
+export async function registeredWorktrees(projectName: string): Promise<WorktreeMeta[]> {
   const out: WorktreeMeta[] = [];
   for (const key of await registeredWorktreeNames(projectName)) {
-    if (live && !live.has(key)) continue;
     const meta = await readMeta(projectName, key).catch(() => null);
     if (meta && meta.parentProject === projectName) out.push(meta);
   }
@@ -1101,8 +1126,15 @@ export async function removeWorktree(
 
   // `--force` is safe: the tree was validated clean above (or the caller opted
   // into force), and it keeps git from refusing on minor leftover state.
-  const rm = await runGit(system, parentPath, ['worktree', 'remove', '--force', meta.worktreePath]);
+  //
+  // A removal whose answer never arrived may have landed, and one git reports
+  // failed goes on to drop the worktree's registration all the same, so both can
+  // leave a change behind that no store write below announces.
+  const rm = await runGit(system, parentPath, ['worktree', 'remove', '--force', meta.worktreePath])
+    .catch((e: unknown) => { markProjectsChanged(projectName); throw e; });
   if (rm.code !== 0) {
+    const left = await runGit(system, parentPath, ['worktree', 'list', '--porcelain']).catch(() => null);
+    if (left?.code !== 0 || !liveWorktreeNames(left.stdout).has(meta.worktreeName)) markProjectsChanged(projectName);
     throw httpError(500, `git worktree remove failed: ${rm.stderr.trim() || rm.stdout.trim()}`);
   }
   // THE REGISTRATION GOES HERE, NOT AFTER THE BRANCH DELETE, because the step
@@ -1161,8 +1193,13 @@ export async function removeWorktree(
 // "no indicator".
 async function parseAheadBehind(system: System, cwd: string, left: string, right: string): Promise<MergeStatus> {
   const r = await runGit(system, cwd, ['rev-list', '--left-right', '--count', `${left}...${right}`]);
-  if (r.code !== 0) return { ahead: null, behind: null };
-  const parts = r.stdout.trim().split(/\s+/);
+  return r.code === 0 ? leftRightCount(r.stdout) : { ahead: null, behind: null };
+}
+
+// The pair a `rev-list --left-right --count` answer holds, or both null when it
+// is not one.
+export function leftRightCount(stdout: string): MergeStatus {
+  const parts = stdout.trim().split(/\s+/);
   if (parts.length !== 2) return { ahead: null, behind: null };
   const behind = Number.parseInt(parts[0], 10);
   const ahead = Number.parseInt(parts[1], 10);
@@ -1260,9 +1297,13 @@ export async function mergeWorktreeIntoParent(
   // is issued, a refusal must say the merge MAY have landed — the same rule as
   // descendantsMaySurvive, applied to a merge.
   let mergeStarted = false;
+  // Refs may have moved and nobody has been told. Cleared by git answering that
+  // nothing moved, or by the mark.
+  let unannounced = false;
   try {
     return await runMerge();
   } catch (e) {
+    if (unannounced) markProjectsChanged(projectName);
     if (!isSystemRefusal(e)) throw e;
     return {
       ok: false,
@@ -1400,8 +1441,10 @@ export async function mergeWorktreeIntoParent(
   // 7. Attempt the merge. --no-edit keeps git from hanging on an editor.
   // PAST THIS LINE cc can no longer be sure nothing happened (see `mergeStarted`).
   mergeStarted = true;
+  unannounced = true;
   const merge = await runGit(system, meta.parentPath, ['merge', '--no-ff', '--no-edit', meta.branch]);
   if (merge.code !== 0) {
+    unannounced = false;
     return {
       ok: false,
       code: 'MERGE_FAILED',
@@ -1422,6 +1465,9 @@ export async function mergeWorktreeIntoParent(
   //    not turn the overall result into a failure.
   const ff = await runGit(system, meta.worktreePath, ['merge', '--ff-only', meta.baseBranch]);
   const newSha = newHead.stdout.trim();
+  // Announced here and not at the end: the hook may run for minutes.
+  unannounced = false;
+  markProjectsChanged(projectName);
   // 9. PRE is the HEAD the gates above measured.
   const postWorktreeMerge = await runMergeHook(system, meta, head.sha, newSha);
   return {
@@ -1462,9 +1508,13 @@ export async function syncWorktree(projectName: string, worktreeName: string): P
   // Same rule as the merge: callers are promised a RETURNED refusal carrying a
   // reason they render, so a system refusal thrown by any git step below is
   // returned, not rethrown.
+  //
+  // `unannounced`: as in the merge, refs may have moved and nobody has been told.
+  let unannounced = false;
   try {
     return await runSync();
   } catch (e) {
+    if (unannounced) markProjectsChanged(projectName);
     if (!isSystemRefusal(e)) throw e;
     return { ok: false, reason: (e as Error).message };
   }
@@ -1500,8 +1550,10 @@ export async function syncWorktree(projectName: string, worktreeName: string): P
   if (dirty.lines.length > 0) {
     return rebaseBlocked(meta, 'commit-required', ahead, behind);
   }
+  unannounced = true;
   if (ahead === 0) {
     const merge = await runGit(system, meta.worktreePath, ['merge', '--ff-only', meta.baseBranch]);
+    unannounced = false;
     if (merge.code !== 0) {
       return {
         ok: false,
@@ -1509,6 +1561,7 @@ export async function syncWorktree(projectName: string, worktreeName: string): P
           `git merge --ff-only ${meta.baseBranch} failed inside worktree`),
       };
     }
+    markProjectsChanged(projectName);
     const newHead = await runGit(system, meta.worktreePath, ['rev-parse', 'HEAD']);
     return {
       ok: true,
@@ -1527,7 +1580,9 @@ export async function syncWorktree(projectName: string, worktreeName: string): P
   // with buildRebasePrompt below: if only one of the two carries the flag, the
   // conflict path undoes what the automated path preserved.
   const rebase = await runGit(system, meta.worktreePath, ['rebase', '--rebase-merges', meta.baseBranch]);
+  unannounced = false;
   if (rebase.code === 0) {
+    markProjectsChanged(projectName);
     const newHead = await runGit(system, meta.worktreePath, ['rev-parse', 'HEAD']);
     return {
       ok: true,
@@ -1731,7 +1786,7 @@ async function dropWorktreeStoreEntry(projectName: string, worktreeName: string)
   forgetWorktreeLanding(projectName, worktreeName);
   try { await fs.rm(worktreeStoreDir(projectName, worktreeName), { recursive: true, force: true }); }
   catch { /* best-effort */ }
-  markProjectsChanged();
+  markProjectsChanged(projectName);
 }
 
 const COMMITS_DEFAULT_LIMIT = 100;

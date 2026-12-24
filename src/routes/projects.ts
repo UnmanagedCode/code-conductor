@@ -1,18 +1,17 @@
 import express from 'express';
 import {
-  listProjects, summarizeSessions, deleteProject, getProjectForDelete, tryResolveProject, setProjectRemote, setProjectWorkspace, validateName, placeOf,
+  listProjects, summarizeSessions, deleteProject, getProjectForDelete, setProjectRemote, setProjectWorkspace, validateName, placeOf,
 } from '../projects.ts';
 import { suggestAdoptableDirs } from '../projectSuggestions.ts';
-import {
-  isGitRepo, isGitOwnershipRefusal, hasUnbornHead, listWorktrees, removeAllWorktreesForProject, getWorktreeMergeStatus, getProjectUpstreamStatus,
-} from '../worktrees.ts';
-import { isSystemRefusal, projectPlacement } from '../systems/registry.ts';
-import { getOrCompute, invalidate, projectCacheKey } from '../projectsCache.ts';
+import { removeAllWorktreesForProject } from '../worktrees.ts';
+import { listedWorktrees } from '../projectFacts.ts';
+import { projectPlacement } from '../systems/registry.ts';
+import { factsAsOf, readProjectFacts } from '../projectsCache.ts';
 import { projectsOperation } from '../projectsChanged.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../conduct.ts';
 import { getCatalog as getProjectConventionsCatalog } from '../projectConventions.ts';
 import {
-  readProjectSelection, selectionInput, setProjectConventions, slugsOf, type ProjectConventionSelection,
+  selectionInput, setProjectConventions, slugsOf,
 } from '../projectClaudeMd.ts';
 // `createProject` and `adoptProject` are the whole sequences `POST /projects` and
 // `POST /projects/external` delegate to (validate and compose the selection and
@@ -28,97 +27,21 @@ import { jsonBody } from './shared.ts';
 import type { ProjectRow, WorktreeRow } from '../../shared/wireRows.ts';
 
 export function mountProjects(r: express.Router, { instances, capabilities }: { instances?: InstanceManagerLike | null; capabilities: PlatformCapabilities }): void {
-  // Compute the tree facts for one project — its git state and its recorded
-  // convention selection. Called via getOrCompute() so
-  // results are cached for TTL_MS and concurrent callers share one in-flight
-  // execution. Does NOT include sessionIds or session counts — those are cheap
-  // and always computed fresh so they stay live across status changes.
-  async function computeGitFacts(p: { name: string; path: string }) {
-    // tryResolveProject, not resolveProjectDir: this runs once per project inside
-    // the listing's Promise.all, so a throw here would break the WHOLE list for
-    // one project cc cannot resolve. An unresolved project degrades ITS OWN git
-    // facts to unknown and says why. The whole PROJECT, not just its system: a
-    // record naming a reachable system but carrying no path resolves its system
-    // fine and still has no tree to measure.
-    const { system, unreachable } = await tryResolveProject(p.name);
-    // Worktree REGISTRATIONS are store-derived and need no System, so they are
-    // still listed for an unreachable project — only their divergence, which is
-    // measured with git on the tree, goes unknown.
-    const worktrees = await listWorktrees(p.name).catch(() => []);
-    const worktreesWithMerge = await Promise.all(worktrees.map(async (w) => ({
-      ...w,
-      mergeStatus: system
-        ? await getWorktreeMergeStatus(system, w).catch(() => ({ ahead: null, behind: null }))
-        : { ahead: null, behind: null },
-    })));
-    // undefined, not false: "we could not look" must not render as the positive
-    // claim "not a git repo". The key is simply absent from the response, which
-    // every client already reads as falsy, and `systemUnreachable` carries the
-    // reason so absence is never ambiguous.
-    //
-    // The try covers a system that dies DURING the listing rather than at
-    // resolution: `runGit` throws a system refusal now, and one project's
-    // mid-listing death must degrade its own row rather than reject the
-    // Promise.all and take the whole page down with it.
-    //
-    // Git refusing the repo on ownership is the same "could not look", but the
-    // system answered: it gets its own `gitRefusal` so the row names that cause
-    // and its fix rather than calling a reachable system unreachable.
-    let projIsGitRepo: boolean | undefined;
-    let unborn = false;
-    let deadMidListing: string | null = null;
-    let gitRefusal: string | null = null;
-    if (system) {
-      // BOTH probes inside one try. A death in the window between them used to
-      // invent `unbornHead: false` — a measured-looking fact — on a row that
-      // then carried no reason for its other facts being absent.
-      try {
-        projIsGitRepo = await isGitRepo(system, p.path);
-        if (projIsGitRepo) unborn = await hasUnbornHead(system, p.path);
-      } catch (e) {
-        if (!isSystemRefusal(e)) throw e;
-        if (isGitOwnershipRefusal(e)) gitRefusal = e.message;
-        else deadMidListing = e.message;
-        projIsGitRepo = undefined;
-      }
-    }
-    // The selection line 1 of the project's CONVENTIONS.md records. A failed
-    // read is this row's value, never the list's failure; undefined when the
-    // project could not be resolved, which `systemUnreachable` explains.
-    const selection: ProjectConventionSelection | { error: string } | undefined = system
-      ? await readProjectSelection(system, p.path).catch((e: unknown) => ({ error: errMessage(e) }))
-      : undefined;
-    return {
-      selection,
-      systemUnreachable: unreachable ?? deadMidListing,
-      gitRefusal,
-      isGitRepo: projIsGitRepo,
-      // Guarded on projIsGitRepo — hasUnbornHead() cannot tell "no repo" from
-      // "no commits", so a non-repo reports false and isGitRepo carries it.
-      unbornHead: unborn,
-      worktrees: worktreesWithMerge,
-      mergeStatus: system && projIsGitRepo
-        ? await getProjectUpstreamStatus(system, p.path).catch(() => ({ ahead: null, behind: null, upstream: null }))
-        : { ahead: null, behind: null, upstream: null },
-    };
-  }
-
   r.get('/projects', async (_req, res, next) => {
     try {
+      const asOf = factsAsOf();
       const projects = await listProjects();
       // One catalog read per request, so a slug the catalog has lost reads as
       // unresolved on the next list read, cache or not.
       const catalogSlugs = new Set((await getProjectConventionsCatalog()).map(e => e.slug));
       const enriched = await Promise.all(projects.map(async (p): Promise<ProjectRow> => {
-        // Git facts are cached for TTL_MS; concurrent requests coalesce.
-        // Keyed on the PLACEMENT, not the name: git facts are measured on the
-        // project's system, so an entry cached before a project moved between
-        // systems would be served as facts about the wrong machine.
-        const gitFacts = await getOrCompute(projectCacheKey(p.system, p.name), () => computeGitFacts(p));
+        // The tree facts are the last known ones (src/projectsCache.ts);
+        // everything else in the row is read per request.
+        const { facts: gitFacts, notRefreshed } = await readProjectFacts(p, asOf);
         // Attach a lightweight session count + last-active timestamp to
         // each worktree too, so the sidebar can decide whether to show
         // its "Sessions (N)" subnode without an extra fetch.
-        const worktreesWithSessions = await Promise.all(gitFacts.worktrees.map(async (w): Promise<WorktreeRow> => {
+        const worktreesWithSessions = await Promise.all((await listedWorktrees(p, gitFacts)).map(async (w): Promise<WorktreeRow> => {
           const wtPlace = placeOf(p, w.worktreePath);
           const wtNormalSids = instances ? instances.normalSessionIdsForPlace(wtPlace) : null;
           return {
@@ -135,6 +58,9 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
           // System could not be resolved, in which case the git facts beside it
           // are unknown rather than measured.
           systemUnreachable: gitFacts.systemUnreachable,
+          // null, or why the facts beside it are older than the last attempt to
+          // measure them.
+          notRefreshed,
           // null, or git's ownership refusal carrying its `safe.directory` fix;
           // set, `isGitRepo` is absent for the same reason as above.
           gitRefusal: gitFacts.gitRefusal,
@@ -145,7 +71,7 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
           mergeStatus: gitFacts.mergeStatus,
           // The selection ({mode, slugs?}) plus `unresolved`, its slugs the
           // catalog lacks, in marker order; {error} when the file could not be
-          // read; absent when the project could not be resolved.
+          // read; absent when the project could not be measured.
           conventions: gitFacts.selection === undefined || 'error' in gitFacts.selection ? gitFacts.selection
             : { ...gitFacts.selection, unresolved: slugsOf(gitFacts.selection).filter(s => !catalogSlugs.has(s)) },
         };
@@ -299,7 +225,6 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
         await removeAllWorktreesForProject(proj.name);
         return deleteProject(proj.name, { deleteDirectory });
       });
-      invalidate(proj.name);
       // `directoryDeleted` repeats after the click what the confirm dialog
       // stated before it: deleting a project deregisters it, and the tree goes
       // only when the caller asked for it.
@@ -349,7 +274,6 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
         raw === '' || raw === undefined ? null : raw,
         { liveInstanceIds: () => (instances ? instances.sessionIdsForProject(req.params.name) : []) },
       );
-      invalidate(req.params.name);
       res.json({ ok: true, ...result });
     } catch (e) {
       // The 409 is RENDERED HERE rather than handed to the shared error

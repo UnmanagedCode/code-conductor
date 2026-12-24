@@ -32,7 +32,6 @@ import { withSystemEnv } from './systemEnv.mjs';
 import { adoptProject, readProjectRecord } from '../src/projects.ts';
 import { isSystemRefusal, localSystem } from '../src/systems/registry.ts';
 import { isGitRepo, hasUnbornHead, runGit, createWorktree } from '../src/worktrees.ts';
-import { invalidateAll } from '../src/projectsCache.ts';
 import { listProjects as mcpListProjects, projectStatus } from '../src/mcp/handlers.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -187,7 +186,6 @@ test('runGit classifies the refusal by its hint line in any locale, and only on 
 // PINS: the listing names the cause, and calls it neither "not a git repo" nor
 // "system unreachable".
 test('GET /api/projects reports gitRefusal on a foreign-owned repo and leaves isGitRepo absent', async () => {
-  invalidateAll();
   const r = await withForeignOwner(() => api(baseUrl, 'GET', '/api/projects'));
   assert.equal(r.status, 200);
   const a = r.body.find(p => p.name === 'foreign');
@@ -201,7 +199,6 @@ test('GET /api/projects reports gitRefusal on a foreign-owned repo and leaves is
   assert.deepEqual(a.mergeStatus, { ahead: null, behind: null, upstream: null });
   assert.equal(b.isGitRepo, false);
   assert.equal(b.gitRefusal, null);
-  invalidateAll();
 });
 
 // PINS: the same invariant on the MCP surface.

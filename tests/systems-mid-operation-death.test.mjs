@@ -717,33 +717,31 @@ describe('a system that dies mid-operation', () => {
     assert.match(r.text, new RegExp(wt.worktreeName), r.text);
   });
 
-  // PINS: a death in the NARROW window between the row's two git probes still
-  // sets the row's reason. `isGitRepo` succeeded, `hasUnbornHead` did not, and
-  // the catch returned `false` — a git fact invented for a project cc could no
-  // longer measure, on a row carrying no explanation for it.
-  test('a death between the row\'s two git probes still explains the row', async () => {
+  // PINS: a death partway through the row's one probe explains the row and
+  // invents nothing. The answers that did arrive — a git directory was found —
+  // are not taken as measured facts.
+  test('a death partway through the row\'s probe still explains the row', async () => {
     const sys = await systemById(remote.id, null, 'test');
     const proto = liveSystemProto(sys);
     const orig = proto.exec;
-    let seenRepoProbe = false;
+    let probed = 0;
     proto.exec = async function (spec, opts) {
-      const argv = spec?.argv ?? [];
-      if (argv.includes('--git-dir')) { seenRepoProbe = true; return orig.call(this, spec, opts); }
-      // Everything after the repo probe is a dead transport.
-      if (seenRepoProbe && argv[0] === 'git') {
-        return {
-          code: 1, stdout: '', stderr: '', output: '', timedOut: false, truncated: false,
-          durationMs: 1, spawnError: 'provider exited (code 9)', transportFailure: true,
-        };
-      }
-      return orig.call(this, spec, opts);
+      if (opts?.cwd !== tree) return orig.call(this, spec, opts);
+      probed++;
+      return {
+        code: 1, stdout: '\0absent\0\0.git\n\0' + '0\0\0', stderr: '', output: '', timedOut: false, truncated: false,
+        durationMs: 1, spawnError: 'provider exited (code 9)', transportFailure: true,
+      };
     };
     try {
       const r = await api(baseUrl, 'GET', '/api/projects');
       const row = r.body.find(p => p.name === 'app');
       assert.ok(row, 'the row survives');
+      assert.ok(probed > 0, 'premise: the listing probed the tree');
       assert.ok(row.systemUnreachable, `a row missing facts must say why: ${JSON.stringify(row)}`);
       assert.match(row.systemUnreachable, new RegExp(remote.id));
+      assert.equal('isGitRepo' in row, false, JSON.stringify(row));
+      assert.equal(row.unbornHead, false);
     } finally { proto.exec = orig; }
   });
 
@@ -857,58 +855,52 @@ describe('a system that dies mid-operation', () => {
     assert.doesNotMatch(err.message, /left behind|was not deleted/, err.message);
   });
 
-  // PINS: the DELETE route invalidates the projects cache on the MUTATING throw
-  // path. A refusal at the branch delete comes after the directory is gone and
-  // the store entry dropped, so an `invalidate()` reached on the success path
-  // alone left the cached row listing a worktree that no longer exists — a
-  // client re-fetching on the 502 got it back, and a 404 for clicking it
-  // (card 2026-0308 §G10, superseding §1.5's harmless ruling).
-  test('the DELETE route does not serve a removed worktree from a stale cached row', async () => {
-    // The harness pins the projects cache to TTL 0 (tests/helpers.mjs), where a
-    // completed result is never served back at all — so this restores a TTL, or
-    // the assertion below would hold whether or not the route invalidates. The
-    // magnitude is deliberately far above the production 2 s
-    // (`src/projectsCache.ts`): it has only to outlast this test's own steps, so
-    // that the sole thing which can empty the row is an invalidation and not an
-    // expiry, and no wall clock is being raced.
+  // PINS: a DELETE drops the project's cached facts on the MUTATING throw path:
+  // a refusal at the branch delete comes after the directory is gone and the
+  // store entry dropped. The registrations are read from the store on every
+  // request, so what shows it is a git fact — a commit on another worktree, made
+  // with git alone.
+  test('a DELETE that failed at the branch delete still has the project measured again', async () => {
+    const other = await createWorktree('app', { name: 'other' });
+    // Before the cache is warm: changing the provider command drops the facts by
+    // itself.
+    await dieAtBranchDelete();
+    // A lifetime this test's own steps cannot outlast, so only an invalidation
+    // can empty the entry.
     resetProjectsCache(60_000);
     try {
-      const warm = await api(baseUrl, 'GET', '/api/projects');
-      assert.deepEqual(warm.body.find(p => p.name === 'app').worktrees.map(w => w.worktreeName),
-        [wt.worktreeName], 'the entry is cached with the worktree listed');
+      const listed = async () => {
+        const row = (await api(baseUrl, 'GET', '/api/projects')).body.find(p => p.name === 'app');
+        return { unreachable: row.systemUnreachable, ahead: Object.fromEntries(row.worktrees.map(w => [w.worktreeName, w.mergeStatus.ahead])) };
+      };
+      const warm = await listed();
+      assert.deepEqual(warm, { unreachable: null, ahead: { [wt.worktreeName]: warm.ahead[wt.worktreeName], [other.worktreeName]: 0 } });
+      await git(other.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'behind cc\'s back');
+      assert.deepEqual(await listed(), warm, 'control: the cache is serving');
 
-      await dieAtBranchDelete();
       const del = await api(baseUrl, 'DELETE', `/api/projects/app/worktrees/${wt.worktreeName}?force=1`);
       assert.equal(del.status, 502, JSON.stringify(del.body));
-      await heal();
-
-      const after = await api(baseUrl, 'GET', '/api/projects');
-      assert.deepEqual(after.body.find(p => p.name === 'app').worktrees.map(w => w.worktreeName),
-        [], 'the row was recomputed, not served from the entry cached before the removal');
+      // A new connection to the same provider, with nothing announced.
+      disposeSystemHandles();
+      assert.deepEqual(await listed(), { unreachable: null, ahead: { [other.worktreeName]: 1 } });
     } finally {
       resetProjectsCache(0);
     }
   });
 
-  // THE CONTROL for the test above, and the reason its `[]` means something.
-  // Test-first ordering was not available for it — the route fix had already
-  // landed — so instead: with the same restored TTL and nothing invalidating, a
-  // row really is served from the cache after the state under it changed. If the
-  // entry were never served back, the assertion above would hold for a reason
-  // that has nothing to do with `invalidate()`. The store dir goes out of band,
-  // behind cc's back, so no route and no invalidation is involved.
+  // THE CONTROL for the test above, and the reason its `[]` means something:
+  // with the same restored TTL and nothing invalidating, a row really is served
+  // from the cache after the state under it changed. The commit goes in with git
+  // alone, behind cc's back, so no route and no invalidation is involved.
   test('the restored TTL really does serve a stale row when nothing invalidates', async () => {
+    const ahead = async () => (await api(baseUrl, 'GET', '/api/projects')).body.find(p => p.name === 'app').worktrees[0].mergeStatus.ahead;
     resetProjectsCache(60_000);
     try {
-      const warm = await api(baseUrl, 'GET', '/api/projects');
-      assert.deepEqual(warm.body.find(p => p.name === 'app').worktrees.map(w => w.worktreeName),
-        [wt.worktreeName], 'the entry is cached with the worktree listed');
-
-      await fs.rm(worktreeStoreDir('app', wt.worktreeName), { recursive: true, force: true });
-
-      const after = await api(baseUrl, 'GET', '/api/projects');
-      assert.deepEqual(after.body.find(p => p.name === 'app').worktrees.map(w => w.worktreeName),
-        [wt.worktreeName], 'served from the cached entry, since nothing invalidated it');
+      const before = await ahead();
+      await git(wt.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'behind cc\'s back');
+      assert.equal(await ahead(), before, 'served from the cached entry, since nothing invalidated it');
+      resetProjectsCache(0);
+      assert.equal(await ahead(), before + 1, 'premise: a measured row does show the commit');
     } finally {
       resetProjectsCache(0);
     }

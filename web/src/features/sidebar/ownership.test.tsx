@@ -197,8 +197,8 @@ describe('Projects-lens ownership colour', () => {
   });
 
   it('No projects yet shows while a conductor is live', async () => {
-    // Invariant: the empty state depends only on registered projects, not on live conductors.
-    seed({ instances: [conductor(A, { title: ALPHA })], conductSessions: [{ sessionId: C, lastActivity: 1 }] });
+    // Invariant: the empty state depends only on the landed project list, not on live conductors.
+    seed({ projectsLoaded: true, instances: [conductor(A, { title: ALPHA })], conductSessions: [{ sessionId: C, lastActivity: 1 }] });
     renderSidebar();
     await settle();
     expect(screen.getByText('No projects yet')).toBeTruthy();

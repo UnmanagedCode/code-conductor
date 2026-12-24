@@ -378,20 +378,24 @@ test('PUT …/lock: validation, 404, response shape, cache invalidation and the 
     assert.deepEqual((await setLock(wt.worktreeName, false)).body, { ok: true, worktree: 'held', locked: false });
   });
 
-  await t.test('the cached listing shows the change at once', async () => {
+  // PINS: a lock write drops the project's cached git facts. The commit shows
+  // only in a new measurement; `locked` itself is read from the store each time.
+  await t.test('the next listing after a lock change is measured again', async () => {
     await fixture();
     const cache = await import('../src/projectsCache.ts');
     cache._resetForTest(60_000);
     try {
-      const lockedOf = async () => (await api(baseUrl, 'GET', '/api/projects')).body
-        .find(p => p.name === 'demo').worktrees.find(w => w.worktreeName === 'held').locked;
-      assert.equal(await lockedOf(), undefined);
-      // Behind the server's back: the cache has not seen this write.
-      await fs.writeFile(metaFile('held'), JSON.stringify({ ...await readMetaFile('held'), locked: true }, null, 2));
-      assert.equal(await lockedOf(), undefined, 'control: the cache is serving');
-      await fs.writeFile(metaFile('held'), JSON.stringify((({ locked, ...rest }) => rest)(await readMetaFile('held')), null, 2));
+      const listed = async () => (await api(baseUrl, 'GET', '/api/projects')).body
+        .find(p => p.name === 'demo').worktrees.find(w => w.worktreeName === 'held');
+      const { locked, mergeStatus, worktreePath } = await listed();
+      assert.equal(locked, undefined);
+      // Behind the server's back: the cache has not seen this commit.
+      await git(worktreePath, 'commit', '-q', '--allow-empty', '-m', 'behind cc');
+      assert.deepEqual((await listed()).mergeStatus, mergeStatus, 'control: the cache is serving');
       await lock('held');
-      assert.equal(await lockedOf(), true);
+      const after = await listed();
+      assert.equal(after.locked, true);
+      assert.equal(after.mergeStatus.ahead, mergeStatus.ahead + 1);
     } finally { cache._resetForTest(0); }
   });
 

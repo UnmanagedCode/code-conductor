@@ -263,14 +263,6 @@ export async function composeProjectConventionsDoc(
   return (await composeProjectConventionsDocWithMeta(selection, opts)).text;
 }
 
-// The project selection recorded in a CONVENTIONS.md at `projPath` on
-// `system`: its line-1 marker's, else unset (no file or a non-marker first
-// line; a zero-slug marker is unset too). Any read failure but ENOENT is
-// rethrown. The one reader the sweep, the listing and the edit share.
-export async function readProjectSelection(system: System, projPath: string): Promise<ProjectConventionSelection> {
-  return selectionOf(await readExisting(system, conventionsTargetPath(projPath)));
-}
-
 async function readExisting(system: System, target: string): Promise<string | null> {
   try { return await system.readFile(target); }
   catch (e) { if (errCode(e) !== 'ENOENT') throw e; return null; }
@@ -295,6 +287,8 @@ export async function projectSessionConventionSkills(system: System, cwd: string
   ];
 }
 
+interface WriteOptions { log?: RegenerateLog; announce?: boolean }
+
 type WriteResult =
   | { skipped: 'no-project' }
   | { skipped: 'catalog-degraded'; missing: string[] }
@@ -314,8 +308,9 @@ type WriteResult =
 // Also ensures the project imports it (CLAUDE.md already, else CLAUDE.local.md —
 // ensureProjectConventionsImport) on every non-declining run: a CONVENTIONS.md nothing imports delivers nothing,
 // and a project can appear at any time (a repo dropped into the projects root).
-export async function ensureProjectConventionsMd(projectName: string, { log }: { log?: RegenerateLog } = {}): Promise<WriteResult> {
-  return writeProjectConventions(projectName, current => current, { log });
+// `announce: false` leaves the changed-project signal to the caller.
+export async function ensureProjectConventionsMd(projectName: string, { log, announce }: WriteOptions = {}): Promise<WriteResult> {
+  return writeProjectConventions(projectName, current => current, { log, announce });
 }
 
 // Adopt's write: a given selection replaces the file's marker; unset keeps the file's own, as ensureProjectConventionsMd does.
@@ -333,9 +328,9 @@ export function adoptProjectConventionsMd(projectName: string, selection: Projec
 function writeProjectConventions(
   projectName: string,
   choose: (current: ProjectConventionSelection, catalog: CatalogList) => ProjectConventionSelection,
-  { log }: { log?: RegenerateLog } = {},
+  opts: WriteOptions = {},
 ): Promise<WriteResult> {
-  return withProjectLock(projectName, () => writeUnlocked(projectName, choose, { log }));
+  return withProjectLock(projectName, () => writeUnlocked(projectName, choose, opts));
 }
 
 // Each project's queue of CONVENTIONS.md writes, in this process.
@@ -344,7 +339,7 @@ const withProjectLock = createKeyedQueue();
 async function writeUnlocked(
   projectName: string,
   choose: (current: ProjectConventionSelection, catalog: CatalogList) => ProjectConventionSelection,
-  { log }: { log?: RegenerateLog },
+  { log, announce = true }: WriteOptions,
 ): Promise<WriteResult> {
   const projects = await listProjects();
   if (!projects.some(p => p.name === projectName)) return { skipped: 'no-project' };
@@ -400,7 +395,7 @@ async function writeUnlocked(
   });
   await system.writeFile(target, withEol(content, eolOf(existing)));
   // The listing reports each project's selection (GET /api/projects).
-  markProjectsChanged();
+  if (announce) markProjectsChanged(projectName);
   if (log?.log) {
     log.log(missing.length
       ? `CONVENTIONS.md regenerated without unresolvable ${missing.join(', ')}: ${target}`

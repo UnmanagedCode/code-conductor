@@ -277,6 +277,7 @@ export function ProjectRow({ project: p, depth = 0, chevron, rollup, menu, highl
           )}
           {p.unbornHead && <Pill title="No commits yet — make a first commit to enable worktrees">no commits</Pill>}
           {p.gitRefusal && <Pill title={p.gitRefusal} className="bg-destructive/12 text-destructive">dubious ownership</Pill>}
+          {p.notRefreshed && <Pill title={p.notRefreshed} className="text-warning">not refreshed</Pill>}
           {(remote || unreachable) && (
             systemClickable ? (
               <Hint label={systemTitle}>

@@ -77,6 +77,27 @@ describe('coalesced list reads', () => {
     expect(b.appStore.get().projects.map((p: { name: string }) => p.name)).toEqual(['two']);
   });
 
+  it('refreshProjects resolves only after a side read that started after the call too', async () => {
+    // Invariant: a caller that changed a workspace finds the change in the store once its refresh resolves.
+    const b = await boot();
+    const sides: Held[] = [];
+    routeFetch({
+      'GET /api/projects/.conduct/sessions': () => ({ json: [] }),
+      'GET /api/projects': () => ({ json: [] }),
+      'GET /api/workspaces': () => { const h = held<RouteAnswer>(); sides.push(h); return h.answer; },
+    });
+    b.c.refreshProjects().catch(() => {});
+    const second = b.settled(b.c.refreshProjects());
+    await vi.waitFor(() => expect(sides).toHaveLength(1));
+    sides[0].release({ json: [{ name: 'before' }] });
+    await vi.waitFor(() => expect(sides).toHaveLength(2));
+    await b.settle();
+    expect(second.done).toBe(false);
+    sides[1].release({ json: [{ name: 'after' }] });
+    await vi.waitFor(() => expect(second.done).toBe(true));
+    expect(b.appStore.get().workspaces).toEqual(['after']);
+  });
+
   it('a burst of `instances` hints is one read in flight plus one trailing read', async () => {
     const b = await boot();
     for (let i = 0; i < 4; i++) b.bus.dispatchEvent(new CustomEvent('instances'));
