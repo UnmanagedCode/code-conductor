@@ -13,7 +13,6 @@ import { ControllableLauncher } from './controllableLauncher.mjs';
 import { listen, say, textOf } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
-import { NOTIFY_MESSAGE_MAX_CHARS } from '../src/idleSubscriptions.ts';
 import { WORKER_TOOLS_POLICY } from '../src/settings.ts';
 import { WAKE_CALLBACK_MARKER, parseWakeCallback } from '../shared/wakeCallback.ts';
 
@@ -129,23 +128,23 @@ test('a session without a conductor is refused with NO_CONDUCTOR', async (t) => 
   }
 });
 
-// Invariant: a blank or over-long message is refused by the schema (ARGS_INVALID)
-// before anything is sent, the over-long one naming the limit; one exactly at the limit arrives whole.
-test('blank and over-long messages are refused; one at the limit arrives whole', async (t) => {
+// Invariant: a blank message is refused by the schema (ARGS_INVALID) before anything
+// is sent; a long multi-line message reaches the conductor verbatim, whole.
+test('blank messages are refused; a long multi-line message arrives whole', async (t) => {
   const { cond, sender } = await owned('p');
-  const cases = { empty: ['', /message/], blank: [' \n\t ', /message/],
-    'over the limit': ['x'.repeat(NOTIFY_MESSAGE_MAX_CHARS + 1), new RegExp(String(NOTIFY_MESSAGE_MAX_CHARS))] };
-  for (const [name, [message, says]] of Object.entries(cases)) {
+  const cases = { empty: '', blank: ' \n\t ' };
+  for (const [name, message] of Object.entries(cases)) {
     await t.test(name, async () => {
       const body = await notify(sender, message);
       assert.equal(body.error?.data?.code, 'ARGS_INVALID', JSON.stringify(body));
-      assert.match(body.error.data.reason, says);
+      assert.match(body.error.data.reason, /message/);
       await quiesceHub(ctx.instances._idleHub);
       assert.equal(messagesTo(cond).length, 0);
     });
   }
-  await t.test('at the limit', async () => {
-    const message = `a${'\n\nb'.repeat(NOTIFY_MESSAGE_MAX_CHARS)}`.slice(0, NOTIFY_MESSAGE_MAX_CHARS);
+  await t.test('a 50,000-character multi-line message', async () => {
+    const message = 'a\n\nb'.repeat(12_500);
+    assert.equal(message.length, 50_000);
     assert.deepEqual((await notify(sender, message)).result.structuredContent, { delivered: 1, held: 0 });
     await waitFor(() => messagesTo(cond).length >= 1);
     assert.equal(messagesTo(cond)[0].body, message);

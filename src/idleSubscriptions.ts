@@ -100,11 +100,8 @@ export const DEFAULT_SUBSCRIBE_TIMEOUT_MS = Number(process.env.ORCH_SUBSCRIBE_TI
 // and a Math.max(1, …) floor would let a 1s value LENGTHEN a 400ms window.
 export const DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS = Math.floor(DEFAULT_SUBSCRIBE_TIMEOUT_MS / 1000);
 
-// The longest message notify_conductor takes. It lands whole in the conductor's
-// context, and a report that needs more belongs in the session's final message.
-export const NOTIFY_MESSAGE_MAX_CHARS = 2000;
 // The JSON schema of notify_conductor's message argument.
-export const NOTIFY_MESSAGE_SCHEMA = { type: 'string', pattern: '\\S', maxLength: NOTIFY_MESSAGE_MAX_CHARS } as const;
+export const NOTIFY_MESSAGE_SCHEMA = { type: 'string', pattern: '\\S' } as const;
 
 // Settle window for the idle task-drain wake path. When a terminal task event
 // drains an ALREADY-IDLE worker to zero background tasks, the CLI either opens
