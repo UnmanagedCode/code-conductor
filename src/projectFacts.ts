@@ -23,6 +23,8 @@ export const PROBE_DEADLINE_MS = 10_000;
 let deadlineMs = PROBE_DEADLINE_MS;
 let slackMs = EXEC_TIMEOUT_SLACK_MS;
 
+export function probeDeadlineMs(): number { return deadlineMs; }
+
 export function _setProbeLimitsForTest(limits: { deadlineMs?: number; slackMs?: number } = {}): void {
   deadlineMs = limits.deadlineMs ?? PROBE_DEADLINE_MS;
   slackMs = limits.slackMs ?? EXEC_TIMEOUT_SLACK_MS;
@@ -50,7 +52,7 @@ export interface ProjectFacts {
 // where facts carrying `systemUnreachable` do.
 export type Measurement = { facts: ProjectFacts } | { missed: string };
 
-type Measurable = Pick<ProjectInfo, 'name' | 'path' | 'system'>;
+export type Measurable = Pick<ProjectInfo, 'name' | 'path' | 'system' | 'remoteId'>;
 
 const UNKNOWN: MergeStatus = { ahead: null, behind: null };
 const NO_UPSTREAM: UpstreamStatus = { ahead: null, behind: null, upstream: null };
@@ -175,7 +177,7 @@ function giveSlot(): void {
 }
 
 // Resolves at `ms` unless `work` settles first. The timer never outlives it.
-async function within<T, L>(work: Promise<T>, ms: number, late: () => L): Promise<T | L> {
+export async function within<T, L>(work: Promise<T>, ms: number, late: () => L): Promise<T | L> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([work, new Promise<L>((resolve) => { timer = setTimeout(() => resolve(late()), ms); })]);
@@ -195,8 +197,8 @@ async function runProbe(system: System, dir: string, argv: string[], signal: Abo
 
 // ---- measuring ----
 
-function missed(p: Measurable): { missed: string } {
-  return { missed: `git facts did not arrive within ${deadlineMs / 1000} s (system '${p.system}')` };
+export function missedReason(p: Measurable): string {
+  return `git facts did not arrive within ${deadlineMs / 1000} s (system '${p.system}')`;
 }
 
 // Measure one project. Never rejects: a listing renders the rest of its rows
@@ -211,10 +213,10 @@ export async function measureProjectFacts(p: Measurable, { signal }: { signal?: 
     const worktrees = await registeredWorktrees(p.name);
     const compared = worktrees.filter(w => w.parentPath && w.baseBranch && w.branch);
     const r = await runProbe(system, p.path, probeArgv(p.path, compared), signal);
-    if (!r || r.timedOut || signal?.aborted) return missed(p);
+    if (!r || r.timedOut || signal?.aborted) return { missed: missedReason(p) };
     return { facts: factsOf(system, p, worktrees, compared, r) };
   } catch (e) {
-    return signal?.aborted ? missed(p) : { facts: unreachableFacts(errMessage(e)) };
+    return signal?.aborted ? { missed: missedReason(p) } : { facts: unreachableFacts(errMessage(e)) };
   }
 }
 
@@ -222,7 +224,7 @@ export async function measureProjectFacts(p: Measurable, { signal }: { signal?: 
 // give up the measurement with the wait.
 export async function measureWithinDeadline(p: Measurable): Promise<ProjectFacts> {
   const ctl = new AbortController();
-  const m = await within(measureProjectFacts(p, { signal: ctl.signal }), deadlineMs, () => { ctl.abort(); return missed(p); });
+  const m = await within(measureProjectFacts(p, { signal: ctl.signal }), deadlineMs, () => { ctl.abort(); return { missed: missedReason(p) }; });
   return 'missed' in m ? unreachableFacts(m.missed) : m.facts;
 }
 

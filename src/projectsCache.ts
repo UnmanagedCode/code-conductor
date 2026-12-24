@@ -1,120 +1,194 @@
-// Per-project git-facts cache with short-TTL and in-flight coalescing.
-//
-// Problem: GET /api/projects fans out concurrent git subprocesses (isGitRepo,
-// listWorktrees, getWorktreeMergeStatus×N, getProjectUpstreamStatus) for every
-// project on every request. The sidebar re-fetches on every `t:'projects'`
-// broadcast, which fires on almost every instance status change. On Termux the
-// git subprocess startup cost starves the event loop.
-//
-// Solution:
-//   1. In-flight coalescing — concurrent requests share one computation so a
-//      simultaneous burst of refreshes triggers only one git fan-out.
-//   2. Short TTL (`PRODUCTION_TTL_MS`) — sequential refreshes within the TTL are served
-//      from the cache. Staleness is bounded and acceptable for passive sidebar
-//      updates; a change cc makes itself invalidates the project it changed
-//      (src/projectsChanged.ts), so its next read sees fresh state.
-//
-// A generation counter prevents an in-flight result that completes after an
-// invalidate() call from being written back as fresh data.
+// The last known git facts of each project, in front of the measurements of
+// `GET /api/projects`: which reads are answered with them at once, which wait
+// for a new measurement, and when a measurement that lands is worth telling the
+// clients about. Contract: docs/components/project-list.md.
 
+import { isDeepStrictEqual } from 'node:util';
+import {
+  measureProjectFacts, missedReason, probeDeadlineMs, unreachableFacts, within,
+  type Measurable, type Measurement, type ProjectFacts,
+} from './projectFacts.ts';
+
+// How long a measurement answers reads without a new one, counted from its end.
 const PRODUCTION_TTL_MS = 2000;
 
-// Mutable so tests can call _resetForTest(0) for pure-coalescing semantics
-// without any TTL caching (integration tests need exact, uncached responses).
-let _ttlMs = PRODUCTION_TTL_MS;
+// What one read is answered with. `notRefreshed` is why `facts` are older than
+// the last attempt to measure them, or null.
+export interface FactsView { facts: ProjectFacts; notRefreshed: string | null }
 
-// The data type is per-key (each key is a distinct git-facts shape), so the
-// shared store is typed against `unknown` and the generic caller re-asserts its
-// own type at the two read sites — a value stored below is always the result of
-// that caller's computeFn(), so the assertion is by construction, not a guess.
+type Measure = (p: Measurable, opts: { signal: AbortSignal }) => Promise<Measurement>;
+
+interface CacheOptions {
+  measure: Measure;
+  // 0 makes every read wait for a measurement; concurrent reads still share one.
+  ttlMs: number;
+  // How long a read waits at most, and an attempt runs before it counts as missed.
+  boundMs: () => number;
+  // An answer already given no longer matches what is known.
+  onOutdated: () => void;
+}
+
+interface Attempt {
+  ctl: AbortController;
+  // The distinct answers given while it ran, which its result may outdate.
+  // Reads from one attempt can differ: before and after it counts as missed.
+  views: FactsView[];
+  // Resolved when it landed, counted as missed, or was dropped.
+  settled: Promise<void>;
+  settle: () => void;
+  timer: NodeJS.Timeout;
+}
+
 interface Entry {
-  data: unknown;
-  ts: number;
-  inflight: Promise<unknown> | null;
-  gen: number;
+  name: string;
+  facts: ProjectFacts | null;
+  // Why the last attempt established nothing, or null when it did.
+  missed: string | null;
+  endedAt: number;
+  // Nothing known may answer a read: it waits for an attempt to end.
+  required: boolean;
+  attempt: Attempt | null;
 }
 
-const _entries = new Map<string, Entry>();
+export interface FactsCache {
+  read(p: Measurable): Promise<FactsView>;
+  invalidate(name: string): void;
+  clear(): void;
+}
 
-/**
- * Return cached git facts for `key`, or compute them via `computeFn()`.
- *
- * - If a fresh entry (age < _ttlMs) exists, return it immediately.
- * - If a computation is already in-flight, return the same Promise (coalescing).
- * - Otherwise start computeFn(), store the in-flight Promise, cache the result.
- */
-export async function getOrCompute<T>(key: string, computeFn: () => Promise<T>): Promise<T> {
-  const entry = _entries.get(key);
-  const now = Date.now();
+// What a client can tell apart: a reason counts by its presence, not its
+// wording, and a worktree measured as unknown reads like an unmeasured one.
+function visible({ facts, notRefreshed }: FactsView): unknown {
+  const { selection } = facts;
+  return {
+    notRefreshed: notRefreshed !== null,
+    unreachable: facts.systemUnreachable !== null,
+    refused: facts.gitRefusal !== null,
+    isGitRepo: facts.isGitRepo,
+    unbornHead: facts.unbornHead,
+    mergeStatus: facts.mergeStatus,
+    selection: selection && 'error' in selection ? 'unreadable' : selection,
+    worktrees: new Map([...facts.worktrees].filter(([, m]) => m === null || m.ahead !== null || m.behind !== null)),
+  };
+}
 
-  if (entry?.data !== null && entry?.ts && now - entry.ts < _ttlMs) {
-    return entry.data as T; // stored below as this computeFn()'s own result
+const sameView = (a: FactsView, b: FactsView): boolean => isDeepStrictEqual(visible(a), visible(b));
+
+export function createFactsCache({ measure, ttlMs, boundMs, onOutdated }: CacheOptions): FactsCache {
+  // Keyed on the project AND where it is: facts measured in one place say
+  // nothing about another.
+  const entries = new Map<string, Entry>();
+
+  function entryOf(p: Measurable): Entry {
+    const key = JSON.stringify([p.name, p.system, p.remoteId, p.path]);
+    let e = entries.get(key);
+    if (!e) entries.set(key, e = { name: p.name, facts: null, missed: null, endedAt: 0, required: true, attempt: null });
+    return e;
   }
 
-  if (entry?.inflight) {
-    return entry.inflight as Promise<T>; // an in-flight computeFn() of the same key
+  // The answer `e` gives when its last attempt was `missed` for that reason.
+  function viewOf(e: Entry, missed: string | null): FactsView {
+    if (e.facts) return { facts: e.facts, notRefreshed: missed };
+    return { facts: unreachableFacts(missed ?? 'nothing was measured'), notRefreshed: null };
   }
 
-  const gen = entry?.gen ?? 0;
+  // Answer a read, remembering the answer for the attempt that may outdate it.
+  function serve(e: Entry, missed = e.missed): FactsView {
+    const view = viewOf(e, missed);
+    const views = e.attempt?.views;
+    if (views && !views.some(v => sameView(v, view))) views.push(view);
+    return view;
+  }
 
-  const inflight = computeFn()
-    .then((data) => {
-      const cur = _entries.get(key);
-      if (cur?.gen === gen) {
-        _entries.set(key, { data, ts: Date.now(), inflight: null, gen });
-      }
-      return data;
-    })
-    .catch((err) => {
-      const cur = _entries.get(key);
-      if (cur?.gen === gen) {
-        _entries.set(key, { data: null, ts: 0, inflight: null, gen });
-      }
-      throw err;
+  function start(e: Entry, p: Measurable): Attempt {
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+    // What is known changed: say so once if any answer given meanwhile is wrong
+    // now. The read that causes comes back for the new one.
+    const update = (known: Partial<Entry>): void => {
+      Object.assign(e, known, { required: false });
+      const now = viewOf(e, e.missed);
+      const outdated = a.views.some(v => !sameView(v, now));
+      if (outdated) a.views = [];
+      settle();
+      if (outdated) onOutdated();
+    };
+    const a: Attempt = {
+      ctl: new AbortController(), views: [], settled, settle,
+      // The measurement runs on past this and still lands.
+      timer: setTimeout(() => update({ missed: missedReason(p) }), boundMs()),
+    };
+    e.attempt = a;
+    void measure(p, { signal: a.ctl.signal }).then((m) => {
+      if (e.attempt !== a) return; // dropped
+      clearTimeout(a.timer);
+      e.attempt = null;
+      e.endedAt = Date.now();
+      update('missed' in m ? { missed: m.missed } : { facts: m.facts, missed: null });
     });
-
-  _entries.set(key, { data: entry?.data ?? null, ts: entry?.ts ?? 0, inflight, gen });
-  return inflight;
-}
-
-/**
- * The cache key for one project's git facts: `<systemId>:<name>`.
- *
- * Names are globally unique, so the system is not there to disambiguate — it is
- * there because the FACTS are measured on that system. A project that moves
- * between systems keeps its name, and an entry keyed on the name alone would
- * still be served afterwards, as facts about the machine it left.
- */
-export function projectCacheKey(systemId: string, projectName: string): string {
-  return `${systemId}:${projectName}`;
-}
-
-/**
- * Invalidate every cached entry for one project. Any in-flight computation
- * for this key will complete but its result will not be stored. The next call
- * to getOrCompute() starts a fresh computation.
- *
- * Takes the PROJECT NAME, not a key: the callers are mutations (a merge, a
- * worktree delete) that know which project changed and not
- * which system it is on — and a placement change is itself a reason to
- * invalidate, so a caller that had to name the system would name the wrong one
- * exactly when it mattered most. Every key for the name goes.
- */
-export function invalidate(projectName: string): void {
-  const suffix = `:${projectName}`;
-  for (const [key, entry] of _entries) {
-    if (key !== projectName && !key.endsWith(suffix)) continue;
-    _entries.set(key, { data: null, ts: 0, inflight: null, gen: (entry.gen ?? 0) + 1 });
+    return a;
   }
+
+  function drop(e: Entry): void {
+    const a = e.attempt;
+    e.required = true;
+    e.attempt = null;
+    if (!a) return;
+    clearTimeout(a.timer);
+    a.ctl.abort();
+    a.settle();
+  }
+
+  return {
+    async read(p) {
+      const e = entryOf(p);
+      if (!e.required && ttlMs > 0) {
+        if (!e.attempt && Date.now() - e.endedAt >= ttlMs) start(e, p);
+        return serve(e);
+      }
+      // An invalidation settles the attempt and leaves `required` set, so the
+      // wait goes on with the next attempt, within the same bound.
+      const until = Date.now() + boundMs();
+      do {
+        const late = await within((e.attempt ?? start(e, p)).settled.then(() => false), until - Date.now(), () => true);
+        if (late && e.required) return serve(e, missedReason(p));
+      } while (e.required);
+      return serve(e);
+    },
+
+    // The project changed: the next read waits for a measurement that starts
+    // from here, and one already running is given up and never lands.
+    invalidate(name) {
+      for (const e of entries.values()) if (e.name === name) drop(e);
+    },
+
+    clear() {
+      for (const e of entries.values()) drop(e);
+      entries.clear();
+    },
+  };
 }
 
-/**
- * Reset state for tests. Clears all entries and sets the TTL.
- * Default ttlMs=0 gives pure-coalescing semantics: requests that overlap an
- * in-flight computation coalesce, but completed results are never served from
- * cache — integration tests always get exact, live data.
- */
-export function _resetForTest(ttlMs = 0): void {
-  _entries.clear();
-  _ttlMs = ttlMs;
+// ---- the server's one cache ----
+
+const listeners: Array<() => void> = [];
+
+const production = (ttlMs: number, measure: Measure): FactsCache => createFactsCache({
+  measure, ttlMs, boundMs: probeDeadlineMs, onOutdated: () => { for (const fn of listeners) fn(); },
+});
+
+let cache = production(PRODUCTION_TTL_MS, measureProjectFacts);
+
+export const readProjectFacts = (p: Measurable): Promise<FactsView> => cache.read(p);
+
+export const invalidate = (name: string): void => cache.invalidate(name);
+
+/** Calls `fn` whenever a measurement landed that outdates an answer already given. */
+export function onFactsOutdated(fn: () => void): void {
+  listeners.push(fn);
+}
+
+/** Forgets everything. The default lifetime makes every read wait for live data. */
+export function _resetForTest(ttlMs = 0, measure: Measure = measureProjectFacts): void {
+  cache.clear();
+  cache = production(ttlMs, measure);
 }

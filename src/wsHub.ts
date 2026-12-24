@@ -11,12 +11,13 @@
 //     A status frame is not held.
 //   * Older history (ring and earlier segments) is paged via
 //     GET /api/instances/:id/lineage-events.
-//   * A `projects` frame also follows every src/projectsChanged.ts signal, and a
-//     `topics` frame every landed src/topics.ts mutation.
+//   * A `projects` frame also follows every src/projectsChanged.ts signal and a
+//     background measurement that found something else than clients were
+//     answered (src/projectsCache.ts), and a `topics` frame every landed src/topics.ts mutation.
 
 import { WebSocket } from 'ws';
 import type { WebSocketServer } from 'ws';
-import { invalidate } from './projectsCache.ts';
+import { invalidate, onFactsOutdated } from './projectsCache.ts';
 import { onProjectsChanged } from './projectsChanged.ts';
 import { onTopicsChanged } from './topics.ts';
 import { PLAYBOOK_ENFORCEMENT_MODES, isPlaybookEnforcement } from './playbooks.ts';
@@ -122,6 +123,11 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
   // be answered from them.
   onProjectsChanged((projects) => {
     for (const name of projects) invalidate(name);
+    broadcastAll(JSON.stringify({ t: 'projects' } satisfies ProjectsHintFrame));
+  });
+
+  // A project's facts turned out different from what a read was answered with.
+  onFactsOutdated(() => {
     broadcastAll(JSON.stringify({ t: 'projects' } satisfies ProjectsHintFrame));
   });
 

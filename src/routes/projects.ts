@@ -4,9 +4,9 @@ import {
 } from '../projects.ts';
 import { suggestAdoptableDirs } from '../projectSuggestions.ts';
 import { removeAllWorktreesForProject } from '../worktrees.ts';
-import { listedWorktrees, measureWithinDeadline } from '../projectFacts.ts';
+import { listedWorktrees } from '../projectFacts.ts';
 import { projectPlacement } from '../systems/registry.ts';
-import { getOrCompute, projectCacheKey } from '../projectsCache.ts';
+import { readProjectFacts } from '../projectsCache.ts';
 import { projectsOperation } from '../projectsChanged.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../conduct.ts';
 import { getCatalog as getProjectConventionsCatalog } from '../projectConventions.ts';
@@ -34,12 +34,9 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
       // unresolved on the next list read, cache or not.
       const catalogSlugs = new Set((await getProjectConventionsCatalog()).map(e => e.slug));
       const enriched = await Promise.all(projects.map(async (p): Promise<ProjectRow> => {
-        // The tree facts are cached for a short time and concurrent requests
-        // coalesce; everything else in the row is read per request.
-        // Keyed on the PLACEMENT, not the name: git facts are measured on the
-        // project's system, so an entry cached before a project moved between
-        // systems would be served as facts about the wrong machine.
-        const gitFacts = await getOrCompute(projectCacheKey(p.system, p.name), () => measureWithinDeadline(p));
+        // The tree facts are the last known ones (src/projectsCache.ts);
+        // everything else in the row is read per request.
+        const { facts: gitFacts, notRefreshed } = await readProjectFacts(p);
         // Attach a lightweight session count + last-active timestamp to
         // each worktree too, so the sidebar can decide whether to show
         // its "Sessions (N)" subnode without an extra fetch.
@@ -60,6 +57,9 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
           // System could not be resolved, in which case the git facts beside it
           // are unknown rather than measured.
           systemUnreachable: gitFacts.systemUnreachable,
+          // null, or why the facts beside it are older than the last attempt to
+          // measure them.
+          notRefreshed,
           // null, or git's ownership refusal carrying its `safe.directory` fix;
           // set, `isGitRepo` is absent for the same reason as above.
           gitRefusal: gitFacts.gitRefusal,

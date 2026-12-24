@@ -22,7 +22,7 @@ measures what one project's tree says about itself, for every listing.
 
 - **Shared classification.** `noAnswerRefusal` and `ownershipRefusal` in `src/worktrees.ts` decide what a result means for `runGit` and for the probe alike.
 - **The pool.** At most `PROBE_POOL_SIZE` probes run at once, over all projects, systems and callers, first come first served. A slot covers exactly one `exec` and is released however that ends; resolving the project, connecting its system and store reads happen before it is taken, so nothing holding a slot waits for another.
-- **The deadline.** `PROBE_DEADLINE_MS` is the probe's `timeoutMs`, which kills the shell and the git under it on the target (only the shell, on a provider without `processGroupSignal`). A command that reports nothing at all gives its slot back after `EXEC_TIMEOUT_SLACK_MS` more. `measureWithinDeadline(p)` bounds the caller's whole wait, queueing and connecting included, by the same deadline, gives the probe up with it, and states a miss as `systemUnreachable`.
+- **The deadline.** `PROBE_DEADLINE_MS` is the probe's `timeoutMs`, which kills the shell and the git under it on the target (only the shell, on a provider without `processGroupSignal`). A command that reports nothing at all gives its slot back after `EXEC_TIMEOUT_SLACK_MS` more. `measureWithinDeadline(p)` bounds the caller's whole wait, queueing and connecting included, by the same deadline, gives the probe up with it, and states a miss as `systemUnreachable`; MCP `list_projects` uses it.
 - **Never rejects.** Whatever one project does becomes its own row.
 - **`listedWorktrees(p, facts)`** reads the worktree registrations from the store at the time of the request and adds each one's measured divergence. A registration is hidden only when it was measured and git did not list it; one the facts do not know is listed with a null `mergeStatus`. A registration is identified by name and creation time.
 
@@ -30,10 +30,24 @@ measures what one project's tree says about itself, for every listing.
 
 ## `src/projectsCache.ts`
 
-a short-lived (`PRODUCTION_TTL_MS`) cache of each project's facts for `GET /api/projects`. Concurrent reads share one measurement (`getOrCompute`).
+the last known facts of each project, for `GET /api/projects`: `readProjectFacts(p)` resolves to `{facts, notRefreshed}`. MCP `list_projects` does not use it.
 
-- **Key.** `projectCacheKey(systemId, name)`: names are globally unique, but the facts are measured on a system, so an entry must not outlive the project's move to another one.
-- **`invalidate(name)`** drops one project's entry, whatever its system, and a measurement already running for it is not stored. `src/wsHub.ts` calls it for each project a `projectsChanged` signal names, and nothing else does. An instance starting or ending invalidates nothing: the facts hold nothing derived from the instance list.
+| When a read arrives | Answer |
+|---|---|
+| Facts known, the last attempt ended less than `PRODUCTION_TTL_MS` ago | the known facts |
+| Facts known, older | the known facts at once; one background measurement starts |
+| Nothing known, or the project was invalidated | waits for a measurement that starts from there, `PROBE_DEADLINE_MS` at most |
+| The last attempt missed its deadline, facts known | the known facts, `notRefreshed` set to the reason |
+| The last attempt missed its deadline, nothing known | `systemUnreachable` with the reason, at once; a new attempt starts once the last is older than `PRODUCTION_TTL_MS` |
+
+- **An established failure replaces the facts** (`systemUnreachable`, `gitRefusal`); a missed deadline never does. `notRefreshed` stays set until a measurement succeeds.
+- **An entry is a project in one place**: name, system, target and path. A project that moved is unknown, never answered with facts from where it was.
+- **One attempt per entry.** Concurrent reads share it. It counts as missed once the deadline passes, but the measurement runs on (it may still be queued) and its result still lands.
+- **`invalidate(name)`** aborts the running attempt, whose result never lands, and makes the next read wait. Reads already waiting go on to the next attempt within their own bound. The earlier facts are kept only for the missed-deadline answer, where they carry `notRefreshed`. `src/wsHub.ts` calls it for each project a `projectsChanged` signal names, and nothing else does; an instance starting or ending invalidates nothing.
+- **`onFactsOutdated(fn)`** fires when an attempt lands, or counts as missed, and an answer given while it ran no longer matches; `src/wsHub.ts` sends one `projects` frame. Every distinct answer is remembered, since clients reading at different moments can hold different ones. Reasons compare by presence, not wording.
+- **It cannot loop.** A frame needs a visible change, and the read it causes falls within `PRODUCTION_TTL_MS` of the attempt's end, so it starts no measurement.
+
+`createFactsCache({measure, ttlMs, boundMs, onOutdated})` is the cache itself, which tests drive with a held measurement and a mocked clock. `_resetForTest(ttlMs, measure)` replaces the server's; a zero lifetime, its default and what `bootServer` sets, makes every read wait for live data. Tests: `tests/projects-cache.test.mjs`, `tests/wshub-list-changed.test.mjs`.
 
 ## `src/projectsChanged.ts`
 

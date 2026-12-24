@@ -229,12 +229,12 @@ test("onStaleRecord:'relocate' repoints the record, keeps the store subtree, and
   // the assertion below vacuous — so give this one test a real TTL and put it
   // back afterwards.
   const cache = await import('../src/projectsCache.ts');
-  cache._resetForTest(60_000);
-  const key = cache.projectCacheKey('local', 'app');
+  const { unreachableFacts } = await import('../src/projectFacts.ts');
   let computed = 0;
-  const compute = async () => { computed++; return { marker: computed }; };
-  await cache.getOrCompute(key, compute);
-  await cache.getOrCompute(key, compute);
+  cache._resetForTest(60_000, async () => { computed++; return { facts: unreachableFacts('x') }; });
+  const old = { name: 'app', system: 'local', remoteId: null, path: repoPath };
+  await cache.readProjectFacts(old);
+  await cache.readProjectFacts(old);
   assert.equal(computed, 1, 'a fresh entry really is served from the cache');
 
   try {
@@ -243,7 +243,7 @@ test("onStaleRecord:'relocate' repoints the record, keeps the store subtree, and
     assert.equal(res.path, fresh.real);
     assert.deepEqual((await readProjectRecord('app')).location, { kind: 'local', path: fresh.real });
     assert.equal(await fs.readFile(keepsake, 'utf8'), 'keep me\n', 'the store subtree survives');
-    await cache.getOrCompute(key, compute);
+    await cache.readProjectFacts({ ...old, path: fresh.real });
     assert.equal(computed, 2, 'the facts measured at the OLD path are not served at the new one');
   } finally {
     cache._resetForTest(0);

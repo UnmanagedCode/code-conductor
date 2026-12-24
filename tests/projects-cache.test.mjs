@@ -1,20 +1,22 @@
-// Integration + unit tests for the per-project git-facts cache
-// (src/projectsCache.ts).
-//
-// Unit tests exercise TTL caching, coalescing, and invalidation directly on the
-// module with _resetForTest(). Integration tests drive the full REST surface via
-// bootServer(), which calls _resetForTest() with TTL=0 (pure coalescing) so
-// integration tests always see exact, live data — the same correctness guarantee
-// as the uncached baseline.
+// The project listing's facts cache (src/projectsCache.ts): when a read is
+// answered with what is known, when it waits, and when a measurement that lands
+// is announced. The rules are driven on a cache of the test's own, with a
+// measurement it holds and a mocked clock; the last two groups drive GET
+// /api/projects and real sockets. bootServer() sets a zero lifetime, where every
+// read waits for live data.
 
-import { test, before, after, beforeEach, afterEach } from 'node:test';
+import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { bootServer, api, freshProjectsRoot, rmrf, registerLocalProject} from './helpers.mjs';
-import { getOrCompute, invalidate, _resetForTest } from '../src/projectsCache.ts';
+import { WebSocket } from 'ws';
+import { bootServer, api, freshProjectsRoot, rmrf, registerLocalProject, waitFor } from './helpers.mjs';
+import * as projectsCache from '../src/projectsCache.ts';
+import { unreachableFacts } from '../src/projectFacts.ts';
+import { localSystem } from '../src/systems/registry.ts';
+import { liveSystemProto } from './systemHandle.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-instance.json');
@@ -42,6 +44,367 @@ async function makeRealRepo(projectsRoot, name) {
   return repoPath;
 }
 
+// ── The rules, on a cache of the test's own ───────────────────────────────────
+
+const TTL = 2_000;
+const BOUND = 10_000;
+const P = { name: 'p', system: 'local', remoteId: null, path: '/srv/p', workspace: null };
+const factsWith = (over = {}) => ({
+  systemUnreachable: null, gitRefusal: null, isGitRepo: true, unbornHead: false, selection: { mode: 'unset' },
+  mergeStatus: { ahead: null, behind: null, upstream: null }, worktrees: new Map(), ...over,
+});
+const upstreamAt = (behind) => factsWith({ mergeStatus: { ahead: 0, behind, upstream: 'origin/main' } });
+/** Let every settled promise run its continuations. */
+const drain = () => new Promise((r) => { setImmediate(r); });
+
+/**
+ * A cache whose measurements the test answers: `runs[i].land(facts)` or
+ * `.miss(reason)`. `frames` counts what a hub would send. The clock only moves
+ * through `tick`.
+ */
+function rig(t, { ttlMs = TTL } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  const runs = [];
+  const r = { runs, frames: 0 };
+  const measure = (p, { signal }) => new Promise((resolve) => {
+    runs.push({ p, signal, land: (facts) => resolve({ facts }), miss: (reason) => resolve({ missed: reason }) });
+  });
+  r.cache = projectsCache.createFactsCache({ measure, ttlMs, boundMs: () => BOUND, onOutdated: () => { r.frames++; } });
+  /** A read, and whether it has been answered yet. */
+  r.read = (p = P) => {
+    const got = { done: false, value: null };
+    r.cache.read(p).then((v) => { got.done = true; got.value = v; });
+    return got;
+  };
+  r.tick = async (ms) => { t.mock.timers.tick(ms); await drain(); };
+  /** Known facts, measured and then aged past their lifetime. */
+  r.seeded = async (facts = upstreamAt(0)) => {
+    const first = r.read();
+    await drain();
+    runs[0].land(facts);
+    await drain();
+    assert.equal(first.done, true);
+    await r.tick(TTL + 1);
+  };
+  return r;
+}
+const behindOf = (got) => got.value.facts.mergeStatus.behind;
+
+describe('when a read waits', () => {
+  // PINS: the first read of a project waits for its measurement, reads arriving
+  // meanwhile share it, and reads within its lifetime are served from it.
+  test('a first read waits, concurrent reads share one measurement, and a young result is served as is', async (t) => {
+    const r = rig(t);
+    const reads = [r.read(), r.read(), r.read()];
+    await drain();
+    assert.deepEqual([r.runs.length, reads.map((x) => x.done)], [1, [false, false, false]]);
+    r.runs[0].land(upstreamAt(3));
+    await drain();
+    assert.deepEqual(reads.map(behindOf), [3, 3, 3]);
+    await r.tick(TTL - 1);
+    const later = r.read();
+    await drain();
+    assert.deepEqual([behindOf(later), later.value.notRefreshed, r.runs.length, r.frames], [3, null, 1, 0]);
+  });
+
+  // PINS: facts past their lifetime are served at once while one measurement
+  // refreshes them in the background.
+  test('older facts are served at once while the refresh is held', async (t) => {
+    const r = rig(t);
+    await r.seeded();
+    const reads = [r.read(), r.read()];
+    await drain();
+    assert.deepEqual(reads.map((x) => [x.done, behindOf(x), x.value.notRefreshed]), [[true, 0, null], [true, 0, null]]);
+    assert.equal(r.runs.length, 2, 'one refresh for both');
+  });
+
+  // PINS: after an invalidation a read waits for a measurement that STARTED
+  // after it, however young the facts and whatever was already running.
+  test('an invalidated project is measured again before it is answered', async (t) => {
+    const r = rig(t);
+    await r.seeded();
+    r.read();
+    await drain();
+    r.cache.invalidate('p');
+    const after = r.read();
+    await drain();
+    assert.equal(after.done, false);
+    assert.equal(r.runs[1].signal.aborted, true, 'the measurement that predates the change is given up');
+    r.runs[1].land(upstreamAt(8));
+    await drain();
+    assert.equal(after.done, false, 'and its result is dropped');
+    assert.equal(r.frames, 0, 'without a frame');
+    r.runs[2].land(upstreamAt(9));
+    await drain();
+    assert.equal(behindOf(after), 9);
+    assert.equal(r.runs.length, 3);
+  });
+
+  // PINS: a read already waiting when its project changes is answered with a
+  // measurement from after the change, not the one it was waiting for.
+  test('a read waiting across an invalidation gets the later measurement', async (t) => {
+    const r = rig(t);
+    const waiting = r.read();
+    await drain();
+    r.cache.invalidate('p');
+    r.runs[0].land(upstreamAt(1));
+    await drain();
+    assert.equal(waiting.done, false);
+    r.runs[1].land(upstreamAt(2));
+    await drain();
+    assert.equal(behindOf(waiting), 2);
+  });
+
+  // PINS: one project's invalidation leaves another's facts served.
+  test('invalidating one project leaves the others cached', async (t) => {
+    const r = rig(t);
+    const q = { ...P, name: 'q', path: '/srv/q' };
+    r.read(); r.read(q);
+    await drain();
+    for (const run of r.runs) run.land(upstreamAt(0));
+    await drain();
+    r.cache.invalidate('p');
+    const [mine, other] = [r.read(), r.read(q)];
+    await drain();
+    assert.deepEqual([mine.done, other.done], [false, true]);
+    assert.deepEqual(r.runs.map((x) => x.p.name), ['p', 'q', 'p']);
+  });
+
+  // PINS: facts belong to the place they were measured on. Another path, target
+  // or system is a project nothing is known about, never one served older facts.
+  for (const [what, moved] of Object.entries({
+    path: { path: '/srv/elsewhere' }, target: { remoteId: 'b' }, system: { system: 'box' },
+  })) {
+    test(`a project whose ${what} differs is unknown`, async (t) => {
+      const r = rig(t);
+      await r.seeded();
+      const there = r.read({ ...P, ...moved });
+      await drain();
+      assert.equal(there.done, false);
+      r.runs[1].miss('late');
+      await drain();
+      assert.equal(typeof there.value.facts.systemUnreachable, 'string', 'and the old facts do not stand in when it is not measured');
+      assert.equal(there.value.facts.isGitRepo, undefined);
+    });
+  }
+
+  // PINS: with no lifetime every read waits for live data.
+  test('a zero lifetime never serves what is known', async (t) => {
+    const r = rig(t, { ttlMs: 0 });
+    const first = r.read();
+    await drain();
+    r.runs[0].land(upstreamAt(1));
+    await drain();
+    assert.equal(first.done, true);
+    const second = r.read();
+    await drain();
+    assert.equal(second.done, false);
+    r.runs[1].land(upstreamAt(2));
+    await drain();
+    assert.equal(behindOf(second), 2);
+  });
+});
+
+describe('when a measurement is announced', () => {
+  // PINS: a refresh that lands changed is announced once however many reads were
+  // served without it, and the reads that announcement causes measure nothing.
+  test('one frame for a changed refresh, and the read it causes starts no measurement', async (t) => {
+    const r = rig(t);
+    await r.seeded();
+    r.read(); r.read(); r.read();
+    await drain();
+    r.runs[1].land(upstreamAt(1));
+    await drain();
+    assert.equal(r.frames, 1);
+    const again = [r.read(), r.read(), r.read()];
+    await drain();
+    assert.deepEqual(again.map(behindOf), [1, 1, 1]);
+    assert.deepEqual([r.runs.length, r.frames], [2, 1]);
+  });
+
+  // PINS: nothing is announced when the refresh finds what was served, nor when
+  // every read waited for the result.
+  test('no frame for an unchanged refresh, nor for a result nobody was answered without', async (t) => {
+    const r = rig(t);
+    await r.seeded(factsWith({ worktrees: new Map([['w\0' + 1, { ahead: 1, behind: 0 }]]) }));
+    r.read();
+    await drain();
+    r.runs[1].land(factsWith({ worktrees: new Map([['w\0' + 1, { ahead: 1, behind: 0 }]]) }));
+    await drain();
+    assert.equal(r.frames, 0);
+    r.cache.invalidate('p');
+    r.read();
+    await drain();
+    r.runs[2].land(upstreamAt(7));
+    await drain();
+    assert.equal(r.frames, 0);
+  });
+
+  // PINS: which differences a client can see. A reason that is only worded
+  // differently is not one; a reason that appears or goes is.
+  const wt = (v) => factsWith({ worktrees: new Map([['w', v]]) });
+  for (const [what, before, after, frames] of [
+    ['a repo that stopped being one', factsWith(), factsWith({ isGitRepo: false }), 1],
+    ['a first commit', factsWith({ unbornHead: true }), factsWith(), 1],
+    ['an upstream', factsWith(), upstreamAt(0), 1],
+    ['a worktree\'s divergence', wt({ ahead: 0, behind: 0 }), wt({ ahead: 1, behind: 0 }), 1],
+    ['a worktree git dropped', wt({ ahead: 0, behind: 0 }), wt(null), 1],
+    ['a worktree nothing is known about', factsWith(), wt({ ahead: null, behind: null }), 0],
+    ['a convention selection', factsWith(), factsWith({ selection: { mode: 'none' } }), 1],
+    ['a system that went away', factsWith(), unreachableFacts('gone'), 1],
+    ['a system still away for a reworded reason', unreachableFacts('gone 1'), unreachableFacts('gone 2'), 0],
+    ['an unreadable file reworded', factsWith({ selection: { error: 'a' } }), factsWith({ selection: { error: 'b' } }), 0],
+    ['an ownership refusal', factsWith(), factsWith({ isGitRepo: undefined, gitRefusal: 'no' }), 1],
+  ]) {
+    test(`${what}: ${frames ? 'one frame' : 'no frame'}`, async (t) => {
+      const r = rig(t);
+      await r.seeded(before);
+      r.read();
+      await drain();
+      r.runs[1].land(after);
+      await drain();
+      assert.equal(r.frames, frames);
+    });
+  }
+});
+
+describe('a measurement that misses its deadline', () => {
+  // PINS: a miss establishes nothing: known facts stay, labelled with the
+  // reason, until a measurement succeeds — announced when the label comes and
+  // when it goes, and not again while the misses go on.
+  test('known facts stay, labelled, with one frame when the label appears and one when it goes', async (t) => {
+    const r = rig(t);
+    await r.seeded();
+    r.read();
+    await drain();
+    r.runs[1].miss('did not arrive 1');
+    await drain();
+    assert.equal(r.frames, 1);
+    for (const i of [2, 3]) {
+      await r.tick(TTL + 1);
+      const got = r.read();
+      await drain();
+      assert.deepEqual([behindOf(got), got.value.notRefreshed], [0, `did not arrive ${i - 1}`], 'the latest reason');
+      r.runs[i].miss(`did not arrive ${i}`);
+      await drain();
+    }
+    assert.equal(r.frames, 1);
+    await r.tick(TTL + 1);
+    r.read();
+    await drain();
+    r.runs[4].land(upstreamAt(0));
+    await drain();
+    assert.equal(r.frames, 2);
+    const healed = r.read();
+    await drain();
+    assert.equal(healed.value.notRefreshed, null);
+  });
+
+  // PINS: with nothing known a miss reads as unreachable with the reason; the
+  // next reads get that at once and never wait the deadline out again.
+  test('with nothing known the row is unreachable, and later reads do not wait again', async (t) => {
+    const r = rig(t);
+    const first = r.read();
+    await drain();
+    r.runs[0].miss('did not arrive');
+    await drain();
+    assert.deepEqual([first.value.facts.systemUnreachable, first.value.facts.isGitRepo, first.value.notRefreshed], ['did not arrive', undefined, null]);
+    await r.tick(TTL + 1);
+    const second = r.read();
+    await drain();
+    assert.equal(second.value.facts.systemUnreachable, 'did not arrive');
+    assert.equal(r.runs.length, 2, 'and one more try runs behind it');
+    r.runs[1].land(upstreamAt(0));
+    await drain();
+    assert.equal(r.frames, 1);
+  });
+
+  // PINS: a read waits no longer than the deadline even when the measurement
+  // runs on; that result still lands, and corrects what was answered with one frame.
+  test('a read is answered at the deadline and the late result corrects it with one frame', async (t) => {
+    const r = rig(t);
+    const reads = [r.read(), r.read()];
+    await drain();
+    await r.tick(BOUND - 1);
+    assert.deepEqual(reads.map((x) => x.done), [false, false]);
+    await r.tick(1);
+    assert.deepEqual(reads.map((x) => x.done && typeof x.value.facts.systemUnreachable), ['string', 'string']);
+    assert.equal(r.frames, 0, 'both were answered with exactly that');
+    await r.tick(TTL + 1);
+    const third = r.read();
+    await drain();
+    assert.equal(third.done, true);
+    assert.equal(r.runs.length, 1, 'the running measurement is joined, not doubled');
+    assert.equal(r.runs[0].signal.aborted, false);
+    r.runs[0].land(upstreamAt(4));
+    await drain();
+    assert.equal(r.frames, 1);
+    const fixed = r.read();
+    await drain();
+    assert.deepEqual([behindOf(fixed), fixed.value.notRefreshed, r.runs.length], [4, null, 1]);
+  });
+
+  // PINS: clients that were answered DIFFERENTLY from one measurement are each
+  // corrected: the result matching the last answer does not hide that an earlier
+  // one is now wrong.
+  test('a client served before the deadline and one served after it are both corrected', async (t) => {
+    const r = rig(t);
+    await r.seeded(upstreamAt(0));
+    r.read();
+    await drain();
+    await r.tick(BOUND);
+    assert.equal(r.frames, 1, 'the label appeared');
+    const labelled = r.read();
+    await drain();
+    assert.equal(typeof labelled.value.notRefreshed, 'string');
+    r.runs[1].land(upstreamAt(0));
+    await drain();
+    assert.equal(r.frames, 2, 'and went');
+  });
+
+  // PINS: a change cc made is never answered with the facts from before it as if
+  // they were current, even when the new measurement misses.
+  test('after an invalidation a miss serves the earlier facts labelled, never bare', async (t) => {
+    const r = rig(t);
+    await r.seeded();
+    r.cache.invalidate('p');
+    const got = r.read();
+    await drain();
+    r.runs[1].miss('did not arrive');
+    await drain();
+    assert.deepEqual([behindOf(got), got.value.notRefreshed], [0, 'did not arrive']);
+  });
+
+  // PINS: a read's own wait is bounded however often its project changes.
+  test('repeated invalidations do not extend a read past its deadline', async (t) => {
+    const r = rig(t);
+    const got = r.read();
+    await drain();
+    for (let i = 0; i < 4; i++) {
+      await r.tick(BOUND / 4);
+      assert.equal(got.done, i === 3);
+      r.cache.invalidate('p');
+      await drain();
+    }
+    assert.equal(typeof got.value.facts.systemUnreachable, 'string');
+  });
+
+  // PINS: an established failure is an answer: it replaces the facts.
+  test('a dead system replaces the known facts', async (t) => {
+    const r = rig(t);
+    await r.seeded();
+    r.read();
+    await drain();
+    r.runs[1].land(unreachableFacts('provider exited'));
+    await drain();
+    const got = r.read();
+    await drain();
+    assert.deepEqual([got.value.facts.systemUnreachable, got.value.facts.isGitRepo, got.value.notRefreshed], ['provider exited', undefined, null]);
+  });
+});
+
+// ── Through GET /api/projects and real sockets ────────────────────────────────
+
 // Shared server for integration tests; unit tests don't use it.
 let ctx, instances, home, projectsRoot;
 before(async () => { ctx = await bootServer({ scenarioPath: SCENARIO }); ({ instances } = ctx); });
@@ -55,98 +418,102 @@ beforeEach(async () => {
 });
 afterEach(async () => { await instances.shutdown(); await rmrf(home); });
 
-// ── Unit-level cache tests ─────────────────────────────────────────────────────
-// These call _resetForTest(ttlMs) directly to control TTL per-test.
-
-test('getOrCompute caches result within TTL and serves it without recomputing', async () => {
-  _resetForTest(2000); // explicit non-zero TTL for this test
-  let calls = 0;
-  const fn = async () => { calls++; return { value: 42 }; };
-
-  const first = await getOrCompute('k', fn);
-  const second = await getOrCompute('k', fn); // within TTL → cache hit
-
-  assert.deepEqual(first, { value: 42 });
-  assert.deepEqual(second, { value: 42 });
-  assert.equal(calls, 1, 'computeFn called only once within TTL');
-});
-
-test('getOrCompute coalesces concurrent callers onto one in-flight Promise', async () => {
-  _resetForTest(0); // TTL=0: each completed result expires immediately
-  let calls = 0;
-  const fn = async () => {
-    calls++;
-    await new Promise(r => setTimeout(r, 30));
-    return { calls };
+describe('several clients on one warm listing', () => {
+  const connect = async () => {
+    const ws = new WebSocket(ctx.wsUrl);
+    const frames = [];
+    ws.on('message', (raw) => { frames.push(JSON.parse(raw.toString())); });
+    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+    let probes = 0;
+    return {
+      /** `projects` frames so far: counted once the server answered a probe on the same socket. */
+      async frames() {
+        const reqId = `probe-${++probes}`;
+        ws.send(JSON.stringify({ t: 'subscribe', id: 'no-such-instance', reqId }));
+        await waitFor(() => frames.some((m) => m.t === 'ack' && m.reqId === reqId));
+        return frames.filter((m) => m.t === 'projects').length;
+      },
+      close: () => ws.close(),
+    };
   };
+  /** Holds every probe until `open()`; `ran` counts them. */
+  async function withHeldProbes(body) {
+    const proto = liveSystemProto(localSystem());
+    const orig = proto.exec;
+    const h = { ran: 0, ended: 0 };
+    let gate = new Promise((r) => { h.open = r; });
+    proto.exec = async function (spec, opts) {
+      h.ran++;
+      await gate;
+      try { return await orig.call(this, spec, opts); } finally { h.ended++; }
+    };
+    h.hold = () => { gate = new Promise((r) => { h.open = r; }); };
+    try { return await body(h); } finally { h.open(); proto.exec = orig; }
+  }
+  const list = async () => (await api(ctx.baseUrl, 'GET', '/api/projects')).body;
+  const LIFETIME = 300;
 
-  // All three start before any completes → they share the first in-flight.
-  const [a, b, c] = await Promise.all([
-    getOrCompute('k', fn),
-    getOrCompute('k', fn),
-    getOrCompute('k', fn),
-  ]);
+  // PINS: a `projects` frame goes out only on an actual change. Three clients
+  // that all read at once, and read again on every frame, are sent none while
+  // nothing changed and exactly one each when a project did — and the reads that
+  // frame causes neither measure again nor send another.
+  test('clients that re-read on every frame settle: no change no frame, one change one frame', async () => {
+    const repo = await makeRealRepo(projectsRoot, 'moving');
+    await makeRealRepo(projectsRoot, 'still');
+    const clients = await Promise.all([connect(), connect(), connect()]);
+    const sent = async () => Promise.all(clients.map((c) => c.frames()));
+    const aged = () => new Promise((r) => { setTimeout(r, LIFETIME + 20); });
+    try {
+      projectsCache._resetForTest(LIFETIME);
+      await Promise.all(clients.map(list));
+      const start = await sent();
+      await withHeldProbes(async (h) => {
+        const refresh = async () => {
+          await aged();
+          h.hold();
+          const [before, ended] = [h.ran, h.ended];
+          const rows = await Promise.all(clients.map(list));
+          await waitFor(() => h.ran === before + 2);
+          h.open();
+          await waitFor(() => h.ended === ended + 2);
+          return rows;
+        };
+        for (let i = 0; i < 2; i++) await refresh();
+        assert.deepEqual(await sent(), start, 'nothing changed');
 
-  assert.equal(calls, 1, 'only one computation ran despite three concurrent callers');
-  assert.deepEqual(a, b);
-  assert.deepEqual(b, c);
-});
-
-test('invalidate clears TTL-cached entry so next call recomputes', async () => {
-  _resetForTest(2000);
-  let n = 0;
-  const fn = async () => ({ n: ++n });
-
-  await getOrCompute('k', fn); // n=1, cached
-  assert.equal(n, 1);
-
-  invalidate('k'); // clear cache
-  const result = await getOrCompute('k', fn); // n=2, fresh computation
-  assert.equal(result.n, 2, 'recomputed after invalidate');
-  assert.equal(n, 2);
-});
-
-test('invalidate discards in-flight result if it completes after invalidation', async () => {
-  _resetForTest(2000);
-  let n = 0;
-  let resolveInflight;
-
-  const slowFn = () => new Promise((resolve) => {
-    n++;
-    resolveInflight = () => resolve({ n });
+        await git(repo, 'checkout', '-q', '--orphan', 'fresh');
+        const rows = await refresh();
+        assert.deepEqual(rows.map((r) => r.find((p) => p.name === 'moving').unbornHead), [false, false, false], 'all three were served what was known');
+        await waitFor(async () => (await sent()).every((n, i) => n > start[i]));
+        const ran = h.ran;
+        const again = await Promise.all(clients.map(list));
+        assert.deepEqual(again.map((r) => r.find((p) => p.name === 'moving').unbornHead), [true, true, true]);
+        assert.equal(h.ran, ran, 'the read a frame causes measures nothing');
+        assert.deepEqual(await sent(), start.map((n) => n + 1));
+      });
+    } finally {
+      projectsCache._resetForTest(0);
+      for (const c of clients) c.close();
+    }
   });
 
-  // Start an in-flight computation, then immediately invalidate.
-  const inflightPromise = getOrCompute('k', slowFn);
-  invalidate('k');
-
-  // Let the original (now-invalidated) computation finish.
-  resolveInflight();
-  const inflightResult = await inflightPromise;
-  assert.equal(inflightResult.n, 1);
-
-  // The cache must NOT have stored the invalidated result; the next
-  // getOrCompute should call the fn again.
-  let n2 = 0;
-  const freshResult = await getOrCompute('k', async () => ({ n: ++n2 + 10 }));
-  assert.equal(freshResult.n, 11, 'cache was not polluted by the invalidated in-flight');
+  // PINS: the row's own field for known facts that could not be refreshed: null
+  // while they could, the reason once a refresh missed its deadline.
+  test('a row whose refresh missed its deadline keeps its facts and says so in `notRefreshed`', async () => {
+    await makeRealRepo(projectsRoot, 'slow');
+    let miss = false;
+    const { measureProjectFacts } = await import('../src/projectFacts.ts');
+    projectsCache._resetForTest(1, async (p, opts) => (miss ? { missed: 'did not arrive' } : measureProjectFacts(p, opts)));
+    try {
+      const [first] = await list();
+      assert.deepEqual([first.isGitRepo, first.notRefreshed], [true, null]);
+      miss = true;
+      await waitFor(async () => (await list())[0].notRefreshed === 'did not arrive');
+      const [row] = await list();
+      assert.deepEqual([row.isGitRepo, row.systemUnreachable], [true, null]);
+    } finally { projectsCache._resetForTest(0); }
+  });
 });
-
-test('invalidate leaves the other projects cached', async () => {
-  _resetForTest(2000);
-  const calls = { a: 0, b: 0 };
-  const read = (k) => getOrCompute(k, async () => ++calls[k]);
-  await read('a');
-  await read('b');
-  invalidate('a');
-  await read('a');
-  await read('b');
-  assert.deepEqual(calls, { a: 2, b: 1 });
-});
-
-// ── Integration tests via the REST API ────────────────────────────────────────
-// bootServer() calls _resetForTest() which sets TTL=0 — integration tests always
-// receive exact, live data (pure-coalescing mode).
 
 test('concurrent GET /api/projects requests return consistent data (coalescing)', async () => {
   await makeRealRepo(projectsRoot, 'demo');
