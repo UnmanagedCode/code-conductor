@@ -101,6 +101,33 @@ describe('one pass of the /proc scan', () => {
     }), [{ pid: 100, starttime: '1', nsMnt: 'mnt:[1]', instanceId: '', rundir: '' }]);
   });
 
+  // Newline alone, one field at a time. Unscrubbed, the first row would split into
+  // a second one that parses: pid 999 with the run directory as its start time.
+  test('an identity value holding only a newline comes back empty and forges no row', async (t) => {
+    const base = { pid: 100, starttime: '1', nsMnt: 'mnt:[1]' };
+    for (const [name, id, rundir, expected] of [
+      ['instance id', 'i\n999', '/run/i', { ...base, instanceId: '', rundir: '/run/i' }],
+      ['run directory', 'i', '/run/i\n999', { ...base, instanceId: 'i', rundir: '' }],
+    ]) {
+      await t.test(name, async () => {
+        assert.deepEqual(await rowsOf({ 100: { start: '1', ns: 'mnt:[1]', environ: environ(id, rundir) } }), [expected]);
+      });
+    }
+  });
+
+  test('a longer variable name that starts the same way supplies no field', async (t) => {
+    const decoys = 'CC_FUSE_INSTANCE_ID_X=evil\0CC_FUSE_RUNDIR_X=/evil\0';
+    for (const [name, env, expected] of [
+      ['alone', decoys, ['', '']],
+      ['ahead of the real entries', decoys + environ('i', '/run/i'), ['i', '/run/i']],
+    ]) {
+      await t.test(name, async () => {
+        const [row] = await rowsOf({ 100: { start: '1', environ: env } });
+        assert.deepEqual([row.instanceId, row.rundir], expected);
+      });
+    }
+  });
+
   test('a proc root that cannot be listed exits non-zero with no output', async () => {
     const { code, stdout } = await pass(path.join(await mkdtemp('cc-proc-scan-'), 'absent'));
     assert.notEqual(code, 0);

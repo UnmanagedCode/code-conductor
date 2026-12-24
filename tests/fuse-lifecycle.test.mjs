@@ -5186,8 +5186,10 @@ describe('the two seams the mutation prover could not reach', () => {
     ['the unprivileged pass fails', null, CANARY(12), false],
     ['the privileged pass fails — no sudo', CANARY(11), null, false],
     ['neither pass runs', null, null, false],
-    ['a pass exits 0 having enumerated nothing', CANARY(11), '', false],
-    ['a pass is cut off before its canary', CANARY(11), '12\t111\tmnt:[1]\t\t\n', false],
+    ['the privileged pass exits 0 having enumerated nothing', CANARY(11), '', false],
+    ['the privileged pass is cut off before its canary', CANARY(11), '12\t111\tmnt:[1]\t\t\n', false],
+    ['the unprivileged pass exits 0 having enumerated nothing', '', CANARY(12), false],
+    ['the unprivileged pass is cut off before its canary', '11\t111\tmnt:[1]\t\t\n', CANARY(12), false],
   ];
   for (const [name, own, root, expected] of cases) {
     test(`realProcScan: ${name} → ok=${expected}`, async () => {
