@@ -3139,7 +3139,7 @@ describe('/proc parsing', () => {
   // entirely ordinary (`(sd-pam)`, `(node) (1)`).
   test('parses a comm containing spaces and parentheses', () => {
     const raw = '4242 (my proc (x)) Z 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 2 0 987654 0 0\n';
-    assert.deepEqual(parseProcStat(raw), { state: 'Z', starttime: '987654' });
+    assert.deepEqual(parseProcStat(raw), { state: 'Z', ppid: 1, starttime: '987654' });
   });
   test('returns null for a truncated stat line', () => {
     assert.equal(parseProcStat('4242 (x) S 1'), null);

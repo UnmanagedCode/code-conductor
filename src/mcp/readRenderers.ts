@@ -231,6 +231,7 @@ function instanceRows(rows: Row[]): Array<string | string[]> {
       ...jobs.map(j => `job ${jobLine(j, now)}`),
       `project ${dash(r.project)}   worktree ${worktreeName(r.worktree)}`,
       `cwd ${dash(r.cwd)}`,
+      `agentName ${dash(r.agentName)}`,
       `mode ${dash(r.mode)}   effort ${dash(r.effort)}   thinking ${dash(r.thinking)}   model ${dash(r.backend)}/${dash(r.model)}`,
       contextLine(r),
       `playbook ${dash(r.playbook)} / ${dash(r.stage)}`,

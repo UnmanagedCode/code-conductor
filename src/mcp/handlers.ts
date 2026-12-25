@@ -24,6 +24,7 @@ import {
   projectRootPlace,
 } from '../projects.ts';
 import { CONDUCT_PROJECT_NAME } from '../conduct.ts';
+import { readAgentNames } from '../cliSessionRegistry.ts';
 import { capabilityRefusal, capabilitySoftRefusal, remotePlacementRefused } from '../capabilities.ts';
 import { hostPlatform, type PlatformCapabilities } from '../platform/index.ts';
 import {
@@ -192,12 +193,12 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
 
 // The fields conductorRowView attaches on top of the shared projection:
 // `awaitingWake` from InstanceManager.list(), `playbook`/`stage` from
-// `playbookBinding`.
+// `playbookBinding`, `agentName` from `readAgentNames`.
 // Exported so the two tests that bind against the
 // full list_sessions key set — the doc-drift gate in
 // tests/mcp-conductor-view.test.mjs and the rendering gate in
 // tests/mcp-text-render.test.mjs — read one definition instead of two copies.
-export const LIST_ONLY_KEYS = ['awaitingWake', 'playbook', 'stage'];
+export const LIST_ONLY_KEYS = ['awaitingWake', 'playbook', 'stage', 'agentName'];
 
 function toConductorView(summary: InstanceSummary): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -221,12 +222,19 @@ function toConductorView(summary: InstanceSummary): Record<string, unknown> {
 function conductorRowView(
   row: InstanceSummary & { awaitingWake: boolean },
   proj: Projection | null,
+  agentNames: Map<string, string>,
 ): Record<string, unknown> {
   return {
     ...toConductorView(row),
     awaitingWake: row.awaitingWake,
     ...playbookBinding(proj, row.sessionId),
+    agentName: agentNames.get(row.id) ?? null,
   };
+}
+
+// The confirmed SendMessage names of these rows' processes, by instance id.
+function agentNamesFor(instances: McpCtx['instances'], rows: InstanceSummary[]): Promise<Map<string, string>> {
+  return readAgentNames(rows.flatMap(r => instances?.get(r.id) ?? []));
 }
 
 // ---------- read-only ----------
@@ -354,9 +362,10 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
   // live worker: it fails isDeadStatus, so it is excluded here AND left out of
   // the exclusion set below, which is what lets it reappear as an inactive row
   // off its own transcript. Live and inactive are disjoint by construction.
-  const live = (instances ? instances.listVisible() : []).filter(r => !isDeadStatus(r.status))
-    .filter(r => project === null || r.project === project)
-    .map(r => conductorRowView(r, proj))
+  const liveRows = (instances ? instances.listVisible() : []).filter(r => !isDeadStatus(r.status))
+    .filter(r => project === null || r.project === project);
+  const agentNames = await agentNamesFor(instances, liveRows);
+  const live = liveRows.map(r => conductorRowView(r, proj, agentNames))
     .sort(compareInstanceRows);
   // NOT built from `live` above: those rows carry PUBLIC ids, and the exclusion
   // set below is matched against transcript filenames (backing ids).
@@ -629,7 +638,7 @@ export async function describeSession({ sessionId }: { sessionId?: string }, { i
   const live = (instances ? instances.listVisible() : [])
     .find(r => r.sessionId === sessionId && !isDeadStatus(r.status));
   if (live) {
-    const view = { sessionId, live: conductorRowView(live, proj) };
+    const view = { sessionId, live: conductorRowView(live, proj, await agentNamesFor(instances, [live])) };
     return dualResult(view, () => textResult(renderSession(view)));
   }
 
