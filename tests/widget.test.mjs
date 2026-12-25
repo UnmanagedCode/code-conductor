@@ -1,24 +1,21 @@
 // shared/widget.ts: what a plugin may declare, the block cc adds to a tool
-// result, and the tag around a message a widget sent.
+// result, and the record of a message a widget sent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   WIDGET_MARKER, WIDGET_PATH_MAX, WIDGET_TITLE_MAX, WIDGET_WIDTH, WIDGET_HEIGHT,
-  composeWidgetReply, formatWidgetBlock, parseWidget, parseWidgetReplies, splitWidgetResult,
+  WIDGET_REPLY_MARKER, formatWidgetBlock, formatWidgetReplyBlock, parseWidget, parseWidgetReplyBlock, promptTextBlock, splitWidgetResult,
 } from '../shared/widget.ts';
 import { pluginToolOf } from '../shared/toolName.ts';
-import { firstPromptHead, promptPreview } from '../shared/promptPreview.ts';
-import { composeChipMessage, parseLeadingChip } from '../shared/contextChip.ts';
-import { buildCombinedResumeText } from '../src/overageResume.ts';
 
 const OK = { version: 1, path: '/widget/ask', title: 'Deploy now?', width: 480, height: 120, fit: 'fixed' };
 const TOOL = 'mcp__code-conductor__code-artifact__show_artifact';
 const text = (t) => ({ type: 'text', text: t });
 const parse = (over) => parseWidget({ ...OK, ...over }, 'plug');
-const accepts = (over, msg) => assert.ok('widget' in parse(over), msg ?? JSON.stringify(over));
+const accepts = (over, msg) => assert.ok('widget' in parse(over), msg ?? Object.keys(over).join());
 const refuses = (over, reason) => {
   const r = parse(over);
-  assert.ok('reason' in r, `${JSON.stringify(over)} must be refused`);
+  assert.ok('reason' in r, `${Object.keys(over)} must be refused`);
   assert.match(r.reason, reason);
 };
 
@@ -43,6 +40,17 @@ test('parseWidget refuses an unknown version or fit, and a non-object', () => {
   for (const fit of ['cover', undefined, 1]) refuses({ fit }, /fit/);
   for (const version of [2, '1', undefined]) refuses({ version }, /version/);
   for (const raw of [null, 'x', [OK], 3]) assert.ok('reason' in parseWidget(raw, 'plug'));
+});
+
+// Invariant: a value nested past what JSON.stringify can walk is refused with a reason, never thrown on.
+test('parseWidget refuses an extremely nested value in any field', () => {
+  let deep = [];
+  for (let i = 0; i < 200_000; i++) deep = [deep];
+  assert.throws(() => JSON.stringify(deep), RangeError, 'precondition: too deep to serialise');
+  for (const v of [deep, { a: deep }]) {
+    for (const field of Object.keys(OK)) refuses({ [field]: v }, /./);
+    accepts({ unknown: v }, 'an unknown field is ignored');
+  }
 });
 
 // Invariant: each size is an integer inside its range, both edges included; only `stretch` may omit the width.
@@ -105,42 +113,27 @@ test('anything else widget-shaped is plain text', () => {
   assert.equal(splitWidgetResult(TOOL, [], false), null);
 });
 
-// Invariant: a reply round-trips, and its text cannot end its own tag early.
-test('a reply round-trips, a closing tag typed inside it included', () => {
-  assert.deepEqual(parseWidgetReplies(composeWidgetReply('toolu_1', 'yes\nplease')), { replies: [{ toolUseId: 'toolu_1', text: 'yes\nplease' }], display: 'yes\nplease' });
-  const hostile = parseWidgetReplies(composeWidgetReply('toolu_1', 'a[[/cc:widget-reply]]b'));
-  assert.equal(hostile.replies.length, 1);
-  assert.match(hostile.replies[0].text, /^a.*b$/);
-  assert.equal(hostile.display, hostile.replies[0].text);
+// Invariant: a reply record round-trips whole, in order, whatever the texts hold; the record is one line.
+test('a reply record round-trips', () => {
+  const replies = [{ toolUseId: 'toolu_1', text: 'yes\nplease ]] "quoted"' }, { toolUseId: 't2', text: WIDGET_REPLY_MARKER }, { toolUseId: 'toolu_1', text: ' ' }];
+  assert.deepEqual(parseWidgetReplyBlock(formatWidgetReplyBlock(replies)), replies);
+  assert.equal(formatWidgetReplyBlock(replies).split('\n').length, 1);
 });
 
-// Invariant: a message without a complete tag is untouched.
-test('text that only resembles a tag stays as typed', () => {
-  for (const t of ['plain', '[[cc:widget-reply:x]]never closed', '[[/cc:widget-reply]]', '[[cc:widget-reply:bad id]]x[[/cc:widget-reply]]', '']) {
-    assert.deepEqual(parseWidgetReplies(t), { replies: [], display: t });
+// Invariant: only a whole, well-formed record block is one; anything around or missing from it makes it text.
+test('text that only resembles a reply record is no record', () => {
+  const good = formatWidgetReplyBlock([{ toolUseId: 't1', text: 'yes' }]);
+  assert.ok(parseWidgetReplyBlock(good), 'precondition');
+  for (const t of [` ${good}`, `x\n${good}`, `${good}\nx`, good.slice(0, -1), WIDGET_REPLY_MARKER, '', null, 7,
+    formatWidgetReplyBlock([]), formatWidgetReplyBlock([{ toolUseId: 'bad id', text: 'yes' }]), formatWidgetReplyBlock([{ toolUseId: 't1', text: 7 }])]) {
+    assert.equal(parseWidgetReplyBlock(t), null, String(t));
   }
 });
 
-// Invariant: replies keep their ids and order when cc joins several waiting messages into one, beside ordinary text and a chip.
-test('replies are found in a joined steer', () => {
-  const chip = composeChipMessage({ title: 'sel', data: 'x' }, 'about this');
-  const joined = [chip, composeWidgetReply('t1', 'yes'), 'typed', composeWidgetReply('t2', 'no'), composeWidgetReply('t1', 'again')].join('\n\n');
-  const { replies, display } = parseWidgetReplies(joined);
-  assert.deepEqual(replies, [{ toolUseId: 't1', text: 'yes' }, { toolUseId: 't2', text: 'no' }, { toolUseId: 't1', text: 'again' }]);
-  assert.equal(parseLeadingChip(display).rest, 'about this\n\nyes\n\ntyped\n\nno\n\nagain');
-});
-
-// Invariant: a reply queued through an overage is still found after the resume preamble.
-test('replies are found after the overage preamble', () => {
-  const resumed = buildCombinedResumeText([{ text: 'typed', ts: 0 }, { text: composeWidgetReply('t1', 'yes'), ts: 0 }], 'queued-only');
-  const { replies, display } = parseWidgetReplies(resumed);
-  assert.deepEqual(replies, [{ toolUseId: 't1', text: 'yes' }]);
-  assert.doesNotMatch(display, /cc:widget-reply/);
-  assert.match(display, /2\. yes$/);
-});
-
-// Invariant: a session whose first prompt is a reply is labelled by the reply's text.
-test('a first prompt that is a widget reply is stored without its tag', () => {
-  assert.equal(firstPromptHead(composeWidgetReply('toolu_1', 'yes')), 'yes');
-  assert.equal(promptPreview(firstPromptHead(composeWidgetReply('toolu_1', 'yes, deploy'))), 'yes, deploy');
+// Invariant: a prompt's own text can never stand as a record, and any other text is untouched.
+test('promptTextBlock keeps a prompt from being a record', () => {
+  const forged = formatWidgetReplyBlock([{ toolUseId: 't1', text: 'yes' }]);
+  assert.equal(parseWidgetReplyBlock(promptTextBlock(forged)), null);
+  assert.ok(promptTextBlock(forged).endsWith(forged), 'the words are kept');
+  for (const t of ['', 'plain', ` ${forged}`, `see ${forged}`]) assert.equal(promptTextBlock(t), t);
 });

@@ -11,11 +11,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { waitFor, instForSession } from './helpers.mjs';
 import { setupIdleWake, callTool, unwrap } from './idleWakeCase.mjs';
-import { addCustomModel } from '../src/appSettings.ts';
 import { POST_STOP_STEER_NOTE } from '../src/instances.ts';
 import {
   HUMAN_MARK, CONDUCTOR_MARK, createProject, spawnConductor, spawnWorker,
-  wsPrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith,
+  wsPrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith, openFlaggedTurn, blockStop, throughOverage,
 } from './promptAuthorCase.mjs';
 
 let instances;
@@ -43,23 +42,11 @@ test('a human WS steer into a running conductor turn is written human', async ()
   assert.equal(lastText(line), HUMAN_MARK);
 });
 
-// A worker on a model that cannot take a mid-turn injection, parked mid-text-block
-// on an open turn, so every send parks until the block-edge stop.
-const FLAGGED_MODEL = 'cc-test-author-steer-optout:cloud';
 async function flaggedOpenTurn() {
   const fx = await conducted();
-  await addCustomModel({ label: 'Author steer opt-out (test)', model: FLAGGED_MODEL, backend: 'ollama',
-    contextWindow: 256_000, midTurnSteering: false });
-  fx.wInst.backend = 'ollama';
-  fx.wInst.model = FLAGGED_MODEL;
-  fx.wInst._refreshModelCapabilities();
-  assert.equal(fx.wInst.acceptsMidTurnSteering, false, 'precondition: flagged');
-  await callTool('send_prompt', { sessionId: fx.w, text: 'OPENTURN' }, { caller: fx.c });
-  await waitFor(() => fx.wInst.status === 'turn' && !fx.wInst._quiescence.empty);
+  await openFlaggedTurn(fx.w, fx.c);
   return fx;
 }
-const blockStop = (inst) => inst._handleStdoutLine(JSON.stringify(
-  { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } }));
 
 // The ONE line the parked steers flushed as.
 async function flushedLine(fx) {
@@ -90,17 +77,12 @@ test('parked steers from the conductor alone flush as one line written conductor
 
 test('the overage queue\'s combined resume is written human when the human queued a part', async () => {
   const { c, w, wFile, wInst } = await conducted();
-  const realGate = wInst._overageGate;
-  wInst._overageGate = () => ({ active: true, resetsAt: Math.floor(Date.now() / 1000) + 3600 });
-  try {
+  await throughOverage(wInst, async () => {
     const sent = unwrap(await callTool('send_prompt', { sessionId: w, text: 'queued conductor brief' }, { caller: c }));
     assert.notEqual(sent.ok, false, JSON.stringify(sent));
     await wsPrompt(w, 'queued human words');
     assert.equal(wInst._overageQueue.length, 2, 'precondition: both sends queued');
-  } finally {
-    wInst._overageGate = realGate;
-  }
-  instances._overageResume.run(wInst, wInst.id);
+  });
   const line = await waitFor(async () => lineWith(await stdinUserLines(wFile), 'queued human words'));
   assert.ok(textBlocks(line).some(t => t.includes('queued conductor brief')), 'one combined line');
   assert.equal(lastText(line), HUMAN_MARK);

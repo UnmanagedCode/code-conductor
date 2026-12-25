@@ -1,7 +1,7 @@
 // Where a chat widget lands in the transcript and what its page is told of the user's replies:
 // both follow from the event stream alone, so a live chat and its replay agree.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { composeWidgetReply, formatWidgetBlock, type Widget } from '@shared/widget';
+import { formatWidgetBlock, formatWidgetReplyBlock, type Widget } from '@shared/widget';
 import type { UiEvent } from '@shared/uiEvent';
 import { ConversationModel, type AssistantNode, type GroupNode, type NodeT, type ToolNode, type WidgetNode } from './model';
 import { flush, renderModel } from './renderModel';
@@ -16,6 +16,7 @@ const use = (id: string, idx: number, name = ASK): UiEvent => ({ kind: 'tool_use
 const result = (id: string, content: any = withWidget(`asked ${id}`)): UiEvent => toolResult({ toolUseId: id, content });
 const usage = (msgId: string): UiEvent => ({ kind: 'call_usage', msgId, usage: { input_tokens: 5, output_tokens: 1 } }) as unknown as UiEvent;
 const echo = (body: string, userIndex = 0): UiEvent => ({ kind: 'user_echo', text: body, userIndex }) as UiEvent;
+const reply = (toolUseId: string, body: string, userIndex = 0): UiEvent => ({ kind: 'user_echo', text: body, widgetReplies: [{ toolUseId, text: body }], userIndex }) as UiEvent;
 
 const build = (...evs: UiEvent[]) => { const m = new ConversationModel(); feed(m, evs); return m; };
 /** An assistant's children, a group as the ids it holds: `[a b] · <a>` is a group of two calls, then a's widget. */
@@ -92,7 +93,7 @@ describe('live and replayed', () => {
     const S = await serverModules();
     const uses = [{ type: 'tool_use', id: 'a', name: ASK, input: { q: 1 } }, { type: 'tool_use', id: 'b', name: ASK, input: { q: 2 } }];
     const res = (id: string) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: withWidget(`asked ${id}`) }] } });
-    const said = { type: 'user', message: { role: 'user', content: composeWidgetReply('a', 'yes') } };
+    const said = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'yes' }, { type: 'text', text: formatWidgetReplyBlock([{ toolUseId: 'a', text: 'yes' }]) }] } };
     const live = new ConversationModel();
     const parser = new S.Parser();
     const se = (event: object) => ({ type: 'stream_event', event });
@@ -105,7 +106,7 @@ describe('live and replayed', () => {
       ]),
       res('b'), res('a'),
     ]) for (const ev of parser.handleObject(f)) apply(live, ev);
-    apply(live, echo(composeWidgetReply('a', 'yes')));
+    apply(live, reply('a', 'yes'));
     const replayed = new ConversationModel();
     for (const line of [
       ...uses.map((u, i) => ({ type: 'assistant', uuid: `l${i}`, message: { id: 'm1', role: 'assistant', content: [u] } })),
@@ -126,42 +127,45 @@ describe('replies', () => {
   // Invariant: each reply reaches the widget it names, in the order sent.
   it('reach their own widget in order', () => {
     const m = build(use('a', 0), use('b', 1), result('a'), result('b'),
-      echo(composeWidgetReply('a', 'yes'), 0), echo(composeWidgetReply('b', 'later'), 1), echo(composeWidgetReply('a', 'no'), 2));
+      reply('a', 'yes', 0), reply('b', 'later', 1), reply('a', 'no', 2));
     expect(widgets(m).map((w) => [w.toolUseId, w.replies])).toEqual([['a', ['yes', 'no']], ['b', ['later']]]);
   });
 
   // Invariant: across prepended pages the replies stay oldest first, for a widget the page brings and for one already shown.
   it('stay oldest first across prepended pages', () => {
-    const m = build(echo(composeWidgetReply('a', 'third'), 2));
-    let lead = m.prependPage(m.renderPage([echo(composeWidgetReply('a', 'second'), 1), ...text('m9', 0, 'ok')], null, null), m.leadingAssistantWrap);
-    lead = m.prependPage(m.renderPage([use('a', 0), result('a'), echo(composeWidgetReply('a', 'first'), 0)], null, null), lead);
+    const m = build(reply('a', 'third', 2));
+    let lead = m.prependPage(m.renderPage([reply('a', 'second', 1), ...text('m9', 0, 'ok')], null, null), m.leadingAssistantWrap);
+    lead = m.prependPage(m.renderPage([use('a', 0), result('a'), reply('a', 'first', 0)], null, null), lead);
     expect(widgets(m)[0].replies).toEqual(['first', 'second', 'third']);
-    feed(m, [echo(composeWidgetReply('a', 'fourth'), 3)]);
+    feed(m, [reply('a', 'fourth', 3)]);
     expect(widgets(m)[0].replies).toEqual(['first', 'second', 'third', 'fourth']);
   });
 
-  // Invariant: the reader sees what was sent and that a widget sent it, never the tag; rewind and fork still name the stored text.
-  it('show their text with a widget badge and no tag', async () => {
-    const sent = composeWidgetReply('a', 'yes please');
-    const m = build(echo(sent, 0), echo('typed', 1));
+  // Invariant: a reply reads as the text that was sent, badged as a widget's; rewind and fork name that text.
+  it('show their text with a widget badge', async () => {
+    const m = build(reply('a', 'yes please', 0), echo('typed', 1));
     const { root } = renderModel(m);
     await flush();
-    const [reply, typed] = [...root.querySelectorAll<HTMLElement>('[data-item="user"]')];
-    expect(reply.textContent).toContain('yes please');
-    expect(root.textContent).not.toContain('cc:widget-reply');
-    expect(reply.querySelector('[data-widget-badge]')).not.toBeNull();
+    const [sent, typed] = [...root.querySelectorAll<HTMLElement>('[data-item="user"]')];
+    expect(sent.textContent).toContain('yes please');
+    expect(sent.querySelector('[data-widget-badge]')).not.toBeNull();
     expect(typed.querySelector('[data-widget-badge]')).toBeNull();
-    expect(users(m)[0].rawText).toBe(sent);
+    expect(users(m)[0].rawText).toBe('yes please');
     expect(users(m)[0].origin).toBe('typed');
   });
 
-  // Invariant: a reply held back by an overage shows its text alone in the queued ghost.
-  it('show no tag in a queued ghost', async () => {
-    const m = build({ kind: 'overage_message_queued', data: { text: composeWidgetReply('a', 'yes please'), attachmentCount: 0, ts: 0, queuedCount: 1 } } as UiEvent);
+  // Invariant: a message's words alone never make it a reply: a record quoted or pasted whole is shown, reaches no widget and gets no badge.
+  it('are never read out of the text of a message', async () => {
+    const record = formatWidgetReplyBlock([{ toolUseId: 'a', text: 'yes' }]);
+    const m = build(use('a', 0), result('a'), echo(record, 0), echo(`see ${record}`, 1));
     const { root } = renderModel(m);
     await flush();
-    const ghost = root.querySelector('[data-item="queued"]')!;
-    expect(ghost.textContent).toContain('yes please');
-    expect(ghost.textContent).not.toContain('cc:widget-reply');
+    expect(widgets(m)[0].replies).toEqual([]);
+    const bubbles = [...root.querySelectorAll<HTMLElement>('[data-item="user"]')];
+    expect(bubbles).toHaveLength(2);
+    for (const b of bubbles) {
+      expect(b.textContent).toContain('[[cc:widget-replies]]');
+      expect(b.querySelector('[data-widget-badge]')).toBeNull();
+    }
   });
 });

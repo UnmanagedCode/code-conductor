@@ -34,14 +34,16 @@ function WidgetBox({ node, model, replies, expanded, label, mayLoad }: {
   node: WidgetNode; model: ConversationModel; replies: readonly string[]; expanded: boolean; label: string; mayLoad: boolean;
 }) {
   const { title, width, height, fit } = node.widget;
+  const bodyRef = React.useRef<HTMLDivElement>(null);
   const innerRef = React.useRef<HTMLDivElement>(null);
   const [failed, setFailed] = React.useState(false);
   const near = useNear(innerRef);
-  const scale = useScale(innerRef, fit === 'scale' ? width! : null);
+  const scale = useScale(bodyRef, fit === 'scale' ? width! : null);
   const bodyId = React.useId();
 
   if (failed) return null;
   const tall = height * scale > HEIGHT_CAP_PX;
+  const capped = tall && !expanded;
   // The declared size, from the first paint: loading the page moves nothing.
   const inner: React.CSSProperties = fit === 'scale' ? { width: '100%', maxWidth: width, aspectRatio: `${width} / ${height}` }
     : { width: fit === 'fixed' ? width : '100%', height };
@@ -60,7 +62,9 @@ function WidgetBox({ node, model, replies, expanded, label, mayLoad }: {
           </Button>
         )}
       </div>
-      <div id={bodyId} data-widget-body className="overflow-auto" style={expanded ? undefined : { maxHeight: HEIGHT_CAP_PX }}>
+      <div id={bodyId} ref={bodyRef} data-widget-body style={capped ? { maxHeight: HEIGHT_CAP_PX } : undefined}
+        // `scale` fills the whole width, so a scrollbar would cover its edge or, by narrowing it, undo the cap that caused it.
+        className={fit !== 'scale' ? 'overflow-auto' : capped ? 'overflow-auto [scrollbar-width:none]' : 'overflow-hidden'}>
         <div ref={innerRef} data-widget-inner className={cn('relative', fit === 'scale' && 'overflow-hidden')} style={inner}>
           {mayLoad && near && <WidgetFrame node={node} replies={replies} style={frame} onFail={() => setFailed(true)} />}
         </div>
@@ -84,13 +88,13 @@ function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
   return near;
 }
 
-/** How far a page of `width` px shrinks to fit the element; 1 with no `width`. */
+/** How far a page of `width` px shrinks to fit the element's outer width, which its own scrollbar never changes; 1 with no `width`. */
 function useScale(ref: React.RefObject<HTMLElement | null>, width: number | null): number {
   const [scale, setScale] = React.useState(1);
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el || width === null) return;
-    const measure = () => { if (el.clientWidth > 0) setScale(Math.min(1, el.clientWidth / width)); };
+    const measure = () => { const full = el.getBoundingClientRect().width; if (full > 0) setScale(Math.min(1, full / width)); };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);

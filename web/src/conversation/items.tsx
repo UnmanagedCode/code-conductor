@@ -16,7 +16,6 @@ import { cn } from '@/lib/utils';
 import { parseRenewSeed, splitSummarySections } from '@shared/renewSeed';
 import { splitForwardedMessages } from '@shared/forwardFrame';
 import { parseLeadingChip } from '@shared/contextChip';
-import { parseWidgetReplies } from '@shared/widget';
 import { ConversationModel, type AssistantNode, type CompactionNode, type DividerNode, type NarrationNode, type QueuedNode, type RootItem, type SystemNode, type TaskCompletionNode, type TextNode, type TextView, type TurnEndNode, type UserNode } from './model';
 import { ActionGroup, CallUsageLine, type RenderCtx } from './tools';
 import { fieldText, PlanCard, QuestionCard } from './cards';
@@ -518,7 +517,7 @@ function TaskCompletionView({ node }: { node: TaskCompletionNode }) {
 function QueuedView({ node }: { node: QueuedNode }) {
   const d = node.ev.data ?? {};
   // A queued composer send carries its chip block in the text (the model must still get it on delivery); show it as the sent bubble does.
-  const text = parseWidgetReplies(d.text ?? '').display;
+  const text = d.text ?? '';
   const chip = parseLeadingChip(text);
   const [chipOpen, setChipOpen] = React.useState(false);
   const clock = clockTime(d.ts);

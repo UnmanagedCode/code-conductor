@@ -22,6 +22,7 @@ import { TaskStarts, taskNotificationFromFrame, type TaskFrame } from './taskNot
 import { isNarration } from './narration.ts';
 import { hookContextFromResponse } from './hookContext.ts';
 import { parseAuthorMarker } from './promptAuthor.ts';
+import { parseWidgetReplyBlock, type WidgetReply } from '../shared/widget.ts';
 import type { UiEvent, UiEventOf, SystemData, UserEchoAttachment, AssistantWireMessage, PromptAuthor } from '../shared/uiEvent.ts';
 import type { Usage } from '../shared/usage.ts';
 
@@ -798,9 +799,10 @@ const YIELDED_RESULT_TEXTS: ReadonlySet<unknown> = new Set([AWAITING_INPUT_MESSA
 
 // Consolidate one user message's content blocks into UI events: each
 // tool_result becomes its own event, and all text blocks (minus mid-turn
-// notes, the author marker and `Attached file:` marker lines) are joined into a
-// single `user_echo` carrying any extracted attachments — and the marker's
-// author (src/promptAuthor.ts), the only source `author` is ever read from.
+// notes, the author marker, the widget-reply record and `Attached file:` marker
+// lines) are joined into a single `user_echo` carrying any extracted attachments
+// — and the marker's author (src/promptAuthor.ts) and the record's replies
+// (shared/widget.ts), the only source either is ever read from.
 // Shared by the live path (Parser._handleUser) and both jsonl-replay branches
 // in transcript.ts so live vs replay rendering stays byte-for-byte identical.
 export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
@@ -808,6 +810,8 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
   const echoTexts: string[] = [];
   const echoAttachments: UserEchoAttachment[] = [];
   let author: PromptAuthor | null = null;
+  let widgetReplies: WidgetReply[] | null = null;
+  let textSeen = false;
   for (const raw of contentBlocks) {
     if (!raw || typeof raw !== 'object') continue;
     const block = raw as WireContentBlock;
@@ -827,6 +831,11 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
       if (isMidTurnNoteContent(block.text)) continue;
       const marked = parseAuthorMarker(block.text);
       if (marked) { author = marked; continue; }
+      // The record stands beside the prompt text it names, never first: a block with
+      // none before it (a sub-agent's prompt, a skill's body) is someone's words.
+      const replies = textSeen ? parseWidgetReplyBlock(block.text) : null;
+      if (replies) { widgetReplies = [...(widgetReplies ?? []), ...replies]; continue; }
+      textSeen = true;
       const { text: leftover, attachments } = extractAttachedMarkers(block.text);
       if (leftover.length) echoTexts.push(leftover);
       for (const a of attachments) echoAttachments.push(a);
@@ -838,6 +847,7 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
       text: echoTexts.join('\n'),
       attachments: echoAttachments,
       ...(author ? { author } : {}),
+      ...(widgetReplies ? { widgetReplies } : {}),
     });
   }
   return out;

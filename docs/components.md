@@ -42,6 +42,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/narration.ts`](components/sessions.md#srcnarrationts)
 - [`src/idleRenewNudge.ts`](components/sessions.md#srcidlerenewnudgets)
 - [`src/promptAuthor.ts`](components/sessions.md#srcpromptauthorts)
+- [`src/promptRecords.ts`](components/sessions.md#srcpromptrecordsts)
 - [`src/parser.ts`](components/sessions.md#srcparserts)
 - [`src/callUsage.ts`](components/sessions.md#srccallusagets)
 - [`src/mcp/workerSend.ts`](components/sessions.md#srcmcpworkersendts)

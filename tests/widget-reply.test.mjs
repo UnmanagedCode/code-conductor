@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { bootServer, api, waitFor, userStdinLines } from './helpers.mjs';
 import { MID_TURN_NOTE } from '../src/instances.ts';
-import { composeWidgetReply } from '../shared/widget.ts';
+import { formatWidgetReplyBlock } from '../shared/widget.ts';
 
 const SCENARIO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'scenario-basic.json');
 
@@ -38,7 +38,7 @@ async function withSession(run) {
       ws.send(JSON.stringify({ t: 'prompt', id: inst.id, reqId, ...fields }));
       return waitFor(() => messages.find(m => m.t === 'ack' && m.reqId === reqId));
     };
-    const stdin = async () => (await userStdinLines(transcript).catch(() => [])).flatMap(textsOf);
+    const stdin = async () => (await userStdinLines(transcript).catch(() => [])).map(textsOf);
     await run({ inst, prompt, stdin });
   } finally {
     if (ws) await new Promise(r => { ws.once('close', r); ws.close(); });
@@ -47,8 +47,8 @@ async function withSession(run) {
   }
 }
 
-// Invariant: a reply reaches the CLI as ONE message, its text tagged with the call it answers, sent by the human through the composer's own path.
-test('a prompt frame with widgetReply writes one tagged stdin message, authored human', async () => {
+// Invariant: a reply reaches the CLI as ONE message, its text as sent and a record naming the call it answers beside it, sent by the human through the composer's own path.
+test('a prompt frame with widgetReply writes one stdin message with its record, authored human', async () => {
   await withSession(async ({ inst, prompt, stdin }) => {
     const sent = [];
     const send = inst.promptOrQueueSteer.bind(inst);
@@ -56,8 +56,8 @@ test('a prompt frame with widgetReply writes one tagged stdin message, authored 
     const ack = await prompt({ text: 'yes', widgetReply: 'toolu_01-A' });
     assert.equal(ack.ok, true, ack.error);
     await waitFor(async () => (await stdin()).length >= 1);
-    assert.deepEqual(await stdin(), [composeWidgetReply('toolu_01-A', 'yes')]);
-    assert.deepEqual(sent, [{ author: 'human' }]);
+    assert.deepEqual(await stdin(), [['yes', formatWidgetReplyBlock([{ toolUseId: 'toolu_01-A', text: 'yes' }])]]);
+    assert.deepEqual(sent, [{ author: 'human', widgetReplies: [{ toolUseId: 'toolu_01-A', text: 'yes' }] }]);
   });
 });
 
@@ -82,6 +82,6 @@ test('a malformed id, empty text or a chip beside the reply is refused and nothi
     // A message sent after the refusals is the first and only one the CLI gets.
     assert.equal((await prompt({ text: 'after' })).ok, true);
     await waitFor(async () => (await stdin()).length >= 1);
-    assert.deepEqual(await stdin(), ['after']);
+    assert.deepEqual(await stdin(), [['after']]);
   });
 });

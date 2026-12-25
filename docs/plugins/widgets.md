@@ -41,7 +41,7 @@ The agent also sees one extra text block after the plugin's own, `[[cc:widget]] 
 | `scale` | the page always lays out at `width` × `height`, and is shrunk as a whole to the chat's width when that is narrower; never enlarged |
 
 - The space is held from the first paint, before the page loads, so loading moves nothing. A page cannot resize its own widget.
-- A widget taller than a fixed cap (`HEIGHT_CAP_PX`, `web/src/features/widgets/WidgetView.tsx`) scrolls inside its box until the reader presses **Expand widget**.
+- A widget taller than a fixed cap (`HEIGHT_CAP_PX`, `web/src/features/widgets/WidgetView.tsx`) scrolls inside its box until the reader presses **Expand widget**. A capped `scale` widget shows no scrollbar, since it fills the whole width; `stretch` and `fixed` keep theirs.
 - The page loads when the reader comes near it, and stays loaded while the transcript stays open. Switching sessions, a full-page view or a reload loads it again.
 
 ## What the page receives
@@ -58,7 +58,7 @@ The page **must load `/pluginBridge.js`**, relative to its own path: from `/widg
 | `result` | the call's text, a list joined with newlines, without cc's own block |
 | `replies` | the texts sent from this widget so far, oldest first |
 
-`ccBridge.sendReply(text)` → `Promise<{ok, code?}>` sends `text` to the chat the widget is in, as the user's own message: a steer when the session is busy, queued under the overage lockout. It shows as a user bubble with a **From a widget** badge. The next `toolCall` message carries it in `replies`; draw the answered state from that, not from the promise. The promise never rejects.
+`ccBridge.sendReply(text)` → `Promise<{ok, code?}>` sends `text` to the chat the widget is in, as the user's own message: a steer when the session is busy, queued under the overage lockout. It shows as a user bubble with a **From a widget** badge. The next `toolCall` message carries it in `replies`; draw the answered state from that, not from the promise. The promise never rejects. Only `sendReply` makes a reply: no text a message holds, whoever wrote it, reaches `replies`.
 
 | `code` | When |
 |---|---|
@@ -183,6 +183,7 @@ ccBridge.onToolCall(({ arguments: args, replies }) => {
 - A result over the CLI's own size limit may be replaced by the CLI, and then shows no widget.
 - A sub-agent's widget shows inside the sub-agent's section, and its replies go to the session.
 - Rewinding past a reply removes it from `replies`.
+- When a history page boundary falls on a user message sent while the tool call was still running, the call and its result load on different pages, and the widget is not shown; the tool card is.
 - A widget that fails to load above the reader gives its space back; keeping the text in place then relies on the browser's scroll anchoring, which iOS Safari lacks.
 - A touch inside a widget is not seen by the transcript's rule against scrolling while a finger is down.
 - Not available: state saved without a message, a page resizing its widget, drawing while the arguments still stream, a widget from a `run_code` call, and a "needs you" mark for a waiting widget.

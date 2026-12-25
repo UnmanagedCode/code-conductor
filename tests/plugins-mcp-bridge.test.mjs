@@ -36,9 +36,9 @@ async function withChild(body, fn, { tool = {}, session = null } = {}) {
     req.on('data', c => { raw += c; });
     req.on('end', () => {
       seen.push({ url: req.url, body: JSON.parse(raw) });
-      const { status = 200, payload } = typeof current === 'function' ? current() : { payload: current };
+      const { status = 200, payload, json = JSON.stringify(payload) } = typeof current === 'function' ? current() : { payload: current };
       res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(payload));
+      res.end(json);
     });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -625,6 +625,22 @@ test('a bad widget leaves the reply alone and is logged', async t => {
       assert.equal(lines.length, 1);
     }, IN_CHAT);
   });
+});
+
+// Invariant: a widget too deeply nested to serialise is ignored like any bad one, and the call's text still arrives.
+test('an extremely nested widget leaves the reply alone and is logged', async () => {
+  const depth = 200_000;
+  const nested = '['.repeat(depth) + ']'.repeat(depth);
+  for (const field of ['version', 'fit']) {
+    const body = JSON.stringify({ text: 'hi', widget: { ...WIDGET, [field]: 'DEEP' } }).replace('"DEEP"', nested);
+    await withChild(() => ({ json: body }), async ({ callMcp }) => {
+      let r;
+      const lines = await ignoredLines(async () => { r = (await callMcp()).result; });
+      assert.ok(!r.isError);
+      assert.deepEqual(r.content, [block('hi')]);
+      assert.equal(lines.length, 1);
+    }, IN_CHAT);
+  }
 });
 
 // Invariant: the offer goes out only where there is a chat to show a widget in, and a widget sent without the offer is not shown.

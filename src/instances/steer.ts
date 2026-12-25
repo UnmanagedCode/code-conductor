@@ -7,6 +7,7 @@
 import type { Instance, PendingSteer } from '../instances.ts';
 import type { Actor } from '../instanceTypes.ts';
 import type { PromptAuthor, UiEvent } from '../../shared/uiEvent.ts';
+import type { WidgetReply } from '../../shared/widget.ts';
 import { combineAuthors } from '../promptAuthor.ts';
 
 // After an abort, the CLI's internal input queue is not cleared. Any messages
@@ -249,13 +250,13 @@ export function consumeTurnForceAborted(this: Instance): boolean {
 // wrapper: callers must be able to await the send and run in the SAME microtask
 // its completion lands in: the idle wake ARMS inside prompt() → _setStatus, so a
 // caller that resumed a tick later could not observe the turn it just started.
-export function promptOrQueueSteer(this: Instance, text: string, attachments: unknown[] = [], { author, actor }: { author?: PromptAuthor; actor?: Actor } = {}): Promise<void> {
+export function promptOrQueueSteer(this: Instance, text: string, attachments: unknown[] = [], { author, actor, widgetReplies }: { author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] } = {}): Promise<void> {
   this._endPristine();
   if (this.needsPostStopSteer) {
-    void this.queueSteerAfterStop(text, { attachments, author, actor }).catch(() => {});
+    void this.queueSteerAfterStop(text, { attachments, author, actor, widgetReplies }).catch(() => {});
     return Promise.resolve();
   }
-  return this.prompt(text, attachments, { author, actor });
+  return this.prompt(text, attachments, { author, actor, widgetReplies });
 }
 
 // Deliver `text` to a model that cannot take a mid-turn injection: stop the
@@ -271,8 +272,8 @@ export function promptOrQueueSteer(this: Instance, text: string, attachments: un
 //
 // Every mid-turn injection site routes here on a model that needs it, through
 // promptOrQueueSteer.
-export async function queueSteerAfterStop(this: Instance, text: string, opts: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor } = {}): Promise<void> {
-  const entry: PendingSteer = { text, attachments: opts.attachments, author: opts.author, actor: opts.actor, resolve: () => {}, reject: () => {} };
+export async function queueSteerAfterStop(this: Instance, text: string, opts: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] } = {}): Promise<void> {
+  const entry: PendingSteer = { text, attachments: opts.attachments, author: opts.author, actor: opts.actor, widgetReplies: opts.widgetReplies, resolve: () => {}, reject: () => {} };
   const p = new Promise<void>((resolve, reject) => { entry.resolve = resolve; entry.reject = reject; });
   this._pendingSteers.push(entry);
   if (this.status !== 'turn') queueMicrotask(() => this._flushPendingSteers());
@@ -297,7 +298,8 @@ export function _flushPendingSteers(this: Instance): void {
   // neither sender. Any other mix falls back to the combined author.
   const same = entries.every(e => JSON.stringify(e.actor) === JSON.stringify(entries[0].actor));
   const actor: Actor | undefined = same ? entries[0].actor : author === 'conductor' ? { type: 'conductor' } : undefined;
-  this.prompt(entries.map(e => e.text).join('\n\n'), atts, { midTurnNote: POST_STOP_STEER_NOTE, author, ...(actor ? { actor } : {}) }).then(
+  const widgetReplies = entries.flatMap(e => e.widgetReplies ?? []);
+  this.prompt(entries.map(e => e.text).join('\n\n'), atts, { midTurnNote: POST_STOP_STEER_NOTE, author, widgetReplies, ...(actor ? { actor } : {}) }).then(
     () => {
       for (const e of entries) e.resolve();
       // prompt() can return WITHOUT starting a turn (the overage queue

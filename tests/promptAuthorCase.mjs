@@ -7,6 +7,7 @@
 //   idle-wake-human-author     the human notice on the owner's wake
 //   mcp-human-prompts-field    send-time `humanPrompts` on the four send tools
 //   mcp-recent-prompted-by     get_recent_messages' `promptedBy`
+//   widget-reply-origin        which send surface can record a chat widget's reply
 //
 // Builds on ./idleWakeCase.mjs (one server per file, a fresh projects root per
 // test, the MCP transport). Every fixture puts a CONDUCTED worker W (spawned by
@@ -20,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
+import { addCustomModel } from '../src/appSettings.ts';
 import { api, waitFor, instForSession, userStdinLines } from './helpers.mjs';
 import { ctx, callTool, unwrap } from './idleWakeCase.mjs';
 
@@ -90,8 +92,8 @@ export async function spawnWorker(project, callerSid, transcript, extra = {}) {
 }
 
 // A hand-spawned (REST) instance — never conducted.
-export async function spawnHand(project, transcript) {
-  return withEnv({ FAKE_CLAUDE_SCENARIO: SCENARIO_WORKER, FAKE_CLAUDE_TRANSCRIPT: transcript }, async () => {
+export async function spawnHand(project, transcript, scenario = SCENARIO_WORKER) {
+  return withEnv({ FAKE_CLAUDE_SCENARIO: scenario, FAKE_CLAUDE_TRANSCRIPT: transcript }, async () => {
     const r = await api(ctx.baseUrl, 'POST', '/api/instances', { project, mode: 'bypassPermissions' });
     assert.equal(r.status, 201);
     const inst = ctx.instances.get(r.body.id);
@@ -102,9 +104,9 @@ export async function spawnHand(project, transcript) {
 }
 
 // One `{t:'prompt'}` frame — the composer's, the plan card's and the question
-// card's shared door — sent over a real socket and acked.
+// card's shared door — sent over a real socket and acked. `fields` adds frame fields.
 let nextReq = 1;
-export async function wsPrompt(sessionId, text) {
+export async function wsPrompt(sessionId, text, fields = {}) {
   const inst = instForSession(ctx.instances, sessionId);
   const ws = new WebSocket(ctx.baseUrl.replace(/^http/, 'ws') + '/ws');
   await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
@@ -116,12 +118,37 @@ export async function wsPrompt(sessionId, text) {
         if (m.t === 'ack' && m.reqId === reqId) resolve(m);
       });
     });
-    ws.send(JSON.stringify({ t: 'prompt', id: inst.id, reqId, text }));
+    ws.send(JSON.stringify({ t: 'prompt', id: inst.id, reqId, text, ...fields }));
     const m = await ack;
     assert.equal(m.ok, true, `WS prompt refused: ${m.error}`);
   } finally {
     await new Promise(r => { ws.once('close', r); ws.close(); });
   }
+}
+
+// Puts worker `w` on a model that cannot take a mid-turn injection, parked
+// mid-text-block on an open turn, so every send parks until blockStop.
+const FLAGGED_MODEL = 'cc-test-author-steer-optout:cloud';
+export async function openFlaggedTurn(w, caller) {
+  const inst = instForSession(ctx.instances, w);
+  await addCustomModel({ label: 'Author steer opt-out (test)', model: FLAGGED_MODEL, backend: 'ollama',
+    contextWindow: 256_000, midTurnSteering: false });
+  inst.backend = 'ollama';
+  inst.model = FLAGGED_MODEL;
+  inst._refreshModelCapabilities();
+  assert.equal(inst.acceptsMidTurnSteering, false, 'precondition: flagged');
+  await callTool('send_prompt', { sessionId: w, text: 'OPENTURN' }, { caller });
+  await waitFor(() => inst.status === 'turn' && !inst._quiescence.empty);
+}
+export const blockStop = (inst) => inst._handleStdoutLine(JSON.stringify(
+  { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } }));
+
+// Runs `sends` with the overage lockout on, so each is queued, then delivers the combined resume.
+export async function throughOverage(inst, sends) {
+  const realGate = inst._overageGate;
+  inst._overageGate = () => ({ active: true, resetsAt: Math.floor(Date.now() / 1000) + 3600 });
+  try { await sends(); } finally { inst._overageGate = realGate; }
+  ctx.instances._overageResume.run(inst, inst.id);
 }
 
 // The `type:"user"` lines a session's CLI received, oldest first.

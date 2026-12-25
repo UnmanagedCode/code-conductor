@@ -263,7 +263,11 @@ Pinned by `tests/idle-renew-nudge.test.mjs` (controller units + end-to-end wirin
 
 ## `src/promptAuthor.ts`
 
-prompt authorship for conducted workers, DOM-free: `AUTHOR_MARKER` (the two marker literals), `authorMarkerBlock`, `parseAuthorMarker`, `combineAuthors` (one marker for a coalesced send: human if any part, else conductor if any part), and the quoting that reports the human's prompts to the conductor — `HUMAN_PROMPT_QUOTE_MAX_CHARS` / `HUMAN_PROMPT_QUOTE_MAX_COUNT`, `quoteHumanPrompts` (the send-time `humanPrompts` field) and `humanPromptsNote` (the wake notice). Readers: `consolidateUserContent` (`src/parser.ts`), and the prompt-text readers that join every text block of a persisted line — `extractUserPromptText` (`src/sessionEdit.ts`), `flattenTranscript` (`src/summarize.ts`), `readTurnPreview` (`src/sessionPrune.ts`) — which skip the marker; `stripAuthorMarker` serves `readFirstPrompt` (`src/projects.ts`), whose CLI `last-prompt` record holds a line's blocks already joined. See "Prompt authorship" under Ownership and awaitingUser.
+prompt authorship for conducted workers, DOM-free: `AUTHOR_MARKER` (the two marker literals), `authorMarkerBlock`, `parseAuthorMarker`, `combineAuthors` (one marker for a coalesced send: human if any part, else conductor if any part), and the quoting that reports the human's prompts to the conductor — `HUMAN_PROMPT_QUOTE_MAX_CHARS` / `HUMAN_PROMPT_QUOTE_MAX_COUNT`, `quoteHumanPrompts` (the send-time `humanPrompts` field) and `humanPromptsNote` (the wake notice). Readers: `consolidateUserContent` (`src/parser.ts`), and the prompt-text readers that join every text block of a persisted line — `extractUserPromptText` (`src/sessionEdit.ts`), `flattenTranscript` (`src/summarize.ts`), `readTurnPreview` (`src/sessionPrune.ts`) — which skip it through [`src/promptRecords.ts`](#srcpromptrecordsts). See "Prompt authorship" under Ownership and awaitingUser.
+
+## `src/promptRecords.ts`
+
+which text blocks of a user line are cc's own records rather than the prompt's words: the author marker (`src/promptAuthor.ts`) and the widget-reply record (`shared/widget.ts`). `isPromptRecordBlock` serves the readers that take a persisted line's text blocks as prose; `stripPromptRecords` serves `readFirstPrompt` (`src/projects.ts`), whose CLI `last-prompt` record holds a line's blocks already joined and may be cut short. `consolidateUserContent` (`src/parser.ts`) reads the records themselves, into `user_echo.author` and `user_echo.widgetReplies`.
 
 ## `src/parser.ts`
 

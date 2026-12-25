@@ -30,8 +30,7 @@ import { sessionFilePath, writeFileAtomic, type TranscriptPlacement } from './pr
 import { isPureUserPromptLine, isResumableLine, replayPersistedLine, writeSessionMetadata, type PersistedLine } from './transcript.ts';
 import { extractAttachedMarkers, isLocalCommandCaveatLine, isOuterUserEcho, type WireContentBlock } from './parser.ts';
 import { httpError } from './httpError.ts';
-import { parseAuthorMarker } from './promptAuthor.ts';
-import { parseWidgetReplies } from '../shared/widget.ts';
+import { isPromptRecordBlock } from './promptRecords.ts';
 import { errCode } from '../shared/basics.ts';
 
 // Parse one trimmed jsonl line, swallowing parse errors (mirrors the
@@ -63,8 +62,8 @@ function extractUserPromptText(obj: PersistedLine | null | undefined): string {
   const parts: string[] = [];
   for (const b of content as WireContentBlock[]) {
     if (!b || b.type !== 'text' || typeof b.text !== 'string') continue;
-    // The author marker (src/promptAuthor.ts) is bookkeeping, not prose.
-    if (parseAuthorMarker(b.text)) continue;
+    // cc's own records (src/promptRecords.ts) are bookkeeping, not prose.
+    if (isPromptRecordBlock(b.text)) continue;
     // Strip attachment marker lines we wrote at send time so they don't
     // get prefilled back into the composer as visible prose.
     const { text: leftover } = extractAttachedMarkers(b.text);
@@ -129,8 +128,7 @@ interface Split {
 //   - droppedLines: the lines from the target onward (including the user
 //     line itself)
 //   - droppedText: the prompt text of the target user message (a command
-//     wrapper in its command form, the command the composer can resend; a
-//     chat widget's reply without the tag naming its call)
+//     wrapper in its command form, the command the composer can resend)
 //   - lastSurvivingUuid: uuid of the last prefix line, or null
 // Throws a PROMPT_OUT_OF_RANGE 400 if the target index isn't found, and a
 // PROMPT_MISMATCH 409 if the target's replayed text is not `expectedText`.
@@ -197,7 +195,7 @@ export function splitAtUserMessage(text: string, { userMessageIndex, expectedTex
   return {
     prefix,
     dropped,
-    droppedText: commandForm(promptText) ?? parseWidgetReplies(promptText).display,
+    droppedText: commandForm(promptText) ?? promptText,
     lastSurvivingUuid,
   };
 }

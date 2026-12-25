@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, type Frame, type Locator, type Page } from '@playwright/test';
-import { composeWidgetReply, formatWidgetBlock, type Widget } from '../../../shared/widget.ts';
+import { formatWidgetBlock, formatWidgetReplyBlock, type Widget } from '../../../shared/widget.ts';
 import { api } from './api.ts';
 import { FIXTURES, type Cc } from './boot.ts';
 import type { SeedRecord } from './lineage.ts';
@@ -36,7 +36,7 @@ export function askTurn(id: string, title: string, box: Pick<Widget, 'fit' | 'he
     { type: 'user', uuid: `${id}-r`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `Asked the user: ${title}` }, { type: 'text', text: formatWidgetBlock(widget) }] }] } },
     { type: 'assistant', uuid: `${id}-a`, message: { id: `${id}-m2`, role: 'assistant', content: [{ type: 'text', text: `${id} asked` }] } },
   ];
-  if (reply !== undefined) out.push({ type: 'user', uuid: `${id}-w`, message: { role: 'user', content: composeWidgetReply(id, reply) } });
+  if (reply !== undefined) out.push({ type: 'user', uuid: `${id}-w`, message: { role: 'user', content: [{ type: 'text', text: reply }, { type: 'text', text: formatWidgetReplyBlock([{ toolUseId: id, text: reply }]) }] } });
   return out;
 }
 

@@ -10,12 +10,14 @@ import { FIXTURES } from './harness/boot.ts';
 import { resumeSeeded, type SeedRecord } from './harness/lineage.ts';
 import { ASK_TOOL, askTurn, installWidgetPlugin, setWidgetPlugin, widget, widgetPage, WIDGET_PLUGIN } from './harness/widgetPlugin.ts';
 import { next } from './flows/ui.ts';
+import { WIDGET_WIDTH } from '../../shared/widget.ts';
 
 const SCENARIO = path.join(FIXTURES, 'scenario-widgets.json');
 /** The id scenario-widgets.json gives its `ask` call. */
 const CALL = 'toolu_widget';
 
-test.use({ ccOptions: { server: 'widgets', scenario: SCENARIO } });
+// Headless Chromium hides scrollbars; the cap's effect on a widget's width needs classic ones.
+test.use({ ccOptions: { server: 'widgets', scenario: SCENARIO }, launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 test.beforeAll(async ({ cc }) => { await installWidgetPlugin(cc); });
 
 const label = (what: string) => `widget-${what}-${test.info().project.name}`;
@@ -121,6 +123,73 @@ test('each fit gives the box it names, and the cap holds until the reader expand
   await expect.poll(async () => (await box(body(tall))).height).toBe(900);
   await tall.getByRole('button', { name: 'Collapse widget' }).click();
   await expect.poll(async () => (await box(body(tall))).height).toBe(capped);
+});
+
+test('a scale widget is capped by its height at the chat\'s full width, whatever a scrollbar would take', async ({ page, cc }) => {
+  const FILL = askTurn('toolu_fill', 'Fill', { fit: 'stretch', height: 900 });
+  const at = async (id: string) => {
+    const w = widget(page, id);
+    await w.scrollIntoViewIfNeeded();
+    await expect(widgetPage(w).getByRole('button', { name: 'yes' })).toBeAttached();
+    return w;
+  };
+  const measure = (w: Locator) => body(w).evaluate((e) => ({
+    height: e.getBoundingClientRect().height, scrollbar: (e as HTMLElement).offsetWidth - e.clientWidth, hidden: e.scrollHeight - e.clientHeight,
+  }));
+  /** The inner box's sizes over some frames, each once. */
+  const sizes = (w: Locator) => inner(w).evaluate(async (e) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      await new Promise(requestAnimationFrame);
+      const r = e.getBoundingClientRect();
+      seen.add(`${r.width}x${r.height}`);
+    }
+    return [...seen];
+  });
+
+  // The cap and the chat's width, read off a widget that does not scale.
+  await openRecorded(page, cc, 'cap-probe', '3d6e0004', FILL);
+  const probe = await at('toolu_fill');
+  const cap = (await measure(probe)).height;
+  const chat = (await box(body(probe))).width;
+  const width = Math.min(WIDGET_WIDTH.max, Math.round(chat * 2));
+  if (test.info().project.name === 'desktop') {
+    // Invariant: a capped widget that does not scale keeps its scrollbar.
+    expect((await measure(probe)).scrollbar).toBeGreaterThan(0);
+  }
+
+  const above = Math.round((cap + 3) * width / chat);
+  const below = Math.round((cap - 3) * width / chat);
+  await openRecorded(page, cc, 'cap', '3d6e0005', [...FILL,
+    ...askTurn('toolu_above', 'Above', { fit: 'scale', width, height: above }),
+    ...askTurn('toolu_below', 'Below', { fit: 'scale', width, height: below }),
+  ]);
+  expect((cap + 3) * (chat - 15) / chat, 'fixture check: a classic scrollbar would shrink it under the cap').toBeLessThan(cap);
+
+  // Invariant: over the cap at the full width, it is cut to the cap and scrolls, at the full width's scale, until expanded; its size settles.
+  const a = await at('toolu_above');
+  await expect(a.getByRole('button', { name: 'Expand widget' })).toBeVisible();
+  const cut = await measure(a);
+  expect(cut.height).toBe(cap);
+  expect(cut.hidden).toBeGreaterThan(0);
+  expect(cut.scrollbar, 'none lies over the widget').toBe(0);
+  const full = await box(inner(a));
+  expect(Math.abs(full.width - chat)).toBeLessThanOrEqual(1);
+  expect(Math.abs(full.height - above * chat / width)).toBeLessThanOrEqual(1);
+  expect(await sizes(a)).toHaveLength(1);
+  await a.getByRole('button', { name: 'Expand widget' }).click();
+  await expect.poll(async () => (await measure(a)).hidden).toBe(0);
+  expect(await box(inner(a))).toEqual(full);
+
+  // Invariant: under the cap it fills the chat's width whole, with no scrollbar and nothing to expand.
+  const b = await at('toolu_below');
+  await expect(b.getByRole('button', { name: 'Expand widget' })).toHaveCount(0);
+  const whole = await measure(b);
+  expect(whole.scrollbar).toBe(0);
+  expect(whole.hidden).toBe(0);
+  expect(whole.height).toBeLessThan(cap);
+  expect(Math.abs((await box(inner(b))).width - chat)).toBeLessThanOrEqual(1);
+  expect(await sizes(b)).toHaveLength(1);
 });
 
 test('with its plugin disabled only the tool card is left', async ({ page, cc }) => {

@@ -11,7 +11,7 @@ import { isPureUserPromptLine } from '../src/transcript.ts';
 import {
   truncateSessionAtUserMessage, forkSessionAtUserMessage as forkFromSnapshot, forkSessionWhole,
 } from '../src/sessionEdit.ts';
-import { composeWidgetReply } from '../shared/widget.ts';
+import { formatWidgetReplyBlock } from '../shared/widget.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
 
 // Fork takes its caller's snapshot of the file; these tests fork the whole file
@@ -622,7 +622,7 @@ test('composer prefill: a command bubble prefills its command form, a widget rep
     ['a prompt with surrounding whitespace', { type: 'user', uuid: 'x', message: { content: '  keep\n  my spacing  ' } }, '  keep\n  my spacing  ', '  keep\n  my spacing  '],
     ['prose quoting a command tag', { type: 'user', uuid: 'x', message: { content: 'please run <command-name>/effort</command-name> for me' } },
       'please run <command-name>/effort</command-name> for me', 'please run <command-name>/effort</command-name> for me'],
-    ['a chat widget\'s reply, without its tag', { type: 'user', uuid: 'x', message: { content: composeWidgetReply('toolu_1', 'yes') } }, composeWidgetReply('toolu_1', 'yes'), 'yes'],
+    ['a chat widget\'s reply, without its record', { type: 'user', uuid: 'x', message: { content: [{ type: 'text', text: 'yes' }, { type: 'text', text: formatWidgetReplyBlock([{ toolUseId: 'toolu_1', text: 'yes' }]) }] } }, 'yes', 'yes'],
   ];
   for (const [title, target, expectedText, droppedText] of rows) {
     for (const [op, run] of [['truncate', truncateSessionAtUserMessage], ['fork', forkSessionAtUserMessage]]) {

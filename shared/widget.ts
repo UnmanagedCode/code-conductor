@@ -1,7 +1,7 @@
 // Chat widgets: a plugin page shown in the chat at the tool call that asked for
 // it. The one place both wire formats are written and read — the trailing block
-// cc adds to a plugin tool's result, and the tag around a message a widget sent
-// — for the server and the web client. The plugin-facing contract is
+// cc adds to a plugin tool's result, and the block that records a message as a
+// widget's reply — for the server and the web client. The plugin-facing contract is
 // docs/plugins/widgets.md. DOM-free.
 
 import { isRecord } from './basics.ts';
@@ -42,15 +42,19 @@ function pathProblem(path: unknown, pluginId: string): string | null {
   return null;
 }
 
+// A refused value as the reason names it. Never serialised whole: a plugin may nest it deeper than JSON.stringify can go.
+const shown = (v: unknown): string =>
+  typeof v === 'string' ? JSON.stringify(v.slice(0, 40)) : v !== null && typeof v === 'object' ? 'object' : String(v);
+
 const inRange = (v: unknown, r: { min: number; max: number }): v is number =>
   Number.isInteger(v) && (v as number) >= r.min && (v as number) <= r.max;
 
 /** A plugin's `widget` field checked and reduced to the fields cc knows, or why it is refused. */
 export function parseWidget(raw: unknown, pluginId: string): { widget: Widget } | { reason: string } {
   if (!isRecord(raw)) return { reason: 'widget must be a JSON object' };
-  if (raw.version !== WIDGET_VERSION) return { reason: `unknown version ${JSON.stringify(raw.version)}` };
+  if (raw.version !== WIDGET_VERSION) return { reason: `unknown version ${shown(raw.version)}` };
   const fit = WIDGET_FITS.find((f) => f === raw.fit);
-  if (!fit) return { reason: `unknown fit ${JSON.stringify(raw.fit)}` };
+  if (!fit) return { reason: `unknown fit ${shown(raw.fit)}` };
   const problem = pathProblem(raw.path, pluginId);
   if (problem) return { reason: problem };
   if (typeof raw.title !== 'string') return { reason: 'title must be a string' };
@@ -105,45 +109,36 @@ export function splitWidgetResult(toolName: string | null | undefined, content: 
   return { widget: parsed.widget, text: rest.map(textOf).filter((t) => t !== null).join('\n'), content: rest };
 }
 
-// ── The reply tag ────────────────────────────────────────────────────────
+// ── The reply record ─────────────────────────────────────────────────────
 //
-// The tag wraps the text rather than leading or trailing it: cc joins parked
-// steers into one message and numbers the ones an overage held back, and a
-// self-delimited tag still names its own text there.
+// A text block of its own beside the prompt's text, written by Instance.prompt
+// for a `widgetReply` prompt frame and read by consolidateUserContent
+// (src/parser.ts). The prompt's text itself is never searched, so no words in it
+// can name a widget, whoever wrote them.
 
 /** A tool use id as a `prompt` frame's `widgetReply` may name it. */
 export const WIDGET_REPLY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-const REPLY_OPEN = '[[cc:widget-reply:';
-const REPLY_CLOSE = '[[/cc:widget-reply]]';
-
-export function composeWidgetReply(toolUseId: string, text: string): string {
-  return `${REPLY_OPEN}${toolUseId}]]${text.replaceAll(REPLY_CLOSE, '[[/cc:widget-reply ]]')}${REPLY_CLOSE}`;
-}
+export const WIDGET_REPLY_MARKER = '[[cc:widget-replies]]';
+// The model reads this too.
+const REPLY_LEAD = `${WIDGET_REPLY_MARKER} Sent from a widget in the chat: `;
 
 export type WidgetReply = { toolUseId: string; text: string };
 
-/** Every widget reply in a message, in order, and the message as a person reads it: without the tags. */
-export function parseWidgetReplies(message: string): { replies: WidgetReply[]; display: string } {
-  const replies: WidgetReply[] = [];
-  let display = '';
-  let from = 0;
-  for (;;) {
-    const open = message.indexOf(REPLY_OPEN, from);
-    if (open < 0) break;
-    const idStart = open + REPLY_OPEN.length;
-    const idEnd = message.indexOf(']]', idStart);
-    const close = idEnd < 0 ? -1 : message.indexOf(REPLY_CLOSE, idEnd + 2);
-    if (close < 0) break;
-    const toolUseId = message.slice(idStart, idEnd);
-    if (!WIDGET_REPLY_ID_RE.test(toolUseId)) {
-      display += message.slice(from, idStart);
-      from = idStart;
-      continue;
-    }
-    const text = message.slice(idEnd + 2, close);
-    replies.push({ toolUseId, text });
-    display += message.slice(from, open) + text;
-    from = close + REPLY_CLOSE.length;
-  }
-  return { replies, display: display + message.slice(from) };
+export function formatWidgetReplyBlock(replies: readonly WidgetReply[]): string {
+  return REPLY_LEAD + JSON.stringify(replies.map(({ toolUseId, text }) => ({ toolUseId, text })));
+}
+
+/** The replies a whole text block records, oldest first; null when it is no such block. */
+export function parseWidgetReplyBlock(block: unknown): WidgetReply[] | null {
+  if (typeof block !== 'string' || !block.startsWith(REPLY_LEAD)) return null;
+  let raw: unknown;
+  try { raw = JSON.parse(block.slice(REPLY_LEAD.length)); } catch { return null; }
+  const ok = Array.isArray(raw) && raw.length > 0
+    && raw.every((r) => isRecord(r) && typeof r.toolUseId === 'string' && WIDGET_REPLY_ID_RE.test(r.toolUseId) && typeof r.text === 'string');
+  return ok ? raw as WidgetReply[] : null;
+}
+
+/** A prompt's text as it may stand in a block of its own: one that opens like the record gets a leading space, so only cc writes the record. */
+export function promptTextBlock(text: string): string {
+  return text.startsWith(WIDGET_REPLY_MARKER) ? ` ${text}` : text;
 }

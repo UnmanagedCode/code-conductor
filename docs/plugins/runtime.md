@@ -51,12 +51,12 @@ Plugin frontends include `<script src="../../pluginBridge.js"></script>` as a bl
 
 | `code` | When |
 |---|---|
-| `INVALID_ARGUMENT` | `sessionId` is not a non-empty string, or (`sendPrompt`) `text` is not a string or is empty after `trim()` |
+| `INVALID_ARGUMENT` | `sessionId` is not a non-empty string, or (`sendPrompt`, `sendReply`) `text` is not a string or is empty after `trim()` |
 | `SESSION_UNKNOWN` | no instance carries the id and `locate` refuses it (`ApiError`) |
-| `SESSION_NOT_LIVE` | `sendPrompt` and the chip routes (see below): the session exists but no live instance carries it (`exited`/`crashed`, or a `locate` hit, archived or not). `openSession` never answers it |
-| `SESSION_NOT_READY` | `sendPrompt` only: live, but the composer's Send would be disabled (status not `idle`/`turn`, a `modelSwitch` in flight, a rewind/prune/model-switch hold (`rewriteBlocksPrompts`), `overageStoppedUnarmed`) |
-| `VIEW_ONLY` | `sendPrompt`, `setChip`, `clearChip`: cc runs under `--ui view`, or under `--ui interact` and the target is not the focused root session, so the call was refused client-side (`ViewOnlyError`); nothing was sent |
-| `SEND_FAILED` | `sendPrompt` only: the acked `prompt` frame was rejected (server error ack, closed socket, the 10 s ack timeout in `shared/ws.ts`) |
+| `SESSION_NOT_LIVE` | `sendPrompt` and the chip routes (see below): the session exists but no live instance carries it (`exited`/`crashed`, or a `locate` hit, archived or not). `sendReply`: the widget's session has ended, or another one is selected by now. `openSession` never answers it |
+| `SESSION_NOT_READY` | `sendPrompt`, `sendReply`: live, but the composer's Send would be disabled (status not `idle`/`turn`, a `modelSwitch` in flight, a rewind/prune/model-switch hold (`rewriteBlocksPrompts`), `overageStoppedUnarmed`) |
+| `VIEW_ONLY` | `sendPrompt`, `sendReply`, `setChip`, `clearChip`: cc runs under `--ui view`, or under `--ui interact` and the target is not the focused root session, so the call was refused client-side (`ViewOnlyError`); nothing was sent |
+| `SEND_FAILED` | `sendPrompt`, `sendReply`: the acked `prompt` frame was rejected (server error ack, closed socket, the 10 s ack timeout in `shared/ws.ts`) |
 | `LOOKUP_FAILED` | the `locate` read failed with a network error, or did not settle within 10 s |
 | `REQUEST_FAILED` | `setChip` / `clearChip` only: the REST request failed with a network error, or did not settle within 10 s |
 | `NOT_IN_WIDGET` | `openSession`, `sendPrompt`, `setChip`, `clearChip` from a chat widget |

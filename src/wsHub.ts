@@ -31,7 +31,7 @@ import type {
 } from '../shared/wsFrames.ts';
 import type { ContextChip } from '../shared/wireRows.ts';
 import { composeChipMessage } from '../shared/contextChip.ts';
-import { composeWidgetReply, WIDGET_REPLY_ID_RE } from '../shared/widget.ts';
+import { WIDGET_REPLY_ID_RE, type WidgetReply } from '../shared/widget.ts';
 import { currentSegmentScope, segmentOfSeq, insertRingSeamDividers } from './eventArchive.ts';
 
 export interface WsHubOptions {
@@ -323,14 +323,15 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
             // the cards, a widget and the plugin bridge never consume one. `take` and the
             // start of promptOrQueueSteer share a tick, so two sockets sending
             // the same rev deliver the chip once; a stale rev is text only.
-            let typed = String(msg.text ?? '');
-            // A widget's reply names the tool call the widget belongs to; the tag
-            // carries it in the message itself, so the transcript is its only store.
+            const typed = String(msg.text ?? '');
+            // A widget's reply names the tool call the widget belongs to. This is the
+            // only place one is accepted; the session records it beside the text.
+            let widgetReplies: WidgetReply[] | undefined;
             if (msg.widgetReply !== undefined) {
               if (typeof msg.widgetReply !== 'string' || !WIDGET_REPLY_ID_RE.test(msg.widgetReply)) { reply(false, 'widgetReply must be a tool use id'); return; }
               if (!typed.trim()) { reply(false, 'a widget reply needs text'); return; }
               if (msg.chip !== undefined) { reply(false, 'a widget reply carries no context chip'); return; }
-              typed = composeWidgetReply(msg.widgetReply, typed);
+              widgetReplies = [{ toolUseId: msg.widgetReply, text: typed }];
             }
             let taken: ContextChip | null = null;
             if (msg.chip !== undefined) {
@@ -342,7 +343,7 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
               }
             }
             try {
-              await inst.promptOrQueueSteer(taken ? composeChipMessage(taken, typed) : typed, atts, { author: 'human' });
+              await inst.promptOrQueueSteer(taken ? composeChipMessage(taken, typed) : typed, atts, { author: 'human', ...(widgetReplies ? { widgetReplies } : {}) });
             } catch (err) {
               if (taken) inst.contextChip.restore(taken);
               throw err;

@@ -16,7 +16,7 @@ import { parseForwardFrame, splitForwardedMessages } from '@shared/forwardFrame'
 import { promptOrigin } from '@shared/promptOrigin';
 import { parseLeadingChip } from '@shared/contextChip';
 import { pluginToolOf } from '@shared/toolName';
-import { parseWidgetReplies, splitWidgetResult, type Widget } from '@shared/widget';
+import { splitWidgetResult, type Widget, type WidgetReply } from '@shared/widget';
 import { normalizeQuestions, parseCanonicalUserQuestionAnswers } from '@shared/userQuestionAnswers';
 import type { CompletedTask, SystemData, UiEvent, UiEventOf } from '@shared/uiEvent';
 import { splitResultContent } from './format';
@@ -956,7 +956,7 @@ export class ConversationModel {
     this.touch(g);
   }
 
-  private addWidgetReplies(replies: { toolUseId: string; text: string }[]) {
+  private addWidgetReplies(replies: readonly WidgetReply[]) {
     for (const { toolUseId, text } of replies) this.setWidgetReplies(toolUseId, [...(this.widgetReplies.get(toolUseId) ?? []), text]);
   }
 
@@ -1334,10 +1334,9 @@ export class ConversationModel {
       this.compaction = null;
     }
 
-    // The tags name the calls these texts answer; everything below reads the message as the person sent it.
-    const fromWidget = ev.skillLoad ? { replies: [], display: evText } : parseWidgetReplies(evText);
-    if (!this.isSub) this.addWidgetReplies(fromWidget.replies);
-    let text = fromWidget.display;
+    const widgetReplies = ev.widgetReplies ?? [];
+    if (!this.isSub) this.addWidgetReplies(widgetReplies);
+    let text = evText;
     // A chip leads a message the composer sent and nothing else: no injected or forwarded turn carries one.
     const chipParsed = ev.skillLoad ? null : parseLeadingChip(text);
     const contextChip = chipParsed ? { title: chipParsed.title, data: chipParsed.data } : null;
@@ -1363,7 +1362,7 @@ export class ConversationModel {
     const node = this.make<UserNode>({
       type: 'user', variant, rawText: evText,
       displayText: !injectedFold && !renew ? text : '',
-      transcribed, fromWidget: variant === 'plain' && fromWidget.replies.length > 0, contextChip, skill, wake, idleNudge, renew, forward, answer,
+      transcribed, fromWidget: variant === 'plain' && widgetReplies.length > 0, contextChip, skill, wake, idleNudge, renew, forward, answer,
       attachments: Array.isArray(ev.attachments) ? ev.attachments : [],
       hookContexts: [],
       userIndex: Number.isInteger(ev.userIndex) ? ev.userIndex as number : null,

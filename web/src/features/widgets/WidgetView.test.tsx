@@ -8,7 +8,7 @@ vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: vi.fn(), send: v
 
 import { send } from '@shared/ws';
 import { ViewOnlyError } from '@shared/viewOnly';
-import { composeWidgetReply, formatWidgetBlock, type Widget } from '@shared/widget';
+import { formatWidgetBlock, type Widget } from '@shared/widget';
 import type { UiEvent } from '@shared/uiEvent';
 import { ConversationModel, type AssistantNode, type WidgetNode } from '@/conversation/model';
 import { feed, toolResult } from '@/conversation/testkit';
@@ -95,7 +95,7 @@ describe('what the page is told', () => {
     // Invariant: the page learns of each reply through the same message, with every reply so far.
     const { m, win, rerender } = await show();
     await say(win, { type: 'ready' });
-    feed(m, [{ kind: 'user_echo', text: composeWidgetReply('tu1', 'yes'), userIndex: 0 } as UiEvent]);
+    feed(m, [{ kind: 'user_echo', text: 'yes', widgetReplies: [{ toolUseId: 'tu1', text: 'yes' }], userIndex: 0 } as UiEvent]);
     await rerender();
     expect(calls(win)).toEqual([CALL, { ...CALL, replies: ['yes'] }]);
   });
