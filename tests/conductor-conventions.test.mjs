@@ -13,6 +13,7 @@ import {
   addCustomConvention, deleteCustomConvention, composeConduct, composeCurrentConduct,
   setPluginConductorConventionsProvider, composeConductParts,
 } from '../src/conductorConventions.ts';
+import { composeWorkspaceParts, SEED_CONVENTIONS as WORKSPACE_SEEDS } from '../src/workspaceConventions.ts';
 import { splitSkillPart } from '../shared/skillPart.ts';
 import { loadPlaybooks, SEED_PLAYBOOK_IDS } from '../src/playbooks.ts';
 
@@ -406,4 +407,16 @@ test('Shipped skill parts: every pointer in the doc resolves to a delivered skil
   assert.ok(!pointers(off.text).has('capturing-learnings'));
   assert.ok(!off.skills.some(s => s.name === 'capturing-learnings'));
   assert.deepEqual([...pointers(off.text)].sort(), off.skills.map(s => s.name).sort());
+});
+
+test('Shipped skill parts (workspace): every pointer in the doc resolves to a delivered skill and every skill is pointed at', async () => {
+  const workspacePointers = (text) => new Set([...text.matchAll(/`cc-workspace:([a-z0-9-]+)`/g)].map(m => m[1]));
+  const all = await composeWorkspaceParts(WORKSPACE_SEEDS.map(s => s.slug));
+  assert.ok(workspacePointers(all.text).has('guards'), 'guards on: the doc points at cc-workspace:guards');
+  assert.ok(all.skills.some(s => s.name === 'guards'), 'guards on: the skill is delivered');
+  assert.deepEqual([...workspacePointers(all.text)].sort(), all.skills.map(s => s.name).sort());
+  const off = await composeWorkspaceParts(WORKSPACE_SEEDS.map(s => s.slug).filter(s => s !== 'guards'));
+  assert.ok(!workspacePointers(off.text).has('guards'), 'guards off: no pointer');
+  assert.ok(!off.skills.some(s => s.name === 'guards'), 'guards off: no skill');
+  assert.deepEqual([...workspacePointers(off.text)].sort(), off.skills.map(s => s.name).sort());
 });
