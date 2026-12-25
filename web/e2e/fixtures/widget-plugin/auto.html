@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Widget height probe</title>
+<script src="../../../pluginBridge.js"></script>
+<style>.nested, .nested body, .nested iframe { display: block; box-sizing: border-box; width: 100%; height: 100%; margin: 0; border: 0; }</style>
+</head>
+<body>
+<script>
+// Draws the call's `html` as this page's content, its scripts run; with `nested`, writes it into a child frame instead.
+ccBridge.onToolCall(({ arguments: { html, nested } }) => {
+  if (!nested) return document.body.replaceChildren(document.createRange().createContextualFragment(html));
+  document.documentElement.className = 'nested';
+  const frame = document.createElement('iframe');
+  document.body.replaceChildren(frame);
+  const doc = frame.contentDocument;
+  doc.open();
+  ccBridge.followHeightOf(frame);
+  doc.write(`<!doctype html>${html}`);
+  doc.close();
+});
+</script>
+</body>
+</html>

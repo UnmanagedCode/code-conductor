@@ -25,6 +25,9 @@
 // In a chat widget (docs/plugins/widgets.md) the parent answers `ready` with the tool call instead of a session —
 //   parent → child  toolCall {toolUseId, tool, arguments, result, replies}  (again, whole, on each new reply)
 //   child → parent  sendReply {id, text}             (a message to the chat the widget is in)
+// and, when the widget declares no height, the page's height is measured here and followed —
+//   parent → child  followHeight                     (once, after the `toolCall` that answers `ready`)
+//   child → parent  height {height}                  (px, on every change; not answered)
 //
 // Theme (not a message): the host's resolved theme — `.dark` on the parent's
 // <html> — is mirrored onto this page's <html> as `.dark` plus
@@ -163,6 +166,91 @@
       window.parent.postMessage(msg, origin);
     });
   }
+
+  // Following the page's height, for a chat widget that declares none: from the host's `followHeight` on, every change
+  // that may move the height leads to one measurement in the next frame, and a height other than the last is reported.
+  var following = false;
+  var lastHeight = -1;
+  var measureQueued = false;
+  // The child frame the page draws in (`followHeightOf`); null while the page itself is measured.
+  /** @type {HTMLIFrameElement | null} */
+  var child = null;
+  /** @type {Array<{disconnect(): void}>} */
+  var watchers = [];
+  /** @type {WeakMap<Window, number>} */
+  var widths = new WeakMap();
+
+  // Measuring makes the browser send the page a `resize`, and so does the height it leads to: a page that redraws on
+  // `resize` would never settle. One in which only the height changed is withheld; the page's own synthetic ones pass.
+  /** @param {Event} e */
+  function onResize(e) {
+    var w = /** @type {Window} */ (e.currentTarget);
+    if (e.target !== w || !e.isTrusted) return;
+    var before = widths.get(w);
+    widths.set(w, w.innerWidth);
+    if (following && before === w.innerWidth) e.stopImmediatePropagation();
+  }
+  // Must run before the page's own listeners are added: a window's run in the order they were registered. Adding it
+  // again does nothing, except after `document.open()`, which removed it.
+  /** @param {Window} w */
+  function quiet(w) {
+    if (!widths.has(w)) widths.set(w, w.innerWidth);
+    w.addEventListener('resize', onResize, true);
+  }
+  quiet(window);
+
+  /** @returns {Document | null} null for a child frame on another origin */
+  function measuredDocument() { return child ? child.contentDocument : document; }
+
+  // Read at viewport height 0, so what follows the viewport (`100vh`, `height: 100%`) adds nothing and the result never
+  // depends on the height it leads to. The height is back before anything is painted.
+  function measure() {
+    measureQueued = false;
+    var d = measuredDocument();
+    if (!d || !d.body) return;
+    var own = /** @type {HTMLElement} */ (window.frameElement);
+    var shown = own.style.height;
+    own.style.height = '0px';
+    var height = Math.max((d.scrollingElement || d.documentElement).scrollHeight, Math.ceil(d.documentElement.getBoundingClientRect().height));
+    own.style.height = shown;
+    if (height === lastHeight) return;
+    lastHeight = height;
+    window.parent.postMessage({ cc: 1, type: 'height', height: height }, origin);
+  }
+  // Not in the observer's own callback: resizing there raises "ResizeObserver loop" errors in the page.
+  function measureSoon() {
+    if (measureQueued) return;
+    measureQueued = true;
+    window.requestAnimationFrame(measure);
+  }
+
+  // Watches the measured document as it now is. The boxes tell of every change in an ordinary page; the rest is for one
+  // pinned to its viewport, whose boxes stay as they are when its content changes.
+  function watch() {
+    watchers.forEach(function (o) { o.disconnect(); });
+    watchers = [];
+    var d = measuredDocument();
+    var w = /** @type {(Window & typeof globalThis) | null} */ (d && d.defaultView);
+    if (!d || !w) return;
+    quiet(w);
+    if (!following || !d.body) return;
+    // A scrollbar would narrow the page, and with it change its height.
+    d.documentElement.style.scrollbarWidth = 'none';
+    var nodes = new w.MutationObserver(measureSoon);
+    nodes.observe(d, { childList: true, subtree: true, attributes: true, characterData: true });
+    var boxes = new w.ResizeObserver(measureSoon);
+    boxes.observe(d.documentElement);
+    boxes.observe(d.body);
+    watchers = [nodes, boxes];
+    d.addEventListener('load', measureSoon, true);
+    d.addEventListener('transitionend', measureSoon, true);
+    measureSoon();
+  }
+  function follow() {
+    following = true;
+    watch();
+  }
+
   /** @type {any} */ (window).ccBridge = {
     get session() { return session; },
     /** @param {(s: unknown) => void} fn */
@@ -193,6 +281,13 @@
     },
     /** @param {string} text */
     sendReply: function (text) { return call('sendReply', { text: text }); },
+    // A page that draws in a same-origin child frame filling it: that frame's page is measured instead of this one.
+    /** @param {HTMLIFrameElement} frame */
+    followHeightOf: function (frame) {
+      child = frame;
+      frame.addEventListener('load', watch);
+      watch();
+    },
   };
 
   window.addEventListener('message', function (ev) {
@@ -208,6 +303,11 @@
     if (d.type === 'toolCall') {
       toolCall = d;
       toolCallSubscribers.slice().forEach(function (fn) { fn(toolCall); });
+      return;
+    }
+    if (d.type === 'followHeight') {
+      if (document.readyState === 'complete') follow();
+      else window.addEventListener('load', follow, { once: true });
       return;
     }
     if (d.type === 'result' && typeof d.id === 'string') {

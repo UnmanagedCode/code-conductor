@@ -27,12 +27,14 @@ export async function setWidgetPlugin(cc: Pick<Cc, 'url'>, action: 'enable' | 'd
   expect(r.status, `${action}: ${JSON.stringify(r.body)}`).toBeLessThan(300);
 }
 
-/** The session file's lines for one turn that asks `title` through a widget, and the user's reply from it when given. */
-export function askTurn(id: string, title: string, box: Pick<Widget, 'fit' | 'height'> & { width?: number }, reply?: string): SeedRecord[] {
-  const widget: Widget = { version: 1, path: '/widget/ask', title, ...box };
+/** The session file's lines for one turn that asks `title` through a widget, and the user's reply from it when given.
+ *  `path` is the page it shows, `args` what the call holds beside the question and the box. */
+export function askTurn(id: string, title: string, box: Pick<Widget, 'fit' | 'height' | 'width'>, reply?: string,
+  { path = '/widget/ask', args = {} }: { path?: string; args?: Record<string, unknown> } = {}): SeedRecord[] {
+  const widget: Widget = { version: 1, path, title, ...box };
   const out: SeedRecord[] = [
     { type: 'user', uuid: `${id}-u`, message: { role: 'user', content: `${id} prompt` } },
-    { type: 'assistant', uuid: `${id}-c`, message: { id: `${id}-m1`, role: 'assistant', content: [{ type: 'tool_use', id, name: ASK_TOOL, input: { question: title, ...box } }] } },
+    { type: 'assistant', uuid: `${id}-c`, message: { id: `${id}-m1`, role: 'assistant', content: [{ type: 'tool_use', id, name: ASK_TOOL, input: { question: title, ...box, ...args } }] } },
     { type: 'user', uuid: `${id}-r`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `Asked the user: ${title}` }, { type: 'text', text: formatWidgetBlock(widget) }] }] } },
     { type: 'assistant', uuid: `${id}-a`, message: { id: `${id}-m2`, role: 'assistant', content: [{ type: 'text', text: `${id} asked` }] } },
   ];

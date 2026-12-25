@@ -24,7 +24,8 @@ export type Widget = {
   title: string;
   /** Absent only under `stretch`, which takes the chat's width. */
   width?: number;
-  height: number;
+  /** Absent: the widget is as tall as its page, and follows it. */
+  height?: number;
   fit: WidgetFit;
 };
 
@@ -64,14 +65,15 @@ export function parseWidget(raw: unknown, pluginId: string): { widget: Widget } 
   if (!(fit === 'stretch' && raw.width === undefined) && !inRange(raw.width, WIDGET_WIDTH)) {
     return { reason: `width must be an integer from ${WIDGET_WIDTH.min} to ${WIDGET_WIDTH.max}` };
   }
-  if (!inRange(raw.height, WIDGET_HEIGHT)) {
+  if (raw.height !== undefined && !inRange(raw.height, WIDGET_HEIGHT)) {
     return { reason: `height must be an integer from ${WIDGET_HEIGHT.min} to ${WIDGET_HEIGHT.max}` };
   }
   return {
     widget: {
       version: WIDGET_VERSION, path: raw.path as string, title,
       ...(raw.width === undefined ? {} : { width: raw.width as number }),
-      height: raw.height, fit,
+      ...(raw.height === undefined ? {} : { height: raw.height as number }),
+      fit,
     },
   };
 }

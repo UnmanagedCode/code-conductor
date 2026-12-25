@@ -1,11 +1,12 @@
 // Backend of the chat widget probe (web/e2e/harness/widgetPlugin.ts): one `ask`
-// tool and the page it shows. It keeps nothing: the page draws itself from the
-// call and the replies cc hands it. The widget's path, fit and size come from the
+// tool, the page it shows, and a page that draws the call's own `html` (auto.html).
+// It keeps nothing: a page draws itself from the call and the replies cc hands it. The widget's path, fit and size come from the
 // tool's arguments, so one plugin covers every case.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 
-const PAGE = readFileSync(new URL('./ask.html', import.meta.url));
+const page = (file) => readFileSync(new URL(file, import.meta.url));
+const PAGES = { '/widget/ask': page('./ask.html'), '/widget/auto': page('./auto.html') };
 
 const json = (res, body) => {
   res.writeHead(200, { 'content-type': 'application/json' });
@@ -15,9 +16,9 @@ const json = (res, body) => {
 http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
   if (pathname === '/health') return json(res, { ok: true });
-  if (pathname === '/widget/ask') {
+  if (PAGES[pathname]) {
     res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-    return res.end(PAGE);
+    return res.end(PAGES[pathname]);
   }
   if (pathname === '/api/mcp' && req.method === 'POST') {
     let raw = '';
