@@ -21,6 +21,7 @@ import { DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS, NOTIFY_MESSAGE_SCHEMA } from '../idl
 // conductor-triggered renewal sends carries the same text.
 import { RENEW_SUMMARY_TEMPLATE, RENEW_SESSION_TOOL } from '../sessionRenew.ts';
 import { TITLE_SCHEMA } from '../sessionTitles.ts';
+import { SLUG_MAX, SLUG_RE } from '../identifiers.ts';
 import { limitsFor, type FormatLimits } from './limits.ts';
 import type { McpFormat } from '../toolContent.ts';
 import { listPlaybooks } from '../playbooks.ts';
@@ -104,8 +105,9 @@ interface Tool {
   requires?: keyof PlatformCapabilities;
 }
 
-// The registry for one output format: the format's limits set the one
-// input-schema field that differs by format (project_read's maxBytes bound),
+// The registry for one output format: the format's limits set project_read's
+// maxBytes bound, send_prompt takes `plugin` in JSON format only (plugin backends
+// call that one; agents load the other),
 // its `fmt` clauses set each description's result clause, and every tool gets
 // its outputSchema (in both formats; tools/list shows it in JSON only) — a core
 // tool without one is a build-time failure.
@@ -422,6 +424,10 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
             type: 'object',
             description: '{sessionId:"<worker sessionId>"} — inject that worker\'s recent output into this prompt verbatim, server-side: it reaches the worker unedited and never enters your context. The payload is a whole default get_recent_messages selection, framed as context-only — you cannot trim or reorder it. Your `text` is placed LAST, after the forwarded block, as the instruction. The source need not still be live; sessionId prefixes are accepted for a live source only. Use it for output you pass on intact (a research dump, findings); a judged subset stays your own text.',
           },
+          ...(format === 'json' ? { plugin: {
+            type: 'string', pattern: SLUG_RE.source, maxLength: SLUG_MAX,
+            description: 'For plugin backends: your plugin id. Marks the message as the plugin\'s, not the user\'s own.',
+          } } : {}),
         },
         required: ['sessionId', 'text'],
       },

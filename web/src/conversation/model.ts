@@ -13,7 +13,7 @@ import { parseWakeCallback, type ParsedWake } from '@shared/wakeCallback';
 import { parseIdleRenewNudge } from '@shared/idleRenewNudge';
 import { parseRenewSeed } from '@shared/renewSeed';
 import { parseForwardFrame, splitForwardedMessages } from '@shared/forwardFrame';
-import { promptOrigin } from '@shared/promptOrigin';
+import { pluginAuthor, promptOrigin } from '@shared/promptOrigin';
 import { parseLeadingChip } from '@shared/contextChip';
 import { pluginToolOf } from '@shared/toolName';
 import { splitWidgetResult, type Widget, type WidgetReply } from '@shared/widget';
@@ -94,7 +94,7 @@ export type AssistantNode = Base & {
   /** The open action group, while the machinery run continues. */
   openGroup: GroupNode | null;
 };
-export type UserVariant = 'plain' | 'wake' | 'wake-message' | 'idle-nudge' | 'renew' | 'forward' | 'answer';
+export type UserVariant = 'plain' | 'wake' | 'wake-message' | 'idle-nudge' | 'renew' | 'forward' | 'answer' | 'plugin';
 export type UserNode = Base & {
   type: 'user';
   variant: UserVariant;
@@ -103,6 +103,8 @@ export type UserNode = Base & {
   /** The user-text body shown below any folded part ('' when none). */
   displayText: string;
   transcribed: boolean;
+  /** The id of the plugin that wrote this message (several joined by `,`); `displayText` is its text as sent. */
+  plugin: string | null;
   /** Sent from a chat widget; `displayText` is what it sent. */
   fromWidget: boolean;
   /** The context chip the composer sent this message with (shared/contextChip.ts); `displayText` is what was typed after it. */
@@ -1337,33 +1339,34 @@ export class ConversationModel {
     const widgetReplies = ev.widgetReplies ?? [];
     if (!this.isSub) this.addWidgetReplies(widgetReplies);
     let text = evText;
+    const plugin = pluginAuthor(ev.author);
     // A chip leads a message the composer sent and nothing else: no injected or forwarded turn carries one.
-    const chipParsed = ev.skillLoad ? null : parseLeadingChip(text);
+    const chipParsed = ev.skillLoad || plugin !== null ? null : parseLeadingChip(text);
     const contextChip = chipParsed ? { title: chipParsed.title, data: chipParsed.data } : null;
     if (chipParsed) text = chipParsed.rest;
     const skill = ev.skillLoad ? { name: ev.skillLoad.skill ?? 'skill', text } : null;
-    // What follows a chip is the composer's typed text, and a widget's reply is the user's: neither is an injected turn, whatever marker it holds.
-    const theirs = !!chipParsed || widgetReplies.length > 0;
+    // What follows a chip is the composer's typed text, a widget's reply is the user's, a plugin's message says who wrote it: none is an injected turn, whatever marker it holds.
+    const theirs = !!chipParsed || widgetReplies.length > 0 || plugin !== null;
     const wake = skill || theirs ? null : parseWakeCallback(text);
     const idleNudge = skill || wake || theirs ? null : parseIdleRenewNudge(text);
     const injectedFold = !!(skill || wake || idleNudge);
     const renew = injectedFold || theirs ? null : parseRenewSeed(text) ? { text } : null;
-    const fwd = injectedFold || renew || chipParsed ? null : parseForwardFrame(text);
+    const fwd = injectedFold || renew || chipParsed || plugin !== null ? null : parseForwardFrame(text);
     const forward = fwd ? { payload: fwd.payload, count: splitForwardedMessages(fwd.payload).length } : null;
     if (fwd) text = fwd.instruction;
-    const qa = injectedFold || renew || forward ? null : ev.questionAnswer ?? null;
-    const transcribed = !injectedFold && !renew && !forward && text.startsWith(TRANSCRIBED_PREFIX);
+    const qa = injectedFold || renew || forward || plugin !== null ? null : ev.questionAnswer ?? null;
+    const transcribed = !injectedFold && !renew && !forward && plugin === null && text.startsWith(TRANSCRIBED_PREFIX);
     if (transcribed) text = text.slice(TRANSCRIBED_PREFIX.length);
 
     const answerQuestions = qa ? normalizeQuestions(qa.questions) : [];
     const answer = qa ? { questions: answerQuestions, answers: parseCanonicalUserQuestionAnswers(answerQuestions, text) } : null;
     const hasUserText = !!answer || (!injectedFold && !renew && text.length > 0);
-    const variant: UserVariant = wake ? (wake.kind === 'message' ? 'wake-message' : 'wake') : idleNudge ? 'idle-nudge' : renew ? 'renew' : forward ? 'forward' : answer ? 'answer' : 'plain';
+    const variant: UserVariant = wake ? (wake.kind === 'message' ? 'wake-message' : 'wake') : idleNudge ? 'idle-nudge' : renew ? 'renew' : forward ? 'forward' : answer ? 'answer' : plugin !== null ? 'plugin' : 'plain';
 
     const node = this.make<UserNode>({
       type: 'user', variant, rawText: evText,
       displayText: !injectedFold && !renew ? text : '',
-      transcribed, fromWidget: variant === 'plain' && widgetReplies.length > 0, contextChip, skill, wake, idleNudge, renew, forward, answer,
+      transcribed, plugin, fromWidget: variant === 'plain' && widgetReplies.length > 0, contextChip, skill, wake, idleNudge, renew, forward, answer,
       attachments: Array.isArray(ev.attachments) ? ev.attachments : [],
       hookContexts: [],
       userIndex: Number.isInteger(ev.userIndex) ? ev.userIndex as number : null,

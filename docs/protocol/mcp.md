@@ -25,6 +25,7 @@ An empty `worktree` (or `baseWorktree`) is refused by the schema (`minLength: 1`
 An explicit `worktree:"<name>"` alongside `resume` skips the project/worktree recovery below, so it is checked rather than trusted: a name that is not where `findSessionLocation` places the session is refused **400 `RESUME_WORKTREE_MISMATCH`**, naming where it actually ran.
 Comparison is on the resolved record's `worktreeName`; naming the session's own worktree stays legal, and a session that cannot be placed is left to the pre-flight.
 `spawn_instance` and `send_prompt` additionally take the playbook-policy arguments in [Playbooks](playbooks.md#playbooks).
+In JSON format only, `send_prompt` also takes `plugin:"<id>"`: the text is that plugin's, not the caller's ([mcp-applications.md → Sending as a plugin](../mcp-applications.md#sending-as-a-plugin)).
 `send_prompt` also takes `forward:{sessionId}` (see `send_prompt({forward})` below) — the one **nested** worker handle on this surface, since every other worker reference above is a top-level `sessionId`.
 
 **Prefix resolution (MCP boundary).**

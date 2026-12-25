@@ -90,6 +90,24 @@ describe('queued ghosts', () => {
   });
 });
 
+describe('a queued plugin message', () => {
+  it('names the plugin that sent it and shows its text as sent; the user\'s own names nobody', async () => {
+    const m = new ConversationModel();
+    const chipLike = composeChipMessage({ title: 'main.ts', data: 'D' }, 'mail');
+    const mine = queued('my words');
+    const theirs = queued(chipLike) as Extract<UiEvent, { kind: 'overage_message_queued' }>;
+    theirs.data.author = 'plugin:code-inbox';
+    m.applyEvents([theirs, mine]);
+    const { root } = renderModel(m);
+    await flush();
+    const [g, own] = ghosts(root);
+    expect(g.textContent).toContain('plugin code-inbox');
+    expect(g.textContent).toContain(chipLike);
+    expect(g.querySelector('[data-user-context-chip]')).toBeNull();
+    expect(own.textContent).not.toContain('plugin');
+  });
+});
+
 describe('a queued context-chip send', () => {
   // Invariant: a queued chip send renders like a sent one — the chip row (title, data on expand) plus
   // the typed text — never the raw marker block, even though the queue holds the composed text.

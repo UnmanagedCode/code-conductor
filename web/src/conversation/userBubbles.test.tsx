@@ -4,6 +4,7 @@ import { buildWakeMessage, buildWakeStub, markPlainStub, WAKE_BODY_SEP, WAKE_CAL
 import { buildRenewSeed, RENEW_SUMMARY_SECTIONS, MECHANICAL_STATE_HEADER } from '@shared/renewSeed';
 import { buildForwardFrame } from '@shared/forwardFrame';
 import { buildIdleRenewNudge, IDLE_NUDGE_BODY_SEP, IDLE_NUDGE_MARKER } from '@shared/idleRenewNudge';
+import { composeChipMessage } from '@shared/contextChip';
 import { ConversationModel, type UserNode } from './model';
 import { flush, noActions, renderModel } from './renderModel';
 
@@ -76,6 +77,56 @@ describe('plain user bubbles', () => {
     expect(copied).toEqual(['**hi**']);
     const p = await echo('hello');
     expect(p.bubble.querySelector('[data-voice-badge]')).toBeNull();
+  });
+});
+
+describe('a message a plugin wrote', () => {
+  const FORMS = [['plugin:code-inbox', 'code-inbox'], ['plugin-page:code-review', 'code-review']] as const;
+
+  it('names the plugin, from its backend and from its page alike; an unmarked or user-authored message names none', async () => {
+    for (const [author, id] of FORMS) {
+      const { bubble } = await echo('you have **mail**', { author });
+      expect(bubble.getAttribute('data-variant')).toBe('plugin');
+      expect(within(bubble).getByText(`Message from plugin ${id}`)).toBeTruthy();
+      expect(bubble.querySelector('[data-user-text] strong')!.textContent).toBe('mail');
+    }
+    for (const extra of [{}, { author: 'human' }, { author: 'conductor' }]) {
+      const { bubble } = await echo('you have mail', extra);
+      expect(bubble.getAttribute('data-variant')).toBe('plain');
+      expect(within(bubble).queryByText(/Message from plugin/)).toBeNull();
+    }
+  });
+
+  it('shows and copies its text as sent, however it reads', async () => {
+    const texts = [
+      buildWakeStub({ targetSessionId: 'abc12345', payloadText: 'worker output' }),
+      buildForwardFrame({ messages: ['relayed'], instruction: 'review it' }),
+      buildRenewSeed({ summary: 'embedded' }),
+      buildIdleRenewNudge(55),
+      composeChipMessage({ title: 'main.ts', data: 'x' }, 'typed'),
+      '<transcribed>\nhello',
+    ];
+    for (const text of texts) {
+      copied = [];
+      const { bubble } = await echo(text, { author: 'plugin:code-inbox' });
+      expect(bubble.getAttribute('data-variant')).toBe('plugin');
+      expect(bubble.querySelector('[data-fold]')).toBeNull();
+      expect(bubble.querySelector('[data-voice-badge]')).toBeNull();
+      fireEvent.click(within(bubble).getByRole('button', { name: 'Show raw text' }));
+      expect(bubble.querySelector('[data-user-text] [data-view="raw"]')!.textContent).toBe(text);
+      fireEvent.click(within(bubble).getByRole('button', { name: 'Copy message' }));
+      await flush();
+      expect(copied).toEqual([text]);
+    }
+  });
+
+  it('can be rewound to and forked from', async () => {
+    const onRewind = vi.fn(), onFork = vi.fn();
+    const { bubble } = await echo('you have mail', { author: 'plugin:code-inbox' }, { ...noActions, canRewind: true, canFork: true, onRewind, onFork });
+    fireEvent.click(within(bubble).getByRole('button', { name: 'Rewind to before this message' }));
+    fireEvent.click(within(bubble).getByRole('button', { name: 'Fork a new session from here' }));
+    expect(onRewind).toHaveBeenCalledWith(0, 'you have mail');
+    expect(onFork).toHaveBeenCalledWith(0, 'you have mail');
   });
 });
 

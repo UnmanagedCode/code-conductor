@@ -1,7 +1,8 @@
 // Which send surface writes which author into a CONDUCTED worker: the WS
 // `{t:'prompt'}` frame (composer, plan card, question card) writes `human`, every
 // conductor MCP send writes `conductor`, and a hand-spawned session gets neither
-// — no marker block on its stdin, no `author` on its echo. The marker is
+// — no marker block on its stdin, no `author` on its echo. A plugin's message is
+// marked on every session, `plugin:<id>` for its backend's send. The marker is
 // persisted with the line, so a retired worker's transcript still says who wrote
 // each prompt.
 //
@@ -16,8 +17,8 @@ import { localPlace } from '../src/projects.ts';
 import { buildApprovePrompt } from '../shared/planApproval.ts';
 import { formatUserQuestionAnswers } from '../shared/userQuestionAnswers.ts';
 import {
-  HUMAN_MARK, CONDUCTOR_MARK, createProject, spawnConductor, spawnWorker, spawnHand,
-  wsPrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith,
+  HUMAN_MARK, CONDUCTOR_MARK, PLUGIN_MARK, createProject, spawnConductor, spawnWorker, spawnHand,
+  wsPrompt, pluginPrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith,
 } from './promptAuthorCase.mjs';
 
 let instances, home;
@@ -164,4 +165,37 @@ test('the rebase-prompt route into a conducted worker is written human', async (
   const echo = wInst.ringSnapshot().filter(e => e.kind === 'user_echo').at(-1);
   assert.match(echo.text, /git rebase --rebase-merges /, 'precondition: the rebase brief');
   assert.equal(echo.author, 'human');
+});
+
+// ── a plugin's message ─────────────────────────────────────────────────────
+
+// The CLI line and the echo of the message `needle`, checked against one author.
+async function assertPluginMarked(sid, file, needle, mark, author) {
+  const line = lineWith(await stdinUserLines(file), needle);
+  assert.deepEqual(textBlocks(line), [needle, mark], 'the text, then the marker as the last block');
+  assert.equal(echoWith(sid, needle).author, author);
+}
+
+test('send_prompt with `plugin` is written plugin:<id>, into a hand-spawned session and a worker alike', async () => {
+  const { w, wFile } = await conducted();
+  const hFile = stdinFile();
+  const h = await spawnHand('p', hFile);
+  for (const [sid, file] of [[h, hFile], [w, wFile]]) {
+    await turn(sid, () => pluginPrompt(sid, 'you have mail', 'code-inbox'));
+    await assertPluginMarked(sid, file, 'you have mail', PLUGIN_MARK('code-inbox'), 'plugin:code-inbox');
+  }
+});
+
+test('the event log names the system as the actor of a turn a plugin started, also when a session made the call', async (t) => {
+  const { c, w } = await conducted();
+  const actors = [];
+  const onTurn = (t) => { if (t.sessionId === w) actors.push(t.actor); };
+  instances.on('turn_started', onTurn);
+  t.after(() => instances.off('turn_started', onTurn));
+  await turn(w, () => pluginPrompt(w, 'you have mail'));
+  await turn(w, () => fetch(`${ctx.baseUrl}/mcp/${c}/tools/send_prompt`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: w, text: 'more mail', plugin: 'code-inbox' }),
+  }));
+  assert.deepEqual(actors, [{ type: 'system' }, { type: 'system' }]);
 });

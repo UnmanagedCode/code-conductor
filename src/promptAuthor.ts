@@ -1,10 +1,16 @@
-// Prompt authorship for CONDUCTED workers: whether a prompt came from the human
-// (the web UI) or the conductor (an MCP send), recorded in-band so it persists in
-// the worker's own CLI jsonl — and the quoting that reports the human's prompts
-// back to the conductor (the wake notice, send-time `humanPrompts`).
+// Prompt authorship: whether a prompt into a CONDUCTED worker came from the human
+// (the web UI) or the conductor (an MCP send), and, on every session, whether a
+// plugin wrote it. Recorded in-band so it persists in the session's own CLI jsonl
+// — and the quoting that reports the human's prompts back to the conductor (the
+// wake notice, send-time `humanPrompts`).
 //
-// The record is a separate trailing text block holding exactly one AUTHOR_MARKER
-// literal, appended by Instance.prompt only when the instance is conducted. Its
+// A plugin author has two forms, and the entrance alone picks one: `plugin:<id>`
+// for its backend (send_prompt's `plugin`), `plugin-page:<id>` for its page. What
+// each means is in shared/promptOrigin.ts. The mark is a label, not protection:
+// nothing checks that the plugin exists.
+//
+// The record is a separate trailing text block holding exactly one author
+// marker, appended by Instance.prompt. Its
 // own block for the reason MID_TURN_NOTE is (the prefix-safety invariant,
 // docs/components/platform.md); LAST so a reader taking a line's first text block as
 // "the prompt" keeps reading the prompt. consolidateUserContent (src/parser.ts)
@@ -12,40 +18,41 @@
 // one is author unknown: nothing falls back to text shape.
 
 import type { PromptAuthor } from '../shared/uiEvent.ts';
+import { isPluginPageAuthor, pluginAuthor } from '../shared/promptOrigin.ts';
+import { SLUG_RE } from './identifiers.ts';
 
-const AUTHOR_MARKER: Readonly<Record<PromptAuthor, string>> = {
-  human: '[[cc:author:human]]',
-  conductor: '[[cc:author:conductor]]',
-};
+const SLUG = SLUG_RE.source.replace(/^\^|\$$/g, '');
+const MARKER = String.raw`\[\[cc:author:(human|conductor|plugin(?:-page)?:${SLUG}(?:,${SLUG})*)\]\]\s*$`;
+const MARKER_BLOCK = new RegExp(String.raw`^\s*${MARKER}`);
+const TRAILING_MARKER = new RegExp(String.raw`\s*${MARKER}`);
 
 export function authorMarkerBlock(author: PromptAuthor): { type: 'text'; text: string } {
-  return { type: 'text', text: AUTHOR_MARKER[author] };
+  return { type: 'text', text: `[[cc:author:${author}]]` };
 }
 
 // The author a text block records, or null when it is not a marker block.
 export function parseAuthorMarker(text: unknown): PromptAuthor | null {
-  if (typeof text !== 'string') return null;
-  const t = text.trim();
-  if (t === AUTHOR_MARKER.human) return 'human';
-  if (t === AUTHOR_MARKER.conductor) return 'conductor';
-  return null;
+  return typeof text === 'string' ? (MARKER_BLOCK.exec(text)?.[1] ?? null) as PromptAuthor | null : null;
 }
 
 // `text` without a trailing marker — for a reader handed a marked line's blocks
 // already joined into one string (the CLI's `last-prompt` record), whatever the
 // separator.
-const TRAILING_MARKER = /\s*\[\[cc:author:(?:human|conductor)\]\]\s*$/;
 export function stripAuthorMarker(text: string): string {
   return text.replace(TRAILING_MARKER, '');
 }
 
 // One CLI line carries one marker, so a coalesced delivery (parked steers, the
 // overage queue's combined resume) is the human's if any part was: quoted back,
-// the conductor still recognises its own words in it.
+// the conductor still recognises its own words in it. It is a plugin's only when
+// every part is; it then names each plugin once, and is a page's when any part is.
 export function combineAuthors(authors: ReadonlyArray<PromptAuthor | undefined>): PromptAuthor | undefined {
   if (authors.includes('human')) return 'human';
   if (authors.includes('conductor')) return 'conductor';
-  return undefined;
+  const ids = authors.map(pluginAuthor);
+  if (!ids.length || ids.includes(null)) return undefined;
+  const all = [...new Set(ids.flatMap(id => id!.split(',')))].join(',');
+  return authors.some(isPluginPageAuthor) ? `plugin-page:${all}` : `plugin:${all}`;
 }
 
 // Per quoted prompt, in code points; and how many of the most recent are quoted.

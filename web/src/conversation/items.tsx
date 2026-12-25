@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
   AlarmClockIcon, ArrowRightLeftIcon, BellIcon, BookOpenIcon, CircleAlertIcon, CircleCheckIcon, ClockIcon,
   FileTextIcon, GitForkIcon, TextSelectIcon, ImageOffIcon, ListChecksIcon, MailIcon, MessageCircleIcon, MessageSquareTextIcon, MicIcon, PaperclipIcon, RecycleIcon,
-  RotateCcwIcon, ShrinkIcon, TriangleAlertIcon, AppWindowIcon,
+  RotateCcwIcon, ShrinkIcon, TriangleAlertIcon, AppWindowIcon, PlugIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -15,6 +15,7 @@ import { WidgetView } from '@/features/widgets/WidgetView';
 import { cn } from '@/lib/utils';
 import { parseRenewSeed, splitSummarySections } from '@shared/renewSeed';
 import { splitForwardedMessages } from '@shared/forwardFrame';
+import { pluginAuthor } from '@shared/promptOrigin';
 import { parseLeadingChip } from '@shared/contextChip';
 import { ConversationModel, type AssistantNode, type CompactionNode, type DividerNode, type NarrationNode, type QueuedNode, type RootItem, type SystemNode, type TaskCompletionNode, type TextNode, type TextView, type TurnEndNode, type UserNode } from './model';
 import { ActionGroup, CallUsageLine, type RenderCtx } from './tools';
@@ -98,6 +99,8 @@ export const TEXT_INSET_X = 'px-4';
 export const USER_BUBBLE = `rounded-l-2xl rounded-r-md border-r-[3px] py-2.5 ${TEXT_INSET_X}`;
 /** The tone of a prompt a person typed (and of the sticky pin that repeats one). */
 export const USER_TONE_PROMPT = 'bg-primary/10 dark:bg-primary/15 border-r-primary/60';
+
+const pluginLabel = (id: string) => `Message from plugin ${id}`;
 
 function UserText({ text, view }: { text: string; view: 'rendered' | 'raw' }) {
   return view === 'raw'
@@ -260,7 +263,7 @@ function UserBubble({ node, model, actions, currentSegment }: { node: UserNode; 
       )}
     </>
   );
-  const injected = node.variant === 'wake' || node.variant === 'wake-message' || node.variant === 'idle-nudge' || node.variant === 'renew' || !!node.skill;
+  const injected = node.variant === 'wake' || node.variant === 'wake-message' || node.variant === 'idle-nudge' || node.variant === 'renew' || node.variant === 'plugin' || !!node.skill;
   return (
     <div className="group/user flex flex-col gap-1.5" data-item="user" data-variant={node.variant} data-user-index={node.userIndex ?? undefined} data-prompt-origin={node.origin}>
       {(node.skill || node.wake || node.idleNudge || node.renew || node.forward) && <div className="space-y-2" data-user-folds>{folded}</div>}
@@ -274,6 +277,11 @@ function UserBubble({ node, model, actions, currentSegment }: { node: UserNode; 
         </div>
       ) : node.displayText ? (
         <div data-user-text className={cn(USER_BUBBLE, injected ? 'bg-muted border-r-muted-foreground/40' : USER_TONE_PROMPT)}>
+          {node.plugin !== null && (
+            <div className="mb-2 flex items-start gap-1.5 text-xs font-medium text-muted-foreground" data-plugin-head>
+              <PlugIcon className="mt-px size-3.5 shrink-0" /><span className="min-w-0 wrap-anywhere">{pluginLabel(node.plugin)}</span>
+            </div>
+          )}
           <UserText text={node.displayText} view={view} />
         </div>
       ) : null}
@@ -518,7 +526,8 @@ function QueuedView({ node }: { node: QueuedNode }) {
   const d = node.ev.data ?? {};
   // A queued composer send carries its chip block in the text (the model must still get it on delivery); show it as the sent bubble does.
   const text = d.text ?? '';
-  const chip = parseLeadingChip(text);
+  const plugin = pluginAuthor(d.author);
+  const chip = plugin === null ? parseLeadingChip(text) : null;
   const [chipOpen, setChipOpen] = React.useState(false);
   const clock = clockTime(d.ts);
   // Delivered, the ghost stays where it was queued, dimmed, above the turn that delivered it.
@@ -528,6 +537,7 @@ function QueuedView({ node }: { node: QueuedNode }) {
         <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase">
           <ClockIcon className="size-3" /> Queued{clock && ` · ${clock}`}
           {d.attachmentCount > 0 && <span className="flex items-center gap-0.5"><PaperclipIcon className="size-3" />{d.attachmentCount}</span>}
+          {plugin !== null && <span className="flex min-w-0 items-center gap-1 normal-case"><PlugIcon className="size-3 shrink-0" /><span className="min-w-0 wrap-anywhere">{pluginLabel(plugin)}</span></span>}
         </div>
         {chip && <ContextChipRow chip={chip} open={chipOpen} onOpenChange={setChipOpen} />}
         {(!chip || chip.rest) && <div className="text-[15px] whitespace-pre-wrap">{chip ? chip.rest : text}</div>}

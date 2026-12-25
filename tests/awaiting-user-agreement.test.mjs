@@ -7,7 +7,8 @@
 //
 // Fixture format. `<case>.stdout.jsonl` is the CLI's stdout, plus lines
 // `{"cc":"prompt"|"effort","text":…}` standing for Instance.prompt() /
-// setEffort(), which emit the user_echo the CLI itself never echoes.
+// setEffort(), which emit the user_echo the CLI itself never echoes; a prompt's
+// `author` is the one the echo carries.
 // `<case>.transcript.jsonl` is what the CLI wrote, one file per segment, each
 // segment introduced by a `{"cc_segment":"<backing id>"}` line.
 
@@ -36,6 +37,9 @@ const EXPECTED = {
   'sidechain-inline': null,
   'compaction-keeps-ask': { kind: 'question', source: 'text' },
   'plan-pending': { kind: 'plan', source: 'tool' },
+  'plugin-backend-keeps': { kind: 'question', source: 'tool' },
+  'plugin-page-user-line-clears': null,
+  'plugin-page-queued-clears': null,
 };
 
 let home;
@@ -58,7 +62,7 @@ function liveState(stdoutLines) {
   };
   for (const line of stdoutLines) {
     if (line.cc === 'prompt' || line.cc === 'effort') {
-      feed({ kind: 'user_echo', text: line.text, attachments: [], parentToolUseId: null });
+      feed({ kind: 'user_echo', text: line.text, attachments: [], parentToolUseId: null, ...(line.author ? { author: line.author } : {}) });
       continue;
     }
     for (const ev of parser.handleObject(line)) feed(ev);

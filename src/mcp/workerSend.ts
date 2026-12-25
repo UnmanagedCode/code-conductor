@@ -5,6 +5,7 @@ import { getInst, type SoftRefusal } from './sessionLookup.ts';
 import { TEXT_LIMITS } from './limits.ts';
 import type { McpCtx } from './handlers.ts';
 import type { InstanceLike } from '../instanceTypes.ts';
+import type { PromptAuthor } from '../../shared/uiEvent.ts';
 
 // Record the caller's OWNERSHIP of the target before every turn-starting call,
 // so the wake the turn arms belongs to the conductor that drove it. Called
@@ -112,12 +113,15 @@ async function goneRefusal({ instances }: McpCtx, sessionId: string): Promise<So
 // Refuse again, record ownership, send. The second check covers whatever the
 // caller awaited since findSendTarget; nothing may be awaited between it and the
 // send. `undo` reverts what the caller already changed for this send; it runs
-// whenever nothing was sent.
+// whenever nothing was sent. `author` is who wrote the text: the calling
+// conductor, unless the tool says otherwise; only a conductor's own text names
+// the caller as the turn's actor.
 export async function deliver(
   ctx: McpCtx, inst: InstanceLike, text: string,
-  opts: { idleTimeoutSeconds?: number; undo?: () => void | Promise<unknown> } = {},
+  opts: { idleTimeoutSeconds?: number; author?: PromptAuthor; undo?: () => void | Promise<unknown> } = {},
 ): Promise<{ soft: SoftRefusal } | { humanPrompts?: string[] }> {
   const sessionId = inst.sessionId as string;
+  const { author = 'conductor' } = opts;
   const rewriting = rewriteRefusal(inst, sessionId);
   const gone = !rewriting && !inst.proc;
   const refused = rewriting ?? (gone ? null : overageUnarmedRefusal(inst));
@@ -126,7 +130,7 @@ export async function deliver(
     noteOwnership(ctx, sessionId, opts.idleTimeoutSeconds);
     const humanPrompts = humanPromptsField(ctx, inst);
     try {
-      await inst.promptOrQueueSteer(text, [], { author: 'conductor', ...senderActor(ctx.callerId) });
+      await inst.promptOrQueueSteer(text, [], { author, ...(author === 'conductor' ? senderActor(ctx.callerId) : {}) });
       return humanPrompts;
     } catch (e) { failure = e; }
   }

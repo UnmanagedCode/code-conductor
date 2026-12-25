@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { promptOrigin, isPinEligible, isInjectedUserTurn } from '../shared/promptOrigin.ts';
+import { promptOrigin, isPinEligible, isInjectedUserTurn, pluginAuthor } from '../shared/promptOrigin.ts';
 import { classifyUserTurn } from '../src/awaitingUser.ts';
 import { buildWakeMessage, buildWakeStub, markPlainStub } from '../shared/wakeCallback.ts';
 import { buildIdleRenewNudge } from '../shared/idleRenewNudge.ts';
@@ -271,4 +271,36 @@ test('every turn classifyUserTurn calls injected is synthetic to promptOrigin, e
       assert.equal(promptOrigin(ev), text === FORWARD_WITH_INSTRUCTION ? 'template' : 'synthetic');
     });
   }
+});
+
+// ── a plugin's message: the recorded author decides, never the wording ───────
+
+test('a plugin message: the entrance decides whether the waiting ends, and neither form pins, whatever the text', async (t) => {
+  for (const [label, text] of Object.entries({ plain: 'you have mail', question: 'ok?', ...ALL_INJECTED })) {
+    await t.test(label, () => {
+      const backend = echo(text, { author: 'plugin:code-inbox' });
+      const page = echo(text, { author: 'plugin-page:code-review' });
+      assert.equal(isInjectedUserTurn(backend), true, 'a backend message leaves the waiting open');
+      assert.equal(isInjectedUserTurn(page), false, 'a page message ends it');
+      assert.equal(promptOrigin(backend), 'synthetic');
+      assert.equal(promptOrigin(page), 'synthetic');
+    });
+  }
+});
+
+test('the user and conductor authors change nothing: the text rules decide as for an unmarked turn', async (t) => {
+  for (const [label, text] of Object.entries({ plain: 'fix it', ...ALL_INJECTED })) {
+    await t.test(label, () => {
+      for (const author of ['human', 'conductor']) {
+        assert.equal(isInjectedUserTurn(echo(text, { author })), isInjectedUserTurn(echo(text)));
+        assert.equal(promptOrigin(echo(text, { author })), promptOrigin(echo(text)));
+      }
+    });
+  }
+});
+
+test('pluginAuthor: the id part of either form, null for everyone else', () => {
+  assert.equal(pluginAuthor('plugin:code-inbox'), 'code-inbox');
+  assert.equal(pluginAuthor('plugin-page:code-inbox,code-review'), 'code-inbox,code-review');
+  for (const other of ['human', 'conductor', undefined, null]) assert.equal(pluginAuthor(other), null);
 });

@@ -12,9 +12,9 @@ const BUDGET = {
   'text/conductor': 60990,
   'text/worker': 35394,
   'text/anonymous': 60990,
-  'json/conductor': 57818,
+  'json/conductor': 57998,
   'json/worker': 32233,
-  'json/anonymous': 57818,
+  'json/anonymous': 57998,
 };
 
 const views = measure(capableTools);

@@ -1,9 +1,13 @@
-// Who wrote a user turn, judged from the bytes the browser holds. Only a
-// conducted worker's echo carries an `author` (src/promptAuthor.ts); every other
-// session's carries none, so the answer is the
-// in-band shape of the text plus the parser's event flags — the same evidence
-// src/awaitingUser.ts's classifyUserTurn reads, whose text/flag rules live here
-// (isInjectedUserTurn) so the two cannot disagree.
+// Who wrote a user turn, judged from the bytes the browser holds. A plugin's
+// message says so in its recorded `author` (src/promptAuthor.ts), which decides
+// before any text rule. No other echo is judged by its author: outside a
+// conducted worker it has none, so the answer is the in-band shape of the text
+// plus the parser's event flags — the same evidence src/awaitingUser.ts's
+// classifyUserTurn reads, whose rules live here (isInjectedUserTurn).
+//
+// The two answer different questions, and part on a plugin page's message: it
+// ends the user's turn to answer (not injected) and is still not the user's
+// prompt (synthetic).
 //
 // promptOrigin → 'typed' | 'template' | 'synthetic':
 //   typed     — reads as something a person (or a conductor's send_prompt, which
@@ -11,7 +15,7 @@
 //   template  — a server-formatted wrapper around a decision or answer a person
 //               (or conductor) made: a plan decision carrying feedback, an
 //               unstamped question answer, a forward frame's instruction;
-//   synthetic — the CLI or the server wrote it, or it has nothing to show.
+//   synthetic — the CLI, the server or a plugin wrote it, or it has nothing to show.
 // isPinEligible turns that into "does the sticky prompt header pin it".
 //
 // Known limits: a composer prompt and a send_prompt brief are indistinguishable,
@@ -35,6 +39,7 @@ import {
 
 // The user_echo fields the classifiers read.
 export interface PromptOriginEvent {
+  author?: unknown;
   text?: unknown;
   cliInjected?: unknown;
   skillLoad?: unknown;
@@ -58,10 +63,25 @@ const SLASH_COMMAND = /^\/[a-z][\w:-]*(\s|$)/i;
 // text reads like. The CLI takes such a line as prose, never as a command.
 const fromWidget = (ev: PromptOriginEvent): boolean => Array.isArray(ev.widgetReplies) && ev.widgetReplies.length > 0;
 
-// True for the server- and CLI-authored turns listed in docs/architecture.md →
+const PLUGIN_BACKEND = 'plugin:';
+const PLUGIN_PAGE = 'plugin-page:';
+
+// The id part of a plugin author, either form (several ids joined by `,`), or
+// null when no plugin wrote the prompt.
+export function pluginAuthor(author: unknown): string | null {
+  if (typeof author !== 'string') return null;
+  if (author.startsWith(PLUGIN_BACKEND)) return author.slice(PLUGIN_BACKEND.length);
+  if (author.startsWith(PLUGIN_PAGE)) return author.slice(PLUGIN_PAGE.length);
+  return null;
+}
+export const isPluginPageAuthor = (author: unknown): boolean => typeof author === 'string' && author.startsWith(PLUGIN_PAGE);
+
+// Whether a user turn leaves a question waiting for the user open. True for a
+// plugin backend's message and the server- and CLI-authored turns listed in docs/architecture.md →
 // "Ownership and awaitingUser".
 export function isInjectedUserTurn(ev: PromptOriginEvent): boolean {
   if (ev.cliInjected === true) return true;
+  if (pluginAuthor(ev.author) !== null) return !isPluginPageAuthor(ev.author);
   if (fromWidget(ev)) return false;
   const text = typeof ev.text === 'string' ? ev.text : '';
   if (text.startsWith(WAKE_CALLBACK_MARKER)) return true;
@@ -90,7 +110,7 @@ export function promptOrigin(ev: PromptOriginEvent): PromptOrigin {
   // user-text block, so there is no prompt text to pin.
   if (ev.parentToolUseId || ev.skillLoad || ev.compactSummary || ev.questionAnswer || ev.cliInjected === true) return 'synthetic';
   const text = typeof ev.text === 'string' ? ev.text : '';
-  if (!text.trim()) return 'synthetic';
+  if (!text.trim() || pluginAuthor(ev.author) !== null) return 'synthetic';
   if (fromWidget(ev)) return 'typed';
   // Before the injected check: a frame carrying an instruction is a template
   // (the pin shows the instruction alone); a payload-only frame never pins.

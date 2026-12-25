@@ -21,7 +21,8 @@ import { AWAITING_INPUT_MESSAGE, EARLIER_AWAITING_INPUT_MESSAGES } from './setti
 import { TaskStarts, taskNotificationFromFrame, type TaskFrame } from './taskNotification.ts';
 import { isNarration } from './narration.ts';
 import { hookContextFromResponse } from './hookContext.ts';
-import { parseAuthorMarker } from './promptAuthor.ts';
+import { combineAuthors, parseAuthorMarker } from './promptAuthor.ts';
+import { pluginAuthor } from '../shared/promptOrigin.ts';
 import { holdsWidgetReply, isMidTurnNoteContent, isWidgetReplyText, widgetRepliesAt } from './promptRecords.ts';
 import type { WidgetReply } from '../shared/widget.ts';
 import type { UiEvent, UiEventOf, SystemData, UserEchoAttachment, AssistantWireMessage, PromptAuthor } from '../shared/uiEvent.ts';
@@ -794,6 +795,9 @@ const YIELDED_RESULT_TEXTS: ReadonlySet<unknown> = new Set([AWAITING_INPUT_MESSA
 // lines) are joined into a single `user_echo` carrying any extracted attachments
 // — and the marker's author (src/promptAuthor.ts) and the record's replies
 // (shared/widget.ts), the only source either is ever read from.
+// The CLI may write several queued prompts on one line. A plugin's marker speaks
+// only for the one text block before it, so the line is a plugin's only when
+// every prompt text on it has its own plugin marker.
 // Shared by the live path (Parser._handleUser) and both jsonl-replay branches
 // in transcript.ts so live vs replay rendering stays byte-for-byte identical.
 export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
@@ -801,6 +805,10 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
   const echoTexts: string[] = [];
   const echoAttachments: UserEchoAttachment[] = [];
   let author: PromptAuthor | null = null;
+  const plugins: PromptAuthor[] = [];
+  let unmarked = false; // a prompt text no plugin marker followed
+  let open = false;     // the last prompt text, its marker still to come
+  const promptText = () => { unmarked ||= open; open = true; };
   let widgetReplies: WidgetReply[] | null = null;
   for (const [i, raw] of contentBlocks.entries()) {
     if (!raw || typeof raw !== 'object') continue;
@@ -818,17 +826,23 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
       });
     } else if (block.type === 'text') {
       if (typeof block.text !== 'string') continue;
-      if (isWidgetReplyText(contentBlocks, i)) { echoTexts.push(block.text); continue; }
+      if (isWidgetReplyText(contentBlocks, i)) { promptText(); echoTexts.push(block.text); continue; }
       if (isMidTurnNoteContent(block.text)) continue;
       const marked = parseAuthorMarker(block.text);
-      if (marked) { author = marked; continue; }
+      if (marked) {
+        if (pluginAuthor(marked) === null) author = marked;
+        else { plugins.push(marked); open = false; }
+        continue;
+      }
       const replies = widgetRepliesAt(contentBlocks, i);
       if (replies) { widgetReplies = [...(widgetReplies ?? []), ...replies]; continue; }
+      promptText();
       const { text: leftover, attachments } = extractAttachedMarkers(block.text);
       if (leftover.length) echoTexts.push(leftover);
       for (const a of attachments) echoAttachments.push(a);
     }
   }
+  if (!author && !unmarked && !open) author = combineAuthors(plugins) ?? null;
   if (echoTexts.length || echoAttachments.length) {
     out.push({
       kind: 'user_echo',

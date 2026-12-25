@@ -16,10 +16,11 @@ import { promises as fs } from 'node:fs';
 import { splitAtUserMessage } from '../src/sessionEdit.ts';
 import { flattenTranscript } from '../src/summarize.ts';
 import { analyzeSessionForPrune } from '../src/sessionPrune.ts';
-import { HUMAN_MARK, CONDUCTOR_MARK } from './promptAuthorCase.mjs';
+import { HUMAN_MARK, CONDUCTOR_MARK, PLUGIN_MARK, PLUGIN_PAGE_MARK } from './promptAuthorCase.mjs';
 import {
   quoteHumanPrompts, humanPromptsNote, stripAuthorMarker, HUMAN_PROMPT_QUOTE_MAX_CHARS, HUMAN_PROMPT_QUOTE_MAX_COUNT,
 } from '../src/promptAuthor.ts';
+import { formatWidgetReplyBlock } from '../shared/widget.ts';
 import { buildWakeStub, parseWakeCallback, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 
 let home;
@@ -60,6 +61,74 @@ test('an unmarked line replays with NO author key — unknown, never guessed', (
     const [echo] = echoesOf(obj);
     assert.equal(echo.text, 'please fix the build');
     assert.equal('author' in echo, false, `unmarked ${obj.type} line carries no author`);
+  }
+});
+
+// ── a plugin's marker ──────────────────────────────────────────────────────
+
+const NOTE = '<system-reminder>\nThe user sent this message mid-turn.\n</system-reminder>';
+const PLUGIN_LINES = [
+  ['a backend message', [text('mail'), text(PLUGIN_MARK('code-inbox'))], 'plugin:code-inbox', 'mail'],
+  ['a page message', [text('round'), text(PLUGIN_PAGE_MARK('code-review'))], 'plugin-page:code-review', 'round'],
+  ['a mid-turn message', [text(NOTE), text('mail'), text(PLUGIN_MARK('code-inbox'))], 'plugin:code-inbox', 'mail'],
+  ['one marker naming two plugins', [text('both'), text(PLUGIN_MARK('code-inbox,code-protocol'))], 'plugin:code-inbox,code-protocol', 'both'],
+  ['two backend messages on one line', [text('mail'), text(PLUGIN_MARK('code-inbox')), text('signed'), text(PLUGIN_MARK('code-protocol'))],
+    'plugin:code-inbox,code-protocol', 'mail\nsigned'],
+  ['a backend and a page message on one line', [text('mail'), text(PLUGIN_MARK('code-inbox')), text('round'), text(PLUGIN_PAGE_MARK('code-review'))],
+    'plugin-page:code-inbox,code-review', 'mail\nround'],
+];
+for (const [label, blocks, author, body] of PLUGIN_LINES) {
+  test(`${label} replays to its plugin author with the marker stripped, in both line shapes`, () => {
+    for (const obj of [userLine(blocks), queuedLine(blocks)]) {
+      const [echo] = echoesOf(obj);
+      assert.equal(echo.author, author, obj.type);
+      assert.equal(echo.text, body, obj.type);
+    }
+  });
+}
+
+const JOINED_LINES = [
+  ['the user\'s text before a plugin\'s', [text('yes, go'), text('mail'), text(PLUGIN_MARK('code-inbox'))], undefined],
+  ['the user\'s text after a plugin\'s', [text('mail'), text(PLUGIN_MARK('code-inbox')), text('yes, go')], undefined],
+  ['the user\'s attachment beside a plugin\'s text', [text('Attached file: `/a/b.png`'), text('mail'), text(PLUGIN_MARK('code-inbox'))], undefined],
+  ['a wake callback beside a plugin\'s text', [text('[[cc:wake-callback]]done'), text('mail'), text(PLUGIN_MARK('code-inbox'))], undefined],
+  ['a marked user text before a plugin\'s', [text('yes'), text(HUMAN_MARK), text('mail'), text(PLUGIN_MARK('code-inbox'))], 'human'],
+  ['a marked conductor text after a plugin\'s', [text('mail'), text(PLUGIN_MARK('code-inbox')), text('brief'), text(CONDUCTOR_MARK)], 'conductor'],
+];
+for (const [label, blocks, author] of JOINED_LINES) {
+  test(`a line joining ${label} is never the plugin's`, () => {
+    for (const obj of [userLine(blocks), queuedLine(blocks)]) {
+      const [echo] = echoesOf(obj);
+      assert.equal(echo.author, author, obj.type);
+      assert.ok(!echo.text.includes('[[cc:author'), 'no marker in the text');
+    }
+  });
+}
+
+test('a widget reply joined with a plugin\'s message is never the plugin\'s', () => {
+  const [echo] = echoesOf(userLine([text('pressed'), text(formatWidgetReplyBlock([{ toolUseId: 't1', text: 'pressed' }])),
+    text('mail'), text(PLUGIN_MARK('code-inbox'))]));
+  assert.deepEqual(echo.widgetReplies, [{ toolUseId: 't1', text: 'pressed' }], 'precondition: the reply is read');
+  assert.equal('author' in echo, false);
+});
+
+test('a block that is not exactly a plugin marker is prose', () => {
+  for (const near of ['[[cc:author:plugin:]]', '[[cc:author:plugin:Code-Inbox]]', '[[cc:author:plugin:a,]]', `see ${PLUGIN_MARK('a')}`]) {
+    const [echo] = echoesOf(userLine([text('x'), text(near)]));
+    assert.equal(echo.text, `x\n${near}`);
+    assert.equal('author' in echo, false, near);
+  }
+});
+
+test('rewind text, last-prompt and first prompt carry no plugin marker', async () => {
+  for (const mark of [PLUGIN_MARK('code-inbox'), PLUGIN_PAGE_MARK('code-inbox,code-review')]) {
+    const line = JSON.stringify(userLine([text('plugin words'), text(mark)])) + '\n';
+    assert.equal(splitAtUserMessage(line, { userMessageIndex: 0, expectedText: 'plugin words' }).droppedText, 'plugin words');
+    const file = path.join(home, 'first.jsonl');
+    await fs.writeFile(file, line);
+    assert.equal(await readFirstPrompt(file), 'plugin words');
+    await fs.writeFile(file, JSON.stringify({ type: 'last-prompt', lastPrompt: `plugin words\n${mark}` }) + '\n');
+    assert.equal(await readFirstPrompt(file), 'plugin words');
   }
 });
 

@@ -132,6 +132,13 @@ test('reduceAsk: only a REAL user turn clears; an injected one leaves the ask', 
   assert.deepEqual(reduceAsk(P_TOOL, { t: 'userTurn', ev: echo(markPlainStub('beat')) }), P_TOOL);
 });
 
+test('reduceAsk: a plugin backend message leaves the ask, a plugin page message clears it', () => {
+  for (const ask of [Q_TOOL, Q_TEXT, P_TOOL]) {
+    assert.deepEqual(reduceAsk(ask, { t: 'userTurn', ev: echo('done', { author: 'plugin:code-inbox' }) }), ask);
+    assert.equal(reduceAsk(ask, { t: 'userTurn', ev: echo('done', { author: 'plugin-page:code-review' }) }), null);
+  }
+});
+
 test('summary algebra: composing range summaries equals the flat fold, for every split and incoming state', () => {
   const facts = [
     { t: 'endTurn', text: 'Which?' },

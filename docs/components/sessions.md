@@ -263,7 +263,7 @@ Pinned by `tests/idle-renew-nudge.test.mjs` (controller units + end-to-end wirin
 
 ## `src/promptAuthor.ts`
 
-prompt authorship for conducted workers, DOM-free: `AUTHOR_MARKER` (the two marker literals), `authorMarkerBlock`, `parseAuthorMarker`, `combineAuthors` (one marker for a coalesced send: human if any part, else conductor if any part), and the quoting that reports the human's prompts to the conductor — `HUMAN_PROMPT_QUOTE_MAX_CHARS` / `HUMAN_PROMPT_QUOTE_MAX_COUNT`, `quoteHumanPrompts` (the send-time `humanPrompts` field) and `humanPromptsNote` (the wake notice). Readers: `consolidateUserContent` (`src/parser.ts`), and the prompt-text readers that join every text block of a persisted line — `extractUserPromptText` (`src/sessionEdit.ts`), `flattenTranscript` (`src/summarize.ts`), `readTurnPreview` (`src/sessionPrune.ts`) — which skip it through [`src/promptRecords.ts`](#srcpromptrecordsts). See "Prompt authorship" under Ownership and awaitingUser.
+prompt authorship, DOM-free: `authorMarkerBlock`, `parseAuthorMarker` and `stripAuthorMarker` (one regex for every author), `combineAuthors` (one marker for a coalesced send: human if any part, else conductor if any part, else the plugins that wrote it all), and the quoting that reports the human's prompts to the conductor — `HUMAN_PROMPT_QUOTE_MAX_CHARS` / `HUMAN_PROMPT_QUOTE_MAX_COUNT`, `quoteHumanPrompts` (the send-time `humanPrompts` field) and `humanPromptsNote` (the wake notice). Readers: `consolidateUserContent` (`src/parser.ts`), and the prompt-text readers that join every text block of a persisted line — `extractUserPromptText` (`src/sessionEdit.ts`), `flattenTranscript` (`src/summarize.ts`), `readTurnPreview` (`src/sessionPrune.ts`) — which skip it through [`src/promptRecords.ts`](#srcpromptrecordsts). See "Prompt authorship" under Ownership and awaitingUser.
 
 ## `src/promptRecords.ts`
 
@@ -290,7 +290,7 @@ The one path by which an MCP tool sends to a worker: `send_prompt`, `approve_pla
   1. being switched or rewritten, asked of `anyForSession`: `SESSION_SWITCHING_MODEL`, then `SESSION_ROTATING` (`rewriteBlocksPrompts`, which is true during a switch too). It precedes the live lookup because a rewrite leaves the worker without a process for a moment.
   2. `getInst`: `SESSION_NOT_LIVE` / `SESSION_UNKNOWN`.
   3. `overageSendRefused`: `OVERAGE_STOPPED_UNARMED`.
-- **`deliver(ctx, inst, text, {idleTimeoutSeconds, undo})`** returns `{soft}` or the result's `humanPrompts` field. It refuses again (switched or rewritten, process gone, un-armed; a gone process is answered as `getInst` would, after `undo`), records ownership (`noteDispatch`), then sends with `promptOrQueueSteer`.
+- **`deliver(ctx, inst, text, {idleTimeoutSeconds, author, undo})`** returns `{soft}` or the result's `humanPrompts` field. It refuses again (switched or rewritten, process gone, un-armed; a gone process is answered as `getInst` would, after `undo`), records ownership (`noteDispatch`), then sends with `promptOrQueueSteer` as `author` (default `conductor`; only then does the caller become the turn's actor).
   - It checks twice because a tool awaits between the calls; nothing is awaited between the second check and the send.
   - `undo` reverts what the tool changed for this send. It runs on a refusal and on a failed send; if it throws, that error reaches the caller. `approve_plan` passes `inst.restoreMode('plan')` when it was the one to leave plan mode.
   - A send parked behind a stop (a model that takes no mid-turn message) counts as sent.

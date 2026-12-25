@@ -1,5 +1,6 @@
-// Shared harness for the prompt-authorship suite: who wrote a prompt into a
-// CONDUCTED worker, and what its conductor is told about a human-started turn.
+// Shared harness for the prompt-authorship suite: who wrote a prompt (the user or
+// the conductor into a CONDUCTED worker, a plugin into any session), and what a
+// worker's conductor is told about a turn it did not start.
 //
 //   prompt-author-parse        the persisted marker block, read back on replay
 //   prompt-author-paths        which send surface writes which author
@@ -37,6 +38,8 @@ export const SCENARIO_CONDUCTOR = path.join(__dirname, 'fixtures', 'scenario-pro
 // The wire literals, written out: they are the protocol, not an import.
 export const HUMAN_MARK = '[[cc:author:human]]';
 export const CONDUCTOR_MARK = '[[cc:author:conductor]]';
+export const PLUGIN_MARK = (id) => `[[cc:author:plugin:${id}]]`;
+export const PLUGIN_PAGE_MARK = (id) => `[[cc:author:plugin-page:${id}]]`;
 export const HUMAN_NOTICE_LEAD = 'The user prompted this worker directly';
 
 async function withEnv(vars, fn) {
@@ -124,6 +127,21 @@ export async function wsPrompt(sessionId, text, fields = {}) {
   } finally {
     await new Promise(r => { ws.once('close', r); ws.close(); });
   }
+}
+
+// A plugin backend's send: `send_prompt` with `plugin`, over the REST alias. Answers {status, body}.
+export async function pluginSend(baseUrl, sessionId, text, plugin) {
+  const res = await fetch(`${baseUrl}/mcp/tools/send_prompt`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, text, plugin }),
+  });
+  return { status: res.status, body: await res.json() };
+}
+// The same, required to have been delivered or queued.
+export async function pluginPrompt(sessionId, text, plugin = 'code-inbox') {
+  const r = await pluginSend(ctx.baseUrl, sessionId, text, plugin);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.notEqual(r.body.ok, false, `plugin send refused: ${JSON.stringify(r.body)}`);
+  return r.body;
 }
 
 // Puts worker `w` on a model that cannot take a mid-turn injection, parked
