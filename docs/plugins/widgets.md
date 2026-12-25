@@ -147,7 +147,11 @@ http.createServer(async (req, res) => {
 <title>Ask</title>
 <script src="../../../pluginBridge.js"></script>
 <link rel="stylesheet" href="../../../pluginTheme.css">
-<style>body { margin: 0; padding: 12px; font-family: "Geist Variable", sans-serif; color: var(--foreground); }</style>
+<style>
+body { margin: 0; padding: 12px; font-family: "Geist Variable", sans-serif; color: var(--foreground); }
+p { margin: 0 0 8px; }
+button { margin-right: 8px; }
+</style>
 </head>
 <body>
 <p id="question"></p>
