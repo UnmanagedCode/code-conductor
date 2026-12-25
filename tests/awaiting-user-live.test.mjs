@@ -15,6 +15,7 @@ import { markPlainStub } from '../shared/wakeCallback.ts';
 import { buildRenewSeed } from '../shared/renewSeed.ts';
 import { RESUME_TEXT, buildWorkersResumeText } from '../src/resumeRestart.ts';
 import { buildRenewRequest } from '../src/sessionRenew.ts';
+import { pluginSend, SCENARIO_WORKER, PLUGIN_MARK, PLUGIN_PAGE_MARK } from './promptAuthorCase.mjs';
 import { mintPublicId, recordRotation } from '../src/sessionLineage.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -80,10 +81,10 @@ function wsClient(url) {
   });
 }
 
-async function wsPrompt(inst, text) {
+async function wsPrompt(inst, text, fields = {}) {
   const c = await wsClient(ctx.wsUrl);
   try {
-    c.send({ t: 'prompt', id: inst.id, text, reqId: 'r1' });
+    c.send({ t: 'prompt', id: inst.id, text, reqId: 'r1', ...fields });
     await c.wait(m => m.t === 'ack' || m.reqId === 'r1');
   } finally { await c.close(); }
 }
@@ -204,6 +205,93 @@ test('does NOT clear: every server-injected turn delivered to the session', asyn
     });
   }
 });
+
+// ── A plugin's message ───────────────────────────────────────────────────
+
+async function fromPluginBackend(inst, text) {
+  const r = await pluginSend(ctx.baseUrl, inst.sessionId, text, 'code-inbox');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.notEqual(r.body.ok, false, JSON.stringify(r.body));
+  await waitFor(() => inst.ringSnapshot().some(e => e.kind === 'user_echo' && e.text === text));
+}
+
+test('does NOT clear: a plugin backend\'s send_prompt, for each kind of ask', async (t) => {
+  for (const [label, scenario, want] of [
+    ['text ask', TEXT_ASK, ['question', 'text']],
+    ['tool question', Q_STREAM, ['question', 'tool']],
+    ['plan', PLAN_STREAM, ['plan', 'tool']],
+  ]) {
+    await t.test(label, async () => {
+      const inst = await spawnHand(scenario);
+      await turn(inst, 'go');
+      assert.deepEqual(ask(inst), want, 'premise: the turn ended asking');
+      await fromPluginBackend(inst, 'you have mail');
+      assert.deepEqual(ask(inst), want);
+    });
+  }
+});
+
+test('clears: a prompt frame from a plugin\'s page, for each kind of ask', async (t) => {
+  for (const [label, scenario, want] of [
+    ['text ask', TEXT_ASK, ['question', 'text']],
+    ['tool question', Q_STREAM, ['question', 'tool']],
+    ['plan', PLAN_STREAM, ['plan', 'tool']],
+  ]) {
+    await t.test(label, async () => {
+      const inst = await spawnHand(scenario);
+      await turn(inst, 'go');
+      assert.deepEqual(ask(inst), want, 'premise: the turn ended asking');
+      await wsPrompt(inst, 'the review is in', { plugin: 'code-review' });
+      assert.equal(inst.ringSnapshot().findLast(e => e.kind === 'user_echo').author, 'plugin-page:code-review', 'premise: marked');
+      assert.deepEqual(ask(inst), [null, null]);
+    });
+  }
+});
+
+test('does NOT clear: a plugin backend\'s send_prompt steered into a running turn', async () => {
+  const inst = await spawnHand(SCENARIO_WORKER);
+  await turn(inst, 'ASKTURN');
+  assert.deepEqual(ask(inst), ['question', 'tool'], 'premise: waiting');
+  await inst.prompt(markPlainStub('SLOWTURN session x finished'), [], { internal: true });
+  assert.equal(inst.status, 'turn', 'premise: a turn is running');
+  await fromPluginBackend(inst, 'ABSORB you have mail');
+  assert.equal(inst.status, 'turn', 'premise: the message landed mid-turn');
+  await waitFor(() => inst.status === 'idle');
+  assert.deepEqual(ask(inst), ['question', 'tool']);
+});
+
+test('a resume after a plugin message: a backend\'s left the ask open, a page\'s ended it', async (t) => {
+  for (const [label, mark, want] of [
+    ['backend', PLUGIN_MARK('code-inbox'), ['question', 'tool']],
+    ['page', PLUGIN_PAGE_MARK('code-review'), [null, null]],
+  ]) {
+    await t.test(label, async () => {
+      const inst = await resumed([
+        { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'real prompt' }] } },
+        { type: 'assistant', message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'tq', name: 'AskUserQuestion', input: { questions: [{ question: 'q' }] } }], stop_reason: 'tool_use' } },
+        { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'from a plugin' }, { type: 'text', text: mark }] } },
+        { type: 'assistant', message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: 'Noted.' }], stop_reason: 'end_turn' } },
+      ]);
+      assert.ok(inst.ringSnapshot().some(e => e.kind === 'user_echo' && e.text === 'from a plugin'), 'premise: the replay re-emitted it');
+      assert.deepEqual(ask(inst), want);
+    });
+  }
+});
+
+// A session resumed from a transcript holding `records`, once its history is replayed.
+async function resumed(records) {
+  const project = `au-live-${++n}`;
+  process.env.FAKE_CLAUDE_SCENARIO = TEXT_NO_ASK;
+  await api(ctx.baseUrl, 'POST', '/api/projects', { name: project });
+  const sid = `cc00dd11-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  await seedSessionJsonl(localPlace(path.join(ctx.projectsRoot, project)), sid, records);
+  const r = await api(ctx.baseUrl, 'POST', '/api/instances', { project, mode: 'bypassPermissions', resume: sid });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const inst = ctx.instances.get(r.body.id);
+  await waitFor(() => inst.ringSnapshot().some(e => e.kind === 'system' && e.subtype === 'history_replayed'));
+  await waitFor(() => inst.status === 'idle');
+  return inst;
+}
 
 // ── Hydrate at resume, and the replay does not wipe it ───────────────────
 

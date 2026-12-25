@@ -1052,8 +1052,10 @@ function forwardSourceRefusal(soft: SoftRefusal, forwardSessionId: string): Soft
 }
 
 export async function sendPrompt(
-  { sessionId, text, idleTimeoutSeconds, forward }: {
+  { sessionId, text, idleTimeoutSeconds, forward, plugin }: {
     sessionId: string; text: string; idleTimeoutSeconds?: number;
+    // The plugin whose backend wrote `text` (JSON-format schema only).
+    plugin?: string;
     // Unlike `stage`/`provenance` below, this handler consumes `forward`
     // itself, so it IS destructured. `sessionId` is `unknown` here because the
     // schema declares `forward` as a bare object — validateArgs does no
@@ -1106,7 +1108,7 @@ export async function sendPrompt(
   }
   const forwardedField = forwarded !== undefined ? { forwarded } : {};
 
-  const sent = await deliver(ctx, inst, composedText, { idleTimeoutSeconds });
+  const sent = await deliver(ctx, inst, composedText, { idleTimeoutSeconds, ...(plugin ? { author: `plugin:${plugin}` as const } : {}) });
   if ('soft' in sent) return sent.soft;
   return { sessionId: inst.sessionId, status: inst.status, ...forwardedField, ...sent };
 }

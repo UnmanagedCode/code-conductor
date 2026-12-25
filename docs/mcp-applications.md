@@ -37,6 +37,7 @@ How JSON format differs from text:
 - `tools/list` adds an `outputSchema` per core tool (`OUTPUT_SCHEMAS`, `src/mcp/outputSchemas.ts`).
 - `tools/list` descriptions carry the JSON result clause (no text layout, no context caps).
 - `project_read`'s `maxBytes` input schema has a larger maximum and default (`JSON_READ_BODY_CAP`; the registries are `buildTools('text')` / `buildTools('json')`).
+- `send_prompt` takes `plugin` ([Sending as a plugin](#sending-as-a-plugin)); the text format refuses it as an unknown argument.
 - `tools/call` returns `structuredContent`.
 - The context caps do not apply; only the safety ceilings below do.
 - Faults are JSON-RPC errors (`data:{ok:false, code, reason}`), not `isError` results.
@@ -116,6 +117,35 @@ How JSON format differs from text:
 - **No Origin or Host check.** `/mcp` has none either. The only cross-site barrier is that a browser's "simple" POST cannot send `application/json`, and the alias refuses anything else with `415` rather than ignoring the body.
 
 **Listing:** `[{name, description, inputSchema, outputSchema}]`. The core tools come from the JSON registry (`capableTools('json', capabilities, callerKind)` in `src/mcp/tools.ts`); the caller's typed plugin tools follow with their own `outputSchema` (only those whose `audience` admits the caller). Every listed tool has one; an untyped plugin tool is not listed.
+
+## Sending as a plugin
+
+A prompt that a plugin composes is the plugin's, even when the user triggered it and even when it carries the user's review. The entrance it uses decides what happens to a question or plan waiting for the user:
+
+| Entrance | Recorded as | A waiting question or plan |
+|---|---|---|
+| Backend: `send_prompt` with `plugin` | `plugin:<id>` | stays open; the session stays under Waiting until the user writes to it |
+| Page: `ccBridge.sendPrompt` ([plugin-ui.md](plugin-ui.md)) | `plugin-page:<id>`, the id of the page's own plugin | counts as answered |
+
+So send what the user decided on your page through `ccBridge.sendPrompt`, and what your plugin reports by itself through the backend. The backend's call:
+
+```
+POST $CONDUCTOR_MCP_URL/tools/send_prompt
+content-type: application/json
+
+{"sessionId": "<sessionId>", "text": "You have mail.", "plugin": "<your plugin id>"}
+```
+
+- **The user's own, so sent without `plugin`:** a message the user typed as a message and sent, and an answer or approval the user gave through the plugin (`answer_question`, `approve_plan`, `reject_plan`).
+- **Effect, for both.** The message is recorded on any session ([protocol/subprocess.md](protocol/subprocess.md) → The author marker). The chat names the plugin, the message never pins in the sticky header, a mid-turn note names the plugin instead of the user, and the event log's `turn` row has the actor `system`.
+- **A worker's conductor is told.** Its next wake about the session names the plugin and quotes the message, and its next send returns it in `pluginPrompts` ([protocol/mcp.md](protocol/mcp.md) → The outside-prompts notice). One case is silent: a backend's message that cc joins into one line with a send of the conductor's own counts as the conductor's.
+- A `send_prompt` without `plugin` ends the waiting.
+- **The mark is a label, not protection.** `plugin` must have the shape of a plugin id (`SLUG_RE`, at most `SLUG_MAX` characters, `src/identifiers.ts`), else `ARGS_INVALID` (HTTP 400). Nothing checks that such a plugin exists.
+- **Refusals** are the tool's usual ones, at HTTP 200 with `{ok:false, code, reason}` (`SESSION_NOT_LIVE`, `OVERAGE_STOPPED_UNARMED`, …): check `ok`, not only the status.
+- **Queued sends.** Under the overage lockout the message waits in the session's queue, and the result says `status:"idle"` where a delivered send says `"turn"`. Behind a block-edge stop, on a model that takes no mid-turn message, the wait is not visible in the result. cc joins the messages that waited into one line:
+  - Behind a block-edge stop, plugins' messages alone stay the plugins', and count as a page's if one is. Joined with a message of the user's, the whole is the user's; with a send of the conductor's, a page's makes the whole the user's and a backend's leaves it the conductor's.
+  - After the lockout the line opens with cc's own resume text, so it is never a plugin's: its list names each plugin (`From plugin <id>: …`), and it ends a waiting question or plan, a backend's message included.
+- A text starting with `/` reaches the model as text, never as a command: the marker makes the line a multi-block one.
 
 ## Chaining calls
 

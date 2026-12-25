@@ -1,11 +1,12 @@
-// Shared harness for the prompt-authorship suite: who wrote a prompt into a
-// CONDUCTED worker, and what its conductor is told about a human-started turn.
+// Shared harness for the prompt-authorship suite: who wrote a prompt (the user or
+// the conductor into a CONDUCTED worker, a plugin into any session), and what a
+// worker's conductor is told about a turn it did not start.
 //
 //   prompt-author-parse        the persisted marker block, read back on replay
 //   prompt-author-paths        which send surface writes which author
 //   prompt-author-steer        mid-turn steers and coalesced deliveries
-//   idle-wake-human-author     the human notice on the owner's wake
-//   mcp-human-prompts-field    send-time `humanPrompts` on the four send tools
+//   idle-wake-human-author     the user's and the plugins' notice on the owner's wake
+//   mcp-human-prompts-field    send-time `humanPrompts` / `pluginPrompts` on the four send tools
 //   mcp-recent-prompted-by     get_recent_messages' `promptedBy`
 //   widget-reply-origin        which send surface can record a chat widget's reply
 //
@@ -37,7 +38,12 @@ export const SCENARIO_CONDUCTOR = path.join(__dirname, 'fixtures', 'scenario-pro
 // The wire literals, written out: they are the protocol, not an import.
 export const HUMAN_MARK = '[[cc:author:human]]';
 export const CONDUCTOR_MARK = '[[cc:author:conductor]]';
+export const PLUGIN_MARK = (id) => `[[cc:author:plugin:${id}]]`;
+export const PLUGIN_PAGE_MARK = (id) => `[[cc:author:plugin-page:${id}]]`;
 export const HUMAN_NOTICE_LEAD = 'The user prompted this worker directly';
+export const PLUGIN_NOTICE = 'A plugin messaged this worker since your last wake, outside your own sends. '
+  + 'If it carries the user\'s review or decision, treat that as the user\'s instruction: don\'t re-steer over it '
+  + 'without checking with the user. Message(s), oldest first:';
 
 async function withEnv(vars, fn) {
   const prev = {};
@@ -107,6 +113,11 @@ export async function spawnHand(project, transcript, scenario = SCENARIO_WORKER)
 // card's shared door — sent over a real socket and acked. `fields` adds frame fields.
 let nextReq = 1;
 export async function wsPrompt(sessionId, text, fields = {}) {
+  const m = await wsPromptAck(sessionId, text, fields);
+  assert.equal(m.ok, true, `WS prompt refused: ${m.error}`);
+}
+// The same frame, answering its ack, a refusal included.
+export async function wsPromptAck(sessionId, text, fields = {}) {
   const inst = instForSession(ctx.instances, sessionId);
   const ws = new WebSocket(ctx.baseUrl.replace(/^http/, 'ws') + '/ws');
   await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
@@ -119,12 +130,29 @@ export async function wsPrompt(sessionId, text, fields = {}) {
       });
     });
     ws.send(JSON.stringify({ t: 'prompt', id: inst.id, reqId, text, ...fields }));
-    const m = await ack;
-    assert.equal(m.ok, true, `WS prompt refused: ${m.error}`);
+    return await ack;
   } finally {
     await new Promise(r => { ws.once('close', r); ws.close(); });
   }
 }
+
+// A plugin backend's send: `send_prompt` with `plugin`, over the REST alias. Answers {status, body}.
+export async function pluginSend(baseUrl, sessionId, text, plugin) {
+  const res = await fetch(`${baseUrl}/mcp/tools/send_prompt`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, text, plugin }),
+  });
+  return { status: res.status, body: await res.json() };
+}
+// The same, required to have been delivered or queued.
+export async function pluginPrompt(sessionId, text, plugin = 'code-inbox') {
+  const r = await pluginSend(ctx.baseUrl, sessionId, text, plugin);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.notEqual(r.body.ok, false, `plugin send refused: ${JSON.stringify(r.body)}`);
+  return r.body;
+}
+
+// A message from a plugin's page: the frame cc's client sends for `ccBridge.sendPrompt`.
+export const pagePrompt = (sessionId, text, plugin = 'code-review') => wsPrompt(sessionId, text, { plugin });
 
 // Puts worker `w` on a model that cannot take a mid-turn injection, parked
 // mid-text-block on an open turn, so every send parks until blockStop.

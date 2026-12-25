@@ -86,6 +86,7 @@ import { rootSessionOf as sharedRootSessionOf } from '../shared/conductors.ts';
 import { buildApprovePrompt } from '../shared/planApproval.ts';
 import { firstPromptHead, sessionLabel } from '../shared/promptPreview.ts';
 import { parseRenewSeed } from '../shared/renewSeed.ts';
+import { pluginAuthor } from '../shared/promptOrigin.ts';
 import { reconstructTasks } from './taskReconstruct.ts';
 import { buildArchive, currentSegmentScope } from './eventArchive.ts';
 import { IdleSubscriptionHub, PARKED_BACKSTOP_MS, type NotifyResult } from './idleSubscriptions.ts';
@@ -95,7 +96,7 @@ import { UsageOverageMonitor } from './usageOverageMonitor.ts';
 import { usageDomainOfBackend } from './usageWindowDomains.ts';
 import * as overageRouting from './instances/overageRouting.ts';
 import * as steer from './instances/steer.ts';
-import { CLEAN_STOP_GRACE_MS, MID_TURN_NOTE } from './instances/steer.ts';
+import { CLEAN_STOP_GRACE_MS, MID_TURN_NOTE, midTurnNoteFor } from './instances/steer.ts';
 import * as rewind from './instances/rewind.ts';
 import { FORK_PERSIST_WAIT_MS, promptUnresolved } from './instances/rewind.ts';
 import * as restartSwitch from './instances/restartSwitch.ts';
@@ -114,7 +115,7 @@ import { hostPlatform, type Platform } from './platform/index.ts';
 import type { Actor, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../shared/uiEvent.ts';
 import { formatWidgetReplyBlock, promptTextBlock, type WidgetReply } from '../shared/widget.ts';
-import { authorMarkerBlock, quoteHumanPrompts, type HumanPromptQuote } from './promptAuthor.ts';
+import { authorMarkerBlock, outsidePromptFields, type HumanPromptQuote, type OutsidePromptFields } from './promptAuthor.ts';
 import type { WorktreeMeta } from './worktrees.ts';
 import type { WorktreeHookResult } from '../shared/wireRows.ts';
 import type { Usage } from '../shared/usage.ts';
@@ -3220,9 +3221,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // re-paying the base64 token cost on every subsequent turn and
   // keeps the prompt-cache prefix stable.
   //
-  // `author` says who wrote the prompt — the human (a UI surface) or the
-  // conductor (an MCP send). Recorded only on a CONDUCTED worker, as a trailing
-  // marker block on the line and on the echo (src/promptAuthor.ts); omitted for a
+  // `author` says who wrote the prompt — the human (a UI surface), the
+  // conductor (an MCP send) or a plugin. Recorded as a trailing marker block on
+  // the line and on the echo (src/promptAuthor.ts): a plugin always, the other
+  // two only on a CONDUCTED worker; omitted for a
   // server- or CLI-injected prompt, which has no author.
   // `idleNudge` marks the turn as the idle-renewal nudge (see `_turnNudgeChain`).
   // `actor` names who sent the prompt, for the event log's turn row — the MCP
@@ -3296,6 +3298,7 @@ export class Instance extends EventEmitter implements InstanceLike {
         attachmentCount: entry.attachments.length,
         ts: entry.ts,
         queuedCount: this._overageQueue.length,
+        ...(pluginAuthor(author) !== null ? { author } : {}),
       } });
       // Queued-only (idle/new) session with no armed deadline yet: ask the
       // manager to arm one at the window reset NOW (there's no turn→idle
@@ -3360,7 +3363,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
     // cc's own records go last, after the attachment lines; the mid-turn note below goes first.
     if (widgetReplies.length) content.push({ type: 'text', text: formatWidgetReplyBlock(widgetReplies) });
-    const recordedAuthor = author && this.conducted ? author : null;
+    const recordedAuthor = author && (this.conducted || pluginAuthor(author) !== null) ? author : null;
     if (recordedAuthor) content.push(authorMarkerBlock(recordedAuthor));
 
     // NO `@path` PRE-HYDRATION: the CLI expands a mention itself and fires no
@@ -3383,7 +3386,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // never concatenated into the text — see the prefix-safety invariant in
     // docs/components/platform.md.
     const note = midTurnNote ?? ((annotateIfMidTurn && this.status === 'turn') ? MID_TURN_NOTE : null);
-    if (note) content.unshift({ type: 'text', text: note });
+    if (note) content.unshift({ type: 'text', text: midTurnNoteFor(note, author) });
     // A reseed continues a nudge chain only under the latch; anything else
     // sent is real and breaks the chain.
     const chain = idleNudge || (this._renewalNudgeChain && parseRenewSeed(safeText) !== null);
@@ -4206,11 +4209,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this._idleHub.noteRenewalDeclined(targetInstanceId, requestedBy);
   }
 
-  // The human's prompts into this instance that the caller's next wake about it
-  // will report, quoted for a send-time result (src/promptAuthor.ts). Read-only:
+  // The user's and plugins' prompts into this instance that the caller's next wake
+  // about it will report, quoted for a send-time result (src/promptAuthor.ts). Read-only:
   // the wake still carries them.
-  pendingHumanPrompts(instanceId: string, callerInstanceId: string | null = null, quote?: HumanPromptQuote | null): string[] {
-    return quoteHumanPrompts(this._idleHub.peekHumanPrompts(instanceId, callerInstanceId), quote);
+  pendingOutsidePrompts(instanceId: string, callerInstanceId: string | null = null, quote?: HumanPromptQuote | null): OutsidePromptFields {
+    return outsidePromptFields(this._idleHub.peekOutsidePrompts(instanceId, callerInstanceId), quote);
   }
 
   setServerPort(port: number): void {

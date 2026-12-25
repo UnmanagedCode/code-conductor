@@ -24,13 +24,14 @@ import { PLAYBOOK_ENFORCEMENT_MODES, isPlaybookEnforcement } from './playbooks.t
 import { isKnownTier } from './modelVersions.ts';
 import { getTierBackend, getTierEffort, isKnownBackend, isKnownBinding } from './appSettings.ts';
 import type { InstanceManagerLike, InstanceLike, InstanceSummary } from './instanceTypes.ts';
-import type { UiEvent } from '../shared/uiEvent.ts';
+import type { PromptAuthor, UiEvent } from '../shared/uiEvent.ts';
 import type {
   SnapshotFrame, ResetSnapshotFrame, ResetSnapshotPayload, EventFrame, SegmentFrame, StatusFrame,
   InstancesHintFrame, ProjectsHintFrame, TopicsHintFrame, HelloFrame, ErrorFrame, ChipFrame,
 } from '../shared/wsFrames.ts';
 import type { ContextChip } from '../shared/wireRows.ts';
 import { composeChipMessage } from '../shared/contextChip.ts';
+import { isSlug } from './identifiers.ts';
 import { WIDGET_REPLY_ID_RE, type WidgetReply } from '../shared/widget.ts';
 import { currentSegmentScope, segmentOfSeq, insertRingSeamDividers } from './eventArchive.ts';
 
@@ -311,7 +312,9 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
               : [];
             // One frame backs FOUR human surfaces — the composer, the plan
             // Approve/Reject card, the AskUserQuestion card and a chat widget's
-            // reply — all the human's, so all are authored `human` — and mid-turn is
+            // reply — all the human's, so all are authored `human` — and a plugin
+            // page's `ccBridge.sendPrompt`, whose frame names the plugin and is
+            // authored `plugin-page:<id>`. Mid-turn is
             // the normal case for all of them. On a model that
             // silently drops a mid-turn injection the text is parked behind a
             // block-edge stop instead. `reply(true)` stays in this tick either way:
@@ -333,6 +336,8 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
               if (msg.chip !== undefined) { reply(false, 'a widget reply carries no context chip'); return; }
               widgetReplies = [{ toolUseId: msg.widgetReply, text: typed }];
             }
+            if (msg.plugin !== undefined && !isSlug(msg.plugin)) { reply(false, 'plugin must be a plugin id'); return; }
+            const author: PromptAuthor = msg.plugin === undefined ? 'human' : `plugin-page:${msg.plugin}`;
             let taken: ContextChip | null = null;
             if (msg.chip !== undefined) {
               if (!Number.isSafeInteger(msg.chip)) { reply(false, 'chip must be a revision number'); return; }
@@ -343,7 +348,7 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
               }
             }
             try {
-              await inst.promptOrQueueSteer(taken ? composeChipMessage(taken, typed) : typed, atts, { author: 'human', ...(widgetReplies ? { widgetReplies } : {}) });
+              await inst.promptOrQueueSteer(taken ? composeChipMessage(taken, typed) : typed, atts, { author, ...(widgetReplies ? { widgetReplies } : {}) });
             } catch (err) {
               if (taken) inst.contextChip.restore(taken);
               throw err;

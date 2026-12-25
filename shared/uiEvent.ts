@@ -179,9 +179,12 @@ interface ToolResultEvent extends UiEventBase {
   agentTokens?: number;
   agentToolUses?: number | null;
 }
-// Who wrote a CONDUCTED worker's prompt (src/promptAuthor.ts). Absent on every
-// other echo, and on a conducted worker's unmarked line: unknown, never inferred.
-export type PromptAuthor = 'human' | 'conductor';
+// Who wrote a prompt (src/promptAuthor.ts): the user or a conductor, recorded on
+// a CONDUCTED worker's prompt only, or a plugin, recorded on every session's —
+// `plugin:` from its backend, `plugin-page:` from its page, then the plugin id
+// (several joined by `,` for messages delivered as one). Absent on every other
+// echo, and on an unmarked line: unknown, never inferred.
+export type PromptAuthor = 'human' | 'conductor' | `plugin:${string}` | `plugin-page:${string}`;
 
 interface UserEchoEvent extends UiEventBase {
   kind: 'user_echo';
@@ -261,7 +264,8 @@ interface ControlResponseEvent extends UiEventBase {
 interface RawEvent extends UiEventBase { kind: 'raw'; line: string }
 interface OverageMessageQueuedEvent extends UiEventBase {
   kind: 'overage_message_queued';
-  data: { text: string; attachmentCount: number; ts: number; queuedCount: number };
+  /** `author`: only a plugin's. */
+  data: { text: string; attachmentCount: number; ts: number; queuedCount: number; author?: PromptAuthor };
 }
 interface SegmentSeamEvent extends UiEventBase { kind: 'segment_seam'; segmentId: string | null }
 interface HistoryGapEvent extends UiEventBase { kind: 'history_gap' }

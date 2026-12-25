@@ -183,8 +183,8 @@ const SESSION_ROW = obj({
   playbook: nullable(str), stage: nullable(str),
 });
 
-const HUMAN_PROMPTS = strArr;
-const SENT = obj({ sessionId: nullable(str), mode: str, sentText: str, humanPrompts: HUMAN_PROMPTS }, { optional: ['humanPrompts'] });
+const OUTSIDE_PROMPTS = { humanPrompts: strArr, pluginPrompts: strArr };
+const SENT = obj({ sessionId: nullable(str), mode: str, sentText: str, ...OUTSIDE_PROMPTS }, { optional: Object.keys(OUTSIDE_PROMPTS) });
 
 const SYNC_BASE = { ok: lit(true), ahead: int, behind: int };
 
@@ -216,7 +216,7 @@ const RECENT_BLOCK = variants(
 );
 const RECENT_MESSAGE = obj({
   index: int, msgId: str, hasToolUse: bool, textChars: int, textTruncated: bool,
-  promptedBy: lit('human'), narrationChars: int, narrationTruncated: bool,
+  promptedBy: str, narrationChars: int, narrationTruncated: bool,
   hasPlan: lit(true), planTruncated: lit(true), planPath: str,
   questionCount: int, questionsTruncated: lit(true), blocks: arr(RECENT_BLOCK),
   text: str,
@@ -273,7 +273,7 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
     lastSeq: int, trimmedBefore: int, hasMore: bool, nextFrom: int,
   }),
   spawn_instance: CONDUCTOR_VIEW,
-  send_prompt: obj({ sessionId: nullable(str), status: str, forwarded: int, humanPrompts: HUMAN_PROMPTS }, { optional: ['forwarded', 'humanPrompts'] }),
+  send_prompt: obj({ sessionId: nullable(str), status: str, forwarded: int, ...OUTSIDE_PROMPTS }, { optional: ['forwarded', ...Object.keys(OUTSIDE_PROMPTS)] }),
   set_mode: obj({ sessionId: nullable(str), mode: str }),
   approve_plan: SENT,
   reject_plan: SENT,

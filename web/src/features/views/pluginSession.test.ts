@@ -330,11 +330,21 @@ describe('sendPrompt', () => {
     draftStore.save('s-b', { text: 'half typed', transcribed: false });
     const r = await ask(shared, 'sendPrompt', { sessionId: 's-b', text: '  hi  ' });
     expect(r).toMatchObject({ cc: 1, type: 'result', ok: true });
-    expect(promptCalls()).toEqual([['prompt', { id: 'b', text: 'hi' }, { ack: true }]]);
+    expect(promptCalls()).toEqual([['prompt', { id: 'b', text: 'hi', plugin: 'hub' }, { ack: true }]]);
     expect(appStore.get().activeId).toBe('a');
     expect(location.hash).toBe('#session=s-a');
     expect(draftStore.load('s-b')).toEqual({ text: 'half typed', transcribed: false });
     draftStore.clear('s-b');
+  });
+
+  it('names the plugin whose frame called, whatever the message says', async () => {
+    // Invariant: the prompt frame's `plugin` is the calling frame's own plugin, shown or hidden; a `plugin` in the page's message is ignored.
+    sendMock.mockResolvedValue({ t: 'ack', ok: true } as never);
+    expect(pluginFrames.resident.get('keep')!.frame.hidden, 'precondition: the resident frame is hidden').toBe(true);
+    for (const from of [shared, resident]) {
+      expect(await ask(from, 'sendPrompt', { sessionId: 's-b', text: 'hi', plugin: 'other' })).toMatchObject({ ok: true });
+    }
+    expect(promptCalls().map((c) => (c[1] as { plugin?: string }).plugin)).toEqual(['hub', 'keep']);
   });
 
   it('sends to a busy session (the server steers it)', async () => {
@@ -440,7 +450,7 @@ describe('sendPrompt', () => {
     expect(sendMock.mock.calls.some((c) => c[0] === 'pristine_view'), 'precondition: the pristine conductor is shown').toBe(true);
     const r = await ask(shared, 'sendPrompt', { sessionId: 's-pr', text: 'go' });
     expect(r.ok).toBe(true);
-    expect(promptCalls()).toEqual([['prompt', { id: 'pr', text: 'go' }, { ack: true }]]);
+    expect(promptCalls()).toEqual([['prompt', { id: 'pr', text: 'go', plugin: 'hub' }, { ack: true }]]);
     selectInstance('b');
     expect(sendMock.mock.calls.some((c) => c[0] === 'pristine_leave')).toBe(false);
   });
@@ -598,12 +608,12 @@ describe('setChip / clearChip', () => {
   });
 
   it('the bridge\'s sendPrompt never carries the chip, while one is shown', async () => {
-    // Invariant: only the composer's own Send consumes a chip — a plugin's sendPrompt is a bare prompt frame (text only), so the chip stays pending.
+    // Invariant: only the composer's own Send consumes a chip — a plugin's sendPrompt is a prompt frame with no chip, so the chip stays pending.
     contextChipStore.set({ chips: new Map([['b', { title: 'T', data: 'D', rev: 3 }]]) });
     try {
       expect(await ask(shared, 'sendPrompt', { sessionId: 's-b', text: 'hi' })).toMatchObject({ ok: true });
       expect(sendMock).toHaveBeenCalledTimes(1);
-      expect(sendMock.mock.calls[0][1]).toEqual({ id: 'b', text: 'hi' });
+      expect(sendMock.mock.calls[0][1]).toEqual({ id: 'b', text: 'hi', plugin: 'hub' });
       expect(contextChipStore.get().chips.get('b')?.rev).toBe(3);
     } finally {
       contextChipStore.set({ chips: new Map() });

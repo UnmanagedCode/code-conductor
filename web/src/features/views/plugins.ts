@@ -47,10 +47,10 @@ export const hashMirror: RouteMirror = (id, path) => {
   const hash = `#plugin/${id}${path}`;
   if (location.hash !== hash) replaceHash(hash);
 };
-/** Parent-side session awareness (pluginSession.ts); `reply` posts to the frame that sent the message. */
+/** Parent-side session awareness (pluginSession.ts); `reply` posts to the frame that sent the message, `pluginId` is that frame's plugin. */
 export type BridgeHandler = {
   ready(reply: (m: unknown) => void): void;
-  call(d: { type: string; id: string; [k: string]: unknown }, reply: (m: unknown) => void): void;
+  call(d: { type: string; id: string; [k: string]: unknown }, reply: (m: unknown) => void, pluginId: string): void;
 };
 type Record_ = { id: string; subpath: string; frame: HTMLIFrameElement };
 type Current = PluginTarget | Record_;
@@ -306,7 +306,7 @@ class PluginFrames {
     const reply = (m: unknown) => (ev.source as Window).postMessage(m, location.origin);
     if (d.type === 'ready') this.handler?.ready(reply);
     else if (d.type === 'sendReply' && typeof d.id === 'string') reply({ cc: 1, type: 'result', id: d.id, ok: false, code: 'NOT_A_WIDGET' });
-    else if ((d.type === 'openSession' || d.type === 'sendPrompt' || d.type === 'setChip' || d.type === 'clearChip') && typeof d.id === 'string') this.handler?.call(d, reply);
+    else if ((d.type === 'openSession' || d.type === 'sendPrompt' || d.type === 'setChip' || d.type === 'clearChip') && typeof d.id === 'string') this.handler?.call(d, reply, record.id);
   }
 }
 

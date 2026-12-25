@@ -1,7 +1,8 @@
 // The send-time `humanPrompts` field: a conductor send into a conducted worker the
 // human has prompted since the conductor's last wake is told so in the tool
 // result. The field is a PEEK — the wake still carries the notice — and is
-// absent (no key) whenever that pending list is empty.
+// absent (no key) whenever that pending list is empty. `pluginPrompts` is the
+// same field for the messages plugins sent.
 //
 // See ./promptAuthorCase.mjs for the suite.
 
@@ -10,9 +11,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { waitFor, instForSession, driveTurn } from './helpers.mjs';
 import { setupIdleWake, callTool, unwrap } from './idleWakeCase.mjs';
-import { HUMAN_PROMPT_QUOTE_MAX_CHARS, quoteHumanPrompts } from '../src/promptAuthor.ts';
+import { HUMAN_PROMPT_QUOTE_MAX_CHARS } from '../src/promptAuthor.ts';
 import {
-  HUMAN_NOTICE_LEAD, createProject, spawnConductor, spawnWorker, wsPrompt, wakesFor,
+  HUMAN_NOTICE_LEAD, createProject, spawnConductor, spawnWorker, wsPrompt, pluginPrompt, pagePrompt, wakesFor,
 } from './promptAuthorCase.mjs';
 
 let instances;
@@ -118,7 +119,7 @@ test('a wake held for ANOTHER conductor is not reported to the sender', async ()
   await holdWakesFor(cInst);
   await driveTurn(instances, w, () => wsPrompt(w, 'human words held for C'));
   await waitFor(() => instances._idleHub._deferredWakes.get(cInst.id)?.length === 1);
-  assert.deepEqual(instances._idleHub._deferredWakes.get(cInst.id)[0].opts.humanPrompts, ['human words held for C'],
+  assert.deepEqual(instances._idleHub._deferredWakes.get(cInst.id)[0].opts.outsidePrompts, [{ text: 'human words held for C', plugin: null }],
     'precondition: C\'s held wake carries the human prompt');
   await waitFor(() => completions(c2, w)[1]);
   assert.equal(wInst.status, 'idle');
@@ -136,5 +137,29 @@ test('held-wake prompts come before pending ones, oldest first', async () => {
   await waitFor(() => wInst.status === 'turn');
   assert.equal(cInst.status, 'turn', 'precondition: the wake about A is still held');
   const res = unwrap(await callTool('send_prompt', { sessionId: w, text: 'ABSORB conductor follow-up' }, { caller: c }));
-  assert.deepEqual(res.humanPrompts, quoteHumanPrompts(['human A, held', 'SLOWTURN human B, pending']));
+  assert.deepEqual(res.humanPrompts, ['human A, held', 'SLOWTURN human B, pending']);
+});
+
+test('a turn a plugin started: the next conductor send carries pluginPrompts and no humanPrompts, until the wake is delivered', async () => {
+  const { c, w, cInst, wInst } = await conducted();
+  await pluginPrompt(w, 'SLOWTURN mail', 'code-inbox');
+  await waitFor(() => wInst.status === 'turn');
+  await pagePrompt(w, 'ABSORB a review', 'code-review');
+  const res = unwrap(await callTool('send_prompt', { sessionId: w, text: 'ABSORB conductor follow-up' }, { caller: c }));
+  assert.deepEqual(res.pluginPrompts, ['code-inbox: SLOWTURN mail', 'code-review: ABSORB a review']);
+  assert.equal('humanPrompts' in res, false);
+  await waitFor(() => completions(c, w)[0]);
+  await waitFor(() => cInst.status === 'idle' && wInst.status === 'idle');
+  const after = unwrap(await callTool('send_prompt', { sessionId: w, text: 'conductor next' }, { caller: c }));
+  assert.equal('pluginPrompts' in after, false, JSON.stringify(after));
+});
+
+test('approve_plan into a turn the user and a plugin prompted returns each under its own field', async () => {
+  const { c, w, wInst } = await conducted();
+  await wsPrompt(w, 'SLOWTURN human weighs in');
+  await waitFor(() => wInst.status === 'turn');
+  await pluginPrompt(w, 'ABSORB mail');
+  const res = unwrap(await callTool('approve_plan', { sessionId: w, feedback: 'ABSORB go' }, { caller: c }));
+  assert.deepEqual(res.humanPrompts, ['SLOWTURN human weighs in']);
+  assert.deepEqual(res.pluginPrompts, ['code-inbox: ABSORB mail']);
 });

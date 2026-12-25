@@ -9,6 +9,7 @@ import type { Actor } from '../instanceTypes.ts';
 import type { PromptAuthor, UiEvent } from '../../shared/uiEvent.ts';
 import type { WidgetReply } from '../../shared/widget.ts';
 import { combineAuthors } from '../promptAuthor.ts';
+import { pluginAuthor } from '../../shared/promptOrigin.ts';
 
 // After an abort, the CLI's internal input queue is not cleared. Any messages
 // written to stdin before it (a prompt sent mid-turn, or several) remain
@@ -37,9 +38,10 @@ const POST_ABORT_DRAIN_MAX = 20;
 // Prepended to user messages delivered while the worker is mid-turn. Keeps
 // the user's text verbatim but gives the worker timing context: the message
 // may not have been composed in reaction to the latest output.
+const USER_SENT = 'The user sent this message';
 export const MID_TURN_NOTE =
   '<system-reminder>\n' +
-  'The user sent this message while you were mid-turn. They may not have seen your ' +
+  USER_SENT + ' while you were mid-turn. They may not have seen your ' +
   'most recent output, and you\'ve continued working since they began composing. ' +
   'This may be new direction or a reaction to earlier work — weigh it accordingly; ' +
   'don\'t assume it refers to your latest action.\n' +
@@ -66,6 +68,13 @@ export const POST_STOP_STEER_NOTE = MID_TURN_NOTE.replace(
   'Decide explicitly whether to resume the interrupted work, abandon it, or clean up ' +
   'after it, and say which.\n</system-reminder>',
 );
+
+// `note` (either one above) as it reads on a message by `author`: a plugin's
+// names the plugin where it says who sent the message.
+export function midTurnNoteFor(note: string, author: PromptAuthor | undefined): string {
+  const plugin = pluginAuthor(author);
+  return plugin === null ? note : note.replace(USER_SENT, `The plugin \`${plugin}\` sent this message`);
+}
 
 // Two-tier interrupt, both tiers a real `control_request subtype:interrupt` —
 // they differ only in WHEN it fires. FORCED (`force:true`) fires now, severing

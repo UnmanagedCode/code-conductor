@@ -15,6 +15,7 @@ import { loadPersistedTranscript } from '../transcript.ts';
 import { stampArchiveEvents } from '../eventArchive.ts';
 import type { InstanceLike } from '../instanceTypes.ts';
 import { isOuterUserEcho } from '../parser.ts';
+import { pluginAuthor } from '../../shared/promptOrigin.ts';
 import { isNarration, type BlockProbe } from '../narration.ts';
 import type { UiEvent } from '../../shared/uiEvent.ts';
 import { normalizeQuestions, type Question } from '../../shared/userQuestionAnswers.ts';
@@ -69,6 +70,9 @@ interface ReconBlock {
   thinking?: unknown;
 }
 
+// The user, or a plugin by id, whichever way it sent the prompt.
+type PromptedBy = 'human' | `plugin:${string}`;
+
 // A reconstructed assistant message.
 export interface ReconMessage {
   msgId: string;
@@ -81,8 +85,8 @@ export interface ReconMessage {
   // The message's narration blocks (src/narration.ts), each trimmed, joined by
   // a blank line. Never in blocks[] and never gated by includeThinking.
   narration?: string;
-  // The latest prompt before the message was the human's (humanPromptedIds).
-  promptedBy?: 'human';
+  // Who wrote the latest prompt before the message, when not its conductor (promptedByIds).
+  promptedBy?: PromptedBy;
   textSeq?: number;
   planSeq?: number;
   questionsSeq?: number;
@@ -123,30 +127,33 @@ export function reconstructMessages(events: UiEvent[], includeThinking: boolean)
     reverseIds.push(ev.msgId);
   }
   const orderedIds = reverseIds.reverse();
-  const humanPrompted = humanPromptedIds(ring);
+  const promptedBy = promptedByIds(ring);
   return orderedIds.map(msgId => {
     const m = buildMessageFromRing(ring, msgId, includeThinking, plans);
-    if (humanPrompted.has(msgId)) m.promptedBy = 'human';
+    const by = promptedBy.get(msgId);
+    if (by) m.promptedBy = by;
     return m;
   });
 }
 
-// The top-level msgIds whose first event follows a human-authored outer prompt
-// with no other prompt in between. A CLI-injected echo (a skill load, a
-// compaction summary) is not a prompt and changes nothing; any other echo —
-// conductor-authored, unknown, a wake — resets it.
-function humanPromptedIds(events: ReconEvent[]): Set<string> {
-  const out = new Set<string>();
+// The top-level msgIds whose first event follows an outer prompt the user or a
+// plugin wrote, with no other prompt in between, and who that was. A CLI-injected
+// echo (a skill load, a compaction summary) is not a prompt and changes nothing;
+// any other echo — conductor-authored, unknown, a wake — resets it.
+function promptedByIds(events: ReconEvent[]): Map<string, PromptedBy> {
+  const out = new Map<string, PromptedBy>();
   const decided = new Set<string>();
-  let lastHuman = false;
+  let last: PromptedBy | null = null;
   for (const ev of events) {
     if (isOuterUserEcho(ev)) {
-      if (!ev.cliInjected && !ev.skillLoad && !ev.compactSummary) lastHuman = ev.author === 'human';
+      if (ev.cliInjected || ev.skillLoad || ev.compactSummary) continue;
+      const plugin = pluginAuthor(ev.author);
+      last = plugin !== null ? `plugin:${plugin}` : ev.author === 'human' ? 'human' : null;
       continue;
     }
     if (ev.parentToolUseId || !('msgId' in ev) || !ev.msgId || decided.has(ev.msgId)) continue;
     decided.add(ev.msgId);
-    if (lastHuman) out.add(ev.msgId);
+    if (last) out.set(ev.msgId, last);
   }
   return out;
 }

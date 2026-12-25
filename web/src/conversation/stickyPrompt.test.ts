@@ -59,6 +59,10 @@ describe('prompt origin stamping', () => {
     expect(origin({ text: 'x', questionAnswer: { toolUseId: 't', questions: [] } })).toBe('synthetic');
     expect(origin({ text: 'x' }, true)).toBe('synthetic');
   });
+  it('a plugin message is synthetic, whichever way it was sent', () => {
+    expect(origin({ text: 'you have mail', author: 'plugin:code-inbox' })).toBe('synthetic');
+    expect(origin({ text: 'review round 1', author: 'plugin-page:code-review' })).toBe('synthetic');
+  });
   it('a lazy page stamps its prompts exactly as the live view does', () => {
     const live = new ConversationModel();
     live.apply({ kind: 'user_echo', text: 'hello' });
@@ -206,6 +210,19 @@ describe('rendered bubbles', () => {
       rig.sticky.reveal();
       expect(pin(), text).toEqual({ kind: 'status', text: STATUS_NONE });
     }
+  });
+
+  it('a plugin message never pins, even in a conducted session', async () => {
+    const r = await rendered([
+      { kind: 'user_echo', text: 'you have mail', userIndex: 0, author: 'plugin:code-inbox' },
+      { kind: 'user_echo', text: 'review round 1', userIndex: 1, author: 'plugin-page:code-review' },
+    ], { conducted: true });
+    rig = r.rig;
+    expect(r.bubbles).toHaveLength(2);
+    placeAt(r.bubbles[0], -300);
+    placeAt(r.bubbles[1], -100);
+    rig.sticky.reveal();
+    expect(pin()).toEqual({ kind: 'status', text: STATUS_NONE });
   });
 
   it('a synthetic turn, a wake stub or a slash command, never pins, even in a conducted session', async () => {

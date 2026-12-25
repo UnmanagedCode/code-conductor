@@ -15,6 +15,8 @@ import { bootServer, api, waitFor, instForSession, registerLocalProject } from '
 import { FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 import { mcpUrl } from './mcpClient.mjs';
 import { getTitle } from '../src/sessionStore.ts';
+import { SLUG_MAX } from '../src/identifiers.ts';
+import { buildTools } from '../src/mcp/tools.ts';
 
 const SCENARIO = path.join(import.meta.dirname, 'fixtures', 'scenario-basic.json');
 
@@ -134,5 +136,36 @@ test('parity: the alias body IS the tools/call structuredContent, with the same 
     assert.equal(await getTitle(sid), 'same', 'the alias attributed the call to the path caller');
     const anon = await rest(srv.baseUrl, 'set_session_title', { title: 'anon' });
     assert.equal(anon.body.ok, false, 'anonymously, a caller-dependent tool refuses');
+  } finally { await srv.close(); }
+});
+
+test('send_prompt `plugin`: a malformed id is ARGS_INVALID and sends nothing', async () => {
+  const srv = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const sid = await spawnIdle(srv, 'plug');
+    for (const plugin of ['', 'Code-Inbox', 'a,b', 'a]]', '1a', 'a'.repeat(SLUG_MAX + 1), 7]) {
+      const r = await rest(srv.baseUrl, 'send_prompt', { sessionId: sid, text: 'x', plugin });
+      assert.equal(r.status, 400, JSON.stringify(plugin));
+      assert.equal(r.body.code, 'ARGS_INVALID', JSON.stringify(plugin));
+    }
+    assert.equal(instForSession(srv.instances, sid).ringSnapshot().some(e => e.kind === 'user_echo'), false);
+  } finally { await srv.close(); }
+});
+
+test('send_prompt `plugin` is offered in JSON format only: the text catalogue lacks it and refuses it', async () => {
+  const props = (format) => buildTools(format).find(t => t.name === 'send_prompt').inputSchema.properties;
+  assert.ok('plugin' in props('json'));
+  assert.equal('plugin' in props('text'), false);
+  const srv = await bootServer({ scenarioPath: SCENARIO });
+  try {
+    const sid = await spawnIdle(srv, 'plug');
+    const res = await fetch(`${srv.baseUrl}/mcp?format=text`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_prompt', arguments: { sessionId: sid, text: 'x', plugin: 'code-inbox' } } }),
+    });
+    const body = await res.json();
+    assert.match(JSON.stringify(body), /plugin/, 'the refusal names the argument');
+    assert.ok(body.error || body.result?.isError, JSON.stringify(body));
+    assert.equal(instForSession(srv.instances, sid).ringSnapshot().some(e => e.kind === 'user_echo'), false);
   } finally { await srv.close(); }
 });

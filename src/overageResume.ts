@@ -18,7 +18,8 @@
 import { getAccountUsage } from './accountUsage.ts';
 import { usageOverThreshold } from './appSettings.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
-import { combineAuthors } from './promptAuthor.ts';
+import { combineAuthors, type OutsidePrompt } from './promptAuthor.ts';
+import { pluginAuthor } from '../shared/promptOrigin.ts';
 import type { PromptAuthor } from '../shared/uiEvent.ts';
 import type { WidgetReply } from '../shared/widget.ts';
 import {
@@ -103,7 +104,7 @@ interface OverageQueueItem {
 // the kind's base preamble (the unchanged single-resume behavior). With queued
 // messages it prepends the reset preamble, then lists each queued message as a
 // short numbered, clock-stamped item so the model sees what the user typed
-// while the session was paused. `kind` picks the preamble (see overageResumeKind);
+// while the session was paused, a plugin's under the plugin's name. `kind` picks the preamble (see overageResumeKind);
 // `conductor` adds whichever conductor clauses apply.
 export function buildCombinedResumeText(
   queue: OverageQueueItem[], kind: ResumeKind = 'stopped',
@@ -130,7 +131,8 @@ export function buildCombinedResumeText(
     const stamp = e.ts ? ` [${fmt(e.ts)}]` : '';
     const body = (e.text && e.text.trim()) ? e.text.trim()
       : (e.attachments?.length ? '(attachment)' : '(empty)');
-    return `${i + 1}.${stamp} ${body}`;
+    const plugin = pluginAuthor(e.author);
+    return `${i + 1}.${stamp} ${plugin === null ? '' : `From plugin ${plugin}: `}${body}`;
   });
   return `${preamble}\n\n${QUEUED_SECTION_LEAD} ${queue.length} message${queue.length === 1 ? '' : 's'}:\n${lines.join('\n')}`;
 }
@@ -355,9 +357,17 @@ export class OverageResumeController {
         droppedCallbacks: inst._overageDroppedCallbacks,
         unarmedWorkers: inst._overageUnarmedWorkers,
       });
+      // The text opens with cc's own words, so it never goes out as a plugin's.
+      // What each plugin wrote rides the auto_resume event instead, for the notice
+      // to the session's conductor (idleSubscriptions.ts); beside a conductor's own
+      // send a backend's message is not reported, as in any joined line.
+      const author = combineAuthors(queue.map(q => q.author));
+      const pluginPrompts: OutsidePrompt[] = author === 'conductor' ? [] : queue
+        .map(q => ({ text: q.text, plugin: pluginAuthor(q.author) })).filter(q => q.plugin !== null);
       this.cancel(id);
       if (queue.length) {
-        inst._emitUi({ kind: 'system', subtype: 'auto_resume', data: { count: queue.length } });
+        inst._emitUi({ kind: 'system', subtype: 'auto_resume',
+          data: { count: queue.length, ...(pluginPrompts.length ? { pluginPrompts } : {}) } });
       }
       // Exempt THIS send's turn from the overage turn-start guard. The lockout can
       // still be active when that turn starts: with an EMPTY queue prompt() has no
@@ -369,7 +379,7 @@ export class OverageResumeController {
       // .finally(), which runs when the prompt resolves — hence always after the
       // _setStatus('turn') inside it, whichever way the interleaving fell.
       inst._overageResumeFiring = true;
-      inst.prompt(text, attachments, { internal: true, author: combineAuthors(queue.map(q => q.author)), widgetReplies: queue.flatMap(q => q.widgetReplies ?? []) })
+      inst.prompt(text, attachments, { internal: true, author: pluginAuthor(author) === null ? author : undefined, widgetReplies: queue.flatMap(q => q.widgetReplies ?? []) })
         .catch(() => {})
         .finally(() => { inst._overageResumeFiring = false; });
     } else {

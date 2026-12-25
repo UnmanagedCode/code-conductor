@@ -279,7 +279,7 @@ const bridgeCall = (page: Page, id: string, call: 'openSession' | 'sendPrompt' |
   probeFrame(page, id)!.evaluate(([c, a]) => (window as unknown as { ccBridge: Record<string, (...x: unknown[]) => Promise<BridgeResult>> }).ccBridge[c as string](...(a as unknown[])), [call, args] as const);
 
 export async function sessionFlow({ page, cc }: Args): Promise<void> {
-  // Invariant: a plugin page, shown or hidden, follows the session the user views; sendPrompt delivers a prompt to another session without switching to it; openSession switches to a live one (live: true); an unknown id is refused with its code.
+  // Invariant: a plugin page, shown or hidden, follows the session the user views; sendPrompt delivers a prompt to another session without switching to it, shown there as the plugin's; openSession switches to a live one (live: true); an unknown id is refused with its code.
   const project = `plugin-session-${test.info().project.name}`;
   const a = await spawnSession(cc, project);
   const b = await spawnSession(cc, project);
@@ -304,7 +304,9 @@ export async function sessionFlow({ page, cc }: Args): Promise<void> {
 
   expect(await bridgeCall(page, KEEP.id, 'openSession', [a.sessionId]), 'openSession').toEqual({ ok: true, live: true });
   await expect(page, 'A is open again').toHaveURL(new RegExp(`#session=${a.sessionId}$`));
-  await expect(next.userMessages(page).filter({ hasText: 'from plugin' }), "A's transcript holds the plugin's prompt").toBeVisible();
+  const fromPlugin = next.userMessages(page).filter({ hasText: 'from plugin' });
+  await expect(fromPlugin, "A's transcript holds the plugin's prompt").toBeVisible();
+  await expect(fromPlugin, 'named as the plugin\'s').toContainText(`Message from plugin ${KEEP.id}`);
 
   // setChip / clearChip: the composer of the session the user views shows, then drops, the chip a plugin page set on it.
   expect(await bridgeCall(page, KEEP.id, 'setChip', [a.sessionId, { title: 'From the plugin', data: 'plugin data' }]), 'setChip').toEqual({ ok: true });
