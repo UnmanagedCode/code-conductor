@@ -162,7 +162,7 @@ A host that opens files itself (an editor framing cc) declares it with `hostOpen
 | `web/src/features/sidebar/sidebarPageScope.test.tsx` | the host scope in the Projects lens: option and message, matching, bands, empty note, filters on top, Conductors lens untouched, session search confined |
 | `tests/projects-scope.test.mjs` | `parseProjectsScope` and `projectInScope` |
 | `tests/conductors-derive.test.mjs`, `tests/session-id.test.mjs` | `rootSessionOf`, `isSessionId` |
-| `web/e2e/embed-sidebar.spec.ts` | geometry at 220 / 300 / 560 px and every menu and dialog at 220 px, the topic switcher, Conductor menu, its Move to topic submenu and the New topic dialog included |
+| `web/e2e/embed-sidebar.spec.ts` | geometry at 220 / 300 / 560 px and every menu and dialog at 220 px, the topic switcher, Conductor menu, its Move to topic submenu and the New topic dialog included; the new topic toast's Switch button at 220 px |
 | `web/e2e/sidebar-topics.spec.ts` | the topic switcher's popover (desktop) and bottom sheet (phone), and the Conductor menu with its Move to topic submenu inside the viewport |
 | `web/e2e/embed-messages.spec.ts` | message round trips across origins, and a message from the right origin but the wrong window; `linkOpen` from a boot hash answered `handled` by the host, and by a stranger |
 

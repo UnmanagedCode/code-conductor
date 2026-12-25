@@ -17,6 +17,7 @@ User-named groups of top-level conductors, and a per-browser **scope** that narr
 - **What it does not narrow** — OS notifications and the notifier's population (scope and park are view filters only), and the header counts' `all` total.
 - **Conduct adopts it** — `🎼 Conduct` under a topic scope sends `topic` with its spawn (`POST /api/instances`, [rest-instances.md](../protocol/rest-instances.md)), so the new conductor is filed there; under All or Other it sends none and the conductor lands in Other.
 - **Reveal switches it** — a selection (or a host's `activeSession`, [embedding.md](../embedding.md)) that the scope hides switches the scope: to the conductor's own topic for a conductor or any of its workers, to **Other** for a hand-spawned session. It also opens the conductor's own topic section and, in it, its Parked group for a parked conductor or its Inactive group for an unparked non-live one. A scope that already shows the session stays.
+- **Only a selection switches it** — moving the open conductor out of the scope leaves the scope as it is.
 
 ### The header switcher
 
@@ -51,14 +52,15 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
 
   | Item | Shown when | Does |
   |---|---|---|
-  | **Move to topic ▸** | a top-level conductor, and a topic exists | submenu: each topic then **Other**, the current one checked; a pick files the conductor (`PUT /api/topics/members/:sid {topic}`); drills in place on a narrow screen |
+  | **Move to topic ▸** | a top-level conductor | submenu: each topic then **Other** (once a topic exists), the current one checked, then **New topic…**; with no topic, only **New topic…**. A pick files the conductor (`PUT /api/topics/members/:sid {topic}`); **New topic…** opens the topic dialog for this conductor; drills in place on a narrow screen |
   | **Park** / **Unpark** | a top-level conductor | `PUT /api/topics/members/:sid {parked}` |
   | **Make persistent** | a live normal conductor (section leads included) | the confirm and `POST /api/instances/:id/persist` of [sessions.md](sessions.md) |
   | **Archive session** | a conductor that is not live | the archive of [sessions.md → Close](sessions.md) |
 
   No pick opens the conductor.
 - **Topic menu** (⋮ on a topic section header, overlay mode over the roll-up, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming how many of them sit in its Inactive group, appears only when there are any).
-- **Topic dialog** — **New topic** (from the switcher) or **Edit topic <name>**: a name field and a colour swatch group; a new topic starts on the first colour no topic uses. Edit sends only the changed fields, and nothing when none changed. A refusal (`TOPIC_NAME_TAKEN`, …) shows in the form. Creating a topic makes it the active scope.
+- **Topic dialog** — **New topic** (from the switcher, or from a conductor's Move to topic) or **Edit topic <name>**: a name field and a colour swatch group; a new topic starts on the first colour no topic uses. Edit sends only the changed fields, and nothing when none changed. A refusal (`TOPIC_NAME_TAKEN`, …) shows in the form.
+- **After Create** — the scope stays. A toast `Topic "<name>" created` carries a **Switch** button that makes the new topic the scope; on a topic deleted meanwhile it keeps the scope and toasts `Topic "<name>" no longer exists`. Opened from a conductor, Create also files that conductor under the new topic. If that move fails the dialog still closes and the topic stays: one error toast gives the server's reason, says the topic was created and carries **Switch**.
 
 ### Drag
 
@@ -73,7 +75,7 @@ On a pointer-primary device, once a topic exists, a top-level conductor row is d
 | Event | Membership |
 |---|---|
 | `🎼 Conduct` under a topic scope | filed under it at spawn |
-| Move to topic / drag / Park | `PUT /api/topics/members/:sid` |
+| Move to topic / New topic… / drag / Park | `PUT /api/topics/members/:sid` |
 | Filed under Other and unparked | the entry is dropped (absent means Other, unparked) |
 | Topic deleted | its conductors move to Other, their parked flags kept |
 | Session deleted (`DELETE` of its transcript) | dropped |

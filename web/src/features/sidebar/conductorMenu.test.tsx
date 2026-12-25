@@ -11,6 +11,7 @@ import { settle } from '@/test/settle';
 import { openConductorMenu, pickConductorMenuItem, rowMenuItemLabel, rowMenuLabels } from '@/test/rowMenu';
 import { routeFetch } from '@/test/routeFetch';
 import { scopeStore, setTopicsDoc } from '@/features/topics/store';
+import { closeDialog, dialogStore } from '@/features/dialogs/api';
 import type { TopicsDoc } from '@shared/wireRows';
 
 const selectInstance = vi.fn();
@@ -28,6 +29,7 @@ const { sidebarStore } = await import('./state');
 const A = { id: 't_aaaa', name: 'Alpha', color: 'orange' };
 const B = { id: 't_bbbb', name: 'Beta', color: 'teal' };
 const PERSIST = 'Make persistent';
+const NEW_TOPIC = 'New topic…';
 const renderSidebar = () => render(<TooltipProvider><AppSidebar /></TooltipProvider>);
 const menuOf = (sid: string) => rowMenuLabels(conductorRowOf(sid), 'Conductor menu');
 
@@ -35,6 +37,15 @@ const menuOf = (sid: string) => rowMenuLabels(conductorRowOf(sid), 'Conductor me
 function serve(doc: TopicsDoc) {
   return routeFetch({ 'GET /api/topics': () => ({ json: doc }), 'PUT /api/topics/members/': () => ({ json: { member: null } }) });
 }
+/** Opens a conductor's Move to topic submenu and returns it. */
+async function openMoveTo(sid: string) {
+  const menu = await openConductorMenu(conductorRowOf(sid));
+  const trigger = within(menu).getByRole('menuitem', { name: 'Move to topic' });
+  await act(async () => { trigger.focus(); fireEvent.keyDown(trigger, { key: 'ArrowRight' }); });
+  await settle();
+  return screen.getByRole('menuitem', { name: NEW_TOPIC }).closest('[role="menu"]') as HTMLElement;
+}
+const itemLabels = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')].map((i) => rowMenuItemLabel(i)?.trim());
 const writes = (calls: ReturnType<typeof routeFetch>) => calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.url, c.body]);
 
 beforeEach(() => {
@@ -45,6 +56,7 @@ beforeEach(() => {
   uiStore.set({ lens: 'conductors' });
   scopeStore.set({ scope: 'all' });
   setTopicsDoc({ topics: [A, B], members: {} });
+  closeDialog('topic');
   seed();
 });
 afterEach(() => { setUiMode('full'); vi.unstubAllGlobals(); });
@@ -84,13 +96,17 @@ describe('items per conductor state', () => {
     expect(await menuOf('L')).toEqual(['Move to topic', 'Unpark']);
   });
 
-  it('with no topics there is no Move to topic', async () => {
-    // Invariant: Move to topic is offered only once a topic exists.
+  it('with no topics Move to topic offers only New topic…', async () => {
+    // Invariant: Move to topic is offered without a topic too, and then holds New topic… and no radio item.
     setTopicsDoc({ topics: [], members: {} });
+    serve({ topics: [], members: {} });
     seed({ instances: [conductor('L', { persistent: true })] });
     renderSidebar();
     await settle();
-    expect(await menuOf('L')).toEqual(['Park']);
+    expect(await menuOf('L')).toEqual(['Move to topic', 'Park']);
+    const sub = await openMoveTo('L');
+    expect(itemLabels(sub)).toEqual([NEW_TOPIC]);
+    expect(screen.queryAllByRole('menuitemradio')).toEqual([]);
   });
 
   it('a nested section lead offers neither Move to topic nor Park', async () => {
@@ -119,6 +135,7 @@ describe('what the items send', () => {
     const radios = screen.getAllByRole('menuitemradio');
     expect(radios.map((r) => rowMenuItemLabel(r)?.trim())).toEqual(['Alpha', 'Beta', 'Other']);
     expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+    expect(itemLabels(radios[0].closest('[role="menu"]') as HTMLElement), 'New topic… comes last').toEqual(['Alpha', 'Beta', 'Other', NEW_TOPIC]);
     await act(async () => { fireEvent.click(radios[1]); });
     await settle();
     expect(writes(calls)).toEqual([['PUT', '/api/topics/members/L', { topic: B.id }]]);
@@ -139,6 +156,20 @@ describe('what the items send', () => {
     await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: /Other/ })); });
     await settle();
     expect(writes(calls)).toEqual([['PUT', '/api/topics/members/L', { topic: null }]]);
+  });
+
+  it('New topic… opens the topic dialog for that conductor, writing nothing and opening nothing', async () => {
+    // Invariant: the pick hands the conductor to the New topic dialog; it sends no request and selects no conductor.
+    const calls = serve({ topics: [A, B], members: {} });
+    seed({ instances: [conductor('L', { persistent: true })] });
+    renderSidebar();
+    await settle();
+    await openMoveTo('L');
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: NEW_TOPIC })); });
+    await settle();
+    expect(dialogStore.get().topic).toEqual({ id: null, conductor: 'L' });
+    expect(writes(calls)).toEqual([]);
+    expect(selectInstance).not.toHaveBeenCalled();
   });
 
   it('Park sends parked: true and Unpark parked: false, and neither opens the conductor', async () => {

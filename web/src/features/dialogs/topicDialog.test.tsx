@@ -1,19 +1,23 @@
-// The topic dialog: New topic POSTs a name and a colour (the first unused by default) and makes the new topic the
-// scope; reopening starts fresh; Edit is prefilled and PATCHes only what changed; a refusal shows in the form.
+// The topic dialog: New topic POSTs a name and a colour (the first unused by default), keeps the scope and toasts a
+// Switch button, and files the conductor it was opened from; reopening starts fresh; Edit is prefilled and PATCHes only
+// what changed; a refusal shows in the form.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { toast as sonnerToast } from 'sonner';
 
 vi.mock('@/app/controller', () => ({ refreshProjects: vi.fn(async () => {}), refreshInstances: vi.fn(async () => {}), selectInstance: vi.fn(), send: vi.fn() }));
 vi.mock('@/app/sessionActions', () => ({ performProjectDelete: vi.fn(async () => {}), applySessionTitle: vi.fn(async () => 't') }));
 
 import { DialogsHost } from './DialogsHost';
 import { closeDialog, openTopicDialog } from './api';
-import { scopeStore, setTopicsDoc } from '@/features/topics/store';
+import { scopeStore, setTopicsDoc, topicsStore } from '@/features/topics/store';
+import { ToastHost } from '@/ui/feedback';
 import { routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 
 const A = { id: 't_aaaa', name: 'Alpha', color: 'orange' };
 const B = { id: 't_bbbb', name: 'Beta', color: 'teal' };
+const C = { id: 't_cccc', name: 'Gamma', color: 'violet' };
 let calls: RoutedCall[];
 let routes: Record<string, Route>;
 const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.url, c.body]);
@@ -32,14 +36,33 @@ beforeEach(() => {
   scopeStore.set({ scope: 'all' });
   setTopicsDoc({ topics: [A, B], members: {} });
 });
-afterEach(() => { closeDialog('topic'); vi.unstubAllGlobals(); });
+afterEach(() => { closeDialog('topic'); act(() => { sonnerToast.dismiss(); }); vi.unstubAllGlobals(); });
+
+/** Serves POST /api/topics answering C, after which the document lists it. */
+function serveCreate() {
+  let created = false;
+  routes['POST /api/topics'] = () => { created = true; return { status: 201, json: { topic: C } }; };
+  routes['GET /api/topics'] = () => ({ json: { topics: created ? [A, B, C] : [A, B], members: {} } });
+  routes['PUT /api/topics/members/'] = () => ({ json: { member: { topic: C.id, parked: false } } });
+}
+const renderHosts = () => render(<><DialogsHost /><ToastHost /></>);
+/** Opens the dialog (from conductor `sid` when given), types `name` and submits. */
+async function createFrom(sid?: string, name = 'Gamma') {
+  act(() => openTopicDialog(null, sid));
+  fireEvent.change(nameField(), { target: { value: name } });
+  await submit('Create');
+}
+const toasts = () => [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')];
+const toastTexts = () => toasts().map((t) => t.textContent ?? '');
+async function pressSwitch() {
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Switch' })); });
+  await settle();
+}
 
 describe('New topic', () => {
-  it('starts blank on the first unused colour, POSTs the name and picked colour, makes it the scope and closes', async () => {
-    // Invariant: create sends {name, color}; the default colour skips those in use; the new topic becomes the active scope.
-    const C = { id: 't_cccc', name: 'Gamma', color: 'violet' };
-    routes['POST /api/topics'] = () => ({ status: 201, json: { topic: C } });
-    routes['GET /api/topics'] = () => ({ json: { topics: [A, B, C], members: {} } });
+  it('starts blank on the first unused colour, POSTs the name and picked colour, keeps the scope and closes', async () => {
+    // Invariant: create sends {name, color}; the default colour skips those in use; creating does not change the scope.
+    serveCreate();
     render(<DialogsHost />);
     act(() => openTopicDialog(null));
     expect(screen.getByRole('dialog', { name: 'New topic' })).toBeTruthy();
@@ -49,8 +72,105 @@ describe('New topic', () => {
     fireEvent.click(swatch('violet'));
     await submit('Create');
     expect(writes()).toEqual([['POST', '/api/topics', { name: 'Gamma', color: 'violet' }]]);
-    expect(scopeStore.get().scope).toBe(C.id);
+    expect(scopeStore.get().scope).toBe('all');
     expect(dialog()).toBeNull();
+  });
+
+  it.each(['all', 'other', A.id])('creating under scope %s leaves the scope as it was', async (scope) => {
+    // Invariant: whichever scope was active stays active after a create.
+    scopeStore.set({ scope });
+    serveCreate();
+    renderHosts();
+    await createFrom();
+    expect(writes().map((w) => w[0])).toEqual(['POST']);
+    expect(scopeStore.get().scope).toBe(scope);
+  });
+
+  it('toasts the created topic by the name the server gave it, and Switch makes it the scope', async () => {
+    // Invariant: the success toast names the stored topic (not the typed text) and its Switch action scopes to it.
+    serveCreate();
+    renderHosts();
+    await createFrom(undefined, '  gamma  ');
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0].getAttribute('data-type')).toBe('success');
+    expect(toastTexts()[0]).toContain('"Gamma"');
+    expect(scopeStore.get().scope).toBe('all');
+    await pressSwitch();
+    expect(scopeStore.get().scope).toBe(C.id);
+  });
+
+  it('Switch on a topic deleted meanwhile keeps the scope and says it no longer exists', async () => {
+    // Invariant: Switch never sets a scope the document no longer lists, and tells the user why nothing happened.
+    scopeStore.set({ scope: A.id });
+    serveCreate();
+    renderHosts();
+    await createFrom();
+    act(() => setTopicsDoc({ topics: [A, B], members: {} }));
+    await pressSwitch();
+    expect(scopeStore.get().scope).toBe(A.id);
+    expect(toastTexts().some((t) => t.includes('"Gamma" no longer exists'))).toBe(true);
+  });
+
+  it('opened from a conductor, Create files that conductor under the new topic and keeps the scope', async () => {
+    // Invariant: the writes are exactly the create then that conductor's membership; the scope stays; the same toast.
+    serveCreate();
+    renderHosts();
+    await createFrom('L');
+    expect(writes()).toEqual([
+      ['POST', '/api/topics', { name: 'Gamma', color: 'pink' }],
+      ['PUT', '/api/topics/members/L', { topic: C.id }],
+    ]);
+    expect(dialog()).toBeNull();
+    expect(scopeStore.get().scope).toBe('all');
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0].getAttribute('data-type')).toBe('success');
+    await pressSwitch();
+    expect(scopeStore.get().scope).toBe(C.id);
+  });
+
+  it.each(['session not found', 'session not found.'])('a refused move (%s) closes the dialog and toasts the reason with the created topic, still switchable', async (reason) => {
+    // Invariant: a failed move shows one error toast with the server's message (no doubled full stop) and the topic's
+    // name; the topic is kept, not deleted, and Switch still works.
+    serveCreate();
+    routes['PUT /api/topics/members/'] = () => ({ status: 404, json: { error: reason, code: 'SESSION_NOT_FOUND' } });
+    renderHosts();
+    await createFrom('L');
+    expect(dialog()).toBeNull();
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0].getAttribute('data-type')).toBe('error');
+    expect(toastTexts()[0]).toContain('session not found. ');
+    expect(toastTexts()[0]).not.toContain('..');
+    expect(toastTexts()[0]).toContain('"Gamma"');
+    expect(writes().map((w) => w[0])).toEqual(['POST', 'PUT']);
+    expect(topicsStore.get().doc.topics.map((t) => t.id)).toContain(C.id);
+    expect(scopeStore.get().scope).toBe('all');
+    await pressSwitch();
+    expect(scopeStore.get().scope).toBe(C.id);
+  });
+
+  it('a refused create from a conductor shows in the form and files nobody', async () => {
+    // Guard (holds without the conductor argument too): a refused create moves nobody, toasts nothing and keeps the
+    // dialog and the scope.
+    serveCreate();
+    routes['POST /api/topics'] = () => ({ status: 409, json: { error: 'a topic named "alpha" already exists', code: 'TOPIC_NAME_TAKEN' } });
+    renderHosts();
+    await createFrom('L', 'alpha');
+    expect(screen.getByRole('alert').textContent).toContain('a topic named "alpha" already exists');
+    expect(writes().map((w) => w[0])).toEqual(['POST']);
+    expect(dialog()).not.toBeNull();
+    expect(scopeStore.get().scope).toBe('all');
+    expect(toasts()).toEqual([]);
+  });
+
+  it('a conductor from a cancelled dialog is not carried into the next one', async () => {
+    // Invariant: the conductor belongs to one opening; a later open from the switcher moves nobody.
+    serveCreate();
+    renderHosts();
+    act(() => openTopicDialog(null, 'L'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await createFrom();
+    expect(writes().map((w) => w[0])).toEqual(['POST']);
+    expect(scopeStore.get().scope).toBe('all');
   });
 
   it('reopening after a cancel starts from blank again', async () => {

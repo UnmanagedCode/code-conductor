@@ -188,7 +188,7 @@ function ConductorBlock({ m, c, depth, open, nested = false, stage = null }: {
           </span>
         }
         gutter={<TimeBadge ms={c.lastActivity} unread={unread} />}
-        menu={!viewOnly && hasConductorMenu(m, c, nested) && <ConductorMenu m={m} c={c} label={text} nested={nested} />}
+        menu={!viewOnly && hasConductorMenu(c, nested) && <ConductorMenu m={m} c={c} label={text} nested={nested} />}
         sub={(stage || !open) && (
           <>
             {stage && <div className="truncate text-[11px] leading-4 font-normal text-plan" data-stage>{stage}</div>}

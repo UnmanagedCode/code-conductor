@@ -23,8 +23,8 @@ export type DialogState = {
   stats: { sessionId: string } | null;
   prune: { instanceId: string } | null;
   rename: { sessionId: string; current: string } | null;
-  /** null id = create a new topic. */
-  topic: { id: string | null } | null;
+  /** null id = create a new topic; `conductor` is the session id a new topic takes in. */
+  topic: { id: string | null; conductor?: string } | null;
 };
 
 export const dialogStore = createStore<DialogState>({
@@ -55,4 +55,4 @@ export const openSummaryDialog = (sessionId: string) => dialogStore.set({ summar
 export const openStatsDialog = (sessionId: string) => dialogStore.set({ stats: { sessionId } });
 export const openPruneDialog = (instanceId: string) => dialogStore.set({ prune: { instanceId } });
 export const openRenameDialog = (sessionId: string, current: string) => dialogStore.set({ rename: { sessionId, current } });
-export const openTopicDialog = (id: string | null) => dialogStore.set({ topic: { id } });
+export const openTopicDialog = (id: string | null, conductor?: string) => dialogStore.set({ topic: { id, conductor } });

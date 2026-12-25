@@ -1,7 +1,7 @@
 // The sidebar page as a host frames it (docs/embedding.md), at the narrowest widths a host panel gives it. A1: the sidebar
 // fills the frame's width at 220 / 300 / 560 px with no horizontal overflow and none of the full UI's chrome. A4: at 220 px
 // every menu and dialog the page can raise fits — each control inside the viewport, hit at its centre, its label uncut,
-// and no dialog wider than the frame. Desktop and phone; the android project does not run it (no android-specific
+// and no dialog wider than the frame; the new topic toast's Switch button fits and works there too. Desktop and phone; the android project does not run it (no android-specific
 // behaviour: the page has no drawer, no hamburger and no Open sidebar control).
 import type { Frame, Page } from '@playwright/test';
 import { api, createProject, installFakePlugin, spawnSession } from './harness/api.ts';
@@ -272,6 +272,41 @@ for (const s of SURFACES) {
     }
   });
 }
+
+// Invariant: at 220px the toast a created topic raises shows its Switch button inside the frame, hit at its centre and
+// uncut, and a click on it makes the topic the scope.
+test("at 220px the new topic toast's Switch button fits the frame and works", async ({ page, cc }) => {
+  const host = await startEmbedHost(cc);
+  const name = `${test.info().project.name} topic toast with a long name `.padEnd(40, '0').slice(0, 40);
+  try {
+    await openSidebar(page, host, '?view=sidebar', 220);
+    const f = host.frame(page);
+    await topicSwitcher(f);
+    await f.getByRole('menuitem', { name: 'New topic' }).click();
+    const dialog = f.getByRole('dialog', { name: 'New topic' });
+    await dialog.getByLabel('Topic name').fill(name);
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    const button = f.locator('[data-sonner-toast]').getByRole('button', { name: 'Switch' });
+    await expect(button).toBeVisible();
+    // Polled: the toast slides in by CSS transition.
+    await expect.poll(() => button.evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      return {
+        inside: r.width > 0 && r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5,
+        hit: !!hit && (hit === b || b.contains(hit)),
+        uncut: b.scrollWidth <= b.clientWidth + 1,
+      };
+    })).toEqual({ inside: true, hit: true, uncut: true });
+    await button.click();
+    await expect(f.getByRole('heading', { level: 1 })).toHaveText(name);
+  } finally {
+    const doc = await api(cc, 'GET', '/api/topics');
+    const made = (doc.body.topics as { id: string; name: string }[]).find((t) => t.name === name);
+    if (made) await api(cc, 'DELETE', `/api/topics/${made.id}`);
+    await host.close();
+  }
+});
 
 // Invariant: the New session dialog of a long-named project at a wider frame (560px) is as sound as at 220: the name is
 // ellipsized, no control is clipped or covered, nothing overflows the dialog.

@@ -17,6 +17,8 @@ export type ConfirmOptions = {
   destructive?: boolean;
 };
 
+export type ToastAction = { label: string; onClick: () => void };
+
 type Pending = ConfirmOptions & { resolve: (ok: boolean) => void };
 const confirmStore = createStore<{ pending: Pending | null }>({ pending: null });
 
@@ -59,11 +61,18 @@ export function ConfirmHost() {
   );
 }
 
-/** sonner's Toaster, with the keyboard focus handling of `installToastFocus`. */
+/** sonner's Toaster, with the keyboard focus handling of `installToastFocus`, usable over an open modal. */
 export function ToastHost(props: ToasterProps) {
   const ref = React.useRef<HTMLElement>(null);
   React.useEffect(() => installToastFocus(ref.current!), []);
-  return <Toaster ref={ref} {...props} />;
+  return (
+    // A modal under a toast reads a click on it as a click outside and closes; Radix skips one whose propagation stopped.
+    <div className="contents" onClick={(e) => e.stopPropagation()}>
+      {/* pointer-events-auto: a modal under the toast sets `pointer-events: none` on <body>. Every toast takes it, or a
+          tap on one without it would fall through to a button on the toast stacked behind. */}
+      <Toaster ref={ref} {...props} toastOptions={{ classNames: { toast: 'pointer-events-auto', actionButton: 'pointer-coarse:h-9!' } }} />
+    </div>
+  );
 }
 
 /** The one toast every view-only refusal shows (startViewOnlyNotice). */
@@ -72,10 +81,12 @@ export const VIEW_ONLY_TOAST_ID = 'view-only';
 // A caller's own error toast for a view-only refusal (`toast.error(title, e.message)`) is
 // dropped: the refusal's own toast has already fired, synchronously, inside refuse().
 export const toast = {
-  success: (title: string, description?: string) => sonnerToast.success(title, { description }),
-  error: (title: string, description?: string) => {
+  success: (title: string, description?: string, opts?: { action?: ToastAction }) =>
+    // A toast with a button stays long enough to reach it.
+    sonnerToast.success(title, { description, action: opts?.action, ...(opts?.action && { duration: 8000 }) }),
+  error: (title: string, description?: string, opts?: { action?: ToastAction }) => {
     if (description === VIEW_ONLY_MESSAGE) return;
-    sonnerToast.error(title, { description, duration: 8000 });
+    sonnerToast.error(title, { description, duration: 8000, action: opts?.action });
   },
   info: (title: string, description?: string) => sonnerToast(title, { description }),
   /** A spinner toast that stays until `dismiss(id)`. */
