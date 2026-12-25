@@ -31,6 +31,7 @@ import { isPureUserPromptLine, isResumableLine, replayPersistedLine, writeSessio
 import { extractAttachedMarkers, isLocalCommandCaveatLine, isOuterUserEcho, type WireContentBlock } from './parser.ts';
 import { httpError } from './httpError.ts';
 import { parseAuthorMarker } from './promptAuthor.ts';
+import { parseWidgetReplies } from '../shared/widget.ts';
 import { errCode } from '../shared/basics.ts';
 
 // Parse one trimmed jsonl line, swallowing parse errors (mirrors the
@@ -128,7 +129,8 @@ interface Split {
 //   - droppedLines: the lines from the target onward (including the user
 //     line itself)
 //   - droppedText: the prompt text of the target user message (a command
-//     wrapper in its command form, the command the composer can resend)
+//     wrapper in its command form, the command the composer can resend; a
+//     chat widget's reply without the tag naming its call)
 //   - lastSurvivingUuid: uuid of the last prefix line, or null
 // Throws a PROMPT_OUT_OF_RANGE 400 if the target index isn't found, and a
 // PROMPT_MISMATCH 409 if the target's replayed text is not `expectedText`.
@@ -195,7 +197,7 @@ export function splitAtUserMessage(text: string, { userMessageIndex, expectedTex
   return {
     prefix,
     dropped,
-    droppedText: commandForm(promptText) ?? promptText,
+    droppedText: commandForm(promptText) ?? parseWidgetReplies(promptText).display,
     lastSurvivingUuid,
   };
 }

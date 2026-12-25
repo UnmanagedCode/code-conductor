@@ -15,6 +15,8 @@ import { parseRenewSeed } from '@shared/renewSeed';
 import { parseForwardFrame, splitForwardedMessages } from '@shared/forwardFrame';
 import { promptOrigin } from '@shared/promptOrigin';
 import { parseLeadingChip } from '@shared/contextChip';
+import { pluginToolOf } from '@shared/toolName';
+import { parseWidgetReplies, splitWidgetResult, type Widget } from '@shared/widget';
 import { normalizeQuestions, parseCanonicalUserQuestionAnswers } from '@shared/userQuestionAnswers';
 import type { CompletedTask, SystemData, UiEvent, UiEventOf } from '@shared/uiEvent';
 import { splitResultContent } from './format';
@@ -68,7 +70,22 @@ export type ToolNode = Base & {
 export type CallUsageNode = Base & { type: 'call_usage'; ev: UiEventOf<'call_usage'> };
 export type GroupChild = ThinkingNode | ToolNode | ResultNode | CallUsageNode;
 export type GroupNode = Base & { type: 'group'; children: GroupChild[]; open: boolean; userToggled: boolean };
-export type AssistantChild = TextNode | NarrationNode | GroupNode | CallUsageNode;
+/** A plugin page shown in the chat right after the tool call that asked for it (docs/plugins/widgets.md). */
+export type WidgetNode = Base & {
+  type: 'widget';
+  toolUseId: string;
+  pluginId: string;
+  tool: string;
+  widget: Widget;
+  arguments: Record<string, any>;
+  /** The call's result text, without the widget block. */
+  result: string;
+  /** What the user has sent from this widget, oldest first. Replaced, never mutated. */
+  replies: readonly string[];
+  /** `expanded`: the reader lifted the height cap. */
+  reader: { expanded: boolean };
+};
+export type AssistantChild = TextNode | NarrationNode | GroupNode | CallUsageNode | WidgetNode;
 export type AssistantNode = Base & {
   type: 'assistant';
   children: AssistantChild[];
@@ -86,6 +103,8 @@ export type UserNode = Base & {
   /** The user-text body shown below any folded part ('' when none). */
   displayText: string;
   transcribed: boolean;
+  /** Sent from a chat widget; `displayText` is what it sent. */
+  fromWidget: boolean;
   /** The context chip the composer sent this message with (shared/contextChip.ts); `displayText` is what was typed after it. */
   contextChip: { title: string; data: string } | null;
   skill: { name: string; text: string } | null;
@@ -161,7 +180,7 @@ export type RootItem =
   | TaskCompletionNode | QueuedNode | CompactionNode | DividerNode | HookContextNode;
 export type NodeT = RootItem | AssistantChild | GroupChild;
 /** The nodes that carry a `reader`. */
-export type ReaderNode = ThinkingNode | ResultNode | ToolNode | UserNode | SystemNode | CompactionNode | HookContextNode;
+export type ReaderNode = ThinkingNode | ResultNode | ToolNode | UserNode | SystemNode | CompactionNode | HookContextNode | WidgetNode;
 
 // ── Rules shared with the old renderer ───────────────────────────────────
 
@@ -249,6 +268,7 @@ function readerExpanded(n: NodeT): boolean {
     case 'tool': return n.reader.open || (n.reader.subOpen && !!n.sub && n.sub.items.some(readerExpanded));
     case 'thinking': return n.reader.open && !n.redacted;
     case 'result': return n.reader.open && !looseResultOpens(n);
+    case 'widget': return n.reader.expanded;
     case 'group': return n.open && (n.userToggled || n.children.some(readerExpanded));
     case 'assistant': return n.children.some(readerExpanded);
     case 'user': return n.reader.foldOpen || n.hookContexts.some(readerExpanded);
@@ -338,6 +358,10 @@ export class ConversationModel {
   orphanCallUsage = new Map<string, UiEventOf<'call_usage'>>();
   /** Root items holding a tool's hook context while its card is not rendered, by toolUseId; a page's pass to the live model on prependPage. */
   private looseHookContexts = new Map<string, HookContextNode[]>();
+  /** Outermost model only: what the user sent from each widget, oldest first, by toolUseId. A page's pass to the live model on prependPage. */
+  private widgetReplies = new Map<string, string[]>();
+  /** Outermost model only: every widget, sub-agents' included, by toolUseId. */
+  private widgetNodes = new Map<string, WidgetNode>();
   private pendingCompaction: CompactionNode | null = null;
   private compaction: CompactionNode | null = null;
 
@@ -454,6 +478,8 @@ export class ConversationModel {
     this.orphanChildEvents.clear();
     this.orphanCallUsage.clear();
     this.looseHookContexts.clear();
+    this.widgetReplies.clear();
+    this.widgetNodes.clear();
     this.pendingCompaction = null;
     this.compaction = null;
     this.segmentId = null;
@@ -861,6 +887,87 @@ export class ConversationModel {
     this.touch(null);
   }
 
+  // ── Widgets ───────────────────────────────────────────────────────────
+
+  /**
+   * The model this one now hangs under: a sub-agent that arrived on an older page keeps its page as `root`,
+   * while its card sits in the live transcript (see `touch`).
+   */
+  private outermost(): ConversationModel {
+    let top: ConversationModel = this;
+    for (let n: ParentRef = this.host; n;) {
+      if (n instanceof ConversationModel) {
+        top = n;
+        n = n.host;
+      } else {
+        n = n.parent;
+      }
+    }
+    return top;
+  }
+
+  /**
+   * Show the widget a finished call asked for, right after that call, and take its block off the card's result.
+   * Runs when either half lands, as a result can precede its final tool_use on replay, and acts once both are in:
+   * the block it looks for is gone afterwards.
+   */
+  private placeWidget(block: ToolNode) {
+    const { result, toolUseId, input } = block;
+    const tool = pluginToolOf(block.name);
+    if (!result || !input || !toolUseId || !tool) return;
+    const split = splitWidgetResult(block.name, result.content, result.isError);
+    if (!split) return;
+    result.content = split.content;
+    this.touch(result);
+    const top = this.outermost();
+    if (top.widgetNodes.has(toolUseId)) return;
+    const node = this.make<WidgetNode>({
+      type: 'widget', toolUseId, pluginId: tool.pluginId, tool: tool.tool, widget: split.widget, arguments: input, result: split.text,
+      replies: [...(top.widgetReplies.get(toolUseId) ?? [])], reader: { expanded: false },
+    }, null);
+    top.widgetNodes.set(toolUseId, node);
+    this.insertAfterCall(block, node);
+  }
+
+  /**
+   * Split the call's action group at the call: `[…call] · widget · [later actions]`. The place depends on the call
+   * alone, never on when its result landed. Call-usage lines straight after the call stay with it, so no group holds only those.
+   */
+  private insertAfterCall(block: ToolNode, node: WidgetNode) {
+    const g = block.parent as GroupNode;
+    const wrap = g.parent as AssistantNode;
+    let cut = g.children.indexOf(block) + 1;
+    while (g.children[cut]?.type === 'call_usage') cut++;
+    const later = g.children.slice(cut);
+    const following: AssistantChild[] = [node];
+    const wasOpenGroup = wrap.openGroup === g;
+    if (later.length) {
+      g.children = g.children.slice(0, cut);
+      const right = this.make<GroupNode>({ type: 'group', children: later, open: g.open, userToggled: g.userToggled }, wrap);
+      for (const c of later) c.parent = right;
+      following.push(right);
+    }
+    if (wasOpenGroup) {
+      this.closeGroup(wrap);
+      if (later.length) wrap.openGroup = following[1] as GroupNode;
+    }
+    node.parent = wrap;
+    wrap.children.splice(wrap.children.indexOf(g) + 1, 0, ...following);
+    this.touch(g);
+  }
+
+  private addWidgetReplies(replies: { toolUseId: string; text: string }[]) {
+    for (const { toolUseId, text } of replies) this.setWidgetReplies(toolUseId, [...(this.widgetReplies.get(toolUseId) ?? []), text]);
+  }
+
+  private setWidgetReplies(toolUseId: string, texts: string[]) {
+    this.widgetReplies.set(toolUseId, texts);
+    const node = this.widgetNodes.get(toolUseId);
+    if (!node) return;
+    node.replies = texts;
+    this.touch(node);
+  }
+
   // ── Assistant envelopes and action groups ─────────────────────────────
 
   private ensureMessageWrap(msgId: string | null | undefined): AssistantNode {
@@ -1065,6 +1172,7 @@ export class ConversationModel {
       block.startedAt = ev.startedAt ?? Date.now();
     }
     this.touch(block);
+    this.placeWidget(block);
   }
 
   private renderToolResult(ev: UiEventOf<'tool_result'>) {
@@ -1087,6 +1195,7 @@ export class ConversationModel {
       block.status = result.yielded ? 'handed to user' : result.isError ? 'errored' : 'done';
       block.agentUsage = agentUsage;
       this.touch(block);
+      this.placeWidget(block);
     } else {
       this.appendToWrap(this.ensureMessageWrap(null), result, true);
     }
@@ -1128,7 +1237,9 @@ export class ConversationModel {
       return;
     }
     const node = this.make<CallUsageNode>({ type: 'call_usage', ev }, null);
-    const g = wrap.openGroup;
+    // Straight after a widget the line joins the widget's call, where it would be had it come before the call's result.
+    const beforeWidget = wrap.children.at(-1)?.type === 'widget' ? wrap.children.at(-2) : null;
+    const g = beforeWidget?.type === 'group' ? beforeWidget : wrap.openGroup;
     if (g && wrap.children.includes(g)) {
       node.parent = g;
       g.children.push(node);
@@ -1223,7 +1334,10 @@ export class ConversationModel {
       this.compaction = null;
     }
 
-    let text = evText;
+    // The tags name the calls these texts answer; everything below reads the message as the person sent it.
+    const fromWidget = ev.skillLoad ? { replies: [], display: evText } : parseWidgetReplies(evText);
+    if (!this.isSub) this.addWidgetReplies(fromWidget.replies);
+    let text = fromWidget.display;
     // A chip leads a message the composer sent and nothing else: no injected or forwarded turn carries one.
     const chipParsed = ev.skillLoad ? null : parseLeadingChip(text);
     const contextChip = chipParsed ? { title: chipParsed.title, data: chipParsed.data } : null;
@@ -1249,7 +1363,7 @@ export class ConversationModel {
     const node = this.make<UserNode>({
       type: 'user', variant, rawText: evText,
       displayText: !injectedFold && !renew ? text : '',
-      transcribed, contextChip, skill, wake, idleNudge, renew, forward, answer,
+      transcribed, fromWidget: variant === 'plain' && fromWidget.replies.length > 0, contextChip, skill, wake, idleNudge, renew, forward, answer,
       attachments: Array.isArray(ev.attachments) ? ev.attachments : [],
       hookContexts: [],
       userIndex: Number.isInteger(ev.userIndex) ? ev.userIndex as number : null,
@@ -1422,6 +1536,12 @@ export class ConversationModel {
       if (block) this.claimLooseHookContexts(id, block);
     }
     for (const [id, nodes] of page.looseHookContexts) this.looseHookContexts.set(id, [...(this.looseHookContexts.get(id) ?? []), ...nodes]);
+    // The page is older, so what it holds of a widget's replies goes in front.
+    for (const [id, node] of page.widgetNodes) this.widgetNodes.set(id, node);
+    for (const id of new Set([...page.widgetReplies.keys(), ...page.widgetNodes.keys()])) {
+      const texts = [...(page.widgetReplies.get(id) ?? []), ...(this.widgetReplies.get(id) ?? [])];
+      if (texts.length) this.setWidgetReplies(id, texts);
+    }
     // A call_usage at the page's head waits for the older page holding its message.
     for (const [msgId, ev] of page.orphanCallUsage) this.orphanCallUsage.set(msgId, ev);
     this.rev++;

@@ -1,6 +1,6 @@
-// The one prompt-send path: the composer's Send and the plugin bridge's
-// `sendPrompt` both go through here, so a prompt a plugin delivers reaches the
-// server exactly as typed text does. Always acked: callers learn of a refusal.
+// The one prompt-send path: the composer's Send, the plugin bridge's
+// `sendPrompt` and a chat widget's `sendReply` all go through here, so a prompt a
+// plugin delivers reaches the server exactly as typed text does. Always acked: callers learn of a refusal.
 import { send } from '@shared/ws';
 import type { AckFrame } from '@shared/wsFrames';
 import { notePristineSent } from '@/app/pristine';
@@ -11,6 +11,8 @@ export type PromptBody = {
   attachments?: { name: string; mediaType: string; dataBase64: string }[];
   /** The revision of the context chip this send consumes; only the composer's own Send names one. */
   chip?: number;
+  /** The tool use id of the call whose chat widget sent this. */
+  widgetReply?: string;
 };
 
 /** Whether the composer's Send is enabled for `inst`. */
@@ -22,6 +24,7 @@ export function sendPrompt(inst: Instance, body: PromptBody): Promise<AckFrame> 
   const payload: Record<string, unknown> = { id: inst.id, text: body.text };
   if (body.attachments?.length) payload.attachments = body.attachments;
   if (body.chip !== undefined) payload.chip = body.chip;
+  if (body.widgetReply !== undefined) payload.widgetReply = body.widgetReply;
   notePristineSent(inst.id);
   return send('prompt', payload, { ack: true });
 }

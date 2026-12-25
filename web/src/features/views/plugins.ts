@@ -29,7 +29,8 @@
 // `ccLinkIntent`) goes to the link handler (dock.ts `followFrameCcLink`).
 // `ready` and the id-carrying session calls (`openSession` / `sendPrompt` / `setChip` / `clearChip`) from
 // any known frame go to the BridgeHandler (pluginSession.ts); `broadcast` posts
-// to every frame, hidden resident ones included.
+// to every frame, hidden resident ones included. `sendReply` is a chat widget's call
+// (features/widgets/WidgetView.tsx, which owns those frames and their messages); a page here is refused it.
 import { appUrl } from '@shared/appUrl';
 import { ApiError, apiFetch, apiResponse, readApiBody } from '@shared/http';
 import { createSignal, createStore } from '@/state/createStore';
@@ -304,6 +305,7 @@ class PluginFrames {
     }
     const reply = (m: unknown) => (ev.source as Window).postMessage(m, location.origin);
     if (d.type === 'ready') this.handler?.ready(reply);
+    else if (d.type === 'sendReply' && typeof d.id === 'string') reply({ cc: 1, type: 'result', id: d.id, ok: false, code: 'NOT_A_WIDGET' });
     else if ((d.type === 'openSession' || d.type === 'sendPrompt' || d.type === 'setChip' || d.type === 'clearChip') && typeof d.id === 'string') this.handler?.call(d, reply);
   }
 }
@@ -315,13 +317,17 @@ export type PluginRow = { id: string; name: string; navLabel?: string | null; en
 /** A plugin's name as the app switcher and the plugin view's top bar show it. */
 export const appLabel = (p: Pick<PluginRow, 'name' | 'navLabel'>) => p.navLabel || p.name;
 
-/** Plugins that contribute a frontend the app switcher offers. */
-export const catalogStore = createStore<{ apps: PluginRow[] }>({ apps: [] });
+/**
+ * `apps`: the plugins that contribute a frontend the app switcher offers. `enabled`: the name of every enabled
+ * plugin by id, page-less ones included; null until the first successful read, and kept through a failed one.
+ */
+export const catalogStore = createStore<{ apps: PluginRow[]; enabled: ReadonlyMap<string, string> | null }>({ apps: [], enabled: null });
 
 export async function refreshCatalog() {
   try {
     const rows = (await apiFetch<{ rows?: PluginRow[] } | null>('/api/plugins'))?.rows ?? [];
-    catalogStore.set({ apps: rows.filter((p) => p.enabled && p.hasFrontend) });
+    const enabled = rows.filter((p) => p.enabled);
+    catalogStore.set({ apps: enabled.filter((p) => p.hasFrontend), enabled: new Map(enabled.map((p) => [p.id, appLabel(p)])) });
   } catch {
     catalogStore.set({ apps: [] });
   }

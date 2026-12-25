@@ -11,6 +11,7 @@ import { isPureUserPromptLine } from '../src/transcript.ts';
 import {
   truncateSessionAtUserMessage, forkSessionAtUserMessage as forkFromSnapshot, forkSessionWhole,
 } from '../src/sessionEdit.ts';
+import { composeWidgetReply } from '../shared/widget.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
 
 // Fork takes its caller's snapshot of the file; these tests fork the whole file
@@ -612,7 +613,7 @@ test('a split before a command line drops its caveat too', async () => {
   assert.equal(after[2].leafUuid, 'a-t0');
 });
 
-test('composer prefill: a command bubble prefills its command form, any other prompt its text byte-for-byte', async (t) => {
+test('composer prefill: a command bubble prefills its command form, a widget reply its text, any other prompt its text byte-for-byte', async (t) => {
   // [title, target line, its bubble's text, expected droppedText]
   const rows = [
     ['/effort high', commandLine('x', 'effort', 'high'), '/effort high', '/effort high'],
@@ -621,6 +622,7 @@ test('composer prefill: a command bubble prefills its command form, any other pr
     ['a prompt with surrounding whitespace', { type: 'user', uuid: 'x', message: { content: '  keep\n  my spacing  ' } }, '  keep\n  my spacing  ', '  keep\n  my spacing  '],
     ['prose quoting a command tag', { type: 'user', uuid: 'x', message: { content: 'please run <command-name>/effort</command-name> for me' } },
       'please run <command-name>/effort</command-name> for me', 'please run <command-name>/effort</command-name> for me'],
+    ['a chat widget\'s reply, without its tag', { type: 'user', uuid: 'x', message: { content: composeWidgetReply('toolu_1', 'yes') } }, composeWidgetReply('toolu_1', 'yes'), 'yes'],
   ];
   for (const [title, target, expectedText, droppedText] of rows) {
     for (const [op, run] of [['truncate', truncateSessionAtUserMessage], ['fork', forkSessionAtUserMessage]]) {

@@ -8,7 +8,7 @@ import { ViewOnlyError } from '@shared/viewOnly';
 import { openEndedSession, selectInstance } from '@/app/controller';
 import { activeInstance, appStore } from '@/state/app';
 import type { Instance } from '@/state/types';
-import { promptSendable, sendPrompt } from '@/features/composer/send';
+import { promptSendable, sendPrompt, type PromptBody } from '@/features/composer/send';
 import { pluginFrames } from './plugins';
 import { handleChipCall } from './pluginChip';
 
@@ -58,6 +58,19 @@ async function lookup(sessionId: string): Promise<Lookup> {
 }
 
 type Reply = (m: unknown) => void;
+type Sent = { ok: true } | { ok: false; code: string };
+
+/** Sends a page's text to `inst` as its composer's Send does, and says how that went: `sendPrompt` and a chat widget's `sendReply` alike. */
+export async function deliverPrompt(inst: Instance, body: PromptBody): Promise<Sent> {
+  if (!isLiveStatus(inst.status)) return { ok: false, code: 'SESSION_NOT_LIVE' };
+  if (!promptSendable(inst)) return { ok: false, code: 'SESSION_NOT_READY' };
+  try {
+    await sendPrompt(inst, body);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, code: e instanceof ViewOnlyError ? 'VIEW_ONLY' : 'SEND_FAILED' };
+  }
+}
 
 async function handleCall(d: { type: string; id: string; sessionId?: unknown; text?: unknown; title?: unknown; data?: unknown }): Promise<{ ok: true; live?: boolean } | { ok: false; code: string }> {
   if (d.type === 'setChip' || d.type === 'clearChip') return handleChipCall(d);
@@ -76,13 +89,7 @@ async function handleCall(d: { type: string; id: string; sessionId?: unknown; te
     return { ok: true, live: true };
   }
   if ('ended' in found) return { ok: false, code: 'SESSION_NOT_LIVE' };
-  if (!promptSendable(found.inst)) return { ok: false, code: 'SESSION_NOT_READY' };
-  try {
-    await sendPrompt(found.inst, { text: (d.text as string).trim() });
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, code: e instanceof ViewOnlyError ? 'VIEW_ONLY' : 'SEND_FAILED' };
-  }
+  return deliverPrompt(found.inst, { text: (d.text as string).trim() });
 }
 
 /** Registers the bridge handler and broadcasts the active session on change; the returned function undoes both. */
