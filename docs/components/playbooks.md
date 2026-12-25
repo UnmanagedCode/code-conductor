@@ -72,7 +72,7 @@ Never split: a scaffold, a playbook custom body or seed (`skillParts` off).
 | custom convention of scope `S` | `cc-custom-<S>` | the custom slug |
 | plugin `<id>`'s convention of scope `S` | `cc-<S>-<id>` | the plugin-local slug |
 
-Slugs are unique per catalog (a custom slug 409s against seeds, customs and plugin slugs) and per manifest, a core name may not equal a seed slug, each plugin gets its own root, and no scope is named `custom`, so the three namespace forms are disjoint and no two sources can collide.
+Slugs are unique per catalog (a custom slug 409s against seeds, customs and plugin slugs) and per manifest, a core name may not equal a seed slug, each plugin gets its own root, and no scope is named `custom`, so the three namespace forms are disjoint. Those checks run when a source is added, not when cc ships a built-in: a seed that ships later can take the slug of an existing custom. Then the built-in text is composed in the custom's place, and a workspace selection composes it twice (the workspace selection's base lists the slug once for the seed and once for the custom; the conductor's selection dedupes it to one). The custom text is never composed, and Settings refuses to edit or delete the custom (400, `cannot update built-in …` / `cannot delete built-in …`). The way out is to rename the custom's slug in `<store>/conventions/<scope>.json` (`conductor.json`, `workspace.json` or `project.json`); a project marker that names the old slug then skips it.
 
 **Lifecycle.**
 - `<store>/convention-skills/<instanceId>/` (`conventionSkillsDir`) is frozen on the `Instance` at create (`_conventionSkillsDir`; `null` for an `Instance` constructed directly, which writes none).

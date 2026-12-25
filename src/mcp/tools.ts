@@ -994,7 +994,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'in-tree or in the store, seeds an excluded `.code-conductor/post-worktree-create.sh` that links ' +
         'the conventions into new worktrees. ' +
         "`worktreeWiring.status: 'skipped'` names the existing hook instead: worktree sessions load no " +
-        'conventions until it symlinks `CLAUDE.local.md` to `$CC_PARENT_PATH/CONVENTIONS.md`. ' +
+        'conventions until it symlinks `CLAUDE.local.md` and `CONVENTIONS.md` to `$CC_PARENT_PATH/CONVENTIONS.md`. ' +
         'A path identifies a tree only together with its (system, remoteId), so the same path on two ' +
         'targets of one system is two adoptable trees. ' +
         'Deleting an adopted project only deregisters it; the directory itself is never touched. ' +

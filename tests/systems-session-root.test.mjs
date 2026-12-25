@@ -34,6 +34,7 @@ import { mkdtemp } from './tmpRegistry.mjs';
 import { adoptProject, orchStoreRoot, CLAUDE_CONFIG_FARM_DIRNAME } from '../src/projects.ts';
 import { addSystem } from '../src/appSettings.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
+import { copyConventions, useConventionsDir } from './conventionsTree.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RECORDER = path.join(HERE, 'fixtures', 'recordingProvider.mjs');
@@ -62,12 +63,22 @@ async function walk(root, prefix = '') {
 }
 
 describe('criterion 8: a remote session composes no session root', () => {
-  let ctx, baseUrl, instances, home, n = 0;
+  let ctx, baseUrl, instances, home, restoreConventions, n = 0;
 
   before(async () => { ctx = await bootServer({ scenarioPath: SCENARIO }); ({ baseUrl, instances } = ctx); });
   after(async () => { if (ctx) await ctx.close(); });
-  beforeEach(async () => { ({ home } = await freshProjectsRoot()); });
-  afterEach(async () => { await instances.shutdown(); disposeSystemHandles(); await rmrf(home); });
+  beforeEach(async () => {
+    ({ home } = await freshProjectsRoot());
+    // Over a conventions tree with every skill part stripped: a generated
+    // convention skill is cc's own text written into the store, so with one in
+    // place this test's "no copy of the config surface" predicate would have
+    // to exclude it, and a project file copied there would go unseen.
+    restoreConventions = useConventionsDir(await copyConventions({ stripSkills: true }));
+  });
+  afterEach(async () => {
+    restoreConventions();
+    await instances.shutdown(); disposeSystemHandles(); await rmrf(home);
+  });
 
   // A remote project on a RECORDING provider, spawned for real through the REST
   // surface — the same path a user takes.
@@ -166,10 +177,7 @@ describe('criterion 8: a remote session composes no session root', () => {
     for (const rel of ['CLAUDE.md', '.claude/settings.json', '.claude/skills/deploy/SKILL.md']) {
       assert.ok(await exists(path.join(s.tree, rel)), `${rel} is missing from the fixture`);
     }
-    // The generated convention skills (`convention-skills/<instance>/…`) are
-    // written locally for a remote session by design; they are cc's text, not
-    // a copy of the project's config surface, so they are not what this pins.
-    const under = (await walk(orchStoreRoot())).filter(p => !p.startsWith('convention-skills/'));
+    const under = await walk(orchStoreRoot());
     assert.deepEqual(under.filter(p => p.endsWith('CLAUDE.md') || p.endsWith('SKILL.md')), [],
       'the config surface was copied into the store');
   });
