@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { bootServer, api, waitFor, userStdinLines } from './helpers.mjs';
 import { MID_TURN_NOTE } from '../src/instances.ts';
+import { composeChipMessage } from '../shared/contextChip.ts';
 import { formatWidgetReplyBlock } from '../shared/widget.ts';
 
 const SCENARIO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'scenario-basic.json');
@@ -58,6 +59,22 @@ test('a prompt frame with widgetReply writes one stdin message with its record, 
     await waitFor(async () => (await stdin()).length >= 1);
     assert.deepEqual(await stdin(), [['yes', formatWidgetReplyBlock([{ toolUseId: 'toolu_01-A', text: 'yes' }])]]);
     assert.deepEqual(sent, [{ author: 'human', widgetReplies: [{ toolUseId: 'toolu_01-A', text: 'yes' }] }]);
+  });
+});
+
+// Invariant: a widget's reply leaves the pending context chip alone, for the user's own next send to take.
+test('a reply does not take the pending chip; the next composer send does', async () => {
+  await withSession(async ({ inst, prompt, stdin }) => {
+    const chip = inst.contextChip.set('sel', 'x');
+    assert.equal((await prompt({ text: 'yes', widgetReply: 'toolu_1' })).ok, true);
+    assert.equal(inst.contextChip.get()?.rev, chip.rev, 'still pending');
+    assert.equal((await prompt({ text: 'about this', chip: chip.rev })).ok, true);
+    assert.equal(inst.contextChip.get(), null);
+    await waitFor(async () => (await stdin()).length >= 2);
+    assert.deepEqual(await stdin(), [
+      ['yes', formatWidgetReplyBlock([{ toolUseId: 'toolu_1', text: 'yes' }])],
+      [composeChipMessage({ title: 'sel', data: 'x' }, 'about this')],
+    ]);
   });
 });
 
