@@ -275,7 +275,7 @@ class PluginFrames {
     }));
   }
 
-  // Child → parent ({cc:1}; ready / route / openLink / openSession / sendPrompt / setChip / clearChip), attributed by the frame that posted
+  // Child → parent ({cc:1}; ready / route / openLink / openSession / sendPrompt / setChip / clearChip / sendReply), attributed by the frame that posted
   // it. A frame that is not the current plugin's (a hidden resident one, or the
   // page being replaced while the next plugin loads) has its route tracked on
   // its own record only — the user is somewhere else.

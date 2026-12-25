@@ -31,3 +31,12 @@ Building a plugin's UI (the host contract, security advisories, an optional refe
 - [Typed plugin tools (both formats)](plugins/tools.md#typed-plugin-tools-both-formats)
 - [Dynamic tools (reported by the backend)](plugins/tools.md#dynamic-tools-reported-by-the-backend)
 - [Plugin-compliance checklist](plugins/tools.md#plugin-compliance-checklist)
+
+## [widgets.md](plugins/widgets.md) — a tool that shows a page in the chat: the `widget` reply field, sizes, what the page receives, replies, a complete example
+
+- [The reply field](plugins/widgets.md#the-reply-field)
+- [Size and place](plugins/widgets.md#size-and-place)
+- [What the page receives](plugins/widgets.md#what-the-page-receives)
+- [Rules for a widget page](plugins/widgets.md#rules-for-a-widget-page)
+- [Example: yes/no buttons](plugins/widgets.md#example-yesno-buttons)
+- [Known limits](plugins/widgets.md#known-limits)

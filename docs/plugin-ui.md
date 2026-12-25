@@ -24,7 +24,7 @@ Load both in the page's `<head>`:
 | `/pluginBridge.js` (written `../../pluginBridge.js` from a page at the plugin root) | Blocking classic script (no `defer`/`async`), first in `<head>` | Theme and session-width sync onto `<html>` before first paint; the history contract below; route reporting to cc; optional session awareness (`window.ccBridge`) |
 | `/pluginTheme.css` (written `../../pluginTheme.css` from a page at the plugin root) | Stylesheet `<link>` | cc's palette tokens (`:root` and `.dark` custom properties) and the Geist `@font-face` rules |
 
-- **Write them base-safe.** cc may be hosted under a path prefix (`CC_BASE_PATH`, [rest-settings.md](protocol/rest-settings.md#base-path-and-reverse-proxies)), and under one a plugin **must** load host URLs relatively: from a page at `/plugins/<id>/`, `../../pluginBridge.js` / `../../pluginTheme.css`, with one more `../` per nested directory; a page built by the backend can use `<X-Forwarded-Prefix>/../../pluginBridge.js`. A root-absolute `/pluginBridge.js` or `/pluginTheme.css` resolves to the host's root, so the page loses the bridge and theme under a base path; the proxy never rewrites a body ([plugins/runtime.md](plugins/runtime.md) → Reverse proxy). Root setups are unaffected.
+- **Write them base-safe.** cc may be hosted under a path prefix (`CC_BASE_PATH`, [rest-settings.md](protocol/rest-settings.md#base-path-and-reverse-proxies)), and under one a plugin **must** load host URLs relatively: from a page at `/plugins/<id>/`, `../../pluginBridge.js` / `../../pluginTheme.css`, with one more `../` per nested directory (from a [chat widget](plugins/widgets.md) page at `/plugins/<id>/widget/ask`, `../../../pluginBridge.js`); a page built by the backend can use `<X-Forwarded-Prefix>/../../pluginBridge.js`. A root-absolute `/pluginBridge.js` or `/pluginTheme.css` resolves to the host's root, so the page loses the bridge and theme under a base path; the proxy never rewrites a body ([plugins/runtime.md](plugins/runtime.md) → Reverse proxy). Root setups are unaffected.
 - These are the only host URLs a plugin page uses (the font files the sheet names are relative to the sheet).
 - Standalone (not in a frame, or not under `/plugins/<id>/`) the bridge does nothing, and both URLs answer 404 from the plugin's own server.
 - **A page served to another origin than cc's** (a deliberately public second listener, see [Part 2](#part-2--security-strongly-recommended)) is never embedded. It loads neither host URL: the relative or root-relative URL would resolve to its own server, which answers them 404. It relies on its own fallback theme.
@@ -70,7 +70,7 @@ Load both in the page's `<head>`:
 - Two examples for the cases that tempt a hash:
   - **An in-page anchor** (`<a href="#section">`): have its click handler call `preventDefault()` and then `scrollIntoView()` on the target, so the click changes no URL.
   - **A legacy hash URL** (an old bookmark such as `#/card/42`): parse it once on load and `history.replaceState` it into the query form, so the document never keeps a hash.
-- Multi-page plugins bypass the bridge and pollute history.
+- Multi-page plugins bypass the bridge and pollute history. A [chat widget](plugins/widgets.md) page is not part of this: it runs in a frame of its own, and its route is not mirrored.
 
 ## Deep links
 
@@ -130,6 +130,7 @@ An open link names **the thing**, not the plugin that shows it. cc resolves it, 
 
 An **optional host capability, not a contract requirement**: a plugin that ignores it is fully compliant, and it is not part of the contract checks.
 
+- **Not in a chat widget.** A page shown in the chat gets its tool call instead of the session, and only `sendReply` acts on cc ([plugins/widgets.md](plugins/widgets.md)).
 - **Detect it.** `window.ccBridge` is absent standalone and on a cc without these messages. Test for it; never assume it.
 - **API** (wire detail and result codes: [docs/plugins/runtime.md](plugins/runtime.md) → Bridge protocol):
   - `ccBridge.session`: `undefined` until cc's first `session` message, then `{sessionId, project, worktree}` or `null`. `worktree` is `null` for the main checkout.
