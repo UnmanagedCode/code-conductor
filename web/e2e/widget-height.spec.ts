@@ -72,14 +72,19 @@ async function activity(w: Locator, c: ReturnType<typeof content>): Promise<{ si
   return { sizes, redraws: await draws() - before };
 }
 
-/** Puts an image 50px tall after `el`, its file held back until the returned function is called. */
-async function addLateImage(page: Page, el: Locator): Promise<() => void> {
+/** Holds back `late.svg`, an image 50px tall, until the returned function is called. */
+async function holdLateImage(page: Page): Promise<() => void> {
   let release!: () => void;
   const held = new Promise<void>((r) => { release = r; });
   await page.route('**/late.svg', async (route) => {
     await held;
     await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>' });
   });
+  return release;
+}
+/** Puts the held-back image after `el`; the returned function lets its file go. */
+async function addLateImage(page: Page, el: Locator): Promise<() => void> {
+  const release = await holdLateImage(page);
   await el.evaluate((e) => {
     const img = document.createElement('img');
     img.style.display = 'block';
@@ -293,12 +298,7 @@ for (const queued of [true, false]) {
   test(`a child frame drawn while its page is followed is measured before its images are in, ${queued ? 'with' : 'without'} a measurement queued`, async ({ page, cc }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    let release!: () => void;
-    const held = new Promise<void>((r) => { release = r; });
-    await page.route('**/late.svg', async (route) => {
-      await held;
-      await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>' });
-    });
+    const release = await holdLateImage(page);
     await openRecorded(page, cc, `late-frame-${queued}`, queued ? '6b1d0016' : '6b1d0017', autoTurn('toolu_w', sizedPage(200)));
     const w = widget(page, 'toolu_w');
     await expectHeight(w, 200, 'its page is followed');
@@ -325,6 +325,43 @@ for (const queued of [true, false]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('a child frame loaded by its src is measured with a setup of its own, whatever is queued while it loads', async ({ page, cc }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const release = await holdLateImage(page);
+  await page.route('**/widget/loaded', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html>${PLAIN}<img src="late.svg" style="display:block">` }));
+  await openRecorded(page, cc, 'src-frame', '6b1d0018', autoTurn('toolu_w', sizedPage(200)));
+  const w = widget(page, 'toolu_w');
+  await expectHeight(w, 200, 'its page is followed');
+  const outer = widgetPage(w).locator('body');
+  await outer.evaluate((b) => {
+    document.documentElement.className = 'nested';
+    const frame = document.createElement('iframe');
+    b.replaceChildren(frame);
+    (window as any).__blank = frame.contentDocument;
+    (window as any).ccBridge.followHeightOf(frame);
+    frame.src = 'loaded';
+  });
+  await expect(content(w, true).locator('#more'), 'fixture check: the loaded page is in, its image is not').toBeAttached();
+  const state = await outer.evaluate(async () => {
+    const { __blank: blank } = window as any;
+    const now = document.querySelector('iframe')!.contentDocument!;
+    // The blank document is still listened to: each event on it queues a measurement, which finds the loaded page.
+    for (let i = 0; i < 5; i++) {
+      blank.dispatchEvent(new Event('transitionend'));
+      await new Promise(requestAnimationFrame);
+    }
+    return { replaced: now !== blank, loading: now.readyState };
+  });
+  expect(state, 'fixture check').toEqual({ replaced: true, loading: 'interactive' });
+  release();
+  // Invariant: a measurement uses only what was set up for the document it reads, so it raises no error in the page and the height is right.
+  await expectHeight(w, 170, 'after the image');
+  await toggle(content(w, true));
+  await expectHeight(w, 470, 'followed from there');
+  expect(errors).toEqual([]);
+});
 
 test('every fit follows its page at the width it gives it', async ({ page, cc }) => {
   await openRecorded(page, cc, 'fits', '6b1d0005', [

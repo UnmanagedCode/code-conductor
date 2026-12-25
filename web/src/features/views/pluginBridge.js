@@ -175,9 +175,9 @@
   // The child frame the page draws in (`followHeightOf`); null while the page itself is measured.
   /** @type {HTMLIFrameElement | null} */
   var child = null;
-  // Belongs to the measured document, which takes no sheet of another's.
-  /** @type {CSSStyleSheet | null} */
-  var still = null;
+  // The document `watch` last set up, with the sheet made for it: a document takes no sheet of another's.
+  /** @type {{document: Document, still: CSSStyleSheet} | null} */
+  var watched = null;
   /** @type {Array<{disconnect(): void}>} */
   var watchers = [];
   /** @type {WeakMap<Window, number>} */
@@ -227,13 +227,16 @@
   function measure() {
     measureQueued = false;
     var d = measuredDocument();
-    if (held || !still || !d || !d.body) return;
+    if (!d) return;
+    // The frame has gone to another document since: that one is set up first, and measured then.
+    if (!watched || watched.document !== d) return watch();
+    if (held || !d.body) return;
     var own = /** @type {HTMLElement} */ (window.frameElement);
     var root = d.documentElement;
     // Reading a box brings the styles up to date: first so that a transition the page has just asked for starts with its
     // own duration, and again before the sheet goes, so that the way back starts none either.
     root.getBoundingClientRect();
-    d.adoptedStyleSheets.push(still);
+    d.adoptedStyleSheets.push(watched.still);
     var shown = own.style.height;
     own.style.height = '0px';
     var height = Math.max((d.scrollingElement || root).scrollHeight, Math.ceil(root.getBoundingClientRect().height));
@@ -257,7 +260,6 @@
     watchers.forEach(function (o) { o.disconnect(); });
     watchers = [];
     held = false;
-    still = null;
     var d = measuredDocument();
     var w = /** @type {(Window & typeof globalThis) | null} */ (d && d.defaultView);
     if (!d || !w) return;
@@ -272,8 +274,9 @@
     }
     // A scrollbar would narrow the page, and with it change its height.
     d.documentElement.style.scrollbarWidth = 'none';
-    still = new w.CSSStyleSheet();
+    var still = new w.CSSStyleSheet();
     still.replaceSync(STILL);
+    watched = { document: d, still: still };
     var nodes = new w.MutationObserver(measureSoon);
     nodes.observe(d, { childList: true, subtree: true, attributes: true, characterData: true });
     var boxes = new w.ResizeObserver(measureSoon);
