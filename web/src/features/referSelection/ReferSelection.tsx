@@ -2,19 +2,20 @@
 // Selection state comes from `document` `selectionchange` (mouse, keyboard and touch handles alike); the
 // button is absolute inside the transcript wrapper, never fixed (the iOS shell is translated).
 import * as React from 'react';
+import { QuoteIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
 import { useSessionViewOnly } from '@/state/viewOnly';
 import { isLiveStatus } from '@shared/conductors';
-import { REFER_EDGE_MARGIN_PX, REFER_GAP_PX, REFER_TOUCH_GAP_PX, placeReferButton, type Rect } from './placement';
+import { focusPromptAfterSelect, promptBox } from '@/features/session/promptFocus';
+import { REFER_EDGE_MARGIN_PX, placeReferButton, type Rect } from './placement';
 import { liveTarget, sameRanges, scopedSelection } from './scope';
+import { rectOf, textRects } from './textRects';
 import { referSelection } from './refer';
 
 /** What the button was shown for: captured when it appears, so a press that clears the selection still sends it. */
 type Target = { text: string; sessionId: string; ranges: Range[]; touch: boolean };
-
-const rectOf = (r: { left: number; top: number; right: number; bottom: number }): Rect => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 
 /**
  * Where the button may be: the scroll pane's content box (a classic scrollbar's track is outside it), narrowed to the
@@ -53,6 +54,8 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
   const pressing = React.useRef(false);
   /** The ranges of the last press: the button stays hidden until the selection's endpoints differ. */
   const pressed = React.useRef<Range[] | null>(null);
+  /** The live effect's re-read of the selection, for a refusal that lands after the press. */
+  const reread = React.useRef<() => void>(() => {});
 
   const reposition = React.useCallback(() => {
     const t = targetRef.current;
@@ -60,12 +63,12 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
     const scroller = pane.current;
     const wrapper = scroller?.parentElement;
     if (!t || !btn || !scroller || !wrapper) return;
-    const lines = t.ranges.flatMap((r) => Array.from(r.getClientRects(), rectOf));
+    const bounds = boundsOf(scroller, wrapper);
     const at = placeReferButton({
-      lines,
-      bounds: boundsOf(scroller, wrapper),
+      lines: textRects(t.ranges, bounds),
+      bounds,
       button: { width: btn.offsetWidth, height: btn.offsetHeight },
-      gap: t.touch ? REFER_TOUCH_GAP_PX : REFER_GAP_PX,
+      touch: t.touch,
       margin: REFER_EDGE_MARGIN_PX,
     });
     if (!at) { setTarget(null); return; }
@@ -110,6 +113,7 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
       }
     };
 
+    reread.current = evaluate;
     // A selection already there when the session becomes eligible counts at once.
     evaluate();
     document.addEventListener('selectionchange', evaluate);
@@ -134,6 +138,7 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
       cancelAnimationFrame(release);
       pressing.current = false;
       pressed.current = null;
+      reread.current = () => {};
       setTarget(null);
     };
   }, [eligible, sessionId, pane, reposition]);
@@ -145,9 +150,9 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
       ref={btnRef}
       size="sm"
       variant="secondary"
-      className="absolute z-20 select-none shadow-md transition-none"
+      className="absolute z-20 select-none border bg-popover text-popover-foreground shadow-lg transition-none hover:bg-accent hover:text-accent-foreground"
       style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden' }}
-      // A desktop press keeps the selection and the focus where they are.
+      // A desktop press keeps the selection alive until the click has read it.
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
         const t = liveTarget(targetRef.current, eligible, sessionId);
@@ -155,9 +160,20 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
         if (!t) return;
         pressed.current = t.ranges;
         setTarget(null);
-        void referSelection(t.sessionId, t.text);
+        // Focus before the PUT answers, so nothing typed during the round trip is lost.
+        const box = promptBox();
+        // A range left in the draft would be replaced by the next character typed. Where the box is not focused (a
+        // touch-primary device) its caret is not touched either.
+        if (box && focusPromptAfterSelect(true, box)) box.setSelectionRange(box.selectionEnd, box.selectionEnd);
+        void referSelection(t.sessionId, t.text).then((stored) => {
+          // Not for a newer press, or a selection since cleared.
+          if (stored || pressed.current !== t.ranges) return;
+          pressed.current = null;
+          reread.current();
+        });
       }}
     >
+      <QuoteIcon />
       Refer to selection
     </Button>
   );

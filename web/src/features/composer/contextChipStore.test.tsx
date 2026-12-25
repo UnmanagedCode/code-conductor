@@ -16,6 +16,7 @@ import { settle } from '@/test/settle';
 import { fleet, seedWorkerFleet, type Fleet } from '@/test/workerFleet';
 import { draftStore } from './drafts';
 import { Composer } from './Composer';
+import { CHIP_PREVIEW_CHARS } from './ContextChip';
 import { contextChipStore, startContextChips } from './contextChipStore';
 
 const frame = (type: string, detail: unknown) => act(() => { bus.dispatchEvent(new CustomEvent(type, { detail })); });
@@ -72,6 +73,43 @@ describe('the chip row', () => {
     fireEvent.click(trigger);
     await settle();
     expect(screen.queryAllByText('TAPPED-DATA')).toHaveLength(0);
+  });
+
+  // Invariant: a transcript selection's chip is labelled with its words on one line, not the title; the tooltip
+  // keeps the data verbatim and the × keeps the title in its name.
+  it('a transcript selection chip reads as its quoted words', async () => {
+    mount(f.h);
+    const title = 'Selected from this conversation';
+    frame('chip', { t: 'chip', id: f.h.id, chip: chip(1, title, '  quoted\n\n   words  ') });
+    const trigger = chipEl()!.querySelector('button')!;
+    expect(trigger.textContent).toBe('quoted words');
+    expect(screen.getByRole('button', { name: `Remove context ${title}` })).toBeTruthy();
+    fireEvent.focus(trigger);
+    await settle();
+    expect((await screen.findByRole('tooltip')).textContent).toBe('  quoted\n\n   words  ');
+  });
+
+  // Invariant: a selection chip with no words to quote is labelled, and named, by its title.
+  it('a whitespace-only selection chip reads as its title', () => {
+    mount(f.h);
+    const title = 'Selected from this conversation';
+    frame('chip', { t: 'chip', id: f.h.id, chip: chip(1, title, ' \n\t ') });
+    expect(chipEl()!.querySelector('button')!.textContent).toBe(title);
+    expect(screen.getByRole('button', { name: title })).toBeTruthy();
+  });
+
+  // Invariant: any other chip is labelled with its own title, never its data.
+  it('a plugin chip reads as its title', () => {
+    mount(f.h);
+    frame('chip', { t: 'chip', id: f.h.id, chip: chip(1, 'plugin title', 'PLUGIN-DATA') });
+    expect(chipEl()!.querySelector('button')!.textContent).toBe('plugin title');
+  });
+
+  // Invariant: a huge selection does not go whole into the label.
+  it('clips a selection label beyond the preview limit', () => {
+    mount(f.h);
+    frame('chip', { t: 'chip', id: f.h.id, chip: chip(1, 'Selected from this conversation', 'x'.repeat(CHIP_PREVIEW_CHARS + 50)) });
+    expect(chipEl()!.querySelector('button')!.textContent).toBe(`${'x'.repeat(CHIP_PREVIEW_CHARS)}…`);
   });
 
   // Invariant: another session's chip is not shown on this composer.

@@ -13,13 +13,15 @@ import { setFocus } from '@shared/focus';
 import { SERVER_UNREACHABLE_MESSAGE } from '@shared/http';
 import type { Instance } from '@/state/types';
 import type { UiEvent } from '@shared/uiEvent';
-import { routeFetch, type RoutedCall } from '@/test/routeFetch';
+import { held, routeFetch, type RoutedCall } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { ToastHost } from '@/ui/feedback';
 import { text, tool } from '@/conversation/testkit';
 import { flush } from '@/conversation/renderModel';
 import { SessionView } from '@/features/session/SessionView';
-import { REFER_EDGE_MARGIN_PX, REFER_GAP_PX } from './placement';
+import { REFER_EDGE_MARGIN_PX, REFER_GAP_PX, REFER_TOUCH_GAP_PX } from './placement';
+import { TOUCH_QUERY } from '@/lib/textEntry';
+import { draftStore } from '@/features/composer/drafts';
 import { selectInstance } from '@/app/controller';
 import { pinStore } from '@/conversation/stickyPrompt';
 
@@ -66,6 +68,9 @@ async function selectWord(root: Element, needle: string) {
   sel().setBaseAndExtent(n, at, n, at + needle.length);
   await settle();
 }
+const promptEl = () => document.getElementById('composer-input') as HTMLTextAreaElement;
+/** A draft typed into the composer. */
+const draft = (value: string) => fireEvent.change(promptEl(), { target: { value } });
 const puts = (calls: RoutedCall[]) => calls.filter((c) => c.method === 'PUT');
 
 let calls: RoutedCall[];
@@ -95,6 +100,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  draftStore.clear('sess-A');
   sel().removeAllRanges();
   conversation.clear();
   pinStore.set({ pin: { kind: 'hidden' } });
@@ -132,8 +138,8 @@ describe('Refer to selection', () => {
     expect(button()).toHaveLength(1);
   });
 
-  // Invariant: a press makes one PUT to the shown session's chip route with the fixed title and the selection's exact text; the button goes, the selection stays.
-  it('a press puts the verbatim selection on that session\'s chip and leaves the selection', async () => {
+  // Invariant: a press makes one PUT to the shown session's chip route with the fixed title and the selection's exact text; the button goes.
+  it('a press puts the verbatim selection on that session\'s chip', async () => {
     show();
     await feed([...text('m1', 0, 'first block'), ...text('m1', 1, 'second block')]);
     const a = textNode(pane(), 'first block');
@@ -146,7 +152,185 @@ describe('Refer to selection', () => {
     await settle();
     expect(puts(calls).map((c) => [c.url, c.body])).toEqual([['/api/sessions/sess-A/chip', { title: 'Selected from this conversation', data }]]);
     expect(button()).toHaveLength(0);
-    expect(sel().toString()).toBe(data);
+  });
+
+  // Invariant: a press moves the focus to the prompt box, keeps the draft, and sends the one PUT.
+  it('a press focuses the prompt box and keeps the draft', async () => {
+    show();
+    await feed(text('m1', 0, 'focus words here'));
+    draft('half a question');
+    await selectWord(pane(), 'focus');
+    fireEvent.click(button()[0]);
+    expect(document.activeElement, 'focused in the click itself, before the PUT answers').toBe(promptEl());
+    await settle();
+    expect(promptEl().value).toBe('half a question');
+    expect(puts(calls).map((c) => c.body)).toEqual([{ title: 'Selected from this conversation', data: 'focus' }]);
+  });
+
+  // Invariant: a range left selected in the draft is collapsed at its end, so typing cannot replace it.
+  it('collapses a range left in the draft to its end', async () => {
+    show();
+    await feed(text('m1', 0, 'range words here'));
+    draft('half a question');
+    promptEl().setSelectionRange(2, 6);
+    await selectWord(pane(), 'range');
+    fireEvent.click(button()[0]);
+    await settle();
+    expect([promptEl().selectionStart, promptEl().selectionEnd]).toEqual([6, 6]);
+  });
+
+  // Invariant: on a touch-primary device a press does not focus the box (no keyboard), and the selection stays.
+  it('leaves the box unfocused and the selection standing on a touch-primary device', async () => {
+    show();
+    await feed(text('m1', 0, 'tablet words here'));
+    await selectWord(pane(), 'tablet');
+    vi.spyOn(window, 'matchMedia').mockImplementation((q: string) => ({ matches: q === TOUCH_QUERY, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls)).toHaveLength(1);
+    expect(document.activeElement).not.toBe(promptEl());
+    expect(sel().toString()).toBe('tablet');
+  });
+
+  // Invariant: the pressed selection stays without a button; clearing it and selecting the same words offers it again.
+  it('offers a pressed selection again once it was cleared and selected anew', async () => {
+    show();
+    await feed(text('m1', 0, 'again words here'));
+    await selectWord(pane(), 'again');
+    fireEvent.click(button()[0]);
+    await settle();
+    document.dispatchEvent(new Event('selectionchange'));
+    await settle();
+    expect(button()).toHaveLength(0);
+    sel().removeAllRanges();
+    await settle();
+    await selectWord(pane(), 'again');
+    expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: a refused PUT shows the toast, keeps the draft, and brings the button back for a standing selection to retry.
+  it('brings the button back after a refusal while the selection stands', async () => {
+    calls = routeFetch({ 'PUT /api/sessions/sess-A/chip': () => ({ status: 400, json: { code: 'INVALID_ARGUMENT', error: 'refused for retry' } }) });
+    show();
+    await feed(text('m1', 0, 'retry words here'));
+    draft('kept draft');
+    await selectWord(pane(), 'retry');
+    fireEvent.click(button()[0]);
+    await settle();
+    expect((await screen.findAllByText('refused for retry')).length).toBeGreaterThan(0);
+    expect(promptEl().value).toBe('kept draft');
+    expect(button()).toHaveLength(1);
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls)).toHaveLength(2);
+  });
+
+  // Invariant: a refusal landing after the selection was cleared offers no button until a new selection.
+  it('offers nothing when a refusal lands after the selection was cleared', async () => {
+    const answer = held<{ status: number; json: unknown }>();
+    calls = routeFetch({ 'PUT /api/sessions/sess-A/chip': () => answer.answer });
+    show();
+    await feed(text('m1', 0, 'late words here'));
+    await selectWord(pane(), 'late');
+    fireEvent.click(button()[0]);
+    sel().removeAllRanges();
+    await settle();
+    answer.release({ status: 400, json: { code: 'INVALID_ARGUMENT', error: 'refused late' } });
+    await settle();
+    expect((await screen.findAllByText('refused late')).length).toBeGreaterThan(0);
+    expect(button()).toHaveLength(0);
+    await selectWord(pane(), 'words');
+    expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: a refusal arriving after a newer press does not bring back the newer press's button.
+  it('a late refusal of an older press leaves a newer press alone', async () => {
+    const first = held<{ status: number; json: unknown }>();
+    const second = held<{ status: number; json: unknown }>();
+    const answers = [first.answer, second.answer];
+    calls = routeFetch({ 'PUT /api/sessions/sess-A/chip': () => answers.shift()! });
+    show();
+    await feed(text('m1', 0, 'older and newer words'));
+    await selectWord(pane(), 'older');
+    fireEvent.click(button()[0]);
+    await settle();
+    await selectWord(pane(), 'newer');
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls).map((c) => c.body.data)).toEqual(['older', 'newer']);
+    first.release({ status: 400, json: { code: 'INVALID_ARGUMENT', error: 'refused older' } });
+    await settle();
+    expect((await screen.findAllByText('refused older')).length).toBeGreaterThan(0);
+    expect(sel().toString(), 'fixture check: the newer selection still stands').toBe('newer');
+    expect(button()).toHaveLength(0);
+  });
+
+  // Invariant: a press holds only while the session stays eligible: after view-only and back, a standing selection is offered again.
+  it('offers a pressed selection again after the session was ineligible', async () => {
+    setInstanceSessionLookup((id) => appStore.get().instances.find((i) => i.id === id)?.sessionId ?? null);
+    show();
+    await feed(text('m1', 0, 'standing words here'));
+    await selectWord(pane(), 'standing');
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(button()).toHaveLength(0);
+    act(() => { setUiMode('view'); });
+    await settle();
+    act(() => { setUiMode('full'); });
+    await settle();
+    expect(sel().toString(), 'fixture check: the same selection stands').toBe('standing');
+    expect(button()).toHaveLength(1);
+  });
+
+  // Invariant: on a touch-primary device a press leaves the draft's range and the selection alone, even with the box already focused.
+  it('moves neither caret nor selection on a touch-primary device when the box is already focused', async () => {
+    show();
+    await feed(text('m1', 0, 'focused words here'));
+    draft('half a question');
+    promptEl().focus();
+    promptEl().setSelectionRange(2, 6);
+    await selectWord(pane(), 'focused');
+    expect(document.activeElement, 'fixture check: the box is the active element').toBe(promptEl());
+    vi.spyOn(window, 'matchMedia').mockImplementation((q: string) => ({ matches: q === TOUCH_QUERY, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls)).toHaveLength(1);
+    expect([promptEl().selectionStart, promptEl().selectionEnd]).toEqual([2, 6]);
+    expect(sel().toString()).toBe('focused');
+  });
+
+  // Invariant: the button is placed by the selected text's lines, not by the box of an element the range encloses
+  // (here a table drag's measured text line and the next cell's taller box).
+  it('places by the text lines, not an enclosed element\'s box', async () => {
+    wrapperRect = { left: 0, top: 0, right: 1200, bottom: 900 };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    const textLine = { left: 446, top: 470, right: 700, bottom: 489 };
+    const cellBox = { left: 1099, top: 463, right: 1160, bottom: 516 };
+    vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+      const textOnly = this.startContainer === this.endContainer && this.startContainer.nodeType === Node.TEXT_NODE;
+      return (textOnly ? [textLine] : [textLine, cellBox]) as unknown as DOMRectList;
+    });
+    show();
+    await feed([...text('m1', 0, 'first cell'), ...text('m1', 1, 'next cell')]);
+    sel().setBaseAndExtent(textNode(pane(), 'first cell'), 0, textNode(pane(), 'next cell'), 4);
+    await settle();
+    expect([button()[0].style.left, button()[0].style.top]).toEqual(['446px', `${470 - REFER_GAP_PX - 32}px`]);
+  });
+
+  // Invariant: the pointer that made the selection decides the side: below after a touch, above otherwise.
+  it('places the button below a touch selection and above any other', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    show();
+    await feed(text('m1', 0, 'side words here'));
+    await selectWord(pane(), 'side');
+    expect(button()[0].style.top).toBe(`${200 - REFER_GAP_PX - 32}px`);
+    sel().removeAllRanges();
+    await settle();
+    fireEvent.pointerDown(pane(), { pointerType: 'touch' });
+    await selectWord(pane(), 'words');
+    expect(button()[0].style.top).toBe(`${220 + REFER_TOUCH_GAP_PX}px`);
   });
 
   // Invariant: a press on a new selection sends a new PUT with the new text (the server replaces the pending chip).
@@ -334,15 +518,15 @@ describe('Refer to selection', () => {
     await feed(text('m1', 0, 'origin words here'));
     await selectWord(pane(), 'origin');
     const el = button()[0];
-    // Centred on the line's right end (300), 120 wide, below the line's bottom (220) by the gap; minus the origin.
-    expect(el.style.left).toBe(`${300 - 60 - 30}px`);
-    expect(el.style.top).toBe(`${220 + REFER_GAP_PX - 40}px`);
-    // Near the wrapper's bottom nothing fits below, so the button goes above the line by its measured height (32): the top depends on it.
-    rects = [{ left: 50, top: 600, right: 300, bottom: 620 }];
+    // Starting at the line's start (50), above the line's top (200) by the gap and the button's height (32); minus the origin.
+    expect(el.style.left).toBe(`${50 - 30}px`);
+    expect(el.style.top).toBe(`${200 - REFER_GAP_PX - 32 - 40}px`);
+    // Near the wrapper's top nothing fits above, so the button goes below the line.
+    rects = [{ left: 50, top: 50, right: 300, bottom: 70 }];
     await selectWord(pane(), 'words');
     const flipped = button()[0];
-    expect(flipped.style.top).toBe(`${600 - REFER_GAP_PX - 32 - 40}px`);
-    expect(flipped.style.left).toBe(`${REFER_EDGE_MARGIN_PX}px`);
+    expect(flipped.style.top).toBe(`${70 + REFER_GAP_PX - 40}px`);
+    expect(flipped.style.left).toBe(`${50 - 30}px`);
   });
 
   // Invariant: after the app's own session switch the left session gets no PUT: nothing is offered until a new selection, and a press then goes to the new session only.
@@ -403,7 +587,7 @@ describe('Refer to selection', () => {
     show();
     await feed(text('m1', 0, 'edge words here'));
     await selectWord(pane(), 'edge');
-    // Centring on 399 would reach 459: it clamps to content right (385) − margin − width.
+    // Starting at 300 would reach 420: it clamps to content right (385) − margin − width.
     expect(button()[0].style.left).toBe(`${385 - REFER_EDGE_MARGIN_PX - 120}px`);
   });
 
@@ -420,7 +604,7 @@ describe('Refer to selection', () => {
     act(() => { pinStore.set({ pin: { kind: 'status', text: 'pinned' } }); });
     fireEvent.scroll(pane());
     await settle();
-    // Above the first line would be 130 < 150: nothing fits above or below, so the bottom edge.
+    // Above the first line would be 130, under the pin's 150: nothing fits above or below, so the bottom edge.
     expect(button()[0].style.top).toBe(`${600 - 32}px`);
   });
 
@@ -434,16 +618,17 @@ describe('Refer to selection', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
     show();
     await feed(text('m1', 0, 'box words here and there'));
-    // Left edge: centring on x=100 reaches 40, so it clamps to content left (35) + margin, then minus the wrapper origin.
-    rects = [{ left: 50, top: 200, right: 100, bottom: 220 }];
+    // Left edge: a line starting at x=36 clamps to content left (35) + margin, then minus the wrapper origin.
+    rects = [{ left: 36, top: 200, right: 100, bottom: 220 }];
     await selectWord(pane(), 'box');
     expect(button()[0].style.left).toBe(`${35 + REFER_EDGE_MARGIN_PX - 30}px`);
-    expect(button()[0].style.top).toBe(`${220 + REFER_GAP_PX - 40}px`);
-    // Bottom edge: below would end at 580, past content bottom 543 (the border box reaches 640), so it flips above.
-    rects = [{ left: 50, top: 520, right: 300, bottom: 540 }];
+    expect(button()[0].style.top).toBe(`${200 - REFER_GAP_PX - 32 - 40}px`);
+    // Top edge: a first line at 83 fits above exactly on content top 43.
+    rects = [{ left: 50, top: 83, right: 300, bottom: 103 }];
     await selectWord(pane(), 'words');
-    expect(button()[0].style.top).toBe(`${520 - REFER_GAP_PX - 32 - 40}px`);
-    // Top edge: above the first line would start at 40, inside the border box but above content top 43: the bottom edge instead.
+    expect(button()[0].style.top).toBe(`${43 - 40}px`);
+    // A first line at 80 would start at 40, inside the border box but above content top 43, and below a last line ending at
+    // 540 would pass content bottom 543 (the border box reaches 640): the bottom edge.
     rects = [{ left: 50, top: 80, right: 300, bottom: 100 }, { left: 50, top: 520, right: 300, bottom: 540 }];
     await selectWord(pane(), 'here');
     expect(button()[0].style.top).toBe(`${543 - 32 - 40}px`);
