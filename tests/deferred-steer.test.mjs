@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { MID_TURN_NOTE, POST_STOP_STEER_NOTE } from '../src/instances.ts';
 import { addCustomModel } from '../src/appSettings.ts';
-import { isMidTurnNoteContent, consolidateUserContent } from '../src/parser.ts';
+import { consolidateUserContent } from '../src/parser.ts';
+import { isMidTurnNoteContent } from '../src/promptRecords.ts';
 import { sendPrompt } from '../src/mcp/handlers.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

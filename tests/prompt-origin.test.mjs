@@ -114,6 +114,18 @@ test('a composer prompt, plain or dictated, is typed and pins in every session r
   }
 });
 
+// Invariant: an echo carrying a chat widget's reply is the user's own prompt whatever its text: typed, pinnable and real.
+test('a widget reply is typed and real, whatever its text', async (t) => {
+  for (const [label, text] of Object.entries({ ...ALL_INJECTED, ...SLASH_GENERIC, ...REBASE, 'a plan decision': buildApprovePrompt('') })) {
+    await t.test(label, () => {
+      const ev = echo(text, { widgetReplies: [{ toolUseId: 'toolu_1', text }] });
+      assert.equal(promptOrigin(ev), 'typed');
+      assert.equal(isPinEligible(promptOrigin(ev), { conducted: false }), true);
+      assert.equal(classifyUserTurn(ev), 'real');
+    });
+  }
+});
+
 test('a send_prompt brief is typed: indistinguishable from a composer send (documented non-worker degradation)', () => {
   const brief = 'Implement the plan in docs/x.md and report back.';
   assert.equal(promptOrigin(echo(brief)), 'typed');

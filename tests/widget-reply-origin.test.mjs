@@ -12,14 +12,16 @@ import { promises as fs } from 'node:fs';
 import { api, waitFor, instForSession, driveTurn, seedSessionJsonl } from './helpers.mjs';
 import { ctx, setupIdleWake, callTool, unwrap } from './idleWakeCase.mjs';
 import {
-  HUMAN_MARK, SCENARIO_CONDUCTOR, createProject, spawnConductor, spawnWorker, spawnHand, wsPrompt, wakesFor,
+  HUMAN_MARK, CONDUCTOR_MARK, SCENARIO_CONDUCTOR, createProject, spawnConductor, spawnWorker, spawnHand, wsPrompt, wakesFor,
   stdinUserLines, textBlocks, echoesOf, openFlaggedTurn, blockStop, throughOverage,
 } from './promptAuthorCase.mjs';
 import { WIDGET_REPLY_MARKER, formatWidgetReplyBlock } from '../shared/widget.ts';
 import { formatUserQuestionAnswers } from '../shared/userQuestionAnswers.ts';
 import { firstPromptHead } from '../shared/promptPreview.ts';
-import { replayPersistedLine } from '../src/transcript.ts';
-import { consolidateUserContent } from '../src/parser.ts';
+import { isPureUserPromptLine, replayPersistedLine } from '../src/transcript.ts';
+import { consolidateUserContent, SOFT_INTERRUPT_MARKER } from '../src/parser.ts';
+import { MID_TURN_NOTE } from '../src/instances.ts';
+import { deriveAwaitingUser } from '../src/awaitingUserTranscript.ts';
 import { localPlace, readFirstPrompt } from '../src/projects.ts';
 import { flattenTranscript } from '../src/summarize.ts';
 import { analyzeSessionForPrune } from '../src/sessionPrune.ts';
@@ -199,5 +201,63 @@ test('summaries, the prune preview, labels, rewind and fork read a reply as its 
     const file = tmpFile('last-prompt.jsonl');
     await fs.writeFile(file, JSON.stringify({ type: 'last-prompt', lastPrompt: `yes please\n${tail}` }) + '\n');
     assert.equal(await readFirstPrompt(file), firstPromptHead('yes please'), tail);
+  }
+});
+
+// Texts a reader of the line could take for something of cc's or the CLI's own.
+const MARKER_TEXTS = [HUMAN_MARK, CONDUCTOR_MARK, MID_TURN_NOTE, SOFT_INTERRUPT_MARKER, FORGED,
+  '<task-notification>done</task-notification>', '[Request interrupted by user]', 'Attached file: `/x/.code-conductor/p/attachments/a.png`', '/clear'];
+
+// Invariant: a reply cc recorded reads back from disk exactly as it was live, whatever its text, sent to an idle session or into a running turn; and it counts as one prompt.
+test('a reply that reads as a marker is the same live and replayed', async () => {
+  const { w, wFile } = await conducted();
+  for (const [i, text] of MARKER_TEXTS.entries()) {
+    const id = `t${i}`;
+    await driveTurn(instances, w, () => wsPrompt(w, text, { widgetReply: id }));
+    const live = echoesOf(w).find(ev => ev.widgetReplies?.[0].toolUseId === id);
+    const line = (await stdinUserLines(wFile)).find(l => textBlocks(l).some(t => t.includes(`"toolUseId":"${id}"`)));
+    const blocks = line.message.content;
+    const note = { type: 'text', text: MID_TURN_NOTE };
+    for (const persisted of [{ ...line, uuid: 'u' },
+      { type: 'attachment', uuid: 'q', attachment: { type: 'queued_command', prompt: [note, ...blocks] } }]) {
+      const events = replayPersistedLine(persisted);
+      assert.equal(events.length, 1, text);
+      const [ev] = events;
+      assert.equal(ev.kind, 'user_echo', text);
+      assert.equal(ev.text, live.text, text);
+      assert.deepEqual(ev.widgetReplies, [{ toolUseId: id, text }]);
+      assert.deepEqual(ev.widgetReplies, live.widgetReplies);
+      assert.equal(ev.author, 'human');
+      assert.deepEqual(ev.attachments, []);
+      assert.equal(isPureUserPromptLine(persisted), true);
+    }
+    // The readers of a line's words keep them too.
+    const split = splitAtUserMessage(JSON.stringify({ ...line, uuid: 'u' }) + '\n', { userMessageIndex: 0, expectedText: live.text });
+    assert.equal(split.droppedText, live.text);
+    const place = localPlace(tmpFile('project'));
+    await seedSessionJsonl(place, 'sess-marker', [{ ...line, uuid: 'u' }]);
+    assert.equal((await flattenTranscript('sess-marker', place)).conversationText, `User: ${live.text.trim()}`);
+    assert.notEqual((await analyzeSessionForPrune({ place, sessionId: 'sess-marker' })).turns[0].preview, '');
+  }
+});
+
+// Invariant: a command-shaped reply answers a pending question like any other, live and derived from the session file.
+test('a reply of /clear or /effort clears awaitingUser', async () => {
+  for (const text of ['/clear', '/effort high']) {
+    const { h, file, inst } = await hand();
+    await driveTurn(instances, h, () => wsPrompt(h, 'ASKTURN'));
+    await waitFor(() => inst.summary().awaitingUser);
+    await driveTurn(instances, h, () => wsPrompt(h, text, { widgetReply: 't1' }));
+    assert.equal(inst.summary().awaitingUser, null, text);
+
+    const ask = { type: 'assistant', uuid: 'a', message: { id: 'm', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Shall I go on?' }] } };
+    const line = (await stdinUserLines(file)).find(l => textBlocks(l)[0] === text);
+    const place = localPlace(tmpFile('project'));
+    const sid = `aa11bb22-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
+    await seedSessionJsonl(place, sid, [ask]);
+    assert.ok(await deriveAwaitingUser(place, [sid]), 'precondition: the ask is pending');
+    const answered = `${sid.slice(0, -1)}f`;
+    await seedSessionJsonl(place, answered, [ask, { ...line, uuid: 'u' }]);
+    assert.equal(await deriveAwaitingUser(place, [answered]), null, text);
   }
 });

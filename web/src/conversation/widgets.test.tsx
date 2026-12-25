@@ -2,6 +2,8 @@
 // both follow from the event stream alone, so a live chat and its replay agree.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { formatWidgetBlock, formatWidgetReplyBlock, type Widget } from '@shared/widget';
+import { buildIdleRenewNudge } from '@shared/idleRenewNudge';
+import { buildWakeStub } from '@shared/wakeCallback';
 import type { UiEvent } from '@shared/uiEvent';
 import { ConversationModel, type AssistantNode, type GroupNode, type NodeT, type ToolNode, type WidgetNode } from './model';
 import { flush, renderModel } from './renderModel';
@@ -152,6 +154,15 @@ describe('replies', () => {
     expect(typed.querySelector('[data-widget-badge]')).toBeNull();
     expect(users(m)[0].rawText).toBe('yes please');
     expect(users(m)[0].origin).toBe('typed');
+  });
+
+  // Invariant: a reply is the user's typed message even where its text reads as a command or an injected turn: shown, badged and pinnable.
+  it.each(['/clear', '/compact', buildWakeStub({ targetSessionId: 'abcd1234', payloadText: 'x' }), buildIdleRenewNudge(55)])('%s is a typed bubble', async (body) => {
+    const m = build(reply('a', body));
+    const { root } = renderModel(m);
+    await flush();
+    expect(users(m)[0]).toMatchObject({ variant: 'plain', origin: 'typed', displayText: body });
+    expect(root.querySelector('[data-widget-badge]')).not.toBeNull();
   });
 
   // Invariant: a message's words alone never make it a reply: a record quoted or pasted whole is shown, reaches no widget and gets no badge.

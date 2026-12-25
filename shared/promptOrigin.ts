@@ -40,6 +40,7 @@ export interface PromptOriginEvent {
   skillLoad?: unknown;
   compactSummary?: unknown;
   questionAnswer?: unknown;
+  widgetReplies?: unknown;
   parentToolUseId?: unknown;
 }
 
@@ -53,10 +54,15 @@ const OVERAGE_BASES = [AUTO_RESUME_TEXT, IDLE_PARKED_RESUME_TEXT, QUEUED_ONLY_RE
 // matched separately in promptOrigin.
 const SLASH_COMMAND = /^\/[a-z][\w:-]*(\s|$)/i;
 
+// The user pressed something in a chat widget: a message of theirs whatever its
+// text reads like. The CLI takes such a line as prose, never as a command.
+const fromWidget = (ev: PromptOriginEvent): boolean => Array.isArray(ev.widgetReplies) && ev.widgetReplies.length > 0;
+
 // True for the server- and CLI-authored turns listed in docs/architecture.md →
 // "Ownership and awaitingUser".
 export function isInjectedUserTurn(ev: PromptOriginEvent): boolean {
   if (ev.cliInjected === true) return true;
+  if (fromWidget(ev)) return false;
   const text = typeof ev.text === 'string' ? ev.text : '';
   if (text.startsWith(WAKE_CALLBACK_MARKER)) return true;
   if (text.startsWith(IDLE_NUDGE_MARKER)) return true;
@@ -85,6 +91,7 @@ export function promptOrigin(ev: PromptOriginEvent): PromptOrigin {
   if (ev.parentToolUseId || ev.skillLoad || ev.compactSummary || ev.questionAnswer || ev.cliInjected === true) return 'synthetic';
   const text = typeof ev.text === 'string' ? ev.text : '';
   if (!text.trim()) return 'synthetic';
+  if (fromWidget(ev)) return 'typed';
   // Before the injected check: a frame carrying an instruction is a template
   // (the pin shows the instruction alone); a payload-only frame never pins.
   const forward = parseForwardFrame(text);

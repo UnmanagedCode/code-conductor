@@ -53,7 +53,7 @@ export const MID_TURN_NOTE =
 //
 // Built by splicing an extra clause INTO MID_TURN_NOTE's <system-reminder>
 // wrapper, not concatenated after it: that keeps all three signals
-// isMidTurnNoteContent (src/parser.ts) matches on — leading '<system-reminder>',
+// isMidTurnNoteContent (src/promptRecords.ts) matches on — leading '<system-reminder>',
 // the 'mid-turn' token, trailing '</system-reminder>' — true by construction. If
 // this ever becomes a second, separate block instead, replay renders it as a real
 // user bubble and shifts the rewind/fork user-message index

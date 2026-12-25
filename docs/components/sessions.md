@@ -267,7 +267,7 @@ prompt authorship for conducted workers, DOM-free: `AUTHOR_MARKER` (the two mark
 
 ## `src/promptRecords.ts`
 
-which text blocks of a user line are cc's own records rather than the prompt's words: the author marker (`src/promptAuthor.ts`) and the widget-reply record (`shared/widget.ts`). `isPromptRecordBlock` serves the readers that take a persisted line's text blocks as prose; `stripPromptRecords` serves `readFirstPrompt` (`src/projects.ts`), whose CLI `last-prompt` record holds a line's blocks already joined and may be cut short. `consolidateUserContent` (`src/parser.ts`) reads the records themselves, into `user_echo.author` and `user_echo.widgetReplies`.
+which text blocks of a user line are cc's own records rather than the prompt's words: the author marker (`src/promptAuthor.ts`) and the widget-reply record (`shared/widget.ts`). `isPromptRecordAt` serves the readers that take a persisted line's text blocks as prose; it judges a block by its neighbours (`widgetRepliesAt`, `isWidgetReplyText`), since a reply's own text may read as a marker; `stripPromptRecords` serves `readFirstPrompt` (`src/projects.ts`), whose CLI `last-prompt` record holds a line's blocks already joined and may be cut short. `consolidateUserContent` (`src/parser.ts`) reads the records themselves, into `user_echo.author` and `user_echo.widgetReplies`.
 
 ## `src/parser.ts`
 

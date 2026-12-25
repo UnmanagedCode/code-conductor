@@ -1342,11 +1342,12 @@ export class ConversationModel {
     const contextChip = chipParsed ? { title: chipParsed.title, data: chipParsed.data } : null;
     if (chipParsed) text = chipParsed.rest;
     const skill = ev.skillLoad ? { name: ev.skillLoad.skill ?? 'skill', text } : null;
-    // What follows a chip is the composer's typed text, never an injected turn's marker.
-    const wake = skill || chipParsed ? null : parseWakeCallback(text);
-    const idleNudge = skill || wake || chipParsed ? null : parseIdleRenewNudge(text);
+    // What follows a chip is the composer's typed text, and a widget's reply is the user's: neither is an injected turn, whatever marker it holds.
+    const theirs = !!chipParsed || widgetReplies.length > 0;
+    const wake = skill || theirs ? null : parseWakeCallback(text);
+    const idleNudge = skill || wake || theirs ? null : parseIdleRenewNudge(text);
     const injectedFold = !!(skill || wake || idleNudge);
-    const renew = injectedFold || chipParsed ? null : parseRenewSeed(text) ? { text } : null;
+    const renew = injectedFold || theirs ? null : parseRenewSeed(text) ? { text } : null;
     const fwd = injectedFold || renew || chipParsed ? null : parseForwardFrame(text);
     const forward = fwd ? { payload: fwd.payload, count: splitForwardedMessages(fwd.payload).length } : null;
     if (fwd) text = fwd.instruction;
