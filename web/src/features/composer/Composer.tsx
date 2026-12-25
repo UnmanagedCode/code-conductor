@@ -535,7 +535,8 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
             }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              if (choice) return;
+              // A held Enter that moved the focus here (a press elsewhere) must not send.
+              if (choice || e.repeat) return;
               if (!sendDisabled && mode === 'send') submit();
             }
           }}

@@ -18,7 +18,7 @@ import { LandingMark } from './LandingMark';
 import { SubagentPanel, TaskPanel, TurnIndicator } from './SessionPanels';
 import { UsageChip } from './UsageChip';
 import { EndedBanner } from './EndedBanner';
-import { focusPromptAfterSelect } from './promptFocus';
+import { focusPromptAfterSelect, promptBox } from './promptFocus';
 import { useSessionViewOnly, useViewOnly } from '@/state/viewOnly';
 import { useFocusMode } from '@/state/focus';
 
@@ -65,7 +65,7 @@ export function SessionView() {
   React.useEffect(() => on('select', ({ userGesture }) => {
     if (userGesture !== true) return;
     // After the newly selected session's composer has rendered.
-    requestAnimationFrame(() => focusPromptAfterSelect(userGesture, document.getElementById('composer-input') as HTMLTextAreaElement | null));
+    requestAnimationFrame(() => focusPromptAfterSelect(userGesture, promptBox()));
   }), []);
 
   const openSidebar = () => uiStore.set({ sidebarOpen: true });

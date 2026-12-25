@@ -64,6 +64,18 @@ export async function longTitleFlow({ page, cc }: { page: Page; cc: Cc }): Promi
   await openSession(page, sessionId);
   // Long, but within the title cap the route enforces.
   expect((await setChip(cc, sessionId, 'a very long selection title '.repeat(6).trim(), 'data')).status).toBe(200);
+  const titled = await fitsOnOneLine(page);
+  await test.info().attach('chip-long-title', { body: await page.screenshot(), contentType: 'image/png' });
+
+  // A transcript selection's chip reads as its data: long and multi-line, it takes the same one line.
+  expect((await setChip(cc, sessionId, 'Selected from this conversation', 'a long quoted passage\n\nover several lines '.repeat(40))).status).toBe(200);
+  await expect(chipOn(page)).toContainText('a long quoted passage over several lines');
+  expect(Math.abs((await fitsOnOneLine(page)) - titled), 'as high as the one-line title chip').toBeLessThanOrEqual(0.5);
+  await test.info().attach('chip-long-quote', { body: await page.screenshot(), contentType: 'image/png' });
+}
+
+/** The chip stays inside the composer and its × is hit at its centre; answers the chip's height. */
+async function fitsOnOneLine(page: Page): Promise<number> {
   const chip = chipOn(page);
   await expect(chip).toBeVisible();
   const composer = page.locator('[data-composer]');
@@ -76,5 +88,5 @@ export async function longTitleFlow({ page, cc }: { page: Page; cc: Cc }): Promi
   expect(x!.x + x!.width).toBeLessThanOrEqual(c!.x + c!.width + 0.5);
   const hit = await page.evaluate(({ px, py }) => !!document.elementFromPoint(px, py)?.closest('[data-context-chip-remove]'), { px: x!.x + x!.width / 2, py: x!.y + x!.height / 2 });
   expect(hit, 'the × is hit at its centre').toBe(true);
-  await test.info().attach('chip-long-title', { body: await page.screenshot(), contentType: 'image/png' });
+  return c!.height;
 }

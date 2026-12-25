@@ -113,6 +113,17 @@ describe('send and mic modes', () => {
     expect(sent.at(-1)).toEqual(['prompt', { id: 'i-s1', text: 'two' }]);
   });
 
+  // Invariant: an auto-repeat of a held Enter never sends and leaves the draft; a fresh Enter still sends.
+  it('a repeating Enter does not send', () => {
+    const c = mount(inst('s-repeat'));
+    type(c.box(), 'held');
+    fireEvent.keyDown(c.box(), { key: 'Enter', repeat: true });
+    expect(sent).toEqual([]);
+    expect(c.box().value).toBe('held');
+    fireEvent.keyDown(c.box(), { key: 'Enter' });
+    expect(sent).toEqual([['prompt', { id: 'i-s-repeat', text: 'held' }]]);
+  });
+
   it('tap the mic to record, tap again to transcribe; the text is inserted and sent with the transcribed tag', async () => {
     const c = mount(inst('s1'));
     await act(async () => { fireEvent.click(c.button()); });

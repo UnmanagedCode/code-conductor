@@ -1,12 +1,14 @@
-// Refer to selection's geometry in a real browser: the button sits beside the selection, covers no selected
-// line, stays inside the transcript pane and the viewport, flips above when nothing fits below, goes with a
-// selection scrolled out of view, and a real touch tap on it still delivers the chip.
+// Refer to selection in a real browser: the button sits beside the selection (above it by mouse, below it by
+// touch), covers no selected line, stays inside the transcript pane and the viewport, goes with a selection
+// scrolled out of view and is opaque in every state; a press delivers the chip and, off touch, puts the focus
+// in the prompt box without sending or losing the draft.
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, type Cc } from './harness/fixtures.ts';
 import { FIXTURES } from './harness/boot.ts';
 import { spawnSession } from './harness/api.ts';
 import { next } from './flows/ui.ts';
+import { REFER_EDGE_MARGIN_PX, REFER_TOUCH_GAP_PX } from '../src/features/referSelection/placement.ts';
 
 test.use({ ccOptions: { server: 'refer-selection', scenario: path.join(FIXTURES, 'scenario-refer-selection.json') } });
 
@@ -38,6 +40,27 @@ async function selectWords(page: Page, from: number, to: number): Promise<void> 
     s.addRange(r);
   }, { from, to });
 }
+
+/** A real mouse drag from the start of word `from` to the end of word `to - 1` of the reply's first paragraph. */
+async function dragWords(page: Page, from: number, to: number): Promise<void> {
+  const { start, end } = await page.evaluate(({ from, to }) => {
+    const node = document.querySelector('[data-item=assistant] [data-text-block] p')!.firstChild as Text;
+    const words = [...node.data.matchAll(/\S+/g)];
+    const r = document.createRange();
+    r.setStart(node, words[from].index!);
+    r.setEnd(node, words[to - 1].index! + words[to - 1][0].length);
+    const rects = [...r.getClientRects()];
+    const [a, b] = [rects[0], rects[rects.length - 1]];
+    return { start: { x: a.left + 1, y: a.top + a.height / 2 }, end: { x: b.right - 1, y: b.top + b.height / 2 } };
+  }, { from, to });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 5 });
+  await page.mouse.up();
+}
+
+const selectedText = (page: Page) => page.evaluate(() => document.getSelection()!.toString());
+const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 
 /** The selection's line rects, in viewport coordinates. */
 const lineRects = (page: Page) => page.evaluate(() =>
@@ -92,16 +115,43 @@ async function scrollSelectionTo(page: Page, fromBottom: number): Promise<void> 
     const lastBottom = Math.max(...rects.map((r) => r.bottom));
     el.scrollTop += lastBottom - (el.getBoundingClientRect().bottom - fromBottom);
   }, fromBottom);
-  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await twoFrames(page);
   expect(Math.abs((await lastLineGap()) - fromBottom), 'the scroll position set is the one in effect').toBeLessThan(2);
 }
 
-test('the button sits below a mid-paragraph selection, inside the screen and the pane, covering none of its lines', async ({ page, cc }) => {
+/**
+ * Scrolls the pane so the selection's first line starts just under the pane's top, or under the pinned prompt when that is
+ * shown, so nothing fits above. The pin follows the scroll, so it is read afterwards and the position corrected.
+ */
+async function scrollSelectionToTop(page: Page): Promise<void> {
+  const excess = () => page.evaluate(() => {
+    const el = document.querySelector('[data-conversation]')!;
+    const pin = document.querySelector<HTMLElement>('[data-pinned-prompt]');
+    const top = Math.max(el.getBoundingClientRect().top, pin && !pin.hidden ? pin.getBoundingClientRect().bottom : 0);
+    return Math.min(...[...document.getSelection()!.getRangeAt(0).getClientRects()].map((r) => r.top)) - top - 2;
+  });
+  for (let i = 0; i < 3; i++) {
+    const by = await excess();
+    await pane(page).evaluate((el, by) => { el.scrollTop += by; }, by);
+    await twoFrames(page);
+  }
+  expect(Math.abs(await excess()), 'the scroll position set is the one in effect').toBeLessThan(2);
+}
+
+/** A selection wrapping over several lines. */
+async function selectLines(page: Page): Promise<void> {
+  await selectWords(page, 4, 30);
+  expect(new Set((await lineRects(page)).map((l) => Math.round(l.y))).size, 'the selection wraps').toBeGreaterThan(1);
+}
+
+const midPane = async (page: Page) => scrollSelectionTo(page, (await pane(page).boundingBox())!.height / 2);
+
+test('the button sits above a selection wrapping over lines, aligned with its start and covering none of its lines', async ({ page, cc }) => {
   await openReply(page, cc);
-  // A short transcript is followed to the pane's bottom, where nothing fits below: put the selection mid-pane.
+  // A short transcript is followed to the pane's bottom: put the selection mid-pane.
   await makeScrollable(page);
-  await selectWords(page, 4, 8);
-  await scrollSelectionTo(page, (await pane(page).boundingBox())!.height / 2);
+  await selectLines(page);
+  await midPane(page);
   const button = referButton(page);
   await expect(button).toBeVisible();
   // Position must never animate: a transition on left/top flies the button in and lags it behind a scroll. Asserted on the
@@ -112,11 +162,16 @@ test('the button sits below a mid-paragraph selection, inside the screen and the
   await expect(async () => {
     const box = await insideViewportAndPane(page, button);
     const lines = await lineRects(page);
-    expect(Math.min(...lines.map((l) => l.y)), 'the selection is on screen').toBeGreaterThan(0);
     for (const l of lines) expect(overlaps(box, l), 'covers no selected line').toBe(false);
-    expect(box.y, 'below the last line').toBeGreaterThanOrEqual(Math.max(...lines.map((l) => l.y + l.height)));
+    expect(box.y + box.height, 'above the first line').toBeLessThanOrEqual(Math.min(...lines.map((l) => l.y)));
+    const content = await pane(page).evaluate((el) => {
+      const left = el.getBoundingClientRect().left + el.clientLeft;
+      return { left, right: left + el.clientWidth };
+    });
+    const start = Math.max(content.left + REFER_EDGE_MARGIN_PX, Math.min(lines[0].x, content.right - REFER_EDGE_MARGIN_PX - box.width));
+    expect(Math.abs(box.x - start), 'starts where the selection starts').toBeLessThanOrEqual(1);
   }).toPass();
-  await test.info().attach('refer-below', { body: await page.screenshot(), contentType: 'image/png' });
+  await test.info().attach('refer-above', { body: await page.screenshot(), contentType: 'image/png' });
 });
 
 test('a selection ending where a line meets the pane edge keeps the button inside the screen and the pane', async ({ page, cc }) => {
@@ -140,38 +195,161 @@ test('a selection ending where a line meets the pane edge keeps the button insid
   await insideViewportAndPane(page, button);
 });
 
-test('with no room below the selection the button goes above it, covering none of its lines', async ({ page, cc }) => {
+test('with no room above the selection the button goes below it, covering none of its lines', async ({ page, cc }) => {
   await openReply(page, cc);
   await makeScrollable(page);
-  await selectWords(page, 4, 8);
-  await scrollSelectionTo(page, 2);
+  await selectLines(page);
+  await scrollSelectionToTop(page);
   const button = referButton(page);
   await expect(button).toBeVisible();
   await expect(async () => {
     const box = await insideViewportAndPane(page, button);
     const lines = await lineRects(page);
-    expect(box.y + box.height, 'above the first line').toBeLessThanOrEqual(Math.min(...lines.map((l) => l.y)));
+    expect(box.y, 'below the last line').toBeGreaterThanOrEqual(Math.max(...lines.map((l) => l.y + l.height)));
     for (const l of lines) expect(overlaps(box, l), 'covers no selected line').toBe(false);
   }).toPass();
-  await test.info().attach('refer-above', { body: await page.screenshot(), contentType: 'image/png' });
+  await test.info().attach('refer-below', { body: await page.screenshot(), contentType: 'image/png' });
+});
+
+test('after a touch the button sits below the selection by the touch gap, and above it at the pane\'s bottom', async ({ page, cc }) => {
+  test.skip(test.info().project.name === 'desktop', 'needs a touch screen');
+  await openReply(page, cc);
+  await page.locator('[data-item=assistant] [data-text-block] p').first().tap();
+  await makeScrollable(page);
+  await selectLines(page);
+  await midPane(page);
+  const button = referButton(page);
+  await expect(button).toBeVisible();
+  await expect(async () => {
+    const box = await insideViewportAndPane(page, button);
+    const lines = await lineRects(page);
+    expect(box.y - Math.max(...lines.map((l) => l.y + l.height)), 'below by the touch gap').toBeGreaterThanOrEqual(REFER_TOUCH_GAP_PX - 0.5);
+  }).toPass();
+  await scrollSelectionTo(page, 2);
+  await expect(async () => {
+    const box = await insideViewportAndPane(page, button);
+    const lines = await lineRects(page);
+    expect(Math.min(...lines.map((l) => l.y)) - (box.y + box.height), 'above by the touch gap').toBeGreaterThanOrEqual(REFER_TOUCH_GAP_PX - 0.5);
+  }).toPass();
 });
 
 test('the button is gone once the selection is scrolled out of the pane', async ({ page, cc }) => {
   await openReply(page, cc);
   await makeScrollable(page);
   await selectWords(page, 4, 8);
-  await scrollSelectionTo(page, (await pane(page).boundingBox())!.height / 2);
+  await midPane(page);
   await expect(referButton(page)).toBeVisible();
   await pane(page).evaluate((el) => { el.scrollTop -= 2000; });
   await expect(referButton(page)).toHaveCount(0);
 });
 
-test('a real tap on the button puts the selection on the composer chip', async ({ page, cc }) => {
+test('a real tap on the button quotes the selection on the chip and leaves the keyboard down', async ({ page, cc }) => {
   test.skip(test.info().project.name === 'desktop', 'the tap race exists on touch only');
   await openReply(page, cc);
+  // Sending left the box focused; a finger on the text takes the focus off it.
+  await page.locator('[data-item=assistant] [data-text-block] p').first().tap();
+  await expect(next.composer(page)).not.toBeFocused();
   await selectWords(page, 4, 8);
+  const words = await selectedText(page);
   const button = referButton(page);
   await expect(button).toBeVisible();
   await button.tap();
-  await expect(page.locator('[data-context-chip]')).toContainText('Selected from this conversation');
+  const chip = page.locator('[data-context-chip]');
+  await expect(chip).toContainText(words);
+  await expect(chip).not.toContainText('Selected from this conversation');
+  await expect(next.composer(page)).not.toBeFocused();
+  expect(await selectedText(page)).toBe(words);
+  await expect(button).toHaveCount(0);
+});
+
+test('a drag then a click puts the words on the chip and the focus in the draft, where typing keeps it', async ({ page, cc }) => {
+  test.skip(test.info().project.name !== 'desktop', 'needs a mouse');
+  await openReply(page, cc);
+  const composer = next.composer(page);
+  await composer.fill('before after');
+  for (let i = 0; i < 'after'.length; i++) await composer.press('ArrowLeft');
+  await dragWords(page, 4, 8);
+  const words = await selectedText(page);
+  const button = referButton(page);
+  await button.click();
+  await expect(composer).toBeFocused();
+  await page.keyboard.type('NEW ');
+  await expect(composer).toHaveValue('before NEW after');
+  await expect(page.locator('[data-context-chip]')).toContainText(words);
+  await expect(button).toHaveCount(0);
+  await twoFrames(page);
+  await expect(button).toHaveCount(0);
+  await dragWords(page, 4, 8);
+  await expect(button).toBeVisible();
+});
+
+test('a held Enter on the button moves to the prompt box without sending', async ({ page, cc }) => {
+  test.skip(test.info().project.name !== 'desktop', 'needs a keyboard');
+  await openReply(page, cc);
+  const composer = next.composer(page);
+  await composer.fill('unsent draft');
+  const sent = await next.userMessages(page).count();
+  await dragWords(page, 4, 8);
+  const button = referButton(page);
+  await button.focus();
+  await page.keyboard.down('Enter');
+  await expect(composer).toBeFocused();
+  // Down again on a held key is an auto-repeat.
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(page.locator('[data-context-chip]')).toBeVisible();
+  await twoFrames(page);
+  await expect(composer).toHaveValue('unsent draft');
+  await expect(next.userMessages(page)).toHaveCount(sent);
+  await expect(page.locator('[data-context-chip]')).toBeVisible();
+});
+
+/** The button's fill as painted (RGBA), and its opacity. */
+const fill = (button: Locator) => button.evaluate((el) => {
+  const style = getComputedStyle(el);
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  // A colour the canvas cannot parse leaves this in place, and reads as see-through.
+  ctx.fillStyle = 'transparent';
+  ctx.fillStyle = style.backgroundColor;
+  ctx.fillRect(0, 0, 1, 1);
+  return { rgba: [...ctx.getImageData(0, 0, 1, 1).data], opacity: style.opacity };
+});
+
+test('the button is opaque in every state, light and dark', async ({ page, cc }) => {
+  const desktop = test.info().project.name === 'desktop';
+  await openReply(page, cc);
+  await selectWords(page, 40, 60);
+  const button = referButton(page);
+  await expect(button).toBeVisible();
+  const opaque = async (state: string) => {
+    const painted = await fill(button);
+    expect(painted.rgba[3], `${state}: alpha`).toBe(255);
+    expect(painted.opacity, `${state}: opacity`).toBe('1');
+    return painted.rgba;
+  };
+  const shot = async (name: string) => {
+    const path = test.info().outputPath(`${name}.png`);
+    await page.screenshot({ path });
+    await test.info().attach(name, { path, contentType: 'image/png' });
+  };
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await button.blur();
+    const rest = await opaque(`${scheme} rest`);
+    await shot(`refer-${scheme}`);
+    await button.focus();
+    await opaque(`${scheme} focus`);
+    if (!desktop) continue;
+    await button.blur();
+    await button.hover();
+    expect(await opaque(`${scheme} hover`), 'hover is a different fill').not.toEqual(rest);
+    await shot(`refer-${scheme}-hover`);
+    await page.mouse.down();
+    expect(await button.evaluate((el) => el.matches(':active')), 'the button is held').toBe(true);
+    await opaque(`${scheme} active`);
+    // Released off the button, so no press.
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+    await expect(button).toBeVisible();
+  }
 });
