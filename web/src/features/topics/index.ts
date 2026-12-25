@@ -5,7 +5,7 @@
 // either way. Creating a topic leaves the scope: its toast offers the switch.
 import { bus } from '@shared/ws';
 import { OTHER_SCOPE, type Scope } from '@shared/topics';
-import type { Topic } from '@shared/wireRows';
+import type { Topic, TopicsDoc } from '@shared/wireRows';
 import { confirmDialog, toast } from '@/ui/feedback';
 import * as api from './api';
 import { setScope, setTopicsDoc, topicsStore } from './store';
@@ -29,10 +29,23 @@ export const setParked = (sid: string, parked: boolean) => act(() => api.putMemb
 /** The drop and the Move-to-topic pick: a scope key to a member topic. */
 export const topicForScope = (key: Scope): string | null => (key === OTHER_SCOPE ? null : key);
 
-/** The toast's Switch: scopes to the topic, unless it has been deleted since. */
-function switchTo(topic: Topic): void {
-  if (topicsStore.get().doc.topics.some((t) => t.id === topic.id)) setScope(topic.id);
-  else toast.info(`Topic "${topic.name}" no longer exists`);
+/**
+ * The toast's Switch: scopes to the topic. A store that does not list it may only be behind (a failed or stale refresh),
+ * so the document is fetched before the topic is called deleted.
+ */
+async function switchTo(topic: Topic): Promise<void> {
+  const listedIn = (doc: TopicsDoc) => doc.topics.some((t) => t.id === topic.id);
+  if (!listedIn(topicsStore.get().doc)) {
+    let doc: TopicsDoc;
+    try { doc = await api.fetchTopics(); }
+    catch (e) {
+      toast.error('Loading the topics failed', e instanceof Error ? e.message : String(e));
+      return;
+    }
+    setTopicsDoc(doc);
+    if (!listedIn(doc)) { toast.info(`Topic "${topic.name}" no longer exists`); return; }
+  }
+  setScope(topic.id);
 }
 
 /**
@@ -53,7 +66,7 @@ export async function createTopic(name: string, color: string, conductor?: strin
     catch (e) { moveError = e instanceof Error ? e.message : String(e); }
   }
   await refreshTopics();
-  const action = { label: 'Switch', onClick: () => switchTo(topic) };
+  const action = { label: 'Switch', onClick: () => void switchTo(topic) };
   const created = `Topic "${topic.name}" was created.`;
   // One toast when the move failed: a second would cover the failure.
   if (moveError === null) toast.success(`Topic "${topic.name}" created`, undefined, { action });

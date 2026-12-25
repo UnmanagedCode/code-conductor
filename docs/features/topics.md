@@ -17,7 +17,7 @@ User-named groups of top-level conductors, and a per-browser **scope** that narr
 - **What it does not narrow** — OS notifications and the notifier's population (scope and park are view filters only), and the header counts' `all` total.
 - **Conduct adopts it** — `🎼 Conduct` under a topic scope sends `topic` with its spawn (`POST /api/instances`, [rest-instances.md](../protocol/rest-instances.md)), so the new conductor is filed there; under All or Other it sends none and the conductor lands in Other.
 - **Reveal switches it** — a selection (or a host's `activeSession`, [embedding.md](../embedding.md)) that the scope hides switches the scope: to the conductor's own topic for a conductor or any of its workers, to **Other** for a hand-spawned session. It also opens the conductor's own topic section and, in it, its Parked group for a parked conductor or its Inactive group for an unparked non-live one. A scope that already shows the session stays.
-- **Only a selection switches it** — moving the open conductor out of the scope leaves the scope as it is.
+- **A move does not switch it** — moving the open conductor out of the scope leaves the scope as it is.
 
 ### The header switcher
 
@@ -60,7 +60,7 @@ The header's left tile (`TopicSwitcher` in `web/src/features/topics/TopicSwitche
   No pick opens the conductor.
 - **Topic menu** (⋮ on a topic section header, overlay mode over the roll-up, `aria-label="Topic menu"`; Other has none) — **Edit topic…** (the topic dialog), **Move up** (not on the first topic), **Move down** (not on the last), **Delete topic…** (destructive; confirm `Delete topic "<name>"?` / `Its <n> conductors (<k> inactive) move to Other.`, counting its live, parked and inactive conductors; the `(<k> inactive)` clause, naming how many of them sit in its Inactive group, appears only when there are any).
 - **Topic dialog** — **New topic** (from the switcher, or from a conductor's Move to topic) or **Edit topic <name>**: a name field and a colour swatch group; a new topic starts on the first colour no topic uses. Edit sends only the changed fields, and nothing when none changed. A refusal (`TOPIC_NAME_TAKEN`, …) shows in the form.
-- **After Create** — the scope stays. A toast `Topic "<name>" created` carries a **Switch** button that makes the new topic the scope; on a topic deleted meanwhile it keeps the scope and toasts `Topic "<name>" no longer exists`. Opened from a conductor, Create also files that conductor under the new topic. If that move fails the dialog still closes and the topic stays: one error toast gives the server's reason, says the topic was created and carries **Switch**.
+- **After Create** — the scope stays. A toast `Topic "<name>" created` carries a **Switch** button that makes the new topic the scope. When this browser's copy of the topics does not list it, Switch first refetches them: it switches if the fetched document lists the topic, keeps the scope and toasts `Topic "<name>" no longer exists` if not, and keeps the scope and shows an error toast `Loading the topics failed` if the fetch fails. Opened from a conductor, Create also files that conductor under the new topic. If that move fails the dialog still closes and the topic stays: one error toast gives the server's reason, says the topic was created and carries **Switch**.
 
 ### Drag
 

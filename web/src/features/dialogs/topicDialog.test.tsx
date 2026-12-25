@@ -54,6 +54,7 @@ async function createFrom(sid?: string, name = 'Gamma') {
 }
 const toasts = () => [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')];
 const toastTexts = () => toasts().map((t) => t.textContent ?? '');
+const reads = () => calls.filter((c) => c.method === 'GET').length;
 async function pressSwitch() {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Switch' })); });
   await settle();
@@ -95,20 +96,53 @@ describe('New topic', () => {
     expect(toasts()[0].getAttribute('data-type')).toBe('success');
     expect(toastTexts()[0]).toContain('"Gamma"');
     expect(scopeStore.get().scope).toBe('all');
+    const before = reads();
     await pressSwitch();
     expect(scopeStore.get().scope).toBe(C.id);
+    expect(reads(), 'a listed topic needs no refetch').toBe(before);
   });
 
-  it('Switch on a topic deleted meanwhile keeps the scope and says it no longer exists', async () => {
-    // Invariant: Switch never sets a scope the document no longer lists, and tells the user why nothing happened.
+  it('Switch on a topic deleted meanwhile refetches, keeps the scope and says it no longer exists', async () => {
+    // Invariant: a topic the store does not list is reported gone only after a fetched document lacks it too.
     scopeStore.set({ scope: A.id });
     serveCreate();
     renderHosts();
     await createFrom();
+    routes['GET /api/topics'] = () => ({ json: { topics: [A, B], members: {} } });
     act(() => setTopicsDoc({ topics: [A, B], members: {} }));
+    const before = reads();
     await pressSwitch();
+    expect(reads()).toBe(before + 1);
     expect(scopeStore.get().scope).toBe(A.id);
     expect(toastTexts().some((t) => t.includes('"Gamma" no longer exists'))).toBe(true);
+  });
+
+  it('Switch after the refresh that followed the create failed refetches and scopes to the topic', async () => {
+    // Invariant: a store that missed the new topic is not proof of a deletion; the fetched document decides.
+    serveCreate();
+    const listing = routes['GET /api/topics'];
+    routes['GET /api/topics'] = () => new Error('down');
+    renderHosts();
+    await createFrom();
+    expect(topicsStore.get().doc.topics.map((t) => t.id), 'fixture: the store missed the topic').not.toContain(C.id);
+    routes['GET /api/topics'] = listing;
+    await pressSwitch();
+    expect(scopeStore.get().scope).toBe(C.id);
+    expect(toastTexts().some((t) => t.includes('no longer exists'))).toBe(false);
+  });
+
+  it('Switch whose refetch fails keeps the scope and says the topics could not be loaded', async () => {
+    // Invariant: with no document to decide from, the scope stays and the error is the load, not a deletion.
+    scopeStore.set({ scope: A.id });
+    serveCreate();
+    routes['GET /api/topics'] = () => new Error('down');
+    renderHosts();
+    await createFrom();
+    await pressSwitch();
+    expect(scopeStore.get().scope).toBe(A.id);
+    const errors = toasts().filter((t) => t.getAttribute('data-type') === 'error');
+    expect(errors.map((t) => t.querySelector('[data-title]')?.textContent)).toEqual(['Loading the topics failed']);
+    expect(toastTexts().some((t) => t.includes('no longer exists'))).toBe(false);
   });
 
   it('opened from a conductor, Create files that conductor under the new topic and keeps the scope', async () => {
@@ -138,9 +172,11 @@ describe('New topic', () => {
     expect(dialog()).toBeNull();
     expect(toasts()).toHaveLength(1);
     expect(toasts()[0].getAttribute('data-type')).toBe('error');
-    expect(toastTexts()[0]).toContain('session not found. ');
-    expect(toastTexts()[0]).not.toContain('..');
-    expect(toastTexts()[0]).toContain('"Gamma"');
+    expect(toasts()[0].querySelector('[data-title]')?.textContent).toBe('Moving the conductor failed');
+    const description = toasts()[0].querySelector('[data-description]')?.textContent;
+    expect(description).toContain('session not found. ');
+    expect(description).not.toContain('..');
+    expect(description).toContain('Topic "Gamma" was created.');
     expect(writes().map((w) => w[0])).toEqual(['POST', 'PUT']);
     expect(topicsStore.get().doc.topics.map((t) => t.id)).toContain(C.id);
     expect(scopeStore.get().scope).toBe('all');

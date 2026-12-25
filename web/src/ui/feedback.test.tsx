@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { ToastHost, toast } from '@/ui/feedback';
 import { settle } from '@/test/settle';
 
-afterEach(() => { act(() => { sonnerToast.dismiss(); }); });
+afterEach(() => { act(() => { sonnerToast.dismiss(); }); vi.useRealTimers(); });
 
 const toastEl = () => document.querySelector<HTMLElement>('[data-sonner-toast]');
 
@@ -21,6 +21,22 @@ describe('a toast with an action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
     expect(onClick).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(toastEl()).toBeNull());
+  });
+
+  it('outlasts a success toast without one', async () => {
+    // Invariant: a toast with a button stays up after a plain one shown at the same time has left.
+    vi.useFakeTimers();
+    render(<ToastHost />);
+    act(() => {
+      toast.success('With button', undefined, { action: { label: 'Switch', onClick: () => {} } });
+      toast.success('Plain');
+    });
+    await settle();
+    const shown = (title: string) => screen.queryByText(title) !== null;
+    expect([shown('With button'), shown('Plain')], 'fixture: both show').toEqual([true, true]);
+    for (let i = 0; i < 100 && shown('Plain'); i++) await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(shown('Plain'), 'fixture: the plain toast left').toBe(false);
+    expect(shown('With button')).toBe(true);
   });
 });
 
