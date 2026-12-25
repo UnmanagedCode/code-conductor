@@ -32,19 +32,19 @@ const makeWin = (pathname = '/plugins/code-poll/widget/ask'): Win => {
 };
 const frame = () => document.querySelector('iframe');
 
-function modelWith(widget: Widget = WIDGET) {
+function modelWith(widget: Widget = WIDGET, id = 'tu1') {
   const m = new ConversationModel();
   feed(m, [
-    { kind: 'tool_use', msgId: 'm1', blockIdx: 0, toolUseId: 'tu1', name: 'mcp__code-conductor__code-poll__ask', input: { q: 'ok?' } } as UiEvent,
-    toolResult({ toolUseId: 'tu1', content: [{ type: 'text', text: 'asked' }, { type: 'text', text: formatWidgetBlock(widget) }] }),
+    { kind: 'tool_use', msgId: 'm1', blockIdx: 0, toolUseId: id, name: 'mcp__code-conductor__code-poll__ask', input: { q: 'ok?' } } as UiEvent,
+    toolResult({ toolUseId: id, content: [{ type: 'text', text: 'asked' }, { type: 'text', text: formatWidgetBlock(widget) }] }),
   ]);
   const node = (m.items[0] as AssistantNode).children.find((c): c is WidgetNode => c.type === 'widget')!;
   return { m, node };
 }
 
 /** Shows the widget, brought near, its frame given a stand-in window. */
-async function show(opts: { widget?: Widget } = {}) {
-  const { m, node } = modelWith(opts.widget);
+async function show(opts: { widget?: Widget; id?: string } = {}) {
+  const { m, node } = modelWith(opts.widget, opts.id);
   const view = () => <WidgetView node={node} rev={node.rev} model={m} />;
   const r = render(view());
   await near();
@@ -226,5 +226,68 @@ describe('the height cap', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand widget', expanded: false }));
     await tall.rerender();
     expect(screen.getByRole('button', { name: 'Collapse widget', expanded: true })).toBeTruthy();
+  });
+});
+
+describe('a widget with no declared height', () => {
+  const { height: _, ...AUTO } = WIDGET;
+  const TALL = 1200;
+  const expand = () => screen.queryByRole('button', { name: 'Expand widget' });
+  // Each test has a call id of its own: a widget's last height is kept by it for as long as the page lives.
+  let n = 0;
+  const showAuto = () => show({ widget: AUTO, id: `auto-${++n}` });
+
+  it('its page is asked to follow, after the tool call; one with a declared height is not', async () => {
+    // Invariant: the page is drawn before it is measured, and a declared height is never measured.
+    const auto = await showAuto();
+    await say(auto.win, { type: 'ready' });
+    expect(auto.win.posted.map((p) => p.type)).toEqual(['toolCall', 'followHeight']);
+    auto.unmount();
+    const declared = await show();
+    await say(declared.win, { type: 'ready' });
+    expect(declared.win.posted.map((p) => p.type)).toEqual(['toolCall']);
+  });
+
+  it('the expand button comes and goes with the reported height', async () => {
+    // Invariant: the cap is judged on the current height.
+    const { win } = await showAuto();
+    expect(expand()).toBeNull();
+    await say(win, { type: 'height', height: TALL });
+    expect(expand()).not.toBeNull();
+    await say(win, { type: 'height', height: 100 });
+    expect(expand()).toBeNull();
+  });
+
+  it('a widget expanded, shrunk and grown again is still expanded', async () => {
+    // Invariant: the reader's choice outlives the button.
+    const { win, rerender } = await showAuto();
+    await say(win, { type: 'height', height: TALL });
+    fireEvent.click(expand()!);
+    await rerender();
+    await say(win, { type: 'height', height: 100 });
+    expect(screen.queryByRole('button')).toBeNull();
+    await say(win, { type: 'height', height: TALL });
+    expect(screen.getByRole('button', { name: 'Collapse widget' })).toBeTruthy();
+  });
+
+  it('a report changes nothing where the height is declared', async () => {
+    // Invariant: a page cannot move a height its plugin declared.
+    const { win } = await show();
+    await say(win, { type: 'height', height: TALL });
+    expect(expand()).toBeNull();
+  });
+
+  it('a report from elsewhere, or of no finite number, changes nothing', async () => {
+    // Invariant: only the widget's own frame, on cc's origin and on its plugin's page, sets its height, and only to a number.
+    const { win } = await showAuto();
+    await say(makeWin(), { type: 'height', height: TALL });
+    await say(win, { type: 'height', height: TALL }, 'http://evil');
+    for (const height of [String(TALL), Infinity, NaN, null, undefined]) await say(win, { type: 'height', height });
+    win.location.pathname = '/plugins/other/x';
+    await say(win, { type: 'height', height: TALL });
+    expect(expand()).toBeNull();
+    win.location.pathname = '/plugins/code-poll/widget/ask';
+    await say(win, { type: 'height', height: TALL });
+    expect(expand(), 'the same report from the page itself counts').not.toBeNull();
   });
 });

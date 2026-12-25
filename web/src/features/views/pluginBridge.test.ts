@@ -66,6 +66,50 @@ describe('pluginBridge.js', () => {
     expect(b.posted.at(-1)[0]).toEqual({ cc: 1, type: 'route', path: '/a?q=1' });
   });
 
+  describe('following the page\'s height', () => {
+    const heights = (b: ReturnType<typeof runBridge>) => b.posted.map(([m]) => m).filter((m) => m.type === 'height');
+    const say = (b: ReturnType<typeof runBridge>, over: Record<string, unknown> = {}) => {
+      for (const f of b.listeners.message) f({ origin: 'http://h', source: b.win.parent, data: { cc: 1, type: 'followHeight' }, ...over });
+    };
+
+    it('reports nothing and withholds no resize until the host asks, and only the host can', () => {
+      // Invariant: an ordinary plugin page, or a widget with a declared height, is never measured and gets every resize,
+      // also when it calls followHeightOf or another window or origin sends the message.
+      const b = runBridge({ readyState: 'complete' });
+      const child = document.createElement('iframe');
+      Object.defineProperty(child, 'contentDocument', { value: null });
+      b.win.ccBridge.followHeightOf(child);
+      say(b, { origin: 'http://evil' });
+      say(b, { source: b.win });
+      b.paint();
+      expect(heights(b)).toEqual([]);
+      expect(b.resizeReaches(400)).toBe(true);
+    });
+
+    it('reports once the host asks, and withholds a resize in which only the height changed', () => {
+      // Invariant: while following, the page hears of a new width and of a resize it sends itself, and of no other.
+      const b = runBridge({ readyState: 'complete' });
+      say(b);
+      b.paint();
+      expect(heights(b)).toHaveLength(1);
+      expect(b.resizeReaches(400)).toBe(false);
+      expect(b.resizeReaches(300)).toBe(true);
+      expect(b.resizeReaches(300)).toBe(false);
+      expect(b.resizeReaches(300, false), 'sent by the page').toBe(true);
+    });
+
+    it('waits for a page still loading', () => {
+      // Invariant: no half-loaded page is measured.
+      const b = runBridge({ readyState: 'interactive' });
+      say(b);
+      b.paint();
+      expect(heights(b)).toEqual([]);
+      for (const f of b.listeners.load) f({});
+      b.paint();
+      expect(heights(b)).toHaveLength(1);
+    });
+  });
+
   describe('theme', () => {
     it("applies the host's theme at script execution, before DOMContentLoaded", () => {
       // Invariant: the frame's theme equals the host's synchronously at execution, in both directions.

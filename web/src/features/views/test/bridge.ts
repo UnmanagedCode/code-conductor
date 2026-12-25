@@ -46,14 +46,23 @@ export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = '
   });
   const win: any = {
     location: loc, history: hist, parent,
-    addEventListener: (t: string, f: (e: any) => void) => { (listeners[t] ??= []).push(f); },
+    // As in a browser, a listener already there is not added again.
+    addEventListener: (t: string, f: (e: any) => void) => { if (!(listeners[t] ??= []).includes(f)) listeners[t].push(f); },
     dispatchEvent: (e: any) => { for (const f of listeners[e.type] ?? []) f(e); },
   };
+  win.innerWidth = 400;
+  win.frameElement = document.createElement('iframe');
+  const frames: (() => void)[] = [];
+  win.requestAnimationFrame = (f: () => void) => frames.push(f);
+  // Changes never report here: happy-dom lays nothing out (sizes are web/e2e/widget-height.spec.ts).
+  win.MutationObserver = win.ResizeObserver = class { observe() {} disconnect() {} };
   win.self = win;
   win.top = top ? win : {};
   const doc = {
     readyState,
     documentElement: frameRoot,
+    body: document.createElement('body'),
+    defaultView: win,
     addEventListener: (t: string, f: (e?: any) => void) => { (docListeners[t] ??= []).push(f); },
   };
   new Function('window', 'history', 'document', 'PopStateEvent', src)(win, hist, doc, class { type: string; constructor(t: string) { this.type = t; } });
@@ -66,6 +75,16 @@ export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = '
     for (const f of docListeners.click ?? []) f(ev);
     return { prevented };
   };
-  return { posted, win, click, hist, listeners, docListeners, contentLoaded, frameRoot, hostRoot };
+  /** Runs the animation frames asked for so far. */
+  const paint = () => { for (const f of frames.splice(0)) f(); };
+  /** A browser `resize` of the frame's window to `width`; whether the page's own listeners get it. */
+  const resizeReaches = (width: number, isTrusted = true) => {
+    win.innerWidth = width;
+    let reaches = true;
+    const ev = { type: 'resize', target: win, currentTarget: win, isTrusted, stopImmediatePropagation() { reaches = false; } };
+    for (const f of listeners.resize ?? []) f(ev);
+    return reaches;
+  };
+  return { posted, win, paint, resizeReaches, click, hist, listeners, docListeners, contentLoaded, frameRoot, hostRoot };
 }
 

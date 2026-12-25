@@ -598,6 +598,15 @@ test('a widget adds one trailing block and leaves the others byte-identical', as
   }
 });
 
+// Invariant: a reply whose widget declares no height reaches the chat as that widget, still without one.
+test('a widget without a height is shown', async () => {
+  const { height: _, ...widget } = WIDGET;
+  await withChild({ text: 'hi', widget }, async ({ callMcp }) => {
+    const { content } = (await callMcp()).result;
+    assert.deepEqual(splitWidgetResult(WIRE_TOOL, content, false).widget, widget);
+  }, IN_CHAT);
+});
+
 // Invariant: a bad widget never fails the call: the reply is sent as if it had none, and the reason is logged with the plugin and tool.
 test('a bad widget leaves the reply alone and is logged', async t => {
   for (const [name, widget, reason] of [
