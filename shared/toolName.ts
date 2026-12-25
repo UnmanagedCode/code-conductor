@@ -17,6 +17,8 @@
 // browser can't import src/.
 const CC_MCP_SERVER = 'code-conductor';
 
+const PLUGIN_TOOL = new RegExp(`^mcp__${CC_MCP_SERVER}__([a-z][a-z0-9-]*)__(.+)$`, 's');
+
 function sentence(s: string): string | null {
   const t = s.replace(/[_-]+/g, ' ').trim();
   return t ? t[0].toUpperCase() + t.slice(1) : null;
@@ -60,6 +62,13 @@ export function formatToolName(raw: string | null | undefined): ToolNameParts {
   }
   const label = sentence(tail);
   return label ? { raw, kind: 'mcp', chip: serverChip(server), label } : verbatim;
+}
+
+// The plugin and tool a wire name addresses, by their real names (the chip above
+// drops `code-` from the id); null for anything but a plugin tool.
+export function pluginToolOf(raw: string | null | undefined): { pluginId: string; tool: string } | null {
+  const m = typeof raw === 'string' ? PLUGIN_TOOL.exec(raw) : null;
+  return m ? { pluginId: m[1], tool: m[2] } : null;
 }
 
 // The one-line text form, for surfaces that render plain text (the action-group tally).

@@ -489,10 +489,11 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
 // A handler's return as text-format content blocks — the agent view.
 function textContent(value: unknown): TextContent {
   const v = isDual(value) ? value.text() : value;
+  const trailer = (t: string | undefined): TextContent => (t === undefined ? [] : [{ type: 'text', text: t }]);
   if (isTextResult(v)) {
     // The rendering IS the whole result — one raw block, no metadata
     // block to parse (src/toolContent.ts).
-    return [{ type: 'text', text: v.text }];
+    return [{ type: 'text', text: v.text }, ...trailer(v.trailer)];
   }
   if (isTextPayload(v)) {
     // Multi-block: compact-JSON metadata block, then one raw text block
@@ -500,7 +501,7 @@ function textContent(value: unknown): TextContent {
     // un-escaped while still parsing structured metadata from content[0].
     const content: TextContent = [{ type: 'text', text: JSON.stringify(v.meta ?? null) }];
     for (const b of v.bodies) content.push({ type: 'text', text: String(b) });
-    return content;
+    return [...content, ...trailer(v.trailer)];
   }
   return [{ type: 'text', text: JSON.stringify(v ?? null) }];
 }

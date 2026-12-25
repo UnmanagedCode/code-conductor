@@ -11,6 +11,7 @@
 
 import type { Usage, RateLimitInfo } from './usage.ts';
 import type { Question } from './userQuestionAnswers.ts';
+import type { WidgetReply } from './widget.ts';
 
 interface UiEventBase {
   // The wrapping stream-json envelope's parent_tool_use_id, tagged by the
@@ -187,6 +188,8 @@ interface UserEchoEvent extends UiEventBase {
   text: string;
   attachments?: UserEchoAttachment[];
   author?: PromptAuthor;
+  /** What in this message came from chat widgets, oldest first; read only from the record cc writes (shared/widget.ts). */
+  widgetReplies?: WidgetReply[];
   skillLoad?: { skill: string | null };
   cliInjected?: true;
   compactSummary?: true;

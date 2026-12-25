@@ -1,0 +1,28 @@
+{
+  "id": "widget-plugin",
+  "name": "Widget probe",
+  "version": "1.0.0",
+  "pluginApi": 1,
+  "backend": { "start": "node server.mjs", "healthPath": "/health" },
+  "mcp": {
+    "endpoint": "/api/mcp",
+    "scope": "project",
+    "tools": [
+      {
+        "name": "ask",
+        "description": "Ask the user a yes/no question with buttons in the chat. Returns at once; the answer arrives as the user's next message.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "question": { "type": "string" },
+            "path": { "type": "string" },
+            "fit": { "type": "string" },
+            "width": { "type": "integer" },
+            "height": { "type": "integer" }
+          },
+          "required": ["question"]
+        }
+      }
+    ]
+  }
+}

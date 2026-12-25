@@ -18,6 +18,7 @@ When `README.md` doesn't go deep enough, load the relevant detail file — every
 - **Project name → directory resolution** → `resolveProjectDir` in `src/projectRegistry.ts` is the single chokepoint every project path comes from, and it is ONE record read; `registerProject` is the one guarded writer. The realpath rule, the delete-means-deregister rule and the reserved-name refusal are in `docs/components/store.md` → `src/projects.ts`
 - **Event log on-disk format (record kinds + fields; plugins read it)** → `docs/event-log.md`
 - **Plugin manifest schema, reverse proxy + bridge protocol, `/api/plugins`, Plugin Library** → `docs/plugins.md`, the index into `docs/plugins/*.md`
+- **A plugin tool that shows a page in the chat (widgets), the `[[cc:widget…]]` markers** → `docs/plugins/widgets.md`; both formats are written and read only in `shared/widget.ts`
 - **Windows launcher / installer contract (installer itself is the separate code-conductor-windows project)** → `docs/windows.md`
 - **Host-OS differences (spawn options, shell, kill, command splitting, path keys, feature capabilities)** → `Platform` in `src/platform/`; no `process.platform` elsewhere
 - **Project-scoped I/O — git, files in a project tree, commands run in one** → take the project's `System` handle (`src/systems/`) rather than bare `node:fs`/`spawn`; `docs/architecture.md` → Conventions carries the rule and the list of sanctioned exceptions

@@ -22,6 +22,8 @@ import { TaskStarts, taskNotificationFromFrame, type TaskFrame } from './taskNot
 import { isNarration } from './narration.ts';
 import { hookContextFromResponse } from './hookContext.ts';
 import { parseAuthorMarker } from './promptAuthor.ts';
+import { holdsWidgetReply, isMidTurnNoteContent, isWidgetReplyText, widgetRepliesAt } from './promptRecords.ts';
+import type { WidgetReply } from '../shared/widget.ts';
 import type { UiEvent, UiEventOf, SystemData, UserEchoAttachment, AssistantWireMessage, PromptAuthor } from '../shared/uiEvent.ts';
 import type { Usage } from '../shared/usage.ts';
 
@@ -716,7 +718,7 @@ export function isSoftInterruptContent(content: unknown): boolean {
     (b) => b && typeof b === 'object' && (b as { type?: unknown; text?: unknown }).type === 'text'
            && typeof (b as { text?: unknown }).text === 'string'
            && (b as { text: string }).text.includes(SOFT_INTERRUPT_MARKER),
-  );
+  ) && !holdsWidgetReply(content);
 }
 
 // The CLI writes its own marker line as a plain `type:"user"` message after
@@ -744,7 +746,8 @@ export function isTaskNotificationContent(content: unknown): boolean {
   const isTag = (text: unknown) => typeof text === 'string' && text.trimStart().startsWith('<task-notification>');
   if (typeof content === 'string') return isTag(content);
   if (!Array.isArray(content)) return false;
-  return content.some((b) => b && typeof b === 'object' && (b as { type?: unknown; text?: unknown }).type === 'text' && isTag((b as { text?: unknown }).text));
+  return content.some((b) => b && typeof b === 'object' && (b as { type?: unknown; text?: unknown }).type === 'text' && isTag((b as { text?: unknown }).text))
+    && !holdsWidgetReply(content);
 }
 
 // True for the CLI's `<local-command-caveat>` line: the isMeta (jsonl) /
@@ -760,17 +763,6 @@ export function isLocalCommandCaveatLine(obj: WireEnvelope): boolean {
   const content = obj?.message?.content;
   return obj?.type === 'user' && isCliInjectedLine(obj)
     && typeof content === 'string' && LOCAL_COMMAND_CAVEAT_RE.test(content.trim());
-}
-
-// True when a single text block is the mid-turn annotation prepended by
-// Instance.prompt() when a message arrives while a worker is in-flight.
-// Matched by shape (system-reminder wrapper + 'mid-turn' token), not by
-// exact string, so minor wording tweaks don't silently break filtering.
-export function isMidTurnNoteContent(text: unknown): boolean {
-  return typeof text === 'string'
-    && text.startsWith('<system-reminder>')
-    && text.includes('mid-turn')
-    && text.trimEnd().endsWith('</system-reminder>');
 }
 
 export function extractAttachedMarkers(text: string): { text: string; attachments: UserEchoAttachment[] } {
@@ -798,9 +790,10 @@ const YIELDED_RESULT_TEXTS: ReadonlySet<unknown> = new Set([AWAITING_INPUT_MESSA
 
 // Consolidate one user message's content blocks into UI events: each
 // tool_result becomes its own event, and all text blocks (minus mid-turn
-// notes, the author marker and `Attached file:` marker lines) are joined into a
-// single `user_echo` carrying any extracted attachments — and the marker's
-// author (src/promptAuthor.ts), the only source `author` is ever read from.
+// notes, the author marker, the widget-reply record and `Attached file:` marker
+// lines) are joined into a single `user_echo` carrying any extracted attachments
+// — and the marker's author (src/promptAuthor.ts) and the record's replies
+// (shared/widget.ts), the only source either is ever read from.
 // Shared by the live path (Parser._handleUser) and both jsonl-replay branches
 // in transcript.ts so live vs replay rendering stays byte-for-byte identical.
 export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
@@ -808,7 +801,8 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
   const echoTexts: string[] = [];
   const echoAttachments: UserEchoAttachment[] = [];
   let author: PromptAuthor | null = null;
-  for (const raw of contentBlocks) {
+  let widgetReplies: WidgetReply[] | null = null;
+  for (const [i, raw] of contentBlocks.entries()) {
     if (!raw || typeof raw !== 'object') continue;
     const block = raw as WireContentBlock;
     if (block.type === 'tool_result') {
@@ -824,9 +818,12 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
       });
     } else if (block.type === 'text') {
       if (typeof block.text !== 'string') continue;
+      if (isWidgetReplyText(contentBlocks, i)) { echoTexts.push(block.text); continue; }
       if (isMidTurnNoteContent(block.text)) continue;
       const marked = parseAuthorMarker(block.text);
       if (marked) { author = marked; continue; }
+      const replies = widgetRepliesAt(contentBlocks, i);
+      if (replies) { widgetReplies = [...(widgetReplies ?? []), ...replies]; continue; }
       const { text: leftover, attachments } = extractAttachedMarkers(block.text);
       if (leftover.length) echoTexts.push(leftover);
       for (const a of attachments) echoAttachments.push(a);
@@ -838,6 +835,7 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
       text: echoTexts.join('\n'),
       attachments: echoAttachments,
       ...(author ? { author } : {}),
+      ...(widgetReplies ? { widgetReplies } : {}),
     });
   }
   return out;

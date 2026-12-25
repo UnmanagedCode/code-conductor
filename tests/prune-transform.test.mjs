@@ -770,6 +770,30 @@ test('prune stubs a plugin-namespaced call while the same-tail core call survive
   }
 });
 
+// Invariant: pruning a plugin call takes its chat widget with it, so the call shows as an ordinary tool card.
+test('a pruned plugin call loses its widget block', async () => {
+  await withStore(async () => {
+    const { pruneSessionToNewId } = await import('../src/sessionPrune.ts');
+    const { formatWidgetBlock, splitWidgetResult } = await import('../shared/widget.ts');
+    const name = 'mcp__code-conductor__acme-tools__ask';
+    const lines = exemptScenario();
+    const [call, answer] = callPair('widget', name, { question: 'Deploy?' });
+    answer.message.content[0].content = [
+      { type: 'text', text: bigText },
+      { type: 'text', text: formatWidgetBlock({ version: 1, path: '/ask', title: 'Deploy?', width: 480, height: 120, fit: 'fixed' }) },
+    ];
+    assert.ok(splitWidgetResult(name, answer.message.content[0].content, false), 'precondition: the unpruned result shows a widget');
+    lines.splice(1, 0, call, answer);
+    const { dir, sid } = await seed(lines);
+    const { newSessionId } = await pruneSessionToNewId({
+      place: localPlace(CWD), sessionId: sid, cutTurnIndex: 1, pruneThinking: true, inputMode: 'truncate', mode: 'bypassPermissions',
+    });
+    const { content } = (await readOut(dir, newSessionId)).find(o => o.uuid === 'r_widget').message.content[0];
+    assert.equal(splitWidgetResult(name, content, false), null);
+    assert.doesNotMatch(JSON.stringify(content), /cc:widget/);
+  });
+});
+
 test('prune stubs the bulk-output core tools despite the core namespace', async () => {
   // The deliberate carve-outs: bulk file / command output is exactly what Prune
   // exists to shed. Fails the moment PRUNABLE_CONDUCTOR_MCP_TOOLS stops applying.

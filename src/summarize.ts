@@ -8,7 +8,7 @@ import { sessionFilePath, findSessionLocation, type TranscriptPlacement } from '
 import { runSessionOneShot, type OneShotUsage } from './sessionOneShot.ts';
 import { SUMMARY_LENGTHS, type SummaryLength } from './sessionSummaries.ts';
 import { httpError } from './httpError.ts';
-import { parseAuthorMarker } from './promptAuthor.ts';
+import { isPromptRecordAt } from './promptRecords.ts';
 import { errCode } from '../shared/basics.ts';
 
 const LENGTH_INSTRUCTIONS: Record<'short' | 'medium' | 'long', { depth: string; budget: string; structure: string }> = {
@@ -74,9 +74,9 @@ export async function flattenTranscript(sessionId: string, place: TranscriptPlac
     if (typeof content === 'string') {
       if (content.trim()) texts.push(content.trim());
     } else if (Array.isArray(content)) {
-      for (const block of content as Array<{ type?: unknown; text?: unknown }>) {
+      for (const [i, block] of (content as Array<{ type?: unknown; text?: unknown }>).entries()) {
         if (block && block.type === 'text' && typeof block.text === 'string' && block.text.trim()
-            && !parseAuthorMarker(block.text)) {
+            && !(obj.type === 'user' && isPromptRecordAt(content, i))) {
           texts.push(block.text.trim());
         }
       }

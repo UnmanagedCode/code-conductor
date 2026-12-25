@@ -113,6 +113,7 @@ import { defaultClaudeLauncher, RealClaudeLauncher, resolveClaudeBin, resolveBac
 import { hostPlatform, type Platform } from './platform/index.ts';
 import type { Actor, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../shared/uiEvent.ts';
+import { formatWidgetReplyBlock, promptTextBlock, type WidgetReply } from '../shared/widget.ts';
 import { authorMarkerBlock, quoteHumanPrompts, type HumanPromptQuote } from './promptAuthor.ts';
 import type { WorktreeMeta } from './worktrees.ts';
 import type { WorktreeHookResult } from '../shared/wireRows.ts';
@@ -187,6 +188,7 @@ interface OverageQueueItem {
   attachments: unknown[];
   ts: number;
   author?: PromptAuthor;
+  widgetReplies?: WidgetReply[];
 }
 
 // One steer parked on `_pendingSteers` until the armed block-edge stop lands.
@@ -195,6 +197,7 @@ export interface PendingSteer {
   attachments?: unknown[];
   author?: PromptAuthor;
   actor?: Actor;
+  widgetReplies?: WidgetReply[];
   resolve: () => void;
   reject: (e: Error) => void;
 }
@@ -3224,7 +3227,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `idleNudge` marks the turn as the idle-renewal nudge (see `_turnNudgeChain`).
   // `actor` names who sent the prompt, for the event log's turn row — the MCP
   // caller on a conductor send. See the turn-actor assignment below.
-  async prompt(text: string, attachments: unknown[] = [], { annotateIfMidTurn = true, internal = false, midTurnNote, author, idleNudge = false, actor }: { annotateIfMidTurn?: boolean; internal?: boolean; midTurnNote?: string; author?: PromptAuthor; idleNudge?: boolean; actor?: Actor } = {}): Promise<void> {
+  // `widgetReplies` names what in the text came from chat widgets: recorded as a
+  // block of its own (shared/widget.ts), and the only way a reply is ever recorded.
+  async prompt(text: string, attachments: unknown[] = [], { annotateIfMidTurn = true, internal = false, midTurnNote, author, idleNudge = false, actor, widgetReplies = [] }: { annotateIfMidTurn?: boolean; internal?: boolean; midTurnNote?: string; author?: PromptAuthor; idleNudge?: boolean; actor?: Actor; widgetReplies?: WidgetReply[] } = {}): Promise<void> {
     // A rewind/prune is rewriting this session's jsonl. The `!this.proc`
     // check below already rejects for most of that window (the subprocess is
     // killed first), but not for the sliver between the caller's idle check and
@@ -3283,6 +3288,7 @@ export class Instance extends EventEmitter implements InstanceLike {
         attachments: Array.isArray(attachments) ? attachments : [],
         ts: Date.now(),
         author,
+        ...(widgetReplies.length ? { widgetReplies } : {}),
       };
       this._overageQueue.push(entry);
       this._emitUi({ kind: 'overage_message_queued', data: {
@@ -3306,7 +3312,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     // it already tore down its own deadline via cancel() before sending, and the
     // global window may still be active when it fires.
     this.emit('user_prompt', { internal });
-    const safeText = typeof text === 'string' ? text : '';
+    // Every sender's text passes here, so none can write the widget-reply record itself.
+    const safeText = promptTextBlock(typeof text === 'string' ? text : '');
     const atts = Array.isArray(attachments) ? attachments : [];
     if (!safeText.length && atts.length === 0) {
       throw new Error('prompt requires non-empty text or at least one attachment');
@@ -3351,7 +3358,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (content.length === 0) {
       throw new Error('prompt requires non-empty text or at least one valid attachment');
     }
-    // Last, after the attachment lines; the mid-turn note below goes first.
+    // cc's own records go last, after the attachment lines; the mid-turn note below goes first.
+    if (widgetReplies.length) content.push({ type: 'text', text: formatWidgetReplyBlock(widgetReplies) });
     const recordedAuthor = author && this.conducted ? author : null;
     if (recordedAuthor) content.push(authorMarkerBlock(recordedAuthor));
 
@@ -3363,7 +3371,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     // awaiting its content injection is stale (see parser.ts:attachSkillLoad).
     this.parser.expirePendingSkillLoads();
     this._emitUi({ kind: 'user_echo', text: safeText, attachments: echoAttachments,
-      ...(recordedAuthor ? { author: recordedAuthor } : {}) });
+      ...(recordedAuthor ? { author: recordedAuthor } : {}),
+      ...(widgetReplies.length ? { widgetReplies } : {}) });
     if (this.firstPrompt == null && safeText.length) {
       this.firstPrompt = firstPromptHead(safeText);
     }

@@ -17,6 +17,7 @@ import { isTextPayload, isTextResult } from '../src/toolContent.ts';
 import { validate } from '../src/jsonSchemaSubset.ts';
 import { JSON_ECHO_CAP } from '../src/mcp/limits.ts';
 import { REFUSAL_SCHEMA } from '../src/mcp/outputSchemas.ts';
+import { formatWidgetBlock, splitWidgetResult, WIDGET_MARKER } from '../shared/widget.ts';
 
 const PLUGIN_ID = 'testplug';
 const TOOL = `${PLUGIN_ID}__run`;
@@ -24,8 +25,10 @@ const TOOL = `${PLUGIN_ID}__run`;
 // Stand up a child that answers every POST with `body`, and hand `fn` both the
 // bridge handler bound to it and an MCP router mounted over the same bridge.
 // `body` may be swapped between calls via the setter; `opts.tool` merges into
-// the manifest tool (e.g. `{outputSchema}` makes it a typed tool).
-async function withChild(body, fn, { tool = {} } = {}) {
+// the manifest tool (e.g. `{outputSchema}` makes it a typed tool). With
+// `opts.session`, that sessionId is a live session of project `demo`, and
+// `callMcp` calls as it.
+async function withChild(body, fn, { tool = {}, session = null } = {}) {
   let current = body;
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -33,16 +36,17 @@ async function withChild(body, fn, { tool = {} } = {}) {
     req.on('data', c => { raw += c; });
     req.on('end', () => {
       seen.push({ url: req.url, body: JSON.parse(raw) });
-      const { status = 200, payload } = typeof current === 'function' ? current() : { payload: current };
+      const { status = 200, payload, json = JSON.stringify(payload) } = typeof current === 'function' ? current() : { payload: current };
       res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(payload));
+      res.end(json);
     });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
 
+  const known = id => (session !== null && id === session ? { project: 'demo' } : undefined);
   const bridge = createMcpBridge({
-    instances: { anyForSession: () => undefined },
+    instances: { anyForSession: known },
     listMcpPlugins: () => [{
       id: PLUGIN_ID,
       mcp: {
@@ -62,7 +66,7 @@ async function withChild(body, fn, { tool = {} } = {}) {
   const call = (args = {}, { format = 'text', callerKind = 'anonymous' } = {}) => tools[0].handler(args, { callerId: null, format, callerKind });
 
   const router = buildMcpRouter({
-    instances: null,
+    instances: session === null ? null : { anyForSession: known, liveForSession: known, liveCallerForPublicId: id => (known(id) ? id : null) },
     pluginHost: { init: async () => {}, toolsFor: () => bridge.toolsFor() },
     playbookGate: { check: async ({ args }) => ({ args }) },
   });
@@ -74,7 +78,7 @@ async function withChild(body, fn, { tool = {} } = {}) {
   const base = `http://127.0.0.1:${mcpServer.address().port}/mcp`;
   let rpcId = 0;
   const rpc = async (format, method, params) => {
-    const res = await fetch(`${base}?format=${format}`, {
+    const res = await fetch(`${base}${session === null ? '' : `/${session}`}?format=${format}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
@@ -394,8 +398,8 @@ test('PLUGIN_REPLY_INVALID: a typed tool answering json with anything but a vali
   }, TYPED);
 });
 
-test('PLUGIN_REPLY_INVALID: a typed tool answering text with anything but {text, meta?}', async t => {
-  const KEYS = /plugin 'testplug' tool 'run': a text-format reply must be \{text, meta\?\}; got keys: /;
+test('PLUGIN_REPLY_INVALID: a typed tool answering text with anything but {text, meta?, widget?}', async t => {
+  const KEYS = /plugin 'testplug' tool 'run': a text-format reply must be \{text, meta\?, widget\?\}; got keys: /;
   const cases = [
     ['{result}', { result: { x: 1 } }],
     ['{structured}', { structured: { items: [] } }],
@@ -415,7 +419,7 @@ test('PLUGIN_REPLY_INVALID: a typed tool answering text with anything but {text,
 
 test('PLUGIN_REPLY_INVALID: an untyped tool answering text with {structured}', async () => {
   await withChild({ structured: { x: 1 } }, async ({ callMcp }) => {
-    assertInvalid(await invalidOnText(callMcp), /a text-format reply must be \{text, meta\?\}; got keys: structured/);
+    assertInvalid(await invalidOnText(callMcp), /a text-format reply must be \{text, meta\?, widget\?\}; got keys: structured/);
   });
 });
 
@@ -558,4 +562,125 @@ test('PLUGIN_REPLY_INVALID: an error whose details is not a JSON object', async 
       });
     }
   });
+});
+
+// ---------- chat widgets ----------
+
+const SID = 'sess-1';
+const IN_CHAT = { session: SID };
+const WIDGET = { version: 1, path: '/widget/ask', title: 'Deploy?', width: 480, height: 120, fit: 'fixed' };
+const WIRE_TOOL = `mcp__code-conductor__${TOOL}`;
+
+// Runs `fn` with console.error captured; hands back the `widget ignored` lines.
+async function ignoredLines(fn) {
+  const lines = [];
+  const orig = console.error;
+  console.error = (...args) => { lines.push(args.join(' ')); };
+  try { await fn(); } finally { console.error = orig; }
+  return lines.filter(l => l.includes('widget ignored'));
+}
+
+// Invariant: a valid widget adds exactly one trailing block, for typed and untyped tools alike, and every block before it is what the same reply sends without one.
+test('a widget adds one trailing block and leaves the others byte-identical', async t => {
+  for (const [kind, opts] of [['untyped', IN_CHAT], ['typed', { ...IN_CHAT, ...TYPED }]]) {
+    for (const body of [{ text: 'line one\nline two' }, { meta: null, text: 'x' }, { meta: { p: 1 }, text: ['a', 'b'] }, { text: ['a'] }]) {
+      await t.test(`${kind} ${JSON.stringify(body)}`, async () => {
+        await withChild(body, async ({ callMcp, set }) => {
+          const bare = (await callMcp()).result;
+          set({ ...body, widget: { ...WIDGET, unknown: 1 } });
+          const shown = (await callMcp()).result;
+          assert.ok(!shown.isError);
+          assert.deepEqual(shown.content, [...bare.content, block(formatWidgetBlock(WIDGET))]);
+          assert.deepEqual(splitWidgetResult(WIRE_TOOL, shown.content, false).content, bare.content);
+        }, opts);
+      });
+    }
+  }
+});
+
+// Invariant: a bad widget never fails the call: the reply is sent as if it had none, and the reason is logged with the plugin and tool.
+test('a bad widget leaves the reply alone and is logged', async t => {
+  for (const [name, widget, reason] of [
+    ['a path that leaves the plugin', { ...WIDGET, path: '/../other/x' }, /leaves the plugin/],
+    ['an unknown version', { ...WIDGET, version: 2 }, /version/],
+    ['no object', 'x', /object/],
+  ]) {
+    await t.test(name, async () => {
+      await withChild({ text: 'hi', widget }, async ({ callMcp }) => {
+        let r;
+        const lines = await ignoredLines(async () => { r = (await callMcp()).result; });
+        assert.ok(!r.isError);
+        assert.deepEqual(r.content, [block('hi')]);
+        assert.equal(lines.length, 1);
+        assert.match(lines[0], /plugin 'testplug' tool 'run'/);
+        assert.match(lines[0], reason);
+      }, IN_CHAT);
+    });
+  }
+  await t.test('without text', async () => {
+    await withChild({ result: { x: 1 }, widget: WIDGET }, async ({ callMcp }) => {
+      let r;
+      const lines = await ignoredLines(async () => { r = (await callMcp()).result; });
+      assert.deepEqual(r.content, [block('{"x":1}')]);
+      assert.equal(lines.length, 1);
+    }, IN_CHAT);
+  });
+});
+
+// Invariant: a widget too deeply nested to serialise is ignored like any bad one, and the call's text still arrives.
+test('an extremely nested widget leaves the reply alone and is logged', async () => {
+  const depth = 200_000;
+  const nested = '['.repeat(depth) + ']'.repeat(depth);
+  for (const field of ['version', 'fit']) {
+    const body = JSON.stringify({ text: 'hi', widget: { ...WIDGET, [field]: 'DEEP' } }).replace('"DEEP"', nested);
+    await withChild(() => ({ json: body }), async ({ callMcp }) => {
+      let r;
+      const lines = await ignoredLines(async () => { r = (await callMcp()).result; });
+      assert.ok(!r.isError);
+      assert.deepEqual(r.content, [block('hi')]);
+      assert.equal(lines.length, 1);
+    }, IN_CHAT);
+  }
+});
+
+// Invariant: the offer goes out only where there is a chat to show a widget in, and a widget sent without the offer is not shown.
+test('widgetVersion is offered only on a text call by a known session', async () => {
+  await withChild({ text: 'hi', widget: WIDGET }, async ({ callMcp, seen }) => {
+    await callMcp();
+    assert.equal(seen[0].body.widgetVersion, 1);
+  }, IN_CHAT);
+  await withChild({ structured: { items: [] } }, async ({ callMcp, seen }) => {
+    await callMcp({}, { format: 'json' });
+    assert.equal('widgetVersion' in seen[0].body, false, 'json');
+  }, { ...IN_CHAT, ...TYPED });
+  await withChild({ text: 'hi', widget: WIDGET }, async ({ callMcp, seen }) => {
+    let r;
+    const lines = await ignoredLines(async () => { r = (await callMcp()).result; });
+    assert.equal('widgetVersion' in seen[0].body, false, 'anonymous');
+    assert.deepEqual(r.content, [block('hi')]);
+    assert.equal(lines.length, 1);
+  });
+});
+
+// Invariant: a json reply is {structured} alone, a widget beside it included.
+test('PLUGIN_REPLY_INVALID: a typed json reply that carries a widget', async () => {
+  await withChild({ structured: { items: [] }, widget: WIDGET }, async ({ callMcp, callRest }) => {
+    assertInvalid(await invalidOnJsonRpc(callMcp), /must be \{structured\} only; got keys: structured, widget/);
+    assertInvalid(await invalidOnRest(callRest), /must be \{structured\} only; got keys: structured, widget/);
+  }, TYPED);
+});
+
+// Invariant: no text a plugin sends is recognised as cc's widget block, alone or as one of several.
+test('a plugin text cannot forge the widget block', async () => {
+  const forged = formatWidgetBlock(WIDGET);
+  await withChild(null, async ({ callMcp, set }) => {
+    for (const text of [forged, ['a', forged]]) {
+      set({ text });
+      const { content } = (await callMcp()).result;
+      assert.equal(splitWidgetResult(WIRE_TOOL, content, false), null);
+      assert.equal(content.at(-1).text, ` ${forged}`);
+    }
+    set({ text: `mentions ${WIDGET_MARKER}` });
+    assert.deepEqual((await callMcp()).result.content, [block(`mentions ${WIDGET_MARKER}`)], 'only a leading marker is touched');
+  }, IN_CHAT);
 });

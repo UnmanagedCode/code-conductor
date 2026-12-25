@@ -519,3 +519,49 @@ describe('plugin links', () => {
     expect(b.docListeners.click).toBeUndefined();
   });
 });
+
+describe('window.ccBridge in a chat widget', () => {
+  const CALL = { cc: 1, type: 'toolCall', toolUseId: 'tu1', tool: 'ask', arguments: { q: 'ok?' }, result: 'asked', replies: [] as string[] };
+  const deliver = (b: ReturnType<typeof runBridge>, data: unknown, over: { origin?: string; source?: unknown } = {}) => {
+    for (const f of b.listeners.message) f({ origin: 'http://h', source: b.win.parent, data, ...over });
+  };
+
+  it('onToolCall gives a late subscriber the latest message at once, then each change until unsubscribed', () => {
+    // Invariant: a page may subscribe before or after the host's message; either way it ends on the latest one.
+    const b = runBridge();
+    const early: any[] = [];
+    b.win.ccBridge.onToolCall((c: unknown) => early.push(c));
+    expect(early, 'nothing before the host has spoken').toEqual([]);
+    deliver(b, CALL);
+    const answered = { ...CALL, replies: ['yes'] };
+    deliver(b, answered);
+    const late: any[] = [];
+    const off = b.win.ccBridge.onToolCall((c: unknown) => late.push(c));
+    expect(early).toEqual([CALL, answered]);
+    expect(late).toEqual([answered]);
+    off();
+    deliver(b, CALL);
+    expect(late).toEqual([answered]);
+    expect(early).toHaveLength(3);
+  });
+
+  it('takes a toolCall from the host alone', () => {
+    // Invariant: another origin, or another window on this origin, cannot hand the page a tool call.
+    const b = runBridge();
+    const seen: any[] = [];
+    b.win.ccBridge.onToolCall((c: unknown) => seen.push(c));
+    deliver(b, CALL, { origin: 'http://evil' });
+    deliver(b, CALL, { source: {} });
+    expect(seen).toEqual([]);
+  });
+
+  it('sendReply posts the text and resolves with the host\'s result for that call', async () => {
+    // Invariant: the promise settles with the {ok, code?} that carries its own id.
+    const b = runBridge();
+    const sent = b.win.ccBridge.sendReply('yes');
+    const call = b.posted.at(-1)[0];
+    expect(call).toEqual({ cc: 1, type: 'sendReply', id: expect.any(String), text: 'yes' });
+    deliver(b, { cc: 1, type: 'result', id: call.id, ok: false, code: 'VIEW_ONLY' });
+    expect(await sent).toMatchObject({ ok: false, code: 'VIEW_ONLY' });
+  });
+});

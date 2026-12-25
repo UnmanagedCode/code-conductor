@@ -30,7 +30,7 @@ import { sessionFilePath, writeFileAtomic, type TranscriptPlacement } from './pr
 import { isPureUserPromptLine, isResumableLine, replayPersistedLine, writeSessionMetadata, type PersistedLine } from './transcript.ts';
 import { extractAttachedMarkers, isLocalCommandCaveatLine, isOuterUserEcho, type WireContentBlock } from './parser.ts';
 import { httpError } from './httpError.ts';
-import { parseAuthorMarker } from './promptAuthor.ts';
+import { isPromptRecordAt, isWidgetReplyText } from './promptRecords.ts';
 import { errCode } from '../shared/basics.ts';
 
 // Parse one trimmed jsonl line, swallowing parse errors (mirrors the
@@ -60,10 +60,11 @@ function extractUserPromptText(obj: PersistedLine | null | undefined): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   const parts: string[] = [];
-  for (const b of content as WireContentBlock[]) {
+  for (const [i, b] of (content as WireContentBlock[]).entries()) {
     if (!b || b.type !== 'text' || typeof b.text !== 'string') continue;
-    // The author marker (src/promptAuthor.ts) is bookkeeping, not prose.
-    if (parseAuthorMarker(b.text)) continue;
+    if (isWidgetReplyText(content, i)) { parts.push(b.text); continue; }
+    // cc's own records (src/promptRecords.ts) are bookkeeping, not prose.
+    if (isPromptRecordAt(content, i)) continue;
     // Strip attachment marker lines we wrote at send time so they don't
     // get prefilled back into the composer as visible prose.
     const { text: leftover } = extractAttachedMarkers(b.text);

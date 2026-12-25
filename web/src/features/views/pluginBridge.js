@@ -14,7 +14,7 @@
 //                                     link to cc's own path + search with a `#plugin/` hash; the bridge prevents
 //                                     the navigation and cc judges the href)
 //   parent → child  navigate {path}  (replaceState + synthetic popstate)
-// and four optional session-awareness messages, surfaced as `window.ccBridge`
+// and the optional session-awareness messages, surfaced as `window.ccBridge`
 // (absent standalone and on a host without them) —
 //   parent → child  session {session}                (the active session, or null)
 //   child → parent  openSession {id, sessionId}
@@ -22,6 +22,9 @@
 //   child → parent  setChip {id, sessionId, title, data}
 //   child → parent  clearChip {id, sessionId}
 //   parent → child  result {id, ok, live?, code?}    (answers one call; live: openSession only)
+// In a chat widget (docs/plugins/widgets.md) the parent answers `ready` with the tool call instead of a session —
+//   parent → child  toolCall {toolUseId, tool, arguments, result, replies}  (again, whole, on each new reply)
+//   child → parent  sendReply {id, text}             (a message to the chat the widget is in)
 //
 // Theme (not a message): the host's resolved theme — `.dark` on the parent's
 // <html> — is mirrored onto this page's <html> as `.dark` plus
@@ -140,6 +143,11 @@
   /** @type {Map<string, (r: {ok: boolean, live?: boolean, code?: string}) => void>} */
   var pending = new Map();
   var nextId = 0;
+  // The tool call a chat widget shows: null until the host's first `toolCall`, which only a widget gets.
+  /** @type {unknown} */
+  var toolCall = null;
+  /** @type {Array<(c: unknown) => void>} */
+  var toolCallSubscribers = [];
   /**
    * @param {string} type
    * @param {Record<string, unknown>} fields
@@ -174,6 +182,17 @@
     setChip: function (sessionId, chip) { return call('setChip', { sessionId: sessionId, title: chip && chip.title, data: chip && chip.data }); },
     /** @param {string} sessionId */
     clearChip: function (sessionId) { return call('clearChip', { sessionId: sessionId }); },
+    /** @param {(c: unknown) => void} fn */
+    onToolCall: function (fn) {
+      toolCallSubscribers.push(fn);
+      if (toolCall) fn(toolCall);
+      return function () {
+        var i = toolCallSubscribers.indexOf(fn);
+        if (i >= 0) toolCallSubscribers.splice(i, 1);
+      };
+    },
+    /** @param {string} text */
+    sendReply: function (text) { return call('sendReply', { text: text }); },
   };
 
   window.addEventListener('message', function (ev) {
@@ -184,6 +203,11 @@
       session = d.session;
       hasSession = true;
       subscribers.slice().forEach(function (fn) { fn(session); });
+      return;
+    }
+    if (d.type === 'toolCall') {
+      toolCall = d;
+      toolCallSubscribers.slice().forEach(function (fn) { fn(toolCall); });
       return;
     }
     if (d.type === 'result' && typeof d.id === 'string') {

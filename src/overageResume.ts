@@ -20,6 +20,7 @@ import { usageOverThreshold } from './appSettings.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
 import { combineAuthors } from './promptAuthor.ts';
 import type { PromptAuthor } from '../shared/uiEvent.ts';
+import type { WidgetReply } from '../shared/widget.ts';
 import {
   AUTO_RESUME_TEXT, IDLE_PARKED_RESUME_TEXT, QUEUED_ONLY_RESUME_TEXT, QUEUED_SECTION_LEAD,
 } from '../shared/injectedTurns.ts';
@@ -95,6 +96,7 @@ interface OverageQueueItem {
   attachments: unknown[];
   ts: number;
   author?: PromptAuthor;
+  widgetReplies?: WidgetReply[];
 }
 
 // Build the single prompt the resume delivers. With no queued messages it is just
@@ -367,7 +369,7 @@ export class OverageResumeController {
       // .finally(), which runs when the prompt resolves — hence always after the
       // _setStatus('turn') inside it, whichever way the interleaving fell.
       inst._overageResumeFiring = true;
-      inst.prompt(text, attachments, { internal: true, author: combineAuthors(queue.map(q => q.author)) })
+      inst.prompt(text, attachments, { internal: true, author: combineAuthors(queue.map(q => q.author)), widgetReplies: queue.flatMap(q => q.widgetReplies ?? []) })
         .catch(() => {})
         .finally(() => { inst._overageResumeFiring = false; });
     } else {

@@ -5,7 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Instance, MID_TURN_NOTE } from '../src/instances.ts';
-import { isMidTurnNoteContent, Parser } from '../src/parser.ts';
+import { Parser } from '../src/parser.ts';
+import { isMidTurnNoteContent } from '../src/promptRecords.ts';
 import { replayPersistedLine } from '../src/transcript.ts';
 
 // Returns a minimal fake proc + the array of lines written to its stdin.

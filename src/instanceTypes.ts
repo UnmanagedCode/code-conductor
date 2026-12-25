@@ -19,6 +19,7 @@
 
 import type { RenewalHold, TransitionQuestions } from './sessionTransition.ts';
 import type { UiEvent, PromptAuthor } from '../shared/uiEvent.ts';
+import type { WidgetReply } from '../shared/widget.ts';
 import type { TaskRecord } from './taskReconstruct.ts';
 import type { TranscriptPlacement } from './projects.ts';
 import type { WorktreeMeta } from './worktrees.ts';
@@ -208,7 +209,7 @@ export interface InstanceLike {
   retryRotationWrite(): void;
   summary(): InstanceSummary;
   _emitUi(ev: UiEvent): void;
-  prompt(text: string, attachments?: unknown[], opts?: { annotateIfMidTurn?: boolean; internal?: boolean; midTurnNote?: string; author?: PromptAuthor; actor?: Actor }): Promise<unknown>;
+  prompt(text: string, attachments?: unknown[], opts?: { annotateIfMidTurn?: boolean; internal?: boolean; midTurnNote?: string; author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] }): Promise<unknown>;
   // False when this session's model cannot take a message injected into a running
   // turn; such a send is routed through queueSteerAfterStop instead (a block-edge
   // stop, then a fresh turn). `steerPending` is true while one is parked — read by
@@ -219,8 +220,8 @@ export interface InstanceLike {
   // IdleSubscriptionHub's flush.
   readonly replayPending: boolean;
   readonly needsPostStopSteer: boolean;
-  queueSteerAfterStop(text: string, opts?: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor }): Promise<void>;
-  promptOrQueueSteer(text: string, attachments?: unknown[], opts?: { author?: PromptAuthor; actor?: Actor }): Promise<void>;
+  queueSteerAfterStop(text: string, opts?: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] }): Promise<void>;
+  promptOrQueueSteer(text: string, attachments?: unknown[], opts?: { author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] }): Promise<void>;
   setMode(mode: string): Promise<unknown>;
   restoreMode(mode: string): Promise<void>;
   // The WS "Change model" dispatcher: live for Claude→Claude, a restart onto

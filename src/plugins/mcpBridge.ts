@@ -12,7 +12,8 @@
 // format (src/mcp/server.ts composeTools).
 //
 // Wire contract with the child (pinned; docs/plugins/tools.md): POST <endpoint> with
-// {tool, arguments, caller:{sessionId, project}, format:'text'|'json'} → HTTP
+// {tool, arguments, caller:{sessionId, project}, format:'text'|'json',
+// widgetVersion?} → HTTP
 // 200 for EVERY well-formed tool invocation — unknown tool, bad args and
 // tool-level failures are all 200+{error, code?, details?}. A non-200 from the child
 // means a transport-level failure only (malformed envelope, plugin bug) and
@@ -23,10 +24,15 @@
 //      PLUGIN_REPLY_INVALID. Any other key is dropped.
 //   2. format json     — {structured} only, an object valid against the tool's
 //      outputSchema; returned as is (the server's structuredContent).
-//   3. format text, typed tool   — {text, meta?} only.
+//   3. format text, typed tool   — {text, meta?, widget?} only.
 //   4. format text, untyped tool — the legacy body: `text` wins, else `result`;
 //      a `structured` key is the wrong shape for the format.
 // Any other body is PLUGIN_REPLY_INVALID (HTTP-500-coded, logged).
+//
+// Chat widgets (docs/plugins/widgets.md): `widgetVersion` is sent only where a
+// widget can be shown, a text-format call by a known session. A valid `widget`
+// beside `text` becomes one more block after the reply's own; a bad one is
+// logged and dropped, and never fails the call.
 import { httpError } from '../httpError.ts';
 import { humanizeDuration } from '../duration.ts';
 import { textPayload, textResult, type McpFormat } from '../toolContent.ts';
@@ -35,6 +41,7 @@ import type { InstanceManagerLike } from '../instanceTypes.ts';
 import type { ResolvedPluginMcp } from './manifest.ts';
 import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudience.ts';
 import { isRecord } from '../../shared/basics.ts';
+import { formatWidgetBlock, parseWidget, WIDGET_MARKER, WIDGET_VERSION } from '../../shared/widget.ts';
 
 // A plugin's own error code: an upper-snake identifier, cc's codes included.
 const PLUGIN_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]*$/;
@@ -55,6 +62,12 @@ function replyInvalid(reason: string): Error {
   return httpError(500, reason, { code: 'PLUGIN_REPLY_INVALID' });
 }
 
+// Only cc writes the widget marker: a plugin's own text block that starts with
+// it gets one leading space, which keeps it plain text in the chat.
+function unforged(body: unknown): unknown {
+  return String(body).startsWith(WIDGET_MARKER) ? ` ${String(body)}` : body;
+}
+
 export interface McpBridgeDeps {
   instances: InstanceManagerLike | null | undefined;
   listMcpPlugins: () => Array<{ id: string; mcp: ResolvedPluginMcp | null }>;
@@ -65,8 +78,8 @@ export interface McpBridgeDeps {
 
 export function createMcpBridge({ instances, listMcpPlugins, ensureStarted, portFor, reportUpstreamFailure }: McpBridgeDeps) {
   // callerId → project of the live/known session, or undefined when the
-  // caller's session is not known. Used only to attribute the
-  // forwarded call — never for visibility.
+  // caller's session is not known. Used to attribute the forwarded call and to
+  // tell whether there is a chat to show a widget in — never for visibility.
   function callerProject(callerId: string): string | undefined {
     return instances?.anyForSession?.(callerId)?.project;
   }
@@ -118,13 +131,14 @@ export function createMcpBridge({ instances, listMcpPlugins, ensureStarted, port
         sessionId: ctx.callerId ?? null,
         project: ctx.callerId != null ? (callerProject(ctx.callerId) ?? null) : null,
       };
+      const canShowWidget = ctx.format === 'text' && caller.project !== null;
 
       let res: Response;
       try {
         res = await fetch(`http://127.0.0.1:${port}${mcp.endpoint}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ tool: toolName, arguments: args ?? {}, caller, format: ctx.format }),
+          body: JSON.stringify({ tool: toolName, arguments: args ?? {}, caller, format: ctx.format, ...(canShowWidget ? { widgetVersion: WIDGET_VERSION } : {}) }),
           signal: AbortSignal.timeout(mcp.timeoutMs),
         });
       } catch (e) {
@@ -171,12 +185,20 @@ export function createMcpBridge({ instances, listMcpPlugins, ensureStarted, port
         }
         return structured;
       }
-      // 3. text, typed tool: {text, meta?} only. 4. text, untyped tool: the
+      // 3. text, typed tool: {text, meta?, widget?} only. 4. text, untyped tool: the
       // legacy body, except a `structured` view, which this format never takes.
       if (outputSchema
-        ? !('text' in rec) || keys.some(k => k !== 'text' && k !== 'meta')
+        ? !('text' in rec) || keys.some(k => k !== 'text' && k !== 'meta' && k !== 'widget')
         : 'structured' in rec) {
-        throw replyInvalid(`${where}: a text-format reply must be {text, meta?}; got keys: ${keys.join(', ')}`);
+        throw replyInvalid(`${where}: a text-format reply must be {text, meta?, widget?}; got keys: ${keys.join(', ')}`);
+      }
+      let trailer: string | undefined;
+      if (rec.widget != null) {
+        const parsed = rec.text == null ? { reason: "a widget needs 'text' beside it" }
+          : !canShowWidget ? { reason: 'the call offered no widgetVersion' }
+          : parseWidget(rec.widget, pluginId);
+        if ('widget' in parsed) trailer = formatWidgetBlock(parsed.widget);
+        else console.error(`mcp: widget ignored — ${where}: ${parsed.reason}`);
       }
       // The raw-text channel: `text` (one string OR a list of strings) plus
       // optional `meta` is emitted as raw, UNESCAPED content blocks after a
@@ -187,8 +209,8 @@ export function createMcpBridge({ instances, listMcpPlugins, ensureStarted, port
       // was omitted. `text` wins over a legacy `result`; absent `text` → the
       // `result` path (untyped tools only).
       if (rec.text !== undefined) {
-        if (rec.meta == null && typeof rec.text === 'string') return textResult(rec.text);
-        return textPayload(rec.meta ?? null, rec.text);
+        if (rec.meta == null && typeof rec.text === 'string') return textResult(String(unforged(rec.text)), trailer);
+        return textPayload(rec.meta ?? null, Array.isArray(rec.text) ? rec.text.map(unforged) : unforged(rec.text), trailer);
       }
       return rec.result;
     };

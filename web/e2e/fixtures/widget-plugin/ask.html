@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Widget probe</title>
+<script src="../../../pluginBridge.js"></script>
+<link rel="stylesheet" href="../../../pluginTheme.css">
+<style>body { margin: 0; padding: 12px; }</style>
+</head>
+<body>
+<p id="question"></p>
+<div id="answer"></div>
+<script>
+// A new one per page load: a reload shows as a changed value.
+window.__nonce = crypto.randomUUID();
+const answer = document.getElementById('answer');
+ccBridge.onToolCall(({ arguments: args, replies }) => {
+  document.getElementById('question').textContent = args.question;
+  if (replies.length) { answer.textContent = `Answered: ${replies.at(-1)}`; return; }
+  answer.replaceChildren(...['yes', 'no'].map((text) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.onclick = async () => {
+      const r = await ccBridge.sendReply(text);
+      if (!r.ok) answer.textContent = `Not sent: ${r.code}`;
+    };
+    return b;
+  }));
+});
+</script>
+</body>
+</html>

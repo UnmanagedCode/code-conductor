@@ -61,7 +61,7 @@ let abortPristine: AbortController;
 const sessionMsgs = (w: StandIn) => w.posted.filter((m: any) => m?.type === 'session') as { session: unknown }[];
 const results = (w: StandIn) => w.posted.filter((m: any) => m?.type === 'result') as any[];
 /** Posts one call and returns the one result the frame got back for its id. */
-async function ask(from: StandIn, type: 'openSession' | 'sendPrompt' | 'setChip' | 'clearChip', fields: Record<string, unknown>) {
+async function ask(from: StandIn, type: 'openSession' | 'sendPrompt' | 'setChip' | 'clearChip' | 'sendReply', fields: Record<string, unknown>) {
   const id = `c${Math.random()}`;
   postFrom(from, { cc: 1, type, id, ...fields });
   await vi.waitFor(() => expect(results(from).some((r) => r.id === id)).toBe(true));
@@ -443,6 +443,16 @@ describe('sendPrompt', () => {
     expect(promptCalls()).toEqual([['prompt', { id: 'pr', text: 'go' }, { ack: true }]]);
     selectInstance('b');
     expect(sendMock.mock.calls.some((c) => c[0] === 'pristine_leave')).toBe(false);
+  });
+});
+
+describe('sendReply', () => {
+  it('from a plugin page is refused as NOT_A_WIDGET and sends nothing', async () => {
+    // Invariant: only a chat widget's own frame may reply; the shared and the resident plugin page are both told so.
+    for (const w of [shared, resident]) {
+      expect(await ask(w, 'sendReply', { text: 'yes' })).toEqual({ cc: 1, type: 'result', id: expect.any(String), ok: false, code: 'NOT_A_WIDGET' });
+    }
+    expect(sendMock).not.toHaveBeenCalled();
   });
 });
 

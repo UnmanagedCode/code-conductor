@@ -15,7 +15,7 @@ import { LOCAL_SYSTEM_ID, projectPlacement } from './systems/registry.ts';
 import { writeFileAtomic } from './systems/localSystem.ts';
 import type { SessionRow, SpawnedSessionRow, ProjectInfo, SessionCounts } from '../shared/wireRows.ts';
 import { firstPromptHead } from '../shared/promptPreview.ts';
-import { stripAuthorMarker } from './promptAuthor.ts';
+import { stripPromptRecords } from './promptRecords.ts';
 import { errCode } from '../shared/basics.ts';
 
 // Re-exported from its implementation on the local system: the store is always
@@ -277,7 +277,7 @@ export async function readFirstPrompt(jsonlPath: string): Promise<string | null>
         }
       }
       if (rec.type === 'last-prompt' && typeof rec.lastPrompt === 'string') {
-        return firstPromptHead(stripAuthorMarker(rec.lastPrompt));
+        return firstPromptHead(stripPromptRecords(rec.lastPrompt));
       }
     }
   } finally {
