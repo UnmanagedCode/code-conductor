@@ -14,15 +14,16 @@ export function focusContent(e: Event) {
 
 /**
  * The control focus returns to when a modal opened from `el` closes. A Radix menu item is gone by then,
- * so it stands for its menu's trigger (the menu content is `aria-labelledby` the trigger).
+ * so it stands for its menu's trigger (the menu content is `aria-labelledby` the trigger). A submenu's trigger is
+ * itself a menu item, so this climbs to the outermost menu's trigger; null when a menu on the way names none.
  */
 export function openerOf(el: Element | null): HTMLElement | null {
-  const menu = el?.closest('[role="menu"]');
-  if (menu) {
+  let opener = el;
+  for (let menu = opener?.closest('[role="menu"]'); menu; menu = opener?.closest('[role="menu"]')) {
     const trigger = menu.getAttribute('aria-labelledby');
-    return trigger ? document.getElementById(trigger) : null;
+    opener = trigger ? document.getElementById(trigger) : null;
   }
-  return el instanceof HTMLElement && el !== document.body ? el : null;
+  return opener instanceof HTMLElement && opener !== document.body ? opener : null;
 }
 
 /** Each mounted modal's content element → the control it was opened from. */

@@ -392,6 +392,19 @@ describe('topic scope and sections', () => {
     expect(treeRowOf(A, 'wa-solo1')?.getAttribute('data-active')).toBe('true');
   });
 
+  it('moving the selected conductor to another topic leaves the scope', async () => {
+    // Guard: only a selection (or the host's active session) switches the scope; a topics document change does not.
+    setTopicsDoc(filed());
+    seedFleet(fleet());
+    renderSidebar();
+    await settle();
+    act(() => setScope(T1.id));
+    select(`i-${A}`);
+    act(() => setTopicsDoc({ ...filed(), members: { ...filed().members, [A]: { topic: T2.id, parked: false } } }));
+    await settle();
+    expect(scopeStore.get().scope).toBe(T1.id);
+  });
+
   it('a conductor already shown changes neither the scope nor any group', async () => {
     // Invariant: the reveal switches nothing that already shows the selection — All, or the conductor's own topic.
     setTopicsDoc(filed());

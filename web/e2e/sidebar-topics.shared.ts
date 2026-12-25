@@ -1,6 +1,7 @@
-// Conductor topics in a real browser, geometry only: the header switcher's popover (desktop) and bottom sheet
-// (phone), and the Conductor menu with its Move to topic submenu, all inside the viewport. The bodies are shared by
-// the per-project spec files; this module declares no tests.
+// Conductor topics in a real browser, what happy-dom can't measure: the header switcher's popover (desktop) and bottom
+// sheet (phone) and the Conductor menu with its Move to topic submenu all inside the viewport; focus after New topic…
+// from that submenu; and a tap on the new topic's toast over the phone drawer. The bodies are shared by the
+// per-project spec files; this module declares no tests.
 import type { Locator, Page } from '@playwright/test';
 import { api } from './harness/api.ts';
 import { expect, test, type Cc } from './harness/fixtures.ts';
@@ -45,6 +46,25 @@ async function seed(cc: Cc): Promise<Seeded> {
   };
   return { alpha, beta, inAlpha: await filed(alpha), inBeta: await filed(beta), inOther: await filed(null) };
 }
+
+/** Deletes the topic named `name`, if there is one: a spec file's tests share one server. */
+async function dropTopic(cc: Cc, name: string): Promise<void> {
+  const topic = (await api<TopicsDoc>(cc, 'GET', '/api/topics')).body.topics.find((t) => t.name === name);
+  if (topic) await api(cc, 'DELETE', `/api/topics/${topic.id}`);
+}
+
+/** Resolves once `l`'s box has held still for a few frames (a toast slides in by CSS transition). */
+const atRest = (l: Locator) => l.evaluate((e) => new Promise<void>((done) => {
+  let last = '';
+  let same = 0;
+  const tick = () => {
+    const now = JSON.stringify(e.getBoundingClientRect());
+    same = now === last ? same + 1 : 0;
+    last = now;
+    if (same >= 5) done(); else requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}));
 
 /** Waits out the open animations (zoom, slide) under `l`, so a rect is the resting one. */
 const settled = (l: Locator) => l.evaluate((e) => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)))).then(() => undefined);
@@ -127,6 +147,7 @@ export async function conductorMenuFlow({ page, cc }: Ctx): Promise<void> {
   await page.getByRole('menuitem', { name: 'Move to topic' }).click();
   await expect(menus).toHaveCount(2);
   await expect(page.getByRole('menuitemradio')).toHaveCount(3);
+  await expect(page.getByRole('menuitem', { name: 'New topic…' })).toHaveCount(1);
   for (const m of await menus.all()) expect(await rowViolations(m)).toEqual([]);
 }
 
@@ -172,5 +193,59 @@ export async function drillFlow({ page, cc }: Ctx): Promise<void> {
   await expect(page.getByRole('menuitemradio')).toHaveCount(3);
   await expect(menus).toHaveCount(1);
   await expect(page.getByRole('menuitem', { name: 'Park' })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'New topic…' })).toHaveCount(1);
   expect(await rowViolations(menus.first())).toEqual([]);
+}
+
+// Invariant: New topic… picked in the floating Move to topic submenu opens the dialog with the name field focused;
+// Escape returns focus to the conductor's ⋮, and the page takes clicks again.
+export async function newTopicFocusFlow({ page, cc }: Ctx): Promise<void> {
+  test.setTimeout(90_000);
+  const s = await seed(cc);
+  await next.open(page);
+  await next.lens(page, 'conductors');
+  const sb = nextSidebar(page);
+  const row = sb.locator(`[data-conductor="${s.inOther.sessionId}"] > [data-row]`);
+  const kebab = row.getByRole('button', { name: 'Conductor menu' });
+  await row.hover();
+  await kebab.click();
+  await page.getByRole('menuitem', { name: 'Move to topic' }).click();
+  await page.getByRole('menuitem', { name: 'New topic…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New topic' });
+  await expect(dialog.getByLabel('Topic name')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(kebab).toBeFocused();
+  await sb.getByRole('button', { name: 'Switch topic' }).click();
+  await expect(page.locator('[data-topic-popover]')).toBeVisible();
+}
+
+// Invariant: on a phone, New topic… from the drilled submenu creates the topic over the open drawer, and a real tap on
+// the toast's Switch reaches it: the scope becomes the topic and the drawer stays open.
+export async function newTopicPhoneFlow({ page, cc }: Ctx): Promise<void> {
+  test.setTimeout(90_000);
+  const s = await seed(cc);
+  const name = `Tapped ${test.info().project.name} topic`;
+  try {
+    await next.open(page);
+    await next.lens(page, 'conductors');
+    const sb = nextSidebar(page);
+    const row = sb.locator(`[data-conductor="${s.inOther.sessionId}"] > [data-row]`);
+    await tapCentre(page, row.getByRole('button', { name: 'Conductor menu' }));
+    await tapCentre(page, page.getByRole('menuitem', { name: 'Move to topic' }));
+    await tapCentre(page, page.getByRole('menuitem', { name: 'New topic…' }));
+    const dialog = page.getByRole('dialog', { name: 'New topic' });
+    await dialog.getByLabel('Topic name').fill(name);
+    await dialog.getByRole('button', { name: 'Create' }).tap();
+    await expect(dialog).toHaveCount(0);
+    const button = page.locator('[data-sonner-toast]').getByRole('button', { name: 'Switch' });
+    await expect(button).toBeVisible();
+    await atRest(button);
+    expect(await next.drawerOpen(page), 'fixture: the drawer is open under the toast').toBe(true);
+    await tapCentre(page, button);
+    await expect(sb.getByRole('heading', { level: 1 })).toHaveText(name);
+    expect(await next.drawerOpen(page), 'the drawer stays open after the tap on the toast').toBe(true);
+  } finally {
+    await dropTopic(cc, name);
+  }
 }

@@ -1,10 +1,11 @@
 // Topics feature logic: keep topicsStore in step with the server — fetched at
 // start, on every WebSocket (re)open and on every `topics` hint — and the
-// actions that change topics and memberships. A failed action toasts and the
-// document is refetched either way.
+// actions that change topics and memberships. A failed action toasts (a refused
+// create or edit is thrown to the dialog instead) and the document is refetched
+// either way. Creating a topic leaves the scope: its toast offers the switch.
 import { bus } from '@shared/ws';
 import { OTHER_SCOPE, type Scope } from '@shared/topics';
-import type { Topic } from '@shared/wireRows';
+import type { Topic, TopicsDoc } from '@shared/wireRows';
 import { confirmDialog, toast } from '@/ui/feedback';
 import * as api from './api';
 import { setScope, setTopicsDoc, topicsStore } from './store';
@@ -28,17 +29,48 @@ export const setParked = (sid: string, parked: boolean) => act(() => api.putMemb
 /** The drop and the Move-to-topic pick: a scope key to a member topic. */
 export const topicForScope = (key: Scope): string | null => (key === OTHER_SCOPE ? null : key);
 
-/** Creates a topic and makes it the active scope. Throws the server's refusal for the dialog to show. */
-export async function createTopic(name: string, color: string): Promise<Topic> {
-  try {
-    const { topic } = await api.postTopic({ name, color });
-    await refreshTopics();
-    setScope(topic.id);
-    return topic;
-  } catch (e) {
+/**
+ * The toast's Switch: scopes to the topic. A store that does not list it may only be behind (a failed or stale refresh),
+ * so the document is fetched before the topic is called deleted.
+ */
+async function switchTo(topic: Topic): Promise<void> {
+  const listedIn = (doc: TopicsDoc) => doc.topics.some((t) => t.id === topic.id);
+  if (!listedIn(topicsStore.get().doc)) {
+    let doc: TopicsDoc;
+    try { doc = await api.fetchTopics(); }
+    catch (e) {
+      toast.error('Loading the topics failed', e instanceof Error ? e.message : String(e));
+      return;
+    }
+    setTopicsDoc(doc);
+    if (!listedIn(doc)) { toast.info(`Topic "${topic.name}" no longer exists`); return; }
+  }
+  setScope(topic.id);
+}
+
+/**
+ * Creates a topic, files `conductor` (a session id) under it when given, and toasts the result with a Switch button;
+ * the scope stays. Throws the server's refusal of the create for the dialog to show; a failed move is only toasted,
+ * since the topic exists by then.
+ */
+export async function createTopic(name: string, color: string, conductor?: string): Promise<void> {
+  let topic: Topic;
+  try { ({ topic } = await api.postTopic({ name, color })); }
+  catch (e) {
     await refreshTopics();
     throw e;
   }
+  let moveError: string | null = null;
+  if (conductor) {
+    try { await api.putMember(conductor, { topic: topic.id }); }
+    catch (e) { moveError = e instanceof Error ? e.message : String(e); }
+  }
+  await refreshTopics();
+  const action = { label: 'Switch', onClick: () => void switchTo(topic) };
+  const created = `Topic "${topic.name}" was created.`;
+  // One toast when the move failed: a second would cover the failure.
+  if (moveError === null) toast.success(`Topic "${topic.name}" created`, undefined, { action });
+  else toast.error('Moving the conductor failed', `${moveError.replace(/\.$/, '')}. ${created}`, { action });
 }
 
 /** Edits a topic's name and/or colour. Throws the server's refusal for the dialog to show. */

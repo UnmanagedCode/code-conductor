@@ -23,6 +23,23 @@ describe('openerOf', () => {
     expect(openerOf(document.body), 'nothing focused').toBeNull();
     expect(openerOf(null)).toBeNull();
   });
+
+  it("an item of a nested menu stands for the outermost menu's trigger", () => {
+    // Invariant: a submenu's trigger closes with its menu, so the opener is the control that outlives both.
+    document.body.innerHTML = `
+      <button id="trigger">⋮</button>
+      <div role="menu" aria-labelledby="trigger">
+        <div role="menuitem" id="sub">Move to topic</div>
+        <div role="menu" aria-labelledby="sub"><div role="menuitem" id="deep">New topic…</div></div>
+      </div>
+      <div role="menu">
+        <div role="menuitem" id="sub2">Move to topic</div>
+        <div role="menu" aria-labelledby="sub2"><div role="menuitem" id="deep2">New topic…</div></div>
+      </div>`;
+    const byId = (id: string) => document.getElementById(id);
+    expect(openerOf(byId('deep'))).toBe(byId('trigger'));
+    expect(openerOf(byId('deep2')), 'an outer menu naming no trigger leaves no opener').toBeNull();
+  });
 });
 
 /** `(hover: none)` matches: a touch-primary device. */

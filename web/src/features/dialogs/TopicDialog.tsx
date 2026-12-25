@@ -14,8 +14,11 @@ import { closeDialog, dialogStore } from './api';
 import { FormError } from './FormError';
 import { useOpenKey } from './useOpenKey';
 
-/** New topic (id null) or Edit topic: a name and a palette colour. A new topic takes the first colour no topic uses. */
-function TopicBody({ id }: { id: string | null }) {
+/**
+ * New topic (id null) or Edit topic: a name and a palette colour. A new topic takes the first colour no topic uses, and
+ * files `conductor` under itself when the dialog was opened from one.
+ */
+function TopicBody({ id, conductor }: { id: string | null; conductor?: string }) {
   const original = React.useMemo(() => (id ? topicsStore.get().doc.topics.find((t) => t.id === id) ?? null : null), [id]);
   const [name, setName] = React.useState(original?.name ?? '');
   const [color, setColor] = React.useState(() => {
@@ -36,7 +39,7 @@ function TopicBody({ id }: { id: string | null }) {
         if (color !== original.color) patch.color = color;
         if (patch.name !== undefined || patch.color !== undefined) await updateTopic(original.id, patch);
       } else {
-        await createTopic(name, color);
+        await createTopic(name, color, conductor);
       }
       closeDialog('topic');
     } catch (e) {
@@ -86,7 +89,7 @@ export function TopicDialog() {
   const key = useOpenKey(slot);
   return (
     <Dialog open={!!slot} onOpenChange={(o) => { if (!o) closeDialog('topic'); }}>
-      {slot && <DialogContent className="sm:max-w-md" data-dialog="topic"><TopicBody key={key} id={slot.id} /></DialogContent>}
+      {slot && <DialogContent className="sm:max-w-md" data-dialog="topic"><TopicBody key={key} id={slot.id} conductor={slot.conductor} /></DialogContent>}
     </Dialog>
   );
 }
