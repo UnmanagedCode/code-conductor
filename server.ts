@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { WS_DEFLATE } from './src/compression.ts';
 import type { RealClaudeLauncher } from './src/claudeLauncher.ts';
 import { hostPlatform, type Platform } from './src/platform/index.ts';
 import { buildRoutes } from './src/routes.ts';
@@ -202,7 +203,7 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   // Origin), plugin WebSockets pipe through the reverse proxy, anything else is
   // refused. (With noServer the ws lib never touches `server`, so no error
   // forwarding to guard against.)
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: WS_DEFLATE });
   const admitOrigin = createUpgradeOriginGuard();
   const terminalEndpoint = createTerminalEndpoint({ capabilities: platform.capabilities });
   server.on('upgrade', (req, socket, head) => {

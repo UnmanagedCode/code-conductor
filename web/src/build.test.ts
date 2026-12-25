@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import {
@@ -200,6 +201,26 @@ describe('staticClosure', () => {
   it('a cycle between chunks terminates', () => {
     const cyc: Record<string, string> = { 'a.js': 'import"./b.js";', 'b.js': 'import{x}from"./a.js";' };
     expect([...staticClosure('a.js', (f) => cyc[f]!)].sort()).toEqual(['a.js', 'b.js']);
+  });
+});
+
+describe('precompressed assets', () => {
+  const assets = () => fs.readdirSync(path.join(distDir, 'assets'));
+
+  it('writes a .br and a .gz of every js and css asset that decode to its exact bytes', () => {
+    const code = assets().filter((f) => /\.(?:js|css)$/.test(f));
+    expect(code.some((f) => f.endsWith('.js'))).toBe(true);
+    expect(code.some((f) => f.endsWith('.css'))).toBe(true);
+    for (const f of code) {
+      const file = path.join(distDir, 'assets', f);
+      const body = fs.readFileSync(file);
+      expect(brotliDecompressSync(fs.readFileSync(`${file}.br`)).equals(body), `${f}.br`).toBe(true);
+      expect(gunzipSync(fs.readFileSync(`${file}.gz`)).equals(body), `${f}.gz`).toBe(true);
+    }
+  });
+
+  it('names every file in assets/ by a content hash, which is what lets them be cached as immutable', () => {
+    expect(assets().filter((f) => !/-[\w-]{8}\.\w+(?:\.br|\.gz)?$/.test(f))).toEqual([]);
   });
 });
 

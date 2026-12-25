@@ -182,6 +182,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/claudeLogin.ts`](components/web.md#srcclaudelogints)
 - [`src/mcp/`](components/web.md#srcmcp)
 - [`src/webBuild.ts`](components/web.md#srcwebbuildts)
+- [`src/compression.ts`](components/web.md#srccompressionts)
 - [`src/bootCommit.ts`](components/web.md#srcbootcommitts)
 - [`src/webPostMerge.ts` + `src/webPostMergeMain.ts`](components/web.md#srcwebpostmergets--srcwebpostmergemaints)
 - [`src/restartStatus.ts`](components/web.md#srcrestartstatusts)

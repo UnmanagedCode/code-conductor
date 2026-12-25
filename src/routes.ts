@@ -6,6 +6,7 @@
 // they cover, the error handler last); tests/route-table.test.mjs pins it and
 // scripts/route-table.mjs prints the resulting table.
 import express from 'express';
+import { compressApiBodies } from './compression.ts';
 import { buildPluginApi } from './plugins/api.ts';
 import type { PluginHostApiLike, PluginLibraryApiLike } from './plugins/api.ts';
 import { buildPlaybookApi } from './playbookApi.ts';
@@ -67,6 +68,7 @@ export function buildRoutes({ instances, serverCtx, relaunch = { flags: { buildW
   // to queue on. First, so even a body-parse refusal carries it; a route that
   // sets its own Cache-Control later overrides this.
   r.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  r.use(compressApiBodies());
   // Plugin-facing command execution (src/hostExec.ts). Mounted AHEAD of the
   // router-wide 1mb parser, which would otherwise refuse a large stdin 413
   // first, and outside the remoteSystems gate: `local` works on every platform,
