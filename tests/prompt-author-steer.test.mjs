@@ -9,14 +9,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { waitFor, instForSession } from './helpers.mjs';
+import { waitFor, instForSession, driveTurn } from './helpers.mjs';
 import { setupIdleWake, callTool, unwrap } from './idleWakeCase.mjs';
 import { MID_TURN_NOTE, POST_STOP_STEER_NOTE } from '../src/instances.ts';
 import { combineAuthors } from '../src/promptAuthor.ts';
 import { isMidTurnNoteContent } from '../src/promptRecords.ts';
 import {
-  HUMAN_MARK, CONDUCTOR_MARK, PLUGIN_MARK, createProject, spawnConductor, spawnWorker, spawnHand,
-  wsPrompt, pluginPrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith, openFlaggedTurn, blockStop, throughOverage,
+  HUMAN_MARK, CONDUCTOR_MARK, PLUGIN_MARK, PLUGIN_PAGE_MARK, createProject, spawnConductor, spawnWorker, spawnHand,
+  wsPrompt, pluginPrompt, pagePrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith, openFlaggedTurn, blockStop, throughOverage,
 } from './promptAuthorCase.mjs';
 
 let instances;
@@ -172,4 +172,37 @@ test('the overage queue: the announcement of the user\'s own message names no au
   const { w, wInst } = await conducted();
   await throughOverage(wInst, () => wsPrompt(w, 'queued human words'));
   assert.equal('author' in wInst.ringSnapshot().find(e => e.kind === 'overage_message_queued').data, false);
+});
+
+// A page's message ends a waiting question and a backend's does not, so a joined
+// line that holds a page's counts as a page's.
+const PAGE_AND_BACKEND = 'plugin-page:code-inbox,code-review';
+test('a backend\'s and a page\'s parked steers flush as one line written as a page\'s, naming both', async () => {
+  const fx = await flaggedOpenTurn();
+  await pluginPrompt(fx.w, 'parked mail', 'code-inbox');
+  await pagePrompt(fx.w, 'parked review', 'code-review');
+  assert.equal(fx.wInst.steerPending, true, 'precondition: steers parked');
+  blockStop(fx.wInst);
+  const line = await waitFor(async () => lineWith(await stdinUserLines(fx.wFile), 'parked review'));
+  assert.ok(textBlocks(line).some(t => t.includes('parked mail')), 'both rode one line');
+  assert.equal(lastText(line), PLUGIN_PAGE_MARK('code-inbox,code-review'));
+  assert.equal(echoWith(fx.w, 'parked review').author, PAGE_AND_BACKEND);
+});
+
+test('the overage queue: a backend\'s and a page\'s messages joined end a waiting question', async () => {
+  await createProject('p');
+  const file = stdinFile();
+  const h = await spawnHand('p', file);
+  const inst = instForSession(instances, h);
+  await driveTurn(instances, h, () => wsPrompt(h, 'ASKTURN'));
+  assert.equal(inst.summary().awaitingUser, 'question', 'premise: waiting');
+  await throughOverage(inst, async () => {
+    await pluginPrompt(h, 'queued mail', 'code-inbox');
+    await pagePrompt(h, 'queued review', 'code-review');
+    assert.equal(inst.summary().awaitingUser, 'question', 'premise: queued, not yet delivered');
+  });
+  const line = await waitFor(async () => lineWith(await stdinUserLines(file), 'queued review'));
+  assert.equal(lastText(line), PLUGIN_PAGE_MARK('code-inbox,code-review'));
+  assert.equal(echoWith(h, 'queued review').author, PAGE_AND_BACKEND);
+  assert.equal(inst.summary().awaitingUser, null);
 });

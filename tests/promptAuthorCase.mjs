@@ -113,6 +113,11 @@ export async function spawnHand(project, transcript, scenario = SCENARIO_WORKER)
 // card's shared door — sent over a real socket and acked. `fields` adds frame fields.
 let nextReq = 1;
 export async function wsPrompt(sessionId, text, fields = {}) {
+  const m = await wsPromptAck(sessionId, text, fields);
+  assert.equal(m.ok, true, `WS prompt refused: ${m.error}`);
+}
+// The same frame, answering its ack, a refusal included.
+export async function wsPromptAck(sessionId, text, fields = {}) {
   const inst = instForSession(ctx.instances, sessionId);
   const ws = new WebSocket(ctx.baseUrl.replace(/^http/, 'ws') + '/ws');
   await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
@@ -125,8 +130,7 @@ export async function wsPrompt(sessionId, text, fields = {}) {
       });
     });
     ws.send(JSON.stringify({ t: 'prompt', id: inst.id, reqId, text, ...fields }));
-    const m = await ack;
-    assert.equal(m.ok, true, `WS prompt refused: ${m.error}`);
+    return await ack;
   } finally {
     await new Promise(r => { ws.once('close', r); ws.close(); });
   }
@@ -147,9 +151,8 @@ export async function pluginPrompt(sessionId, text, plugin = 'code-inbox') {
   return r.body;
 }
 
-// A message from a plugin's page.
-export const pagePrompt = (sessionId, text, plugin = 'code-review') =>
-  instForSession(ctx.instances, sessionId).promptOrQueueSteer(text, [], { author: `plugin-page:${plugin}` });
+// A message from a plugin's page: the frame cc's client sends for `ccBridge.sendPrompt`.
+export const pagePrompt = (sessionId, text, plugin = 'code-review') => wsPrompt(sessionId, text, { plugin });
 
 // Puts worker `w` on a model that cannot take a mid-turn injection, parked
 // mid-text-block on an open turn, so every send parks until blockStop.

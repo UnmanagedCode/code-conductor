@@ -278,7 +278,7 @@ Child env:
 - `CONDUCTOR_PLUGIN_ID`.
 - **stdout and stderr** are one append-mode file, `<PROJECTS_ROOT>/.code-conductor/plugins/logs/<id>/backend.log` (`backendLogPaths`, `src/plugins/backendLog.ts`), never a pipe: a backend that outlives the cc that started it keeps a valid stdout/stderr, and its output survives restarts. `readyWhen` is matched against this run's output in that file. Details: [runtime.md → Backend output and exit history](runtime.md#backend-output-and-exit-history).
 - `CONDUCTOR_URL` — `http://127.0.0.1:<conductor-port>`.
-- `CONDUCTOR_MCP_URL` — `$CONDUCTOR_URL/mcp`: cc's MCP server, anonymous, JSON by default — call any core tool by JSON-RPC or the REST alias (`POST $CONDUCTOR_MCP_URL/tools/<name>`); contract in [mcp-applications.md](../mcp-applications.md). Set together with `CONDUCTOR_URL`; never inherited from the conductor's own env.
+- `CONDUCTOR_MCP_URL` — `$CONDUCTOR_URL/mcp`: cc's MCP server, anonymous, JSON by default — call any core tool by JSON-RPC or the REST alias (`POST $CONDUCTOR_MCP_URL/tools/<name>`); contract in [mcp-applications.md](../mcp-applications.md); a prompt your plugin composes names it ([Sending as a plugin](../mcp-applications.md#sending-as-a-plugin)). Set together with `CONDUCTOR_URL`; never inherited from the conductor's own env.
 - `PROJECTS_ROOT` — the conductor's *resolved* projects root, injected explicitly, so it carries the default even when the conductor's own env never set the var.
 - `CONDUCTOR_PROJECT_DIR` — the conductor's own running checkout dir, holding its `server.ts`/`package.json`; may be outside `PROJECTS_ROOT`.
 - `CONDUCTOR_PLUGIN_DATA_DIR` — the plugin's own data dir, `<PROJECTS_ROOT>/.code-conductor/plugins/data/<id>` (`pluginDataDir`, `src/plugins/store.ts`).

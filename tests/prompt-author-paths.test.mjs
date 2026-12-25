@@ -2,8 +2,8 @@
 // `{t:'prompt'}` frame (composer, plan card, question card) writes `human`, every
 // conductor MCP send writes `conductor`, and a hand-spawned session gets neither
 // — no marker block on its stdin, no `author` on its echo. A plugin's message is
-// marked on every session, `plugin:<id>` for its backend's send. The marker is
-// persisted with the line, so a retired worker's transcript still says who wrote
+// marked on every session, `plugin:<id>` for its backend's send and
+// `plugin-page:<id>` for its page's. The marker is persisted with the line, so a retired worker's transcript still says who wrote
 // each prompt.
 //
 // See ./promptAuthorCase.mjs for the suite.
@@ -17,8 +17,8 @@ import { localPlace } from '../src/projects.ts';
 import { buildApprovePrompt } from '../shared/planApproval.ts';
 import { formatUserQuestionAnswers } from '../shared/userQuestionAnswers.ts';
 import {
-  HUMAN_MARK, CONDUCTOR_MARK, PLUGIN_MARK, createProject, spawnConductor, spawnWorker, spawnHand,
-  wsPrompt, pluginPrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith,
+  HUMAN_MARK, CONDUCTOR_MARK, PLUGIN_MARK, PLUGIN_PAGE_MARK, createProject, spawnConductor, spawnWorker, spawnHand,
+  wsPrompt, wsPromptAck, pluginPrompt, pagePrompt, stdinUserLines, textBlocks, lastText, lineWith, echoWith,
 } from './promptAuthorCase.mjs';
 
 let instances, home;
@@ -184,6 +184,29 @@ test('send_prompt with `plugin` is written plugin:<id>, into a hand-spawned sess
     await turn(sid, () => pluginPrompt(sid, 'you have mail', 'code-inbox'));
     await assertPluginMarked(sid, file, 'you have mail', PLUGIN_MARK('code-inbox'), 'plugin:code-inbox');
   }
+});
+
+test('a prompt frame with `plugin` is written plugin-page:<id>, into a hand-spawned session and a worker alike', async () => {
+  const { w, wFile } = await conducted();
+  const hFile = stdinFile();
+  const h = await spawnHand('p', hFile);
+  for (const [sid, file] of [[h, hFile], [w, wFile]]) {
+    await turn(sid, () => pagePrompt(sid, 'the review is in', 'code-review'));
+    await assertPluginMarked(sid, file, 'the review is in', PLUGIN_PAGE_MARK('code-review'), 'plugin-page:code-review');
+  }
+});
+
+test('a prompt frame whose `plugin` is no plugin id is refused and sends nothing', async () => {
+  await createProject('p');
+  const file = stdinFile();
+  const h = await spawnHand('p', file);
+  for (const plugin of ['', 'Not A Slug', 'a,b', 'x]]', 7, null, ['code-review']]) {
+    const ack = await wsPromptAck(h, 'never sent', { plugin });
+    assert.equal(ack.ok, false, JSON.stringify(plugin));
+    assert.match(ack.error, /plugin/);
+  }
+  await turn(h, () => wsPrompt(h, 'sent after'));
+  assert.deepEqual((await stdinUserLines(file)).map(textBlocks), [['sent after']]);
 });
 
 test('the event log names the system as the actor of a turn a plugin started, also when a session made the call', async (t) => {

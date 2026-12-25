@@ -81,10 +81,10 @@ function wsClient(url) {
   });
 }
 
-async function wsPrompt(inst, text) {
+async function wsPrompt(inst, text, fields = {}) {
   const c = await wsClient(ctx.wsUrl);
   try {
-    c.send({ t: 'prompt', id: inst.id, text, reqId: 'r1' });
+    c.send({ t: 'prompt', id: inst.id, text, reqId: 'r1', ...fields });
     await c.wait(m => m.t === 'ack' || m.reqId === 'r1');
   } finally { await c.close(); }
 }
@@ -227,6 +227,23 @@ test('does NOT clear: a plugin backend\'s send_prompt, for each kind of ask', as
       assert.deepEqual(ask(inst), want, 'premise: the turn ended asking');
       await fromPluginBackend(inst, 'you have mail');
       assert.deepEqual(ask(inst), want);
+    });
+  }
+});
+
+test('clears: a prompt frame from a plugin\'s page, for each kind of ask', async (t) => {
+  for (const [label, scenario, want] of [
+    ['text ask', TEXT_ASK, ['question', 'text']],
+    ['tool question', Q_STREAM, ['question', 'tool']],
+    ['plan', PLAN_STREAM, ['plan', 'tool']],
+  ]) {
+    await t.test(label, async () => {
+      const inst = await spawnHand(scenario);
+      await turn(inst, 'go');
+      assert.deepEqual(ask(inst), want, 'premise: the turn ended asking');
+      await wsPrompt(inst, 'the review is in', { plugin: 'code-review' });
+      assert.equal(inst.ringSnapshot().findLast(e => e.kind === 'user_echo').author, 'plugin-page:code-review', 'premise: marked');
+      assert.deepEqual(ask(inst), [null, null]);
     });
   }
 });

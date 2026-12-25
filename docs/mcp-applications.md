@@ -120,7 +120,14 @@ How JSON format differs from text:
 
 ## Sending as a plugin
 
-A prompt that a plugin composes is the plugin's, even when the user triggered it and even when it carries the user's review. A plugin backend says so with `send_prompt`'s `plugin`:
+A prompt that a plugin composes is the plugin's, even when the user triggered it and even when it carries the user's review. The entrance it uses decides what happens to a question or plan waiting for the user:
+
+| Entrance | Recorded as | A waiting question or plan |
+|---|---|---|
+| Backend: `send_prompt` with `plugin` | `plugin:<id>` | stays open; the session stays under Waiting until the user writes to it |
+| Page: `ccBridge.sendPrompt` ([plugin-ui.md](plugin-ui.md)) | `plugin-page:<id>`, the id of the page's own plugin | counts as answered |
+
+So send what the user decided on your page through `ccBridge.sendPrompt`, and what your plugin reports by itself through the backend. The backend's call:
 
 ```
 POST $CONDUCTOR_MCP_URL/tools/send_prompt
@@ -130,12 +137,12 @@ content-type: application/json
 ```
 
 - **The user's own, so sent without `plugin`:** a message the user typed as a message and sent, and an answer or approval the user gave through the plugin (`answer_question`, `approve_plan`, `reject_plan`).
-- **Effect.** The message is recorded as `plugin:<id>` on any session ([protocol/subprocess.md](protocol/subprocess.md) → The author marker). The chat names the plugin, the message never pins in the sticky header, a mid-turn note names the plugin instead of the user, and the event log's `turn` row has the actor `system`.
+- **Effect, for both.** The message is recorded on any session ([protocol/subprocess.md](protocol/subprocess.md) → The author marker). The chat names the plugin, the message never pins in the sticky header, a mid-turn note names the plugin instead of the user, and the event log's `turn` row has the actor `system`.
 - **A worker's conductor is told.** Its next wake about the session names the plugin and quotes the message, and its next send returns it in `pluginPrompts` ([protocol/mcp.md](protocol/mcp.md) → The outside-prompts notice).
-- **A question or plan waiting for the user stays open**, and the session stays under Waiting until the user writes to it. Without `plugin` a send ends the waiting.
+- A `send_prompt` without `plugin` ends the waiting.
 - **The mark is a label, not protection.** `plugin` must have the shape of a plugin id (`SLUG_RE`, at most `SLUG_MAX` characters, `src/identifiers.ts`), else `ARGS_INVALID` (HTTP 400). Nothing checks that such a plugin exists.
 - **Refusals** are the tool's usual ones, at HTTP 200 with `{ok:false, code, reason}` (`SESSION_NOT_LIVE`, `OVERAGE_STOPPED_UNARMED`, …): check `ok`, not only the status.
-- **Queued sends.** Under the overage lockout the message waits in the session's queue, and the result says `status:"idle"` where a delivered send says `"turn"`. Behind a block-edge stop, on a model that takes no mid-turn message, the wait is not visible in the result. Either way it stays the plugin's; joined with a message of the user's, the whole is the user's.
+- **Queued sends.** Under the overage lockout the message waits in the session's queue, and the result says `status:"idle"` where a delivered send says `"turn"`. Behind a block-edge stop, on a model that takes no mid-turn message, the wait is not visible in the result. Either way it stays the plugin's; joined with a message of the user's, the whole is the user's, and a backend's joined with a page's counts as a page's.
 - A text starting with `/` reaches the model as text, never as a command: the marker makes the line a multi-block one.
 
 ## Chaining calls

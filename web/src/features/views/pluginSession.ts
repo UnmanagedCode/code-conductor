@@ -72,7 +72,7 @@ export async function deliverPrompt(inst: Instance, body: PromptBody): Promise<S
   }
 }
 
-async function handleCall(d: { type: string; id: string; sessionId?: unknown; text?: unknown; title?: unknown; data?: unknown }): Promise<{ ok: true; live?: boolean } | { ok: false; code: string }> {
+async function handleCall(d: { type: string; id: string; sessionId?: unknown; text?: unknown; title?: unknown; data?: unknown }, pluginId: string): Promise<{ ok: true; live?: boolean } | { ok: false; code: string }> {
   if (d.type === 'setChip' || d.type === 'clearChip') return handleChipCall(d);
   const sendingText = d.type === 'sendPrompt';
   if (typeof d.sessionId !== 'string' || !d.sessionId) return { ok: false, code: 'INVALID_ARGUMENT' };
@@ -89,7 +89,7 @@ async function handleCall(d: { type: string; id: string; sessionId?: unknown; te
     return { ok: true, live: true };
   }
   if ('ended' in found) return { ok: false, code: 'SESSION_NOT_LIVE' };
-  return deliverPrompt(found.inst, { text: (d.text as string).trim() });
+  return deliverPrompt(found.inst, { text: (d.text as string).trim(), plugin: pluginId });
 }
 
 /** Registers the bridge handler and broadcasts the active session on change; the returned function undoes both. */
@@ -104,9 +104,9 @@ export function startPluginSessionBridge(): () => void {
   });
   pluginFrames.setBridgeHandler({
     ready: (reply: Reply) => reply(sessionMsg(activeSessionPayload())),
-    call: (d, reply: Reply) => {
+    call: (d, reply: Reply, pluginId) => {
       // Exactly one reply per received call: an unexpected throw is HOST_ERROR.
-      handleCall(d)
+      handleCall(d, pluginId)
         .catch((e): { ok: false; code: string } => {
           console.error('plugin bridge call failed', e);
           return { ok: false, code: 'HOST_ERROR' };
