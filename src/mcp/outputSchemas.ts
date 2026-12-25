@@ -162,6 +162,7 @@ const LIST_ONLY_TYPES: Record<string, Schema> = {
   awaitingWake: bool,
   playbook: nullable(str),
   stage: nullable(str),
+  agentName: { ...nullable(str), description: "The session's SendMessage address, as ListAgents names it; null when none was confirmed." },
 };
 function keyed(keys: readonly string[], types: Record<string, Schema>, what: string): Record<string, Schema> {
   const extra = Object.keys(types).filter(k => !keys.includes(k));

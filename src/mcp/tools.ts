@@ -184,6 +184,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         '`rotationReason` says whether the session\'s context was last reset by its own ' +
         '`renew_session` or by a prune, and `lastRotatedAt` when — a quiet worker that just ' +
         'rotated has a fresh context, not a stalled one. `segmentCount` is how many times over. ' +
+        '`agentName` is a live session\'s `SendMessage` address: the name `ListAgents` prints before its `[ref]`. A prune or resume changes it. Null means none was confirmed; do not guess one. ' +
         '`rootSessionId` is the sessionId of the conductor at the root of a live worker\'s spawn chain; ' +
         '`parentSessionId` is the session that spawned or last resumed it — for a section lead\'s worker, the ' +
         'section lead — and still names that session after it exits. Both are null for a hand-spawned ' +

@@ -65,6 +65,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 ## [store.md](components/store.md) — project and session stores, conventions
 
 - [`src/claudeConfigDir.ts`](components/store.md#srcclaudeconfigdirts)
+- [`src/cliSessionRegistry.ts`](components/store.md#srcclisessionregistryts)
 - [`src/projects.ts`](components/store.md#srcprojectsts)
 - [`src/awaitingUser.ts`](components/store.md#srcawaitinguserts)
 - [`src/questionAnswerStamp.ts`](components/store.md#srcquestionanswerstampts)

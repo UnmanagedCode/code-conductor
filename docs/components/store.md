@@ -6,6 +6,16 @@ Project resolution, the session store, the conductor and conventions modules, an
 
 `claudeConfigDir()`, the CLI's config-dir lookup (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Builtins-only leaf: imported by cc's readers of the CLI's state and by the e2e harness (`web/e2e/harness/`), which must not load the rest of `src/`.
 
+## `src/cliSessionRegistry.ts`
+
+The only reader of the CLI's `<claudeConfigDir()>/sessions/` directory, one `<pid>.json` per CLI process. `readAgentNames(sessions)` maps instance id → the session's `SendMessage` address. A wrong name sends a message to the wrong session, so no entry is the answer to every doubt.
+
+- **Match** — all of: the file is named for a running (not zombie) pid that is cc's recorded pid or a descendant of it (so a wrapped CLI is found); `procStart` equals that pid's `/proc/<pid>/stat` start time (a reused pid, or another pid namespace's file, fails); `sessionId` equals the instance's `backingSessionId`; `messagingSocketPath` and `name` are non-empty strings, `name` without control characters. The body's `pid` must equal the file name's.
+- **Several matches** — the one nearest cc's pid; a tie names nothing.
+- **No entry** — no `/proc/<pid>/stat` (macOS, Windows); a remote-backed session, whose file has no `messagingSocketPath`; a missing directory, an unreadable one (one `console.warn`), or a bad file.
+- **The name belongs to the process**, not the session: a restart gets a new one.
+- **Never open the `<pid>.<hash>.key` files** there: they are secrets. Only `<pid>.json` files of processes under a wanted pid are opened.
+
 ## `src/projects.ts`
 
 FS ops on `<projectsRoot>/`; the store-root helpers (`projectsRoot`, `orchStoreRoot`, `projectStoreDir`, `localWorktreesRoot`, `pluginsRoot`), the record reader (`readProjectRecord`, `validateName`, the record types), the registry and project lifecycle (both below) live in `src/storeRoot.ts`, `src/projectRecord.ts`, `src/projectRegistry.ts` and `src/projectLifecycle.ts`, which `projects.ts` re-exports, while `projects.ts` owns transcript-path resolution (`claudeProjectsRoot`, `remoteConfigDir`, `transcriptRoot`, `encodeCwd`) and session listing and location.

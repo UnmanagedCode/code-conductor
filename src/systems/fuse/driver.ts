@@ -20,6 +20,8 @@ export interface ProcStat {
   starttime: string;
   // field 3.
   state: string;
+  // field 4.
+  ppid: number;
 }
 
 // `not-mounted`: `root` is not attached on `minor`, so the minor is not
@@ -86,7 +88,7 @@ export function parseProcStat(raw: string): ProcStat | null {
   const rest = raw.slice(close + 2).split(' ');
   // rest[0] is field 3 (state); field 22 is rest[19].
   if (rest.length < 20) return null;
-  return { state: rest[0], starttime: rest[19] };
+  return { state: rest[0], ppid: Number(rest[1]), starttime: rest[19] };
 }
 
 function run(cmd: string, args: string[], timeoutMs: number): Promise<boolean> {
@@ -126,7 +128,12 @@ export function capture(cmd: string, args: string[], timeoutMs: number): Promise
 // shutdown-before-exit path (shutdownForResumeSync) is and cannot be otherwise,
 // and it still may not signal a pid it has not re-verified.
 export function procStartSync(pid: number): string | null {
-  try { return parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8'))?.starttime ?? null; }
+  return procStatSync(pid)?.starttime ?? null;
+}
+
+// The parsed stat of a pid, or null when it cannot be read.
+export function procStatSync(pid: number): ProcStat | null {
+  try { return parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8')); }
   catch { return null; }
 }
 

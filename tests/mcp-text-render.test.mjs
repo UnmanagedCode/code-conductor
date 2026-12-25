@@ -361,6 +361,7 @@ const INSTANCE = {
   awaitingWake: true,
   playbook: 'solo',
   stage: 'implement',
+  agentName: 'conduct-06',
 };
 
 // One SessionGroup in the shape renderSessions takes (src/mcp/readRenderers.ts).
@@ -388,12 +389,17 @@ describe('renderSessions — live rows', () => {
       '        status idle   display running   agents 2   jobs 0   queued 0   awaiting-wake yes',
       '        project code-conductor   worktree code-conductor_worktree_dcd22e',
       '        cwd /w/cc-projects/code-conductor_worktree_dcd22e',
+      '        agentName conduct-06',
       '        mode code   effort high   thinking adaptive   model claude/claude-opus-5',
       '        context 84213 / 1000000 (8%)',
       '        playbook solo / implement',
       '        title Recon read tools plain-text rendering',
       '        last 2026-08-06 07:23Z',
     ].join('\n'));
+  });
+
+  test('a row with no confirmed agentName renders a dash', () => {
+    assert.match(liveOnly([{ ...INSTANCE, agentName: null }]), /^ {8}agentName —$/m);
   });
 
   test('every deviating field surfaces on the flags line', () => {
@@ -488,6 +494,7 @@ describe('renderSessions — inactive rows, grouping and archived', () => {
       '        status idle   display running   agents 2   jobs 0   queued 0   awaiting-wake yes',
       '        project code-conductor   worktree code-conductor_worktree_dcd22e',
       '        cwd /w/cc-projects/code-conductor_worktree_dcd22e',
+      '        agentName conduct-06',
       '        mode code   effort high   thinking adaptive   model claude/claude-opus-5',
       '        context 84213 / 1000000 (8%)',
       '        playbook solo / implement',
@@ -637,6 +644,7 @@ describe('renderSession (describe_session)', () => {
       '    status idle   display running   agents 2   jobs 0   queued 0   awaiting-wake yes',
       '    project code-conductor   worktree code-conductor_worktree_dcd22e',
       '    cwd /w/cc-projects/code-conductor_worktree_dcd22e',
+      '    agentName conduct-06',
       '    mode code   effort high   thinking adaptive   model claude/claude-opus-5',
       '    context 84213 / 1000000 (8%)',
       '    playbook solo / implement',
