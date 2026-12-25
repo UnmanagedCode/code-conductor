@@ -46,13 +46,15 @@ export function stripAuthorMarker(text: string): string {
 // overage queue's combined resume) is the human's if any part was: quoted back,
 // the conductor still recognises its own words in it. It is a plugin's only when
 // every part is; it then names each plugin once, and is a page's when any part is.
+// Beside anyone else's part a page's counts as the human's, so that a conductor is
+// told of it.
 export function combineAuthors(authors: ReadonlyArray<PromptAuthor | undefined>): PromptAuthor | undefined {
   if (authors.includes('human')) return 'human';
-  if (authors.includes('conductor')) return 'conductor';
   const ids = authors.map(pluginAuthor);
-  if (!ids.length || ids.includes(null)) return undefined;
+  const page = authors.some(isPluginPageAuthor);
+  if (!ids.length || ids.includes(null)) return page ? 'human' : authors.includes('conductor') ? 'conductor' : undefined;
   const all = [...new Set(ids.flatMap(id => id!.split(',')))].join(',');
-  return authors.some(isPluginPageAuthor) ? `plugin-page:${all}` : `plugin:${all}`;
+  return page ? `plugin-page:${all}` : `plugin:${all}`;
 }
 
 // A prompt into a worker that its conductor did not send: the user's (`plugin`

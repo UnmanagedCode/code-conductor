@@ -13,9 +13,11 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { waitFor, instForSession, driveTurn } from './helpers.mjs';
 import { setupIdleWake, callTool, findInterruptedStubFor } from './idleWakeCase.mjs';
+import { HUMAN_PROMPT_QUOTE_MAX_CHARS } from '../src/promptAuthor.ts';
 import { parseWakeCallback, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import {
   HUMAN_NOTICE_LEAD, PLUGIN_NOTICE, createProject, spawnConductor, spawnWorker, spawnHand, wsPrompt, pluginPrompt, pagePrompt, wakesFor,
+  openFlaggedTurn, blockStop, throughOverage, echoesOf,
 } from './promptAuthorCase.mjs';
 
 let instances;
@@ -236,4 +238,55 @@ test('no armed wake: a turn a plugin prompted keeps nothing to report', async ()
   wInst.persistent = true;
   await driveTurn(instances, w, () => pluginPrompt(w, 'nobody is watching'));
   assert.deepEqual(instances.pendingOutsidePrompts(wInst.id), {});
+});
+
+test('a page\'s message joined with the conductor\'s send is told to the conductor under the user\'s notice', async () => {
+  const { c, w, wInst } = await conducted();
+  await openFlaggedTurn(w, c);
+  await callTool('send_prompt', { sessionId: w, text: 'conductor parked steer' }, { caller: c });
+  await pagePrompt(w, 'the review is in');
+  blockStop(wInst);
+  const summary = summaryOf(await waitFor(() => completions(c, w).find(ev => ev.text.includes('the review is in'))));
+  assert.ok(summary.startsWith(HUMAN_NOTICE_LEAD), summary);
+  assert.ok(!summary.includes(PLUGIN_NOTICE), summary);
+});
+
+// The resume text of a section lead with both extra clauses is longer than one quote may be.
+test('after a usage limit the notice quotes what each plugin wrote, not cc\'s resume text', async () => {
+  const { c, w, wInst } = await conducted();
+  wInst._overageDroppedCallbacks = true;
+  wInst._overageUnarmedWorkers = true;
+  await throughOverage(wInst, async () => {
+    await pluginPrompt(w, 'queued mail', 'code-inbox');
+    await pagePrompt(w, 'queued review', 'code-review');
+  });
+  const summary = summaryOf(await nthCompletion(c, w, 0));
+  assert.ok(echoesOf(w).at(-1).text.indexOf('queued mail') > HUMAN_PROMPT_QUOTE_MAX_CHARS, 'premise: a quote of the whole would cut the message away');
+  assert.ok(summary.startsWith(`${PLUGIN_NOTICE}\nFrom code-inbox:\n> queued mail\nFrom code-review:\n> queued review\n${finished(w)}`), summary);
+});
+
+test('after a usage limit a page\'s message queued beside the conductor\'s is still quoted in full', async () => {
+  const { c, w, wInst } = await conducted();
+  await throughOverage(wInst, async () => {
+    await callTool('send_prompt', { sessionId: w, text: 'queued brief' }, { caller: c });
+    await pagePrompt(w, 'queued review', 'code-review');
+  });
+  const summary = summaryOf(await nthCompletion(c, w, 0));
+  assert.ok(summary.startsWith(HUMAN_NOTICE_LEAD), summary);
+  assert.ok(summary.includes(`\n${PLUGIN_NOTICE}\nFrom code-review:\n> queued review\n${finished(w)}`), summary);
+});
+
+test('a backend\'s message joined with the conductor\'s send is not told, parked or queued', async () => {
+  const { c, w, wInst } = await conducted();
+  await throughOverage(wInst, async () => {
+    await callTool('send_prompt', { sessionId: w, text: 'queued brief' }, { caller: c });
+    await pluginPrompt(w, 'queued mail');
+  });
+  assert.ok(summaryOf(await nthCompletion(c, w, 0)).startsWith(finished(w)));
+  await waitFor(() => instForSession(instances, c).status === 'idle' && wInst.status === 'idle');
+  await openFlaggedTurn(w, c);
+  await callTool('send_prompt', { sessionId: w, text: 'parked brief' }, { caller: c });
+  await pluginPrompt(w, 'parked mail');
+  blockStop(wInst);
+  assert.ok(summaryOf(await nthCompletion(c, w, 1)).startsWith(finished(w)));
 });

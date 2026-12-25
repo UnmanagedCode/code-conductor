@@ -94,6 +94,8 @@ const JOINED_LINES = [
   ['a wake callback beside a plugin\'s text', [text('[[cc:wake-callback]]done'), text('mail'), text(PLUGIN_MARK('code-inbox'))], undefined],
   ['a marked user text before a plugin\'s', [text('yes'), text(HUMAN_MARK), text('mail'), text(PLUGIN_MARK('code-inbox'))], 'human'],
   ['a marked conductor text after a plugin\'s', [text('mail'), text(PLUGIN_MARK('code-inbox')), text('brief'), text(CONDUCTOR_MARK)], 'conductor'],
+  ['a marked conductor text after a page\'s', [text('round'), text(PLUGIN_PAGE_MARK('code-review')), text('brief'), text(CONDUCTOR_MARK)], 'human'],
+  ['a marked conductor text before a page\'s', [text('brief'), text(CONDUCTOR_MARK), text('round'), text(PLUGIN_PAGE_MARK('code-review'))], 'human'],
 ];
 for (const [label, blocks, author] of JOINED_LINES) {
   test(`a line joining ${label} is never the plugin's`, () => {

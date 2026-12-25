@@ -842,7 +842,7 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
       for (const a of attachments) echoAttachments.push(a);
     }
   }
-  if (!author && !unmarked && !open) author = combineAuthors(plugins) ?? null;
+  if (author || (!unmarked && !open)) author = combineAuthors([...(author ? [author] : []), ...plugins]) ?? null;
   if (echoTexts.length || echoAttachments.length) {
     out.push({
       kind: 'user_echo',

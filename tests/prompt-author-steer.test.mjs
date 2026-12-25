@@ -1,18 +1,21 @@
 // Authorship across a mid-turn steer and a coalesced delivery. A steer carries
 // its own sender's author. A coalesced send — parked steers flushed after a
 // block-edge stop, or the overage queue's combined resume — is ONE CLI line and
-// carries ONE marker: human if any part is the human's, else conductor if any
-// part is the conductor's, else the plugins' that wrote it, all of them named.
+// carries ONE marker: human if any part is the human's, or a plugin page's beside
+// someone else's; else conductor if any part is the conductor's; else the plugins'
+// that wrote it, all of them named. The overage resume opens with cc's own text, so
+// it is never a plugin's: its list names the plugin of each queued message.
 //
 // See ./promptAuthorCase.mjs for the suite.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { waitFor, instForSession, driveTurn } from './helpers.mjs';
+import { waitFor, instForSession } from './helpers.mjs';
 import { setupIdleWake, callTool, unwrap } from './idleWakeCase.mjs';
 import { MID_TURN_NOTE, POST_STOP_STEER_NOTE } from '../src/instances.ts';
 import { combineAuthors } from '../src/promptAuthor.ts';
+import { QUEUED_SECTION_LEAD } from '../shared/injectedTurns.ts';
 import { isMidTurnNoteContent } from '../src/promptRecords.ts';
 import {
   HUMAN_MARK, CONDUCTOR_MARK, PLUGIN_MARK, PLUGIN_PAGE_MARK, createProject, spawnConductor, spawnWorker, spawnHand,
@@ -100,7 +103,9 @@ const JOINED = [
   ['a backend and a page', ['plugin:a', 'plugin-page:b'], 'plugin-page:a,b'],
   ['an already joined author', ['plugin-page:a,b', 'plugin:b', 'plugin:c'], 'plugin-page:a,b,c'],
   ['a plugin and the user', ['plugin:a', 'human'], 'human'],
-  ['a plugin and the conductor', ['conductor', 'plugin-page:a'], 'conductor'],
+  ['a backend and the conductor', ['conductor', 'plugin:a'], 'conductor'],
+  ['a page and the conductor', ['conductor', 'plugin-page:a'], 'human'],
+  ['a page, a backend and the conductor', ['plugin:b', 'conductor', 'plugin-page:a'], 'human'],
   ['a plugin and an unknown sender', ['plugin:a', undefined], undefined],
   ['nobody known', [undefined], undefined],
 ];
@@ -158,14 +163,38 @@ test('hand-spawned: a plugin\'s parked steer flushed with the user\'s is written
   assert.equal('author' in echoWith(h, 'human parked steer'), false);
 });
 
-test('the overage queue: a plugin\'s message is announced and delivered as the plugin\'s', async () => {
+// What stands on the CLI line of the overage resume that lists `needle`, split at the list.
+async function resumeLine(file, needle) {
+  const blocks = textBlocks(await waitFor(async () => lineWith(await stdinUserLines(file), needle)));
+  return { blocks, items: blocks[0].slice(blocks[0].indexOf(QUEUED_SECTION_LEAD)).split('\n').slice(1) };
+}
+
+test('the overage queue: a plugin\'s message is announced as the plugin\'s, and listed under its name in a resume no plugin wrote', async () => {
   const { w, wFile, wInst } = await conducted();
-  await throughOverage(wInst, () => pluginPrompt(w, 'queued mail'));
-  const queued = wInst.ringSnapshot().find(e => e.kind === 'overage_message_queued');
-  assert.equal(queued.data.author, 'plugin:code-inbox');
-  const line = await waitFor(async () => lineWith(await stdinUserLines(wFile), 'queued mail'));
-  assert.equal(lastText(line), PLUGIN_MARK('code-inbox'));
-  assert.equal(echoWith(w, 'queued mail').author, 'plugin:code-inbox');
+  await throughOverage(wInst, async () => {
+    await pluginPrompt(w, 'queued mail', 'code-inbox');
+    await pagePrompt(w, 'queued review', 'code-review');
+  });
+  assert.deepEqual(wInst.ringSnapshot().filter(e => e.kind === 'overage_message_queued').map(e => e.data.author),
+    ['plugin:code-inbox', 'plugin-page:code-review']);
+  const { blocks, items } = await resumeLine(wFile, 'queued mail');
+  assert.equal(blocks.length, 1, 'no author marker');
+  assert.match(items[0], /^1\. \[.+\] From plugin code-inbox: queued mail$/);
+  assert.match(items[1], /^2\. \[.+\] From plugin code-review: queued review$/);
+  assert.equal('author' in echoWith(w, 'queued mail'), false);
+});
+
+test('the overage queue: beside the user\'s and the conductor\'s messages only the plugin\'s is named', async () => {
+  const { c, w, wFile, wInst } = await conducted();
+  await throughOverage(wInst, async () => {
+    await callTool('send_prompt', { sessionId: w, text: 'queued brief' }, { caller: c });
+    await pluginPrompt(w, 'queued mail', 'code-inbox');
+    await wsPrompt(w, 'queued human words');
+  });
+  const { blocks, items } = await resumeLine(wFile, 'queued mail');
+  assert.equal(blocks.at(-1), HUMAN_MARK);
+  assert.deepEqual(items.map(l => l.replace(/^\d+\. \[.+?\] /, '')),
+    ['queued brief', 'From plugin code-inbox: queued mail', 'queued human words']);
 });
 
 test('the overage queue: the announcement of the user\'s own message names no author', async () => {
@@ -189,20 +218,11 @@ test('a backend\'s and a page\'s parked steers flush as one line written as a pa
   assert.equal(echoWith(fx.w, 'parked review').author, PAGE_AND_BACKEND);
 });
 
-test('the overage queue: a backend\'s and a page\'s messages joined end a waiting question', async () => {
-  await createProject('p');
-  const file = stdinFile();
-  const h = await spawnHand('p', file);
-  const inst = instForSession(instances, h);
-  await driveTurn(instances, h, () => wsPrompt(h, 'ASKTURN'));
-  assert.equal(inst.summary().awaitingUser, 'question', 'premise: waiting');
-  await throughOverage(inst, async () => {
-    await pluginPrompt(h, 'queued mail', 'code-inbox');
-    await pagePrompt(h, 'queued review', 'code-review');
-    assert.equal(inst.summary().awaitingUser, 'question', 'premise: queued, not yet delivered');
-  });
-  const line = await waitFor(async () => lineWith(await stdinUserLines(file), 'queued review'));
-  assert.equal(lastText(line), PLUGIN_PAGE_MARK('code-inbox,code-review'));
-  assert.equal(echoWith(h, 'queued review').author, PAGE_AND_BACKEND);
-  assert.equal(inst.summary().awaitingUser, null);
+test('a page\'s parked steer flushed with the conductor\'s is written human', async () => {
+  const fx = await flaggedOpenTurn();
+  await callTool('send_prompt', { sessionId: fx.w, text: 'conductor parked steer' }, { caller: fx.c });
+  await pagePrompt(fx.w, 'parked review');
+  const line = await flushedLine(fx);
+  assert.ok(textBlocks(line).some(t => t.includes('conductor parked steer') && t.includes('parked review')), 'both rode one line');
+  assert.equal(lastText(line), HUMAN_MARK);
 });

@@ -138,11 +138,13 @@ content-type: application/json
 
 - **The user's own, so sent without `plugin`:** a message the user typed as a message and sent, and an answer or approval the user gave through the plugin (`answer_question`, `approve_plan`, `reject_plan`).
 - **Effect, for both.** The message is recorded on any session ([protocol/subprocess.md](protocol/subprocess.md) → The author marker). The chat names the plugin, the message never pins in the sticky header, a mid-turn note names the plugin instead of the user, and the event log's `turn` row has the actor `system`.
-- **A worker's conductor is told.** Its next wake about the session names the plugin and quotes the message, and its next send returns it in `pluginPrompts` ([protocol/mcp.md](protocol/mcp.md) → The outside-prompts notice).
+- **A worker's conductor is told.** Its next wake about the session names the plugin and quotes the message, and its next send returns it in `pluginPrompts` ([protocol/mcp.md](protocol/mcp.md) → The outside-prompts notice). One case is silent: a backend's message that cc joins into one line with a send of the conductor's own counts as the conductor's.
 - A `send_prompt` without `plugin` ends the waiting.
 - **The mark is a label, not protection.** `plugin` must have the shape of a plugin id (`SLUG_RE`, at most `SLUG_MAX` characters, `src/identifiers.ts`), else `ARGS_INVALID` (HTTP 400). Nothing checks that such a plugin exists.
 - **Refusals** are the tool's usual ones, at HTTP 200 with `{ok:false, code, reason}` (`SESSION_NOT_LIVE`, `OVERAGE_STOPPED_UNARMED`, …): check `ok`, not only the status.
-- **Queued sends.** Under the overage lockout the message waits in the session's queue, and the result says `status:"idle"` where a delivered send says `"turn"`. Behind a block-edge stop, on a model that takes no mid-turn message, the wait is not visible in the result. Either way it stays the plugin's; joined with a message of the user's, the whole is the user's, and a backend's joined with a page's counts as a page's.
+- **Queued sends.** Under the overage lockout the message waits in the session's queue, and the result says `status:"idle"` where a delivered send says `"turn"`. Behind a block-edge stop, on a model that takes no mid-turn message, the wait is not visible in the result. cc joins the messages that waited into one line:
+  - Behind a block-edge stop, plugins' messages alone stay the plugins', and count as a page's if one is. Joined with a message of the user's, the whole is the user's; with a send of the conductor's, a page's makes the whole the user's and a backend's leaves it the conductor's.
+  - After the lockout the line opens with cc's own resume text, so it is never a plugin's: its list names each plugin (`From plugin <id>: …`), and it ends a waiting question or plan, a backend's message included.
 - A text starting with `/` reaches the model as text, never as a command: the marker makes the line a multi-block one.
 
 ## Chaining calls

@@ -363,10 +363,12 @@ export class IdleSubscriptionHub {
     if (ev?.kind === 'user_echo' && !ev.parentToolUseId) {
       const plugin = pluginAuthor(ev.author);
       if (plugin !== null || ev.author === 'human') {
-        const prompts = this._outsidePrompts.get(id) ?? [];
-        prompts.push({ text: ev.text, plugin });
-        this._outsidePrompts.set(id, prompts);
+        this._addOutsidePrompts(id, [{ text: ev.text, plugin }]);
       }
+    }
+    // An overage resume's echo is cc's text; its plugins' messages come beside it.
+    if (ev?.kind === 'system' && ev.subtype === 'auto_resume') {
+      this._addOutsidePrompts(id, (ev.data as { pluginPrompts?: OutsidePrompt[] }).pluginPrompts ?? []);
     }
     if (ev?.kind === 'turn_end') {
       this._armParkBackstop(id);
@@ -1400,6 +1402,11 @@ export class IdleSubscriptionHub {
   _isWaitingOn(targetInstanceId: string, callerInstanceId: string): boolean {
     return (this.subscribers.get(targetInstanceId)?.has(callerInstanceId) ?? false)
       || (this._justConsumed.get(targetInstanceId)?.has(callerInstanceId) ?? false);
+  }
+
+  _addOutsidePrompts(targetInstanceId: string, prompts: OutsidePrompt[]): void {
+    if (!prompts.length) return;
+    this._outsidePrompts.set(targetInstanceId, [...this._outsidePrompts.get(targetInstanceId) ?? [], ...prompts]);
   }
 
   // Read AND delete a target's pending outside prompts — they belong to the wake
