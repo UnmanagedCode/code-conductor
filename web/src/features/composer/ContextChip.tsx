@@ -15,7 +15,9 @@ export const clipPreview = (data: string): string => (data.length > CHIP_PREVIEW
 export function ContextChip({ chip, sessionId }: { chip: ChipRow; sessionId: string }) {
   const [open, setOpen] = React.useState(false);
   // The title travels with the chip, so every client, and a reload, can tell a selection by it.
-  const label = chip.title === SELECTION_CHIP_TITLE ? clipPreview(chip.data.trim().replace(/\s+/g, ' ')) : chip.title;
+  const quoted = chip.title === SELECTION_CHIP_TITLE ? clipPreview(chip.data.trim().replace(/\s+/g, ' ')) : '';
+  // A selection of whitespace alone has no words to quote.
+  const label = quoted || chip.title;
   return (
     <div data-context-chip className="flex max-w-full min-w-0 items-center gap-1 rounded-lg border bg-muted/40 py-0.5 pr-0.5 pl-1.5 text-xs">
       <Tooltip open={open} onOpenChange={setOpen}>

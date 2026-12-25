@@ -243,6 +243,42 @@ describe('Refer to selection', () => {
     expect(button()).toHaveLength(1);
   });
 
+  // Invariant: on a touch-primary device a press leaves the draft's range and the selection alone, even with the box already focused.
+  it('moves neither caret nor selection on a touch-primary device when the box is already focused', async () => {
+    show();
+    await feed(text('m1', 0, 'focused words here'));
+    draft('half a question');
+    promptEl().focus();
+    promptEl().setSelectionRange(2, 6);
+    await selectWord(pane(), 'focused');
+    expect(document.activeElement, 'fixture check: the box is the active element').toBe(promptEl());
+    vi.spyOn(window, 'matchMedia').mockImplementation((q: string) => ({ matches: q === TOUCH_QUERY, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls)).toHaveLength(1);
+    expect([promptEl().selectionStart, promptEl().selectionEnd]).toEqual([2, 6]);
+    expect(sel().toString()).toBe('focused');
+  });
+
+  // Invariant: the button is placed by the selected text's lines, not by the box of an element the range encloses
+  // (here a table drag's measured text line and the next cell's taller box).
+  it('places by the text lines, not an enclosed element\'s box', async () => {
+    wrapperRect = { left: 0, top: 0, right: 1200, bottom: 900 };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    const textLine = { left: 446, top: 470, right: 700, bottom: 489 };
+    const cellBox = { left: 1099, top: 463, right: 1160, bottom: 516 };
+    vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+      const textOnly = this.startContainer === this.endContainer && this.startContainer.nodeType === Node.TEXT_NODE;
+      return (textOnly ? [textLine] : [textLine, cellBox]) as unknown as DOMRectList;
+    });
+    show();
+    await feed([...text('m1', 0, 'first cell'), ...text('m1', 1, 'next cell')]);
+    sel().setBaseAndExtent(textNode(pane(), 'first cell'), 0, textNode(pane(), 'next cell'), 4);
+    await settle();
+    expect([button()[0].style.left, button()[0].style.top]).toEqual(['446px', `${470 - REFER_GAP_PX - 32}px`]);
+  });
+
   // Invariant: the pointer that made the selection decides the side: below after a touch, above otherwise.
   it('places the button below a touch selection and above any other', async () => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);

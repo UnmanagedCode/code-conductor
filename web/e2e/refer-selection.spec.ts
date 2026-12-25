@@ -8,7 +8,7 @@ import { test, expect, type Cc } from './harness/fixtures.ts';
 import { FIXTURES } from './harness/boot.ts';
 import { spawnSession } from './harness/api.ts';
 import { next } from './flows/ui.ts';
-import { REFER_EDGE_MARGIN_PX, REFER_TOUCH_GAP_PX } from '../src/features/referSelection/placement.ts';
+import { REFER_EDGE_MARGIN_PX, REFER_GAP_PX, REFER_TOUCH_GAP_PX } from '../src/features/referSelection/placement.ts';
 
 test.use({ ccOptions: { server: 'refer-selection', scenario: path.join(FIXTURES, 'scenario-refer-selection.json') } });
 
@@ -17,11 +17,11 @@ type Box = { x: number; y: number; width: number; height: number };
 const referButton = (page: Page) => page.getByRole('button', { name: 'Refer to selection' });
 const pane = (page: Page) => page.locator('[data-conversation]');
 
-async function openReply(page: Page, cc: Cc): Promise<void> {
+async function openReply(page: Page, cc: Cc, prompt = 'say something long', ends = 'without covering the words'): Promise<void> {
   const { sessionId } = await spawnSession(cc, `e2e-refer-${test.info().project.name}`);
   await page.goto(`/#session=${sessionId}`);
-  await next.sendPrompt(page, 'say something long');
-  await expect(next.lastAssistantMessage(page)).toContainText('without covering the words');
+  await next.sendPrompt(page, prompt);
+  await expect(next.lastAssistantMessage(page)).toContainText(ends);
   await expect(next.turnEnded(page)).toBeVisible();
 }
 
@@ -57,6 +57,13 @@ async function dragWords(page: Page, from: number, to: number): Promise<void> {
   await page.mouse.down();
   await page.mouse.move(end.x, end.y, { steps: 5 });
   await page.mouse.up();
+}
+
+/** A screenshot kept in the test's output dir, to be looked at. */
+async function shot(page: Page, name: string): Promise<void> {
+  const path = test.info().outputPath(`${name}.png`);
+  await page.screenshot({ path });
+  await test.info().attach(name, { path, contentType: 'image/png' });
 }
 
 const selectedText = (page: Page) => page.evaluate(() => document.getSelection()!.toString());
@@ -327,23 +334,22 @@ test('the button is opaque in every state, light and dark', async ({ page, cc })
     expect(painted.opacity, `${state}: opacity`).toBe('1');
     return painted.rgba;
   };
-  const shot = async (name: string) => {
-    const path = test.info().outputPath(`${name}.png`);
-    await page.screenshot({ path });
-    await test.info().attach(name, { path, contentType: 'image/png' });
-  };
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
+    // The theme follows the media query a moment later: read no colour before it has.
+    const dark = /(^|\s)dark(\s|$)/;
+    const html = page.locator('html');
+    if (scheme === 'dark') await expect(html).toHaveClass(dark); else await expect(html).not.toHaveClass(dark);
     await button.blur();
     const rest = await opaque(`${scheme} rest`);
-    await shot(`refer-${scheme}`);
+    await shot(page, `refer-${scheme}`);
     await button.focus();
     await opaque(`${scheme} focus`);
     if (!desktop) continue;
     await button.blur();
     await button.hover();
     expect(await opaque(`${scheme} hover`), 'hover is a different fill').not.toEqual(rest);
-    await shot(`refer-${scheme}-hover`);
+    await shot(page, `refer-${scheme}-hover`);
     await page.mouse.down();
     expect(await button.evaluate((el) => el.matches(':active')), 'the button is held').toBe(true);
     await opaque(`${scheme} active`);
@@ -352,4 +358,65 @@ test('the button is opaque in every state, light and dark', async ({ page, cc })
     await page.mouse.up();
     await expect(button).toBeVisible();
   }
+});
+
+type Spot = { selector: string; word: string };
+
+/** The viewport rect of `word` in the last reply's `selector` element. */
+const wordRect = (page: Page, { selector, word }: Spot) => page.evaluate(({ selector, word }) => {
+  const reply = [...document.querySelectorAll('[data-item=assistant]')].at(-1)!;
+  const node = reply.querySelector(selector)!.firstChild as Text;
+  const r = document.createRange();
+  r.setStart(node, node.data.indexOf(word));
+  r.setEnd(node, node.data.indexOf(word) + word.length);
+  const { x, y, width, height } = r.getBoundingClientRect();
+  return { x, y, width, height };
+}, { selector, word });
+
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+
+/** The button starts at `first`'s left edge, the mouse gap above it. */
+async function sitsAbove(page: Page, first: Box): Promise<void> {
+  const button = referButton(page);
+  await expect(button).toBeVisible();
+  await expect(async () => {
+    const box = await insideViewportAndPane(page, button);
+    expect(Math.abs(box.x - first.x), 'starts where the selected words start').toBeLessThanOrEqual(1);
+    expect(Math.abs(first.y - (box.y + box.height) - REFER_GAP_PX), 'the gap above the first selected line').toBeLessThanOrEqual(1);
+  }).toPass();
+}
+
+async function openListAndTable(page: Page, cc: Cc): Promise<void> {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await openReply(page, cc, 'say a list', 'last row');
+}
+
+test('a drag from the space right of a paragraph into a list places the button by the words, not the empty end of the paragraph', async ({ page, cc }) => {
+  test.skip(test.info().project.name !== 'desktop', 'needs a mouse');
+  await openListAndTable(page, cc);
+  const end = await wordRect(page, { selector: 'p', word: 'below.' });
+  const item = await wordRect(page, { selector: 'li', word: 'Alpha' });
+  const to = await wordRect(page, { selector: 'li', word: 'words' });
+  await drag(page, { x: end.x + end.width + 400, y: end.y + end.height / 2 }, { x: to.x + to.width - 1, y: to.y + to.height / 2 });
+  const rects = await lineRects(page);
+  expect(rects.some((r) => r.width === 0 && r.y < item.y - 1), 'fixture check: an empty rect above the words').toBe(true);
+  await sitsAbove(page, item);
+  await shot(page, 'refer-paragraph-gap');
+});
+
+test('a drag from a wrapped table cell into the next row anchors to the first selected line of text', async ({ page, cc }) => {
+  test.skip(test.info().project.name !== 'desktop', 'needs a mouse');
+  await openListAndTable(page, cc);
+  const start = await wordRect(page, { selector: 'tbody tr:first-child td:nth-child(2)', word: 'middle' });
+  const to = await wordRect(page, { selector: 'tbody tr:nth-child(2) td:first-child', word: 'Beta' });
+  await drag(page, { x: start.x + 1, y: start.y + start.height / 2 }, { x: to.x + to.width - 1, y: to.y + to.height / 2 });
+  const rects = await lineRects(page);
+  expect(rects.some((r) => r.height > start.height * 2 && r.y < start.y - 1), 'fixture check: an enclosed cell contributes its whole box, above the text').toBe(true);
+  await sitsAbove(page, start);
+  await shot(page, 'refer-table');
 });

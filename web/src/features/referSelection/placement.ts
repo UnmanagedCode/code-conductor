@@ -12,7 +12,7 @@ export const REFER_TOUCH_GAP_PX = 28;
 export const REFER_EDGE_MARGIN_PX = 8;
 
 export type PlaceInput = {
-  /** The selection's client rects, one per line box. */
+  /** The selected text's client rects, one per line box of each text node. */
   lines: readonly Rect[];
   /** Where the button may be: the transcript pane intersected with the visual viewport. */
   bounds: Rect;
@@ -29,7 +29,7 @@ const holdsMid = (a: Rect, b: Rect) => { const mid = (a.top + a.bottom) / 2; ret
 const lineStart = (rects: readonly Rect[], rect: Rect) => Math.min(...rects.filter((r) => holdsMid(r, rect) || holdsMid(rect, r)).map((r) => r.left));
 
 /**
- * The button's top-left, or null when no part of the selection is inside `bounds` or the bounds cannot hold the button
+ * The button's top-left, or null when no non-empty rect of the selection is inside `bounds` or the bounds cannot hold the button
  * (narrower than it plus both margins, or shorter than it). Mouse and keyboard: above the first visible line, else below
  * the last, starting where the selection starts on that line. Touch: below the last visible line centred on its end,
  * else above the first centred on its start. When the selection fills the bounds vertically, the button sits on the
@@ -37,7 +37,8 @@ const lineStart = (rects: readonly Rect[], rect: Rect) => Math.min(...rects.filt
  */
 export function placeReferButton({ lines, bounds, button, touch, margin }: PlaceInput): { left: number; top: number } | null {
   if (bounds.right - bounds.left < button.width + 2 * margin || bounds.bottom - bounds.top < button.height) return null;
-  const visible = lines.filter((r) => r.bottom > bounds.top && r.top < bounds.bottom && r.right > bounds.left && r.left < bounds.right);
+  // An empty rect (a range's end past the last character of a line) highlights nothing and places nothing.
+  const visible = lines.filter((r) => r.right > r.left && r.bottom > r.top && r.bottom > bounds.top && r.top < bounds.bottom && r.right > bounds.left && r.left < bounds.right);
   if (visible.length === 0) return null;
   const first = visible.reduce((a, b) => (b.top < a.top ? b : a));
   const last = visible.reduce((a, b) => (b.bottom > a.bottom ? b : a));

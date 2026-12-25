@@ -89,6 +89,15 @@ describe('the chip row', () => {
     expect((await screen.findByRole('tooltip')).textContent).toBe('  quoted\n\n   words  ');
   });
 
+  // Invariant: a selection chip with no words to quote is labelled, and named, by its title.
+  it('a whitespace-only selection chip reads as its title', () => {
+    mount(f.h);
+    const title = 'Selected from this conversation';
+    frame('chip', { t: 'chip', id: f.h.id, chip: chip(1, title, ' \n\t ') });
+    expect(chipEl()!.querySelector('button')!.textContent).toBe(title);
+    expect(screen.getByRole('button', { name: title })).toBeTruthy();
+  });
+
   // Invariant: any other chip is labelled with its own title, never its data.
   it('a plugin chip reads as its title', () => {
     mount(f.h);

@@ -115,4 +115,34 @@ describe('placeReferButton', () => {
     expect(place(lines, { bounds: short(button.height - 1) })).toBeNull();
     expect(place(lines, { bounds: short(button.height) })).toEqual({ left: expect.any(Number), top: 0 });
   });
+
+  // Invariant: an empty rect, as measured at a paragraph's end right of its text, places nothing: the button goes by the
+  // words below it, mouse or touch.
+  it('ignores an empty first rect', () => {
+    const wide: Rect = { left: 0, top: 0, right: 1200, bottom: 900 };
+    const lines: Rect[] = [{ left: 845, top: 250, right: 845, bottom: 269 }, { left: 348, top: 282, right: 498, bottom: 301 }];
+    expect(place(lines, { bounds: wide })).toEqual({ left: 348, top: 282 - REFER_GAP_PX - button.height });
+    // Touch, with no room below: above the first line that has text, centred on its start.
+    const low = { ...wide, bottom: 320 };
+    expect(place(lines, { bounds: low, touch: true })).toEqual({ left: 348 - button.width / 2, top: 282 - REFER_TOUCH_GAP_PX - button.height });
+  });
+
+  // Invariant: an empty rect below the last selected words does not move the button that goes under them.
+  it('ignores an empty last rect', () => {
+    const lines: Rect[] = [line(50, 10, 300), { left: 20, top: 40, right: 20, bottom: 60 }];
+    expect(place(lines)).toEqual({ left: 50, top: 30 + REFER_GAP_PX });
+    expect(place(lines, { touch: true })).toEqual({ left: 300 - button.width / 2, top: 30 + REFER_TOUCH_GAP_PX });
+  });
+
+  // Invariant: an empty rect further left on a line is not that line's start.
+  it('ignores an empty rect when finding a line\'s start', () => {
+    expect(place([line(150, 200, 300), { left: 20, top: 200, right: 20, bottom: 220 }])!.left).toBe(150);
+  });
+
+  // Invariant: a selection with only empty rects has nowhere to show the button.
+  it('returns null when every rect is empty', () => {
+    for (const touch of [false, true]) {
+      expect(place([{ left: 100, top: 200, right: 100, bottom: 220 }, { left: 50, top: 240, right: 90, bottom: 240 }], { touch })).toBeNull();
+    }
+  });
 });

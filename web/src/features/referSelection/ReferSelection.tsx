@@ -11,12 +11,11 @@ import { isLiveStatus } from '@shared/conductors';
 import { focusPromptAfterSelect, promptBox } from '@/features/session/promptFocus';
 import { REFER_EDGE_MARGIN_PX, placeReferButton, type Rect } from './placement';
 import { liveTarget, sameRanges, scopedSelection } from './scope';
+import { rectOf, textRects } from './textRects';
 import { referSelection } from './refer';
 
 /** What the button was shown for: captured when it appears, so a press that clears the selection still sends it. */
 type Target = { text: string; sessionId: string; ranges: Range[]; touch: boolean };
-
-const rectOf = (r: { left: number; top: number; right: number; bottom: number }): Rect => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 
 /**
  * Where the button may be: the scroll pane's content box (a classic scrollbar's track is outside it), narrowed to the
@@ -64,10 +63,10 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
     const scroller = pane.current;
     const wrapper = scroller?.parentElement;
     if (!t || !btn || !scroller || !wrapper) return;
-    const lines = t.ranges.flatMap((r) => Array.from(r.getClientRects(), rectOf));
+    const bounds = boundsOf(scroller, wrapper);
     const at = placeReferButton({
-      lines,
-      bounds: boundsOf(scroller, wrapper),
+      lines: textRects(t.ranges, bounds),
+      bounds,
       button: { width: btn.offsetWidth, height: btn.offsetHeight },
       touch: t.touch,
       margin: REFER_EDGE_MARGIN_PX,
@@ -163,9 +162,9 @@ export function ReferSelection({ pane }: { pane: React.RefObject<HTMLElement | n
         setTarget(null);
         // Focus before the PUT answers, so nothing typed during the round trip is lost.
         const box = promptBox();
-        focusPromptAfterSelect(true, box);
-        // A range left in the draft would be replaced by the next character typed.
-        if (box && document.activeElement === box) box.setSelectionRange(box.selectionEnd, box.selectionEnd);
+        // A range left in the draft would be replaced by the next character typed. Where the box is not focused (a
+        // touch-primary device) its caret is not touched either.
+        if (box && focusPromptAfterSelect(true, box)) box.setSelectionRange(box.selectionEnd, box.selectionEnd);
         void referSelection(t.sessionId, t.text).then((stored) => {
           // Not for a newer press, or a selection since cleared.
           if (stored || pressed.current !== t.ranges) return;
