@@ -52,7 +52,7 @@ export interface FormatLimits {
   msgTextCap: number | null;
   // The default (descriptor) rendering of a tool_use input's arguments.
   toolArgValueCap: number | null;
-  // The send-time `humanPrompts` field's quote cut.
+  // The send-time `humanPrompts` / `pluginPrompts` fields' quote cut.
   humanPromptQuote: { maxChars: number; maxCount: number } | null;
   // Per echoed string in a refusal or an error.
   echoCap: number;

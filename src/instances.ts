@@ -115,7 +115,7 @@ import { hostPlatform, type Platform } from './platform/index.ts';
 import type { Actor, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../shared/uiEvent.ts';
 import { formatWidgetReplyBlock, promptTextBlock, type WidgetReply } from '../shared/widget.ts';
-import { authorMarkerBlock, quoteHumanPrompts, type HumanPromptQuote } from './promptAuthor.ts';
+import { authorMarkerBlock, outsidePromptFields, type HumanPromptQuote, type OutsidePromptFields } from './promptAuthor.ts';
 import type { WorktreeMeta } from './worktrees.ts';
 import type { WorktreeHookResult } from '../shared/wireRows.ts';
 import type { Usage } from '../shared/usage.ts';
@@ -4209,11 +4209,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this._idleHub.noteRenewalDeclined(targetInstanceId, requestedBy);
   }
 
-  // The human's prompts into this instance that the caller's next wake about it
-  // will report, quoted for a send-time result (src/promptAuthor.ts). Read-only:
+  // The user's and plugins' prompts into this instance that the caller's next wake
+  // about it will report, quoted for a send-time result (src/promptAuthor.ts). Read-only:
   // the wake still carries them.
-  pendingHumanPrompts(instanceId: string, callerInstanceId: string | null = null, quote?: HumanPromptQuote | null): string[] {
-    return quoteHumanPrompts(this._idleHub.peekHumanPrompts(instanceId, callerInstanceId), quote);
+  pendingOutsidePrompts(instanceId: string, callerInstanceId: string | null = null, quote?: HumanPromptQuote | null): OutsidePromptFields {
+    return outsidePromptFields(this._idleHub.peekOutsidePrompts(instanceId, callerInstanceId), quote);
   }
 
   setServerPort(port: number): void {

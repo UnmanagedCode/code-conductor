@@ -31,7 +31,7 @@ import type { Response } from 'express';
 import type { ContextChipSlot } from './contextChip.ts';
 import type { ContextChip } from '../shared/wireRows.ts';
 import type { LineageSource } from './lineagePager.ts';
-import type { HumanPromptQuote } from './promptAuthor.ts';
+import type { HumanPromptQuote, OutsidePromptFields } from './promptAuthor.ts';
 import type { PristineTracker } from './pristine.ts';
 import type { Actor, ResumeCause } from './eventLog.ts';
 import type { NotifyResult } from './idleSubscriptions.ts';
@@ -390,10 +390,10 @@ export interface InstanceManagerLike {
   // sessionId), and called synchronously from SessionRenewController's turn_end
   // handling (src/idleSubscriptions.ts documents why synchronously).
   noteRenewalDeclined(targetInstanceId: string, requestedBy: string | null): void;
-  // The human prompts the caller's next wakes about the target will report (its
-  // held deferred wakes, then the target's pending list), quoted — read by the
-  // conductor sends' `humanPrompts` result field.
-  pendingHumanPrompts(instanceId: string, callerInstanceId?: string | null, quote?: HumanPromptQuote | null): string[];
+  // The user's and plugins' prompts the caller's next wakes about the target will
+  // report (its held deferred wakes, then the target's pending list), quoted — the
+  // conductor sends' `humanPrompts` / `pluginPrompts` result fields.
+  pendingOutsidePrompts(instanceId: string, callerInstanceId?: string | null, quote?: HumanPromptQuote | null): OutsidePromptFields;
   // `replayed`: jsonl history (kept out of the wake hubs); `pullOnly`: kept off
   // every socket (wsHub) — see Instance._emitUi.
   on(event: 'event', cb: (arg: { id: string; ev: UiEvent; replayed?: boolean; pullOnly?: boolean }) => void): void;

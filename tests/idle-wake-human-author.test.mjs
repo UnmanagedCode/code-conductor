@@ -3,7 +3,8 @@
 // opens its summary with a notice quoting the human's words. The heartbeat
 // neither carries the notice nor uses it up. A conductor-started turn's stub is
 // unchanged, and the human prompts are reported to the next wake only — each
-// list belongs to the wake it travels with.
+// list belongs to the wake it travels with. A plugin's message is reported the
+// same way under a notice of its own.
 //
 // See ./promptAuthorCase.mjs for the suite.
 
@@ -14,7 +15,7 @@ import { waitFor, instForSession, driveTurn } from './helpers.mjs';
 import { setupIdleWake, callTool, findInterruptedStubFor } from './idleWakeCase.mjs';
 import { parseWakeCallback, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import {
-  HUMAN_NOTICE_LEAD, createProject, spawnConductor, spawnWorker, spawnHand, wsPrompt, wakesFor,
+  HUMAN_NOTICE_LEAD, PLUGIN_NOTICE, createProject, spawnConductor, spawnWorker, spawnHand, wsPrompt, pluginPrompt, pagePrompt, wakesFor,
 } from './promptAuthorCase.mjs';
 
 let instances;
@@ -170,7 +171,7 @@ test('no armed wake: a human turn its CLI dies in keeps no human prompts', async
   wInst.proc.kill('SIGKILL');
   await waitFor(() => wInst.status === 'crashed' || wInst.status === 'exited');
   assert.equal(instances.byId.has(wInst.id), true, 'precondition: the exited worker is still listed');
-  assert.deepEqual(instances.pendingHumanPrompts(wInst.id), []);
+  assert.deepEqual(instances.pendingOutsidePrompts(wInst.id), {});
 });
 
 test('no armed wake: a human turn a commanded stop interrupts keeps no human prompts', async () => {
@@ -182,7 +183,7 @@ test('no armed wake: a human turn a commanded stop interrupts keeps no human pro
   wInst.interruptTurnForStop();
   await ended;
   assert.equal(wInst._stopInterruptedTurn, true, 'precondition: the stop-interrupted turn_end');
-  assert.deepEqual(instances.pendingHumanPrompts(wInst.id), []);
+  assert.deepEqual(instances.pendingOutsidePrompts(wInst.id), {});
 });
 
 test('no armed wake: a human turn that completes normally keeps no human prompts', async () => {
@@ -192,5 +193,47 @@ test('no armed wake: a human turn that completes normally keeps no human prompts
   await driveTurn(instances, w, () => wsPrompt(w, 'nobody is watching this one'));
   const echo = wInst.ringSnapshot().filter(e => e.kind === 'user_echo').at(-1);
   assert.equal(echo.author, 'human', 'precondition: the prompt was recorded as the human\'s');
-  assert.deepEqual(instances.pendingHumanPrompts(wInst.id), []);
+  assert.deepEqual(instances.pendingOutsidePrompts(wInst.id), {});
+});
+
+// ── a plugin's messages ────────────────────────────────────────────────────
+
+const finished = (w) => `Worker \`${w}\` finished its turn.`;
+
+for (const [entrance, send, id] of [['backend', pluginPrompt, 'code-inbox'], ['page', pagePrompt, 'code-review']]) {
+  test(`a turn a plugin's ${entrance} prompted wakes the owner with the plugin notice, naming the plugin and quoting it`, async () => {
+    const { c, w } = await conducted();
+    await driveTurn(instances, w, () => send(w, 'round one\nrename it', id));
+    const summary = summaryOf(await nthCompletion(c, w, 0));
+    assert.ok(summary.startsWith(`${PLUGIN_NOTICE}\nFrom ${id}:\n> round one\n> rename it\n${finished(w)}`), summary);
+  });
+}
+
+test('the user and two plugins in one turn: the user\'s notice first and unchanged, then each plugin\'s message under its name', async () => {
+  const { c, w, wInst } = await conducted();
+  await pluginPrompt(w, 'SLOWTURN mail', 'code-inbox');
+  await waitFor(() => wInst.status === 'turn');
+  await wsPrompt(w, 'ABSORB the user says');
+  await pagePrompt(w, 'ABSORB a review', 'code-review');
+  const summary = summaryOf(await nthCompletion(c, w, 0));
+  const [user, rest] = summary.split(PLUGIN_NOTICE);
+  assert.ok(user.startsWith(HUMAN_NOTICE_LEAD), summary);
+  assert.ok(user.endsWith('Their message(s), oldest first:\n> ABSORB the user says\n'), user);
+  assert.ok(rest.startsWith(`\nFrom code-inbox:\n> SLOWTURN mail\nFrom code-review:\n> ABSORB a review\n${finished(w)}`), rest);
+});
+
+test('a plugin\'s message is reported to the next wake only', async () => {
+  const { c, w, cInst } = await conducted();
+  await driveTurn(instances, w, () => pluginPrompt(w, 'you have mail'));
+  await nthCompletion(c, w, 0);
+  await waitFor(() => cInst.status === 'idle');
+  await driveTurn(instances, w, () => callTool('send_prompt', { sessionId: w, text: 'conductor brief' }, { caller: c }));
+  assert.ok(summaryOf(await nthCompletion(c, w, 1)).startsWith(finished(w)));
+});
+
+test('no armed wake: a turn a plugin prompted keeps nothing to report', async () => {
+  const { w, wInst } = await orphaned();
+  wInst.persistent = true;
+  await driveTurn(instances, w, () => pluginPrompt(w, 'nobody is watching'));
+  assert.deepEqual(instances.pendingOutsidePrompts(wInst.id), {});
 });

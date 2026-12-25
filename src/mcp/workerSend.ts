@@ -5,6 +5,7 @@ import { getInst, type SoftRefusal } from './sessionLookup.ts';
 import { TEXT_LIMITS } from './limits.ts';
 import type { McpCtx } from './handlers.ts';
 import type { InstanceLike } from '../instanceTypes.ts';
+import type { OutsidePromptFields } from '../promptAuthor.ts';
 import type { PromptAuthor } from '../../shared/uiEvent.ts';
 
 // Record the caller's OWNERSHIP of the target before every turn-starting call,
@@ -28,15 +29,15 @@ function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleT
   } catch { /* soft: a lost wake must not fail the send */ }
 }
 
-// The conductor sends' `humanPrompts` result field: the human's prompts into the
-// target that the caller's next wake about it will report — the send joined or
-// follows a turn the human started. Read just before the send.
-function humanPromptsField(
+// The conductor sends' `humanPrompts` and `pluginPrompts` result fields: the
+// user's and plugins' prompts into the target that the caller's next wake about
+// it will report — the send joined or follows a turn one of them started. Read
+// just before the send.
+function outsidePromptsFields(
   { instances, callerId, limits = TEXT_LIMITS }: McpCtx, inst: InstanceLike,
-): { humanPrompts?: string[] } {
+): OutsidePromptFields {
   const callerInstanceId = callerId ? instances?.liveForSession(callerId)?.id ?? null : null;
-  const humanPrompts = instances?.pendingHumanPrompts(inst.id, callerInstanceId, limits.humanPromptQuote) ?? [];
-  return humanPrompts.length ? { humanPrompts } : {};
+  return instances?.pendingOutsidePrompts(inst.id, callerInstanceId, limits.humanPromptQuote) ?? {};
 }
 
 // A non-root conductor (a section lead) is attributed to itself; with no caller
@@ -119,7 +120,7 @@ async function goneRefusal({ instances }: McpCtx, sessionId: string): Promise<So
 export async function deliver(
   ctx: McpCtx, inst: InstanceLike, text: string,
   opts: { idleTimeoutSeconds?: number; author?: PromptAuthor; undo?: () => void | Promise<unknown> } = {},
-): Promise<{ soft: SoftRefusal } | { humanPrompts?: string[] }> {
+): Promise<{ soft: SoftRefusal } | OutsidePromptFields> {
   const sessionId = inst.sessionId as string;
   const { author = 'conductor' } = opts;
   const rewriting = rewriteRefusal(inst, sessionId);
@@ -128,10 +129,10 @@ export async function deliver(
   let failure: unknown;
   if (!refused && !gone) {
     noteOwnership(ctx, sessionId, opts.idleTimeoutSeconds);
-    const humanPrompts = humanPromptsField(ctx, inst);
+    const outsidePrompts = outsidePromptsFields(ctx, inst);
     try {
       await inst.promptOrQueueSteer(text, [], { author, ...(author === 'conductor' ? senderActor(ctx.callerId) : {}) });
-      return humanPrompts;
+      return outsidePrompts;
     } catch (e) { failure = e; }
   }
   await opts.undo?.();   // a throw here reaches the caller: something did change

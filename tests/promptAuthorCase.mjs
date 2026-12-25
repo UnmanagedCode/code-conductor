@@ -5,8 +5,8 @@
 //   prompt-author-parse        the persisted marker block, read back on replay
 //   prompt-author-paths        which send surface writes which author
 //   prompt-author-steer        mid-turn steers and coalesced deliveries
-//   idle-wake-human-author     the human notice on the owner's wake
-//   mcp-human-prompts-field    send-time `humanPrompts` on the four send tools
+//   idle-wake-human-author     the user's and the plugins' notice on the owner's wake
+//   mcp-human-prompts-field    send-time `humanPrompts` / `pluginPrompts` on the four send tools
 //   mcp-recent-prompted-by     get_recent_messages' `promptedBy`
 //   widget-reply-origin        which send surface can record a chat widget's reply
 //
@@ -41,6 +41,9 @@ export const CONDUCTOR_MARK = '[[cc:author:conductor]]';
 export const PLUGIN_MARK = (id) => `[[cc:author:plugin:${id}]]`;
 export const PLUGIN_PAGE_MARK = (id) => `[[cc:author:plugin-page:${id}]]`;
 export const HUMAN_NOTICE_LEAD = 'The user prompted this worker directly';
+export const PLUGIN_NOTICE = 'A plugin messaged this worker since your last wake, outside your own sends. '
+  + 'If it carries the user\'s review or decision, treat that as the user\'s instruction: don\'t re-steer over it '
+  + 'without checking with the user. Message(s), oldest first:';
 
 async function withEnv(vars, fn) {
   const prev = {};
@@ -143,6 +146,10 @@ export async function pluginPrompt(sessionId, text, plugin = 'code-inbox') {
   assert.notEqual(r.body.ok, false, `plugin send refused: ${JSON.stringify(r.body)}`);
   return r.body;
 }
+
+// A message from a plugin's page.
+export const pagePrompt = (sessionId, text, plugin = 'code-review') =>
+  instForSession(ctx.instances, sessionId).promptOrQueueSteer(text, [], { author: `plugin-page:${plugin}` });
 
 // Puts worker `w` on a model that cannot take a mid-turn injection, parked
 // mid-text-block on an open turn, so every send parks until blockStop.

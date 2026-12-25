@@ -1,6 +1,6 @@
 // get_recent_messages marks a message `promptedBy:"human"` when the latest outer
-// prompt before it was the human's; any other prompt resets it, and only
-// `"human"` is ever emitted. Ring and disk agree, since both feed the same
+// prompt before it was the human's, `promptedBy:"plugin:<id>"` when a plugin's;
+// any other prompt resets it. Ring and disk agree, since both feed the same
 // reconstruction.
 //
 // See ./promptAuthorCase.mjs for the suite.
@@ -12,7 +12,7 @@ import { waitFor, instForSession, driveTurn, seedSessionJsonl } from './helpers.
 import { setupIdleWake, callTool, unwrap } from './idleWakeCase.mjs';
 import { localPlace } from '../src/projects.ts';
 import {
-  HUMAN_MARK, createProject, spawnConductor, spawnWorker, wsPrompt, stdinUserLines,
+  HUMAN_MARK, createProject, spawnConductor, spawnWorker, wsPrompt, pluginPrompt, pagePrompt, stdinUserLines,
 } from './promptAuthorCase.mjs';
 
 let instances;
@@ -40,10 +40,9 @@ test('live ring: only the human turn\'s message is promptedBy human', async () =
   assert.deepEqual(await promptedBy(w), [null, 'human', null]);
 });
 
-test('retired, from disk: only the human turn\'s message is promptedBy human', async () => {
-  const { c, w, wFile } = await threeTurns();
-  // The fake CLI persists nothing: rebuild the transcript the real CLI would
-  // write — each user line as cc sent it, then the assistant reply.
+// W retired, its transcript rebuilt as the real CLI would write it (the fake
+// persists nothing), read back from disk.
+async function promptedByOnDisk({ c, w, wFile }) {
   const inst = instForSession(instances, w);
   const records = [];
   for (const [i, line] of (await stdinUserLines(wFile)).entries()) {
@@ -56,7 +55,24 @@ test('retired, from disk: only the human turn\'s message is promptedBy human', a
   await waitFor(() => instances.idsForSession(w).length === 0);
   const r = unwrap(await callTool('get_recent_messages', { sessionId: w, count: 3 }));
   assert.equal(r.source, 'disk');
-  assert.deepEqual(r.messages.map(m => m.promptedBy ?? null), [null, 'human', null]);
+  return r.messages.map(m => m.promptedBy ?? null);
+}
+
+test('retired, from disk: only the human turn\'s message is promptedBy human', async () => {
+  assert.deepEqual(await promptedByOnDisk(await threeTurns()), [null, 'human', null]);
+});
+
+test('a turn a plugin prompted is promptedBy plugin:<id>, for either entrance, that turn only: ring and disk', async () => {
+  await createProject('p');
+  const c = await spawnConductor();
+  const wFile = stdinFile();
+  const w = await spawnWorker('p', c, wFile);
+  await driveTurn(instances, w, () => pluginPrompt(w, 'you have mail', 'code-inbox'));
+  await driveTurn(instances, w, () => pagePrompt(w, 'review round 1', 'code-review'));
+  await driveTurn(instances, w, () => callTool('send_prompt', { sessionId: w, text: 'brief' }, { caller: c }));
+  const want = ['plugin:code-inbox', 'plugin:code-review', null];
+  assert.deepEqual(await promptedBy(w), want);
+  assert.deepEqual(await promptedByOnDisk({ c, w, wFile }), want);
 });
 
 test('a CLI-injected echo between the human prompt and the reply does not reset promptedBy', async () => {

@@ -131,6 +131,7 @@ content-type: application/json
 
 - **The user's own, so sent without `plugin`:** a message the user typed as a message and sent, and an answer or approval the user gave through the plugin (`answer_question`, `approve_plan`, `reject_plan`).
 - **Effect.** The message is recorded as `plugin:<id>` on any session ([protocol/subprocess.md](protocol/subprocess.md) → The author marker). The chat names the plugin, the message never pins in the sticky header, a mid-turn note names the plugin instead of the user, and the event log's `turn` row has the actor `system`.
+- **A worker's conductor is told.** Its next wake about the session names the plugin and quotes the message, and its next send returns it in `pluginPrompts` ([protocol/mcp.md](protocol/mcp.md) → The outside-prompts notice).
 - **A question or plan waiting for the user stays open**, and the session stays under Waiting until the user writes to it. Without `plugin` a send ends the waiting.
 - **The mark is a label, not protection.** `plugin` must have the shape of a plugin id (`SLUG_RE`, at most `SLUG_MAX` characters, `src/identifiers.ts`), else `ARGS_INVALID` (HTTP 400). Nothing checks that such a plugin exists.
 - **Refusals** are the tool's usual ones, at HTTP 200 with `{ok:false, code, reason}` (`SESSION_NOT_LIVE`, `OVERAGE_STOPPED_UNARMED`, …): check `ok`, not only the status.

@@ -73,7 +73,8 @@ import { humanizeDuration } from './duration.ts';
 import { backgroundJobsNote } from './backgroundJobs.ts';
 import { buildWakeMessage, buildWakeStub, markPlainStub } from '../shared/wakeCallback.ts';
 import { askFactsOfEvent } from './awaitingUser.ts';
-import { humanPromptsNote } from './promptAuthor.ts';
+import { outsidePromptsNote, type OutsidePrompt } from './promptAuthor.ts';
+import { pluginAuthor } from '../shared/promptOrigin.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';
 
@@ -182,11 +183,11 @@ interface DeliverOpts {
   // The target's still-running background Bash jobs, rendered at build time
   // (backgroundJobsNote). Set by deliver() itself, never by a caller.
   jobsNote?: string | null;
-  // The human's prompts into the target since its owners' last wake, taken at
-  // consume time (_takeHumanPrompts). The heartbeat never carries them.
-  humanPrompts?: string[];
-  // humanPrompts rendered as the stub's leading notice. Set by deliver() itself.
-  humanNote?: string | null;
+  // The user's and plugins' prompts into the target since its owners' last wake,
+  // taken at consume time (_takeOutsidePrompts). The heartbeat never carries them.
+  outsidePrompts?: OutsidePrompt[];
+  // outsidePrompts rendered as the stub's leading notice. Set by deliver() itself.
+  outsideNote?: string | null;
   // The target's own words (notifyOwners). Set, this is a message and not a wake:
   // it is sent as buildWakeMessage renders it, never folded and never annotated.
   message?: string;
@@ -302,15 +303,15 @@ export class IdleSubscriptionHub {
   // _waitsOnWork a held target (recurse into its own waits) from an idle target
   // whose armed wake is still owed for any other reason (owed work).
   _holding: Set<string>;
-  // The text of every human-authored prompt into a target since its owners' last
-  // wake, oldest first (only a conducted worker's echo carries an author —
-  // src/promptAuthor.ts). Same lifetime as `_asked`: it belongs to the wake it
+  // Every prompt into a target by the user or a plugin since its owners' last
+  // wake, oldest first (the user is recorded on a conducted worker only, a plugin
+  // on every session — src/promptAuthor.ts). Same lifetime as `_asked`: it belongs to the wake it
   // travels with, so a wake held or deferred across turns reports all of them.
   // TAKEN by every consuming path (_consume, onTargetExit); dropped by purge and
   // by a turn_end with nobody armed. Never cleared at a turn start: prompt()
   // emits its echo BEFORE the turn begins, so that clear would lose the prompt
-  // that started the turn. peekHumanPrompts reads it for send-time reporting.
-  _humanPrompts: Map<string, string[]>;
+  // that started the turn. peekOutsidePrompts reads it for send-time reporting.
+  _outsidePrompts: Map<string, OutsidePrompt[]>;
 
   constructor(manager: InstanceManagerLike) {
     this.manager = manager;
@@ -328,7 +329,7 @@ export class IdleSubscriptionHub {
     this._asked = new Set();
     this._suspended = false;
     this._holding = new Set();
-    this._humanPrompts = new Map();
+    this._outsidePrompts = new Map();
   }
 
   // Stop every delivery until resume(). Called by the resume-restart drain,
@@ -359,10 +360,13 @@ export class IdleSubscriptionHub {
     // queuedPromptPending before its event reaches here.
     this._releaseParked(id);
     if (ev && askFactsOfEvent(ev).some(f => f.t === 'toolAsk')) this._asked.add(id);
-    if (ev?.kind === 'user_echo' && ev.author === 'human' && !ev.parentToolUseId) {
-      const texts = this._humanPrompts.get(id) ?? [];
-      texts.push(ev.text);
-      this._humanPrompts.set(id, texts);
+    if (ev?.kind === 'user_echo' && !ev.parentToolUseId) {
+      const plugin = pluginAuthor(ev.author);
+      if (plugin !== null || ev.author === 'human') {
+        const prompts = this._outsidePrompts.get(id) ?? [];
+        prompts.push({ text: ev.text, plugin });
+        this._outsidePrompts.set(id, prompts);
+      }
     }
     if (ev?.kind === 'turn_end') {
       this._armParkBackstop(id);
@@ -419,9 +423,9 @@ export class IdleSubscriptionHub {
     if (!target) return;
     // A turn a commanded stop interrupted is not a turn finishing: the armed
     // wake resolves through the exit path instead. With none armed, nobody is
-    // left to report this turn's human prompts to.
+    // left to report this turn's outside prompts to.
     if (target._stopInterruptedTurn) {
-      if (!this.subscribers.get(targetInstanceId)?.size) this._humanPrompts.delete(targetInstanceId);
+      if (!this.subscribers.get(targetInstanceId)?.size) this._outsidePrompts.delete(targetInstanceId);
       return;
     }
     // A turn_end supersedes any pending idle-drain settle: either it consumes
@@ -431,8 +435,8 @@ export class IdleSubscriptionHub {
     this._cancelSettle(targetInstanceId);
     const subs = this.subscribers.get(targetInstanceId);
     if (!subs || subs.size === 0) {
-      // Nobody to report this turn's human prompts to.
-      this._humanPrompts.delete(targetInstanceId);
+      // Nobody to report this turn's outside prompts to.
+      this._outsidePrompts.delete(targetInstanceId);
       return;
     }
     // Mark BEFORE the defer check / clearing so _isWaitingOn can still see that
@@ -527,8 +531,8 @@ export class IdleSubscriptionHub {
     this._cancelSettle(targetInstanceId);
     if (announce) this.manager.emit('subscription_changed', { targetId: targetInstanceId });
     const abort = this._abortQualifier(this.manager.byId.get(targetInstanceId));
-    const humanPrompts = this._takeHumanPrompts(targetInstanceId);
-    const opts = humanPrompts ? { ...abort, humanPrompts } : abort;
+    const outsidePrompts = this._takeOutsidePrompts(targetInstanceId);
+    const opts = outsidePrompts ? { ...abort, outsidePrompts } : abort;
     for (const [callerInstanceId, { timerId }] of entries) {
       clearInterval(timerId);
       this.deliver(callerInstanceId, targetInstanceId, opts);
@@ -665,12 +669,12 @@ export class IdleSubscriptionHub {
   onTargetExit(targetInstanceId: string, exited: { sessionId: string | null; code: number | null; signal: string | null }): void {
     const subs = this.subscribers.get(targetInstanceId);
     // Taken either way: an exit with no wake armed has nobody to report to.
-    const humanPrompts = this._takeHumanPrompts(targetInstanceId);
+    const outsidePrompts = this._takeOutsidePrompts(targetInstanceId);
     if (!subs || subs.size === 0) return;
     const callers = [...subs.keys()];
     for (const callerInstanceId of callers) {
       this._dropArmed(targetInstanceId, callerInstanceId);
-      this.deliver(callerInstanceId, targetInstanceId, humanPrompts ? { exited, humanPrompts } : { exited });
+      this.deliver(callerInstanceId, targetInstanceId, outsidePrompts ? { exited, outsidePrompts } : { exited });
     }
     this.manager.emit('subscription_changed', { targetId: targetInstanceId });
   }
@@ -1009,7 +1013,7 @@ export class IdleSubscriptionHub {
     if (!instanceId) return;
     const waiters = [...this.subscribers.get(instanceId)?.keys() ?? []];
     this._asked.delete(instanceId);
-    this._humanPrompts.delete(instanceId);
+    this._outsidePrompts.delete(instanceId);
     this._holding.delete(instanceId);
     this._cancelSettle(instanceId); // as target: drop any pending idle-drain settle
     this._owners.delete(instanceId); // as target: every owner edge pointing at it
@@ -1196,15 +1200,15 @@ export class IdleSubscriptionHub {
         // stands in for will list them.
         const jobsNote = opts?.timedOut ? null : backgroundJobsNote(targetSessionId,
           this.manager.byId.get(targetInstanceId)?.backgroundJobs ?? [], Date.now());
-        const humanNote = opts?.humanPrompts?.length ? humanPromptsNote(opts.humanPrompts) : null;
+        const outsideNote = outsidePromptsNote(opts?.outsidePrompts ?? []);
         const stub = opts?.message !== undefined
           ? buildWakeMessage({
               targetSessionId, message: opts.message,
               turnOver: this.manager.byId.get(targetInstanceId)?.status !== 'turn',
             })
           : fold
-          ? await this._buildFoldedStub(targetSessionId, note, jobsNote, humanNote)
-          : this._plainStub(targetSessionId, { ...opts, note, jobsNote, humanNote });
+          ? await this._buildFoldedStub(targetSessionId, note, jobsNote, outsideNote)
+          : this._plainStub(targetSessionId, { ...opts, note, jobsNote, outsideNote });
         // Asked again: the recipient can have entered a turn since the check above.
         // Wakes flushed together are the usual case — the first one's prompt() is
         // in `turn` before the next one's microtask runs — so such a recipient gets
@@ -1356,8 +1360,8 @@ export class IdleSubscriptionHub {
         `to inspect the result.`;
     const prefix = [opts?.note, opts?.stale ? STALE_WAKE_NOTE : null].filter(Boolean).join(' ');
     const reported = prefix ? `${prefix} ${summary}` : summary;
-    // The human notice opens the whole summary, ahead of any decline or stale note.
-    const text = opts?.humanNote ? `${opts.humanNote}\n${reported}` : reported;
+    // The outside-prompts notice opens the whole summary, ahead of any decline or stale note.
+    const text = opts?.outsideNote ? `${opts.outsideNote}\n${reported}` : reported;
     return markPlainStub(opts?.jobsNote ? `${text}\n${opts.jobsNote}` : text);
   }
 
@@ -1367,11 +1371,11 @@ export class IdleSubscriptionHub {
   // soft-refusal (e.g. the worker went away between turn_end and delivery).
   async _buildFoldedStub(
     targetSessionId: string, note: string | null = null, jobsNote: string | null = null,
-    humanNote: string | null = null,
+    outsideNote: string | null = null,
   ): Promise<string> {
     const r = await buildRecentMessages({ sessionId: targetSessionId }, { instances: this.manager });
-    if ('soft' in r) return this._plainStub(targetSessionId, { note, jobsNote, humanNote });
-    return buildWakeStub({ targetSessionId, payloadText: flattenPayload(r.meta, r.bodies), note, jobsNote, humanNote });
+    if ('soft' in r) return this._plainStub(targetSessionId, { note, jobsNote, outsideNote });
+    return buildWakeStub({ targetSessionId, payloadText: flattenPayload(r.meta, r.bodies), note, jobsNote, outsideNote });
   }
 
   // Does this target have at least one ARMED wake on it — i.e. is someone due a
@@ -1398,24 +1402,24 @@ export class IdleSubscriptionHub {
       || (this._justConsumed.get(targetInstanceId)?.has(callerInstanceId) ?? false);
   }
 
-  // Read AND delete a target's pending human prompts — they belong to the wake
+  // Read AND delete a target's pending outside prompts — they belong to the wake
   // being delivered now. Null when there are none.
-  _takeHumanPrompts(targetInstanceId: string): string[] | null {
-    const texts = this._humanPrompts.get(targetInstanceId) ?? null;
-    this._humanPrompts.delete(targetInstanceId);
-    return texts;
+  _takeOutsidePrompts(targetInstanceId: string): OutsidePrompt[] | null {
+    const prompts = this._outsidePrompts.get(targetInstanceId) ?? null;
+    this._outsidePrompts.delete(targetInstanceId);
+    return prompts;
   }
 
-  // The human prompts the caller's next wakes about the target will report,
+  // The outside prompts the caller's next wakes about the target will report,
   // without taking them, oldest first — for a conductor send that lands before
   // those wakes (send_prompt & co.): those already taken into a wake held for the
   // mid-turn caller (_deferredWakes, queued in order), then the target's pending
   // ones. A held wake for another caller is not this caller's to report.
-  peekHumanPrompts(targetInstanceId: string, callerInstanceId: string | null): string[] {
+  peekOutsidePrompts(targetInstanceId: string, callerInstanceId: string | null): OutsidePrompt[] {
     const held = (callerInstanceId ? this._deferredWakes.get(callerInstanceId) ?? [] : [])
       .filter(p => p.targetInstanceId === targetInstanceId)
-      .flatMap(p => p.opts?.humanPrompts ?? []);
-    return [...held, ...this._humanPrompts.get(targetInstanceId) ?? []];
+      .flatMap(p => p.opts?.outsidePrompts ?? []);
+    return [...held, ...this._outsidePrompts.get(targetInstanceId) ?? []];
   }
 
   // Read AND delete the note for one caller/target pair — a note belongs to exactly
