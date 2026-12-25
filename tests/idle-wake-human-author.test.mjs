@@ -290,3 +290,28 @@ test('a backend\'s message joined with the conductor\'s send is not told, parked
   blockStop(wInst);
   assert.ok(summaryOf(await nthCompletion(c, w, 1)).startsWith(finished(w)));
 });
+
+// The user's notice quotes the resume text, which lists every queued message; a second
+// quote would stand after it.
+const quotedOnce = (w) => `Their message(s), oldest first:\n${echoesOf(w).at(-1).text.split('\n').map(l => `> ${l}`).join('\n')}\n`;
+
+test('after a usage limit the user\'s queued message is quoted once, in the resume text alone', async () => {
+  const { c, w, wInst } = await conducted();
+  await throughOverage(wInst, () => wsPrompt(w, 'queued human words'));
+  const summary = summaryOf(await nthCompletion(c, w, 0));
+  assert.ok(quotedOnce(w).includes('queued human words'), 'premise: the resume text lists it');
+  assert.ok(summary.startsWith(HUMAN_NOTICE_LEAD), summary);
+  assert.ok(summary.includes(`${quotedOnce(w)}${finished(w)}`), summary);
+});
+
+test('after a usage limit only the page\'s message is quoted apart from the user\'s and the conductor\'s beside it', async () => {
+  const { c, w, wInst } = await conducted();
+  await throughOverage(wInst, async () => {
+    await callTool('send_prompt', { sessionId: w, text: 'queued brief' }, { caller: c });
+    await wsPrompt(w, 'queued human words');
+    await pagePrompt(w, 'queued review', 'code-review');
+  });
+  const summary = summaryOf(await nthCompletion(c, w, 0));
+  assert.ok(summary.startsWith(HUMAN_NOTICE_LEAD), summary);
+  assert.ok(summary.includes(`${quotedOnce(w)}${PLUGIN_NOTICE}\nFrom code-review:\n> queued review\n${finished(w)}`), summary);
+});
