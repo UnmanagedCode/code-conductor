@@ -98,6 +98,44 @@ describe('pluginBridge.js', () => {
       expect(b.resizeReaches(300, false), 'sent by the page').toBe(true);
     });
 
+    it.each<[string, (b: ReturnType<typeof runBridge>) => void]>([
+      ['released', (b) => { for (const f of b.docListeners.pointerup) f({ buttons: 0 }); }],
+      ['cancelled', (b) => { for (const f of b.docListeners.pointercancel) f({ buttons: 0 }); }],
+      ['seen up in a later move', (b) => { for (const f of b.docListeners.pointermove) f({ buttons: 0 }); }],
+      ['lost with the window', (b) => { for (const f of b.listeners.blur) f({}); }],
+    ])('reports nothing while a pointer is held in the page, and the height once it is %s', (_how, end) => {
+      // Invariant: a drag in the page never moves it by its own height change, and no way for the drag to end leaves following off.
+      const b = runBridge({ readyState: 'complete' });
+      const change = (height: number) => { b.page.height = height; for (const f of b.docListeners.load) f({}); };
+      say(b);
+      b.paint();
+      expect(heights(b).map((m) => m.height)).toEqual([100]);
+      change(150);
+      for (const f of b.docListeners.pointerdown) f({ buttons: 1 });
+      b.paint();
+      change(200);
+      for (const f of b.docListeners.pointermove) f({ buttons: 1 });
+      b.paint();
+      expect(heights(b).map((m) => m.height), 'held').toEqual([100]);
+      end(b);
+      b.paint();
+      expect(heights(b).map((m) => m.height)).toEqual([100, 200]);
+      change(250);
+      b.paint();
+      expect(heights(b).map((m) => m.height), 'following again').toEqual([100, 200, 250]);
+    });
+
+    it("leaves the page's own adopted style sheets as they were", () => {
+      // Invariant: nothing a measurement adds to the page outlives it.
+      const b = runBridge({ readyState: 'complete' });
+      const own = {};
+      b.doc.adoptedStyleSheets.push(own);
+      say(b);
+      b.paint();
+      expect(heights(b)).toHaveLength(1);
+      expect(b.doc.adoptedStyleSheets).toEqual([own]);
+    });
+
     it('waits for a page still loading', () => {
       // Invariant: no half-loaded page is measured.
       const b = runBridge({ readyState: 'interactive' });

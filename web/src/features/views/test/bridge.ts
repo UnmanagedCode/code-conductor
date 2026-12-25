@@ -56,6 +56,10 @@ export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = '
   win.requestAnimationFrame = (f: () => void) => frames.push(f);
   // Changes never report here: happy-dom lays nothing out (sizes are web/e2e/widget-height.spec.ts).
   win.MutationObserver = win.ResizeObserver = class { observe() {} disconnect() {} };
+  win.CSSStyleSheet = class { replaceSync() {} };
+  /** The page's height as a measurement reads it. */
+  const page = { height: 100 };
+  Object.defineProperty(frameRoot, 'scrollHeight', { configurable: true, get: () => page.height });
   win.self = win;
   win.top = top ? win : {};
   const doc = {
@@ -63,6 +67,7 @@ export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = '
     documentElement: frameRoot,
     body: document.createElement('body'),
     defaultView: win,
+    adoptedStyleSheets: [] as unknown[],
     addEventListener: (t: string, f: (e?: any) => void) => { (docListeners[t] ??= []).push(f); },
   };
   new Function('window', 'history', 'document', 'PopStateEvent', src)(win, hist, doc, class { type: string; constructor(t: string) { this.type = t; } });
@@ -85,6 +90,6 @@ export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = '
     for (const f of listeners.resize ?? []) f(ev);
     return reaches;
   };
-  return { posted, win, paint, resizeReaches, click, hist, listeners, docListeners, contentLoaded, frameRoot, hostRoot };
+  return { posted, win, doc, page, paint, resizeReaches, click, hist, listeners, docListeners, contentLoaded, frameRoot, hostRoot };
 }
 

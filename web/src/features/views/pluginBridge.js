@@ -175,6 +175,9 @@
   // The child frame the page draws in (`followHeightOf`); null while the page itself is measured.
   /** @type {HTMLIFrameElement | null} */
   var child = null;
+  // Belongs to the measured document, which takes no sheet of another's.
+  /** @type {CSSStyleSheet | null} */
+  var still = null;
   /** @type {Array<{disconnect(): void}>} */
   var watchers = [];
   /** @type {WeakMap<Window, number>} */
@@ -202,17 +205,40 @@
   /** @returns {Document | null} null for a child frame on another origin */
   function measuredDocument() { return child ? child.contentDocument : document; }
 
+  // Holds while a measurement runs, so the height it sets starts no transition, which would leave the old size in the
+  // reading. Only the times: a transition already running keeps its own. Layered, so it wins from the page's `!important`.
+  var STILL = '@layer cc-measure { *, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; } }';
+  // A pointer is down in the page: a new height could move the page under it, and a drag that sizes something would
+  // then feed itself. Measured once it is released.
+  var held = false;
+  function release() {
+    if (!held) return;
+    held = false;
+    measureSoon();
+  }
+  function hold() { held = true; }
+  // A release the page was not told of shows in the next move.
+  /** @param {PointerEvent} e */
+  function onMove(e) { if (e.buttons === 0) release(); }
+
   // Read at viewport height 0, so what follows the viewport (`100vh`, `height: 100%`) adds nothing and the result never
   // depends on the height it leads to. The height is back before anything is painted.
   function measure() {
     measureQueued = false;
     var d = measuredDocument();
-    if (!d || !d.body) return;
+    if (held || !still || !d || !d.body) return;
     var own = /** @type {HTMLElement} */ (window.frameElement);
+    var root = d.documentElement;
+    // Reading a box brings the styles up to date: first so that a transition the page has just asked for starts with its
+    // own duration, and again before the sheet goes, so that the way back starts none either.
+    root.getBoundingClientRect();
+    d.adoptedStyleSheets.push(still);
     var shown = own.style.height;
     own.style.height = '0px';
-    var height = Math.max((d.scrollingElement || d.documentElement).scrollHeight, Math.ceil(d.documentElement.getBoundingClientRect().height));
+    var height = Math.max((d.scrollingElement || root).scrollHeight, Math.ceil(root.getBoundingClientRect().height));
     own.style.height = shown;
+    root.getBoundingClientRect();
+    d.adoptedStyleSheets.pop();
     if (height === lastHeight) return;
     lastHeight = height;
     window.parent.postMessage({ cc: 1, type: 'height', height: height }, origin);
@@ -229,6 +255,7 @@
   function watch() {
     watchers.forEach(function (o) { o.disconnect(); });
     watchers = [];
+    held = false;
     var d = measuredDocument();
     var w = /** @type {(Window & typeof globalThis) | null} */ (d && d.defaultView);
     if (!d || !w) return;
@@ -236,6 +263,8 @@
     if (!following || !d.body) return;
     // A scrollbar would narrow the page, and with it change its height.
     d.documentElement.style.scrollbarWidth = 'none';
+    still = new w.CSSStyleSheet();
+    still.replaceSync(STILL);
     var nodes = new w.MutationObserver(measureSoon);
     nodes.observe(d, { childList: true, subtree: true, attributes: true, characterData: true });
     var boxes = new w.ResizeObserver(measureSoon);
@@ -244,6 +273,11 @@
     watchers = [nodes, boxes];
     d.addEventListener('load', measureSoon, true);
     d.addEventListener('transitionend', measureSoon, true);
+    d.addEventListener('pointerdown', hold, true);
+    d.addEventListener('pointermove', onMove, true);
+    d.addEventListener('pointerup', release, true);
+    d.addEventListener('pointercancel', release, true);
+    w.addEventListener('blur', release);
     measureSoon();
   }
   function follow() {

@@ -53,14 +53,17 @@ The agent also sees one extra text block after the plugin's own, `[[cc:widget]] 
 - The space is `AUTO_START_PX` (`web/src/features/widgets/WidgetView.tsx`) until the page has loaded and been measured. A widget shown again, such as after a session switch, starts at its last height; a reload of cc forgets it.
 - The height is rounded up to whole px and kept inside `WIDGET_HEIGHT`. A page taller than the maximum scrolls inside its frame.
 - The page is measured at its own width, which `fit` sets, and at a viewport height of 0, so `100vh` and `height: 100%` add nothing.
-- The page gets no `resize` event from the browser when only its height changed. One that it dispatches itself arrives.
-- The page's root shows no scrollbar.
+- The page's `window` gets no `resize` event from the browser when only its height changed. One that it dispatches itself arrives. For a child frame this holds [with a limit](#a-page-that-draws-in-a-child-frame).
+- The page's root shows no scrollbar, the horizontal one included. Put wide content, such as a table, in a box of its own with `overflow-x: auto`.
+- While a pointer is held down in the page, such as on a textarea's resize handle, the height waits for the release.
+- Measuring starts none of the page's CSS transitions. One the page starts itself runs as usual, and the widget follows it.
 
 **Give a `height` when** the page:
 
 | Page | Without a `height` |
 |---|---|
 | fills its viewport: a full-height layout, a map, a canvas, a chart sized from its container | it has no height of its own, so it shrinks to the minimum |
+| centres its content in a flex box of `height: 100vh` or `height: 100%` | the widget comes out too small, and the top of the content is cut off where no scrolling reaches it. With `min-height: 100vh` instead, the page needs no `height` |
 | sizes a canvas by script from a `100vh` box | it may climb to the maximum |
 | uses `vh` for part of its layout | that part is measured as 0, so the page is taller than its widget and scrolls inside it |
 | uses a height or orientation media query (`max-height`, `orientation: portrait`) | it is measured in another layout than the one it is shown in |
@@ -103,8 +106,8 @@ doc.close();
 ```
 
 - The frame must fill the page: `height: 100%` on `html`, `body` and the frame, with no margin or border. Anything around it is not counted.
-- Call it before the content's scripts run: for a written page, between `document.open()` and `write()`, and again after each later `open()`. Called later it still follows, but content that redraws on `resize` may keep redrawing.
-- It follows the frame through its own reloads and navigations; on a page of another origin the last height stays. A later call with another frame replaces the first.
+- For a written page, call it between `document.open()` and `write()`, and again after each later `open()`. Called later it still follows, but content that redraws on `resize` may keep redrawing.
+- It keeps following when the frame reloads or goes to another page; on a page of another origin the last height stays. A document the frame loads from a URL, by `src` or by navigating, adds its listeners before the bridge can: it still gets every `resize`, and keeps redrawing if it redraws on one. Only content written after the call is spared that. A later call with another frame replaces the first.
 - With a declared `height`, or on an ordinary plugin page, it does nothing, so a page may always call it.
 
 cc talks to the frame only while it shows a page under the plugin's own mount.
@@ -226,7 +229,8 @@ ccBridge.onToolCall(({ arguments: args, replies }) => {
 - A widget that fails to load above the reader gives its space back; keeping the text in place then relies on the browser's scroll anchoring, which iOS Safari lacks.
 - A widget above the reader that changes height moves the text on iOS Safari, for the same reason.
 - `body { min-height: 100vh }` with padding outside it overflows by that padding at any height, so the page scrolls slightly inside its widget, with no visible scrollbar. `box-sizing: border-box` avoids it.
-- A page whose `vh`-based size also has a CSS transition is measured mid-transition, and can stay too tall.
+- A page that redraws on `visualViewport`'s `resize` keeps redrawing: only the `window`'s is withheld.
+- Inside a shadow root, a size tied to the viewport that also has a CSS transition is measured wrong. Give such a page a `height`.
 - On a page pinned to its viewport (`html, body { height: 100% }`), content that shrinks with no DOM change and no transition behind it, such as a pure-CSS checkbox accordion, is noticed only at the next change.
 - A page that reads `innerHeight` and sizes itself by it can grow once on each width change.
 - A touch inside a widget is not seen by the transcript's rule against scrolling while a finger is down.

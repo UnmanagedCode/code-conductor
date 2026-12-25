@@ -5,6 +5,7 @@
 // height takes the one its page reports, which the plugin bridge measures.
 import * as React from 'react';
 import { AppWindowIcon, ChevronsDownUpIcon, ChevronsUpDownIcon } from 'lucide-react';
+import { emit } from '@/app/events';
 import { Button } from '@/components/ui/button';
 import type { ConversationModel, WidgetNode } from '@/conversation/model';
 import { deliverPrompt } from '@/features/views/pluginSession';
@@ -53,6 +54,14 @@ function WidgetBox({ node, model, replies, expanded, label, mayLoad }: {
   const near = useNear(innerRef);
   const scale = useScale(bodyRef, fit === 'scale' ? width! : null);
   const bodyId = React.useId();
+  const boxRef = React.useRef<HTMLElement>(null);
+  const boxHeight = React.useRef<number | null>(null);
+  React.useLayoutEffect(() => {
+    const now = boxRef.current?.offsetHeight ?? 0;
+    const by = now - (boxHeight.current ?? now);
+    boxHeight.current = now;
+    if (by !== 0) emit('widgetResized', { by });
+  });
 
   if (failed) return null;
   const tall = height * scale > HEIGHT_CAP_PX;
@@ -66,7 +75,7 @@ function WidgetBox({ node, model, replies, expanded, label, mayLoad }: {
   const frame: React.CSSProperties = fit === 'scale' ? { width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }
     : { width: '100%', height: '100%' };
   return (
-    <section data-widget={node.toolUseId} data-fit={fit} aria-label={title} className="overflow-hidden rounded-xl border bg-card/60">
+    <section ref={boxRef} data-widget={node.toolUseId} data-fit={fit} aria-label={title} className="overflow-hidden rounded-xl border bg-card/60">
       <div className="flex min-h-8 items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
         <AppWindowIcon className="size-3.5 shrink-0" />
         <span className="max-w-[40%] shrink-0 truncate">{label}</span>

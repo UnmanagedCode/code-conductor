@@ -8,6 +8,8 @@ type Events = {
   prefill: { text: string };
   /** The composer sent a prompt to instance `id` (Send, a mid-turn steer, a queued send). */
   promptSent: { id: string };
+  /** A chat widget's box is `by` px taller (negative: shorter) than before; sent as it changes, before anything is painted. */
+  widgetResized: { by: number };
   /** An outer assistant text block finalized (TTS auto-speak). */
   assistantText: { text: string; nodeId: string };
   /** Cached per-place session lists are stale: one place's, or every place's when null. */

@@ -89,6 +89,22 @@ async function addLateImage(page: Page, el: Locator): Promise<() => void> {
   return release;
 }
 
+/** A finger drags the transcript down from `at`: the reader scrolls up. */
+async function swipeDown(page: Page, { x, y }: { x: number; y: number }): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const point = (dy: number) => [{ x: Math.round(x), y: Math.round(y + dy) }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(0) });
+  for (let dy = 20; dy <= 300; dy += 20) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(dy) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+/** Waits until `el` has stopped scrolling. */
+const settled = (el: Locator) => el.evaluate(async (e) => {
+  for (let still = 0, last = -1; still < 10; last = e.scrollTop) {
+    await new Promise(requestAnimationFrame);
+    still = e.scrollTop === last ? still + 1 : 0;
+  }
+});
+
 const SPACER = '<div style="height:120px"></div>';
 const MORE = '<div id="more" hidden style="height:300px"></div>';
 /** 120px tall, 420px with its `#more` open. */
@@ -172,6 +188,57 @@ for (const nested of [false, true]) {
     await expect.poll(draws).toBeGreaterThan(before);
   });
 }
+
+// Each stands 120px tall, and 420px with its `#more` open, and transitions a size that follows the viewport.
+const TRANSITIONS = [
+  { name: 'the body', id: 'body', html: `<style>body{margin:0;min-height:100vh;box-sizing:border-box;padding:16px;transition:.3s}</style><div style="height:88px"></div>${MORE}` },
+  { name: 'a wrapper', id: 'wrap', html: `<style>body{margin:0} .w{min-height:100vh;transition:all .3s}</style><div class="w">${SPACER}${MORE}</div>` },
+  { name: 'everything, importantly', id: 'all', html: `<style>*{transition:all .2s !important} body{margin:0;min-height:100vh}</style>${SPACER}${MORE}` },
+];
+for (const nested of [false, true]) {
+  test(`a page that transitions a viewport-tied size settles at its content's height${nested ? ', in a child frame' : ''}`, async ({ page, cc }) => {
+    // Invariant: measuring starts no transition and reads none of its own halfway, so the height is right both ways and stays.
+    await openRecorded(page, cc, nested ? 'transition-nested' : 'transition', nested ? '6b1d000e' : '6b1d000d',
+      TRANSITIONS.flatMap(({ id, html }) => autoTurn(`toolu_${id}`, html, { nested })));
+    for (const { name, id } of TRANSITIONS) {
+      const w = widget(page, `toolu_${id}`);
+      await w.scrollIntoViewIfNeeded();
+      const c = content(w, nested);
+      for (const px of [120, 420, 120]) {
+        await expectHeight(w, px, `${name}: ${px}`);
+        expect(await activity(w, c), `${name}: ${px}`).toEqual({ sizes: 1, redraws: 0 });
+        await toggle(c);
+      }
+    }
+  });
+}
+
+test("a page's own transition runs its course while the widget follows it", async ({ page, cc }) => {
+  await openRecorded(page, cc, 'accordion', '6b1d000f', autoTurn('toolu_w', `<style>
+    body { margin: 0; min-height: 100vh; } #fold { height: 0; overflow: hidden; transition: height 400ms linear; } #fold.open { height: 200px; }
+  </style>${SPACER}<div id="fold"></div>`));
+  const w = widget(page, 'toolu_w');
+  await expectHeight(w, 120, 'after load');
+  for (const px of [320, 120]) {
+    // Invariant: measuring neither cuts a transition of the page short nor restarts it: it passes through heights in between, one way, to its end.
+    const seen = await content(w).locator('#fold').evaluate(async (e) => {
+      const heights: number[] = [];
+      e.classList.toggle('open');
+      let done = false;
+      e.addEventListener('transitionend', () => { done = true; }, { once: true });
+      while (!done && heights.length < 600) {
+        await new Promise(requestAnimationFrame);
+        heights.push(e.getBoundingClientRect().height);
+      }
+      return heights;
+    });
+    expect(seen.length).toBeLessThan(600);
+    expect(new Set(seen.filter((h) => h > 0 && h < 200)).size, 'heights in between').toBeGreaterThan(4);
+    expect(seen).toEqual([...seen].sort((a, b) => (px === 320 ? a - b : b - a)));
+    // Invariant: and the widget has the height it ends at.
+    await expectHeight(w, px, `after the transition: ${px}`);
+  }
+});
 
 test('changes that move no box of a page pinned to its viewport are followed', async ({ page, cc }) => {
   await openRecorded(page, cc, 'pinned', '6b1d0004', autoTurn('toolu_pin', `<style>
@@ -306,6 +373,124 @@ test('a reader at the bottom stays there while a widget grows and shrinks', asyn
     expect(await fromBottom(), `at ${px}`).toBeLessThanOrEqual(1);
   }
 });
+
+/** A page exactly `px` tall, whose `#box` a test resizes. */
+const sizedPage = (px: number) => `<style>body{margin:0}</style><div id="box" style="height:${px}px"></div>`;
+const fromBottomOf = (page: Page) => next.transcript(page).evaluate((s) => Math.abs(s.scrollHeight - s.clientHeight - s.scrollTop));
+
+test('a session that opens with several widgets lands at its bottom', async ({ page, cc }) => {
+  // Invariant: widgets that shrink and grow from their starting space together do not leave the reader behind.
+  const heights = [40, 420, 200];
+  await openRecorded(page, cc, 'open-several', '6b1d0010', [...seedTurns('before', 8), ...heights.flatMap((px, i) => autoTurn(`toolu_${i}`, sizedPage(px)))]);
+  for (let load = 0; load < 3; load++) {
+    for (const [i, px] of heights.entries()) await expectHeight(widget(page, `toolu_${i}`), px, `load ${load}, widget ${i}`);
+    await frames(widget(page, 'toolu_0'));
+    expect(await fromBottomOf(page), `load ${load}`).toBeLessThanOrEqual(1);
+    await page.reload();
+  }
+});
+
+test('a reader at the bottom stays there while several widgets shrink and grow at once', async ({ page, cc }) => {
+  // Invariant: a shrink hidden in a larger growth is not read as the reader scrolling up, whichever widget does which.
+  await openRecorded(page, cc, 'several', '6b1d0011', [...seedTurns('before', 8), ...[0, 1, 2].flatMap((i) => autoTurn(`toolu_${i}`, sizedPage(150)))]);
+  const ids = ['toolu_0', 'toolu_1', 'toolu_2'];
+  for (const id of ids) await expectHeight(widget(page, id), 150, id);
+  for (const sizes of [[50, 400, 150], [400, 50, 200], [150, 300, 40], [60, 60, 400], [300, 200, 100]]) {
+    await page.evaluate(([wids, px]) => {
+      wids.forEach((id, i) => { document.querySelector<HTMLIFrameElement>(`[data-widget="${id}"] iframe`)!.contentDocument!.getElementById('box')!.style.height = `${px[i]}px`; });
+    }, [ids, sizes] as const);
+    for (const [i, id] of ids.entries()) await expectHeight(widget(page, id), sizes[i], `${sizes}: ${id}`);
+    await frames(widget(page, ids[0]));
+    expect(await fromBottomOf(page), `${sizes}`).toBeLessThanOrEqual(1);
+  }
+});
+
+test('a finger resting on the transcript is not moved by widgets, and lifting it lands at the bottom', async ({ page, cc }) => {
+  // Invariant: a shrink hidden in a larger growth is not read as the finger's own move, so the lift catches up.
+  test.skip(!test.info().project.use.hasTouch, 'needs a touch screen');
+  await openRecorded(page, cc, 'finger', '6b1d0015', [...seedTurns('before', 12), ...[0, 1].flatMap((i) => autoTurn(`toolu_${i}`, sizedPage(150)))]);
+  for (const id of ['toolu_0', 'toolu_1']) await expectHeight(widget(page, id), 150, id);
+  await expect.poll(() => fromBottomOf(page)).toBeLessThanOrEqual(1);
+  const area = (await next.transcript(page).getByText('toolu_1 asked').boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(area.x + area.width / 2), y: Math.round(area.y + area.height / 2) }] });
+  await page.evaluate(() => {
+    for (const [id, px] of [['toolu_0', 50], ['toolu_1', 400]]) document.querySelector<HTMLIFrameElement>(`[data-widget="${id}"] iframe`)!.contentDocument!.getElementById('box')!.style.height = `${px}px`;
+  });
+  await expectHeight(widget(page, 'toolu_0'), 50, 'shrunk');
+  await expectHeight(widget(page, 'toolu_1'), 400, 'grown');
+  await frames(widget(page, 'toolu_0'));
+  expect(await fromBottomOf(page), 'nothing is written under the finger').toBeGreaterThan(50);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => fromBottomOf(page)).toBeLessThanOrEqual(1);
+});
+
+test('a reader who scrolls up is left there while widgets shrink and grow', async ({ page, cc }) => {
+  // Invariant: a real move up stops following whatever it is made with, and no widget's change resumes it.
+  await openRecorded(page, cc, 'scroll-up', '6b1d0012', [...seedTurns('before', 25), ...autoTurn('toolu_w', PLAIN)]);
+  const transcript = next.transcript(page);
+  const w = widget(page, 'toolu_w');
+  await expectHeight(w, 120, 'after load');
+  const area = (await transcript.boundingBox())!;
+  const at = { x: area.x + area.width / 2, y: area.y + 60 };
+  const ways: Record<string, () => Promise<void>> = test.info().project.name === 'desktop' ? {
+    wheel: async () => { await page.mouse.move(at.x, at.y); await page.mouse.wheel(0, -300); },
+    keyboard: async () => { await transcript.evaluate((s) => { s.tabIndex = -1; s.focus(); }); await page.keyboard.press('PageUp'); },
+    scrollbar: async () => {
+      const x = area.x + area.width - 5;
+      const thumb = area.y + area.height - 60;
+      await page.mouse.move(x, thumb);
+      await page.mouse.down();
+      await page.mouse.move(x, thumb - 80, { steps: 5 });
+      await page.mouse.up();
+    },
+  } : { touch: () => swipeDown(page, at) };
+  for (const [how, scrollUp] of Object.entries(ways)) {
+    await transcript.evaluate((s) => { s.scrollTop = s.scrollHeight; });
+    await expect.poll(() => fromBottomOf(page)).toBeLessThanOrEqual(1);
+    await frames(w, 5);
+    await scrollUp();
+    await expect.poll(() => fromBottomOf(page), { message: how }).toBeGreaterThan(50);
+    await settled(transcript);
+    const anchor = next.userMessages(page).filter({ hasText: /^before prompt 20$/ });
+    const before = await offsetFromTop(transcript, anchor);
+    for (const px of [420, 120]) {
+      await toggle(content(w));
+      await expectHeight(w, px, `${how}: ${px}`);
+      await frames(w);
+      expect(Math.abs(await offsetFromTop(transcript, anchor) - before), `${how}: ${px}`).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
+for (const nested of [false, true]) {
+  test(`dragging a textarea larger at the bottom of the chat grows it by the drag${nested ? ', in a child frame' : ''}`, async ({ page, cc }) => {
+    test.skip(test.info().project.name !== 'desktop', 'a touch screen has no resize handle');
+    await openRecorded(page, cc, nested ? 'drag-nested' : 'drag', nested ? '6b1d0014' : '6b1d0013',
+      [...seedTurns('before', 12), ...autoTurn('toolu_w', '<style>body{margin:0}</style><textarea id="t" style="display:block;box-sizing:border-box;width:300px;height:100px"></textarea>', { nested })]);
+    const w = widget(page, 'toolu_w');
+    await expectHeight(w, 100, 'after load');
+    const area = content(w, nested).locator('#t');
+    const height = async () => (await area.boundingBox())!.height;
+    const drag = async (dy: number, up: () => Promise<void>) => {
+      const b = (await area.boundingBox())!;
+      await page.mouse.move(b.x + b.width - 4, b.y + b.height - 4);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width - 4, b.y + b.height - 4 + dy, { steps: 10 });
+      await frames(w);
+      await up();
+    };
+    // Invariant: the page does not move under a held pointer, so a drag of 50px adds 50px; the widget follows on release.
+    await drag(50, () => page.mouse.up());
+    await expectHeight(w, 150, 'after the drag');
+    await frames(w);
+    expect(await height()).toBe(150);
+    // Invariant: a release outside the frame ends it too.
+    await drag(40, async () => { await page.mouse.move(5, 5); await page.mouse.up(); });
+    await area.evaluate((e) => { e.style.height = '220px'; });
+    await expectHeight(w, 220, 'following again after a release outside');
+  });
+}
 
 test('the text a reader is at stays put while a widget above the screen changes height', async ({ page, cc }) => {
   // Invariant: what is read below an off-screen widget moves by at most a pixel, both ways.
