@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: vi.fn(), send: vi.fn() }));
 vi.mock('@/app/sessionActions', () => ({
@@ -48,7 +48,13 @@ describe('switching full-page views', () => {
   it('a commit row opens its review over the commit history, and Back returns to that same history', async () => {
     await mountApp();
     await open('commits');
-    await act(async () => { fireEvent.click(document.querySelector(`[data-commit-row="${sha('a')}"]`)!); });
+    // The view's frame mounts before its data.
+    const row = await waitFor(() => {
+      const el = document.querySelector(`[data-commit-row="${sha('a')}"]`);
+      expect(el, 'the history\'s commit row').not.toBeNull();
+      return el!;
+    });
+    await act(async () => { fireEvent.click(row); });
     await only('review', 'the row\'s review');
     expect(location.hash).toBe('#review');
     expect(net.calls, 'the review asks for that commit\'s diff on the worktree').toContain(`GET /api/projects/p/worktrees/wt/commits/${sha('a')}/diff`);
