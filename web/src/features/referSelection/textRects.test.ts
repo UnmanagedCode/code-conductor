@@ -60,3 +60,89 @@ describe('textRects', () => {
     expect(measured).toEqual(['inside']);
   });
 });
+
+// A long run of siblings, as a highlighted script's <pre> holds: node `i` is the line at `i * 10`, 10 high. An empty
+// text node has no box.
+describe('a long run of siblings', () => {
+  const lineOf = (node: Node) => [...node.parentNode!.childNodes].indexOf(node as ChildNode);
+  /** The lines measured in any way. */
+  let touched: Set<number>;
+  let measurements: number;
+
+  beforeEach(() => {
+    touched = new Set();
+    measurements = 0;
+    const touch = (node: Node) => { measurements++; touched.add(lineOf(node)); };
+    vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+      touch(this.startContainer);
+      const top = lineOf(this.startContainer) * 10;
+      return [{ left: 0, top, right: 100, bottom: top + 10 }] as unknown as DOMRectList;
+    });
+    vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      touch(this.startContainer);
+      const text = this.startContainer as Text;
+      const top = lineOf(text) * 10;
+      return (text.length ? { top, bottom: top + 10, width: 100, height: 10 } : { top: 0, bottom: 0, width: 0, height: 0 }) as DOMRect;
+    });
+  });
+
+  function run(tag: 'pre' | 'div', count: number, textOf = (i: number) => `n${i} `): Element {
+    const el = document.body.appendChild(document.createElement(tag));
+    for (let i = 0; i < count; i++) el.appendChild(document.createTextNode(textOf(i)));
+    return el;
+  }
+  const all = (el: Element) => range(el, 0, el, el.childNodes.length);
+  /** Ten lines on screen, from line `first`. */
+  const bandAt = (first: number) => ({ top: first * 10, bottom: first * 10 + 100 });
+  const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
+  const onScreen = (rects: { top: number; bottom: number }[], band: { top: number; bottom: number }) =>
+    rects.filter((r) => r.bottom > band.top && r.top < band.bottom).map((r) => r.top / 10);
+
+  // Invariant: no node outside the range is measured, whether its ends are in text nodes or between children.
+  it('never measures a node outside the range', () => {
+    for (const tag of ['pre', 'div'] as const) {
+      const el = run(tag, 1000);
+      for (const [r, from, to] of [
+        [range(el.childNodes[500], 1, el.childNodes[504], 2), 500, 505],
+        [range(el, 500, el, 505), 500, 505],
+        [range(el.childNodes[100], 0, el.childNodes[900], 1), 100, 901],
+      ] as const) {
+        touched.clear();
+        textRects([r], { top: 0, bottom: 100_000 });
+        expect([...touched].sort((a, b) => a - b)).toEqual(lines(from, to));
+      }
+      el.remove();
+    }
+  });
+
+  // Invariant: in a <pre> the work does not grow with the run, at its top, middle or bottom, and every line on screen is returned.
+  it('measures a bounded number of nodes however long the run in a <pre> is', () => {
+    for (const count of [1000, 8000]) {
+      const el = run('pre', count);
+      for (const first of [0, count / 2, count - 10]) {
+        measurements = 0;
+        const rects = textRects([all(el)], bandAt(first));
+        expect(measurements).toBeLessThan(60);
+        expect(onScreen(rects, bandAt(first))).toEqual(lines(first, first + 10));
+      }
+      el.remove();
+    }
+  });
+
+  // Invariant: nodes with no box of their own do not throw the search off.
+  it('finds the lines on screen among nodes with no box', () => {
+    const el = run('pre', 1000, (i) => (i % 3 === 0 || (i > 480 && i < 530) ? '' : 'x'));
+    for (const first of [0, 470, 525, 990]) {
+      const band = bandAt(first);
+      const drawn = lines(first, first + 10).filter((i) => (el.childNodes[i] as Text).length > 0);
+      expect(onScreen(textRects([all(el)], band), band).filter((i) => drawn.includes(i))).toEqual(drawn);
+    }
+  });
+
+  // Invariant: outside a <pre> siblings may sit in any order (columns side by side), so none is passed over.
+  it('measures every node of a run outside a <pre>', () => {
+    const el = run('div', 100);
+    textRects([all(el)], bandAt(50));
+    expect([...touched]).toEqual(lines(0, 100));
+  });
+});

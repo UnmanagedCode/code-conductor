@@ -37,7 +37,7 @@ const lineStart = (rects: readonly Rect[], rect: Rect) => Math.min(...rects.filt
  */
 export function placeReferButton({ lines, bounds, button, touch, margin }: PlaceInput): { left: number; top: number } | null {
   if (bounds.right - bounds.left < button.width + 2 * margin || bounds.bottom - bounds.top < button.height) return null;
-  // An empty rect (a range's end past the last character of a line) highlights nothing and places nothing.
+  // An empty rect (from a range starting or ending where a line has no selected character) highlights nothing and places nothing.
   const visible = lines.filter((r) => r.right > r.left && r.bottom > r.top && r.bottom > bounds.top && r.top < bounds.bottom && r.right > bounds.left && r.left < bounds.right);
   if (visible.length === 0) return null;
   const first = visible.reduce((a, b) => (b.top < a.top ? b : a));
