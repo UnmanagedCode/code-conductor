@@ -171,6 +171,8 @@ export function _wipeForResume(this: Instance, extra: Record<string, unknown> = 
   this.parser.reset();
   this._lastLeafUuid = null;
   this._planFiles.reset();
+  // The replay rebuilds a held card from the transcript.
+  this._heldPlans.takeAll();
   // A rewind/respawn rewrites the CLI's prefix, so a command still running on
   // the system belongs to a conversation the worker no longer has. Stop it —
   // and NOTE that the redirect keeps serving this session afterwards, which is

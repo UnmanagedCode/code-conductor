@@ -856,3 +856,81 @@ test('T32: turn boundaries sharing a toolUseId correlate by status', async (t) =
     });
   }
 });
+
+// Names an event the same way on both sides of the archive/ring seam.
+const seamKey = ev => `${ev.kind}:${ev.toolUseId ?? ev.userIndex}`;
+
+// PINS: a live plan card goes out after the results of tools that ran ahead of
+// its ExitPlanMode, while replay puts it right after the call. A ring that opens
+// between the two holds the card itself, so the archive does not serve it again.
+test('T35: a plan_request the ring holds is not served from the archive too', async () => {
+  const r = await freshProjectsRoot();
+  try {
+    const cwd = '/fake/t35';
+    const call = (id, name, input) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: 'mp', role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+    await writeJsonl(cwd, SID, [
+      { type: 'user', uuid: 'u0', message: { role: 'user', content: 'prompt 0' } },
+      call('tuEarlier', 'ExitPlanMode', { plan: 'earlier' }),
+      call('tuRead', 'Read', { file_path: '/x' }),
+      call('tuExit', 'ExitPlanMode', { plan: 'recorded' }),
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tuRead', content: 'ok' }] } },
+    ]);
+    const ring = [
+      { kind: 'tool_result', toolUseId: 'tuRead', _seq: 60 },
+      { kind: 'plan_request', toolUseId: 'tuExit', plan: 'submitted', planPath: null, _seq: 61 },
+    ];
+    const arch = await buildArchive({ place: localPlace(cwd), sessionId: SID, ring, trimmedBefore: 60, userEchoCount: 1 });
+    const served = arch.events.slice(0, arch.cut);
+    assert.equal(arch.gap, false);
+    assert.deepEqual(served.filter(ev => ev.kind === 'plan_request').map(ev => ev.toolUseId), ['tuEarlier']);
+    assert.ok(served.some(ev => ev.kind === 'tool_use' && ev.toolUseId === 'tuExit'), 'the call itself is still served');
+    assert.deepEqual(served.concat(ring).map(seamKey), [
+      'user_echo:0',
+      'tool_use_start:tuEarlier', 'tool_use:tuEarlier', 'plan_request:tuEarlier',
+      'tool_use_start:tuRead', 'tool_use:tuRead',
+      'tool_use_start:tuExit', 'tool_use:tuExit',
+      'tool_result:tuRead', 'plan_request:tuExit',
+    ], 'archive prefix then ring: every event once, none missing');
+  } finally {
+    await rmrf(r.home);
+  }
+});
+
+// PINS: the cut moves by exactly the cards left out below it. Two held cards sit
+// below the cut here, and the ring's third card has its twin above it, so the
+// archive prefix still ends right where the ring begins.
+test('T35b: several held plan cards leave no event doubled or missing at the seam', async () => {
+  const r = await freshProjectsRoot();
+  try {
+    const cwd = '/fake/t35b';
+    const call = (id, name, input) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: 'mp', role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+    await writeJsonl(cwd, SID, [
+      { type: 'user', uuid: 'u0', message: { role: 'user', content: 'prompt 0' } },
+      call('tuRead', 'Read', { file_path: '/x' }),
+      call('tuExitA', 'ExitPlanMode', { plan: 'a' }),
+      call('tuExitB', 'ExitPlanMode', { plan: 'b' }),
+      call('tuGrep', 'Grep', { pattern: 'x' }),
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tuRead', content: 'ok' }] } },
+      call('tuExitC', 'ExitPlanMode', { plan: 'c' }),
+    ]);
+    const ring = [
+      { kind: 'tool_result', toolUseId: 'tuRead', _seq: 60 },
+      { kind: 'plan_request', toolUseId: 'tuExitA', plan: 'a', planPath: null, _seq: 61 },
+      { kind: 'plan_request', toolUseId: 'tuExitB', plan: 'b', planPath: null, _seq: 62 },
+      { kind: 'tool_use_start', toolUseId: 'tuExitC', name: 'ExitPlanMode', _seq: 63 },
+      { kind: 'tool_use', toolUseId: 'tuExitC', name: 'ExitPlanMode', input: { plan: 'c' }, _seq: 64 },
+      { kind: 'plan_request', toolUseId: 'tuExitC', plan: 'c', planPath: null, _seq: 65 },
+    ];
+    const arch = await buildArchive({ place: localPlace(cwd), sessionId: SID, ring, trimmedBefore: 60, userEchoCount: 1 });
+    assert.equal(arch.gap, false);
+    assert.deepEqual(arch.events.slice(0, arch.cut).concat(ring).map(seamKey), [
+      'user_echo:0',
+      'tool_use_start:tuRead', 'tool_use:tuRead', 'tool_use_start:tuExitA', 'tool_use:tuExitA',
+      'tool_use_start:tuExitB', 'tool_use:tuExitB', 'tool_use_start:tuGrep', 'tool_use:tuGrep',
+      'tool_result:tuRead', 'plan_request:tuExitA', 'plan_request:tuExitB',
+      'tool_use_start:tuExitC', 'tool_use:tuExitC', 'plan_request:tuExitC',
+    ], 'archive prefix then ring: every event once, none missing');
+  } finally {
+    await rmrf(r.home);
+  }
+});

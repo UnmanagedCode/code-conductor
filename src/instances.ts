@@ -74,7 +74,7 @@ import { QuestionAnswerCorrelator } from './questionAnswerStamp.ts';
 import { loadPersistedTranscript, writeSessionMetadata, readLastSessionModel, hasResumableConversation } from './transcript.ts';
 import { LiveAskFacts, reduceAsk, type AskState } from './awaitingUser.ts';
 import { deriveAwaitingUser, chainEndingAt } from './awaitingUserTranscript.ts';
-import { PlanFileTracker } from './planFile.ts';
+import { HeldPlans, PlanFileTracker } from './planFile.ts';
 import { ensureRemoteConfigDir } from './claudeConfigFarm.ts';
 import { canonicalizeModel, CLAUDE_BACKEND_ID } from './modelVersions.ts';
 import { forkSessionAtUserMessage, forkSessionWhole, PROMPT_OUT_OF_RANGE } from './sessionEdit.ts';
@@ -735,6 +735,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   lastExit: ExitCause | null = null;
   _lastLeafUuid: string | null = null; // for last-prompt jsonl marker
   _planFiles: PlanFileTracker;
+  _heldPlans: HeldPlans;
   // Cached first user-prompt head (firstPromptHead, the same rule as
   // readFirstPrompt in projects.ts). Surfaced via summary() so the sidebar
   // can label a live normal session's row — those rows don't read the jsonl,
@@ -808,6 +809,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   // Set when a commanded stop interrupted a busy turn: that turn's turn_end is
   // not a turn finishing. Reset on every spawn().
   _stopInterruptedTurn: boolean = false;
+  // `_stopRequests` counts the stops requested so far (an interrupt of either
+  // tier, or a kill); `_stopRequestsAtTurnStart` is its value when the current
+  // turn began. If they differ, this turn was asked to stop, whatever has become
+  // of the request since. Read by plan auto-approve.
+  _stopRequests: number = 0;
+  _stopRequestsAtTurnStart: number = 0;
   // Auto-stop / auto-resume on overage state. `autoStoppedForOverage` is
   // set true when an `onOverage: 'stop-resume'` overage event soft-interrupts
   // the turn; the manager arms a per-session resume timer on the next idle
@@ -1144,6 +1151,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       toolNudges: this._toolNudges,
     });
     this._planFiles = new PlanFileTracker(); // binds a ~/.claude/plans/*.md Write to an ExitPlanMode
+    this._heldPlans = new HeldPlans(); // plan cards waiting for the CLI to submit the plan
     // Live quiescence of the OUTER event stream, fed from _emitUi with the same
     // predicate the paging snap uses (QuiescenceScan, parser.ts): empty ⇒
     // nothing is mid-stream and every dispatched tool has returned its result.
@@ -1277,9 +1285,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     };
   }
 
-  // The server-side plan auto-approve rule: read by the plan_request gate in
-  // _handleStdoutLine and by LiveAskFacts for the envelope arm, which arrives
-  // before the event that gate annotates.
+  // The server-side plan auto-approve rule: read by _emitPlanRequest and by
+  // LiveAskFacts for the envelope arm, which arrives before the event that
+  // annotates.
   _planAutoApproves(): boolean {
     return this.autoApprovePlan && this.mode === 'plan' && !!this.proc;
   }
@@ -1594,6 +1602,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._taskNotificationPending = false;
       this._queuedPromptPending = false;
       this._resultSinceTurnStart = false;
+      this._stopRequestsAtTurnStart = this._stopRequests;
       this._turnStarts += 1;
     }
     if (next === 'turn') this._liveAsk.onTurnStart();
@@ -1921,7 +1930,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
     if (result.lastLeafUuid) this._lastLeafUuid = result.lastLeafUuid;
     // The wipe reset the live tracker; without this an ExitPlanMode after a
-    // restart can't find a plan file written before it.
+    // restart has no plan written before it to fall back on.
     if (result.planFile) this._planFiles.seed(result.planFile);
     if (result.replayedCount > 0) {
       // Replay emits no `message_start` of its own, so nothing would latch
@@ -2608,6 +2617,14 @@ export class Instance extends EventEmitter implements InstanceLike {
           && !(ev.kind === 'system' && typeof ev.subtype === 'string' && TASK_LIFECYCLE_SUBTYPES.has(ev.subtype))) {
         this._idleWindowDirty = true;
       }
+      // A plan the CLI never asked permission for still goes out, ahead of the
+      // event that ends its call and before that event changes any state.
+      if (ev.kind === 'tool_result') {
+        const plan = this._heldPlans.take(ev.toolUseId);
+        if (plan) this._emitPlanRequest(plan);
+      } else if (ev.kind === 'turn_end') {
+        for (const plan of this._heldPlans.takeAll()) this._emitPlanRequest(plan);
+      }
       if (ev.kind === 'system' && ev.subtype === 'init') {
         const data = evData(ev);
         const sid = data?.session_id;
@@ -2740,10 +2757,11 @@ export class Instance extends EventEmitter implements InstanceLike {
       // With `--permission-prompt-tool stdio`, the CLI routes tool-permission
       // prompts to us as `can_use_tool` control_requests. The interactive tools
       // (ExitPlanMode / EnterPlanMode / AskUserQuestion) are DENIED with a
-      // friendly message. The deny releases the tool call — the plan_request /
-      // user_question card was already emitted from the tool-use surfaces — but
-      // it does NOT reliably end the turn: the model gets an is_error tool_result
-      // and wraps up only if the CLI has nothing else to do. In a conducted
+      // friendly message. ExitPlanMode's request also carries the plan being
+      // submitted, which releases the held plan_request; a user_question was
+      // already emitted from the tool-use surfaces. The deny releases the tool
+      // call, but it does NOT reliably end the turn: the model gets an is_error
+      // tool_result and wraps up only if the CLI has nothing else to do. In a conducted
       // session a wake callback already sitting in the CLI's stdin is injected
       // right after the deny and the SAME turn keeps running for as long as the
       // conductor keeps working, so an answer clicked in that window lands
@@ -2756,8 +2774,15 @@ export class Instance extends EventEmitter implements InstanceLike {
       // --allow-dangerously-skip-permissions auto-allows normal tools, so they
       // don't reach can_use_tool) is allowed through unchanged.
       if (ev.kind === 'system' && ev.subtype === 'control_request') {
-        const req = evData(ev)?.request as { subtype?: unknown; tool_name?: unknown; input?: unknown } | null | undefined;
+        const req = evData(ev)?.request as { subtype?: unknown; tool_name?: unknown; tool_use_id?: unknown; input?: unknown } | null | undefined;
         if (req?.subtype === 'can_use_tool') {
+          if (req.tool_name === 'ExitPlanMode') {
+            const plan = this._heldPlans.takeSubmitted(req.tool_use_id, req.input);
+            if (plan) {
+              if (plan.plan && plan.planPath) this._planFiles.noteSubmitted(plan.planPath, plan.plan);
+              this._emitPlanRequest(plan);
+            }
+          }
           const gated = req?.tool_name === 'ExitPlanMode'
             || req?.tool_name === 'EnterPlanMode'
             || req?.tool_name === 'AskUserQuestion';
@@ -2920,27 +2945,21 @@ export class Instance extends EventEmitter implements InstanceLike {
         this._taskNotificationPending = false;
         this._queuedPromptPending = false;
       }
-      // Track the plan files the model wrote, so an upcoming ExitPlanMode
-      // plan_request can be enriched with the file's path (and, when the tool
-      // input carried no plan text, its contents). The rule lives in
+      // Track the plan file the model writes, so an upcoming ExitPlanMode's
+      // plan_request can be given its text and path. The rule lives in
       // planFile.ts — jsonl replay drives the same tracker.
-      if (ev.kind === 'tool_use' && !ev.parentToolUseId) this._planFiles.noteToolUse(ev.name, ev.input);
-      // Must stay above the auto-approve block and the _emitUi below: both
-      // read the event after enrichment.
-      if (ev.kind === 'plan_request') this._planFiles.enrich(ev);
-      // Server-side auto-approve. The flag is per-instance and toggled
-      // over WS; firing here (not in the client) means it works even
-      // when no tab is subscribed to this instance — switching sessions
-      // or backgrounding the app does not drop the approval.
-      // The event is annotated so the rendered card still shows the
-      // "auto-approved" state on every subscribed client.
-      let autoApproveFire = false;
-      if (ev.kind === 'plan_request' && this._planAutoApproves()) {
-        ev.autoApproved = true;
-        autoApproveFire = true;
+      if (ev.kind === 'tool_use' && !ev.parentToolUseId) this._planFiles.noteToolUse(ev.name, ev.input, ev.msgId);
+      // The tools ahead of the ExitPlanMode in its message have not run yet, so
+      // the card waits for the CLI to submit the plan. Not once the process is
+      // gone: nothing would release it.
+      if (ev.kind === 'plan_request') {
+        const call = events.find(e => e.kind === 'tool_use' && e.toolUseId === ev.toolUseId);
+        this._planFiles.enrich(ev, call && 'msgId' in call ? call.msgId : null);
+        if (launchEnded) this._emitUi(ev);
+        else this._heldPlans.hold(ev);
+        continue;
       }
       this._emitUi(ev);
-      if (autoApproveFire) this._fireAutoApprovePlan();
       // Action on overage: detect the trip here, but route it centrally. The
       // Instance has no reference to the manager / idle-wake graph, so
       // it can't make a conductor-aware stop decision — it just SIGNALS the
@@ -2977,7 +2996,23 @@ export class Instance extends EventEmitter implements InstanceLike {
     return typeof u === 'number' && u >= t.value / 100;
   }
 
-  _fireAutoApprovePlan(): void {
+  // Send a held plan card out, approving it when auto-approve applies. The
+  // approval fires here (not in the client) so it works even when no tab is
+  // subscribed to this instance — switching sessions or backgrounding the app
+  // does not drop it. The event is annotated so the rendered card still shows
+  // the "auto-approved" state on every subscribed client. A turn asked to
+  // stop is not restarted by an approval: its plan waits for the user.
+  _emitPlanRequest(plan: UiEventOf<'plan_request'>): void {
+    const stopRequests = this._stopRequests;
+    const stopped = stopRequests !== this._stopRequestsAtTurnStart;
+    const approve = !stopped && this._planAutoApproves();
+    if (approve) plan.autoApproved = true;
+    this._emitUi(plan);
+    if (approve) this._fireAutoApprovePlan(stopRequests);
+  }
+
+  // `stopRequests`: `_stopRequests` as the approval was decided.
+  _fireAutoApprovePlan(stopRequests: number): void {
     // Run after the current stdout line has finished dispatching so the
     // plan_request event reaches subscribers before the resulting mode
     // flip / user_echo / turn-start events do. ExitPlanMode's can_use_tool
@@ -2985,11 +3020,23 @@ export class Instance extends EventEmitter implements InstanceLike {
     // CLI has nothing queued behind it, so the approval can land mid-turn — and we
     // drive the model forward with setMode + an explicit approval prompt (routed
     // behind a block-edge stop on a model that cannot take a mid-turn injection);
-    // same flow as a manual Approve click in the UI.
+    // same flow as a manual Approve click in the UI. A stop requested before the
+    // prompt is handed to promptOrQueueSteer cancels the approval and tries to put
+    // plan mode back; if that fails, the session stays in bypassPermissions. A
+    // prompt already parked there for the turn's end is not cancelled by a stop.
+    const cancelled = (): boolean => {
+      if (this._stopRequests === stopRequests) return false;
+      this._emitUi({ kind: 'system', subtype: 'stderr',
+        data: { line: 'auto-approve plan cancelled: the session was stopped before the approval was sent' } });
+      return true;
+    };
     queueMicrotask(async () => {
       try {
-        if (!this.proc) return;
-        if (this.mode === 'plan') await this.setMode('bypassPermissions');
+        if (cancelled() || !this.proc) return;
+        if (this.mode === 'plan') {
+          await this.setMode('bypassPermissions');
+          if (cancelled()) { await this.restoreMode('plan'); return; }
+        }
         if (!this.proc) return;
         await this.promptOrQueueSteer(buildApprovePrompt(undefined));
       } catch (err) {
@@ -3032,6 +3079,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._lastExitReport = { code, signal, stderr: settledStderr, spawnError: this._spawnError };
     this._closeDrainWindow();
     this._queuedPromptPending = false;
+    for (const plan of this._heldPlans.takeAll()) this._emitPlanRequest(plan);
     const crashed = !(code === 0 && !signal);
     this._emitUi({ kind: 'system', subtype: 'exit', data: { code, signal } });
     // A SUBSTITUTION-backend subprocess that crashed on its own (not a commanded
@@ -3712,6 +3760,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Mark this as a commanded teardown so _handleExit doesn't mistake the
     // resulting signalled exit for a spontaneous launch crash.
     this._killing = true;
+    this._stopRequests += 1;
     if (!this._platform.softSigterm) {
       // A hard signal here would orphan the CLI's children and lose the
       // in-flight message: interrupt a busy turn, then let EOF end the process.

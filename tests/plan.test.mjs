@@ -85,24 +85,15 @@ test('plan mode: ExitPlanMode emits a plan_request enriched with the plan file c
   }
 });
 
-// A2 regression: a sub-agent's Write to a plan file (forwarded envelope,
-// parentToolUseId set) must not latch PlanFileTracker for the OUTER agent.
-// Without the src/instances.ts:2061 guard, the outer ExitPlanMode's
-// plan_request (no planFilePath, no inline plan) would fall into branch 3
-// and present the sub-agent's scratch file's contents as the plan being
-// approved.
+// A sub-agent's Write to a plan file (forwarded envelope, parentToolUseId set)
+// must not reach PlanFileTracker for the OUTER agent: the outer ExitPlanMode,
+// whose input carries nothing, would then present the sub-agent's scratch file
+// as the plan being approved.
 test('plan mode: a sub-agent Write to a plan file does not enrich the outer ExitPlanMode', async () => {
   const tmpDir = await mkdtemp('plan-sub-');
   const planDir = path.join(tmpDir, '.claude', 'plans');
   await fs.mkdir(planDir, { recursive: true });
   const planFile = path.join(planDir, 'sub-plan.md');
-  // R2-3: the scenario's Write tool_use is a scripted wire event — it never
-  // touches disk on its own. Without a REAL file here, branch 3's
-  // `readFileSync` always throws and is swallowed regardless of whether the
-  // guard leaked the sub-agent's path into PlanFileTracker, so `ev.plan`
-  // would read `null` either way and the second assertion below could never
-  // fail. Seed the file (as the sibling test at :34-35 does) so a leaked
-  // path actually surfaces this text as the (wrongly) enriched plan.
   const subPlanText = "# Sub-agent scratch plan\n- Not the outer task's plan\n";
   await fs.writeFile(planFile, subPlanText);
   process.env.FAKE_PLAN_FILE = planFile;

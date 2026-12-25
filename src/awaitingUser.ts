@@ -131,9 +131,9 @@ export class LiveAskFacts {
   #blocks = new Map<string, Map<number, string>>();
   #lastMsgId: string | null = null;
 
-  // `planAutoApproves` is the same rule the plan_request auto-approve gate
-  // reads (Instance._planAutoApproves), for the envelope arm, which arrives
-  // before the event that gate annotates.
+  // `planAutoApproves` is the same rule Instance._emitPlanRequest reads
+  // (Instance._planAutoApproves), for the envelope arm, which arrives before
+  // the event that annotates.
   constructor(planAutoApproves: () => boolean) {
     this.#planAutoApproves = planAutoApproves;
   }

@@ -434,10 +434,17 @@ export async function buildArchive({ place, sessionId, ring, trimmedBefore, user
   const clampDroppedContent = cut > trimmedBefore;
   cut = clampedCut;
   const gap = includeAnchorEcho || clampDroppedContent;
-  if (segmentStartSeq === 0) return { events: flat, cut, gap };
+  // A live plan_request goes out when the CLI submits the plan, which can be
+  // after other tools' results; replay puts it right after its call. So a ring
+  // that opens between the two holds a card whose twin sits below the cut.
+  const ringPlans = new Set(ring.flatMap(ev => (ev.kind === 'plan_request' && ev.toolUseId ? [ev.toolUseId] : [])));
+  const flatServed = ringPlans.size === 0 ? flat
+    : flat.filter((ev, i) => i >= cut || ev.kind !== 'plan_request' || !ringPlans.has(ev.toolUseId as string));
+  cut -= flat.length - flatServed.length;
+  if (segmentStartSeq === 0) return { events: flatServed, cut, gap };
   // The correlated mid-turn branch never needed the offset; the restamp does.
   const measured = offset === undefined ? calibrateEchoOffset(ring, flat, index()) : offset;
-  return { events: restampToLive(flat, measured), cut, gap };
+  return { events: restampToLive(flatServed, measured), cut, gap };
 }
 
 // Copies of `flat` whose outer echoes carry the live ordinal (file − offset). An

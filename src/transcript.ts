@@ -18,9 +18,9 @@ import {
   stampCompactSummary, compactionEvent,
   type WireEnvelope, type WireContentBlock, type PendingSkillLoad,
 } from './parser.ts';
-import { PlanFileTracker, planPathFromInput } from './planFile.ts';
+import { PlanFileTracker, planPathFromInput, type PlanFile } from './planFile.ts';
 import { isNarration, type BlockProbe } from './narration.ts';
-import type { UiEvent } from '../shared/uiEvent.ts';
+import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';
 import { QuestionAnswerCorrelator } from './questionAnswerStamp.ts';
 import { hookContextEventsFromAttachment } from './hookContext.ts';
 import { taskNotificationFromEnqueue, turnBoundaryFromDelivery } from './taskNotification.ts';
@@ -114,13 +114,14 @@ export function isPureUserPromptLine(obj: unknown): boolean {
 // reproducible across reruns.
 export function replayPersistedLine(
   obj: unknown,
-  { seqHint = 0, parentToolUseId = null, allowSidechain = false, blockCursor = null, pendingSkillLoads = null, planFiles = null }: {
+  { seqHint = 0, parentToolUseId = null, allowSidechain = false, blockCursor = null, pendingSkillLoads = null, planFiles = null, failedToolUses = null }: {
     seqHint?: number;
     parentToolUseId?: string | null;
     allowSidechain?: boolean;
     blockCursor?: Map<string, BlockCursor> | null;
     pendingSkillLoads?: PendingSkillLoad[] | null;
     planFiles?: PlanFileTracker | null;
+    failedToolUses?: ReadonlySet<string> | null;
   } = {},
 ): UiEvent[] {
   const events: UiEvent[] = [];
@@ -289,7 +290,8 @@ export function replayPersistedLine(
         const name = typeof b.name === 'string' ? b.name : null;
         events.push({ kind: 'tool_use_start', msgId, blockIdx, toolUseId, name });
         events.push({ kind: 'tool_use', msgId, blockIdx, toolUseId, name, input: b.input ?? {} });
-        planFiles?.noteToolUse(name, b.input);
+        // A Write or Edit that failed never reached the plan file.
+        if (toolUseId === null || !failedToolUses?.has(toolUseId)) planFiles?.noteToolUse(name, b.input, msgId);
         // Mirror the parser's structured event emission for the live
         // path — a replayed AskUserQuestion / ExitPlanMode should
         // render as a question / plan card, not just a collapsed
@@ -304,15 +306,16 @@ export function replayPersistedLine(
         if (name === 'ExitPlanMode') {
           // Same enrichment the live path applies (instances.ts), driven by
           // the same tracker — the Write that created the plan file is an
-          // earlier line of this very jsonl. Without it a path-based handover
-          // would evaporate the moment the ring evicted the live event.
-          const ev: UiEvent = {
+          // earlier line of this very jsonl. The CLI's `can_use_tool` request
+          // is not persisted, so a shell command in this message that changed
+          // the file leaves the text the CLI recorded in the input.
+          const ev: UiEventOf<'plan_request'> = {
             kind: 'plan_request',
             toolUseId,
             plan: typeof b.input?.plan === 'string' ? b.input.plan : null,
             planPath: planPathFromInput(b.input),
           };
-          planFiles?.enrich(ev);
+          planFiles?.enrich(ev, msgId);
           events.push(ev);
         }
         // Track Skill invocations — mirrors parser.ts so the isSynthetic
@@ -421,7 +424,7 @@ export interface PersistedTranscript {
   replayedCount: number;
   lastLeafUuid: string | null;
   lastAssistantUsage: { msgId: string | null; usage: PersistedUsage } | null;
-  planFile: string | null;
+  planFile: PlanFile | null;
 }
 
 // The ONE reader that splices the session record's model-switch ledger into a
@@ -460,6 +463,24 @@ export function modelSwitchEvent(entry: ModelSwitchEntry, { replayed = false }: 
   return ev;
 }
 
+// The tool_use ids whose recorded result is an error. Collected ahead of the
+// replay because a result line follows its call, and in a message of several
+// calls it follows the later calls too. Only lines that can hold one are parsed.
+function failedToolUseIds(rawLines: string[]): Set<string> {
+  const ids = new Set<string>();
+  for (const raw of rawLines) {
+    if (!/"is_error"\s*:\s*true/.test(raw)) continue;
+    let line: PersistedLine | null;
+    try { line = JSON.parse(raw) as PersistedLine | null; } catch { continue; }
+    const content = line?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const b of content as Array<WireContentBlock | null>) {
+      if (b?.type === 'tool_result' && b.is_error === true && typeof b.tool_use_id === 'string') ids.add(b.tool_use_id);
+    }
+  }
+  return ids;
+}
+
 // loadPersistedTranscript over a caller-supplied `text` of session
 // `sessionId`'s jsonl — for a caller that must derive several things from ONE
 // read (Instance.forkAtUserMessage). Sub-agent sibling files are still read
@@ -492,11 +513,13 @@ export async function replayPersistedText(options: {
   const blockCursor = new Map<string, BlockCursor>();
   const pendingSkillLoads: PendingSkillLoad[] = [];
   const questionAnswers = new QuestionAnswerCorrelator();
-  // Its final path is handed back so the live tracker can resume from it.
+  // Its final file is handed back so the live tracker can resume from it.
   // Deliberately NOT threaded into loadSubAgentTranscript below: a sub-agent's
   // plan file is not the outer session's.
   const planFiles = new PlanFileTracker();
-  for (const raw of text.split('\n')) {
+  const rawLines = text.split('\n');
+  const failedToolUses = failedToolUseIds(rawLines);
+  for (const raw of rawLines) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
     let obj: unknown;
@@ -560,7 +583,7 @@ export async function replayPersistedText(options: {
         seq += subEvents.length;
       }
     }
-    const ownEvents = replayPersistedLine(obj, { seqHint: seq, blockCursor, pendingSkillLoads, planFiles });
+    const ownEvents = replayPersistedLine(obj, { seqHint: seq, blockCursor, pendingSkillLoads, planFiles, failedToolUses });
     for (const ev of ownEvents) events.push(ev);
     for (const ev of events) questionAnswers.apply(ev);
 
@@ -579,7 +602,7 @@ export async function replayPersistedText(options: {
   for (const entry of [...byAnchor.values()].flat()) {
     lines.push({ events: [modelSwitchEvent(entry, { replayed: true })] });
   }
-  return { lines, replayedCount, lastLeafUuid, lastAssistantUsage, planFile: planFiles.lastPath };
+  return { lines, replayedCount, lastLeafUuid, lastAssistantUsage, planFile: planFiles.latest };
 }
 
 // Scan the persisted jsonl and return the bare model id from the
