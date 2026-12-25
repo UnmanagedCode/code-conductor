@@ -107,6 +107,8 @@ const settled = (el: Locator) => el.evaluate(async (e) => {
 
 const SPACER = '<div style="height:120px"></div>';
 const MORE = '<div id="more" hidden style="height:300px"></div>';
+/** A page exactly `px` tall, whose `#box` a test resizes. */
+const sizedPage = (px: number) => `<style>body{margin:0}</style><div id="box" style="height:${px}px"></div>`;
 /** 120px tall, 420px with its `#more` open. */
 const PLAIN = `<style>body{margin:0}</style>${SPACER}${MORE}`;
 
@@ -287,6 +289,43 @@ test('a child frame is followed through its navigations, and a later one takes i
   await expectHeight(w, 380, 'the new frame, grown');
 });
 
+for (const queued of [true, false]) {
+  test(`a child frame drawn while its page is followed is measured before its images are in, ${queued ? 'with' : 'without'} a measurement queued`, async ({ page, cc }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route('**/late.svg', async (route) => {
+      await held;
+      await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>' });
+    });
+    await openRecorded(page, cc, `late-frame-${queued}`, queued ? '6b1d0016' : '6b1d0017', autoTurn('toolu_w', sizedPage(200)));
+    const w = widget(page, 'toolu_w');
+    await expectHeight(w, 200, 'its page is followed');
+    await frames(w, 5);
+    await widgetPage(w).locator('body').evaluate(async (b, [html, first]) => {
+      // A change of the page's own leaves a measurement waiting for the next frame.
+      if (first) { b.append('text'); await Promise.resolve(); }
+      document.documentElement.className = 'nested';
+      const frame = document.createElement('iframe');
+      b.replaceChildren(frame);
+      const doc = frame.contentDocument!;
+      doc.open();
+      (window as any).ccBridge.followHeightOf(frame);
+      doc.write(html);
+      doc.close();
+    }, [`<!doctype html>${PLAIN}<img src="late.svg" style="display:block">`, queued] as const);
+    // Invariant: the frame's content is measured and followed as soon as it is there, not only once all of it has loaded.
+    await expectHeight(w, 120, 'before the image');
+    await toggle(content(w, true));
+    await expectHeight(w, 420, 'grown before the image');
+    release();
+    await expectHeight(w, 470, 'after the image');
+    // Invariant: and nothing the bridge does raises an error in the page.
+    expect(errors).toEqual([]);
+  });
+}
+
 test('every fit follows its page at the width it gives it', async ({ page, cc }) => {
   await openRecorded(page, cc, 'fits', '6b1d0005', [
     ...autoTurn('toolu_fixed', PLAIN, { fit: 'fixed', width: 1000 }),
@@ -374,8 +413,6 @@ test('a reader at the bottom stays there while a widget grows and shrinks', asyn
   }
 });
 
-/** A page exactly `px` tall, whose `#box` a test resizes. */
-const sizedPage = (px: number) => `<style>body{margin:0}</style><div id="box" style="height:${px}px"></div>`;
 const fromBottomOf = (page: Page) => next.transcript(page).evaluate((s) => Math.abs(s.scrollHeight - s.clientHeight - s.scrollTop));
 
 test('a session that opens with several widgets lands at its bottom', async ({ page, cc }) => {

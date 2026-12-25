@@ -56,7 +56,7 @@ The agent also sees one extra text block after the plugin's own, `[[cc:widget]] 
 - The page's `window` gets no `resize` event from the browser when only its height changed. One that it dispatches itself arrives. For a child frame this holds [with a limit](#a-page-that-draws-in-a-child-frame).
 - The page's root shows no scrollbar, the horizontal one included. Put wide content, such as a table, in a box of its own with `overflow-x: auto`.
 - While a pointer is held down in the page, such as on a textarea's resize handle, the height waits for the release.
-- Measuring starts none of the page's CSS transitions. One the page starts itself runs as usual, and the widget follows it.
+- A CSS transition the page starts itself runs as usual, and the widget follows it, unless it ends on a viewport-tied value ([Known limits](#known-limits)).
 
 **Give a `height` when** the page:
 
@@ -230,6 +230,8 @@ ccBridge.onToolCall(({ arguments: args, replies }) => {
 - A widget above the reader that changes height moves the text on iOS Safari, for the same reason.
 - `body { min-height: 100vh }` with padding outside it overflows by that padding at any height, so the page scrolls slightly inside its widget, with no visible scrollbar. `box-sizing: border-box` avoids it.
 - A page that redraws on `visualViewport`'s `resize` keeps redrawing: only the `window`'s is withheld.
+- A CSS transition that ends on a viewport-tied value, such as `transform: translateY(100vh)` or `max-height: 80vh`, jumps to its end when the page is measured. Give such a page a `height`.
+- A `transition … !important` that is inline or in a `@layer` of the page's own, on a size tied to the viewport, makes the page measure wrong. Give such a page a `height`.
 - Inside a shadow root, a size tied to the viewport that also has a CSS transition is measured wrong. Give such a page a `height`.
 - On a page pinned to its viewport (`html, body { height: 100% }`), content that shrinks with no DOM change and no transition behind it, such as a pure-CSS checkbox accordion, is noticed only at the next change.
 - A page that reads `innerHeight` and sizes itself by it can grow once on each width change.

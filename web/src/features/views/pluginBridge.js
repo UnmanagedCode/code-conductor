@@ -206,7 +206,8 @@
   function measuredDocument() { return child ? child.contentDocument : document; }
 
   // Holds while a measurement runs, so the height it sets starts no transition, which would leave the old size in the
-  // reading. Only the times: a transition already running keeps its own. Layered, so it wins from the page's `!important`.
+  // reading. Only the times: a running transition keeps its own, unless its end follows the viewport: that one jumps to
+  // it. Layered, so it wins from the page's `!important`, except one inline or in a layer of the page's.
   var STILL = '@layer cc-measure { *, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; } }';
   // A pointer is down in the page: a new height could move the page under it, and a drag that sizes something would
   // then feed itself. Measured once it is released.
@@ -256,11 +257,19 @@
     watchers.forEach(function (o) { o.disconnect(); });
     watchers = [];
     held = false;
+    still = null;
     var d = measuredDocument();
     var w = /** @type {(Window & typeof globalThis) | null} */ (d && d.defaultView);
     if (!d || !w) return;
     quiet(w);
-    if (!following || !d.body) return;
+    if (!following) return;
+    if (!d.body) {
+      // Just opened, its content still to be written: not left to its `load`, which waits for every image.
+      var content = new w.MutationObserver(function () { if (d && d.body) watch(); });
+      content.observe(d, { childList: true, subtree: true });
+      watchers = [content];
+      return;
+    }
     // A scrollbar would narrow the page, and with it change its height.
     d.documentElement.style.scrollbarWidth = 'none';
     still = new w.CSSStyleSheet();
