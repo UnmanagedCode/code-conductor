@@ -10,7 +10,7 @@
         { "type": "stream_event", "event": { "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": "tu_exit", "name": "ExitPlanMode", "input": {} } } },
         { "type": "stream_event", "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": "{\"plan\":\"# Plan\\n- do X\"}" } } },
         { "type": "stream_event", "event": { "type": "content_block_stop", "index": 0 } },
-        { "type": "control_request", "request_id": "ct_exit", "request": { "subtype": "can_use_tool", "tool_name": "ExitPlanMode", "input": { "plan": "# Plan\n- do X" } } }
+        { "type": "control_request", "request_id": "ct_exit", "request": { "subtype": "can_use_tool", "tool_name": "ExitPlanMode", "tool_use_id": "tu_exit", "input": { "plan": "# Plan\n- do X" } } }
       ]
     },
     {

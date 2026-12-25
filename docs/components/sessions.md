@@ -59,15 +59,18 @@ What an `ExitPlanMode`'s `plan_request` says, and when a live one goes out. **No
 | `turn_end` (interrupted turns included) | the tracker's |
 | process exit (`_handleExit`) | the tracker's |
 
-- The fallbacks emit the card ahead of the event that triggers them and before that event changes any instance state, so the awaiting-user state and the wake hub see the ask first.
+- `tool_result` and `turn_end` emit the card ahead of their own event and before it changes any instance state, so the awaiting-user state and the wake hub see the ask first.
+- Process exit emits it after `proc` and `pid` are cleared, but ahead of the `exit` event, the `exit_cause` wake and the status change. With no process, such a card is never auto-approved.
 - A `can_use_tool` for another call, or without a `tool_use_id`, releases nothing.
 - An `ExitPlanMode` read after its launch's exit is emitted at once. `_wipeForResume` drops held events; the replay rebuilds them.
-- `Instance._emitPlanRequest` applies auto-approve at release. A turn being stopped (`_interruptFired`, `_stopInterruptedTurn`) is not auto-approved: its card waits for the user.
+- `Instance._emitPlanRequest` applies auto-approve at release. Once a stop is requested in a turn (an interrupt of either tier, including the one a queued steer arms, or `kill`), no plan released in that turn is auto-approved, even if the stop then fails: the card waits for the user and the session stays in plan mode. `_stopRequests` against `_stopRequestsAtTurnStart` decides, so the next turn starts clean.
+- A stop requested after the release but before the approval prompt is sent (the mode change is a CLI round trip) cancels the approval: plan mode is put back and a `stderr` line says so. That card is already marked auto-approved, so the user answers it by message.
 
 **`PlanFileTracker`** — one per session, two drivers: the live stdout path (`instances.ts`) and jsonl replay (`transcript.ts` threads it through `replayPersistedLine` like `blockCursor`). It follows the plan file's path and text:
 
 - `Write` whose `file_path` has a `.claude` / `plans` segment pair (either separator, so a Windows `C:\Users\…\.claude\plans\x.md` matches) and ends `.md`: stores path (exactly as the CLI wrote it) and content.
 - `Edit` of that path: applied to the stored text. One the CLI refuses (no match, or several without `replace_all`) changes nothing.
+- In replay, a `Write` or `Edit` whose recorded `tool_result` is an error is skipped (`failedToolUseIds`, `src/transcript.ts`). Live, one that failed is still tracked, which shows only when no `can_use_tool` arrives for the plan either.
 - Each submitted plan becomes the stored text (`noteSubmitted`), so a change made through a shell command is picked up.
 
 `enrich` fills a `plan_request`, first match wins:

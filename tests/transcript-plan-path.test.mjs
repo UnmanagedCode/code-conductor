@@ -178,3 +178,45 @@ test('replay shows the recorded plan when the change to the file was made in an 
   );
   assert.deepEqual(planRequests.map(p => p.plan), ['v1 changed by a shell command']);
 });
+
+const resultLine = (id, is_error) => ({ type: 'user', uuid: `r-${id}`, message: { role: 'user', content: [
+  { type: 'tool_result', tool_use_id: id, content: is_error ? 'refused' : 'ok', is_error },
+] } });
+
+test('replay ignores a plan-file Write or Edit whose result is an error', async (t) => {
+  const failed = {
+    Write: (pf) => ({ file_path: pf, content: 'never on disk' }),
+    Edit: (pf) => ({ file_path: pf, old_string: 'v1', new_string: 'never on disk' }),
+  };
+  for (const [name, input] of Object.entries(failed)) {
+    await t.test(name, async () => {
+      const { planRequests } = await replay(
+        (pf) => [
+          prompt('u0', 'plan this'),
+          toolLine('m1', 'w1', 'Write', { file_path: pf, content: 'v1' }),
+          resultLine('w1', false),
+          toolLine('m2', 'c2', name, input(pf)),
+          exitLine('m2', 'x2', { plan: 'v1 as recorded', planFilePath: pf }),
+          resultLine('c2', true),
+          resultLine('x2', true),
+          prompt('u1', 'again'),
+          exitLine('m3', 'x3', {}),
+        ],
+        null,
+      );
+      assert.deepEqual(planRequests.map(p => p.plan), ['v1 as recorded', 'v1 as recorded']);
+    });
+  }
+  await t.test('and does not bind its path to an inline plan', async () => {
+    const { planRequests } = await replay(
+      (pf) => [
+        prompt('u0', 'plan this'),
+        toolLine('m1', 'w1', 'Write', { file_path: pf, content: 'never on disk' }),
+        resultLine('w1', true),
+        exitLine('m2', 'x1', { plan: 'inline' }),
+      ],
+      null,
+    );
+    assert.deepEqual(planRequests.map(p => [p.plan, p.planPath]), [['inline', null]]);
+  });
+});

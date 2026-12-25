@@ -188,6 +188,86 @@ test('a forced interrupt releases the card once, and does not auto-approve it', 
   }
 });
 
+const echoes = (inst) => events(inst).filter(ev => ev.kind === 'user_echo').length;
+const askExit = (inst) => feed(inst, canUseTool('tu_sm_exit_3', { plan: V1, planFilePath: planFile }));
+
+test('a soft stop still waiting for its boundary keeps a plan from being auto-approved, that turn only', async () => {
+  const inst = await held();
+  inst.setAutoApprovePlan(true);
+  await inst.interrupt();
+  assert.equal(inst.interrupting && !inst._interruptFired, true, 'premise: armed, not sent');
+  askExit(inst);
+  await settle();
+  assert.deepEqual(cards(inst).map(c => c.autoApproved), [undefined]);
+  assert.equal(inst.mode, 'plan');
+  assert.equal(echoes(inst), 1);
+  assert.equal(inst.summary().awaitingUser, 'plan');
+
+  // Both tools return, so the stop goes out and ends the turn.
+  feed(inst, toolResult('tu_sm_write_3'));
+  feed(inst, toolResult('tu_sm_exit_3'));
+  await waitFor(() => inst.status === 'idle');
+  await inst.prompt('write the first plan');
+  await waitFor(() => inst.mode === 'bypassPermissions');
+  assert.deepEqual(cards(inst).map(c => [c.toolUseId, c.autoApproved]), [['tu_sm_exit_3', undefined], ['tu_sm_exit_1', true]]);
+});
+
+test('a commanded kill keeps a plan released before the exit from being auto-approved', async () => {
+  const inst = await held();
+  inst.setAutoApprovePlan(true);
+  const killed = inst.kill();
+  askExit(inst);
+  await killed;
+  assert.deepEqual(cards(inst).map(c => c.autoApproved), [undefined]);
+  assert.equal(inst.mode, 'plan');
+  assert.equal(echoes(inst), 1);
+});
+
+test('a stop that lands after the release but before the approval is sent cancels the approval', async (t) => {
+  const windows = {
+    'ahead of the mode change': async (inst) => {
+      inst.on('event', (ev) => { if (ev.kind === 'plan_request') inst.interrupt(); });
+      askExit(inst);
+    },
+    'while the mode change is under way': async (inst) => {
+      askExit(inst);
+      await Promise.resolve();
+      assert.ok([...inst._pending.values()].length > 0, 'premise: the mode change is unanswered');
+      await inst.interrupt();
+    },
+  };
+  for (const [name, stop] of Object.entries(windows)) {
+    await t.test(name, async () => {
+      const inst = await held();
+      inst.setAutoApprovePlan(true);
+      await stop(inst);
+      const cancelled = () => events(inst).some(ev => ev.kind === 'system' && ev.subtype === 'stderr' && /auto-approve/.test(ev.data.line));
+      await waitFor(() => cancelled() || echoes(inst) > 1);
+      assert.equal(echoes(inst), 1, 'no approval prompt');
+      assert.equal(inst.mode, 'plan');
+    });
+  }
+});
+
+test('two ExitPlanMode calls in one message are each released once, by their own request', async () => {
+  const inst = await held();
+  for (const event of [
+    { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'tu_second', name: 'ExitPlanMode', input: {} } },
+    { type: 'content_block_stop', index: 2 },
+  ]) feed(inst, { type: 'stream_event', event });
+  const shown = () => cards(inst).map(c => [c.toolUseId, c.plan]);
+  assert.deepEqual(shown(), []);
+  feed(inst, canUseTool('tu_sm_exit_3', { plan: 'first text', planFilePath: planFile }));
+  assert.deepEqual(shown(), [['tu_sm_exit_3', 'first text']]);
+  feed(inst, canUseTool('tu_second', { plan: 'second text', planFilePath: planFile }));
+  const both = [['tu_sm_exit_3', 'first text'], ['tu_second', 'second text']];
+  assert.deepEqual(shown(), both);
+  feed(inst, toolResult('tu_sm_exit_3'));
+  feed(inst, toolResult('tu_second'));
+  feed(inst, turnEnd);
+  assert.deepEqual(shown(), both);
+});
+
 test('a process exit releases the card before the exit is announced', async () => {
   const inst = await held();
   const seen = record(inst);

@@ -809,6 +809,11 @@ export class Instance extends EventEmitter implements InstanceLike {
   // Set when a commanded stop interrupted a busy turn: that turn's turn_end is
   // not a turn finishing. Reset on every spawn().
   _stopInterruptedTurn: boolean = false;
+  // Stops requested so far — an interrupt of either tier, or a kill — and that
+  // count as the current turn began. Unequal: this turn was asked to stop,
+  // whatever has become of the request since. Read by plan auto-approve.
+  _stopRequests: number = 0;
+  _stopRequestsAtTurnStart: number = 0;
   // Auto-stop / auto-resume on overage state. `autoStoppedForOverage` is
   // set true when an `onOverage: 'stop-resume'` overage event soft-interrupts
   // the turn; the manager arms a per-session resume timer on the next idle
@@ -1596,6 +1601,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._taskNotificationPending = false;
       this._queuedPromptPending = false;
       this._resultSinceTurnStart = false;
+      this._stopRequestsAtTurnStart = this._stopRequests;
       this._turnStarts += 1;
     }
     if (next === 'turn') this._liveAsk.onTurnStart();
@@ -2993,17 +2999,19 @@ export class Instance extends EventEmitter implements InstanceLike {
   // approval fires here (not in the client) so it works even when no tab is
   // subscribed to this instance — switching sessions or backgrounding the app
   // does not drop it. The event is annotated so the rendered card still shows
-  // the "auto-approved" state on every subscribed client. A turn being stopped
-  // is not restarted by an approval: its plan waits for the user.
+  // the "auto-approved" state on every subscribed client. A turn asked to
+  // stop is not restarted by an approval: its plan waits for the user.
   _emitPlanRequest(plan: UiEventOf<'plan_request'>): void {
-    const stopped = this._interruptFired || this._stopInterruptedTurn;
+    const stopRequests = this._stopRequests;
+    const stopped = stopRequests !== this._stopRequestsAtTurnStart;
     const approve = !stopped && this._planAutoApproves();
     if (approve) plan.autoApproved = true;
     this._emitUi(plan);
-    if (approve) this._fireAutoApprovePlan();
+    if (approve) this._fireAutoApprovePlan(stopRequests);
   }
 
-  _fireAutoApprovePlan(): void {
+  // `stopRequests`: `_stopRequests` as the approval was decided.
+  _fireAutoApprovePlan(stopRequests: number): void {
     // Run after the current stdout line has finished dispatching so the
     // plan_request event reaches subscribers before the resulting mode
     // flip / user_echo / turn-start events do. ExitPlanMode's can_use_tool
@@ -3011,11 +3019,21 @@ export class Instance extends EventEmitter implements InstanceLike {
     // CLI has nothing queued behind it, so the approval can land mid-turn — and we
     // drive the model forward with setMode + an explicit approval prompt (routed
     // behind a block-edge stop on a model that cannot take a mid-turn injection);
-    // same flow as a manual Approve click in the UI.
+    // same flow as a manual Approve click in the UI. A stop requested before the
+    // prompt goes out cancels the approval, and puts plan mode back.
+    const cancelled = (): boolean => {
+      if (this._stopRequests === stopRequests) return false;
+      this._emitUi({ kind: 'system', subtype: 'stderr',
+        data: { line: 'auto-approve plan cancelled: the session was stopped before the approval was sent' } });
+      return true;
+    };
     queueMicrotask(async () => {
       try {
-        if (!this.proc) return;
-        if (this.mode === 'plan') await this.setMode('bypassPermissions');
+        if (cancelled() || !this.proc) return;
+        if (this.mode === 'plan') {
+          await this.setMode('bypassPermissions');
+          if (cancelled()) { await this.restoreMode('plan'); return; }
+        }
         if (!this.proc) return;
         await this.promptOrQueueSteer(buildApprovePrompt(undefined));
       } catch (err) {
@@ -3739,6 +3757,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Mark this as a commanded teardown so _handleExit doesn't mistake the
     // resulting signalled exit for a spontaneous launch crash.
     this._killing = true;
+    this._stopRequests += 1;
     if (!this._platform.softSigterm) {
       // A hard signal here would orphan the CLI's children and lose the
       // in-flight message: interrupt a busy turn, then let EOF end the process.

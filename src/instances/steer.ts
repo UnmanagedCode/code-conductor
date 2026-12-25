@@ -76,6 +76,7 @@ export const POST_STOP_STEER_NOTE = MID_TURN_NOTE.replace(
 // paid. `interrupting:true` therefore means ARMED, not stopped.
 export async function interrupt(this: Instance, { force = false, deadlineMs = 0 }: { force?: boolean; deadlineMs?: number } = {}): Promise<void> {
   if (this.status !== 'turn') return;
+  this._stopRequests += 1;
   if (force) {
     // Also disarms any pending deferred fire: the abort is happening now, so a
     // later boundary must not send a second control_request. Rolled back in the
