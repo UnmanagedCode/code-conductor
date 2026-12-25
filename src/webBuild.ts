@@ -393,6 +393,24 @@ const BUILDING_PAGE = `<!doctype html><meta charset="utf-8"><meta http-equiv="re
 <body style="font:16px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#1c1917;color:#f5f5f4">
 <p>Building the interface&hellip; this page refreshes by itself.</p></body>`;
 
+// The encodings web/precompress.ts writes beside each asset, best first.
+const PRECOMPRESSED = [['br', '.br'], ['gzip', '.gz']] as const;
+
+// Asset names carry a content hash, so a browser keeps them without asking
+// again; `private` keeps a shared cache from serving them past a login in front
+// of cc. Every other file keeps express.static's revalidated default, so the
+// page picks up a rebuild on its next load.
+function setAssetHeaders(res: express.Response, file: string, assetsDir: string): void {
+  if (path.dirname(file) !== assetsDir) return;
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.vary('Accept-Encoding');
+  const found = PRECOMPRESSED.find(([, suffix]) => file.endsWith(suffix));
+  if (!found) return;
+  const [encoding, suffix] = found;
+  res.setHeader('Content-Encoding', encoding);
+  res.type(path.extname(file.slice(0, -suffix.length)));
+}
+
 /**
  * Mounted at the root: serves the built UI, or the building / failed page while
  * there is none. `distDir` and `getState` are injectable for tests.
@@ -401,7 +419,24 @@ export function webHandler(
   { distDir = WEB_DIST, getState = () => state }: { distDir?: string; getState?: () => WebState } = {},
 ): express.Router {
   const router = express.Router();
-  router.use(express.static(distDir));
+  const assetsDir = path.resolve(distDir, 'assets');
+  router.use((req, _res, next) => {
+    const name = /^\/assets\/([\w.-]+\.(?:js|css))$/.exec(req.path)?.[1];
+    if (name && (req.method === 'GET' || req.method === 'HEAD') && !req.headers.range) {
+      // Asked one at a time: given a list, the client's order would win over ours.
+      const found = PRECOMPRESSED.find(([encoding, suffix]) => req.acceptsEncodings(encoding) && fs.existsSync(path.join(assetsDir, name + suffix)));
+      if (found) req.url = `/assets/${name}${found[1]}`;
+    }
+    next();
+  });
+  router.use(express.static(distDir, { setHeaders: (res, file) => setAssetHeaders(res, file, assetsDir) }));
+  // `setHeaders` runs before the send has succeeded, so a failed one (the file
+  // gone or unreadable, an unmet precondition or range) drops what would let a
+  // browser keep the error. Express itself drops Content-Encoding.
+  router.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!res.headersSent) for (const header of ['Cache-Control', 'ETag', 'Last-Modified', 'Vary']) res.removeHeader(header);
+    next(err);
+  });
   router.get('/', (_req, res) => {
     const { phase, error } = getState();
     if (phase === 'failed') {

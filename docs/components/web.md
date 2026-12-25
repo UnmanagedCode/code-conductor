@@ -173,7 +173,12 @@ builds and serves the web UI.
   When `dependencyDrift` is non-null at that point, the error (and so the 503 page and the log) ends `— node_modules does not satisfy package.json: <reason>; run npm install`.
   The build's own output (warnings only, at `--logLevel warn`) goes to `log.log`.
   `distDir`, `build` and `drift` are injectable for `web/src/build.test.ts`.
-- **Serving.** `webHandler({distDir, getState})`, mounted at the root, serves `express.static(distDir)`, then answers `GET /` with a 503: a self-refreshing "Building the interface…" page (`<meta http-equiv="refresh">`) while no build exists, or the build error as plain text after a failure that left none (a previous build is answered by `express.static` first). There is no SPA fallback (routing is by URL hash), so any other path is Express's 404. Under `CC_BASE_PATH` the base-path middleware (`src/basePath.ts`) strips the prefix first, so the UI answers at `/` and `<base>/`. `distDir` and `getState` are injectable for `tests/web-routes.test.mjs`.
+- **Precompression.** `precompress()` (`web/precompress.ts`, a plugin in `web/vite.config.ts`) writes `.br` and `.gz` beside every `assets/` js and css file. It sits in the Vite config, not in `buildInto`, so a build staged by an older running server has them too.
+- **Serving.** `webHandler({distDir, getState})`, mounted at the root, picks an asset's precompressed file and sets the `assets/` headers ([rest-settings.md → Static routes](../protocol/rest-settings.md#static-routes)), serves `express.static(distDir)`, then answers `GET /` with a 503: a self-refreshing "Building the interface…" page (`<meta http-equiv="refresh">`) while no build exists, or the build error as plain text after a failure that left none (a previous build is answered by `express.static` first). There is no SPA fallback (routing is by URL hash), so any other path is Express's 404. Under `CC_BASE_PATH` the base-path middleware (`src/basePath.ts`) strips the prefix first, so the UI answers at `/` and `<base>/`. `distDir` and `getState` are injectable for `tests/web-routes.test.mjs`.
+
+## `src/compression.ts`
+
+`COMPRESS_MIN_BYTES`, `WS_DEFLATE` (`server.ts`'s `/ws` server) and `compressApiBodies()` (`buildRoutes`, `src/routes.ts`). Wire behaviour: [websocket.md](../protocol/websocket.md), [rest.md](../protocol/rest.md).
 
 ## `src/bootCommit.ts`
 

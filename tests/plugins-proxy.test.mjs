@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { rawRequest } from './rawRequest.mjs';
 import { WebSocket } from 'ws';
 import { bootServer, waitFor, registerLocalProject } from './helpers.mjs';
 import { FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
@@ -446,4 +447,22 @@ test('an upstream that over-sends past its Content-Length cannot crash cc, with 
       } finally { await boot.close(); }
     }
   } finally { process.off('uncaughtException', onUncaught); }
+});
+
+// Invariant: cc leaves a plugin response's encoding to the plugin: one with its own Content-Encoding arrives byte-identical, and a large plain one is not compressed.
+test('proxy: a plugin response is neither re-encoded nor compressed', async () => {
+  const boot = await setup();
+  try {
+    const headers = { 'accept-encoding': 'gzip, br' };
+    const own = await rawRequest(`${boot.baseUrl}/plugins/fake-plugin/headers?content-encoding=gzip`, { headers });
+    assert.equal(own.headers['content-encoding'], 'gzip');
+    assert.equal(own.body.toString(), '<!doctype html><html><body><h1>headers</h1></body></html>');
+    await fs.writeFile(path.join(boot.projectsRoot, 'fakeplug', 'tools-report.json'), JSON.stringify({ bytes: 64 * 1024 }));
+    const large = await rawRequest(`${boot.baseUrl}/plugins/fake-plugin/tools`, { headers });
+    assert.equal(large.status, 200);
+    assert.equal(large.headers['content-encoding'], undefined);
+    assert.equal(large.body.length, 64 * 1024);
+  } finally {
+    await boot.close();
+  }
 });

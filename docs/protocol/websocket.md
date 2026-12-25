@@ -20,6 +20,11 @@
 - **Known limitation — DNS rebinding passes:** a rebound name makes `Origin` and `Host` agree. It affects `/api` equally; closing it needs a `Host` allowlist (a new setting), out of scope here. Plain-HTTP CSRF on `/api/*` is likewise not covered.
 - **Pins:** `tests/ws-origin.test.mjs` (real server, both paths, the no-lazy-start proof, LAN-share and tunnel acceptance), `tests/upgrade-origin.test.mjs` (the rule's rows, the guard's 403, the dedupe and the rate limit).
 
+**Compression:** `/ws` offers `permessage-deflate` (`WS_DEFLATE`, `src/compression.ts`), negotiated per client: a client that offers none gets the same frames uncompressed.
+- The server compresses a message only from `COMPRESS_MIN_BYTES`, with no context takeover; message order is unchanged.
+- `/api/terminal` negotiates no extension.
+- A proxy in front of cc must pass `Sec-WebSocket-Extensions` through, or the socket runs uncompressed.
+
 **Client → server:**
 - Under a UI mode other than `full` the client filters its own frames in `send()` (`frameAllowed`, `shared/viewOnly.ts`); the server is unchanged. `--ui view`: only the frames in `VIEW_ONLY_FRAMES_ALLOW`. `--ui interact`: those, plus `INTERACT_FRAMES_ALLOW` (`prompt`, `interrupt`, `mode`) when the frame's `id` is the focused root session's instance. See [features/ui-modes.md](../features/ui-modes.md#the-backstop).
 - `subscribe` — `id`, optional `reqId` (triggers `snapshot` + live `event`s)
