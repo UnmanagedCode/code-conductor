@@ -809,9 +809,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // Set when a commanded stop interrupted a busy turn: that turn's turn_end is
   // not a turn finishing. Reset on every spawn().
   _stopInterruptedTurn: boolean = false;
-  // Stops requested so far — an interrupt of either tier, or a kill — and that
-  // count as the current turn began. Unequal: this turn was asked to stop,
-  // whatever has become of the request since. Read by plan auto-approve.
+  // `_stopRequests` counts the stops requested so far (an interrupt of either
+  // tier, or a kill); `_stopRequestsAtTurnStart` is its value when the current
+  // turn began. If they differ, this turn was asked to stop, whatever has become
+  // of the request since. Read by plan auto-approve.
   _stopRequests: number = 0;
   _stopRequestsAtTurnStart: number = 0;
   // Auto-stop / auto-resume on overage state. `autoStoppedForOverage` is
@@ -3020,7 +3021,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     // drive the model forward with setMode + an explicit approval prompt (routed
     // behind a block-edge stop on a model that cannot take a mid-turn injection);
     // same flow as a manual Approve click in the UI. A stop requested before the
-    // prompt goes out cancels the approval, and puts plan mode back.
+    // prompt is handed to promptOrQueueSteer cancels the approval and tries to put
+    // plan mode back; if that fails, the session stays in bypassPermissions. A
+    // prompt already parked there for the turn's end is not cancelled by a stop.
     const cancelled = (): boolean => {
       if (this._stopRequests === stopRequests) return false;
       this._emitUi({ kind: 'system', subtype: 'stderr',

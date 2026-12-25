@@ -64,7 +64,9 @@ What an `ExitPlanMode`'s `plan_request` says, and when a live one goes out. **No
 - A `can_use_tool` for another call, or without a `tool_use_id`, releases nothing.
 - An `ExitPlanMode` read after its launch's exit is emitted at once. `_wipeForResume` drops held events; the replay rebuilds them.
 - `Instance._emitPlanRequest` applies auto-approve at release. Once a stop is requested in a turn (an interrupt of either tier, including the one a queued steer arms, or `kill`), no plan released in that turn is auto-approved, even if the stop then fails: the card waits for the user and the session stays in plan mode. `_stopRequests` against `_stopRequestsAtTurnStart` decides, so the next turn starts clean.
-- A stop requested after the release but before the approval prompt is sent (the mode change is a CLI round trip) cancels the approval: plan mode is put back and a `stderr` line says so. That card is already marked auto-approved, so the user answers it by message.
+- A stop requested after the release but before the approval prompt is handed to `promptOrQueueSteer` (the mode change is a CLI round trip) cancels the approval, and a `stderr` line says so. That card is already marked auto-approved, so the user answers it by message.
+  - Putting plan mode back after a cancel is best-effort: if that mode change fails, the session stays in `bypassPermissions` and a `stderr` line shows the failure.
+  - On a model that cannot take messages mid-turn, the approval prompt is parked until the turn stops (`queueSteerAfterStop`, `_pendingSteers`). A user stop in that window does not cancel it: it is sent as the next turn.
 
 **`PlanFileTracker`** — one per session, two drivers: the live stdout path (`instances.ts`) and jsonl replay (`transcript.ts` threads it through `replayPersistedLine` like `blockCursor`). It follows the plan file's path and text:
 

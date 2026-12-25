@@ -129,7 +129,7 @@
   The feedback stays in the card, locked, once a decision is sent.
   A decision that can't reach the CLI re-opens the card, editable, with its feedback, to send again.
   **📋 Auto-approve plans** toggle sits inline immediately left of the Plan/Code mode switch and is only visible while the instance is in `plan` mode (one-click, mid-turn friendly); per-instance, server-side state (mirrored down through `snapshot`/`status` WS frames so every tab agrees), cleared on server restart.
-  When on, the orchestrator fires the same setMode+approval-prompt the moment a `plan_request` lands — works regardless of whether any tab is subscribed / focused / minimized. Once a stop is requested in a turn, no plan that arrives in it is approved: its card waits for you and the session stays in plan mode. A stop that lands just after a plan was marked auto-approved cancels the approval, with a line in the conversation saying so.
+  When on, the orchestrator fires the same setMode+approval-prompt the moment a `plan_request` lands — works regardless of whether any tab is subscribed / focused / minimized. Once a stop is requested in a turn, no plan that arrives in it is approved: its card waits for you and the session stays in plan mode. A stop that lands just after a plan was marked auto-approved cancels the approval only if the approval prompt has not yet been sent or parked for the next turn; a line in the conversation says so, and plan mode is put back if that mode change succeeds (details: [HeldPlans](../components/sessions.md#srcplanfilets)).
   Green-tinted background when on, outlined when off.
   The card's body scrolls inside the card past the cap (see **Bounded bubble bodies**).
   The card's body is included in the `copy` of the assistant bubble it closes.
