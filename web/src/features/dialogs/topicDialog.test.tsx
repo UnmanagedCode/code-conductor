@@ -128,6 +128,7 @@ describe('New topic', () => {
     routes['GET /api/topics'] = listing;
     await pressSwitch();
     expect(scopeStore.get().scope).toBe(C.id);
+    expect(topicsStore.get().doc.topics.map((t) => t.id), 'the fetched document reaches the store the sidebar reads').toContain(C.id);
     expect(toastTexts().some((t) => t.includes('no longer exists'))).toBe(false);
   });
 
