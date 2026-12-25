@@ -166,7 +166,10 @@ describe('criterion 8: a remote session composes no session root', () => {
     for (const rel of ['CLAUDE.md', '.claude/settings.json', '.claude/skills/deploy/SKILL.md']) {
       assert.ok(await exists(path.join(s.tree, rel)), `${rel} is missing from the fixture`);
     }
-    const under = await walk(orchStoreRoot());
+    // The generated convention skills (`convention-skills/<instance>/…`) are
+    // written locally for a remote session by design; they are cc's text, not
+    // a copy of the project's config surface, so they are not what this pins.
+    const under = (await walk(orchStoreRoot())).filter(p => !p.startsWith('convention-skills/'));
     assert.deepEqual(under.filter(p => p.endsWith('CLAUDE.md') || p.endsWith('SKILL.md')), [],
       'the config surface was copied into the store');
   });

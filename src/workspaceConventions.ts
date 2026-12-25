@@ -41,6 +41,8 @@ export const SEED_CONVENTIONS: Array<{ slug: string; name: string; description: 
     description: 'Render actionable URLs as tappable ▶ buttons; never open them yourself; use sparingly' },
   { slug: 'answering-questions', name: 'Answering questions',
     description: 'Answer a question before acting on it; name the implied work and wait for the go-ahead' },
+  { slug: 'guards', name: 'Guards',
+    description: 'Security protection only at an escalation boundary; no fuzzy matching; fix the cause; weigh a guard\'s complexity' },
 ];
 
 const catalog = createFragmentCatalog({
