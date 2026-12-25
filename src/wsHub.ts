@@ -31,6 +31,7 @@ import type {
 } from '../shared/wsFrames.ts';
 import type { ContextChip } from '../shared/wireRows.ts';
 import { composeChipMessage } from '../shared/contextChip.ts';
+import { composeWidgetReply, WIDGET_REPLY_ID_RE } from '../shared/widget.ts';
 import { currentSegmentScope, segmentOfSeq, insertRingSeamDividers } from './eventArchive.ts';
 
 export interface WsHubOptions {
@@ -308,10 +309,10 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
                   typeof (a as { mediaType?: unknown }).mediaType === 'string',
                 )
               : [];
-            // One frame backs THREE human surfaces — the composer, the plan
-            // Approve/Reject card and the AskUserQuestion card — all three the
-            // human's, so all are authored `human` — and mid-turn is
-            // the normal case for all three. On a model that
+            // One frame backs FOUR human surfaces — the composer, the plan
+            // Approve/Reject card, the AskUserQuestion card and a chat widget's
+            // reply — all the human's, so all are authored `human` — and mid-turn is
+            // the normal case for all of them. On a model that
             // silently drops a mid-turn injection the text is parked behind a
             // block-edge stop instead. `reply(true)` stays in this tick either way:
             // shared/ws.ts rejects a pending ack after 10s and sendCardAnswer's
@@ -319,10 +320,18 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
             // every deferred card answer falsely report failure.
             //
             // Only the composer's Send names a context chip (`chip: <rev>`), so
-            // the cards and the plugin bridge never consume one. `take` and the
+            // the cards, a widget and the plugin bridge never consume one. `take` and the
             // start of promptOrQueueSteer share a tick, so two sockets sending
             // the same rev deliver the chip once; a stale rev is text only.
-            const typed = String(msg.text ?? '');
+            let typed = String(msg.text ?? '');
+            // A widget's reply names the tool call the widget belongs to; the tag
+            // carries it in the message itself, so the transcript is its only store.
+            if (msg.widgetReply !== undefined) {
+              if (typeof msg.widgetReply !== 'string' || !WIDGET_REPLY_ID_RE.test(msg.widgetReply)) { reply(false, 'widgetReply must be a tool use id'); return; }
+              if (!typed.trim()) { reply(false, 'a widget reply needs text'); return; }
+              if (msg.chip !== undefined) { reply(false, 'a widget reply carries no context chip'); return; }
+              typed = composeWidgetReply(msg.widgetReply, typed);
+            }
             let taken: ContextChip | null = null;
             if (msg.chip !== undefined) {
               if (!Number.isSafeInteger(msg.chip)) { reply(false, 'chip must be a revision number'); return; }
