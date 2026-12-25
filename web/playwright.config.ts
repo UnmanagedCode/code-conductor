@@ -54,6 +54,7 @@ export const ANDROID_SPECS = [
   'user-bubble-width-nested.spec.ts',
   'user-bubble-width.spec.ts',
   'view-switch.spec.ts',
+  'widget-scroll.spec.ts',
 ];
 
 export default defineConfig({

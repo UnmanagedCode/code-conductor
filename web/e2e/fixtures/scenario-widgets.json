@@ -1,0 +1,40 @@
+{
+ "events": [
+  {"type":"system","subtype":"init","session_id":"$SID","cwd":"$CWD","model":"claude-sonnet-4-6","permissionMode":"$MODE"}
+ ],
+ "turns": [
+  {
+   "on": {"type":"prompt","text":"WIDGET-ASK"},
+   "emit": [
+    {"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_w_ask","role":"assistant","model":"claude-sonnet-4-6","usage":{"input_tokens":1200,"output_tokens":1,"cache_read_input_tokens":30000}}}},
+    {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_widget","name":"mcp__code-conductor__widget-plugin__ask","input":{}}}},
+    {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"question\":\"Deploy to production?\"}"}}},
+    {"type":"stream_event","event":{"type":"content_block_stop","index":0}},
+    {"type":"stream_event","event":{"type":"message_stop"}},
+    {"type":"assistant","message":{"id":"msg_w_ask","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"toolu_widget","name":"mcp__code-conductor__widget-plugin__ask","input":{"question":"Deploy to production?"}}],"usage":{"input_tokens":1200,"output_tokens":1,"cache_read_input_tokens":30000}}},
+    {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_widget","content":[{"type":"text","text":"Asked the user: Deploy to production? The answer arrives as their next message."},{"type":"text","text":"[[cc:widget]] Shown to the user in the chat: {\"version\":1,\"path\":\"/widget/ask\",\"title\":\"Deploy to production?\",\"height\":90,\"fit\":\"stretch\"}"}]}]}},
+    {"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_s_plain_e","role":"assistant","model":"claude-sonnet-4-6","usage":{"input_tokens":1200,"output_tokens":1,"cache_read_input_tokens":30000}}}},
+    {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}},
+    {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Plain reply."}}},
+    {"type":"stream_event","event":{"type":"content_block_stop","index":0}},
+    {"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":30}}},
+    {"type":"stream_event","event":{"type":"message_stop"}},
+    {"type":"assistant","message":{"id":"msg_s_plain_e","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Plain reply."}],"usage":{"input_tokens":1200,"output_tokens":80,"cache_read_input_tokens":30000}}},
+    {"type":"result","subtype":"success","stop_reason":"end_turn","duration_ms":4200,"total_cost_usd":0.001,"is_error":false,"usage":{"input_tokens":2400,"output_tokens":300,"cache_read_input_tokens":32000}}
+   ]
+  },
+  {
+   "on": {"type":"prompt"},
+   "emit": [
+    {"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_s_plain_e","role":"assistant","model":"claude-sonnet-4-6","usage":{"input_tokens":1200,"output_tokens":1,"cache_read_input_tokens":30000}}}},
+    {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}},
+    {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Plain reply."}}},
+    {"type":"stream_event","event":{"type":"content_block_stop","index":0}},
+    {"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":30}}},
+    {"type":"stream_event","event":{"type":"message_stop"}},
+    {"type":"assistant","message":{"id":"msg_s_plain_e","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Plain reply."}],"usage":{"input_tokens":1200,"output_tokens":80,"cache_read_input_tokens":30000}}},
+    {"type":"result","subtype":"success","stop_reason":"end_turn","duration_ms":4200,"total_cost_usd":0.001,"is_error":false,"usage":{"input_tokens":2400,"output_tokens":300,"cache_read_input_tokens":32000}}
+   ]
+  }
+ ]
+}
