@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
+import nodeFs from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
@@ -180,6 +181,26 @@ test('webHandler: precompressed assets and cache headers', async (t) => {
       const missing = await req('/assets/gone-CCCCCCCC.js', { 'accept-encoding': 'br' });
       assert.equal(missing.status, 404);
       assert.notEqual(missing.headers['cache-control'], IMMUTABLE);
+    });
+
+    await t.test('a send that fails after the file is found carries no asset caching or encoding', async (t) => {
+      const real = nodeFs.createReadStream;
+      // `send` opens through this: a file gone since its stat, and one that cannot be read (as root too).
+      const openAs = (other) => t.mock.method(nodeFs, 'createReadStream', (_file, options) => real(other, options));
+      const cases = [
+        ['vanished', 404, {}, () => openAs(path.join(distDir, 'nowhere'))],
+        ['unreadable', 500, {}, () => openAs(distDir)],
+        ['unmet precondition', 412, { 'if-match': '"other"' }],
+        ['unsatisfiable range', 416, { range: 'bytes=999999-' }],
+      ];
+      for (const [name, status, headers, arrange] of cases) {
+        const mock = arrange?.();
+        const r = await req(asset, { 'accept-encoding': 'br', ...headers });
+        mock?.mock.restore();
+        assert.equal(r.status, status, name);
+        for (const h of ['cache-control', 'etag', 'last-modified', 'vary', 'content-encoding']) assert.equal(r.headers[h], undefined, `${name}: ${h}`);
+        assert.match(r.body.toString(), /<!DOCTYPE html>/, name);
+      }
     });
 
     await t.test('after a new build a conditional GET of / gets the new page, and a removed asset is a plain 404', async () => {

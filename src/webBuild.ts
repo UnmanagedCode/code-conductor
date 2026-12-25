@@ -430,6 +430,13 @@ export function webHandler(
     next();
   });
   router.use(express.static(distDir, { setHeaders: (res, file) => setAssetHeaders(res, file, assetsDir) }));
+  // `setHeaders` runs before the send has succeeded, so a failed one (the file
+  // gone or unreadable, an unmet precondition or range) drops what would let a
+  // browser keep the error. Express itself drops Content-Encoding.
+  router.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!res.headersSent) for (const header of ['Cache-Control', 'ETag', 'Last-Modified', 'Vary']) res.removeHeader(header);
+    next(err);
+  });
   router.get('/', (_req, res) => {
     const { phase, error } = getState();
     if (phase === 'failed') {
