@@ -57,6 +57,18 @@ This file, each project's `CLAUDE.md`, everything they import, and the conductor
 - **When the answer implies work, say what you'd do and wait for the go-ahead.** Name the change concretely enough to approve or redirect. Reading, grepping and running commands to answer well is part of answering, not acting.
 - **A go-ahead covers the work it agreed to** — carry it out without re-checking each step. A question asked mid-work re-enters this rule.
 
+## Guards
+
+These rules are about checks you add or ask for. They are no reason to remove one, or to skip ordinary input validation or error handling.
+
+- **Add security protection only at an escalation boundary:** where someone, or content they control, could read, change, run or take down something they otherwise could not.
+- **Never let a guard decide by fuzzy matching.** Get the answer from the source that knows, or treat it as a gap. Parsing a defined format or accepting only an exact list is not fuzzy.
+- **A guard that needs another special case rests on a wrong rule or state.** Stop and find that, or report it if it is outside your task. The same goes for reviews that keep finding rarer cases.
+- **A guard's complexity counts as much as the gap it closes.** Judge how likely the case is and what it costs, not whether it can happen. Leaving the gap is a valid outcome: say so in one sentence. Across a boundary, or where data is lost for good, the user decides.
+- **Do not write "must never happen" in a brief, plan or review unless the user asked for it.** It makes every rare case a blocker.
+
+Before you add security protection, or brief, do or judge a security review, invoke `cc-workspace:guards`.
+
 # Project conventions
 
 ## Design guidelines
