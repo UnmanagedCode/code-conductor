@@ -72,7 +72,7 @@ test('replay derives planPath from the session\'s plan-file Write', async () => 
   );
   assert.equal(planRequests.length, 1);
   assert.equal(planRequests[0].planPath, planFile, 'the Write earlier in this jsonl is found on replay');
-  assert.equal(planRequests[0].plan, '# Plan\n- Make X\n', 'the file\'s contents become the plan text');
+  assert.equal(planRequests[0].plan, '# Plan\n- Make X\n', 'the Write\'s content is the plan text');
 });
 
 test('replay binds a same-turn plan-file Write to an INLINE plan across the tool_result line', async () => {
@@ -136,4 +136,45 @@ test('replay derives planPath from a backslash plan-file Write', async () => {
   );
   assert.equal(planRequests.length, 1);
   assert.equal(planRequests[0].planPath, win, 'the backslash Write is latched and bound');
+});
+
+const exitLine = (msgId, id, input) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: msgId, role: 'assistant', content: [
+  { type: 'tool_use', id, name: 'ExitPlanMode', input },
+] } });
+const toolLine = (msgId, id, name, input) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: msgId, role: 'assistant', content: [
+  { type: 'tool_use', id, name, input },
+] } });
+const prompt = (uuid, content) => ({ type: 'user', uuid, message: { role: 'user', content } });
+
+// The file on disk holds a LATER plan throughout: a replayed card shows what
+// was submitted, not what the file holds now.
+test('replay of a Write and ExitPlanMode in one message shows the plan that was submitted', async () => {
+  const { planRequests, planFile } = await replay(
+    (pf) => [
+      prompt('u0', 'plan this'),
+      toolLine('m1', 'w1', 'Write', { file_path: pf, content: 'v1' }),
+      exitLine('m1', 'x1', {}),
+      prompt('u1', 'revise it'),
+      // The CLI recorded the plan file as it stood BEFORE this message's Write.
+      toolLine('m2', 'w2', 'Write', { file_path: pf, content: 'v2' }),
+      exitLine('m2', 'x2', { plan: 'v1', planFilePath: pf }),
+      prompt('u2', 'revise it again'),
+      toolLine('m3', 'e3', 'Edit', { file_path: pf, old_string: 'v2', new_string: 'v3' }),
+      exitLine('m3', 'x3', { plan: 'v2', planFilePath: pf }),
+    ],
+    'a later plan',
+  );
+  assert.deepEqual(planRequests.map(p => [p.plan, p.planPath]), [['v1', planFile], ['v2', planFile], ['v3', planFile]]);
+});
+
+test('replay shows the recorded plan when the change to the file was made in an earlier message', async () => {
+  const { planRequests } = await replay(
+    (pf) => [
+      prompt('u0', 'plan this'),
+      toolLine('m1', 'w1', 'Write', { file_path: pf, content: 'v1' }),
+      exitLine('m2', 'x1', { plan: 'v1 changed by a shell command', planFilePath: pf }),
+    ],
+    'a later plan',
+  );
+  assert.deepEqual(planRequests.map(p => p.plan), ['v1 changed by a shell command']);
 });

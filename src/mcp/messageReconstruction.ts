@@ -94,22 +94,20 @@ export interface ReconMessage {
 // msgIds (skipping sub-agent content) then rebuilds each message.
 export function reconstructMessages(events: UiEvent[], includeThinking: boolean): ReconMessage[] {
   const ring = events as ReconEvent[];
-  // The plan file backing an ExitPlanMode is resolved once, upstream, onto the
-  // `plan_request` event (src/planFile.ts) — it is never re-derived here. That
-  // event carries no msgId, so the join key into the owning message is the
-  // toolUseId both the delta-path `tool_use` event and the reconciled
-  // envelope's `block.id` carry. The event's own `plan` rides along: when the
-  // tool input was empty the enrichment read the file, and its contents are
-  // the plan text (the tool_use block has none).
-  const planPaths = new Map<string, { planPath: string; plan?: string }>();
+  // The plan an ExitPlanMode submitted, and the file backing it, are resolved
+  // once, upstream, onto the `plan_request` event (src/planFile.ts) — never
+  // re-derived here. That event carries no msgId, so the join key into the
+  // owning message is the toolUseId both the delta-path `tool_use` event and
+  // the reconciled envelope's `block.id` carry.
+  const plans = new Map<string, SubmittedPlan>();
   for (const ev of ring) {
     if (ev.parentToolUseId) continue;
     if (ev.kind !== 'plan_request') continue;
     const p = (ev as { planPath?: unknown }).planPath;
     const t = (ev as { plan?: unknown }).plan;
-    if (typeof ev.toolUseId === 'string' && typeof p === 'string' && p) {
-      planPaths.set(ev.toolUseId, { planPath: p, ...(typeof t === 'string' && t ? { plan: t } : {}) });
-    }
+    const planPath = typeof p === 'string' && p ? p : null;
+    const plan = typeof t === 'string' && t ? t : null;
+    if (typeof ev.toolUseId === 'string' && (planPath || plan)) plans.set(ev.toolUseId, { planPath, plan });
   }
   const seen = new Set<string>();
   const reverseIds: string[] = [];
@@ -127,7 +125,7 @@ export function reconstructMessages(events: UiEvent[], includeThinking: boolean)
   const orderedIds = reverseIds.reverse();
   const humanPrompted = humanPromptedIds(ring);
   return orderedIds.map(msgId => {
-    const m = buildMessageFromRing(ring, msgId, includeThinking, planPaths);
+    const m = buildMessageFromRing(ring, msgId, includeThinking, plans);
     if (humanPrompted.has(msgId)) m.promptedBy = 'human';
     return m;
   });
@@ -374,6 +372,9 @@ export function bondTrailingTurn(filtered: ReconMessage[], ringTurn: TurnIndex):
   return filtered.slice(startIdx);
 }
 
+// What a plan_request says of its ExitPlanMode call; never both null.
+interface SubmittedPlan { planPath: string | null; plan: string | null }
+
 // Message-level fields hoisted OUT of a tool_use block. Shared by both passes
 // of buildMessageFromRing: the delta pass writes them first, and if reconciled
 // envelopes exist that pass may overwrite them with the same values.
@@ -419,17 +420,18 @@ function hoistPlanAndQuestions(
   name: unknown,
   input: Record<string, unknown> | null | undefined,
   id: unknown,
-  planPaths: Map<string, { planPath: string; plan?: string }>,
+  plans: Map<string, SubmittedPlan>,
   out: HoistTarget,
   seqs: SegmentSeqs,
 ): boolean {
   let hoisted = false;
   if (name === 'ExitPlanMode') {
-    const p = input?.plan;
-    const pathFromEvent = typeof id === 'string' ? planPaths.get(id) : undefined;
+    // The event's text wins: the input can carry the plan file as it stood
+    // before the message's own Write ran.
+    const submitted = typeof id === 'string' ? plans.get(id) : undefined;
+    const p = submitted?.plan ?? input?.plan;
     if (typeof p === 'string' && p.length > 0) { out.plan = p; hoisted = true; }
-    else if (pathFromEvent?.plan) { out.plan = pathFromEvent.plan; hoisted = true; }
-    if (pathFromEvent) { out.planPath = pathFromEvent.planPath; hoisted = true; }
+    if (submitted?.planPath) { out.planPath = submitted.planPath; hoisted = true; }
     if (hoisted && seqs.planSeq === null) seqs.planSeq = seqs.next++;
   } else if (name === 'AskUserQuestion') {
     const q = input?.questions;
@@ -439,7 +441,7 @@ function hoistPlanAndQuestions(
   return hoisted;
 }
 
-function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeThinking = false, planPaths: Map<string, { planPath: string; plan?: string }> = new Map()): ReconMessage {
+function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeThinking = false, plans: Map<string, SubmittedPlan> = new Map()): ReconMessage {
   const byBlock = new Map<number, string>();
   const blockOrder: number[] = [];
   const otherBlocks: ReconBlockOut[] = []; // tool_use blocks etc, for context
@@ -478,7 +480,7 @@ function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeTh
       narrationByBlock.set(ev.blockIdx, (narrationByBlock.get(ev.blockIdx) ?? '') + ev.text);
     } else if (ev.kind === 'tool_use') {
       hasToolUse = true;
-      if (!hoistPlanAndQuestions(ev.name, ev.input, ev.toolUseId, planPaths, hoist, d)) {
+      if (!hoistPlanAndQuestions(ev.name, ev.input, ev.toolUseId, plans, hoist, d)) {
         otherBlocks.push({ type: 'tool_use', name: ev.name, input: ev.input, toolUseId: ev.toolUseId });
       }
     } else if (ev.kind === 'assistant_message') {
@@ -519,7 +521,7 @@ function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeTh
         if (r.textSeq === null) r.textSeq = r.next++;
       } else if (block?.type === 'tool_use') {
         hasToolUse = true;
-        if (!hoistPlanAndQuestions(block.name, block.input, block.id, planPaths, hoist, r)) {
+        if (!hoistPlanAndQuestions(block.name, block.input, block.id, plans, hoist, r)) {
           blocks.push({ type: 'tool_use', name: block.name, input: block.input, toolUseId: block.id });
         }
       } else if (block?.type === 'thinking' && includeThinking) {

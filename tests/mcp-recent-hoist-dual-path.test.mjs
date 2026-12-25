@@ -88,6 +88,37 @@ const CASES = [
     },
   },
   {
+    // The tool input can carry the plan as it stood before the message's own
+    // Write; the plan_request carries the one that was submitted.
+    name: 'the plan_request\'s text beats a stale input.plan',
+    segments: [PLAN],
+    planRequests: [{ id: 'tu-plan', planPath: '/plans/p.md', plan: 'the submitted plan' }],
+    expect: m => {
+      assert.equal(m.plan, 'the submitted plan');
+      assert.equal(m.planPath, '/plans/p.md');
+      assert.equal(m.blocks, undefined);
+    },
+  },
+  {
+    name: 'a plan_request with text and no path still supplies the plan',
+    segments: [{ t: 'tool', name: 'ExitPlanMode', input: {}, id: 'tu-textonly' }],
+    planRequests: [{ id: 'tu-textonly', planPath: null, plan: 'the submitted plan' }],
+    expect: m => {
+      assert.equal(m.plan, 'the submitted plan');
+      assert.equal(m.planPath, undefined);
+      assert.equal(m.blocks, undefined);
+    },
+  },
+  {
+    name: 'a plan_request with a path and no text leaves the input\'s plan',
+    segments: [PLAN],
+    planRequests: [{ id: 'tu-plan', planPath: '/plans/p.md' }],
+    expect: m => {
+      assert.equal(m.plan, 'the plan body');
+      assert.equal(m.planPath, '/plans/p.md');
+    },
+  },
+  {
     name: 'text then plan → textSeq 0, planSeq 1',
     segments: [{ t: 'text', text: 'here is my plan:' }, PLAN],
     expect: m => {

@@ -443,11 +443,10 @@ export class Parser {
           }
           // ExitPlanMode is similar: the CLI auto-errors it in stream-json
           // ("Exit plan mode?"). We surface a plan_request UI event so the
-          // user can approve / reject the plan inline. The plan text may be
-          // in `input.plan` directly or omitted when the model wrote it to
-          // a file first — Instance's PlanFileTracker enriches the event with
-          // the file path and content in the latter case. A path named by the
-          // input itself wins over that enrichment.
+          // user can approve / reject the plan inline. The streamed input
+          // usually carries no plan: the model wrote it to a file. Instance
+          // fills the text and path in and holds the event until the CLI
+          // submits the plan (src/planFile.ts).
           if (block.name === 'ExitPlanMode') {
             out.push({
               kind: 'plan_request',

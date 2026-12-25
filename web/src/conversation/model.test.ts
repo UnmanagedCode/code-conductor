@@ -87,6 +87,23 @@ describe('ConversationModel', () => {
     expect(ConversationModel.assistantCopyText(m.items[0] as AssistantNode)).toBe('Here is my plan\n\n1. do it');
   });
 
+  it('renders one plan card, and copies its text, when the plan arrives after the results of its message', () => {
+    const m = new ConversationModel();
+    const plan = { kind: 'plan_request', toolUseId: 'x1', plan: '1. do it', planPath: '/p.md' } as const;
+    m.applyEvents([
+      ...text('a', 'Here is my plan'),
+      { kind: 'tool_use_start', msgId: 'a', blockIdx: 1, toolUseId: 'w1', name: 'Write' },
+      { kind: 'tool_use', msgId: 'a', blockIdx: 1, toolUseId: 'w1', name: 'Write', input: {} },
+      { kind: 'tool_use_start', msgId: 'a', blockIdx: 2, toolUseId: 'x1', name: 'ExitPlanMode' },
+      { kind: 'tool_use', msgId: 'a', blockIdx: 2, toolUseId: 'x1', name: 'ExitPlanMode', input: {} },
+      { kind: 'tool_result', toolUseId: 'w1', content: 'ok', isError: false, finishedAt: 1 },
+      plan,
+      { kind: 'tool_result', toolUseId: 'x1', content: 'denied', isError: true, yielded: true, finishedAt: 1 },
+    ]);
+    expect(m.items.map((i) => i.type)).toEqual(['assistant', 'plan']);
+    expect(ConversationModel.assistantCopyText(m.items[0] as AssistantNode)).toBe('Here is my plan\n\n1. do it');
+  });
+
   it('locks a question card when the server-stamped answer echo arrives', () => {
     const m = new ConversationModel();
     const questions = [{ question: 'Pick', options: [{ label: 'A' }, { label: 'B' }] }];

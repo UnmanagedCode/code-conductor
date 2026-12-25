@@ -48,16 +48,39 @@ A sub-agent line (`parentToolUseId` set) is never classified.
 
 ## `src/planFile.ts`
 
-One `PlanFileTracker` per session, two drivers: the live stdout path (`instances.ts`) and jsonl replay (`transcript.ts` threads it through `replayPersistedLine` exactly like `blockCursor`), so a plan card's `saved to …` line and the MCP `planPath` survive reload/respawn instead of existing only while the event is in the ring.
-`loadPersistedTranscript` returns the replay tracker's final path and `Instance.loadHistory` seeds the live tracker with it (`seed`: fills only an empty tracker, so it never overrides a live latch, and never sets the same-turn flag), which is why an `ExitPlanMode` after a restart/resume still binds a plan file written earlier **in the current transcript segment** — `_wipeForResume` resets the live tracker.
-The replay reads only that segment (`loadHistory(backingSessionId)`), so a segment rotation (`/clear`, renew) or a prune that drops the `Write` line leaves nothing to seed from: the resumed tracker stays empty and an empty-input `ExitPlanMode` carries no plan or path.
-It latches every `Write` whose `file_path` has a `.claude` / `plans` segment pair (either separator, so a Windows `C:\Users\…\.claude\plans\x.md` matches) and ends `.md`, keeping the path exactly as the CLI wrote it; it enriches the matching `plan_request`.
-**Branch 1 (inline plan text) and branch 3 (empty ExitPlanMode input) get deliberately different rules.**
-Branch 3 reads the file and presents its contents *as* the plan, so path and text cross-check by construction and the session-scoped path is sound.
-Branch 1's text came from the model, and the remembered path is only "the last plan file written this session" — nothing ties it to *this* `ExitPlanMode` — so it attaches only when the write happened in the same turn.
-`~/.claude/plans/` accumulates files from unrelated runs, so a stale path does not 404: it silently resolves to another task's plan.
-`noteTurnBoundary()` therefore clears only the same-turn flag and never the path, or a reject → re-`ExitPlanMode` round that edits the plan file would lose branch 3's path too.
-Deliberately not threaded into `loadSubAgentTranscript` — a sub-agent's plan file is not the outer session's.
+What an `ExitPlanMode`'s `plan_request` says, and when a live one goes out. **Nothing opens the plan file:** a tool call has not run when its block finishes streaming, so a `Write` in the `ExitPlanMode`'s own message is not on disk yet, and at replay time the file may hold a later plan.
+
+**`HeldPlans`** (live only) — `Instance._handleStdoutLine` holds each `plan_request` instead of emitting it. What releases it, whichever comes first, exactly once:
+
+| Release | Text and path |
+|---|---|
+| `can_use_tool` for `ExitPlanMode` with the same `tool_use_id` | the request's `plan` / `planFilePath` where non-empty, else the tracker's |
+| the call's own `tool_result` | the tracker's |
+| `turn_end` (interrupted turns included) | the tracker's |
+| process exit (`_handleExit`) | the tracker's |
+
+- The fallbacks emit the card ahead of the event that triggers them and before that event changes any instance state, so the awaiting-user state and the wake hub see the ask first.
+- A `can_use_tool` for another call, or without a `tool_use_id`, releases nothing.
+- An `ExitPlanMode` read after its launch's exit is emitted at once. `_wipeForResume` drops held events; the replay rebuilds them.
+- `Instance._emitPlanRequest` applies auto-approve at release. A turn being stopped (`_interruptFired`, `_stopInterruptedTurn`) is not auto-approved: its card waits for the user.
+
+**`PlanFileTracker`** — one per session, two drivers: the live stdout path (`instances.ts`) and jsonl replay (`transcript.ts` threads it through `replayPersistedLine` like `blockCursor`). It follows the plan file's path and text:
+
+- `Write` whose `file_path` has a `.claude` / `plans` segment pair (either separator, so a Windows `C:\Users\…\.claude\plans\x.md` matches) and ends `.md`: stores path (exactly as the CLI wrote it) and content.
+- `Edit` of that path: applied to the stored text. One the CLI refuses (no match, or several without `replace_all`) changes nothing.
+- Each submitted plan becomes the stored text (`noteSubmitted`), so a change made through a shell command is picked up.
+
+`enrich` fills a `plan_request`, first match wins:
+
+1. The input names the tracked file or nothing, and has no plan **or** a `Write`/`Edit` of the file is in the same message: tracked text and path. (The plan the CLI records in the input was read before that message's own `Write` ran.)
+2. The input's own `plan`. With no path of its own, it takes the tracked path **only** when the `Write` was in the same turn: `~/.claude/plans/` accumulates files from unrelated runs, so a stale path does not 404, it silently resolves to another task's plan.
+3. An input naming another file keeps that path and gets no text.
+
+- `noteTurnBoundary()` clears only the same-turn flag, never the file: a reject → re-`ExitPlanMode` round that edits the plan file still needs it.
+- `loadPersistedTranscript` returns the replay tracker's final `{path, text}` as `planFile`, and `Instance.loadHistory` seeds the live tracker with it (`seed`: fills only an empty tracker, never sets the same-turn flag). `_wipeForResume` resets the live tracker.
+- The replay reads only the current transcript segment (`loadHistory(backingSessionId)`), so after a segment rotation (`/clear`, renew) or a prune that drops the `Write` line there is nothing to seed from. The CLI's `can_use_tool` still supplies the plan; only a fallback release then carries no plan or path.
+- **Replay limitation:** the CLI does not persist `can_use_tool`. When a shell command in the `ExitPlanMode`'s own message changed the file, the live card is right and a replayed one shows the text the CLI recorded in the input.
+- Not threaded into `loadSubAgentTranscript` — a sub-agent's plan file is not the outer session's.
 
 ## `src/eventArchive.ts`
 
@@ -95,6 +118,7 @@ Never appended by the backstop.
 A page starting at 0 that also contains `cut` carries both floor and seam markers; with `cut === 0` the seam marker already sits at offset 0 and the floor is skipped.
 Contract table in [protocol/rest-instances.md](../protocol/rest-instances.md) → "Paging across a live rotation".
 Two ring-presentation helpers over `RingSeam[]` live here so `wsHub` and the lineage walk share them without `wsHub` depending on the walk: `segmentOfSeq(seams, seq)` (the last seam with `startSeq <= seq`) and `insertRingSeamDividers(events, seams, ringFloor)` (a seq-less `segment_seam` before each later seam's rotation init with `startSeq > ringFloor`).
+- **A plan card is served once.** A live `plan_request` can sit after other tools' results, while replay puts it right after its call, so a ring opening between the two holds a card whose twin is below the cut: `buildArchive` drops an archived `plan_request` whose `toolUseId` the ring's own carries.
 - **Head-scan skip vs abandon (`correlateRingHead`).** Steps over only `neverPersisted` events (`RING_ONLY_KINDS`, plus every `system` subtype but `soft_interrupted`, a `task_notification` with `data.notified` — a non-notified one is live-only and is skipped — and a `model_changed`/`model_switch_failed` carrying a `switchId` — a restart model switch's divider, spliced from the session ledger; an identity `model_changed` has none and is skipped); a model-switch divider correlates by `msw <switchId>`, a tool `hook_context` by `hc <hookEvent> <toolUseId> <text>` (one call may carry a cc context and a user hook's; a `UserPromptSubmit` one keys null and abandons — its live and persisted ids differ, and a text key would hit an earlier prompt's identical recall), a notified `task_notification` by `tn <toolUseId> <status>` (a background Agent may notify more than once per tool use; the pair is unique within a session), a `turn_boundary` by `tb <toolUseId> <status>` (built from that notification's delivery line; replay emits it, so it is not ring-only); any other head with a null or unindexed `correlationKey` abandons to the echo-ordinal fallback, which cuts at the start of the head's turn and marks a gap.
 - Adding a kind `replayPersistedLine` emits to `RING_ONLY_KINDS` duplicates it across the seam; a replay-emitted kind whose key can never hit the index turns a correlatable head into a fabricated gap. Judge any skip-set change by enumerating what `replayPersistedLine` and `consolidateUserContent` emit.
 - A spurious abandon loses the head's whole turn body, so the loss scales with turn length, not ring size, and the served cut shifts across reloads as the ring head's kind changes. A history truncation that won't reproduce points here before the client.
@@ -238,7 +262,7 @@ prompt authorship for conducted workers, DOM-free: `AUTHOR_MARKER` (the two mark
 
 ## `src/parser.ts`
 
-stream-json line → UI event normalization (event types: `shared/uiEvent.ts`). Delta merging by `(msgId, blockIdx)`, `thinking_redacted` emission, the `narration: true` stamp on every `thinking_delta` of a narration block (decided at the block's first non-empty delta against the block at `blockIdx - 1` in `blocks`, which is per message), the message-level `blockIdx` on each `assistant_message` (`_envelopeBlocks`, one running count per agent), `parentToolUseId` routing, structured `user_question` / `plan_request` events (the latter carrying any `planFilePath`/`planPath` the tool input named — `planFile.ts` fills the rest). Also owns `QuiescenceScan` — the "nothing mid-stream, every tool returned" state machine — used by BOTH the snapshot/paging boundary snap (over an event array) and `Instance`'s live deferred-interrupt fire (over the event stream, see protocol/subprocess.md → Two-tier interrupt).
+stream-json line → UI event normalization (event types: `shared/uiEvent.ts`). Delta merging by `(msgId, blockIdx)`, `thinking_redacted` emission, the `narration: true` stamp on every `thinking_delta` of a narration block (decided at the block's first non-empty delta against the block at `blockIdx - 1` in `blocks`, which is per message), the message-level `blockIdx` on each `assistant_message` (`_envelopeBlocks`, one running count per agent), `parentToolUseId` routing, structured `user_question` / `plan_request` events (the latter carrying any `planFilePath`/`planPath` the tool input named — `planFile.ts` fills the rest and holds it until the CLI submits the plan). Also owns `QuiescenceScan` — the "nothing mid-stream, every tool returned" state machine — used by BOTH the snapshot/paging boundary snap (over an event array) and `Instance`'s live deferred-interrupt fire (over the event stream, see protocol/subprocess.md → Two-tier interrupt).
 - **Outer-only consumers must skip `parentToolUseId` events.** Current guards: `TaskTracker.apply` (`shared/tasks.ts`) and `reconstructTasks` (`src/taskReconstruct.ts`) — a server/client pair kept in sync by hand — the plan-file and task-notification feeds in `Instance._handleStdoutLine`, and `src/awaitingUser.ts`. A new consumer of `tool_use`/`tool_result` needs the same guard on both sides.
 
 ## `src/callUsage.ts`

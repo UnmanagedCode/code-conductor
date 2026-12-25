@@ -324,3 +324,34 @@ test('F-T2 auto-approve on an unflagged worker mid-turn is byte-identical', asyn
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+// A plan-file Write and ExitPlanMode in one message: the CLI runs the Write
+// after both blocks have streamed, then asks permission with the full plan.
+test('auto-approve waits for the CLI to submit the plan, and approves once', async () => {
+  const tmpDir = await seedPlanFile();
+  const transcriptPath = path.join(home, 'aa-stdin-same-message.jsonl');
+  const prevScenario = process.env.FAKE_CLAUDE_SCENARIO;
+  process.env.FAKE_CLAUDE_TRANSCRIPT = transcriptPath;
+  process.env.FAKE_CLAUDE_SCENARIO = path.join(__dirname, 'fixtures', 'scenario-exit-plan-same-message.json');
+  try {
+    await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
+    const r = await api(baseUrl, 'POST', '/api/instances', { project: 'p', mode: 'plan', autoApprovePlan: true });
+    const inst = instances.get(r.body.id);
+    await waitFor(() => inst.status === 'idle');
+    await inst.prompt('write the first plan');
+    await waitFor(async () => (await userStdin(transcriptPath)).length === 2, { timeout: 6000 });
+
+    const cards = inst.ring.toArray().filter(ev => ev.kind === 'plan_request');
+    assert.deepEqual(cards.map(c => [c.autoApproved, c.plan]), [[true, '# Plan\n- Paint the shed green\n']]);
+    const lines = await allStdin(transcriptPath);
+    const deny = lines.findIndex(l => l.type === 'control_response' && l.response?.request_id === 'ct_sm_1');
+    const approvals = lines.flatMap((l, i) => (l.type === 'user' && textsOf(l).some(x => /I approve the plan/.test(x)) ? [i] : []));
+    assert.equal(approvals.length, 1);
+    assert.ok(deny !== -1 && deny < approvals[0], 'the approval follows the answer to the CLI\'s request');
+  } finally {
+    process.env.FAKE_CLAUDE_SCENARIO = prevScenario;
+    delete process.env.FAKE_CLAUDE_TRANSCRIPT;
+    delete process.env.FAKE_PLAN_FILE;
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});

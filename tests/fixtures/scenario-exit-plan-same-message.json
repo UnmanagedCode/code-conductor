@@ -1,0 +1,77 @@
+{
+  "_comment": "The plan-file Write and ExitPlanMode share ONE assistant message, so both blocks finish streaming before the CLI runs either; can_use_tool then carries the submitted plan. 'first plan': the streamed and reconciled ExitPlanMode inputs are empty. 'revise the plan': the reconciled input carries the PREVIOUS plan. 'hold open': stops after the two blocks, for a test that feeds the next frame itself.",
+  "events": [
+    {"type":"system","subtype":"init","session_id":"$SID","cwd":"$CWD","permissionMode":"$MODE"}
+  ],
+  "turns": [
+    {
+      "on": {"type":"prompt","text":"first plan"},
+      "emit": [
+        {"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_sm_1","role":"assistant"}}},
+        {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu_sm_write_1","name":"Write","input":{}}}},
+        {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"$PLANFILE\",\"content\":\"# Plan\\n- Paint the shed green\\n\"}"}}},
+        {"type":"assistant","message":{"id":"msg_sm_1","role":"assistant","content":[{"type":"tool_use","id":"tu_sm_write_1","name":"Write","input":{"file_path":"$PLANFILE","content":"# Plan\n- Paint the shed green\n"}}]}},
+        {"type":"stream_event","event":{"type":"content_block_stop","index":0}},
+        {"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_sm_exit_1","name":"ExitPlanMode","input":{}}}},
+        {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}},
+        {"type":"assistant","message":{"id":"msg_sm_1","role":"assistant","content":[{"type":"tool_use","id":"tu_sm_exit_1","name":"ExitPlanMode","input":{}}]}},
+        {"type":"stream_event","event":{"type":"content_block_stop","index":1}},
+        {"type":"stream_event","event":{"type":"message_stop"}},
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_sm_write_1","content":"File written","is_error":false}]}},
+        {"type":"control_request","request_id":"ct_sm_1","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","tool_use_id":"tu_sm_exit_1","input":{"plan":"# Plan\n- Paint the shed green\n","planFilePath":"$PLANFILE"}}}
+      ]
+    },
+    {
+      "on": {"type":"control_response","request_id":"ct_sm_1","behavior":"deny"},
+      "emit": [
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_sm_exit_1","content":"Delivered — the user can see your request in the orchestrator UI now. The tool result is flagged as an error only because the reply arrives asynchronously; the tool worked. Do not repeat the call, do not answer or decide it yourself, and do not start other work. End your turn now with no further tool calls and wait for the user's reply; it arrives as a new message.","is_error":true}]}},
+        {"type":"result","subtype":"success","stop_reason":"end_turn","duration_ms":5,"total_cost_usd":0,"is_error":false}
+      ]
+    },
+    {
+      "on": {"type":"prompt","text":"revise the plan"},
+      "emit": [
+        {"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_sm_2","role":"assistant"}}},
+        {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu_sm_write_2","name":"Write","input":{}}}},
+        {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"$PLANFILE\",\"content\":\"# Plan\\n- Paint the shed blue\\n- Then the fence\\n\"}"}}},
+        {"type":"assistant","message":{"id":"msg_sm_2","role":"assistant","content":[{"type":"tool_use","id":"tu_sm_write_2","name":"Write","input":{"file_path":"$PLANFILE","content":"# Plan\n- Paint the shed blue\n- Then the fence\n"}}]}},
+        {"type":"stream_event","event":{"type":"content_block_stop","index":0}},
+        {"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_sm_exit_2","name":"ExitPlanMode","input":{}}}},
+        {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}},
+        {"type":"assistant","message":{"id":"msg_sm_2","role":"assistant","content":[{"type":"tool_use","id":"tu_sm_exit_2","name":"ExitPlanMode","input":{"plan":"# Plan\n- Paint the shed green\n","planFilePath":"$PLANFILE"}}]}},
+        {"type":"stream_event","event":{"type":"content_block_stop","index":1}},
+        {"type":"stream_event","event":{"type":"message_stop"}},
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_sm_write_2","content":"File written","is_error":false}]}},
+        {"type":"control_request","request_id":"ct_sm_2","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","tool_use_id":"tu_sm_exit_2","input":{"plan":"# Plan\n- Paint the shed blue\n- Then the fence\n","planFilePath":"$PLANFILE"}}}
+      ]
+    },
+    {
+      "on": {"type":"control_response","request_id":"ct_sm_2","behavior":"deny"},
+      "emit": [
+        {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_sm_exit_2","content":"Delivered — the user can see your request in the orchestrator UI now. The tool result is flagged as an error only because the reply arrives asynchronously; the tool worked. Do not repeat the call, do not answer or decide it yourself, and do not start other work. End your turn now with no further tool calls and wait for the user's reply; it arrives as a new message.","is_error":true}]}},
+        {"type":"result","subtype":"success","stop_reason":"end_turn","duration_ms":5,"total_cost_usd":0,"is_error":false}
+      ]
+    },
+    {
+      "on": {"type":"prompt","text":"hold open"},
+      "emit": [
+        {"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_sm_3","role":"assistant"}}},
+        {"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu_sm_write_3","name":"Write","input":{}}}},
+        {"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"$PLANFILE\",\"content\":\"# Plan\\n- Paint the shed green\\n\"}"}}},
+        {"type":"assistant","message":{"id":"msg_sm_3","role":"assistant","content":[{"type":"tool_use","id":"tu_sm_write_3","name":"Write","input":{"file_path":"$PLANFILE","content":"# Plan\n- Paint the shed green\n"}}]}},
+        {"type":"stream_event","event":{"type":"content_block_stop","index":0}},
+        {"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_sm_exit_3","name":"ExitPlanMode","input":{}}}},
+        {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}},
+        {"type":"assistant","message":{"id":"msg_sm_3","role":"assistant","content":[{"type":"tool_use","id":"tu_sm_exit_3","name":"ExitPlanMode","input":{}}]}},
+        {"type":"stream_event","event":{"type":"content_block_stop","index":1}}
+      ]
+    },
+    {
+      "on": {"type":"control","subtype":"interrupt"},
+      "emit": [
+        {"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]},"parent_tool_use_id":null},
+        {"type":"result","subtype":"error_during_execution","stop_reason":"interrupted","duration_ms":5,"total_cost_usd":0,"is_error":true}
+      ]
+    }
+  ]
+}

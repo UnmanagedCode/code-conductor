@@ -18,9 +18,9 @@ import {
   stampCompactSummary, compactionEvent,
   type WireEnvelope, type WireContentBlock, type PendingSkillLoad,
 } from './parser.ts';
-import { PlanFileTracker, planPathFromInput } from './planFile.ts';
+import { PlanFileTracker, planPathFromInput, type PlanFile } from './planFile.ts';
 import { isNarration, type BlockProbe } from './narration.ts';
-import type { UiEvent } from '../shared/uiEvent.ts';
+import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';
 import { QuestionAnswerCorrelator } from './questionAnswerStamp.ts';
 import { hookContextEventsFromAttachment } from './hookContext.ts';
 import { taskNotificationFromEnqueue, turnBoundaryFromDelivery } from './taskNotification.ts';
@@ -289,7 +289,7 @@ export function replayPersistedLine(
         const name = typeof b.name === 'string' ? b.name : null;
         events.push({ kind: 'tool_use_start', msgId, blockIdx, toolUseId, name });
         events.push({ kind: 'tool_use', msgId, blockIdx, toolUseId, name, input: b.input ?? {} });
-        planFiles?.noteToolUse(name, b.input);
+        planFiles?.noteToolUse(name, b.input, msgId);
         // Mirror the parser's structured event emission for the live
         // path — a replayed AskUserQuestion / ExitPlanMode should
         // render as a question / plan card, not just a collapsed
@@ -304,15 +304,16 @@ export function replayPersistedLine(
         if (name === 'ExitPlanMode') {
           // Same enrichment the live path applies (instances.ts), driven by
           // the same tracker — the Write that created the plan file is an
-          // earlier line of this very jsonl. Without it a path-based handover
-          // would evaporate the moment the ring evicted the live event.
-          const ev: UiEvent = {
+          // earlier line of this very jsonl. The CLI's `can_use_tool` request
+          // is not persisted, so a shell command in this message that changed
+          // the file leaves the text the CLI recorded in the input.
+          const ev: UiEventOf<'plan_request'> = {
             kind: 'plan_request',
             toolUseId,
             plan: typeof b.input?.plan === 'string' ? b.input.plan : null,
             planPath: planPathFromInput(b.input),
           };
-          planFiles?.enrich(ev);
+          planFiles?.enrich(ev, msgId);
           events.push(ev);
         }
         // Track Skill invocations — mirrors parser.ts so the isSynthetic
@@ -421,7 +422,7 @@ export interface PersistedTranscript {
   replayedCount: number;
   lastLeafUuid: string | null;
   lastAssistantUsage: { msgId: string | null; usage: PersistedUsage } | null;
-  planFile: string | null;
+  planFile: PlanFile | null;
 }
 
 // The ONE reader that splices the session record's model-switch ledger into a
@@ -492,7 +493,7 @@ export async function replayPersistedText(options: {
   const blockCursor = new Map<string, BlockCursor>();
   const pendingSkillLoads: PendingSkillLoad[] = [];
   const questionAnswers = new QuestionAnswerCorrelator();
-  // Its final path is handed back so the live tracker can resume from it.
+  // Its final file is handed back so the live tracker can resume from it.
   // Deliberately NOT threaded into loadSubAgentTranscript below: a sub-agent's
   // plan file is not the outer session's.
   const planFiles = new PlanFileTracker();
@@ -579,7 +580,7 @@ export async function replayPersistedText(options: {
   for (const entry of [...byAnchor.values()].flat()) {
     lines.push({ events: [modelSwitchEvent(entry, { replayed: true })] });
   }
-  return { lines, replayedCount, lastLeafUuid, lastAssistantUsage, planFile: planFiles.lastPath };
+  return { lines, replayedCount, lastLeafUuid, lastAssistantUsage, planFile: planFiles.latest };
 }
 
 // Scan the persisted jsonl and return the bare model id from the

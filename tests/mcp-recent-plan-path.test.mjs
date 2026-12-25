@@ -2,8 +2,8 @@
 // ExitPlanMode, so a conductor can hand a fresh implementer the plan itself
 // rather than a paraphrase. Three branches, two rules: an empty-input
 // ExitPlanMode (the plan-mode harness's normal shape) takes the session's last
-// ~/.claude/plans/*.md write unconditionally — the server presents that file's
-// contents AS the plan, so path and text corroborate by construction — while an
+// ~/.claude/plans/*.md write unconditionally — the server presents that write's
+// text AS the plan, so path and text corroborate by construction — while an
 // INLINE plan only takes a path written in the SAME turn, since nothing else
 // ties the remembered path to that particular ExitPlanMode.
 
@@ -68,8 +68,7 @@ afterEach(async () => {
 });
 
 // Seed a plan file at the path the scenarios reference via $PLANFILE. When
-// `content` is null the path is reserved but never created — the "unreadable
-// plan file" case.
+// `content` is null the path is reserved but never created.
 async function seedPlanFile(content) {
   const tmpDir = await mkdtemp('planpath-');
   const planDir = path.join(tmpDir, '.claude', 'plans');
@@ -103,7 +102,7 @@ test('get_recent_messages: empty-input ExitPlanMode surfaces the plan file\'s pa
     const res = unwrapMessages(await callTool(baseUrl, 'get_recent_messages', { sessionId }));
     assert.equal(res.messages[0].planPath, planFile, 'the plan file path reaches the MCP metadata');
     assert.equal(res.messages[0].text, `--- plan · saved to ${planFile} ---\n# Plan\n- Make X\n`,
-      'the body header names the path and carries the file\'s contents');
+      'the body header names the path and carries the written text');
   } finally { await cleanup(); }
 });
 
@@ -123,21 +122,20 @@ test('get_recent_messages: empty-input ExitPlanMode bonds with the turn\'s trail
   } finally { await cleanup(); }
 });
 
-test('get_recent_messages: an unreadable plan file still yields a path and still bonds', async () => {
+test('get_recent_messages: a plan file that does not exist still yields the path, the text and the bond', async () => {
   const { planFile, cleanup } = await seedPlanFile(null); // path reserved, file never created
   try {
     const sessionId = await spawnWithScenario(SCENARIO_PLAN_FILE, 'a');
     await driveTurn(instances, sessionId, () => callTool(baseUrl, 'send_prompt', { sessionId, text: 'plan this' }));
 
     const res = unwrapMessages(await callTool(baseUrl, 'get_recent_messages', { sessionId }));
-    assert.equal(res.messages.length, 2, 'a path-only plan message still bonds its trailing prose');
-    assert.equal(res.messages[0].planPath, planFile, 'the path is the deliverable even when the read failed');
+    assert.equal(res.messages.length, 2, 'the plan message bonds its trailing prose');
+    assert.equal(res.messages[0].planPath, planFile, 'the path comes from the Write, not the disk');
     assert.equal(res.messages[0].hasPlan, true);
-    assert.equal(res.messages[0].text, `--- plan · saved to ${planFile} ---`,
-      'header alone — no content to follow it');
-    // A path-only plan is still HOISTED, so the ExitPlanMode block must not
-    // also appear raw in blocks[] — mcp/tools.ts promises it is not
-    // duplicated there once its content is in the body.
+    assert.equal(res.messages[0].text, `--- plan · saved to ${planFile} ---\n# Plan\n- Make X\n`,
+      'the text comes from the Write, not the disk');
+    // A hoisted plan must not also appear raw in blocks[] — mcp/tools.ts
+    // promises it is not duplicated there once its content is in the body.
     assert.ok(!res.messages[0].blocks?.some(b => b.name === 'ExitPlanMode'),
       'the hoisted ExitPlanMode is not duplicated into blocks[]');
   } finally { await cleanup(); }
@@ -223,7 +221,7 @@ test('restart mid-plan: a resumed session\'s empty-input ExitPlanMode still carr
     const pr = inst.ringSnapshot().find(e => e.kind === 'plan_request' && e.toolUseId === 'tu_epe_exit');
     assert.ok(pr, 'the fixture\'s ExitPlanMode produced a plan_request');
     assert.equal(pr.planPath, planFile, 'the live event binds the plan file written before the restart');
-    assert.equal(pr.plan, '# Plan\n- Survive restart\n', 'and presents that file\'s contents as the plan');
+    assert.equal(pr.plan, '# Plan\n- Survive restart\n', 'and presents its text as the plan');
 
     const res = unwrapMessages(await callTool(baseUrl, 'get_recent_messages', { sessionId }));
     const planMsg = res.messages.find(m => m.hasPlan);

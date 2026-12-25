@@ -104,13 +104,13 @@ test('_wipeForResume closes a live redirect', async () => {
 test('_wipeForResume clears the plan-file latch, the last leaf uuid and the live thinking tokens', async () => {
   const { inst, cwd } = await makeInstance();
   try {
-    inst._planFiles.seed('/plans/a-plan.md');
+    inst._planFiles.seed({ path: '/plans/a-plan.md', text: 'x' });
     inst._lastLeafUuid = 'leaf-1';
     inst._liveThinkingTokens = 42;
-    assert.equal(inst._planFiles.lastPath, '/plans/a-plan.md', 'premise: a plan path is latched');
+    assert.equal(inst._planFiles.latest?.path, '/plans/a-plan.md', 'premise: a plan path is latched');
     assert.equal(inst.liveThinkingTokens, 42, 'premise: a live estimate is held');
     inst._wipeForResume();
-    assert.equal(inst._planFiles.lastPath, null, 'plan-file latch cleared');
+    assert.equal(inst._planFiles.latest, null, 'plan-file latch cleared');
     assert.equal(inst._lastLeafUuid, null, 'last leaf uuid cleared');
     assert.equal(inst.liveThinkingTokens, null, 'live thinking tokens cleared');
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }
