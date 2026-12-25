@@ -60,6 +60,31 @@ test('proxy: HTML page + relative asset resolve under the prefix', async () => {
   }
 });
 
+// Invariant: a plugin that declares no `frontend` still serves its pages through the proxy (a chat widget's page), and the first request for one starts its backend.
+test('proxy: a plugin with no frontend serves its page, starting the backend lazily', async () => {
+  const boot = await bootServer();
+  try {
+    const dir = path.join(boot.projectsRoot, 'fakeplug');
+    await fs.cp(FAKE_PLUGIN_DIR, dir, { recursive: true });
+    const file = path.join(dir, 'conductor.plugin.json');
+    const { frontend, ...pageless } = JSON.parse(await fs.readFile(file, 'utf8'));
+    assert.ok(frontend, 'precondition: the fixture declares one');
+    await fs.writeFile(file, JSON.stringify(pageless));
+    await registerLocalProject('fakeplug', dir);
+    await boot.pluginHost.enable('fake-plugin');
+    const row = async () => (await (await fetch(`${boot.baseUrl}/api/plugins/fake-plugin/status`)).json());
+    const before = await row();
+    assert.deepEqual([before.hasFrontend, before.state], [false, 'stopped']);
+    const page = await fetch(`${boot.baseUrl}/plugins/fake-plugin/`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /html/);
+    assert.equal(page.headers.get('x-frame-options'), 'SAMEORIGIN', 'cc itself may frame it');
+    assert.equal((await row()).state, 'ready');
+  } finally {
+    await boot.close();
+  }
+});
+
 test('proxy: root-relative Location is re-prefixed; absolute passes through', async () => {
   const boot = await setup();
   try {

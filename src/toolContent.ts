@@ -51,15 +51,18 @@ export interface TextPayload {
   [PAYLOAD]: true;
   meta: unknown;
   bodies: unknown[];
+  trailer?: string;
 }
 
 // Returns a tagged wrapper. `meta` → ONE compact-JSON block (content[0]); each
 // entry of `bodies` → ONE raw text block appended after it, in order. The
 // Symbol key is non-enumerable to JSON.stringify and can't collide with a
 // handler's real data, so a handler can never accidentally trip this path.
-export function textPayload(meta: unknown, bodies: unknown): TextPayload {
+// `trailer` → one more text block after everything else: cc's own words on a
+// result it otherwise passes through (the plugin bridge's widget block).
+export function textPayload(meta: unknown, bodies: unknown, trailer?: string): TextPayload {
   const arr = bodies == null ? [] : (Array.isArray(bodies) ? bodies : [bodies]);
-  return { [PAYLOAD]: true, meta, bodies: arr };
+  return { [PAYLOAD]: true, meta, bodies: arr, ...(trailer === undefined ? {} : { trailer }) };
 }
 
 export function isTextPayload(v: unknown): v is TextPayload {
@@ -79,10 +82,12 @@ const TEXT_RESULT = Symbol('mcpTextResult');
 export interface TextResult {
   [TEXT_RESULT]: true;
   text: string;
+  trailer?: string;
 }
 
-export function textResult(text: string): TextResult {
-  return { [TEXT_RESULT]: true, text };
+// `trailer`: as textPayload's.
+export function textResult(text: string, trailer?: string): TextResult {
+  return { [TEXT_RESULT]: true, text, ...(trailer === undefined ? {} : { trailer }) };
 }
 
 export function isTextResult(v: unknown): v is TextResult {
