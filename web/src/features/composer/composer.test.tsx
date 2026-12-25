@@ -113,11 +113,11 @@ describe('send and mic modes', () => {
     expect(sent.at(-1)).toEqual(['prompt', { id: 'i-s1', text: 'two' }]);
   });
 
-  // Invariant: an auto-repeat of a held Enter never sends and leaves the draft; a fresh Enter still sends.
+  // Invariant: an auto-repeat of a held Enter never sends, is default-prevented (no newline in the draft); a fresh Enter still sends.
   it('a repeating Enter does not send', () => {
     const c = mount(inst('s-repeat'));
     type(c.box(), 'held');
-    fireEvent.keyDown(c.box(), { key: 'Enter', repeat: true });
+    expect(fireEvent.keyDown(c.box(), { key: 'Enter', repeat: true }), 'default-prevented').toBe(false);
     expect(sent).toEqual([]);
     expect(c.box().value).toBe('held');
     fireEvent.keyDown(c.box(), { key: 'Enter' });
@@ -422,6 +422,32 @@ describe('prompt focus after a selection', () => {
     p.disabled = false;
     focusPromptAfterSelect(true, p, { win });
     expect(document.activeElement).toBe(p);
+  });
+
+  // Invariant: it answers true only when the box has the focus because of the call: false when a rule declines, even
+  // with the box already focused, and false when focus() does not take.
+  it('answers whether the box really got the focus', () => {
+    const { p, win } = setup();
+    const touch = { matchMedia: () => ({ matches: true }) } as unknown as Window & typeof globalThis;
+    expect(focusPromptAfterSelect(false, p, { win })).toBe(false);
+    expect(focusPromptAfterSelect(true, null, { win })).toBe(false);
+    p.disabled = true;
+    expect(focusPromptAfterSelect(true, p, { win })).toBe(false);
+    p.disabled = false;
+    (document.getElementById('other') as HTMLElement).focus();
+    expect(focusPromptAfterSelect(true, p, { win })).toBe(false);
+    (document.activeElement as HTMLElement).blur();
+    const dlg = document.body.appendChild(document.createElement('dialog'));
+    dlg.setAttribute('open', '');
+    expect(focusPromptAfterSelect(true, p, { win })).toBe(false);
+    dlg.remove();
+    const focus = vi.spyOn(p, 'focus').mockImplementation(() => {});
+    expect(focusPromptAfterSelect(true, p, { win })).toBe(false);
+    expect(focus, 'fixture check: the rules let it try').toHaveBeenCalledTimes(1);
+    focus.mockRestore();
+    expect(focusPromptAfterSelect(true, p, { win })).toBe(true);
+    expect(focusPromptAfterSelect(true, p, { win }), 'already focused').toBe(true);
+    expect(focusPromptAfterSelect(true, p, { win: touch })).toBe(false);
   });
 
   it('an open dialog, typing elsewhere, or a touch device keeps focus where it is; a checkbox or button does not block', () => {

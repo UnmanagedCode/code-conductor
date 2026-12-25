@@ -243,6 +243,45 @@ describe('Refer to selection', () => {
     expect(button()).toHaveLength(1);
   });
 
+  // Invariant: a refusal arriving after a newer press does not bring back the newer press's button.
+  it('a late refusal of an older press leaves a newer press alone', async () => {
+    const first = held<{ status: number; json: unknown }>();
+    const second = held<{ status: number; json: unknown }>();
+    const answers = [first.answer, second.answer];
+    calls = routeFetch({ 'PUT /api/sessions/sess-A/chip': () => answers.shift()! });
+    show();
+    await feed(text('m1', 0, 'older and newer words'));
+    await selectWord(pane(), 'older');
+    fireEvent.click(button()[0]);
+    await settle();
+    await selectWord(pane(), 'newer');
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(puts(calls).map((c) => c.body.data)).toEqual(['older', 'newer']);
+    first.release({ status: 400, json: { code: 'INVALID_ARGUMENT', error: 'refused older' } });
+    await settle();
+    expect((await screen.findAllByText('refused older')).length).toBeGreaterThan(0);
+    expect(sel().toString(), 'fixture check: the newer selection still stands').toBe('newer');
+    expect(button()).toHaveLength(0);
+  });
+
+  // Invariant: a press holds only while the session stays eligible: after view-only and back, a standing selection is offered again.
+  it('offers a pressed selection again after the session was ineligible', async () => {
+    setInstanceSessionLookup((id) => appStore.get().instances.find((i) => i.id === id)?.sessionId ?? null);
+    show();
+    await feed(text('m1', 0, 'standing words here'));
+    await selectWord(pane(), 'standing');
+    fireEvent.click(button()[0]);
+    await settle();
+    expect(button()).toHaveLength(0);
+    act(() => { setUiMode('view'); });
+    await settle();
+    act(() => { setUiMode('full'); });
+    await settle();
+    expect(sel().toString(), 'fixture check: the same selection stands').toBe('standing');
+    expect(button()).toHaveLength(1);
+  });
+
   // Invariant: on a touch-primary device a press leaves the draft's range and the selection alone, even with the box already focused.
   it('moves neither caret nor selection on a touch-primary device when the box is already focused', async () => {
     show();

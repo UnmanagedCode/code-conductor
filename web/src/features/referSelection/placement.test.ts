@@ -116,6 +116,31 @@ describe('placeReferButton', () => {
     expect(place(lines, { bounds: short(button.height) })).toEqual({ left: expect.any(Number), top: 0 });
   });
 
+  // Invariant: a line wholly left or right of the bounds (a sideways-scrolled code block) does not place the button.
+  it('ignores lines outside the bounds horizontally', () => {
+    const pane: Rect = { left: 100, top: 0, right: 500, bottom: 600 };
+    for (const off of [line(20, 100, 100), line(500, 100, 620)]) {
+      expect(place([off], { bounds: pane })).toBeNull();
+      // Above the visible lines in the view, and level with the first of them.
+      for (const lines of [[off, line(200, 200, 300)], [{ ...off, top: 200, bottom: 220 }, line(200, 200, 300)]]) {
+        expect(place(lines, { bounds: pane })).toEqual({ left: 200, top: 200 - REFER_GAP_PX - button.height });
+      }
+      // Below the last visible line.
+      expect(place([line(200, 20, 300), { ...off, top: 300, bottom: 320 }], { bounds: pane })).toEqual({ left: 200, top: 40 + REFER_GAP_PX });
+    }
+  });
+
+  // Invariant: a rect is on a line's row whichever of the two boxes is the taller, even with the taller one's midline
+  // past the other box, so it counts towards where the line starts.
+  it('counts a rect on the same line whichever box is the taller', () => {
+    const higher: Rect = { left: 300, top: 200, right: 360, bottom: 220 };
+    const tallerBelow: Rect = { left: 50, top: 202, right: 300, bottom: 260 };
+    expect(place([higher, tallerBelow])!.left).toBe(50);
+    const tall: Rect = { left: 300, top: 200, right: 360, bottom: 260 };
+    const shortAbove: Rect = { left: 50, top: 202, right: 300, bottom: 222 };
+    expect(place([tall, shortAbove])!.left).toBe(50);
+  });
+
   // Invariant: an empty rect, as measured at a paragraph's end right of its text, places nothing: the button goes by the
   // words below it, mouse or touch.
   it('ignores an empty first rect', () => {

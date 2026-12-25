@@ -139,6 +139,32 @@ describe('a long run of siblings', () => {
     }
   });
 
+  // Invariant: in a <pre> every node showing in the band is returned when boxes sharing a line differ in top and bottom,
+  // by less than the slack, so positions do not strictly increase: at both edges, wherever the band falls.
+  it('returns every node showing at either edge when boxes on a line are of uneven height', () => {
+    // Four nodes to a 20px line; every fifth node's box reaches 35px further up and down.
+    const boxOf = (i: number) => {
+      const out = i % 5 === 2 ? 35 : 0;
+      const top = Math.floor(i / 4) * 20;
+      return { left: i, right: i + 1, top: top - out, bottom: top + 20 + out, width: 1, height: 20 + 2 * out };
+    };
+    vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+      return [boxOf(lineOf(this.startContainer))] as unknown as DOMRectList;
+    });
+    vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      return boxOf(lineOf(this.startContainer)) as DOMRect;
+    });
+    const el = run('pre', 600);
+    const whole = all(el);
+    const boxes = lines(0, 600).map(boxOf);
+    for (let top = 1000; top < 1200; top++) {
+      const band = { top, bottom: top + 100 };
+      const returned = new Set(textRects([whole], band).map((r) => r.left));
+      const missing = boxes.filter((b) => b.bottom > band.top && b.top < band.bottom && !returned.has(b.left)).map((b) => b.left);
+      expect(missing, `band at ${top}`).toEqual([]);
+    }
+  });
+
   // Invariant: outside a <pre> siblings may sit in any order (columns side by side), so none is passed over.
   it('measures every node of a run outside a <pre>', () => {
     const el = run('div', 100);
