@@ -16,6 +16,7 @@ import { IDLE_NUDGE_NAME, parseIdleRenewNudge } from './idleRenewNudge.ts';
 import { FORWARD_FRAME_FOOTER, FORWARD_FRAME_HEADER, parseForwardFrame } from './forwardFrame.ts';
 import { RENEW_SEED_PREAMBLE } from './renewSeed.ts';
 import { parseLeadingChip } from './contextChip.ts';
+import { parseWidgetReplies } from './widget.ts';
 
 // The length of the head the server stores of a first prompt.
 const FIRST_PROMPT_CAP = 200;
@@ -50,7 +51,9 @@ function leadOf(text: string, name: string, end: string, keep: number): string {
 // The head of a first prompt the server stores. A forward keeps its frame's
 // tail (the END marker plus the conductor's instruction) because the
 // instruction sits past any head cut.
-export function firstPromptHead(text: string): string {
+export function firstPromptHead(prompt: string): string {
+  // A chat widget's reply is stored as its text, without the tag naming its call.
+  const text = parseWidgetReplies(prompt).display;
   // A composer send with a context chip is stored as what was typed after it,
   // or as the chip's title when nothing was: the block itself would fill the head.
   const chip = parseLeadingChip(text);
