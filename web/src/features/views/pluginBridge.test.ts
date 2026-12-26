@@ -2,7 +2,7 @@
 // Plugin pages load the root /pluginBridge.js, served from this directory's pluginBridge.js.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { settle } from '@/test/settle';
-import { runBridge } from './test/bridge';
+import { childFrame, runBridge } from './test/bridge';
 import { startPluginLinkHost } from './pluginLinkHost';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -64,6 +64,98 @@ describe('pluginBridge.js', () => {
     const b = runBridge({ pathname: '/plugins/cc2/plugins/hub/a', parentLocation: { pathname: '/plugins/cc2/', search: '', href: 'http://h/plugins/cc2/' } });
     b.contentLoaded();
     expect(b.posted.at(-1)[0]).toEqual({ cc: 1, type: 'route', path: '/a?q=1' });
+  });
+
+  describe('following the page\'s height', () => {
+    const heights = (b: ReturnType<typeof runBridge>) => b.posted.map(([m]) => m).filter((m) => m.type === 'height');
+    const say = (b: ReturnType<typeof runBridge>, over: Record<string, unknown> = {}) => {
+      for (const f of b.listeners.message) f({ origin: 'http://h', source: b.win.parent, data: { cc: 1, type: 'followHeight' }, ...over });
+    };
+
+    it.each([false, true])('measures and changes nothing until the host asks, and only the host can (followHeightOf called: %s)', (inChild) => {
+      // Invariant: an ordinary plugin page, or a widget with a declared height, is never measured, stays as it is and gets
+      // every resize, also when it calls followHeightOf or another window or origin sends the message.
+      const b = runBridge({ readyState: 'complete' });
+      const child = childFrame(300);
+      const page = inChild ? { root: child.root, sheets: child.doc.adoptedStyleSheets, resizeReaches: child.resizeReaches, height: 300 }
+        : { root: b.frameRoot, sheets: b.doc.adoptedStyleSheets, resizeReaches: b.resizeReaches, height: 100 };
+      /** The page's root with all its attributes, inline style included, and its adopted style sheets. */
+      const state = () => ({ root: page.root.outerHTML, sheets: [...page.sheets] });
+      const before = state();
+      if (inChild) b.win.ccBridge.followHeightOf(child.frame);
+      say(b, { origin: 'http://evil' });
+      say(b, { source: b.win });
+      b.paint();
+      expect(heights(b)).toEqual([]);
+      expect(state()).toEqual(before);
+      expect(page.resizeReaches(400)).toBe(true);
+      // The same page, once the host does ask.
+      say(b);
+      b.paint();
+      expect(heights(b).map((m) => m.height)).toEqual([page.height]);
+      expect(page.resizeReaches(400)).toBe(false);
+    });
+
+    it('reports once the host asks, and withholds a resize in which only the height changed', () => {
+      // Invariant: while following, the page hears of a new width and of a resize it sends itself, and of no other.
+      const b = runBridge({ readyState: 'complete' });
+      say(b);
+      b.paint();
+      expect(heights(b)).toHaveLength(1);
+      expect(b.resizeReaches(400)).toBe(false);
+      expect(b.resizeReaches(300)).toBe(true);
+      expect(b.resizeReaches(300)).toBe(false);
+      expect(b.resizeReaches(300, false), 'sent by the page').toBe(true);
+    });
+
+    it.each<[string, (b: ReturnType<typeof runBridge>) => void]>([
+      ['released', (b) => { for (const f of b.docListeners.pointerup) f({ buttons: 0 }); }],
+      ['cancelled', (b) => { for (const f of b.docListeners.pointercancel) f({ buttons: 0 }); }],
+      ['seen up in a later move', (b) => { for (const f of b.docListeners.pointermove) f({ buttons: 0 }); }],
+      ['lost with the window', (b) => { for (const f of b.listeners.blur) f({}); }],
+    ])('reports nothing while a pointer is held in the page, and the height once it is %s', (_how, end) => {
+      // Invariant: a drag in the page never moves it by its own height change, and no way for the drag to end leaves following off.
+      const b = runBridge({ readyState: 'complete' });
+      const change = (height: number) => { b.page.height = height; for (const f of b.docListeners.load) f({}); };
+      say(b);
+      b.paint();
+      expect(heights(b).map((m) => m.height)).toEqual([100]);
+      change(150);
+      for (const f of b.docListeners.pointerdown) f({ buttons: 1 });
+      b.paint();
+      change(200);
+      for (const f of b.docListeners.pointermove) f({ buttons: 1 });
+      b.paint();
+      expect(heights(b).map((m) => m.height), 'held').toEqual([100]);
+      end(b);
+      b.paint();
+      expect(heights(b).map((m) => m.height)).toEqual([100, 200]);
+      change(250);
+      b.paint();
+      expect(heights(b).map((m) => m.height), 'following again').toEqual([100, 200, 250]);
+    });
+
+    it("leaves the page's own adopted style sheets as they were", () => {
+      // Invariant: nothing a measurement adds to the page outlives it.
+      const b = runBridge({ readyState: 'complete' });
+      const own = {};
+      b.doc.adoptedStyleSheets.push(own);
+      say(b);
+      b.paint();
+      expect(heights(b)).toHaveLength(1);
+      expect(b.doc.adoptedStyleSheets).toEqual([own]);
+    });
+
+    it('waits for a page still loading', () => {
+      // Invariant: no half-loaded page is measured.
+      const b = runBridge({ readyState: 'interactive' });
+      say(b);
+      b.paint();
+      expect(heights(b)).toEqual([]);
+      for (const f of b.listeners.load) f({});
+      b.paint();
+      expect(heights(b)).toHaveLength(1);
+    });
   });
 
   describe('theme', () => {

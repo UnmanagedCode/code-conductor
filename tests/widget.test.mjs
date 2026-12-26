@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  WIDGET_MARKER, WIDGET_PATH_MAX, WIDGET_TITLE_MAX, WIDGET_WIDTH, WIDGET_HEIGHT,
+  WIDGET_FITS, WIDGET_MARKER, WIDGET_PATH_MAX, WIDGET_TITLE_MAX, WIDGET_WIDTH, WIDGET_HEIGHT,
   WIDGET_REPLY_MARKER, formatWidgetBlock, formatWidgetReplyBlock, parseWidget, parseWidgetReplyBlock, promptTextBlock, splitWidgetResult,
 } from '../shared/widget.ts';
 import { pluginToolOf } from '../shared/toolName.ts';
@@ -60,12 +60,24 @@ test('parseWidget holds the sizes to their ranges', () => {
     accepts({ [key]: r.max });
     for (const bad of [r.min - 1, r.max + 1, r.min + 0.5, String(r.min), null, NaN]) refuses({ [key]: bad }, new RegExp(key));
   }
-  refuses({ height: undefined }, /height/);
   accepts({ width: undefined, fit: 'stretch' });
   assert.equal('width' in parse({ width: undefined, fit: 'stretch' }).widget, false);
   refuses({ width: undefined, fit: 'fixed' }, /width/);
   refuses({ width: undefined, fit: 'scale' }, /width/);
   refuses({ width: 1, fit: 'stretch' }, /width/);
+});
+
+// Invariant: the height may be left out under every fit, and then neither the widget nor its block's data has a `height` key.
+test('parseWidget takes a widget without a height', () => {
+  for (const fit of WIDGET_FITS) {
+    const { height: _, ...rest } = { ...OK, fit };
+    const { widget } = parseWidget(rest, 'plug');
+    assert.deepEqual(widget, rest, fit);
+    assert.equal('height' in widget, false, fit);
+    const block = formatWidgetBlock(widget);
+    assert.deepEqual(splitWidgetResult(TOOL, [text(block)], false).widget, rest, fit);
+    assert.equal('height' in JSON.parse(block.slice(block.indexOf('{'))), false, fit);
+  }
 });
 
 // Invariant: a title is one non-empty line of at most WIDGET_TITLE_MAX characters, cut without splitting a character.

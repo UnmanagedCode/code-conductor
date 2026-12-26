@@ -1,9 +1,11 @@
 // A chat widget: a plugin's page in a frame, right after the tool call that
 // asked for it (docs/plugins/widgets.md). This component owns the frame and the
 // messages of that one page; the plugin view's frames are `PluginFrames`
-// (features/views/plugins.ts), which knows nothing of these.
+// (features/views/plugins.ts), which knows nothing of these. A widget that declares no
+// height takes the one its page reports, which the plugin bridge measures.
 import * as React from 'react';
 import { AppWindowIcon, ChevronsDownUpIcon, ChevronsUpDownIcon } from 'lucide-react';
+import { emit } from '@/app/events';
 import { Button } from '@/components/ui/button';
 import type { ConversationModel, WidgetNode } from '@/conversation/model';
 import { deliverPrompt } from '@/features/views/pluginSession';
@@ -12,9 +14,12 @@ import { cn } from '@/lib/utils';
 import { activeInstance, appStore } from '@/state/app';
 import { useStore } from '@/state/createStore';
 import { appUrl } from '@shared/appUrl';
+import { WIDGET_HEIGHT } from '@shared/widget';
 
 /** Taller than this, a widget scrolls in its box until the reader expands it. */
 const HEIGHT_CAP_PX = 480;
+/** The space of a widget that declares no height, until its page has first been measured. */
+const AUTO_START_PX = 120;
 /** A frame this close to the transcript's viewport starts loading. */
 const LOAD_MARGIN = '600px 0px';
 /** How long a loaded page has to say `ready`; one that never does (cc's JSON error for a dead backend) is taken off. */
@@ -22,6 +27,9 @@ const READY_GRACE_MS = 1000;
 
 /** The calls an ordinary plugin page may make and a widget may not. */
 const PAGE_CALLS = new Set(['openSession', 'sendPrompt', 'setChip', 'clearChip']);
+
+/** The last height each widget's page reported, by tool use id: the space it starts with when it is mounted again. */
+const pageHeights = new Map<string, number>();
 
 export const WidgetView = React.memo(function WidgetView({ node, model }: { node: WidgetNode; rev: number; model: ConversationModel }) {
   const enabled = useStore(catalogStore, (s) => s.enabled);
@@ -33,24 +41,41 @@ export const WidgetView = React.memo(function WidgetView({ node, model }: { node
 function WidgetBox({ node, model, replies, expanded, label, mayLoad }: {
   node: WidgetNode; model: ConversationModel; replies: readonly string[]; expanded: boolean; label: string; mayLoad: boolean;
 }) {
-  const { title, width, height, fit } = node.widget;
+  const { title, width, fit } = node.widget;
+  const [pageHeight, setPageHeight] = React.useState(() => pageHeights.get(node.toolUseId) ?? AUTO_START_PX);
+  const height = node.widget.height ?? pageHeight;
+  const onPageHeight = React.useCallback((px: number) => {
+    pageHeights.set(node.toolUseId, px);
+    setPageHeight(px);
+  }, [node]);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const innerRef = React.useRef<HTMLDivElement>(null);
   const [failed, setFailed] = React.useState(false);
   const near = useNear(innerRef);
   const scale = useScale(bodyRef, fit === 'scale' ? width! : null);
   const bodyId = React.useId();
+  const boxRef = React.useRef<HTMLElement>(null);
+  const boxHeight = React.useRef<number | null>(null);
+  React.useLayoutEffect(() => {
+    const now = boxRef.current?.offsetHeight ?? 0;
+    const by = now - (boxHeight.current ?? now);
+    boxHeight.current = now;
+    if (by !== 0) emit('widgetResized', { by });
+  });
 
   if (failed) return null;
   const tall = height * scale > HEIGHT_CAP_PX;
   const capped = tall && !expanded;
-  // The declared size, from the first paint: loading the page moves nothing.
+  // A scrollbar would cover the edge of a page that fills the whole width or, by narrowing it, undo the cap that caused
+  // it: `scale` keeps its ratio, and a followed page wraps anew. A declared height stays whatever the width.
+  const bare = fit === 'scale' || (fit === 'stretch' && node.widget.height === undefined);
+  // A declared size holds from the first paint: loading the page moves nothing.
   const inner: React.CSSProperties = fit === 'scale' ? { width: '100%', maxWidth: width, aspectRatio: `${width} / ${height}` }
     : { width: fit === 'fixed' ? width : '100%', height };
   const frame: React.CSSProperties = fit === 'scale' ? { width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }
     : { width: '100%', height: '100%' };
   return (
-    <section data-widget={node.toolUseId} data-fit={fit} aria-label={title} className="overflow-hidden rounded-xl border bg-card/60">
+    <section ref={boxRef} data-widget={node.toolUseId} data-fit={fit} aria-label={title} className="overflow-hidden rounded-xl border bg-card/60">
       <div className="flex min-h-8 items-center gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
         <AppWindowIcon className="size-3.5 shrink-0" />
         <span className="max-w-[40%] shrink-0 truncate">{label}</span>
@@ -63,10 +88,9 @@ function WidgetBox({ node, model, replies, expanded, label, mayLoad }: {
         )}
       </div>
       <div id={bodyId} ref={bodyRef} data-widget-body style={capped ? { maxHeight: HEIGHT_CAP_PX } : undefined}
-        // `scale` fills the whole width, so a scrollbar would cover its edge or, by narrowing it, undo the cap that caused it.
-        className={fit !== 'scale' ? 'overflow-auto' : capped ? 'overflow-auto [scrollbar-width:none]' : 'overflow-hidden'}>
+        className={fit === 'scale' && !capped ? 'overflow-hidden' : cn('overflow-auto', bare && capped && '[scrollbar-width:none]')}>
         <div ref={innerRef} data-widget-inner className={cn('relative', fit === 'scale' && 'overflow-hidden')} style={inner}>
-          {mayLoad && near && <WidgetFrame node={node} replies={replies} style={frame} onFail={() => setFailed(true)} />}
+          {mayLoad && near && <WidgetFrame node={node} replies={replies} style={frame} onFail={() => setFailed(true)} onPageHeight={onPageHeight} />}
         </div>
       </div>
     </section>
@@ -103,7 +127,10 @@ function useScale(ref: React.RefObject<HTMLElement | null>, width: number | null
   return scale;
 }
 
-function WidgetFrame({ node, replies, style, onFail }: { node: WidgetNode; replies: readonly string[]; style: React.CSSProperties; onFail: () => void }) {
+function WidgetFrame({ node, replies, style, onFail, onPageHeight }: {
+  node: WidgetNode; replies: readonly string[]; style: React.CSSProperties; onFail: () => void; onPageHeight: (px: number) => void;
+}) {
+  const follows = node.widget.height === undefined;
   const ref = React.useRef<HTMLIFrameElement>(null);
   const mount = new URL(appUrl(`/plugins/${node.pluginId}/`), location.href).pathname;
   // The chat the widget is in: a reply goes there or nowhere, whatever is selected by the time it is sent.
@@ -146,6 +173,12 @@ function WidgetFrame({ node, replies, style, onFail }: { node: WidgetNode; repli
         }
         setReady(true);
         postToolCall();
+        // After the call, so the page is drawn before it is measured.
+        if (follows) post({ type: 'followHeight' });
+        return;
+      }
+      if (d.type === 'height') {
+        if (follows && Number.isFinite(d.height)) onPageHeight(Math.min(WIDGET_HEIGHT.max, Math.max(WIDGET_HEIGHT.min, Math.ceil(d.height))));
         return;
       }
       if (typeof d.id !== 'string') return;
@@ -162,7 +195,7 @@ function WidgetFrame({ node, replies, style, onFail }: { node: WidgetNode; repli
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [ownPage, post, postToolCall, instanceId, node]);
+  }, [ownPage, post, postToolCall, instanceId, node, follows, onPageHeight]);
 
   // A new reply goes to a page that has announced itself; an earlier one gets it with its `ready`.
   const posted = React.useRef(replies);

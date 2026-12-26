@@ -692,6 +692,70 @@ describe('a resize with no frame', () => {
   });
 });
 
+describe('widgets changing height', () => {
+  const BASE = 30 * ITEM_PX;
+  const SHRINK = 80;
+  const GROWTH = 300;
+  const resizedBy = (by: number) => act(() => { emit('widgetResized', { by }); });
+  async function following() {
+    const view = mount();
+    await snapshot('i1', echoes('replayed', 30));
+    fireEvent.scroll(view.el);
+    expect(view.el.scrollTop, 'fixture check: at the bottom').toBe(bottom(BASE));
+    return view;
+  }
+  /** One widget above shrinks as another grows by more, in one layout; scroll anchoring drops the position by the shrink. */
+  function shrinkAndGrow(el: HTMLElement) {
+    collapsedPx = SHRINK - GROWTH;
+    el.scrollTop -= SHRINK;
+    resizedBy(-SHRINK);
+    resizedBy(GROWTH);
+  }
+
+  it('a shrink that a larger growth hides leaves a reader at the bottom there, and followed', async () => {
+    // Invariant: the drop a widget's shrink causes is not the reader moving up, though the content is taller than before.
+    const { el } = await following();
+    shrinkAndGrow(el);
+    fireEvent.scroll(el);
+    expect(el.scrollTop).toBe(bottom(BASE + GROWTH - SHRINK));
+    await live('i1', echo('live 0'));
+    expect(el.scrollTop).toBe(bottom(BASE + GROWTH - SHRINK + ITEM_PX));
+  });
+
+  it('under a resting finger it moves nothing, and the lift catches up', async () => {
+    // Invariant: the same drop while a finger holds the transcript is discounted too, and nothing is written until the lift.
+    const { el } = await following();
+    touch(el, 'touchstart', 1);
+    shrinkAndGrow(el);
+    fireEvent.scroll(el);
+    expect(el.scrollTop, 'only the anchoring moved it').toBe(bottom(BASE) - SHRINK);
+    touch(el, 'touchend', 0);
+    expect(el.scrollTop).toBe(bottom(BASE + GROWTH - SHRINK));
+  });
+
+  it('a reader who drags up further than the shrink stops being followed', async () => {
+    // Invariant: only the shrink itself is discounted; the rest of a drop is the reader's.
+    const { container, el } = await following();
+    touch(el, 'touchstart', 1);
+    shrinkAndGrow(el);
+    scrollTo(el, bottom(BASE) - SHRINK - 20);
+    touch(el, 'touchend', 0);
+    expect(el.scrollTop).toBe(bottom(BASE) - SHRINK - 20);
+    expect(jump(container)).not.toBeNull();
+  });
+
+  it('a reader scrolled up is not moved by it, and stays unfollowed', async () => {
+    // Invariant: a widget's change never resumes following.
+    const { el } = await following();
+    scrollTo(el, 1200);
+    resizedBy(-SHRINK);
+    resizedBy(GROWTH);
+    fireEvent.scroll(el);
+    await live('i1', echo('live 0'));
+    expect(el.scrollTop).toBe(1200);
+  });
+});
+
 describe('a prompt sent from the composer', () => {
   const BASE = 30 * ITEM_PX;
   const sent = (id: string) => act(() => { emit('promptSent', { id }); });

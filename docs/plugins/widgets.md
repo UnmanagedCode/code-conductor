@@ -10,7 +10,7 @@ On a **text**-format call, a success body with `text` may add `widget`:
 
 ```json
 { "text": "Asked the user: Deploy? The answer arrives as their next message.",
-  "widget": { "version": 1, "path": "/widget/ask", "title": "Deploy?", "fit": "stretch", "height": 90 } }
+  "widget": { "version": 1, "path": "/widget/ask", "title": "Deploy?", "fit": "stretch" } }
 ```
 
 | Field | Rule (limits: the constants at the top of `shared/widget.ts`) |
@@ -19,7 +19,7 @@ On a **text**-format call, a success body with `text` may add `widget`:
 | `path` | the page, relative to the plugin's mount: starts with exactly one `/`, at most `WIDGET_PATH_MAX` characters, no backslash or control character, and still inside `/plugins/<id>/` once resolved (`..` and `%2e%2e` included). A query string is allowed |
 | `title` | a non-empty string: the caption and the frame's accessible name. Put on one line and cut at `WIDGET_TITLE_MAX` characters |
 | `fit` | `stretch`, `scale` or `fixed` (below) |
-| `height` | an integer number of px in `WIDGET_HEIGHT` |
+| `height` | an integer number of px in `WIDGET_HEIGHT`; optional under every `fit`. Left out (not `null`), the widget is as tall as its page and follows it ([Height](#height)) |
 | `width` | an integer number of px in `WIDGET_WIDTH`; optional under `stretch`, which ignores it |
 
 Unknown fields are ignored.
@@ -34,15 +34,40 @@ The agent also sees one extra text block after the plugin's own, `[[cc:widget]] 
 
 ## Size and place
 
+`height` here is the declared one, or without one the page's current height.
+
 | `fit` | Box |
 |---|---|
 | `stretch` | the chat's width × `height` |
 | `fixed` | `width` × `height`; where the chat is narrower the widget scrolls sideways inside its own box |
 | `scale` | the page always lays out at `width` × `height`, and is shrunk as a whole to the chat's width when that is narrower; never enlarged |
 
-- The space is held from the first paint, before the page loads, so loading moves nothing. A page cannot resize its own widget.
-- A widget taller than a fixed cap (`HEIGHT_CAP_PX`, `web/src/features/widgets/WidgetView.tsx`) scrolls inside its box until the reader presses **Expand widget**. A capped `scale` widget shows no scrollbar, since it fills the whole width; `stretch` and `fixed` keep theirs.
+- With a declared `height` the space is held from the first paint, before the page loads, so loading moves nothing.
+- A widget taller than a fixed cap (`HEIGHT_CAP_PX`, `web/src/features/widgets/WidgetView.tsx`) scrolls inside its box until the reader presses **Expand widget**. A capped `scale` widget, and a capped `stretch` one with no declared height, scrolls without showing a scrollbar, which would take some of the page's width; the others keep theirs. The cap and the button go by the current height.
 - The page loads when the reader comes near it, and stays loaded while the transcript stays open. Switching sessions, a full-page view or a reload loads it again.
+
+### Height
+
+**Leave `height` out for a page whose height comes from its content**: text, buttons, a form, a section that opens. cc's bridge measures the page and the widget takes that height, then follows every change, growing and shrinking. The page does nothing for it, except when it [draws in a child frame](#a-page-that-draws-in-a-child-frame).
+
+- The space is `AUTO_START_PX` (`web/src/features/widgets/WidgetView.tsx`) until the page has loaded and been measured. A widget shown again, such as after a session switch, starts at its last height; a reload of cc forgets it.
+- The height is rounded up to whole px and kept inside `WIDGET_HEIGHT`. A page taller than the maximum scrolls inside its frame.
+- The page is measured at its own width, which `fit` sets, and at a viewport height of 0, so `100vh` and `height: 100%` add nothing.
+- The page's `window` gets no `resize` event from the browser when only its height changed. One that it dispatches itself arrives. For a child frame this holds [with a limit](#a-page-that-draws-in-a-child-frame).
+- The page's root shows no scrollbar, the horizontal one included. Put wide content, such as a table, in a box of its own with `overflow-x: auto`.
+- While a pointer is held down in the page, such as on a textarea's resize handle, the height waits for the release.
+- A CSS transition the page starts itself runs as usual, and the widget follows it, unless it ends on a viewport-tied value ([Known limits](#known-limits)).
+
+**Give a `height` when** the page:
+
+| Page | Without a `height` |
+|---|---|
+| fills its viewport: a full-height layout, a map, a canvas, a chart sized from its container | it has no height of its own, so it shrinks to the minimum |
+| centres its content in a flex box of `height: 100vh` or `height: 100%` | the widget comes out too small, and the top of the content is cut off where no scrolling reaches it. With `min-height: 100vh` instead, the page needs no `height` |
+| sizes a canvas by script from a `100vh` box | it may climb to the maximum |
+| uses `vh` for part of its layout | that part is measured as 0, so the page is taller than its widget and scrolls inside it |
+| uses a height or orientation media query (`max-height`, `orientation: portrait`) | it is measured in another layout than the one it is shown in |
+| changes by itself: a timer, live content | the chat below it moves each time |
 
 ## What the page receives
 
@@ -67,6 +92,23 @@ The page **must load `/pluginBridge.js`**, relative to its own path: from `/widg
 | `SESSION_NOT_READY`, `VIEW_ONLY`, `SEND_FAILED`, `HOST_ERROR` | as for `sendPrompt` ([runtime.md](runtime.md#bridge-protocol--pluginbridgejs)) |
 
 In a widget, `openSession`, `sendPrompt`, `setChip` and `clearChip` answer `NOT_IN_WIDGET`; `ccBridge.session` stays `undefined`; the page's route is not mirrored; and links to cc views do nothing. On a plugin's ordinary page, `sendReply` answers `NOT_A_WIDGET`. The theme and session-width syncs work as on any plugin page.
+
+### A page that draws in a child frame
+
+`ccBridge.followHeightOf(frame)` → nothing. For a widget with no declared `height` whose page draws in a same-origin iframe: that iframe's page is measured instead of the calling page.
+
+```js
+const doc = frame.contentDocument;
+doc.open();
+ccBridge.followHeightOf(frame);
+doc.write(html);
+doc.close();
+```
+
+- The frame must fill the page: `height: 100%` on `html`, `body` and the frame, with no margin or border. Anything around it is not counted.
+- For a written page, call it between `document.open()` and `write()`, and again after each later `open()`. Called later it still follows, but content that redraws on `resize` may keep redrawing.
+- It keeps following when the frame reloads or goes to another page; on a page of another origin the last height stays. A document the frame loads from a URL, by `src` or by navigating, adds its listeners before the bridge can: it still gets every `resize`, and keeps redrawing if it redraws on one. Only content written after the call is spared that. A later call with another frame replaces the first.
+- With a declared `height`, or on an ordinary plugin page, it does nothing, so a page may always call it.
 
 cc talks to the frame only while it shows a page under the plugin's own mount.
 
@@ -130,7 +172,7 @@ http.createServer(async (req, res) => {
     if (widgetVersion !== 1) return json(res, { text: `No buttons can be shown here. Ask the user in your reply: ${args.question}` });
     return json(res, {
       text: `Asked the user: ${args.question} The answer arrives as their next message.`,
-      widget: { version: 1, path: '/widget/ask', title: args.question, fit: 'stretch', height: 90 },
+      widget: { version: 1, path: '/widget/ask', title: args.question, fit: 'stretch' },
     });
   }
   res.writeHead(404).end();
@@ -185,5 +227,13 @@ ccBridge.onToolCall(({ arguments: args, replies }) => {
 - Rewinding past a reply removes it from `replies`.
 - When a history page boundary falls on a user message sent while the tool call was still running, the call and its result load on different pages, and the widget is not shown; the tool card is.
 - A widget that fails to load above the reader gives its space back; keeping the text in place then relies on the browser's scroll anchoring, which iOS Safari lacks.
+- A widget above the reader that changes height moves the text on iOS Safari, for the same reason.
+- `body { min-height: 100vh }` with padding outside it overflows by that padding at any height, so the page scrolls slightly inside its widget, with no visible scrollbar. `box-sizing: border-box` avoids it.
+- A page that redraws on `visualViewport`'s `resize` keeps redrawing: only the `window`'s is withheld.
+- A CSS transition that ends on a viewport-tied value, such as `transform: translateY(100vh)` or `max-height: 80vh`, jumps to its end when the page is measured. Give such a page a `height`.
+- A `transition … !important` that is inline or in a `@layer` of the page's own, on a size tied to the viewport, makes the page measure wrong. Give such a page a `height`.
+- Inside a shadow root, a size tied to the viewport that also has a CSS transition is measured wrong. Give such a page a `height`.
+- On a page pinned to its viewport (`html, body { height: 100% }`), content that shrinks with no DOM change and no transition behind it, such as a pure-CSS checkbox accordion, is noticed only at the next change.
+- A page that reads `innerHeight` and sizes itself by it can grow once on each width change.
 - A touch inside a widget is not seen by the transcript's rule against scrolling while a finger is down.
-- Not available: state saved without a message, a page resizing its widget, drawing while the arguments still stream, a widget from a `run_code` call, and a "needs you" mark for a waiting widget.
+- Not available: state saved without a message, drawing while the arguments still stream, a widget from a `run_code` call, and a "needs you" mark for a waiting widget.

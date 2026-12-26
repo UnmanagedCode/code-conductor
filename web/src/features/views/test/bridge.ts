@@ -23,9 +23,46 @@ export type BridgeOptions = {
   frameSetup?: (root: HTMLElement) => void;
 };
 
+/** A listener registry that, as in a browser, does not add a listener already there again. */
+function registry() {
+  const listeners: Record<string, ((e: any) => void)[]> = {};
+  const add = (t: string, f: (e: any) => void) => { if (!(listeners[t] ??= []).includes(f)) listeners[t].push(f); };
+  return { listeners, add };
+}
+/** What the bridge takes from a measured page's own window. Changes never report here: happy-dom lays nothing out
+ *  (sizes are web/e2e/widget-height.spec.ts). */
+const windowParts = () => ({
+  innerWidth: 400,
+  MutationObserver: class { observe() {} disconnect() {} },
+  ResizeObserver: class { observe() {} disconnect() {} },
+  CSSStyleSheet: class { replaceSync() {} },
+});
+/** Sends `win` a browser `resize` to `width`; whether the page's own listeners get it. */
+function resizeOf(win: any, listeners: Record<string, ((e: any) => void)[]>) {
+  return (width: number, isTrusted = true) => {
+    win.innerWidth = width;
+    let reaches = true;
+    const ev = { type: 'resize', target: win, currentTarget: win, isTrusted, stopImmediatePropagation() { reaches = false; } };
+    for (const f of listeners.resize ?? []) f(ev);
+    return reaches;
+  };
+}
+
+/** A same-origin iframe whose loaded page is `height` px tall, for `followHeightOf`. */
+export function childFrame(height: number) {
+  const { listeners, add } = registry();
+  const root = document.createElement('html');
+  Object.defineProperty(root, 'scrollHeight', { configurable: true, get: () => height });
+  const win = { ...windowParts(), addEventListener: add };
+  const doc = { documentElement: root, body: document.createElement('body'), defaultView: win, adoptedStyleSheets: [] as unknown[], addEventListener() {} };
+  const frame = document.createElement('iframe');
+  Object.defineProperty(frame, 'contentDocument', { value: doc });
+  return { frame, root, doc, resizeReaches: resizeOf(win, listeners) };
+}
+
 export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = 'http://h', hostRoot = document.createElement('html'), parentThrows = false, parentLocation = { pathname: '/', search: '' }, readyState = 'loading', frameSetup }: BridgeOptions = {}) {
   const posted: any[] = [];
-  const listeners: Record<string, ((e: any) => void)[]> = {};
+  const { listeners, add } = registry();
   const docListeners: Record<string, ((e?: any) => void)[]> = {};
   const frameRoot = document.createElement('html');
   frameSetup?.(frameRoot);
@@ -45,15 +82,25 @@ export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = '
     },
   });
   const win: any = {
+    ...windowParts(),
     location: loc, history: hist, parent,
-    addEventListener: (t: string, f: (e: any) => void) => { (listeners[t] ??= []).push(f); },
+    addEventListener: add,
     dispatchEvent: (e: any) => { for (const f of listeners[e.type] ?? []) f(e); },
   };
+  win.frameElement = document.createElement('iframe');
+  const frames: (() => void)[] = [];
+  win.requestAnimationFrame = (f: () => void) => frames.push(f);
+  /** The page's height as a measurement reads it. */
+  const page = { height: 100 };
+  Object.defineProperty(frameRoot, 'scrollHeight', { configurable: true, get: () => page.height });
   win.self = win;
   win.top = top ? win : {};
   const doc = {
     readyState,
     documentElement: frameRoot,
+    body: document.createElement('body'),
+    defaultView: win,
+    adoptedStyleSheets: [] as unknown[],
     addEventListener: (t: string, f: (e?: any) => void) => { (docListeners[t] ??= []).push(f); },
   };
   new Function('window', 'history', 'document', 'PopStateEvent', src)(win, hist, doc, class { type: string; constructor(t: string) { this.type = t; } });
@@ -66,6 +113,9 @@ export function runBridge({ top = false, pathname = '/plugins/hub/a', origin = '
     for (const f of docListeners.click ?? []) f(ev);
     return { prevented };
   };
-  return { posted, win, click, hist, listeners, docListeners, contentLoaded, frameRoot, hostRoot };
+  /** Runs the animation frames asked for so far. */
+  const paint = () => { for (const f of frames.splice(0)) f(); };
+  const resizeReaches = resizeOf(win, listeners);
+  return { posted, win, doc, page, paint, resizeReaches, click, hist, listeners, docListeners, contentLoaded, frameRoot, hostRoot };
 }
 

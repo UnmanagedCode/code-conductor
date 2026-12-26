@@ -205,6 +205,16 @@ export function ConversationView({ empty }: { empty?: React.ReactNode }) {
     keepUp(el);
   }), []);
 
+  // A widget's new height takes the frame's decision as it lands. Waiting for the resize observer is too late: a scroll
+  // event can come first, and a shrink above that a larger growth hides then reads as the reader moving up. Under a
+  // finger, which writes nothing, the shrink is kept for that event to discount.
+  React.useEffect(() => on('widgetResized', ({ by }) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    seen.current.height = Math.max(seen.current.height, el.scrollHeight) + Math.max(0, -by);
+    keepUp(el);
+  }), []);
+
   // Register the viewport the lazy pager measures and splices against.
   React.useEffect(() => {
     const el = scrollRef.current;
