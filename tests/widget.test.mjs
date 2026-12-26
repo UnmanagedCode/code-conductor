@@ -67,15 +67,16 @@ test('parseWidget holds the sizes to their ranges', () => {
   refuses({ width: 1, fit: 'stretch' }, /width/);
 });
 
-// Invariant: the height may be left out under every fit, and then neither the widget nor its block has a `height` key.
+// Invariant: the height may be left out under every fit, and then neither the widget nor its block's data has a `height` key.
 test('parseWidget takes a widget without a height', () => {
   for (const fit of WIDGET_FITS) {
     const { height: _, ...rest } = { ...OK, fit };
     const { widget } = parseWidget(rest, 'plug');
     assert.deepEqual(widget, rest, fit);
     assert.equal('height' in widget, false, fit);
-    assert.deepEqual(splitWidgetResult(TOOL, [text(formatWidgetBlock(widget))], false).widget, rest, fit);
-    assert.equal(formatWidgetBlock(widget).includes('height'), false, fit);
+    const block = formatWidgetBlock(widget);
+    assert.deepEqual(splitWidgetResult(TOOL, [text(block)], false).widget, rest, fit);
+    assert.equal('height' in JSON.parse(block.slice(block.indexOf('{'))), false, fit);
   }
 });
 

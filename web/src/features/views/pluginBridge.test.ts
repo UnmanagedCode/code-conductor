@@ -73,25 +73,26 @@ describe('pluginBridge.js', () => {
     };
 
     it.each([false, true])('measures and changes nothing until the host asks, and only the host can (followHeightOf called: %s)', (inChild) => {
-      // Invariant: an ordinary plugin page, or a widget with a declared height, is never measured, keeps its scrollbar and
-      // gets every resize, also when it calls followHeightOf or another window or origin sends the message.
+      // Invariant: an ordinary plugin page, or a widget with a declared height, is never measured, stays as it is and gets
+      // every resize, also when it calls followHeightOf or another window or origin sends the message.
       const b = runBridge({ readyState: 'complete' });
       const child = childFrame(300);
-      if (inChild) b.win.ccBridge.followHeightOf(child.frame);
       const page = inChild ? { root: child.root, sheets: child.doc.adoptedStyleSheets, resizeReaches: child.resizeReaches, height: 300 }
         : { root: b.frameRoot, sheets: b.doc.adoptedStyleSheets, resizeReaches: b.resizeReaches, height: 100 };
+      /** The page's root with all its attributes, inline style included, and its adopted style sheets. */
+      const state = () => ({ root: page.root.outerHTML, sheets: [...page.sheets] });
+      const before = state();
+      if (inChild) b.win.ccBridge.followHeightOf(child.frame);
       say(b, { origin: 'http://evil' });
       say(b, { source: b.win });
       b.paint();
       expect(heights(b)).toEqual([]);
-      expect(page.root.style.scrollbarWidth).toBeFalsy();
-      expect(page.sheets).toEqual([]);
+      expect(state()).toEqual(before);
       expect(page.resizeReaches(400)).toBe(true);
       // The same page, once the host does ask.
       say(b);
       b.paint();
       expect(heights(b).map((m) => m.height)).toEqual([page.height]);
-      expect(page.root.style.scrollbarWidth).toBe('none');
       expect(page.resizeReaches(400)).toBe(false);
     });
 
