@@ -72,6 +72,31 @@ async function activity(w: Locator, c: ReturnType<typeof content>): Promise<{ si
   return { sizes, redraws: await draws() - before };
 }
 
+/** Has the content measured once more with nothing about its height changed: whether that took place, and the animations it left running. */
+const remeasured = (c: ReturnType<typeof content>, nested: boolean) => c.locator('html').evaluate(async (e, inChild) => {
+  const frame = () => new Promise(requestAnimationFrame);
+  // A new height of the widget's own may have started transitions; those are the page's.
+  for (let i = 0; i < 120 && document.getAnimations().length > 0; i++) await frame();
+  // A measurement writes the height of the widget's frame, and puts it back.
+  let measured = false;
+  const writes = new MutationObserver(() => { measured = true; });
+  writes.observe((inChild ? parent : window).frameElement!, { attributes: true, attributeFilter: ['style'] });
+  e.dataset.changed = '';
+  await null; // the bridge learns of the change, and asks for its frame ahead of the next one here
+  await frame();
+  writes.disconnect();
+  delete e.dataset.changed;
+  return { measured, running: document.getAnimations().length };
+}, nested);
+
+/** Counts the frames the widget's page asks for from now on, in its `__asked`: the bridge asks for one per measurement. */
+const countFrames = (w: Locator) => widgetPage(w).locator('html').evaluate(() => {
+  const ask = window.requestAnimationFrame;
+  (window as any).__asked = 0;
+  window.requestAnimationFrame = (f) => { (window as any).__asked++; return ask.call(window, f); };
+  (window as any).__frame = () => new Promise((done) => { ask.call(window, done); });
+});
+
 /** Holds back `late.svg`, an image 50px tall, until the returned function is called. */
 async function holdLateImage(page: Page): Promise<() => void> {
   let release!: () => void;
@@ -156,12 +181,13 @@ test('a widget with no height follows its page, growing and shrinking', async ({
   await expect.poll(ratio).toBeLessThanOrEqual(1);
 });
 
-/** Redraws on every `resize`, as a chart does: new content each time, counted in `__draws`. */
-const REDRAWS = `<style>body{margin:0}</style><div id="chart"></div>${SPACER}${MORE}<script>
+/** Redraws on every `resize`, as a chart does: new content each time, counted in `__draws`. In a block: `document.open()` keeps
+ *  the top-level names, and a page written again could not declare them twice. */
+const REDRAWS = `<style>body{margin:0}</style><div id="chart"></div>${SPACER}${MORE}<script>{
   window.__draws = 0;
   const draw = () => { __draws++; document.getElementById('chart').innerHTML = '<div style="height:0;overflow:hidden">' + __draws + '</div>'; };
   addEventListener('resize', draw);
-</script>`;
+}</script>`;
 // Each stands 120px tall, and 420px with its `#more` open.
 const PINNED = [
   { name: 'min-height:100vh with padding', id: 'vh', html: `<style>body{margin:0;min-height:100vh;box-sizing:border-box;padding:20px}</style><div style="height:80px"></div>${MORE}` },
@@ -204,7 +230,8 @@ const TRANSITIONS = [
 ];
 for (const nested of [false, true]) {
   test(`a page that transitions a viewport-tied size settles at its content's height${nested ? ', in a child frame' : ''}`, async ({ page, cc }) => {
-    // Invariant: measuring starts no transition and reads none of its own halfway, so the height is right both ways and stays.
+    // Invariant: measuring starts no transition, neither on the way to its reading nor on the way back, so the height is
+    // right both ways and stays, and nothing in the page moves.
     await openRecorded(page, cc, nested ? 'transition-nested' : 'transition', nested ? '6b1d000e' : '6b1d000d',
       TRANSITIONS.flatMap(({ id, html }) => autoTurn(`toolu_${id}`, html, { nested })));
     for (const { name, id } of TRANSITIONS) {
@@ -214,6 +241,7 @@ for (const nested of [false, true]) {
       for (const px of [120, 420, 120]) {
         await expectHeight(w, px, `${name}: ${px}`);
         expect(await activity(w, c), `${name}: ${px}`).toEqual({ sizes: 1, redraws: 0 });
+        expect(await remeasured(c, nested), `${name}: ${px}`).toEqual({ measured: true, running: 0 });
         await toggle(c);
       }
     }
@@ -227,18 +255,26 @@ test("a page's own transition runs its course while the widget follows it", asyn
   const w = widget(page, 'toolu_w');
   await expectHeight(w, 120, 'after load');
   for (const px of [320, 120]) {
-    // Invariant: measuring neither cuts a transition of the page short nor restarts it: it passes through heights in between, one way, to its end.
-    const seen = await content(w).locator('#fold').evaluate(async (e) => {
+    // Invariant: measuring neither swallows a transition the page has only just asked for, nor cuts it short, nor restarts
+    // it: it passes through heights in between, one way, to its end.
+    const { seen, measuredFirst } = await content(w).locator('#fold').evaluate(async (e) => {
       const heights: number[] = [];
+      let measured = false;
+      new MutationObserver((_, o) => { measured = true; o.disconnect(); }).observe(window.frameElement!, { attributes: true, attributeFilter: ['style'] });
       e.classList.toggle('open');
-      let done = false;
-      e.addEventListener('transitionend', () => { done = true; }, { once: true });
-      while (!done && heights.length < 600) {
-        await new Promise(requestAnimationFrame);
+      // Nothing here may bring the styles up to date before the bridge measures: that would start the transition for it.
+      // The bridge learns of the change in this microtask, so its frame comes ahead of the one asked for below.
+      await null;
+      await new Promise(requestAnimationFrame);
+      const first = measured;
+      do {
         heights.push(e.getBoundingClientRect().height);
-      }
-      return heights;
+        await new Promise(requestAnimationFrame);
+      } while (e.getAnimations().length > 0 && heights.length < 600);
+      heights.push(e.getBoundingClientRect().height);
+      return { seen: heights, measuredFirst: first };
     });
+    expect(measuredFirst, 'fixture check: measured before anything here read the page').toBe(true);
     expect(seen.length).toBeLessThan(600);
     expect(new Set(seen.filter((h) => h > 0 && h < 200)).size, 'heights in between').toBeGreaterThan(4);
     expect(seen).toEqual([...seen].sort((a, b) => (px === 320 ? a - b : b - a)));
@@ -292,6 +328,24 @@ test('a child frame is followed through its navigations, and a later one takes i
   await expectHeight(w, 80, 'the new frame');
   await toggle(c);
   await expectHeight(w, 380, 'the new frame, grown');
+  for (const time of ['once', 'twice']) {
+    await widgetPage(w).locator('iframe').evaluate((e, html) => {
+      const doc = (e as HTMLIFrameElement).contentDocument!;
+      doc.open();
+      (window as any).ccBridge.followHeightOf(e);
+      doc.write(html);
+      doc.close();
+    }, `<!doctype html>${REDRAWS}`);
+    await expectHeight(w, 120, `written again ${time}`);
+    // A redraw leads to a measurement, so one of the page's own starts the loop if there is one.
+    const drawn = await c.locator('html').evaluate(() => { dispatchEvent(new Event('resize')); return (window as any).__draws as number; });
+    expect(drawn, 'fixture check: the page written again redraws on resize').toBeGreaterThan(0);
+    await frames(w, 5);
+    // Invariant: a frame written again is spared the resizes of being measured, each time, like the first.
+    expect(await activity(w, c), `written again ${time}`).toEqual({ sizes: 1, redraws: 0 });
+    await toggle(c);
+    await expectHeight(w, 420, `written again ${time}, grown`);
+  }
 });
 
 for (const queued of [true, false]) {
@@ -302,20 +356,31 @@ for (const queued of [true, false]) {
     await openRecorded(page, cc, `late-frame-${queued}`, queued ? '6b1d0016' : '6b1d0017', autoTurn('toolu_w', sizedPage(200)));
     const w = widget(page, 'toolu_w');
     await expectHeight(w, 200, 'its page is followed');
-    await frames(w, 5);
-    await widgetPage(w).locator('body').evaluate(async (b, [html, first]) => {
-      // A change of the page's own leaves a measurement waiting for the next frame.
-      if (first) { b.append('text'); await Promise.resolve(); }
+    await countFrames(w);
+    // The frame goes in first: its blank document's `load`, which the page's own setup hears, queues a measurement too.
+    await widgetPage(w).locator('body').evaluate((b) => {
       document.documentElement.className = 'nested';
-      const frame = document.createElement('iframe');
-      b.replaceChildren(frame);
+      b.replaceChildren(document.createElement('iframe'));
+    });
+    await expectHeight(w, WIDGET_HEIGHT.min, 'its page holds an empty frame');
+    const asked = await widgetPage(w).locator('body').evaluate(async (b, [html, first]) => {
+      const at = window as any;
+      // A whole frame in which none was asked for: no measurement is waiting any more.
+      for (let before = -1; before !== at.__asked;) { before = at.__asked; await at.__frame(); }
+      at.__asked = 0;
+      // A change of the page's own leaves one waiting for the next frame.
+      if (first) { b.dataset.changed = ''; await null; }
+      const frame = b.querySelector('iframe')!;
       const doc = frame.contentDocument!;
       doc.open();
-      (window as any).ccBridge.followHeightOf(frame);
+      at.ccBridge.followHeightOf(frame);
       doc.write(html);
       doc.close();
+      return at.__asked as number;
     }, [`<!doctype html>${PLAIN}<img src="late.svg" style="display:block">`, queued] as const);
-    // Invariant: the frame's content is measured and followed as soon as it is there, not only once all of it has loaded.
+    expect(asked, 'fixture check: measurements waiting as the frame is drawn').toBe(queued ? 1 : 0);
+    // Invariant: a document with no body yet is watched until it has one: its content is measured and followed as soon as
+    // it is there, not only once all of it has loaded.
     await expectHeight(w, 120, 'before the image');
     await toggle(content(w, true));
     await expectHeight(w, 420, 'grown before the image');
@@ -334,6 +399,7 @@ test('a child frame loaded by its src is measured with a setup of its own, whate
   await openRecorded(page, cc, 'src-frame', '6b1d0018', autoTurn('toolu_w', sizedPage(200)));
   const w = widget(page, 'toolu_w');
   await expectHeight(w, 200, 'its page is followed');
+  await countFrames(w);
   const outer = widgetPage(w).locator('body');
   await outer.evaluate((b) => {
     document.documentElement.className = 'nested';
@@ -345,16 +411,19 @@ test('a child frame loaded by its src is measured with a setup of its own, whate
   });
   await expect(content(w, true).locator('#more'), 'fixture check: the loaded page is in, its image is not').toBeAttached();
   const state = await outer.evaluate(async () => {
-    const { __blank: blank } = window as any;
+    const at = window as any;
     const now = document.querySelector('iframe')!.contentDocument!;
-    // The blank document is still listened to: each event on it queues a measurement, which finds the loaded page.
-    for (let i = 0; i < 5; i++) {
-      blank.dispatchEvent(new Event('transitionend'));
-      await new Promise(requestAnimationFrame);
-    }
-    return { replaced: now !== blank, loading: now.readyState };
+    for (let before = -1; before !== at.__asked;) { before = at.__asked; await at.__frame(); }
+    at.__asked = 0;
+    // The bridge still hears the page around the frame, which it followed first: the end of a transition there queues a
+    // measurement, which finds the loaded page. Events on the blank document would do nothing: no listener of a document
+    // that has been navigated away from runs.
+    document.dispatchEvent(new Event('transitionend'));
+    const asked = at.__asked;
+    await at.__frame();
+    return { replaced: now !== at.__blank, loading: now.readyState, asked };
   });
-  expect(state, 'fixture check').toEqual({ replaced: true, loading: 'interactive' });
+  expect(state, 'fixture check: a measurement was queued while the loaded page waited for its image').toEqual({ replaced: true, loading: 'interactive', asked: 1 });
   release();
   // Invariant: a measurement uses only what was set up for the document it reads, so it raises no error in the page and the height is right.
   await expectHeight(w, 170, 'after the image');
@@ -607,7 +676,7 @@ test('a widget come back to has its last height before its page is in', async ({
 });
 
 test('a declared height stays when the page grows', async ({ page, cc }) => {
-  // Invariant: a page never moves a height its plugin declared; it scrolls inside its frame.
+  // Invariant: a page never moves a height its plugin declared; it scrolls inside its frame, with its scrollbar.
   await openRecorded(page, cc, 'declared', '6b1d000b', [
     ...autoTurn('toolu_w', PLAIN, { height: 150 }),
     ...autoTurn('toolu_nested', PLAIN, { height: 150, nested: true }),
@@ -618,6 +687,6 @@ test('a declared height stays when the page grows', async ({ page, cc }) => {
     await toggle(c);
     await frames(w, 30);
     expect(await box(inner(w))).toMatchObject({ height: 150 });
-    expect(await c.locator('html').evaluate((e) => [innerHeight, e.scrollHeight])).toEqual([150, 420]);
+    expect(await c.locator('html').evaluate((e) => [innerHeight, e.scrollHeight, getComputedStyle(e).scrollbarWidth])).toEqual([150, 420, 'auto']);
   }
 });

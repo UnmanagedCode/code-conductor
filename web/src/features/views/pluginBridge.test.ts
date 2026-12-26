@@ -2,7 +2,7 @@
 // Plugin pages load the root /pluginBridge.js, served from this directory's pluginBridge.js.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { settle } from '@/test/settle';
-import { runBridge } from './test/bridge';
+import { childFrame, runBridge } from './test/bridge';
 import { startPluginLinkHost } from './pluginLinkHost';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -72,18 +72,27 @@ describe('pluginBridge.js', () => {
       for (const f of b.listeners.message) f({ origin: 'http://h', source: b.win.parent, data: { cc: 1, type: 'followHeight' }, ...over });
     };
 
-    it('reports nothing and withholds no resize until the host asks, and only the host can', () => {
-      // Invariant: an ordinary plugin page, or a widget with a declared height, is never measured and gets every resize,
-      // also when it calls followHeightOf or another window or origin sends the message.
+    it.each([false, true])('measures and changes nothing until the host asks, and only the host can (followHeightOf called: %s)', (inChild) => {
+      // Invariant: an ordinary plugin page, or a widget with a declared height, is never measured, keeps its scrollbar and
+      // gets every resize, also when it calls followHeightOf or another window or origin sends the message.
       const b = runBridge({ readyState: 'complete' });
-      const child = document.createElement('iframe');
-      Object.defineProperty(child, 'contentDocument', { value: null });
-      b.win.ccBridge.followHeightOf(child);
+      const child = childFrame(300);
+      if (inChild) b.win.ccBridge.followHeightOf(child.frame);
+      const page = inChild ? { root: child.root, sheets: child.doc.adoptedStyleSheets, resizeReaches: child.resizeReaches, height: 300 }
+        : { root: b.frameRoot, sheets: b.doc.adoptedStyleSheets, resizeReaches: b.resizeReaches, height: 100 };
       say(b, { origin: 'http://evil' });
       say(b, { source: b.win });
       b.paint();
       expect(heights(b)).toEqual([]);
-      expect(b.resizeReaches(400)).toBe(true);
+      expect(page.root.style.scrollbarWidth).toBeFalsy();
+      expect(page.sheets).toEqual([]);
+      expect(page.resizeReaches(400)).toBe(true);
+      // The same page, once the host does ask.
+      say(b);
+      b.paint();
+      expect(heights(b).map((m) => m.height)).toEqual([page.height]);
+      expect(page.root.style.scrollbarWidth).toBe('none');
+      expect(page.resizeReaches(400)).toBe(false);
     });
 
     it('reports once the host asks, and withholds a resize in which only the height changed', () => {

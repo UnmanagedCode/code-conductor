@@ -8,8 +8,9 @@ vi.mock('@shared/ws', () => ({ bus: new EventTarget(), connect: vi.fn(), send: v
 
 import { send } from '@shared/ws';
 import { ViewOnlyError } from '@shared/viewOnly';
-import { formatWidgetBlock, type Widget } from '@shared/widget';
+import { formatWidgetBlock, WIDGET_HEIGHT, type Widget } from '@shared/widget';
 import type { UiEvent } from '@shared/uiEvent';
+import { on } from '@/app/events';
 import { ConversationModel, type AssistantNode, type WidgetNode } from '@/conversation/model';
 import { feed, toolResult } from '@/conversation/testkit';
 import { catalogStore, refreshCatalog } from '@/features/views/plugins';
@@ -259,15 +260,49 @@ describe('a widget with no declared height', () => {
   });
 
   it('a widget expanded, shrunk and grown again is still expanded', async () => {
-    // Invariant: the reader's choice outlives the button.
+    // Invariant: the reader's choice outlives the button. Each step is shown as the model then has it, as the transcript does.
     const { win, rerender } = await showAuto();
     await say(win, { type: 'height', height: TALL });
     fireEvent.click(expand()!);
     await rerender();
     await say(win, { type: 'height', height: 100 });
+    await rerender();
     expect(screen.queryByRole('button')).toBeNull();
     await say(win, { type: 'height', height: TALL });
+    await rerender();
     expect(screen.getByRole('button', { name: 'Collapse widget' })).toBeTruthy();
+  });
+
+  it('a report below the minimum height is raised to it', async () => {
+    // Invariant: a page with next to nothing in it still leaves a widget to see.
+    const { win, container } = await showAuto();
+    await say(win, { type: 'height', height: WIDGET_HEIGHT.min - 1 });
+    expect(container.querySelector<HTMLElement>('[data-widget-inner]')!.style.height).toBe(`${WIDGET_HEIGHT.min}px`);
+  });
+
+  it('announces each change of its box as the px gained or lost since the last, and nothing else', async () => {
+    // Invariant: `widgetResized` is positive for growth, negative for shrinking, and only sent for a change: the transcript
+    // counts the shrinks, to tell them from the reader's own scroll.
+    let px = 150;
+    const box = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => px);
+    const by: number[] = [];
+    const off = on('widgetResized', (e) => { by.push(e.by); });
+    try {
+      const { win } = await showAuto();
+      expect(by, 'its first box is no change').toEqual([]);
+      const resize = async (to: number) => { px = to; await say(win, { type: 'height', height: to }); };
+      await resize(350);
+      await resize(100);
+      expect(by).toEqual([200, -250]);
+      act(() => { catalogStore.set({ enabled: new Map([['code-poll', 'Renamed']]) }); });
+      expect(screen.getByText('Renamed'), 'fixture check: rendered again, its box as it was').toBeTruthy();
+      expect(by).toEqual([200, -250]);
+      await resize(130);
+      expect(by).toEqual([200, -250, 30]);
+    } finally {
+      off();
+      box.mockRestore();
+    }
   });
 
   it('a report changes nothing where the height is declared', async () => {
