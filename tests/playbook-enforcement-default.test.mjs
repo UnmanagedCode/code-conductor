@@ -1,5 +1,5 @@
-// The PERSISTED default playbook enforcement level (Settings → Conductor
-// conventions) and the path by which a newly spawned conductor inherits it.
+// The PERSISTED default playbook enforcement level (Settings → Conventions →
+// Conductor) and the path by which a newly spawned conductor inherits it.
 //
 // Three properties, each with a specific way of going wrong that a lazier test
 // would miss:

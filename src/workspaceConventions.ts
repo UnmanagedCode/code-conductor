@@ -30,15 +30,15 @@ export const CORE_META = {
 // Bodies live in conventions/workspace/<slug>.md.
 export const SEED_CONVENTIONS: Array<{ slug: string; name: string; description: string }> = [
   { slug: 'git-hygiene', name: 'Git hygiene',
-    description: 'Init repo; git identity; commit-per-turn; .gitignore; no push; no hook bypass' },
+    description: 'Commit per turn; never invent a git identity; .gitignore; no push; no hook bypass' },
   { slug: 'readme-maintenance', name: 'README maintenance',
     description: 'Read README before touching a project; create/update it; keep functional + technical in sync; write reference docs for retrieval and split before sprawl' },
   { slug: 'durable-content', name: 'Durable content',
     description: 'Tracked files carry no dev history, unresolvable pointers or machine-specific content; cite names; never restate the code' },
   { slug: 'system-prompt-docs', name: 'System-prompt docs',
-    description: 'CLAUDE.md + the conductor role doc cost tokens every session — cut color, keep behavior-changing instruction' },
+    description: 'Load the writing principles before editing or approving a CLAUDE.md, convention, skill or tool description' },
   { slug: 'opening-urls', name: 'Opening URLs',
-    description: 'Render actionable URLs as tappable ▶ buttons; never open them yourself; use sparingly' },
+    description: 'Give URLs to visit as ▶ links; never open them yourself; one or two per turn' },
   { slug: 'answering-questions', name: 'Answering questions',
     description: 'Answer a question before acting on it; name the implied work and wait for the go-ahead' },
   { slug: 'guards', name: 'Guards',

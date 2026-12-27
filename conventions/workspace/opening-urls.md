@@ -1,4 +1,3 @@
 ## Opening URLs
 
-- **Render URLs as tappable buttons.** When the user would benefit from visiting a URL (docs, an auth flow, a generated preview, a search result, a created PR, etc.), present it as a markdown link with a leading `▶` glyph and a short action label — e.g. `[▶ Open Google](https://google.com)` — rather than dropping a bare URL into prose or writing "you can visit …". Never try to open a URL yourself; in environments without direct browser access (such as Termux, where `am start`/`termux-open-url` are blocked while backgrounded), a presented markdown link is the only reliable path to the user's browser.
-- **Use sparingly.** One or two per turn, only when the user actually needs to navigate. Don't button-ify every URL you mention in passing — keep those as plain inline links so the buttons stay meaningful.
+- When the user needs to visit a URL, give a markdown link with a leading `▶` and a short action label, e.g. `[▶ Open the PR](https://…)`. Never try to open it yourself. One or two per turn; other links stay plain.

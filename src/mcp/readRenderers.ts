@@ -185,11 +185,9 @@ export function renderProjects(projects: unknown): string {
 
 // ---------- list_sessions ----------
 //
-// `cwd` is rendered on every LIVE row. It is the conductor's self-identification
-// check — "the one whose cwd ends in .conduct" (conventions/conductor/core.md)
-// — so it has to be readable straight off the text. Same for firstPrompt/title,
-// which back "only drive workers you spawned". Neither may be dropped.
-// firstPrompt renders as readablePrompt names it, the same as a session label.
+// firstPrompt/title are how a conductor tells its own worker from another's
+// ("drive only sessions you spawned or the user hands you"), so neither may be
+// dropped. firstPrompt renders as readablePrompt names it, the same as a session label.
 
 const INSTANCE_DEVIANT: DeviantSpec[] = [
   { key: 'persistent', default: false, label: 'persistent' },

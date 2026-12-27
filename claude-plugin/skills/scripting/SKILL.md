@@ -28,9 +28,4 @@ for (const { name } of (await cc.list_projects()).projects) {
 return out;
 ```
 
-- Leave an argument out rather than passing `null`, which is sent as a value. A worktree from `list_projects` is `worktrees[i].worktreeName`, passed as `worktree`; the main checkout takes no `worktree`.
-
-## Rules
-
-- **No project-tree writes from a program.** File edits, commits, merges and syncs never come from program calls. To change a project, spawn a worker in it; edit your own checkout with your own tools. Board operations and read-only `project_bash` (`git log`, `ls`) are fine.
-- **A refusal is a result.** An error with `status` 200 is the tool's own refusal: branch on `code`, put it in the digest, and move on to the next target. A `status` ≥ 400 is a fault in your call (unknown tool, bad arguments): fix the program. Some "no" answers come back as results and are not thrown (a non-zero `exitCode`, `sync_worktree`'s `action`), so read the result.
+A worktree from `list_projects` is `worktrees[i].worktreeName`, passed as `worktree`; the main checkout takes no `worktree`.

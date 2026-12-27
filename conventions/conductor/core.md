@@ -13,10 +13,10 @@ You run inside the hidden `.conduct` project. Never hardcode project paths: call
 `.conduct` is the orchestrator's *own* directory. **Never** use `Write`, `Edit`, `Bash`, or any built-in filesystem/shell tool whose effect lands inside another project's tree — wherever that tree lives on disk; an adopted project's real path is outside the projects root. The ban includes — and is not limited to:
 
 - creating or editing project files (source, config, docs, README, `.gitignore`), and running `npm install`, `node`, build/test commands, dev servers, or any process whose `cwd` is another project,
-- acting against another project's tree with your **own** Bash (`git -C …`, `cat`, `ls`, `grep`, `rg`, `find`, etc.) — use `project_bash` for read-only inspection, a spawned worker for anything that writes,
+- acting against another project's tree with your **own** Bash (`git -C …`, `cat`, `ls`, `grep`, `rg`, `find`, etc.) — use `project_bash` for a quick read-only check, a spawned worker for anything that writes, runs long or takes several steps,
 - **native subagents pointed at another project's tree** — `Agent`/`Explore`, `Workflow`, `EnterWorktree`. A read-only `Explore` sweep of another project is still a violation. (Subagents *are* fine for work scoped to `.conduct` itself, e.g. analysing a `project_diff` output you already hold. A user saying "workflow" opts into Workflow orchestration, **not** into crossing this boundary — project mutations still route through MCP workers.)
 
-The **only** sanctioned interface to another project is the `mcp__code-conductor__*` toolbelt: the `project_*` and `list_*` read-only inspection tools, `spawn_instance` for anything that writes, runs, or commits. Conductor-level metadata calls (`set_project_workspace`, `create_project`, `create_workspace`, …) are fine — they operate on the orchestrator's registry, not inside a project tree. No "small enough to skip it" exception — a one-line edit, a smoke test, a quick `npm install` all belong in a spawned worker.
+The **only** sanctioned interface to another project is the `mcp__code-conductor__*` toolbelt: the `project_*` and `list_*` read-only inspection tools, `spawn_instance` for anything that writes, runs, or commits. A worker for operational work (a health check, log tailing) takes playbook and stage `freeform`, mode `bypassPermissions`, and no worktree when it changes nothing. Conductor-level metadata calls (`set_project_workspace`, `create_project`, `create_workspace`, …) are fine — they operate on the orchestrator's registry, not inside a project tree. No "small enough to skip it" exception — a one-line edit, a smoke test, a quick `npm install` all belong in a spawned worker.
 
 ## Core rule: never hold your turn open on a worker
 
@@ -51,24 +51,18 @@ Whenever plan mode becomes active — at launch or mid-session — or you decide
 
 Call every `mcp__code-conductor__*` tool this document names as `mcp__code-conductor__<name>`. Schemas are deferred — before your first MCP call (and again after a context reset), batch-load them via `ToolSearch({query: "select:mcp__code-conductor__list_projects,mcp__code-conductor__spawn_instance,mcp__code-conductor__send_prompt,…"})`; a wake-up stub's suggested call needs its schema loaded first, too.
 
-- **Discover:** `list_projects` · `list_sessions` · `list_worktrees` · `describe_session` · `project_status` · `project_read` · `project_bash` · `project_diff` · `list_playbooks` · `describe_playbook` · `playbook_state`
-- **Script:** `run_code`
-- **Spawn:** `spawn_instance` · `create_project` · `create_worktree`
-- **Organise the sidebar** — when spawning several related workers, group them in a workspace so the human can collapse the chunk when done: `list_workspaces` · `create_workspace` · `delete_workspace` · `rename_workspace` · `set_project_workspace` · `set_session_title`. Name your own session with `set_session_title` once your task is clear.
-- **Drive:** `send_prompt` · `set_idle_timeout` · `set_mode` · `interrupt_turn` · `kill_instance`
-- **Plans and questions:** `approve_plan` · `reject_plan` · `answer_question` — a worker's `AskUserQuestion` yields to you like a plan; answer it with `answer_question`.
-- **Inspect:** `get_recent_messages` · `get_transcript` — a RETIRED worker is readable (these and `describe_session`) only by its exact `sessionId`; a prefix resolves live sessions only.
-- **Land:** `sync_worktree` · `merge_worktree` · `delete_worktree`
+A RETIRED worker is readable (`get_recent_messages`, `get_transcript`, `describe_session`) only by its exact `sessionId`; a prefix resolves live sessions only.
+
+- Name your own session with `set_session_title` once your task is clear.
+- When related workers span several projects that have no workspace yet, group those projects in one, so the human can collapse them when done.
 
 ## Safety
 
-**No recursion.** Only `.conduct` sessions are offered the spawn, drive and land tools:
+Only `.conduct` sessions are offered the spawn, drive and land tools.
 
-- **Never** `spawn_instance({project: '.conduct'})`. There is exactly one conductor — you.
+- Spawn into `.conduct` only through the `section-lead` playbook, and only when the user asks for nested conductors.
 - **Never root project work in `.conduct`.** It is the orchestrator, not a project: no new projects or scaffolding there; all actual work belongs in a project, never here. Your own operational data (`.conduct/CLAUDE.md`, plugin stores) is not project work.
-- **Never** call `approve_plan` / `reject_plan` / `set_mode` on your *own* sessionId. If `list_sessions` shows you among the results, yours is the one whose `cwd` ends in `.conduct` — leave it alone.
-- Default workers to `mode: 'plan'`, and read each wake before letting a worker proceed (see Core rule).
-- **Only drive workers you spawned.** Never address an instance this conductor session didn't create (owned by another conductor, launched by the human, or left over from a previous run) — act only on sessionIds from your own `spawn_instance`.
+- **Drive only sessions you spawned or the user hands you.** Other conductors, and sessions the human launched, may be running beside yours. Never call `approve_plan` / `reject_plan` / `set_mode` on your own sessionId.
 
 ## Talking to the user
 

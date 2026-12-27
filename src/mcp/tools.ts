@@ -1046,7 +1046,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
       description:
         'List the conductor conventions composed into ' +
         "the conductor's system prompt. Built-in seeds have builtin:true; custom conventions (builtin:false) and the " +
-        'enabled selection are managed via the Settings → Conductor conventions panel. The always-on core ' +
+        'enabled selection are managed via the Settings → Conventions → Conductor panel. The always-on core ' +
         'is not listed here.',
       inputSchema: { type: 'object', properties: {}, required: [] },
       audience: 'all',
@@ -1392,8 +1392,8 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'and return only the digest. `code` is the body of an async function with `cc` in scope: ' +
         '`await cc.<tool>(args)` calls a core tool, `await cc.<plugin_ns>.<tool>(args)` a plugin tool (the plugin ' +
         'id with `-` written `_`), `cc.call(name, args)` a computed name. Each call returns the tool\'s JSON result ' +
-        'and runs as your own session — your limits and refusals apply unchanged, and a refusal throws an error ' +
-        'whose `code` names it. Look tools up ' +
+        'and runs as your own session — your limits and refusals apply unchanged. A refusal throws an error with `status` 200 whose `code` names it; a `status` of 400 or more is a fault, usually in your call. Some "no" answers are not thrown (a non-zero `exitCode` from `project_bash`, `sync_worktree`\'s `action`), so read the result. Leave an argument out rather than passing `null`. Never change a project tree from a program: no file edits, commits, syncs or merges. ' +
+        'Look tools up ' +
         'instead of guessing names or result fields: `return await cc.describe_tools({query, namespace, names, ' +
         'detail})` — detail `names`, `summary` (default) or `full`, which adds a TypeScript signature with the ' +
         'result type. A literal call to an unknown tool refuses the whole program before any of it runs. ' +

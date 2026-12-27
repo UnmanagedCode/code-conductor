@@ -1,5 +1,5 @@
 // Renders a playbook definition as the conductor role-doc section for the
-// PREFERRED playbook (Settings → Conductor conventions → Preferred playbook).
+// PREFERRED playbook (Settings → Conventions → Conductor → Preferred playbook).
 // Composed into the role prompt by src/conductorConventions.ts.
 //
 // GENERATED, NEVER HAND-AUTHORED. That is the whole point: the JSON owns the

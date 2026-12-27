@@ -40,8 +40,8 @@ const SEED_WORKSPACE_SLUGS = [
   'git-hygiene', 'readme-maintenance', 'durable-content', 'system-prompt-docs', 'opening-urls', 'answering-questions', 'guards',
 ];
 const SEED_CONDUCTOR_SLUGS = [
-  'intent-disambiguation', 'canonical-workflow', 'worker-lifecycle', 'operational-tasks',
-  'worker-prompts', 'capturing-learnings', 'context-renewal', 'system-prompt-gate', 'playbooks',
+  'intent-disambiguation', 'canonical-workflow', 'worker-lifecycle',
+  'worker-prompts', 'capturing-learnings', 'context-renewal', 'playbooks',
 ];
 
 // Two plugin-namespaced conductor conventions, injected through the same
@@ -267,6 +267,17 @@ test('N2 the newly seeded slug\'s BODY reaches the composed text for that pre-ex
   const text = await later.catalog.compose(await later.selection.getSelection());
   assert.match(text, /## d\n- body of d/, 'the fragment the new seed contributes is composed');
   assert.doesNotMatch(text, /## b/, 'and the switched-off one still is not');
+});
+
+test('N5 a stored off-switch for a REMOVED seed has no effect and survives a save', async () => {
+  // `b` was a seed when it was switched off; the code no longer ships it.
+  await writeStore('synth', { rules: [], disabled: ['b', 'c'] });
+  const later = await synthScope(['a', 'c', 'd'], 'synth-removed');
+  assert.deepEqual(await later.selection.getSelection(), ['a', 'd']);
+  assert.match(await later.catalog.compose(await later.selection.getSelection()), /## a[\s\S]*## d/);
+
+  await later.selection.setSelection(['a', 'c', 'd']);
+  assert.deepEqual((await readStore('synth')).disabled, ['b']);
 });
 
 test('N3 a custom convention is enabled the moment it is created, with no save', async () => {

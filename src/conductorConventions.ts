@@ -48,17 +48,13 @@ export const SEED_CONVENTIONS: Array<{ slug: string; name: string; description: 
   { slug: 'canonical-workflow', name: 'Canonical workflow',
     description: 'The recon→spawn→brief→wake→review→land loop, single and N-parallel' },
   { slug: 'worker-lifecycle', name: 'Worker lifecycle',
-    description: 'Reuse same-file workers across merges; retire when the thread ends' },
-  { slug: 'operational-tasks', name: 'Operational tasks in other projects',
-    description: 'Route even read-only work through a spawned session' },
+    description: 'One worker per assignment; a new assignment gets a fresh worker; retire on landing' },
   { slug: 'worker-prompts', name: 'Worker prompt best practices',
-    description: 'Scope, declare env, sentinel, one concern, model ladder' },
+    description: 'Scope, declare env, sentinel, one concern, model choice, name the skill' },
   { slug: 'capturing-learnings', name: 'Capturing learnings',
-    description: 'Where durable lessons go (private knowledge store vs CLAUDE.md), always opt-in' },
+    description: 'Where durable lessons go: your private knowledge store, or a CLAUDE.md with the user\'s sign-off' },
   { slug: 'context-renewal', name: 'Context renewal',
     description: 'Shed dead-weight history about landed jobs via renew_session at lifecycle seams' },
-  { slug: 'system-prompt-gate', name: 'System-prompt text gate',
-    description: 'Audit system-prompt text diffs against the writing principles before approve/merge' },
   { slug: 'playbooks', name: 'Playbooks',
     description: 'Enforced stage graphs: read the graph, carry `stage`, diagnose a stuck run' },
 ];
@@ -170,7 +166,7 @@ export async function playbookListing(): Promise<string> {
     ...ids.map(p => `- \`${p.id}\` — ${p.description}`)].join('\n');
 }
 
-// ── Preferred playbook (Settings → Conductor conventions) ───────────────────
+// ── Preferred playbook (Settings → Conventions → Conductor) ─────────────────
 //
 // GLOBAL, like the convention selection above and for the same reason: the
 // conductor is a singleton, and this value is consumed by composeCurrentConduct()
