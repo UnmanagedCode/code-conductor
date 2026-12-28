@@ -140,7 +140,24 @@ test('an identity set only in the adopted repository\'s own config counts', asyn
   assert.equal('gitIdentityMissing' in await adopted('local-ident', dir), false);
 });
 
-test('the REST create and adopt routes carry the field', async () => {
+test('the adopted repository\'s own value decides over the global one, blank included', async (t) => {
+  const blankGlobal = `${NONE}\tname = ""\n\temail = ""\n`;
+  const rows = [
+    ['blank local over a set global', BOTH, ['', ''], ALL_MISSING],
+    ['set local over a blank global', blankGlobal, ['Local Person', 'local@example.invalid'], undefined],
+  ];
+  for (const [i, [label, global, [name, email], missing]] of rows.entries()) {
+    await t.test(label, async () => {
+      gitConfig(global);
+      const dir = await outsideRepo();
+      await git(dir, 'config', 'user.name', name);
+      await git(dir, 'config', 'user.email', email);
+      assert.deepEqual((await adopted(`precedence-${i}`, dir)).gitIdentityMissing, missing);
+    });
+  }
+});
+
+test('the REST create and adopt routes carry the field',async () => {
   const created = await api(ctx.baseUrl, 'POST', '/api/projects', { name: 'rest-create' });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual(created.body.gitIdentityMissing, ALL_MISSING);
