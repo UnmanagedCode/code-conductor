@@ -961,7 +961,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'CONVENTIONS.md) and/or a one-time scaffold directive: a picked convention flagged hasScaffold:true ' +
         'composes a setup directive that is RETURNED as this tool\'s `scaffold` field (empty when none), which ' +
         'YOU fold into your FIRST send_prompt to the project\'s first worker, combined with your own scoping ' +
-        '(it is never auto-sent). If it returns `gitIdentityMissing`, ask the user for those git config values and put them in that prompt too.',
+        '(it is never auto-sent).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1004,7 +1004,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'A path identifies a tree only together with its (system, remoteId), so the same path on two ' +
         'targets of one system is two adoptable trees. ' +
         'Deleting an adopted project only deregisters it; the directory itself is never touched. ' +
-        "`conventions`/`noProjectConventions` work as on create_project, returned `scaffold` included; given, they replace the target's CONVENTIONS.md selection, omitted they keep it. Handle a returned `gitIdentityMissing` as on create_project.",
+        "`conventions`/`noProjectConventions` work as on create_project, returned `scaffold` included; given, they replace the target's CONVENTIONS.md selection, omitted they keep it.",
       inputSchema: {
         type: 'object',
         properties: {

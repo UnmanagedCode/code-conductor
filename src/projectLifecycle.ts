@@ -44,8 +44,8 @@ async function createProjectSteps(
   } = {},
 ): Promise<{
   name: string; path: string; system: string; remoteId: string | null;
-  gitSkipped?: string; gitIdentityMissing?: GitIdentityField[];
-}> {
+  gitSkipped?: string;
+} & GitIdentityFragment> {
   validateName(name);
   const placement = validatePlacementInput(systemId, remoteId, systemPath);
   // THE THIRD BRANCH. On a non-local system the mkdir, `git init` and the seed
@@ -204,10 +204,19 @@ async function probeGitIdentity(
   }
 }
 
-// What create and adopt add to their result: the key only when a field is
-// known to be unset.
-function gitIdentityFragment(probe: GitIdentityProbe | undefined): { gitIdentityMissing?: GitIdentityField[] } {
-  return probe && 'missing' in probe && probe.missing.length > 0 ? { gitIdentityMissing: probe.missing } : {};
+type GitIdentityFragment = { gitIdentityMissing?: GitIdentityField[]; gitIdentityHint?: string };
+
+// What create and adopt add to their result: the keys only when a field is
+// known to be unset. The hint addresses the calling agent.
+function gitIdentityFragment(probe: GitIdentityProbe | undefined): GitIdentityFragment {
+  if (!probe || !('missing' in probe) || probe.missing.length === 0) return {};
+  const [them, values] = probe.missing.length === 1 ? ['it', 'value'] : ['them', 'values'];
+  return {
+    gitIdentityMissing: probe.missing,
+    gitIdentityHint: `git has no value for ${probe.missing.join(' and ')} where this project lives. `
+      + `Ask the user for ${them} and put the ${values} in the first worker's prompt; `
+      + 'otherwise that worker stops to ask before its first commit.',
+  };
 }
 
 // The identity a scaffold commit falls back to when the repo has none of its
@@ -559,8 +568,7 @@ export type AdoptResult =
     ok: true; name: string; path: string; system: string; remoteId: string | null;
     // The local-only git wiring adopt added (src/adoptWiring.ts).
     worktreeWiring: WorktreeWiring;
-    gitIdentityMissing?: GitIdentityField[];
-  }
+  } & GitIdentityFragment
   | {
     ok: false; code: string; reason: string;
     // PROJECT_EXISTS_STALE only: where the held record points, and what a
@@ -1003,7 +1011,7 @@ async function staleDiscards(name: string): Promise<{ attachments: number; debug
 // for a git target the identity fields it lacks.
 async function deliverAdopted(
   name: string, real: string, system: System, isGit: boolean, selection: ProjectConventionSelection,
-): Promise<{ worktreeWiring: WorktreeWiring; gitIdentityMissing?: GitIdentityField[] }> {
+): Promise<{ worktreeWiring: WorktreeWiring } & GitIdentityFragment> {
   const { wireAdoptedTree } = await import('./adoptWiring.ts');
   const worktreeWiring = await wireAdoptedTree(system, name, real, isGit);
   try {

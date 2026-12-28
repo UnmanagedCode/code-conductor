@@ -180,13 +180,16 @@ test('workspaces', async () => {
 test('projects and conventions', async () => {
   await ok('list_projects', {});
   // The run's pinned git config sets no identity, so both results carry
-  // `gitIdentityMissing` for the closed outputSchemas to admit.
+  // `gitIdentityMissing` and `gitIdentityHint` for the closed outputSchemas to
+  // admit.
   const fresh = await ok('create_project', { name: 'fresh' });
   assert.deepEqual(fresh.gitIdentityMissing, ['user.name', 'user.email']);
+  assert.equal(typeof fresh.gitIdentityHint, 'string');
   const bare = await fs.realpath(await mkdtemp('cc-conf-adopt-'));
   await git(bare, 'init', '-q');
   const unnamed = await ok('adopt_project', { name: 'unnamed', path: bare });
   assert.deepEqual(unnamed.gitIdentityMissing, ['user.name', 'user.email']);
+  assert.equal(typeof unnamed.gitIdentityHint, 'string');
   if (REMOTE) {
     await ok('adopt_project', { name: 'app', path: remoteTree, system: remote.id });
     await ok('set_project_remote', { project: 'app', remoteId: null });
