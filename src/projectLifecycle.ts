@@ -42,7 +42,10 @@ async function createProjectSteps(
     remoteId?: unknown;
     systemPath?: unknown;
   } = {},
-): Promise<{ name: string; path: string; system: string; remoteId: string | null; gitSkipped?: string }> {
+): Promise<{
+  name: string; path: string; system: string; remoteId: string | null;
+  gitSkipped?: string; gitIdentityMissing?: GitIdentityField[];
+}> {
   validateName(name);
   const placement = validatePlacementInput(systemId, remoteId, systemPath);
   // THE THIRD BRANCH. On a non-local system the mkdir, `git init` and the seed
@@ -153,12 +156,58 @@ async function createProjectSteps(
     await system.writeFile(path.join(full, 'CONVENTIONS.md'), conventionsDoc);
     scaffolded.push('CONVENTIONS.md');
   }
-  if (gitSkipped === undefined) await commitScaffold(system, full, runGit, scaffolded);
+  // Probed ahead of the commit and whatever becomes of it: a refused or failed
+  // commit leaves the first worker to make one.
+  let identity: GitIdentityProbe | undefined;
+  if (gitSkipped === undefined) {
+    identity = await probeGitIdentity(system, full, runGit);
+    await commitScaffold(system, full, runGit, scaffolded, identity);
+  }
   return {
     name, path: full, system: system.id, remoteId: system.remoteId,
     // Present only when skipped — its presence is the signal.
     ...(gitSkipped === undefined ? {} : { gitSkipped }),
+    ...gitIdentityFragment(identity),
   };
+}
+
+const GIT_IDENTITY_FIELDS = ['user.name', 'user.email'] as const;
+type GitIdentityField = typeof GIT_IDENTITY_FIELDS[number];
+type GitIdentityProbe = { missing: GitIdentityField[] } | { error: unknown };
+
+// Which identity fields git has no value for in `dir`, as git resolves its
+// config there. Never throws: a probe that could not run is `error`, never
+// "missing".
+//
+// ONE `--list`, not a `--get` per field. `--get` says "unset" with exit 1, and
+// runGit also returns 1 when git never started, was killed by a signal or
+// overflowed the output fence. `--list` exits 0 even with no config, so 0
+// always means git answered.
+//
+// stdout is never logged: config can hold credentials.
+async function probeGitIdentity(
+  system: System, dir: string, runGit: typeof import('./worktrees.ts').runGit,
+): Promise<GitIdentityProbe> {
+  try {
+    const r = await runGit(system, dir, ['config', '--list', '-z']);
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `git config exited ${r.code}`);
+    const values = new Map<string, string>();
+    for (const entry of r.stdout.split('\0')) {
+      // `key\nvalue`; a valueless key has no newline and counts as blank.
+      const at = entry.indexOf('\n');
+      values.set(at < 0 ? entry : entry.slice(0, at), at < 0 ? '' : entry.slice(at + 1));
+    }
+    return { missing: GIT_IDENTITY_FIELDS.filter(field => !values.get(field)?.trim()) };
+  } catch (error) {
+    console.warn(`probeGitIdentity: could not read the git identity in ${dir}: ${errMsg(error)}`);
+    return { error };
+  }
+}
+
+// What create and adopt add to their result: the key only when a field is
+// known to be unset.
+function gitIdentityFragment(probe: GitIdentityProbe | undefined): { gitIdentityMissing?: GitIdentityField[] } {
+  return probe && 'missing' in probe && probe.missing.length > 0 ? { gitIdentityMissing: probe.missing } : {};
 }
 
 // The identity a scaffold commit falls back to when the repo has none of its
@@ -200,12 +249,15 @@ function revParseLines(stdout: string): (string | undefined)[] {
 // every file creation actually wrote.
 async function commitScaffold(
   system: System, full: string, runGit: typeof import('./worktrees.ts').runGit,
-  scaffolded: string[],
+  scaffolded: string[], identity: GitIdentityProbe,
 ): Promise<void> {
   // The try must wrap the CALLS, not just their `code`: runGit throws
   // httpError(504 GIT_TIMED_OUT) / httpError(502 GIT_DID_NOT_RUN) before it
   // ever returns a result.
   try {
+    // Without an identity read, cc cannot tell whether its own would override
+    // a configured one.
+    if ('error' in identity) throw identity.error;
     // COMMIT ONLY TO THE REPO CREATION JUST MADE, and establish that BEFORE
     // anything is staged. An ambient `GIT_DIR` can send the `git init` above to
     // a foreign repo that accepts it (a pre-existing dent, pinned by
@@ -238,19 +290,11 @@ async function commitScaffold(
         + 'a commit first');
       return;
     }
-    // PER FIELD, and probed rather than defaulted: git has no "use this only if
-    // unset" config precedence — `-c` always wins — so the only way to leave a
-    // configured identity alone is to ask first. This is the user's repo and
-    // their history; overriding a name they set would be gratuitous.
-    const idArgs: string[] = [];
-    const name = await runGit(system, full, ['config', '--get', 'user.name']);
-    if (name.code !== 0 || !name.stdout.trim()) {
-      idArgs.push('-c', `user.name=${SCAFFOLD_AUTHOR_NAME}`);
-    }
-    const email = await runGit(system, full, ['config', '--get', 'user.email']);
-    if (email.code !== 0 || !email.stdout.trim()) {
-      idArgs.push('-c', `user.email=${SCAFFOLD_AUTHOR_EMAIL}`);
-    }
+    // PER FIELD, and only where unset: git has no "use this only if unset"
+    // config precedence — `-c` always wins. This is the user's repo and their
+    // history; overriding a name they set would be gratuitous.
+    const fallback = { 'user.name': SCAFFOLD_AUTHOR_NAME, 'user.email': SCAFFOLD_AUTHOR_EMAIL };
+    const idArgs = identity.missing.flatMap(field => ['-c', `${field}=${fallback[field]}`]);
     // `add -A` with NO PATHSPEC keeps the commit forwards-compatible with
     // whatever a future scaffold writes — but it HONOURS the user's
     // `core.excludesFile`, so on its own a global ignore listing `CLAUDE.md`
@@ -515,6 +559,7 @@ export type AdoptResult =
     ok: true; name: string; path: string; system: string; remoteId: string | null;
     // The local-only git wiring adopt added (src/adoptWiring.ts).
     worktreeWiring: WorktreeWiring;
+    gitIdentityMissing?: GitIdentityField[];
   }
   | {
     ok: false; code: string; reason: string;
@@ -886,8 +931,8 @@ async function adoptProjectSteps(
         console.warn(`adoptProject: '${name}' was relocated to '${real}', but its worktree `
           + `back-references could not be repaired: ${errMsg(e)}`);
       }
-      const worktreeWiring = await deliverAdopted(name, real, system, isGit, selection);
-      return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, worktreeWiring };
+      const delivered = await deliverAdopted(name, real, system, isGit, selection);
+      return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, ...delivered };
     }
     // This drops locked worktrees' registrations too, deliberately: the lock
     // guards branches against being landed or destroyed, and this touches no
@@ -907,8 +952,8 @@ async function adoptProjectSteps(
       reason: errMsg(e),
     };
   }
-  const worktreeWiring = await deliverAdopted(name, real, system, isGit, selection);
-  return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, worktreeWiring };
+  const delivered = await deliverAdopted(name, real, system, isGit, selection);
+  return { ok: true, name, path: real, system: location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID, remoteId: placement?.remoteId ?? null, ...delivered };
 }
 
 // Does the path a held record names still exist? Three answers, because "cc
@@ -954,7 +999,11 @@ async function staleDiscards(name: string): Promise<{ attachments: number; debug
 // Non-fatal: the RECORD (the symlink, or the project.json placement) is what
 // makes the adoption stand, so a failure here leaves the project adopted and
 // the next boot sweep retries the conventions.
-async function deliverAdopted(name: string, real: string, system: System, isGit: boolean, selection: ProjectConventionSelection): Promise<WorktreeWiring> {
+// Answers what every successful adopt reports about the tree: the wiring, and
+// for a git target the identity fields it lacks.
+async function deliverAdopted(
+  name: string, real: string, system: System, isGit: boolean, selection: ProjectConventionSelection,
+): Promise<{ worktreeWiring: WorktreeWiring; gitIdentityMissing?: GitIdentityField[] }> {
   const { wireAdoptedTree } = await import('./adoptWiring.ts');
   const worktreeWiring = await wireAdoptedTree(system, name, real, isGit);
   try {
@@ -963,5 +1012,10 @@ async function deliverAdopted(name: string, real: string, system: System, isGit:
   } catch (e) {
     console.warn(`adoptProject: CONVENTIONS.md not written into '${real}': ${errMsg(e)}`);
   }
-  return worktreeWiring;
+  let identity: GitIdentityProbe | undefined;
+  if (isGit) {
+    const { runGit } = await import('./worktrees.ts');
+    identity = await probeGitIdentity(system, real, runGit);
+  }
+  return { worktreeWiring, ...gitIdentityFragment(identity) };
 }

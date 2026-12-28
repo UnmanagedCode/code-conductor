@@ -722,6 +722,24 @@ describe('Add project dialog: conventions', () => {
     await waitFor(() => expect(dialogStore.get().adoptProject).toBe(false));
   });
 
+  // Contract: unset identity fields alone stop on the confirm pane, which names exactly those.
+  it.each([
+    [['user.email'], false],
+    [['user.name', 'user.email'], true],
+  ])('an adopt answered with gitIdentityMissing %j names those fields on the confirm pane (scaffold: %s)', async (fields, withScaffold) => {
+    const json = { ok: true, gitIdentityMissing: fields, ...(withScaffold ? { scaffold: 'do the thing' } : {}) };
+    stub({ ...conventionsRoute, 'POST /api/projects/external': () => ({ status: 201, json }) });
+    await renderAdopt();
+    await checklist();
+    fill();
+    add();
+    await waitFor(() => expect(document.querySelector('[data-git-identity]')).toBeTruthy());
+    const notice = document.querySelector('[data-git-identity]')!.textContent!;
+    expect(['user.name', 'user.email'].filter((f) => notice.includes(f))).toEqual(fields);
+    expect(document.querySelector('[data-scaffold]') !== null).toBe(withScaffold);
+    expect(dialogStore.get().adoptProject).toBe(true);
+  });
+
   // Contract: a refused selection shows the server's reason on the form and changes nothing.
   it('an INVALID_CONVENTIONS refusal shows its reason on the form', async () => {
     stub({ ...conventionsRoute, 'POST /api/projects/external': () => ({ json: { ok: false, code: 'INVALID_CONVENTIONS', reason: "unknown convention slug 'x'" } }) });

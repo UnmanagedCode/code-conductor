@@ -58,6 +58,16 @@ function ScaffoldCopy({ scaffold, verb }: { scaffold: string; verb: 'created' | 
   );
 }
 
+// The git identity fields a create or an adopt found unset on the project's system.
+function GitIdentityNotice({ fields }: { fields: string[] }) {
+  const them = fields.length > 1 ? 'them' : 'it';
+  return (
+    <p className="text-sm text-muted-foreground" data-git-identity>
+      Git has no {fields.join(' and ')} set where this project lives. A session will stop to ask for {them} before its first commit. Set {them} there with git config, or put the {fields.length > 1 ? 'values' : 'value'} in your first prompt for this project.
+    </p>
+  );
+}
+
 function NewProjectBody() {
   const p = usePlacement();
   const [name, setName] = React.useState('');
@@ -66,7 +76,7 @@ function NewProjectBody() {
   const { picked, none, chooseNone, togglePick } = useConventionPicks([], false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
-  const [created, setCreated] = React.useState<{ scaffold?: string; gitSkipped?: string } | null>(null);
+  const [created, setCreated] = React.useState<{ scaffold?: string; gitSkipped?: string; gitIdentityMissing?: string[] } | null>(null);
 
   React.useEffect(() => {
     void p.loadSystems();
@@ -103,9 +113,11 @@ function NewProjectBody() {
         body.systemPath = sp;
         if (p.chosenRemote) body.remoteId = p.chosenRemote;
       }
-      const res = await apiFetch<{ scaffold?: string; gitSkipped?: string }>('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await apiFetch<{ scaffold?: string; gitSkipped?: string; gitIdentityMissing?: string[] }>('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       await refreshProjects();
-      if (res.scaffold || res.gitSkipped) setCreated({ scaffold: res.scaffold, gitSkipped: res.gitSkipped });
+      if (res.scaffold || res.gitSkipped || res.gitIdentityMissing) {
+        setCreated({ scaffold: res.scaffold, gitSkipped: res.gitSkipped, gitIdentityMissing: res.gitIdentityMissing });
+      }
       else closeDialog('newProject');
     } catch (e: any) {
       setError(e.message);
@@ -121,6 +133,7 @@ function NewProjectBody() {
           <DialogTitle className="flex items-center gap-2"><CheckIcon className="size-5 text-success" /> Project created</DialogTitle>
         </DialogHeader>
         {created.gitSkipped && <p className="text-sm text-muted-foreground" data-git-skipped>{created.gitSkipped}</p>}
+        {created.gitIdentityMissing && <GitIdentityNotice fields={created.gitIdentityMissing} />}
         {created.scaffold && <ScaffoldCopy scaffold={created.scaffold} verb="created" />}
         <DialogFooter><Button onClick={() => closeDialog('newProject')} autoFocus>Done</Button></DialogFooter>
       </div>
@@ -198,7 +211,7 @@ function AdoptBody() {
   const [stale, setStale] = React.useState<{ target: Target; summary: string; discards: Record<string, number> | null; error: string } | null>(null);
   const [conventions, setConventions] = React.useState<Convention[]>([]);
   const { picked, none, chooseNone, togglePick } = useConventionPicks([], false);
-  const [added, setAdded] = React.useState<{ scaffold: string } | null>(null);
+  const [added, setAdded] = React.useState<{ scaffold?: string; gitIdentityMissing?: string[] } | null>(null);
 
   React.useEffect(() => {
     void p.loadSystems();
@@ -241,7 +254,7 @@ function AdoptBody() {
     setBusy(false);
     if (data?.ok === true) {
       try { await refreshProjects(); } catch (e: any) { setError(e.message); return; }
-      if (typeof data.scaffold === 'string' && data.scaffold) setAdded({ scaffold: data.scaffold });
+      if (data.scaffold || data.gitIdentityMissing) setAdded({ scaffold: data.scaffold, gitIdentityMissing: data.gitIdentityMissing });
       else closeDialog('adoptProject');
       return;
     }
@@ -280,7 +293,8 @@ function AdoptBody() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><CheckIcon className="size-5 text-success" /> Project added</DialogTitle>
         </DialogHeader>
-        <ScaffoldCopy scaffold={added.scaffold} verb="added" />
+        {added.gitIdentityMissing && <GitIdentityNotice fields={added.gitIdentityMissing} />}
+        {added.scaffold && <ScaffoldCopy scaffold={added.scaffold} verb="added" />}
         <DialogFooter><Button onClick={() => closeDialog('adoptProject')} autoFocus>Done</Button></DialogFooter>
       </div>
     );
