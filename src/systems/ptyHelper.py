@@ -29,7 +29,8 @@
 #                      x  exit, JSON {code, signal}; the last frame
 #                      e  failure, JSON {code, message}; the last frame
 #
-# Stdin is read eagerly, so an `r` is never stuck behind input: the spawner
+# Stdin is read eagerly, also while nobody reads stdout (the terminal is not
+# read meanwhile), so an `r` is never stuck behind input or output: the spawner
 # bounds the `d` bytes queued here by holding sent-minus-reported under a
 # window of its own.
 
@@ -53,6 +54,9 @@ CLOSE_GRACE_S = 0.5
 # just before exiting while some other process still holds the terminal open.
 DRAIN_IDLE_S = 0.05
 DRAIN_MAX_S = 1.0
+# Read even past DRAIN_MAX_S, which a slow reader of stdout can use up: more
+# than a Linux pty holds, so all the program left there.
+DRAIN_MIN_BYTES = 64 * 1024
 
 
 def write_all(fd, data):
@@ -66,8 +70,12 @@ def write_all(fd, data):
         view = view[n:]
 
 
+def frame(kind, payload=b''):
+    return kind + struct.pack('>I', len(payload)) + payload
+
+
 def send(kind, payload=b''):
-    write_all(1, kind + struct.pack('>I', len(payload)) + payload)
+    write_all(1, frame(kind, payload))
 
 
 def send_json(kind, obj):
@@ -193,6 +201,31 @@ def main():
     stdin_open = True
     pending = b''
     status = None
+    # Frames not yet written to stdout.
+    out = bytearray()
+
+    def write_out():
+        # At most PIPE_BUF after select reported stdout writable does not block,
+        # so stdout needs no O_NONBLOCK, which whoever shares it would see too.
+        # Ends with the queue as it stands, so the caller gets back to stdin.
+        try:
+            while out:
+                del out[:os.write(1, out[:select.PIPE_BUF])]
+                if not select.select([], [1], [], 0)[1]:
+                    break
+        except BlockingIOError:
+            pass
+
+    def flush():
+        """For after the exit: writes out all that is queued. False if stdin
+        ends first; `d` and `r` are moot by now."""
+        while out:
+            ready_r, ready_w, _ = select.select([0], [1], [])
+            if ready_r and not os.read(0, 64 * 1024):
+                return False
+            if ready_w:
+                write_out()
+        return True
 
     def read_master():
         nonlocal master_open
@@ -207,7 +240,7 @@ def main():
         if not data:
             master_open = False
             return False
-        send(b'o', data)
+        out.extend(frame(b'o', data))
         return True
 
     def take_frames():
@@ -235,9 +268,13 @@ def main():
         rl = [wake_r]
         wl = []
         if master_open:
-            rl.append(master)
+            # Unwritten output holds the program back.
+            if not out:
+                rl.append(master)
             if pending:
                 wl.append(master)
+        if out:
+            wl.append(1)
         if stdin_open:
             rl.append(0)
         # The timeout only re-checks waitpid; SIGCHLD is what normally wakes it.
@@ -253,7 +290,7 @@ def main():
                 n = os.write(master, pending)
                 pending = pending[n:]
                 if n > 0:
-                    send(b'w', struct.pack('>I', n))
+                    out.extend(frame(b'w', struct.pack('>I', n)))
             except BlockingIOError:
                 pass
             except OSError:
@@ -268,6 +305,9 @@ def main():
                 break
             inbuf += data
             take_frames()
+        # After stdin, so a close wins over output nobody may ever read.
+        if 1 in ready_w:
+            write_out()
         try:
             wpid, wstatus = os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
@@ -280,12 +320,22 @@ def main():
         # terminal reports every writer gone (EIO) or goes quiet while a
         # background job still holds it.
         deadline = time.monotonic() + DRAIN_MAX_S
-        while master_open and time.monotonic() < deadline:
-            ready, _, _ = select.select([master], [], [], DRAIN_IDLE_S)
-            if not ready or not read_master():
-                break
-        send_json(b'x', exit_info(status))
-        return 0
+        drained = 0
+        draining = True
+        while True:
+            # A close now only ends the helper: the program is reaped, so its
+            # process group is no longer ours to kill.
+            if not flush() or not draining:
+                return 0
+            late = time.monotonic() >= deadline
+            ready = []
+            if master_open and (not late or drained < DRAIN_MIN_BYTES):
+                ready, _, _ = select.select([master], [], [], 0 if late else DRAIN_IDLE_S)
+            if ready and read_master():
+                drained += len(out)
+            else:
+                out.extend(frame(b'x', json.dumps(exit_info(status)).encode()))
+                draining = False
 
     # CLOSE: the owner went away. Closing the master hangs the terminal up,
     # which SIGHUPs the session leader and the foreground group.

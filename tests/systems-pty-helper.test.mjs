@@ -137,8 +137,19 @@ function driveHelper(cwd, argv) {
     return Promise.race([p.finally(() => clearTimeout(timer)),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}: not within ${ms}ms`)), ms); })]);
   };
+  // The process ending: unlike 'close', it does not wait for a paused stdout.
+  const gone = new Promise((r) => child.on('exit', (code, signal) => r({ code, signal })));
   return {
     frames, waitFor,
+    // Stop and restart READING the helper's stdout.
+    pause: () => child.stdout.pause(),
+    resume: () => child.stdout.resume(),
+    gone: () => bounded(gone, 'the helper ending'),
+    // Read no faster than `rate` bytes per second.
+    throttle: (rate) => child.stdout.on('data', (chunk) => {
+      child.stdout.pause();
+      setTimeout(() => child.stdout.resume(), chunk.length / rate * 1000);
+    }),
     send: (type, payload = Buffer.alloc(0)) => child.stdin.write(encodeHelperFrame(type, Buffer.from(payload))),
     end: () => child.stdin.end(),
     exited: () => bounded(exited, 'the helper exiting'),
@@ -292,4 +303,148 @@ test('ptyHost holds the d bytes a helper has not reported written to its window'
   } finally {
     await rmrf(dir);
   }
+});
+
+// ── While the helper's stdout is not read ───────────────────────────
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const read = (p) => fs.readFile(p, 'utf8').catch(() => '');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const FLOOD = 'while :; do head -c 4096 /dev/zero; echo >>N; done';
+
+async function until(pred, what) {
+  const end = Date.now() + WAIT_MS;
+  while (!await pred()) {
+    assert.ok(Date.now() < end, `${what}: not within ${WAIT_MS}ms`);
+    await sleep(10);
+  }
+}
+
+// Starts the program with nothing reading, and resolves with its pid once its
+// progress file has stopped changing: it is blocked writing to the terminal.
+async function startUnread(h, cwd, progress) {
+  h.pause();
+  h.send('v', '{}');
+  let last = '';
+  let since = 0;
+  await until(async () => {
+    const now = await read(path.join(cwd, progress));
+    if (now !== last) { last = now; since = Date.now(); }
+    return now !== '' && Date.now() - since >= 500;
+  }, 'the program blocking on its output');
+  return Number(await read(path.join(cwd, 'PID')));
+}
+
+// PINS: with its output unread the program stops making progress (the helper
+// takes no more from the terminal), yet `r` still resizes it and `d` still
+// reaches it — ^C ends it before reading resumes.
+test('a resize and ^C take effect while the output is not read', { skip: NO_HELPER }, async () => {
+  const size = '(while :; do stty size </dev/tty >S.tmp && mv S.tmp SIZE; sleep 0.05; done) >/dev/null 2>&1 &';
+  await withHelper(['sh', '-c', `echo $$ >PID; ${size} ${FLOOD}`], async (h, cwd) => {
+    const pid = await startUnread(h, cwd, 'N');
+    const r = Buffer.alloc(4);
+    r.writeUInt16BE(100, 0);
+    r.writeUInt16BE(40, 2);
+    h.send('r', r);
+    await until(async () => (await read(path.join(cwd, 'SIZE'))) === '40 100\n', 'the resize');
+    h.send('d', '\x03');
+    await until(() => !alive(pid), '^C ending the program');
+    h.resume();
+    await h.waitFor((fs_) => fs_.some((f) => f.type === 'x'), 'the exit');
+    assert.equal(h.frames.at(-1).type, 'x', 'x is the last frame');
+    const written = h.frames.filter((f) => f.type === 'w').reduce((n, f) => n + f.payload.readUInt32BE(0), 0);
+    assert.equal(written, 1, 'the one d byte is reported written');
+    h.end();
+    await h.exited();
+  });
+});
+
+// PINS: EOF with the output unread ends the helper and the running program
+// without waiting for a reader.
+test('a close while the output is not read ends the helper and the program', { skip: NO_HELPER }, async () => {
+  await withHelper(['sh', '-c', `echo $$ >PID; ${FLOOD}`], async (h, cwd) => {
+    const pid = await startUnread(h, cwd, 'N');
+    h.end();
+    assert.deepEqual(await h.gone(), { code: 0, signal: null });
+    await until(() => !alive(pid), 'the program ending');
+  });
+});
+
+// PINS: EOF after the program has exited, its last output still unread, ends
+// the helper without killing anything: a background job that ignores the
+// hangup survives, as it does when a program exits and its output is read.
+test('a close after the program exited, output unread, ends the helper and spares a background job', { skip: NO_HELPER }, async () => {
+  const job = '(trap "" HUP; i=0; while [ ! -e PING ] && [ $i -lt 1000 ]; do i=$((i+1)); sleep 0.01; done; [ -e PING ] && touch PONG) >/dev/null 2>&1 &';
+  await withHelper(['sh', '-c', `echo $$ >PID; ${job} ${FLOOD}`], async (h, cwd) => {
+    const pid = await startUnread(h, cwd, 'N');
+    process.kill(pid, 'SIGKILL');
+    await until(() => !alive(pid), 'the helper reaping the program');
+    h.end();
+    assert.deepEqual(await h.gone(), { code: 0, signal: null });
+    await fs.writeFile(path.join(cwd, 'PING'), '');
+    await until(() => exists(path.join(cwd, 'PONG')), 'the background job answering');
+  });
+});
+
+// PINS: a program that exits while its output is unread loses none of it,
+// however long reading stays stopped: every line it finished writing arrives
+// once, in order, before `x`, which is the last frame. The pause after the
+// exit outlasts the helper's DRAIN_MAX_S (1 s).
+test('output waiting when the program exits all arrives, in order, before x', { skip: NO_HELPER }, async () => {
+  const lines = `stty raw -echo; echo $$ >PID; i=0; while :; do i=$((i+1)); printf '%0512d\\n' $i; echo $i >DONE; done`;
+  await withHelper(['sh', '-c', lines], async (h, cwd) => {
+    const pid = await startUnread(h, cwd, 'DONE');
+    const done = Number(await read(path.join(cwd, 'DONE')));
+    process.kill(pid, 'SIGKILL');
+    await until(() => !alive(pid), 'the helper reaping the program');
+    await sleep(1_200);
+    h.resume();
+    const x = await h.waitFor((fs_) => fs_.find((f) => f.type === 'x'), 'the exit');
+    assert.equal(JSON.parse(x.payload.toString('utf8')).signal, 'SIGKILL');
+    assert.equal(h.frames.at(-1), x, 'x is the last frame');
+    const got = h.output().split('\n');
+    got.pop(); // empty, or the line the kill cut short
+    assert.ok(got.length >= done, `every finished line arrived (${got.length} of ${done})`);
+    got.forEach((l, i) => assert.equal(Number(l), i + 1, 'no line lost, doubled or reordered'));
+    h.end();
+    await h.exited();
+  });
+});
+
+// PINS: a job still printing after the program exits does not hold back `x`,
+// also when the reader is slower than the job.
+test('a background job that keeps printing does not hold back the exit from a slow reader', { skip: NO_HELPER }, async () => {
+  await withHelper(['sh', '-c', 'set -m; yes & sleep 0.2; exit 0'], async (h) => {
+    h.throttle(400_000);
+    h.send('v', '{}');
+    const x = await h.waitFor((fs_) => fs_.find((f) => f.type === 'x'), 'the exit');
+    assert.deepEqual(JSON.parse(x.payload.toString('utf8')), { code: 0, signal: null });
+    h.end();
+    await h.exited();
+  });
+});
+
+// PINS: stopping and restarting the reader mid-stream changes not one byte of
+// the output.
+test('output read with pauses arrives byte for byte', { skip: NO_HELPER }, async () => {
+  const data = patternBytes(4 * 1024 * 1024);
+  await withHelper(['sh', '-c', 'stty raw -echo; while [ ! -e GO ]; do sleep 0.01; done; cat DATA'], async (h, cwd) => {
+    await fs.writeFile(path.join(cwd, 'DATA'), data);
+    await fs.writeFile(path.join(cwd, 'GO'), '');
+    h.send('v', '{}');
+    const got = () => h.frames.reduce((n, f) => n + (f.type === 'o' ? f.payload.length : 0), 0);
+    for (let at = 1; at <= 8; at++) {
+      await h.waitFor(() => got() >= at * 256 * 1024, `output past ${at * 256} KiB`);
+      h.pause();
+      await sleep(20);
+      h.resume();
+    }
+    const x = await h.waitFor((fs_) => fs_.find((f) => f.type === 'x'), 'the exit');
+    assert.deepEqual(JSON.parse(x.payload.toString('utf8')), { code: 0, signal: null });
+    assert.equal(h.frames.at(-1), x, 'x is the last frame');
+    const out = Buffer.concat(h.frames.filter((f) => f.type === 'o').map((f) => f.payload));
+    assert.equal(createHash('sha256').update(out).digest('hex'), createHash('sha256').update(data).digest('hex'));
+    h.end();
+    await h.exited();
+  });
 });
