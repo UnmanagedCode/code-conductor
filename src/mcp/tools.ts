@@ -59,7 +59,7 @@ const BASH_DESCRIPTION_PROP = {
 // about a command.
 const RUN_CODE_DESCRIPTION_PROP = {
   type: 'string',
-  description: 'Clear, concise description of what this program does in active voice (5-10 words), e.g. "Count open cards per epic". Shown in the transcript in place of the code, so it has to identify it.',
+  description: 'Clear, concise description of what this program does in active voice (5-10 words), e.g. "Count dirty files per project". Shown in the transcript in place of the code, so it has to identify it.',
 };
 
 // `fmt` (coreTools) picks a description's one per-format clause.

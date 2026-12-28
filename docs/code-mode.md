@@ -58,7 +58,7 @@ An in-script tool only: it is composed into a request that carries a run token (
 |---|---|
 | `query` | every whitespace-separated word must occur in the wire name + description, case-insensitive |
 | `names` | keep these: wire names or method paths |
-| `namespace` | a plugin namespace, `code_kanban` or `code-kanban` |
+| `namespace` | a plugin namespace; `-` and `_` are interchangeable |
 | `detail` | `names`, `summary` (default) or `full` |
 
 Output `{tools: Entry[]}` in registry order (the script's `cc.describe_tools()` unwraps it):
