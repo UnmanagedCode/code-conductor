@@ -691,7 +691,8 @@ length, then the payload.
 | helper → spawner | `e` | JSON `{code, message}` | Failure, with `code` a §8 code name (`ENOENT`, `EACCES`, `EPTY`, `EPROTO`, …). The last frame |
 
 **Bounding the helper.** The helper reads its stdin eagerly — it must, so that
-`r` frames are never stuck behind input — so its own input queue holds whatever
+`r` frames are never stuck behind input, and it does so also while nobody reads
+its stdout, reading no more from the terminal meanwhile — so its own input queue holds whatever
 `d` bytes the spawner has sent and `w` has not yet reported. A spawner bounds
 that queue by holding sent-minus-reported `d` bytes under a window of its own:
 `ptyHost.ts` uses `HELPER_INPUT_WINDOW_BYTES`; a provider that forwards cc's
@@ -699,7 +700,8 @@ that queue by holding sent-minus-reported `d` bytes under a window of its own:
 
 `tests/systems-pty-helper.test.mjs` drives the helper over raw stdio, with no
 `ptyHost.ts`, the way a provider running a copy does — `v`, the bad-first-frame
-refusal, and the `w` totals.
+refusal, the `w` totals, and resize, input, close and exit while stdout is not
+read.
 
 **The reference provider's terminal** is `src/systems/ptyHost.ts` running
 `src/systems/ptyHelper.py` — the same code `LocalSystem` runs in-process — and
