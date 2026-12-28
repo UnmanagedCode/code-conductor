@@ -54,6 +54,9 @@ CLOSE_GRACE_S = 0.5
 # just before exiting while some other process still holds the terminal open.
 DRAIN_IDLE_S = 0.05
 DRAIN_MAX_S = 1.0
+# Read even past DRAIN_MAX_S, which a slow reader of stdout can use up: more
+# than a Linux pty holds, so all the program left there.
+DRAIN_MIN_BYTES = 64 * 1024
 
 
 def write_all(fd, data):
@@ -317,19 +320,20 @@ def main():
         # terminal reports every writer gone (EIO) or goes quiet while a
         # background job still holds it.
         deadline = time.monotonic() + DRAIN_MAX_S
+        drained = 0
         draining = True
         while True:
-            waited = time.monotonic()
             # A close now only ends the helper: the program is reaped, so its
             # process group is no longer ours to kill.
             if not flush() or not draining:
                 return 0
-            # Time spent waiting for the reader is not drain time.
-            deadline += time.monotonic() - waited
+            late = time.monotonic() >= deadline
             ready = []
-            if master_open and time.monotonic() < deadline:
-                ready, _, _ = select.select([master], [], [], DRAIN_IDLE_S)
-            if not ready or not read_master():
+            if master_open and (not late or drained < DRAIN_MIN_BYTES):
+                ready, _, _ = select.select([master], [], [], 0 if late else DRAIN_IDLE_S)
+            if ready and read_master():
+                drained += len(out)
+            else:
                 out.extend(frame(b'x', json.dumps(exit_info(status)).encode()))
                 draining = False
 

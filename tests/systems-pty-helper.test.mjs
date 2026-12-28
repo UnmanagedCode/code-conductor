@@ -145,6 +145,11 @@ function driveHelper(cwd, argv) {
     pause: () => child.stdout.pause(),
     resume: () => child.stdout.resume(),
     gone: () => bounded(gone, 'the helper ending'),
+    // Read no faster than `rate` bytes per second.
+    throttle: (rate) => child.stdout.on('data', (chunk) => {
+      child.stdout.pause();
+      setTimeout(() => child.stdout.resume(), chunk.length / rate * 1000);
+    }),
     send: (type, payload = Buffer.alloc(0)) => child.stdin.write(encodeHelperFrame(type, Buffer.from(payload))),
     end: () => child.stdin.end(),
     exited: () => bounded(exited, 'the helper exiting'),
@@ -401,6 +406,19 @@ test('output waiting when the program exits all arrives, in order, before x', { 
     got.pop(); // empty, or the line the kill cut short
     assert.ok(got.length >= done, `every finished line arrived (${got.length} of ${done})`);
     got.forEach((l, i) => assert.equal(Number(l), i + 1, 'no line lost, doubled or reordered'));
+    h.end();
+    await h.exited();
+  });
+});
+
+// PINS: a job still printing after the program exits does not hold back `x`,
+// also when the reader is slower than the job.
+test('a background job that keeps printing does not hold back the exit from a slow reader', { skip: NO_HELPER }, async () => {
+  await withHelper(['sh', '-c', 'set -m; yes & sleep 0.2; exit 0'], async (h) => {
+    h.throttle(400_000);
+    h.send('v', '{}');
+    const x = await h.waitFor((fs_) => fs_.find((f) => f.type === 'x'), 'the exit');
+    assert.deepEqual(JSON.parse(x.payload.toString('utf8')), { code: 0, signal: null });
     h.end();
     await h.exited();
   });
