@@ -290,6 +290,14 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     postClone: 'npm install',
     postPull: 'npm install',
   },
+  {
+    id: 'code-surface',
+    name: 'Code Surface',
+    description: 'Full-screen pages where you answer, comment and approve with a conductor session instead of in its chat; the useful ones are saved to a library for the next job.',
+    repo: 'https://github.com/UnmanagedCode/code-surface',
+    postClone: 'npm install',
+    postPull: 'npm install',
+  },
 ];
 
 // The plugin-host surface install()/update() read (see createPluginHost in
