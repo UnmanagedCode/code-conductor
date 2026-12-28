@@ -33,6 +33,11 @@ import { disposeSystemHandles } from '../src/systems/registry.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { _resetForTest as resetShellEnvCache } from '../src/claudeShellEnv.ts';
 
+// The host's /etc/gitconfig could hold an identity, which would hide
+// `gitIdentityMissing` from the closed schemas below. Module scope, so it is set
+// before any provider child inherits the environment.
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Turn 1 asks a question (Apple / Banana), turn 2 answers in prose.
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-question.json');
@@ -174,7 +179,14 @@ test('workspaces', async () => {
 
 test('projects and conventions', async () => {
   await ok('list_projects', {});
-  await ok('create_project', { name: 'fresh' });
+  // The run's pinned git config sets no identity, so both results carry
+  // `gitIdentityMissing` for the closed outputSchemas to admit.
+  const fresh = await ok('create_project', { name: 'fresh' });
+  assert.deepEqual(fresh.gitIdentityMissing, ['user.name', 'user.email']);
+  const bare = await fs.realpath(await mkdtemp('cc-conf-adopt-'));
+  await git(bare, 'init', '-q');
+  const unnamed = await ok('adopt_project', { name: 'unnamed', path: bare });
+  assert.deepEqual(unnamed.gitIdentityMissing, ['user.name', 'user.email']);
   if (REMOTE) {
     await ok('adopt_project', { name: 'app', path: remoteTree, system: remote.id });
     await ok('set_project_remote', { project: 'app', remoteId: null });

@@ -176,6 +176,22 @@ describe('New project dialog', () => {
     expect(dialogStore.get().newProject).toBe(true);
   });
 
+  // Contract: unset identity fields alone stop on the confirm pane, which names exactly those.
+  it.each([
+    [['user.email'], false],
+    [['user.name', 'user.email'], true],
+  ])('a create answered with gitIdentityMissing %j names those fields on the confirm pane (scaffold: %s)', async (fields, withScaffold) => {
+    stub({ 'POST /api/projects': () => created({ gitIdentityMissing: fields, ...(withScaffold ? { scaffold: 'do the thing' } : {}) }) });
+    await renderNew();
+    typeName('demo');
+    create();
+    await waitFor(() => expect(document.querySelector('[data-git-identity]')).toBeTruthy());
+    const notice = document.querySelector('[data-git-identity]')!.textContent!;
+    expect(['user.name', 'user.email'].filter((f) => notice.includes(f))).toEqual(fields);
+    expect(document.querySelector('[data-scaffold]') !== null).toBe(withScaffold);
+    expect(dialogStore.get().newProject).toBe(true);
+  });
+
   // Contract: the confirm pane shows the scaffold and tells the user nothing delivers it, so they must carry it into the first prompt.
   it('a scaffold-only create shows the scaffold and no git notice', async () => {
     stub({ 'POST /api/projects': () => created({ scaffold: 'do the thing' }) });

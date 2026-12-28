@@ -312,7 +312,7 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
   rename_workspace: obj({ renamed: bool, name: str, movedProjects: strArr }),
   set_project_workspace: obj({ project: str, workspace: nullable(str) }),
   set_project_remote: obj({ name: str, system: str, remoteId: nullable(str), systemPath: nullable(str) }),
-  create_project: obj({ name: str, path: str, system: str, remoteId: nullable(str), gitSkipped: str, scaffold: str }, { optional: ['gitSkipped', 'scaffold'] }),
+  create_project: obj({ name: str, path: str, system: str, remoteId: nullable(str), gitSkipped: str, scaffold: str, gitIdentityMissing: arr(oneOf('user.name', 'user.email')) }, { optional: ['gitSkipped', 'scaffold', 'gitIdentityMissing'] }),
   adopt_project: obj({
     ok: lit(true), name: str, path: str, system: str, remoteId: nullable(str),
     worktreeWiring: variants(
@@ -323,7 +323,8 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
       obj({ status: lit('failed'), reason: str }),
     ),
     scaffold: str,
-  }, { optional: ['scaffold'] }),
+    gitIdentityMissing: arr(oneOf('user.name', 'user.email')),
+  }, { optional: ['scaffold', 'gitIdentityMissing'] }),
   list_project_conventions: obj({
     conventions: arr(obj({ slug: str, name: str, description: str, builtin: bool, hasScaffold: bool })),
     incomplete: str,
