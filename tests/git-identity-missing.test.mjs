@@ -1,5 +1,6 @@
-// `gitIdentityMissing` on the create and adopt results: which fields it names,
-// which tree and system it asks, and when it stays absent.
+// `gitIdentityMissing` and its `gitIdentityHint` on the create and adopt
+// results: which fields they name, which tree and system are asked, and when
+// they stay absent.
 //
 // THIS FILE OWNS ITS GLOBAL GIT CONFIG, the way
 // tests/project-initial-commit.test.mjs does and for its reasons: the variables
@@ -128,6 +129,10 @@ test('create and adopt name exactly the unset identity fields', async (t) => {
         const res = await run();
         assert.deepEqual(res.gitIdentityMissing, missing);
         assert.equal('gitIdentityMissing' in res, missing !== undefined);
+        // The two keys never appear apart.
+        assert.equal('gitIdentityHint' in res, missing !== undefined);
+        // The hint names exactly the missing fields.
+        if (missing) assert.deepEqual(res.gitIdentityHint.match(/user\.\w+/g), missing);
       });
     }
   }
@@ -157,13 +162,15 @@ test('the adopted repository\'s own value decides over the global one, blank inc
   }
 });
 
-test('the REST create and adopt routes carry the field',async () => {
+test('the REST create and adopt routes carry both keys', async () => {
   const created = await api(ctx.baseUrl, 'POST', '/api/projects', { name: 'rest-create' });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual(created.body.gitIdentityMissing, ALL_MISSING);
+  assert.equal(typeof created.body.gitIdentityHint, 'string');
   const res = await api(ctx.baseUrl, 'POST', '/api/projects/external', { name: 'rest-adopt', path: await outsideRepo() });
   assert.equal(res.body.ok, true, JSON.stringify(res.body));
   assert.deepEqual(res.body.gitIdentityMissing, ALL_MISSING);
+  assert.equal(typeof res.body.gitIdentityHint, 'string');
 });
 
 test('relocating and replacing a stale record report the field', async (t) => {
@@ -181,6 +188,7 @@ test('relocating and replacing a stale record report the field', async (t) => {
 test('adopting a directory that is not a git repo reports nothing', async () => {
   const res = await adopted('plain', await mkdtemp('cc-gitident-plain-'));
   assert.equal('gitIdentityMissing' in res, false);
+  assert.equal('gitIdentityHint' in res, false);
 });
 
 test('a create whose git init fails reports gitSkipped and no identity field', async () => {
@@ -190,6 +198,7 @@ test('a create whose git init fails reports gitSkipped and no identity field', a
   );
   assert.ok(res.gitSkipped);
   assert.equal('gitIdentityMissing' in res, false);
+  assert.equal('gitIdentityHint' in res, false);
 });
 
 test('a create whose scaffold commit fails or is refused still reports the field', async (t) => {
@@ -262,6 +271,7 @@ test('a probe that could not run is never reported as missing, and the call succ
         ));
         assert.equal(hits, 1, 'the probe was stubbed');
         assert.equal('gitIdentityMissing' in res, false);
+        assert.equal('gitIdentityHint' in res, false);
         assert.equal(warnings.filter(w => probeFailed.test(w)).length, 1, JSON.stringify(warnings));
         if (verb === 'create') {
           // Unborn: nothing was committed under cc's own identity.
