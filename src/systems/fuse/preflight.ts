@@ -1,14 +1,9 @@
-// Criterion 9: a host that cannot mount FUSE refuses the spawn, naming the
-// reason. Called from Instance.launch() BEFORE spawn(), so the refusal reaches
-// the caller as an HTTP/MCP error rather than as a dead subprocess whose stderr
-// nobody is reading yet.
+// A host that cannot mount FUSE refuses the spawn, naming the reason. Called
+// from Instance.launch() BEFORE spawn(), so the refusal reaches the caller as an
+// HTTP/MCP error rather than as a dead subprocess whose stderr nobody reads yet.
 //
-// ASSERT, NEVER INSTALL. Every probe here names the package that supplies what
-// is missing and stops. Nothing in this module runs a package manager.
-//
-// The probes are injected rather than hard-wired so the refusal path can be
-// tested with each dependency stubbed absent — the messages are the
-// deliverable, and a test that cannot make a dependency absent cannot pin them.
+// ASSERT, NEVER INSTALL: nothing here runs a package manager. The probes are
+// injected so each refusal can be tested with its dependency stubbed absent.
 
 import { promises as fsp } from 'node:fs';
 import { execFile } from 'node:child_process';

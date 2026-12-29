@@ -1,15 +1,9 @@
 // Reclaiming processes a record does not cover, over the enumeration in
-// procScan.ts. Two callers, one mechanism:
-//
-//   * `runTeardown`, when there is no `mount.json` — the bootstrap died, or is
-//     still mid-handshake, and the only handle on what it already started is
-//     the marker its own `execve` put in their environments. Without this the
-//     intent-only path signalled nobody and then deleted the directory.
-//   * `sweepFuseSessions`, as the record-independent backstop, so "nothing was
-//     left" is a check rather than an argument.
-//
-// Attribution, the two uid passes and the fail-closed rules are procScan.ts's;
-// this module only decides what to do with a row.
+// procScan.ts, which owns attribution and the fail-closed rules: this module
+// only decides what to do with a row. `runTeardown` uses it when there is no
+// `mount.json` (the bootstrap died or is mid-handshake, and the only handle left
+// is the marker its `execve` put in each environment), and the boot sweep as a
+// record-independent backstop.
 
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';

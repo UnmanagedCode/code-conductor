@@ -1,29 +1,14 @@
 // WHAT THIS SESSION KNOWS ABOUT THE REMOTE'S TREE, AND FOR HOW LONG — the K of
 // the union's coherence model (docs/components/fuse.md → "Remote knowledge").
+// One instance per `ControlServer`, so per session.
 //
-// One instance per `ControlServer`, i.e. per session. It holds two kinds of
-// answer, each stamped with the session EPOCH and the time its request was
-// ISSUED:
+// A fresh LISTING of a directory is AUTHORITATIVE FOR EVERY CHILD, positive and
+// negative: a name it lacks is absent without asking. That is the generic
+// negative-lookup rule, and no file name is special.
 //
-//   - a LISTING of a directory: every child's stat, which makes it
-//     AUTHORITATIVE FOR EVERY CHILD OF THAT DIRECTORY, positive and negative —
-//     a name the fresh listing lacks is absent without asking. That is the
-//     generic negative-lookup rule: no file name is special.
-//   - a single-path STAT, positive or negative, for a path whose parent cannot
-//     be listed (not servable, or marked unlistable) and for answers cc learns
-//     on its own write path.
-//
-// FRESH means: recorded under the CURRENT epoch, and issued less than
-// `KNOWLEDGE_TTL_MS` ago. Nothing else revalidates an entry; what makes one
-// stale early is an invalidation:
-//
-//   - `invalidateAll()` bumps the epoch. Every entry, and every answer still in
-//     flight, is stale from that instant — an answer that arrives later was
-//     ISSUED under the old epoch, so it is discarded rather than stored.
-//   - `invalidatePaths(ps)` is PATH-SCOPED: each named path, everything under
-//     it, its own listing and its PARENT's listing go stale, and nothing else.
-//     An answer in flight across the invalidation that covers one of those
-//     entries is discarded too, by the same issue-time rule.
+// Every answer is stamped at the time its request was ISSUED, and an answer in
+// flight across an invalidation that covers it is discarded on arrival
+// (`#admits`).
 
 import path from 'node:path';
 import type { RemoteChild, RemoteStat } from './remoteSource.ts';

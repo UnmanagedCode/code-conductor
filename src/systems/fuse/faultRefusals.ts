@@ -1,22 +1,16 @@
-// THE TWO REFUSALS A FAULT PRODUCES — divergence and over-cap — and nothing
-// else.
+// THE TWO REFUSALS A FAULT PRODUCES: divergence and over-cap.
 //
-// A SEPARATE MODULE, AND SEPARATE FROM `classifyForTool` BY RULING. The tier
-// table's deny surface is STATELESS: it answers from the pins array alone and
-// never touches the filesystem, and its four wordings are a closed set with a
-// two-directional set-equality proof over `ToolDenyClass`. These two are
-// STATEFUL — they exist only because a specific path failed to reconcile
-// earlier in this session — so folding them into that switch would both break
-// the closed set and invite the next reader to treat a per-path record as a
-// tier. A second export in `tierTable.ts` would be that invitation.
+// KEPT OUT OF `tierTable.ts` AND `classifyForTool`. The tier table's deny surface
+// is STATELESS (the pins array alone, never the filesystem) and its
+// `ToolDenyClass` set is closed; these two exist only because a path failed
+// earlier in this session, and a per-path record is not a tier.
 //
-// THE ORDERING IS ALSO A RULING and lives at the call site (SessionRedirect's
-// `#classifyFile`): this surface is consulted only AFTER the tier gate has
-// already ALLOWED.
+// `SessionRedirect.#classifyFile` consults them only AFTER the tier gate has
+// ALLOWED (docs/components/fuse.md says why).
 //
-// CLAUSE DISCIPLINE, THE SAME FIVE the four tier wordings keep, because the
-// failure mode is identical — a model that reads a refusal as file-not-found
-// concludes the file is absent instead of using the channel that works:
+// EVERY WORDING KEEPS THESE CLAUSES, because a model that reads a refusal as
+// file-not-found concludes the file is absent instead of using the channel that
+// works:
 //   1. cc is named as the actor,
 //   2. the act is named as a REFUSAL ("will not"),
 //   3. the PATH is named,

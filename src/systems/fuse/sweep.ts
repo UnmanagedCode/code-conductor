@@ -1,18 +1,16 @@
 // The sweep over `systems/fuse/run/`, in two entries sharing one body:
 //
-//  - THE BOOT SWEEP (`sweepFuseSessions`), modelled exactly on
-//    sweepSessionTmpDirs and licensed by the same argument: an instance id is a
-//    fresh uuid per process, so ANY record left under `run/` at boot is dead by
-//    construction.
+//  - THE BOOT SWEEP (`sweepFuseSessions`): an instance id is a fresh uuid per
+//    process, so ANY record left under `run/` at boot is dead by construction.
 //  - THE RUNTIME SWEEP (`requestFuseSweep`), requested after every FuseSession
-//    teardown, which retries the run dirs an earlier teardown could not reclaim
-//    (a wedge, a failed rescue copy). Nothing else retries them while cc runs.
+//    teardown: it retries the run dirs an earlier teardown could not reclaim (a
+//    wedge, a failed rescue copy). Nothing else retries them while cc runs.
 //
-// The boot sweep is LOAD-BEARING, not defence in depth. Nothing about a running
-// process is persisted anywhere else in cc, the synchronous shutdown path
+// The boot sweep is LOAD-BEARING. The synchronous shutdown path
 // (shutdownForResumeSync, at the end of every restart and shutdown) cannot run
-// the async teardown at all, and a killed or crashed cc runs none. This is what
-// covers both.
+// the async teardown, a killed or crashed cc runs none, and the orphan-CLI reap
+// never sees a FUSE-wrapped CLI: `cliRows` (src/runningRecord.ts) leaves its pid
+// to this sweep.
 //
 // Best-effort throughout: a directory cc cannot reclaim must never stop a boot.
 

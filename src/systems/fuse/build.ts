@@ -1,17 +1,11 @@
-// Build and refusal are ONE path: the union daemon is compiled from `union.c`
-// on the first remote-worker spawn that needs it, and a host where that compile
-// cannot happen refuses the spawn naming what is missing (criterion 9). cc has
-// no build step and no native modules, so an out-of-band binary is less
-// intrusive to `node_modules` than a native addon would be.
+// The union daemon is compiled from `union.c` on the first remote-worker spawn
+// that needs it; a host where that compile cannot happen refuses the spawn,
+// naming what is missing.
 //
-// CONTENT-ADDRESSED on BOTH sources + the compiler flags, so editing either
-// rebuilds and a stale binary is impossible. That is what makes editing the
-// daemon safe rather than a deployment problem: the address moves with every
-// edit to either source.
-//
-// `policy.h` IS IN THE ADDRESS, and that is not a completeness gesture: it is
-// a header, so nothing else observes an edit to it. Hash `union.c` alone and
-// changing the tier resolution leaves a stale binary sitting at a live address.
+// CONTENT-ADDRESSED on both sources and the compiler flags, so an edit rebuilds.
+// `policy.h` is in the address because it is a header: nothing else observes an
+// edit to it, so hashing `union.c` alone would leave a stale binary at a live
+// address.
 
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';

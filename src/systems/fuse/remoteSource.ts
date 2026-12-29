@@ -70,24 +70,23 @@ export interface RemoteSource {
   // absent mirror entry, so the two intents cannot be confused by a mirror the
   // handler is also managing as a cache.
   remove(p: string): Promise<'ok' | { error: string }>;
-  // RECONCILE, not "copy this file back": make the source entry at `p` match
-  // the MIRROR entry at `src`, whatever the mirror now holds there — including
-  // nothing, which is how a deletion lands.
+  // RECONCILE, not "copy this file back": make the source entry at `p` match the
+  // MIRROR entry at `src`, whatever kind it now is. An ABSENT mirror entry is
+  // refused, never a deletion; that is `remove`.
   //
-  // That generality is what lets the whole set of mutating ops land through the
-  // ONE `DIRTY` frame instead of a frame per op. The daemon mutates the mirror
-  // and then says "the mirror at P is now authoritative"; every op it can
-  // express — create, write, truncate, chmod, utimens, mkdir, symlink, unlink,
-  // rmdir, and each end of a rename — is that one sentence.
+  // That generality lets the daemon's mutating ops land through the one `DIRTY`
+  // frame: it mutates the mirror, then says the mirror at P is authoritative (a
+  // removal is flagged on that frame and goes to `remove`).
   //
-  // ITS DOMAIN IS EXACTLY WHAT `RemoteStat` CAN EXPRESS: file, dir, symlink,
-  // absent. An op outside that — a device node, a hard link, an ownership
-  // change — cannot be reconciled and is REFUSED by the daemon rather than
-  // applied to the mirror alone (see union.c's `push_mirror` callers).
-  // `opts.dirMode` is consulted only for a DIRECTORY: a number is chmod'd onto
-  // the source directory, `null` makes sure it exists and sends no chmod. The
-  // mirror directory's own mode is never the answer — it always carries
-  // cc's owner rwx.
+  // ITS DOMAIN IS WHAT `RemoteStat` CAN EXPRESS. An op outside that (a device
+  // node, a hard link, an ownership change) cannot be reconciled, and the daemon
+  // REFUSES it rather than applying it to the mirror alone (see union.c's
+  // `push_mirror` callers).
+  //
+  // `opts.dirMode` is for a DIRECTORY only: a number is chmod'd onto the source
+  // directory, `null` makes sure it exists and sends no chmod. An implementation
+  // never reads that mode from `src`: a mirror directory normally carries cc's
+  // added owner rwx, and only the caller knows when its mode is the worker's.
   push(src: string, p: string, opts: { dirMode: number | null }): Promise<'ok' | { error: string }>;
   // THE PATHS A WRITE THROUGH THE SAME SYSTEM HANDLE NAMED — any session's
   // push, any caller's path-known write — so the control server can stale what
@@ -105,24 +104,11 @@ export interface RemoteSource {
 
 // ── THE DETERMINISTIC SOURCE ────────────────────────────────────────────────
 //
-// A plain local directory. NOT the production source any more — that is
-// `systemSource` — but not deleted either, because it has three live jobs that
-// a real transport cannot do:
-//
-//   1. the unit suite's. `tests/fuse-control-channel.test.mjs` drives the whole
-//      control channel against it with no provider and no latency.
-//   2. the real lifecycle gate's. Criteria 3 and 4 are only checkable when the
-//      remote's bytes DIFFER from the host's at the same path — a bind-mount
-//      stand-in makes them identical and the distinction unobservable — and that
-//      gate must not need a container. `CC_FUSE_SOURCE_OVERRIDE_ROOT` selects
-//      it, and `src/instances.ts` reports it loudly on the session's stream,
-//      because a session using it is not talking to its system at all.
-//   3. THE MEASUREMENT CONTROL: the arm the transport's cost is reported
-//      against (tests/fuse-transport-bench.mjs).
-//
-// WHAT IT PROVES: the control channel, the mirror discipline and the tier
-// policy — every frame, every materialisation, every refusal. WHAT IT DOES NOT
-// PROVE: any transport, any latency and any `System` call.
+// A plain local directory. NOT the production source (that is `systemSource`),
+// but live: `CC_FUSE_SOURCE_OVERRIDE_ROOT` selects it for a session, and the
+// unit suite, the real lifecycle gate and the transport bench's control arm run
+// on it. It proves no transport, latency or `System` call.
+// docs/components/fuse.md, the `remoteSource.ts` entry, says why it is kept.
 export function localDirSource(root: string): RemoteSource {
   // The source is addressed by the path the WORKER sees, which is absolute in
   // the union's own space; `/` maps to `root`. A path that escapes `root` is a
