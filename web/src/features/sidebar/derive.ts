@@ -1,8 +1,9 @@
 // Pure derivations behind the sidebar tree: merging disk session lists with
 // live instances, workspace grouping, the Projects-lens filter, and the
 // reveal-on-select target. No React, no DOM.
-import { CONDUCT_PROJECT, conductorChips, hasSessionId, isTopLevelConductor, liveDirectOwnerOf, ownerLabel, sessionFromInstance, workersOf, isLiveStatus } from '@shared/conductors';
+import { CONDUCT_PROJECT, conductorChips, hasSessionId, isTopLevelConductor, liveDirectOwnerOf, ownerLabel, ownsRun, sessionFromInstance, workersOf, isLiveStatus } from '@shared/conductors';
 import type { ConductorsSplit, SpawnedProject } from '@shared/conductors';
+import { waitingOn } from '@shared/needsYou';
 import { ALL_SCOPE, OTHER_SCOPE, conductorScope, isParked, resolveScope, type Scope } from '@shared/topics';
 import type { TopicsDoc } from '@shared/wireRows';
 import type { Instance, Project, Worktree } from '@/state/types';
@@ -19,6 +20,7 @@ export type SessionItem = {
   instancePersistent?: boolean;
   instanceAwaitingWake?: boolean;
   instanceWaitingOnJob?: boolean;
+  instanceOnRun?: boolean;
   conducted?: boolean;
   archived?: boolean;
   synthetic?: boolean;
@@ -52,6 +54,7 @@ export function mergeLive(onDisk: any[] | null | undefined, live: Instance[]): S
       row.instancePersistent = !!inst.persistent;
       row.instanceAwaitingWake = !!inst.awaitingWake;
       row.instanceWaitingOnJob = !!inst.waitingOnJob;
+      row.instanceOnRun = ownsRun(inst);
       row.conducted = !!inst.conducted || !!row.conducted;
       if (inst.title) row.title = inst.title;
       row.rootSessionId = inst.rootSessionId ?? null;
@@ -375,12 +378,10 @@ export function rollupTitle(r: Rollup): string {
 }
 
 /** The dot's run state for a session-like row. */
-export function dotState(s: { status?: string | null; awaitingWake?: boolean; waitingOnJob?: boolean; awaitingUser?: string | null }) {
+export function dotState(s: { status?: string | null; awaitingWake?: boolean; waitingOnJob?: boolean; onRun?: boolean; awaitingUser?: string | null }) {
   const status = s.status ?? 'offline';
-  const onWorker = status === 'idle' && !!s.awaitingWake;
-  const onJob = status === 'idle' && !s.awaitingWake && !!s.waitingOnJob;
   const needsYou = !!s.awaitingUser && status !== 'offline' && isLiveStatus(status);
-  return { status, waiting: onWorker ? 'worker' : onJob ? 'job' : null, needsYou };
+  return { status, waiting: waitingOn(status, s.awaitingWake, s.waitingOnJob, s.onRun), needsYou };
 }
 
 export const SIDEBAR_MIN_WIDTH = 220;

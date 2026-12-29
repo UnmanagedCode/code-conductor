@@ -419,7 +419,7 @@ test('liveDirectOwnerOf is null without a reported owner, even with a live secti
 test('sectionLeadRow overlays the instance on the section lead\'s conducted disk row', () => {
   const sl = inst({
     id: 'i-SL', sessionId: 'SL', project: '.conduct', conducted: true, rootSessionId: 'L', title: 'Live title', firstPrompt: 'inst prompt',
-    displayStatus: 'busy', awaitingUser: 'plan', awaitingUserSource: 'tool', awaitingWake: true, waitingOnJob: true,
+    displayStatus: 'busy', awaitingUser: 'plan', awaitingUserSource: 'tool', awaitingWake: true, waitingOnJob: true, backgroundRuns: [{ runId: 'run-1', title: 'Nightly digest', startedAt: 1, timeoutMs: 60_000, state: 'running' }],
     persistent: true, autoResumeAt: 77, queuedCount: 2, lastResponseAt: 500,
   });
   const disk = [
@@ -429,7 +429,7 @@ test('sectionLeadRow overlays the instance on the section lead\'s conducted disk
   const row = M.sectionLeadRow(sl, disk);
   assert.deepEqual(row, {
     sessionId: 'SL', title: 'Live title', firstPrompt: 'disk prompt', lastActivity: 900, onDisk: true,
-    instanceId: 'i-SL', instanceStatus: 'idle', instanceDisplayStatus: 'busy', instanceAwaitingWake: true, instanceWaitingOnJob: true,
+    instanceId: 'i-SL', instanceStatus: 'idle', instanceDisplayStatus: 'busy', instanceAwaitingWake: true, instanceWaitingOnJob: true, instanceOnRun: true,
     awaitingUser: 'plan', awaitingUserSource: 'tool', instancePersistent: true, autoResumeAt: 77, queuedCount: 2, live: true,
   });
   const bare = M.sectionLeadRow({ ...sl, title: null }, []);

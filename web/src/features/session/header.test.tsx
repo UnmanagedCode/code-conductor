@@ -10,6 +10,7 @@ vi.mock('@shared/ws', () => ({
 }));
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { ownsRun } from '@shared/conductors';
 import { applyModelsPayload } from '@shared/models';
 import { getUsageTracker } from '@/app/trackers';
 import { accountUsageStore } from '@/app/accountUsage';
@@ -1068,6 +1069,7 @@ describe('status dot', () => {
     ['idle + held wake is on a worker', { awaitingWake: true }, 'idle — waiting on a worker'],
     ['idle + background job', { waitingOnJob: true }, 'idle — waiting on a background job'],
     ['a worker wins over a job', { awaitingWake: true, waitingOnJob: true }, 'idle — waiting on a worker'],
+    ['a background program names itself, and wins over a job', { awaitingWake: true, waitingOnJob: true, backgroundRuns: [{ runId: 'run-1', title: 'Nightly digest', startedAt: 1, timeoutMs: 60_000, state: 'running' }] }, 'idle — waiting on a program'],
     ['running outranks a held wake', { displayStatus: 'running', awaitingWake: true }, 'running'],
     ['plain idle invents no wait', {}, 'idle'],
     ['a turn reads running', { status: 'turn', displayStatus: 'turn' }, 'running'],
@@ -1086,7 +1088,7 @@ describe('status dot', () => {
     const name = dots[0].getAttribute('aria-label');
     expect(name).toBe(expected);
     cleanup();
-    const sidebar = wrap(<Dot status={inst.displayStatus ?? inst.status} awaitingWake={inst.awaitingWake} waitingOnJob={inst.waitingOnJob} awaitingUser={inst.awaitingUser} awaitingUserSource={inst.awaitingUserSource} />);
+    const sidebar = wrap(<Dot status={inst.displayStatus ?? inst.status} awaitingWake={inst.awaitingWake} waitingOnJob={inst.waitingOnJob} onRun={ownsRun(inst)} awaitingUser={inst.awaitingUser} awaitingUserSource={inst.awaitingUserSource} />);
     expect(name).toBe(sidebar.container.querySelector('span[aria-label]')!.getAttribute('aria-label'));
   });
 });

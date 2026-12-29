@@ -2,7 +2,7 @@
 // lifecycle, and the plain user bubble's view controls.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, within } from '@testing-library/react';
-import { buildWakeMessage, buildWakeStub, WAKE_CALLBACK_MARKER } from '@shared/wakeCallback';
+import { buildRunWake, buildWakeMessage, buildWakeStub, WAKE_CALLBACK_MARKER } from '@shared/wakeCallback';
 import { buildForwardFrame, FORWARD_FRAME_HEADER } from '@shared/forwardFrame';
 import { buildRenewSeed } from '@shared/renewSeed';
 import { ConversationModel, type CompactionNode } from './model';
@@ -86,6 +86,22 @@ describe('wake-callback bubble lifecycle', () => {
     expect(fold.querySelector('[data-wake-meta]')).toBeNull();
     await toggleFold(fold);
     expect(fold.querySelector('[data-wake-meta]')!.textContent).toBe(META_LINE);
+  });
+
+  // Invariant: a background program's report is a wake bubble: its summary always shows, its metadata line and result once opened.
+  it('a background program\'s report renders as a wake bubble with its result and logs', async () => {
+    const meta = '{"runId":"run-1a2b3c4d","exitCode":0}';
+    const { bubble } = await echo(buildRunWake({
+      runId: 'run-1a2b3c4d', title: 'Nightly digest', outcome: 'finished',
+      payloadText: `${meta}\n\n--- result ---\nthe answer\n\n--- logs ---\na log line`,
+    }));
+    const fold = bubble.querySelector('[data-fold="wake"]') as HTMLElement;
+    expect(fold.textContent).toContain('Nightly digest');
+    expect(fold.textContent).not.toContain('the answer');
+    await toggleFold(fold);
+    expect(fold.querySelector('[data-wake-meta]')!.textContent).toBe(meta);
+    expect(fold.querySelector('.md')!.textContent).toContain('the answer');
+    expect(fold.querySelector('.md')!.textContent).toContain('a log line');
   });
 
   // Invariant: the body is built once and kept, with its raw view, across a collapse and reopen; a closed fold's box is hidden.

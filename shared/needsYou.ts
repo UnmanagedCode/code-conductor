@@ -6,13 +6,13 @@
 // The strip is built from live instances only, so an archived or disk-only
 // session never reaches it: opening an entry always selects a live instance.
 
-import { isLiveStatus, conductorTitle } from './conductors.ts';
+import { isLiveStatus, conductorTitle, ownsRun } from './conductors.ts';
 import type { AskKind, AskSource, InstanceFields, LiveConductorRow } from './conductors.ts';
 import { ALL_SCOPE, OTHER_SCOPE, conductorScope, isParked, resolveScope } from './topics.ts';
 import type { Scope } from './topics.ts';
 import type { TopicsDoc } from './wireRows.ts';
 
-export type Waiting = 'worker' | 'job';
+export type Waiting = 'run' | 'worker' | 'job';
 export type StripGroup = 'waiting' | 'running' | 'finished';
 
 // One needs-you strip entry: a live conductor or a hand-spawned session.
@@ -29,6 +29,7 @@ export type StripEntry = {
   status: string | null;
   awaitingWake: boolean;
   waitingOnJob: boolean;
+  onRun: boolean;
   awaitingUser: AskKind | null;
   awaitingUserSource: AskSource | null;
   autoResumeAt: number | null;
@@ -43,22 +44,24 @@ type RunState = {
   status: string | null;
   awaitingWake?: boolean;
   waitingOnJob?: boolean;
+  onRun?: boolean;
   awaitingUser?: string | null;
   awaitingUserSource?: string | null;
 };
 
-// What an idle session is still waiting on: 'worker' (a held wake — it owns a
-// worker whose turn is still running), 'job' (a running background Bash job on
-// it or on a live session it owns), or null. A worker wins: that wait is the one
-// that will wake it. Only an idle session can be waiting; any other status
-// already reads as busy or dead.
-export function waitingOn(status: string | null | undefined, awaitingWake?: boolean, waitingOnJob?: boolean): Waiting | null {
+// What an idle session is still waiting on: 'run' or 'worker' (a wake is coming,
+// from a background run_code program of its own or from a worker whose turn is
+// still running), 'job' (a running background Bash job on it or on a live session
+// it owns), or null. A coming wake wins over a job, and a program over a worker.
+// Only an idle session can be waiting; any other status already reads as busy or
+// dead.
+export function waitingOn(status: string | null | undefined, awaitingWake?: boolean, waitingOnJob?: boolean, onRun?: boolean): Waiting | null {
   if (status !== 'idle') return null;
-  if (awaitingWake) return 'worker';
+  if (awaitingWake) return onRun ? 'run' : 'worker';
   return waitingOnJob ? 'job' : null;
 }
 
-const WAITING_LABEL: Record<Waiting, string> = { worker: 'on a worker', job: 'on a job' };
+const WAITING_LABEL: Record<Waiting, string> = { run: 'on a program', worker: 'on a worker', job: 'on a job' };
 
 // WAITING_LABEL[waitingOn(…)], read as undefined for null.
 const waitingLabel = (w: Waiting | null): string | undefined => (w ? WAITING_LABEL[w] : undefined);
@@ -81,8 +84,8 @@ export function askLabel(kind: string | null | undefined, source: string | null 
 }
 
 // The run state alone.
-export function runLabel<S extends string | null | undefined>(status: S, awaitingWake?: boolean, waitingOnJob?: boolean): string | S {
-  if (status === 'idle') return waitingLabel(waitingOn(status, awaitingWake, waitingOnJob)) ?? 'idle';
+export function runLabel<S extends string | null | undefined>(status: S, awaitingWake?: boolean, waitingOnJob?: boolean, onRun?: boolean): string | S {
+  if (status === 'idle') return waitingLabel(waitingOn(status, awaitingWake, waitingOnJob, onRun)) ?? 'idle';
   if (status === 'turn' || status === 'running') return 'running';
   return status;
 }
@@ -91,15 +94,15 @@ export function runLabel<S extends string | null | undefined>(status: S, awaitin
 // `unread` (a Finished entry with an unseen turn end) is read in Finished only.
 export function entryReason(entry: RunState, group: StripGroup, unread = false): string {
   if (group === 'waiting') {
-    return `${askLabel(entry.awaitingUser, entry.awaitingUserSource)} · ${runLabel(entry.status, entry.awaitingWake, entry.waitingOnJob)}`;
+    return `${askLabel(entry.awaitingUser, entry.awaitingUserSource)} · ${runLabel(entry.status, entry.awaitingWake, entry.waitingOnJob, entry.onRun)}`;
   }
-  if (group === 'running') return waitingLabel(waitingOn(entry.status, entry.awaitingWake, entry.waitingOnJob)) ?? 'working';
+  if (group === 'running') return waitingLabel(waitingOn(entry.status, entry.awaitingWake, entry.waitingOnJob, entry.onRun)) ?? 'working';
   return unread ? 'turn ended · unread' : 'turn ended';
 }
 
 // The tooltip of a ringed dot.
-export function needsYouTitle({ status, awaitingWake, waitingOnJob, awaitingUser, awaitingUserSource }: RunState): string {
-  return `waiting on you (${askLabel(awaitingUser, awaitingUserSource)}) · ${runLabel(status, awaitingWake, waitingOnJob)}`;
+export function needsYouTitle({ status, awaitingWake, waitingOnJob, onRun, awaitingUser, awaitingUserSource }: RunState): string {
+  return `waiting on you (${askLabel(awaitingUser, awaitingUserSource)}) · ${runLabel(status, awaitingWake, waitingOnJob, onRun)}`;
 }
 
 function conductorEntry(c: LiveConductorRow): StripEntry {
@@ -116,6 +119,7 @@ function conductorEntry(c: LiveConductorRow): StripEntry {
     status: c.instanceDisplayStatus ?? c.instanceStatus,
     awaitingWake: !!c.instanceAwaitingWake,
     waitingOnJob: !!c.instanceWaitingOnJob,
+    onRun: !!c.instanceOnRun,
     awaitingUser: c.awaitingUser ?? null,
     awaitingUserSource: c.awaitingUserSource ?? null,
     autoResumeAt: c.autoResumeAt ?? null,
@@ -139,6 +143,7 @@ function handEntry(inst: InstanceFields & { sessionId: string }): StripEntry & {
     status: inst.displayStatus ?? inst.status,
     awaitingWake: !!inst.awaitingWake,
     waitingOnJob: !!inst.waitingOnJob,
+    onRun: ownsRun(inst),
     awaitingUser: inst.awaitingUser ?? null,
     awaitingUserSource: inst.awaitingUserSource ?? null,
     autoResumeAt: inst.autoResumeAt ?? null,

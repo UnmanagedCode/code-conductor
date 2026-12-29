@@ -172,6 +172,22 @@ test('runLabel: on a worker, idle, running for turn and running, else the raw st
   assert.equal(N.runLabel('spawning', false), 'spawning');
 });
 
+// Invariant: a session whose coming wake is a background program's own reads as
+// waiting on a program, whatever else it waits on, and only while idle with a wake coming.
+test('a background program is named wherever the wait is shown', () => {
+  const wait = { status: 'idle', awaitingWake: true, backgroundRuns: [{ runId: 'run-1', title: 'Nightly digest', startedAt: 1, timeoutMs: 60_000, state: 'running' }] };
+  assert.equal(N.waitingOn('idle', true, false, true), 'run');
+  assert.equal(N.waitingOn('idle', true, true, true), 'run', 'over a job');
+  assert.equal(N.waitingOn('idle', true, true, false), 'worker');
+  assert.equal(N.waitingOn('turn', true, false, true), null);
+  assert.equal(N.waitingOn('idle', false, false, true), null);
+  const g = strip([cond('C', wait), handInst('H', wait)]);
+  assert.deepEqual(sids(g.running), ['C', 'H']);
+  for (const e of g.running) assert.equal(N.entryReason(e, 'running'), N.runLabel('idle', true, false, true), e.sessionId);
+  assert.notEqual(N.runLabel('idle', true, false, true), N.runLabel('idle', true, false, false));
+  assert.ok(N.needsYouTitle({ ...g.running[0], awaitingUser: 'question', awaitingUserSource: 'tool' }).endsWith(N.runLabel('idle', true, false, true)));
+});
+
 test('entry reasons: ask · run when waiting, working / on a worker when running, turn ended when finished', () => {
   const e = (o) => ({ status: 'idle', awaitingWake: false, awaitingUser: null, awaitingUserSource: null, ...o });
   assert.equal(N.entryReason(e({ awaitingUser: 'plan', awaitingUserSource: 'tool' }), 'waiting'), 'plan approval · idle');
