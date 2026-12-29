@@ -11,17 +11,12 @@ import type { WidgetReply } from '../../shared/widget.ts';
 import { combineAuthors } from '../promptAuthor.ts';
 import { pluginAuthor } from '../../shared/promptOrigin.ts';
 
-// After an abort, the CLI's internal input queue is not cleared. Any messages
-// written to stdin before it (a prompt sent mid-turn, or several) remain
-// queued; the CLI dequeues them after the abort
-// and starts a SPURIOUS NEW TURN for each one. The drain window catches these
-// by listening for system/init on the 'event' channel (the earliest per-turn-
-// start signal, firing ~39ms before the API round-trip) and immediately firing
-// another control_request interrupt to sever the spurious turn.
+// An abort does not clear the CLI's input queue: a message written to stdin
+// before it starts a SPURIOUS NEW TURN afterwards, which the drain window kills
+// (`_openDrainWindow`).
 //
-// POST_ABORT_DRAIN_WINDOW_MS — how long to watch after a hard abort. Increase
-// if spurious turns are observed arriving later; decrease if the window blocks
-// intentional follow-up prompts that come in very quickly after an abort.
+// How long to watch after an abort. Increase it if spurious turns are observed
+// arriving later.
 const POST_ABORT_DRAIN_WINDOW_MS = 3000;
 
 // How long a stop on a host without a soft SIGTERM (`Platform.softSigterm` false)
@@ -47,19 +42,16 @@ export const MID_TURN_NOTE =
   'don\'t assume it refers to your latest action.\n' +
   '</system-reminder>';
 
-// The note that rides a steer delivered AFTER a block-edge stop, on a model that
-// cannot take a mid-turn injection (acceptsMidTurnSteering === false). THIS
-// CONSTANT IS THE ONLY PLACE THAT DECISION LIVES — the sender never knows which
-// delivery mechanism ran, so the fact that the turn was cut off has to be carried
-// here rather than written into each caller's text.
+// The note on a steer delivered AFTER a block-edge stop, on a model that cannot
+// take a mid-turn injection (acceptsMidTurnSteering === false). The sender never
+// knows which delivery mechanism ran, so the fact that the turn was cut off is
+// carried HERE, not in each caller's text.
 //
-// Built by splicing an extra clause INTO MID_TURN_NOTE's <system-reminder>
-// wrapper, not concatenated after it: that keeps all three signals
-// isMidTurnNoteContent (src/promptRecords.ts) matches on — leading '<system-reminder>',
-// the 'mid-turn' token, trailing '</system-reminder>' — true by construction. If
-// this ever becomes a second, separate block instead, replay renders it as a real
-// user bubble and shifts the rewind/fork user-message index
-// (docs/components/platform.md → shared/userQuestionAnswers.ts, prefix-safety invariant).
+// The clause is spliced INSIDE MID_TURN_NOTE's <system-reminder> wrapper, so
+// `isMidTurnNoteContent` (src/promptRecords.ts) still matches. As a separate
+// block it would replay as a real user bubble and shift the rewind/fork
+// user-message index (docs/components/platform.md →
+// `shared/userQuestionAnswers.ts`, prefix-safety invariant).
 export const POST_STOP_STEER_NOTE = MID_TURN_NOTE.replace(
   '\n</system-reminder>',
   '\n\nYour turn was STOPPED at a block boundary so this message could be delivered — ' +
@@ -92,27 +84,21 @@ export async function interrupt(this: Instance, { force = false, deadlineMs = 0 
     // later boundary must not send a second control_request. Rolled back in the
     // catch below if the request rejects — see there for why unconditionally.
     this._interruptFired = true;
-    // `_turnForceAborted` is set BEFORE the await, and rolled back if the abort
-    // is never confirmed.
-    // Before is forced by ordering: the CLI's control_response ACK and the
-    // abort's own `result` can arrive in the SAME stdout chunk, and stdout lines
-    // are handled synchronously in a loop — so turn_end can be processed before
-    // the microtask resuming this await ever runs. Setting it afterwards left
-    // that turn_end reading `false` and reporting a killed turn as finished.
-    // The rollback is what makes set-before safe: a flag latched on an abort
-    // that never landed would tell every owner their finished work had been
-    // discarded, inviting them to re-drive it.
+    // `_turnForceAborted` is set BEFORE the await and rolled back if the abort is
+    // never confirmed. The CLI's control_response ACK and the abort's own
+    // `result` can arrive in the SAME stdout chunk, whose lines are handled
+    // synchronously, so turn_end can be processed before the microtask resuming
+    // this await runs. The rollback is needed because a flag latched on an abort
+    // that never landed tells every owner their finished work was discarded,
+    // inviting them to re-drive it.
     //
-    // But it rolls back ONLY on the modes that mean "it did not land" — an
-    // explicit refusal, dead stdin, `subprocess exited`. A TIMEOUT means the
-    // outcome is unknown (the 5s timer deletes _pending, so a CLI that honours
-    // the interrupt and ACKs late is dropped), and the two error directions are
-    // not symmetric: a false INTERRUPTED costs a conductor some re-driving of
-    // good work, while a false "finished its turn" hands it partial output as a
-    // complete result — the failure this whole variant exists to prevent. On an
-    // unknown outcome the honest report is the pessimistic one, and the cost is
-    // bounded to exactly the one turn in doubt: the next turn start finds no
-    // surviving wake and clears the flag, so it never reaches a later turn.
+    // It rolls back ONLY where the abort did not land (an explicit refusal, dead
+    // stdin, `subprocess exited`). A TIMEOUT leaves the outcome unknown (an ACK
+    // that arrives after it is dropped), and a false INTERRUPTED costs a
+    // conductor some re-driving, while a false "finished its turn" hands it
+    // partial output as a complete result. So a timeout keeps the flag; the cost
+    // is bounded to the one turn in doubt, because the next turn start finds no
+    // surviving wake and clears it.
     this._turnForceAborted = true;
     try {
       await this._controlRequest({ subtype: 'interrupt' });
@@ -183,19 +169,13 @@ export function _armInterruptDeadline(this: Instance, deadlineMs: number): void 
   this._interruptDeadline.unref?.();
 }
 
-// The armed abort's boundary test. Two clauses, and they are NOT symmetric:
-//
-//   pendingTools empty  — STRICT. A dispatched tool must have returned its
-//     result; nothing retires a span but its own tool_result or a turn
-//     boundary (parser.ts). This is what keeps finished tool work from being
-//     discarded, and it is why S1/S2/S3/D hold indefinitely rather than firing.
-//   openBlocks empty OR a boundary crossed since the arm — the added path. On
-//     a well-formed stream a block's close is its own event, so `empty` reads
-//     true there and this reduces to exactly today's behaviour. On a stream
-//     whose closes never arrive, the block is retired by the NEXT block's key
-//     — the same event that opens that next block, so `empty` never reads
-//     true and only the counter can see it. Cost: the abort lands one block
-//     late instead of never.
+// The armed abort's boundary test. The two clauses are NOT symmetric.
+// pendingTools is STRICT: only its own tool_result or a turn boundary retires a
+// span (parser.ts), which keeps finished tool work from being discarded.
+// Open blocks also pass once a boundary has been crossed since the arm: a stream
+// whose close never arrives has that block retired by the NEXT block's key, the
+// same event that opens the next block, so `openBlocks` never reads empty and
+// only the counter sees it. The abort then lands one block late instead of never.
 export function _atInterruptBoundary(this: Instance): boolean {
   const q = this._quiescence;
   if (q.pendingTools.size > 0) return false;
@@ -243,22 +223,17 @@ export function consumeTurnForceAborted(this: Instance): boolean {
   return was;
 }
 
-// Send `text` by whichever route this model can actually receive. Which route ran
-// is deliberately NOT on the RESULT SHAPE: on both routes the send is pending
-// until the answering turn, so a caller has nothing to branch on, and reporting it
-// would leak the delivery mechanism into the contract. The routes ARE
-// transcript-distinguishable — prompt() emits `user_echo` synchronously, a parked
-// steer only at the block edge — which is why send_prompt's description tells
-// a conductor that a send it cannot yet see has not failed. Never waits
-// for a block edge: a parked steer resolves as soon as it is queued, because the
-// stop is unbounded and every caller here is answering a request that must return
-// promptly (the WS ack times out in 10s). A parked delivery that fails is
-// annotated into the session's own transcript by _flushPendingSteers.
+// Send `text` by whichever route this model can receive. Which route ran is
+// deliberately NOT on the RESULT SHAPE (docs/protocol/subprocess.md → The routed
+// sites). Never waits for a block edge: a parked steer resolves once queued,
+// because the stop is unbounded and callers are answering requests that must
+// return promptly (the WS ack times out in 10s). A failed parked delivery is
+// annotated into the session's own transcript.
 //
-// NOT async, and the live branch returns prompt()'s OWN promise rather than a
-// wrapper: callers must be able to await the send and run in the SAME microtask
-// its completion lands in: the idle wake ARMS inside prompt() → _setStatus, so a
-// caller that resumed a tick later could not observe the turn it just started.
+// NOT async, and the live branch returns prompt()'s OWN promise: callers must be
+// able to run in the SAME microtask the send completes in, because the idle wake
+// ARMS inside prompt() → _setStatus, and a caller resuming a tick later could not
+// observe the turn it just started.
 export function promptOrQueueSteer(this: Instance, text: string, attachments: unknown[] = [], { author, actor, widgetReplies }: { author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] } = {}): Promise<void> {
   this._endPristine();
   if (this.needsPostStopSteer) {
@@ -269,18 +244,15 @@ export function promptOrQueueSteer(this: Instance, text: string, attachments: un
 }
 
 // Deliver `text` to a model that cannot take a mid-turn injection: stop the
-// running turn at the next block edge (the SOFT tier — completed work and
-// finished tool results survive, no dangling tool_use), then send the text as a
-// fresh turn carrying POST_STOP_STEER_NOTE. Resolves once the text has actually
-// reached the CLI; rejects if it never can (the process died first).
+// running turn at the next block edge (the SOFT tier, so no dangling tool_use),
+// then send it as a fresh turn carrying POST_STOP_STEER_NOTE. Resolves once
+// `prompt()` has taken the text; rejects if it never can (the process died
+// first).
 //
-// Off-turn this is just a prompt on the next microtask — interrupt() no-ops
-// when the status is not 'turn', so nothing else would ever wake the queue.
-// Coalescing is free: interrupt() is idempotent while armed, so N queued steers
-// arm exactly ONE abort and are delivered as one joined message.
-//
-// Every mid-turn injection site routes here on a model that needs it, through
-// promptOrQueueSteer.
+// Off-turn it is just a prompt on the next microtask: interrupt() no-ops when the
+// status is not 'turn', so nothing else would wake the queue. interrupt() is
+// idempotent while armed, so N queued steers arm ONE abort and are delivered as
+// one joined message.
 export async function queueSteerAfterStop(this: Instance, text: string, opts: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] } = {}): Promise<void> {
   const entry: PendingSteer = { text, attachments: opts.attachments, author: opts.author, actor: opts.actor, widgetReplies: opts.widgetReplies, resolve: () => {}, reject: () => {} };
   const p = new Promise<void>((resolve, reject) => { entry.resolve = resolve; entry.reject = reject; });

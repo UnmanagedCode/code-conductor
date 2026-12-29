@@ -6,19 +6,12 @@ import { getOnOverageAction } from '../appSettings.ts';
 import { CLAUDE_BACKEND_ID } from '../modelVersions.ts';
 import { usageDomainOfBackend, isMonitoredDomain } from '../usageWindowDomains.ts';
 
-// Bounded terminal outcome for an ARMED soft interrupt, for the three callers
-// that have no human behind them (the overage direct stop, the overage
-// turn-start guard, the resume-restart drain). An arm normally discharges at
-// the next block boundary; when the turn never ends at all — a genuinely wedged
-// tool, or a gateway that withholds both a block close and any later block key
-// (QuiescenceScan's R1/R2 residuals) — nothing else would ever release it, and
-// these callers cannot wait forever. Manual ⏸ / interrupt_turn stay UNBOUNDED:
-// a human and a conductor both already have the ⏹ escalate affordance.
-//
-// Exceptional, not load-bearing: it fires only for a turn that never ends.
-// ORCH_SOFT_INTERRUPT_DEADLINE_MS is the test seam (same idiom as
-// ORCH_OVERAGE_RESUME_BUFFER_MS) so tests never sleep out a real clock; read at
-// call time, not at module load, so a test can set it after import.
+// Bounds an ARMED soft interrupt for the callers with no human behind them (the
+// overage stops and the resume-restart drain): they cannot wait forever on a
+// turn that never ends, e.g. on a wedged tool. Manual ⏸ / interrupt_turn stay
+// UNBOUNDED: a human and a conductor both already have ⏹.
+// ORCH_SOFT_INTERRUPT_DEADLINE_MS is the test seam, read at call time so a test
+// can set it after import.
 const SOFT_INTERRUPT_DEADLINE_MS = 120_000;
 export function softInterruptDeadlineMs(): number {
   const env = Number(process.env.ORCH_SOFT_INTERRUPT_DEADLINE_MS);
@@ -35,16 +28,11 @@ const OVERAGE_TURN_BLOCKED_TEXT =
   'against the throttled account.';
 
 // Arm a resume deadline IMMEDIATELY, for a session with no turn→idle transition
-// for the status handler to arm on. Three callers, three reasons:
-//   - a QUEUED-ONLY session (idle/new — it queued a send while the window was
-//     active but was never stopped mid-work): it may already be idle;
-//   - an IDLE-PARKED conductor (`_directOverageStop` with midTurn false): it is
-//     never prompted and never interrupted, so it never transitions at all;
-//   - the idle DRIVER of a caller whose wake the overage sever cut
-//     (`_armSeveredCaller`) — the caller, or its immediate live conductor: no
-//     stop reached it, so nothing else arms it.
-// Deliberately touches NO preamble selector — `_overageWasStopped` /
-// `_overageWasIdleParked` are the caller's to set (queued-only leaves both false).
+// for the status handler to arm on: one that only queued a send while the window
+// was active (it may already be idle), one the stop found idle, or the idle
+// driver of a caller whose wake the sever cut (`_armSeveredCaller`).
+// Touches NO preamble selector: `_overageWasStopped` / `_overageWasIdleParked`
+// are the caller's to set (queued-only leaves both false).
 export function _armResumeNow(this: InstanceManager, inst: Instance, resetsAt: number | null): void {
   if (inst.autoResumeAt || this._autoResumeTimers.has(inst.id)) return; // already armed
   // A worker the stop left un-armed stays un-armed: its conductor is the sole
@@ -97,20 +85,12 @@ export function syncOveragePolicy(this: InstanceManager): void {
   if (!this._overageClearTimer) this._maybeReleaseOverageLock();
 }
 
-// ---- Usage-window domain resolution (overage exemption seam) -------------
-// The ROOT of an instance's agent tree: walk `callerInstanceId` UPWARD through the
-// live registry until there is no parent to follow. The stop's unit is the TREE, so
-// membership must be asked of the whole tree — and `agentTreeBackends` only walks
-// DOWNWARD, which would answer for a subtree.
-//
-// Terminates in every degenerate shape rather than looping or throwing:
-//   - no `callerInstanceId`      → this instance IS the root (the common case);
-//   - a parent no longer in byId → stop at the deepest instance we can still see
-//     (a dead conductor's tree is not reconstructible, and its own gate is gone);
-//   - a cycle                    → the `seen` set breaks at the first repeat. Which
-//     member it lands on does not matter: `agentTreeBackends` is itself cycle-safe
-//     and reaches every member of a cycle from any of them, so all members get the
-//     same verdict.
+// The ROOT of an instance's agent tree. The stop's unit is the TREE, and
+// `agentTreeBackends` only walks DOWNWARD, so it is asked at the root.
+// With a parent no longer in byId, the walk stops at the deepest instance still
+// visible (a dead conductor's tree is not reconstructible, and its own gate is
+// gone). In a cycle, which member it lands on does not matter:
+// `agentTreeBackends` reaches every member from any of them.
 export function agentTreeRoot(this: InstanceManager, inst: Instance): Instance {
   const seen = new Set<string>();
   let cur = inst;
@@ -124,16 +104,11 @@ export function agentTreeRoot(this: InstanceManager, inst: Instance): Instance {
   return cur;
 }
 
-// The set of backend IDS used across an instance's AGENT TREE: its own backend
-// plus every conducted-worker descendant (separate Instances linked by
-// `callerInstanceId`, each with its own backend). In-process Agent-tool
-// subagents run inside the parent CLI process — the backend (endpoint + auth)
-// is fixed at launch time, so they share the parent's backend and add nothing
-// new. Cycle-safe.
-//
-// DOWNWARD only, deliberately: it answers for the argument's own subtree. What
-// makes the exemption predicate tree-WIDE is `agentTreeRoot` above, applied at the
-// one call site in `_inUsageWindowFlow`.
+// The backend IDs of an instance and all its conducted-worker descendants
+// (linked by `callerInstanceId`). In-process Agent-tool subagents share the
+// parent CLI's backend, fixed at launch, so they add nothing. Cycle-safe.
+// DOWNWARD only, deliberately: the exemption is made tree-wide by
+// `agentTreeRoot`, in `_inUsageWindowFlow`.
 export function agentTreeBackends(this: InstanceManager, inst: Instance): Set<string> {
   const backends = new Set<string>();
   const seen = new Set<string>();
@@ -151,21 +126,13 @@ export function agentTreeBackends(this: InstanceManager, inst: Instance): Set<st
 }
 
 // True iff the instance's ROOT agent tree touches a domain with an ACTIVE
-// usage-window monitor — the single predicate every STOP-SIDE decision consults
-// (routing's `live` filter, the per-instance gate, and everything the gate feeds).
-// That list is stop-side only, deliberately — the one RESUME-side consumer,
-// `resumeRestart.ts`'s restored-deadline re-arm, is excluded from it and carries
-// its own root-scoping note there.
-//
-// ROOT-SCOPED: the unit of stopping is the TREE, so
-// membership is resolved from the tree's root, not from the session. A tree with
-// no Claude agent → e.g. {ollama} → unmonitored → EXEMPT (never auto-stopped,
-// queued, or armed). A tree with any Claude agent → {anthropic} → in-flow — which
-// holds for a non-Claude conductor whose workers are Claude AND, because of the
-// root walk, for a non-Claude WORKER under a Claude conductor.
-//
-// Not the predicate for "did the monitored account emit this 429?" — see the
-// stop-vs-trip split at `_handleOverageTrip`.
+// usage-window monitor: the one predicate every STOP-SIDE decision consults.
+// The unit of stopping is the TREE. A tree with no Claude agent (e.g. only
+// ollama) is EXEMPT: never auto-stopped, queued or armed. A tree with any Claude
+// agent is in-flow, which covers a non-Claude conductor with Claude workers and,
+// through the root walk, a non-Claude WORKER under a Claude conductor.
+// NOT the predicate for "did the monitored account emit this 429?": see
+// `_handleOverageTrip`.
 export function _inUsageWindowFlow(this: InstanceManager, inst: Instance): boolean {
   for (const d of this.usageWindowDomainsOf(this.agentTreeRoot(inst))) {
     if (isMonitoredDomain(d)) return true;
@@ -183,33 +150,23 @@ export function _handleOverageTrip(this: InstanceManager, inst: Instance | null,
   const action = getOnOverageAction();
   if (action === 'none') return;          // no flag flip, no routing
   // STOPPING is a TREE fact; TRIPPING is a per-session BACKEND fact. Do not unify
-  // these two predicates — they answer different questions:
-  //   - `_inUsageWindowFlow` (root-scoped) asks "is this session a member of a tree
-  //     the stop must halt?" — the tree is the unit of stopping;
-  //   - HERE we ask "did the monitored account emit this 429?", which only the
-  //     EMITTING session's own backend can answer. An ollama-backed worker talks to
-  //     the ollama endpoint, so its `rate_limit_event` reports ollama's window — it
-  //     must not flip an anthropic lockout, even though its tree is in-flow because
-  //     its conductor is Claude.
-  // Strictly narrower than `_inUsageWindowFlow`: a claude-backed session is always a
-  // member of its own root's tree, so this cannot admit a trip the root-scoped
-  // predicate would reject. The narrowing also refuses a TRUE trip, not just false
-  // ones: a custom backend that actually PROXIES the Anthropic endpoint gets a
-  // namespaced `backend:<id>` domain, so its own `rate_limit_event` can no longer
-  // trip the flow even in a mixed tree where a Claude ancestor previously admitted
-  // it. Accepted because a proxy row is indistinguishable from any other custom
-  // backend HERE: nothing at this site can tell which endpoint a launch template
-  // dials. The other backstops are real but CONDITIONAL — do not read them as
-  // cover. Identity-`claude` sessions' own events require such a session to exist,
-  // which a pure-proxy fleet has none of. The account-global poll requires BOTH
-  // the usage threshold to be ENABLED (strictly opt-in, `enabled:false` when
-  // unset — `getOverageThreshold`, and `UsageOverageMonitor._tick` bails on it)
-  // AND the proxy to drain the SAME account the poll watches (`getAccountUsage`
-  // reads one fixed `~/.claude/.credentials.json` OAuth token, and a proxy row
-  // often exists precisely to drain a different org). Default settings + an
-  // all-proxy fleet ⇒ nothing trips at all.
-  // The poll monitor passes inst=null (account-global) and is unaffected by either
-  // predicate.
+  // the two predicates. `_inUsageWindowFlow` (root-scoped) asks "must the stop
+  // halt this session?". HERE the question is "did the monitored account emit
+  // this 429?", which only the EMITTING session's own backend can answer: an
+  // ollama-backed worker's `rate_limit_event` reports ollama's window and must
+  // not flip an anthropic lockout, even under a Claude conductor.
+  // This is strictly narrower than `_inUsageWindowFlow`, and it also refuses a
+  // TRUE trip: a custom backend that PROXIES the Anthropic endpoint gets a
+  // `backend:<id>` domain, so its own events cannot trip the flow, even under a
+  // Claude conductor. Accepted, because nothing here can tell which endpoint a
+  // launch template dials. The other backstops are CONDITIONAL, not cover:
+  //   - an identity-`claude` session's events need such a session to exist;
+  //   - the account-global poll needs the usage threshold ENABLED (opt-in, off
+  //     when unset) AND the proxy draining the SAME account the poll reads
+  //     (`getAccountUsage` reads one OAuth token, and a proxy row often exists
+  //     to drain a different org).
+  // Default settings + an all-proxy fleet ⇒ nothing trips at all.
+  // The poll passes inst=null (account-global), so neither predicate affects it.
   if (inst && !isMonitoredDomain(usageDomainOfBackend(inst.backend))) return;
   if (this._overageActive) return;        // one-shot while active
   this._overageActive = true;
@@ -260,17 +217,9 @@ export function _routeOverageStop(this: InstanceManager, { resume, resetsAt }: {
   for (const conductor of inControlConductors.values()) {
     this._directOverageStop(conductor, { resume, resetsAt });
   }
-  // Pass 3: stop every other mid-turn instance — plain sessions, conducted
-  // workers (with or without an in-control conductor), and the Conduct
-  // orchestrator when it has no in-control workers (it tripped itself, or its
-  // workers were momentarily idle). Only Pass 2's conductors are skipped; their
-  // workers are NOT: the conductor is not asked to halt them, so they are stopped
-  // directly.
-  //
-  // ONE branch: a `.conduct` orchestrator is never `conducted`,
-  // so it is never a protected worker ⇒ `unarmed` is false for it ⇒ it takes
-  // exactly the arming the old conductor branch gave it, and `if (!unarmed)
-  // continue` skips the owner-marking that does not apply.
+  // Pass 3: stop every other mid-turn instance. Only Pass 2's conductors are
+  // skipped; their workers are NOT: the conductor is not asked to halt them, so
+  // they are stopped directly.
   for (const inst of live) {
     if (inControlConductors.has(inst.id)) continue;
     if (inst.status !== 'turn') continue;
@@ -305,16 +254,13 @@ export function _ownerConductor(this: InstanceManager, worker: Instance): Instan
   return this.byId.get(callerId) ?? null;
 }
 
-// The ONE stop path, for every session routing touches — mid-turn or idle.
-// NOTHING is sent here: the account is throttled, so a message into it is the
-// burn the stop exists to prevent. For stop-resume, mark the
-// instance so its resume arms. `armResume` defaults to `resume` and splits off
-// only for a conductor's own worker, which is stopped un-armed.
+// The ONE stop path, for every session routing touches, mid-turn or idle.
+// NOTHING is sent here (see `_routeOverageStop`). `armResume` defaults to
+// `resume` and splits off only for a conductor's own worker, stopped un-armed.
 //
 // The event carries `armResume`, NOT the routing mode:
-// web/src/conversation/format.ts renders `resume:true` as "Auto-resuming at ⟨time⟩", which for an un-armed worker names
-// a resume that will never happen — and contradicts its own null `autoResumeAt`
-// badge.
+// web/src/conversation/format.ts renders `resume:true` as "Auto-resuming at
+// ⟨time⟩", and an un-armed worker has no such resume.
 export function _directOverageStop(this: InstanceManager, inst: Instance, { resume, resetsAt, armResume = resume }: { resume: boolean; resetsAt: number | null; armResume?: boolean }): void {
   // Read BEFORE the interrupt — which is the SOFT tier and changes no status
   // synchronously, but reading first makes that independent of the tier.
@@ -343,29 +289,23 @@ export function _directOverageStop(this: InstanceManager, inst: Instance, { resu
   if (armResume && !midTurn) this._armResumeNow(inst, resetsAt);
 }
 
-// Sever the idle-wake graph around a session, and MARK every caller that loses a
-// wait — marked, not notified: the mark only reaches a caller that has a resume
-// prompt of its own to carry it, which an un-armed or plain-`stop` caller does
-// not. So each marked caller's sole driver — its immediate live conductor, else the
-// caller itself — is also ARMED when nothing else will arm it (`_armSeveredCaller`): an idle conductor
-// whose wake is cut has no stop and no turn→idle transition, and would otherwise
-// wait out the window with no resume.
-// The purge is bidirectional, so a third session waiting ON this one loses its
-// wait too and is marked as well.
+// Sever the idle-wake graph around a session (both directions, see
+// `severForOverageStop`) and MARK every caller that loses a wait. A mark is not a
+// notice: only a resume prompt of the caller's own carries it, which an un-armed
+// or plain-`stop` caller does not have. So `_armSeveredCaller` also arms the
+// caller's sole driver when nothing else will: an idle conductor whose wake is
+// cut has no stop and no turn→idle transition, and would wait out the window.
 //
-// Why sever at all: a wake is an `internal:true` prompt, which the overage queue
-// intercept deliberately does NOT hold, so it would start a fresh turn inside the
-// lockout. TWO callers, both of which need it for a different reason:
-//   - `_directOverageStop` — the stopped session's own turn_end must wake nobody,
-//     and nothing may later wake it (including via the heartbeat, well inside a
-//     five-hour window, on a target Pass 3 left running).
-//   - `_guardOverageTurnStart` — spawn ownership SURVIVES purge(): `ownersOf`
-//     re-adds the parent from `callerInstanceId` on every call, so a severed
-//     worker whose turn starts again re-arms its conductor's wake at
-//     `onTurnStart`. Without severing here, the guard's own interrupt then wakes
-//     that conductor with an `internal:true` stub — violating the
-//     no-prompt-into-a-throttled-account rule from inside the turn-start
-//     lockout guard.
+// Why sever: a wake is an `internal:true` prompt, which the overage queue
+// intercept does NOT hold, so it would start a turn inside the lockout. Both
+// callers need it:
+//   - `_directOverageStop`: the stopped session's turn_end must wake nobody, and
+//     nothing may wake it later (the heartbeat included, which fires well inside
+//     a five-hour window on a target Pass 3 left running).
+//   - `_guardOverageTurnStart`: spawn ownership SURVIVES purge() (`ownersOf`
+//     re-adds the parent from `callerInstanceId`), so a severed worker whose turn
+//     starts again re-arms its conductor's wake at `onTurnStart`, and the guard's
+//     own interrupt would then wake that conductor inside the lockout.
 export function _severOverageWakes(this: InstanceManager, inst: Instance): void {
   for (const callerId of this._idleHub.severForOverageStop(inst.id)) {
     const caller = this.byId.get(callerId);
@@ -378,21 +318,20 @@ export function _severOverageWakes(this: InstanceManager, inst: Instance): void 
 // Arm the SOLE DRIVER of a caller that just lost a wake to the overage sever,
 // idle-parked: the sever interrupted none of its own work.
 //
-// The driver resolves as routing's does (Pass 1/2): a conducted caller's IMMEDIATE
-// live owner (`_ownerConductor`, one hop — never further), else the caller itself.
-// A conducted caller with a live owner is therefore NEVER armed here, whatever order
-// the severs come in: arming it too would have its conductor's re-drive land
-// mid-turn on a session that just self-resumed. That holds a level up as well — a
-// severed sub-conductor arms its own owner, not itself. The driver is marked
-// `_overageDroppedCallbacks` so its resume tells it to re-check, rather than wait
-// on a wake nothing will send. The owner shares the caller's root tree, so the
-// flow check below holds for the driver too.
+// The driver is resolved as routing resolves it: a conducted caller's IMMEDIATE
+// live owner (`_ownerConductor`, one hop, never further), else the caller itself.
+// So a conducted caller with a live owner is NEVER armed here, whatever order the
+// severs come in: its conductor's re-drive would land mid-turn on a session that
+// just self-resumed. That holds a level up too: a severed sub-conductor arms its
+// own owner. The driver is marked `_overageDroppedCallbacks` so its resume tells
+// it to re-check rather than wait on a wake nothing will send.
 //
-// Gated on the lockout's mode flags plus tree membership, NOT `_overageGate().active`:
-// the gate's future-`resetsAt` rail would make this a no-op on a trip with no reset
-// time, where routing still arms (and arm() rechecks soon).
+// Gated on the lockout's mode flags and tree membership, NOT
+// `_overageGate().active`: its future-`resetsAt` rail would skip a trip with no
+// reset time, where routing still arms. The owner shares the caller's root tree,
+// so the flow check covers the driver.
 //
-// Every check runs BEFORE the arming writes — a stray `autoStoppedForOverage` with
+// Every check runs BEFORE the arming writes: a stray `autoStoppedForOverage` with
 // no deadline holds `_maybeReleaseOverageLock` forever.
 export function _armSeveredCaller(this: InstanceManager, caller: Instance): void {
   if (!this._overageActive || !this._overageResumeMode) return; // plain Stop, or released
@@ -423,16 +362,14 @@ export function _armSeveredCaller(this: InstanceManager, caller: Instance): void
   else this._armResumeNow(driver, this._overageResetsAt);
 }
 
-// Turn-start lockout guard. A turn that begins during an overage
-// stop-resume lockout is stopped rather than run against the throttled account —
-// wired at the turn-START seam rather than per send site, because the observed
-// defect was workers re-invoked by a path the enumerated sites did not cover.
-//
-// Every scope condition falls out of `_overageGate().active`, which is the single
-// owner of them: it ANDs `_overageActive`, `_overageResumeMode` (so plain `Stop` is
-// out), a FUTURE finite `resetsAt` (the safety rail), and the root-scoped
-// `_inUsageWindowFlow` (so a ROOT-exempt session is out — a non-Claude worker under
-// a Claude conductor is in, and this guard is its backstop).
+// Turn-start lockout guard: a turn that begins during an overage stop-resume
+// lockout is stopped. Wired at the turn-START seam, not per send site, because a
+// session can be re-invoked by a path no send site covers.
+// Every scope condition is owned by `_overageGate().active`
+// (src/instances/managerWiring.ts): lockout active, resume mode (so plain `Stop`
+// is out), a FUTURE finite `resetsAt`, and the root-scoped `_inUsageWindowFlow`
+// (a non-Claude worker under a Claude conductor is in, and this guard is its
+// backstop).
 export function _guardOverageTurnStart(this: InstanceManager, inst: Instance): void {
   if (!(inst._overageGate ? inst._overageGate().active : false)) return;
   // The auto-resume's own fire is the one turn that MUST run. Tested by FLAG, not
