@@ -88,12 +88,11 @@ export { clampBashTimeoutMs, bashProject, enumerateRemotes, bashSystem, systemTr
 
 // ---------- helpers ----------
 
-// The per-handler call context injected by the MCP server (src/mcp/server.ts).
-// `playbookGate` is the same gate the enforcement checkpoint uses, so the read
-// tools below see the one projection that actually governs — not a second fold.
-// Optional to match the style of its siblings; the transport always supplies it.
-// `limits` are the request format's caps (src/mcp/limits.ts). `format` is read
-// only where the two views are built differently (get_recent_messages).
+// The per-handler call context injected by the MCP server
+// (src/mcp/server.ts). `playbookGate` is the enforcement checkpoint's own
+// gate, so the read tools see the projection that actually governs. `limits`
+// are the request format's caps (src/mcp/limits.ts). `format` is read only
+// where the two views are built differently (get_recent_messages).
 export interface McpCtx {
   instances?: InstanceManagerLike | null;
   callerId?: string | null;
@@ -188,13 +187,9 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'awaitingUserSource',
 ];
 
-// The fields conductorRowView attaches on top of the shared projection:
-// `awaitingWake` from InstanceManager.list(), `playbook`/`stage` from
-// `playbookBinding`, `agentName` from `readAgentNames`.
-// Exported so the two tests that bind against the
-// full list_sessions key set — the doc-drift gate in
-// tests/mcp-conductor-view.test.mjs and the rendering gate in
-// tests/mcp-text-render.test.mjs — read one definition instead of two copies.
+// The fields conductorRowView adds to the shared projection. Exported so the
+// doc-drift gate (tests/mcp-conductor-view.test.mjs) and the rendering gate
+// (tests/mcp-text-render.test.mjs) read one definition.
 export const LIST_ONLY_KEYS = ['awaitingWake', 'playbook', 'stage', 'agentName'];
 
 function toConductorView(summary: InstanceSummary): Record<string, unknown> {
@@ -260,15 +255,12 @@ export async function listProjects(_args: McpArgs, { instances }: McpCtx) {
   return dualResult({ projects: enriched }, () => textResult(renderProjects(enriched)));
 }
 
-// Live-row order within a list_sessions group. Map insertion order (what list()
-// hands back) is creation order of the in-process Instance objects —
-// deterministic but incidental: it interleaves projects, and boot-restore
-// reshuffles it. This keeps a project's workers together and, within it, a
-// worktree's in spawn order, so an implementer and the reviewer spawned after it
-// on the same branch read as adjacent rows. createdAt never mutates, so `[n]`
-// numbering is stable across calls unless the fleet changed; sessionId is the
-// final tiebreak that makes the order total. No-worktree workers sort ahead of a
-// project's worktree workers ('' < any name).
+// Live-row order within a list_sessions group. Map insertion order (what
+// list() hands back) interleaves projects, and boot-restore reshuffles it.
+// This keeps a worktree's workers in spawn order, so an implementer and the
+// reviewer spawned after it read as adjacent rows. createdAt never mutates,
+// so `[n]` numbering is stable across calls unless the fleet changed;
+// sessionId makes the order total.
 export function compareInstanceRows(a: Record<string, unknown>, b: Record<string, unknown>): number {
   const s = (v: unknown) => (typeof v === 'string' ? v : '');
   const wt = (v: unknown) => (v && typeof v === 'object' ? s((v as Record<string, unknown>).worktreeName) : '');
@@ -279,19 +271,13 @@ export function compareInstanceRows(a: Record<string, unknown>, b: Record<string
     || s(a.sessionId).localeCompare(s(b.sessionId));
 }
 
-// Every cwd whose sessions belong to `project` — the project root plus each of
-// its worktrees. One scan target per entry.
-// The WorktreeMeta rides along: it already carries the branch, and looking the
-// metadata back up would enumerate worktrees (a `git worktree list` per project)
-// a second time.
+// Each target carries its WorktreeMeta so groupGit need not enumerate
+// worktrees (a `git worktree list` per project) a second time.
 async function sessionCwdsFor(p: { name: string; path: string; degraded?: string }) {
-  // A DEGRADED ROW CONTRIBUTES NO TARGET. Its record could not be parsed, so it
-  // carries an empty path and there is nothing to scan — and the placement read
-  // below is exactly the read that threw. The unfiltered scope deliberately
-  // includes these rows (the listing contract keeps them visible so they stay
-  // deletable), and this scan is fanned out through one Promise.all, so a throw
-  // here rejects the whole batch and one unparseable file takes down the fleet
-  // view for every other project.
+  // A DEGRADED ROW CONTRIBUTES NO TARGET. Its record could not be parsed, and
+  // the placement read below would throw on it. The unfiltered scope includes
+  // these rows (they stay listed so they can be deleted), and one throw in
+  // its Promise.all would take down the fleet view for every project.
   if (p.degraded) return [];
   const wts = await fsListWorktrees(p.name).catch(() => []);
   // ONE placement read per project, reused for its worktrees: they are all on
@@ -307,12 +293,10 @@ async function sessionCwdsFor(p: { name: string; path: string; degraded?: string
   ];
 }
 
-// Branch + divergence for a group header, so a reader can judge whether
-// resuming a session there is useful without a second list_worktrees call.
-// Best-effort: a non-repo or a detached HEAD yields a null branch rather than
-// failing the listing. ahead/behind is a WORKTREE fact here (vs the base branch
-// it will merge back into); a main checkout gets its branch only (why:
-// groupDivergence, src/mcp/readRenderers.ts).
+// Branch + divergence for a group header. Best-effort: never fails the
+// listing. ahead/behind is a worktree fact (against its base branch), so a
+// main checkout gets its branch only (why: groupDivergence,
+// src/mcp/readRenderers.ts).
 async function groupGit(system: System, dir: string, meta: WorktreeMeta | null) {
   if (meta) return { branch: meta.branch ?? null, mergeStatus: await getWorktreeMergeStatus(system, meta).catch(() => null) };
   const headRef = await runGit(system, dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null);
@@ -320,15 +304,11 @@ async function groupGit(system: System, dir: string, meta: WorktreeMeta | null) 
 }
 
 export async function listSessions(args: McpArgs, { instances, playbookGate }: McpCtx) {
-  // The filter is validated, not free-form: a typo'd name would otherwise render
-  // as an empty fleet, which reads as "everything finished". getProject is the
-  // check because it is the same one every project-addressing tool uses, and ''
-  // fails on its name regex rather than filtering to nothing.
-  //
-  // `.conduct` is the exception, and it is handled by NAME rather than by a
-  // directory probe: the dir is created lazily at first conductor spawn, and a
-  // conductor must be able to reach its own sessions either way. An absent dir
-  // just scans to nothing (the scan returns [] on ENOENT).
+  // A typo'd name is refused: it would otherwise render as an empty fleet,
+  // which reads as "everything finished". `.conduct` is matched by NAME
+  // rather than probed as a directory: the dir is created lazily at first
+  // conductor spawn, and a conductor must be able to reach its own sessions
+  // either way (an absent dir scans to nothing).
   const project = args?.project === undefined ? null : String(args.project ?? '');
   const worktreeArg = args?.worktree === undefined ? null : String(args.worktree ?? '');
   const includeArchived = args?.includeArchived === true;
@@ -362,20 +342,16 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
   // NOT built from `live` above: those rows carry PUBLIC ids, and the exclusion
   // set below is matched against transcript filenames (backing ids).
 
-  // Inactive rows come off disk, from the one function that already owns "which
-  // sessions exist for a cwd, and which of them are archived"
-  // (listSessionsForCwdWithCounts, whose row half is also behind
-  // GET /projects/:name/sessions).
-  // The unfiltered scope opts `.conduct` back in. Without it a conductor looking
-  // for its own prior session to resume — after a restart, a /clear, or a crash
-  // — gets every other project's stopped sessions and none of its own.
+  // The unfiltered scope opts `.conduct` back in: without it a conductor
+  // looking for its own prior session to resume (after a restart, a /clear or
+  // a crash) gets every other project's stopped sessions and none of its own.
   const scope = target ? [target] : await fsListProjects({ includeConduct: true });
   let targets = (await Promise.all(scope.map(sessionCwdsFor))).flat();
   if (worktreeArg !== null) {
-    // EXACT match on the registered key — there is one spelling per worktree.
-    // The project-root target carries `worktree: null`, so an unmatched name
-    // must filter to nothing rather than fall through to the root and report
-    // the project's own sessions as the worktree's.
+    // EXACT match on the registered key: there is one spelling per worktree.
+    // An unmatched name must never fall through to the project root
+    // (`worktree: null`) and report the project's own sessions as the
+    // worktree's.
     const all = targets;
     targets = targets.filter(t => t.worktree === worktreeArg);
     if (!targets.length) {
@@ -385,21 +361,19 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
   }
 
   const groups = await Promise.all(targets.map(async t => {
-    // One walk yields both the rows and the archived count. On a busy project
-    // archived outnumbers active ~25:1 and the per-transcript cost is the
-    // first-prompt read, which the walk skips for archived rows it is not
-    // listing — so the count for a `+N archived` line is effectively free.
+    // One walk yields both the rows and the archived count. The walk skips
+    // the per-transcript first-prompt read for archived rows it is not
+    // listing, so the count for a `+N archived` line is nearly free.
     const attached = instances ? instances.liveBackingIdsForPlace(t.place) : null;
     const { rows, archivedCount } = await listSessionsForCwdWithCounts(t.place, attached, { includeArchived })
       .catch(() => ({ rows: [], archivedCount: 0 }));
     const liveHere = live.filter(r => r.project === t.project
       && (r.worktree && typeof r.worktree === 'object'
         ? (r.worktree as Record<string, unknown>).worktreeName : null) === t.worktree);
-    // A group with nothing in it is dropped from an unfiltered listing before its
-    // branch/divergence is computed — that header exists to help judge a resume,
-    // and there is nothing here to resume. An explicitly named project always
-    // renders, so `project foo` with an empty fleet reads as empty rather than as
-    // a missing project.
+    // An unfiltered listing drops an empty group before computing its
+    // branch/divergence, since there is nothing to resume. An explicitly
+    // named project always renders, so an empty fleet does not read as a
+    // missing project.
     const empty = !liveHere.length && !rows.length && !archivedCount;
     if (empty && project === null) return null;
     // Same rule as the project listing, and it matters more here: the UNFILTERED
@@ -416,12 +390,9 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
       branch,
       mergeStatus,
       live: liveHere,
-      // Newest first: on a list of sessions nobody is working on, "which did I
-      // touch last" is the question. A stopped session has no createdAt on this
-      // surface, so the answer comes off its transcript — from the last
-      // timestamped record INSIDE it, not the file's mtime, which a mass
-      // subprocess exit rewrites for every session at once (see
-      // sessionActivity.ts).
+      // Newest first. `lastActivity` comes from the last timestamped record
+      // INSIDE the transcript rather than the file's mtime (why:
+      // src/sessionActivity.ts).
       inactive: [...rows]
         .sort((a, b) => b.lastActivity - a.lastActivity)
         .map(s => ({ ...s, ...playbookBinding(proj, s.sessionId) })),
@@ -542,10 +513,9 @@ export async function playbookState({ sessionId }: { sessionId?: string }, ctx: 
   };
 }
 
-// Every outgoing edge, each answered by DRY-RUNNING the same decide() the
-// enforcement checkpoint runs — never a second reading of the rules. An edge that
-// would be refused comes back with the gate's own code and reason, which is
-// exactly what the caller needs in order to satisfy it.
+// Each outgoing edge is answered by DRY-RUNNING the checkpoint's own
+// decide(), never a second reading of the rules, so a refused edge carries
+// the gate's code and reason.
 function nextMovesFor(
   { pb, worker, stage, proj, isLive }:
   { pb: Playbook; worker: string; stage: string; proj: Projection; isLive: (sessionId: string) => boolean },
@@ -650,12 +620,10 @@ export async function describeSession({ sessionId }: { sessionId?: string }, { i
       reason: `session ${sessionId} has a transcript under ${path.dirname(orphan)} but no registered project or worktree owns that directory, so there is no location to report — re-register that worktree and retry.` };
   }
   // Step 5 — nothing on disk, but the orchestrator may still be HOLDING this
-  // session: a persistent worker is retained in byId after it exits, and if its
-  // transcript never landed (or has since gone) steps 3 and 4 both come up
-  // empty. Answering SESSION_UNKNOWN there would deny a session the
-  // orchestrator is looking at. SESSION_NOT_LIVE is the existing code for
-  // "known, nothing running", shared with getInst/getInstOrDisk through
-  // notLiveRefusal so the wording a conductor acts on cannot drift.
+  // session: a persistent worker is retained in byId after it exits, and its
+  // transcript may never have landed or be gone. That is SESSION_NOT_LIVE,
+  // not SESSION_UNKNOWN; notLiveRefusal is shared with getInst/getInstOrDisk
+  // so the wording a conductor acts on cannot drift.
   const exit = instances?.exitCauseFor(sessionId) ?? null;
   if (instances?.anyForSession(sessionId) || exit) return notLiveRefusal(sessionId, { exit, hasTranscript: false });
   return { ok: false, code: 'SESSION_UNKNOWN', sessionId,
@@ -666,22 +634,20 @@ export async function describeSession({ sessionId }: { sessionId?: string }, { i
 // shape, not a UI event.
 type OmittedEvent = { _seq?: number; kind: UiEvent['kind']; omitted: true; chars: number };
 
-// Disk-backed event paging. RING-FIRST: pageInstanceEvents serves from the
-// in-memory ring and only reads the on-disk session transcript when the
-// requested window crosses trimmedBefore (i.e. asks for evicted history) —
-// reconciling disk + ring by _seq with no gap/dup at the seam. So ring
-// eviction is invisible to the caller: a fromSeq below trimmedBefore returns the
-// dropped range from disk instead of a silent gap.
+// Disk-backed event paging, ring first: pageInstanceEvents reads the
+// transcript only when the requested window crosses trimmedBefore,
+// reconciling disk + ring by _seq, so ring eviction is invisible to the
+// caller.
 // NOTE: a single turn larger than the ring cap can leave a mid-turn gap (the
 // archive's dense _seq space can't overlap the live ring); get_transcript
-// covers dropped PRIOR turns — for prose mid-giant-turn use get_recent_messages.
+// covers dropped PRIOR turns — for prose mid-giant-turn use
+// get_recent_messages.
 export async function getTranscript({ sessionId, fromSeq, limit = 200 }: { sessionId: string; fromSeq?: number; limit?: number }, { instances, limits = TEXT_LIMITS }: McpCtx) {
   const r = await getInstOrDisk(instances, sessionId);
   if ('soft' in r) return r.soft;
-  // fromSeq is this tool's own INCLUSIVE convention; the pager's `after`
-  // option is EXCLUSIVE (matches the REST `after=` cursor) — the two surfaces
-  // deliberately differ by name, so translate at this boundary rather than
-  // "unifying" them.
+  // `fromSeq` is INCLUSIVE; the pager's `after` is EXCLUSIVE (the REST
+  // `after=` cursor). The names differ on purpose: translate here, do not
+  // unify them.
   const after = fromSeq == null ? undefined : { after: fromSeq - 1 };
   // A retired session has no process and no ring: `status` is 'exited' (the
   // accurate member of isDeadStatus' pair, not an invented one) and `source`
@@ -724,14 +690,11 @@ export async function getTranscript({ sessionId, fromSeq, limit = 200 }: { sessi
     used += add;
   }
   const cut = events.length < page.events.length;
-  // The cursor comes from the last event that HAS a `_seq`, not from the last
-  // event: a page can END on a SYNTHETIC one — `task_completion` is spliced in
-  // after the TaskUpdate that completed a batch, `history_gap` at the archive
-  // seam — and both carry no `_seq` by design (see eventArchive.ts SeqEvent).
-  // Reading the array's tail blindly yields `undefined + 1` → NaN, which
-  // serializes as null and strands the poller with no way to continue. On a
-  // budget cut it is the last KEPT one, so the next poll resumes exactly at the
-  // first event this page dropped.
+  // The cursor comes from the last event that HAS a `_seq`: a page can END on
+  // a synthetic one (see SeqEvent in eventArchive.ts), and reading the tail
+  // blindly yields NaN, which serializes as null and strands the poller. On a
+  // budget cut it is the last KEPT one, so the next poll resumes at the first
+  // dropped event.
   let nextFrom = page.lastSeq + 1;
   let found = false;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -779,11 +742,10 @@ interface SpawnArgs {
   provenance?: Record<string, string>;
 }
 
-// Resolve a spawn's `model` name to the concrete {model, backend} pair plus the
-// tier/role it resolved THROUGH. Exported because it is the authority on which
-// model names are spawnable at all: tests/playbook-schema.test.mjs runs every
-// built-in playbook's `pin: {model}` through it, so a definition can never
-// ship pinning a model the product cannot resolve.
+// Resolves a spawn's `model` name to {model, backend} plus the tier/role it
+// resolved THROUGH. Exported as the authority on which model names are
+// spawnable (tests/playbook-schema.test.mjs runs the built-in playbooks'
+// `pin: {model}` through it).
 export function resolveSpawnModel(
   input: string | null | undefined,
   { resume, backend: pick }: { resume?: string | null; backend?: string | null } = {},
@@ -800,13 +762,10 @@ export function resolveSpawnModel(
   // Asserted only when the caller NAMED something that resolves to a backend,
   // mirroring `model`: a bare resume must not forward backend:'claude'.
   let backend: string | undefined = input ? CLAUDE_BACKEND_ID : undefined;
-  // Which tier/role the model was resolved THROUGH, forwarded to create() so its
-  // stored default effort applies when the caller passed no `effort`. Exactly one
-  // of the two is ever set (a name is a tier or a role, never both); a family
-  // alias / raw model id leaves both unset → the global default.
-  //
-  // No window/capacity is threaded from here: a binding is {backend, model},
-  // and create() resolves the one capacity that pair implies.
+  // The tier or role the model was resolved THROUGH, forwarded to create() so
+  // its stored default effort applies when the caller passed no `effort`. At
+  // most one is set; a family alias or raw model id sets neither → the global
+  // default.
   let tier: string | undefined;
   let role: string | undefined;
   // `backend` only picks among the backends serving a specific model id: a tier
@@ -863,11 +822,10 @@ export function resolveSpawnModel(
   return { model, backend, ...(tier ? { tier } : {}), ...(role ? { role } : {}) };
 }
 
-// Queued for the PostToolUse hook of a spawn_instance call (src/toolResultNudges.ts). The fact plus the
-// tool, nothing more, with the CALLER as the explicit subject — it arrives
-// right after the worker's view: this nudge is what prompts the naming, and
-// set_session_title's own description carries how to choose a title and when
-// to set it again.
+// Queued for the PostToolUse hook of a spawn_instance call
+// (src/toolResultNudges.ts). State only the fact and the tool, with the
+// CALLER as the explicit subject: it arrives right after the worker's view.
+// How to choose a title belongs in set_session_title's description.
 export const SELF_TITLE_NUDGE =
   'Your own session — the one that just called spawn_instance, not the worker it started — has no title yet. '
   + 'Name it with `set_session_title`, which always titles the calling session.';
@@ -934,24 +892,19 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
       // otherwise rather than ignoring them.
       baseWorktree: args.baseWorktree,
       name: args.name,
-      // No `persistent`: a fresh conductor worker is a normal session,
-      // archived on subprocess exit — the transcript is retained and stays
-      // resumable, it just leaves the default session list (only the sub-agent
-      // dir is dropped) — and its mode still defaults to plan, so workers plan
-      // before acting. On resume, create()'s store recovery
-      // (isPersistent(resume)) decides the session's kind, so a session the
-      // human made persistent stays persistent.
+      // No `persistent`: a fresh conductor worker is a normal session
+      // (archived on exit, transcript kept and resumable), and its mode still
+      // defaults to plan, so workers plan before acting. On resume,
+      // create()'s store recovery (isPersistent(resume)) decides, so a
+      // session the human made persistent stays persistent.
       debug: args.debug,
-      // Sessions spawned through the MCP tool are "conducted" sessions
-      // (the worker agents an orchestrator conducts). This is the ONLY
-      // place the marker is set — the browser UI / HTTP spawn path leaves
-      // it false.
+      // Marks a "conducted" session (a worker an orchestrator conducts). This
+      // is the ONLY place a session is first marked; the browser UI / HTTP
+      // spawn path leaves it false.
       conducted: true,
-      // Record which conductor spawned this worker so the frontend can
-      // show a live sub-agent panel scoped to that conductor's view.
-      // The field stays an instanceId (consumers: SubagentPanel in
-      // web/src/features/session/SessionPanels.tsx, conductedSubtreeOf — both
-      // match on instanceId), hence callerInst above.
+      // Which conductor spawned this worker, for the frontend's sub-agent
+      // panel. An instanceId, not a sessionId: SubagentPanel and
+      // conductedSubtreeOf match on instanceId.
       callerInstanceId: callerInst?.id ?? null,
       actor: callerId ? { type: 'conductor' as const, sessionId: callerId } : { type: 'system' as const },
     };
@@ -967,20 +920,18 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
           + `pass backend:"<id>" naming one of them. No worker was spawned.`,
       };
     }
-    // A resume id with no resumable conversation on disk (mistyped/bogus, or a
-    // marker-only crash stub) is soft-refused in this surface's `{ok:false, code}`
-    // shape rather than surfaced as a raw spawn error, so the conductor gets an
-    // actionable hint instead of a crashed worker.
+    // A resume id with no resumable conversation on disk (bogus, or a
+    // marker-only crash stub) is soft-refused, so the conductor gets an
+    // actionable hint.
     if (errCode(e) === 'SESSION_UNKNOWN') {
-      // `args.resume` — the caller's own SPELLING, echoed back untouched: a
-      // prefix the transport already resolved to the handle, or an exact id
-      // verbatim, which for a named segment is deliberately NOT the handle
-      // (src/mcp/server.ts leaves it so create() opens the transcript the caller
-      // named). Do not "correct" this to the rebound id: by here create() has
-      // rebound `resume` to the BACKING id, and surfacing that would hand a
-      // conductor a ~/.claude UUID it never held. The cwd rides as a property for
-      // exactly that reason (see the throw in src/instances.ts), and it is the
-      // half that distinguishes "wrong place" from "wrong id".
+      // Echo `args.resume`, the caller's own SPELLING: a prefix the transport
+      // already resolved to the handle, or an exact id verbatim, which for a
+      // named segment is deliberately NOT the handle (src/mcp/server.ts). Do
+      // not "correct" it to the rebound id: by here create() has rebound
+      // `resume` to the BACKING id, a ~/.claude UUID the conductor never
+      // held. `cwd` rides as a property for that reason (see the throw in
+      // src/instances.ts), and it distinguishes "wrong place" from "wrong
+      // id".
       const { cwd } = e as { cwd?: unknown };
       return {
         ok: false,
@@ -1007,14 +958,11 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
   return toConductorView(inst.summary());
 }
 
-// Remap a getInst-style soft refusal about the FORWARD SOURCE session into its
-// FORWARD_-prefixed sibling, carrying `forwardSessionId` and deliberately no
-// `sessionId` (why: SoftRefusal, src/mcp/sessionLookup.ts).
-//
-// FORWARD_SESSION_NOT_LIVE fires only when the source's transcript cannot be
-// reached — e.g. an orphaned transcript whose owning worktree is no longer
-// registered (getInstOrDisk's findOrphanedTranscript branch), a session held
-// without a backing id, or a CLI that exited before writing one.
+// Remaps a refusal about the FORWARD SOURCE session to its FORWARD_ sibling,
+// carrying `forwardSessionId` and deliberately no `sessionId` (why:
+// SoftRefusal, src/mcp/sessionLookup.ts). FORWARD_SESSION_NOT_LIVE means the
+// source's transcript cannot be reached, not merely that its process is gone
+// (see getInstOrDisk).
 function forwardSourceRefusal(soft: SoftRefusal, forwardSessionId: string): SoftRefusal {
   if (soft.code === 'SESSION_NOT_LIVE') {
     return {
@@ -1033,16 +981,14 @@ export async function sendPrompt(
     sessionId: string; text: string; idleTimeoutSeconds?: number;
     // The plugin whose backend wrote `text` (JSON-format schema only).
     plugin?: string;
-    // Unlike `stage`/`provenance` below, this handler consumes `forward`
-    // itself, so it IS destructured. `sessionId` is `unknown` here because the
-    // schema declares `forward` as a bare object — validateArgs does no
-    // nested-object validation (src/argValidation.ts), so a malformed
-    // `forward:{}` or `forward:{sessionId:123}` reaches the handler as-is and
-    // must be checked below.
+    // Consumed by this handler, unlike `stage`/`provenance`. `sessionId` is
+    // `unknown`: the schema declares `forward` as a bare object and
+    // validateArgs does no nested-object validation (src/argValidation.ts),
+    // so `forward:{}` or `forward:{sessionId:123}` arrives as-is and is
+    // checked below.
     forward?: { sessionId?: unknown };
-    // `stage`/`provenance` are playbook-policy inputs, consumed by
-    // src/mcp/playbookGate.ts before this handler runs. Declared (and
-    // deliberately not destructured) so the type matches the schema the router
+    // Playbook-policy inputs, consumed by src/mcp/playbookGate.ts before this
+    // handler runs; declared so the type matches the schema the router
     // validates against.
     stage?: string;
     provenance?: Record<string, string>;
@@ -1098,13 +1044,11 @@ export async function setMode({ sessionId, mode }: { sessionId: string; mode: st
   return { sessionId: inst.sessionId, mode: inst.mode };
 }
 
-// Shorten the heartbeat window on one of the caller's sessions. There is nothing
-// to register — the wake is armed by the target entering a turn (see
-// src/idleSubscriptions.ts) — so this only adjusts how often a still-running
-// turn reports in, and re-arms a heartbeat that is already running. Caller
-// identity comes from the MCP URL's /mcp/<sessionId> path (baked in at spawn
-// time by Instance.spawn). `armed` says whether a live heartbeat
-// was re-armed, i.e. whether the target is mid-turn right now.
+// Shorten the heartbeat window on one of the caller's sessions. There is
+// nothing to register — a target entering a turn arms the wake (see
+// src/idleSubscriptions.ts) — so this only adjusts how often a running turn
+// reports in. `armed` says whether a live heartbeat was re-armed, i.e.
+// whether the target is mid-turn right now.
 export async function setIdleTimeout({ sessionId, timeoutSeconds }: { sessionId: string; timeoutSeconds: number }, { instances, callerId }: McpCtx) {
   if (!instances) throw new Error('orchestrator has no InstanceManager');
   if (!callerId) {
@@ -1199,13 +1143,12 @@ export async function renewSession(
     }
     const r = await getInst(instances, callerId);
     if ('soft' in r) return r.soft;
-    // THE interlock, MCP side. A prune (or rewind) makes prompt()
-    // 409 — and this renewal's reseed IS a prompt(), so arming now would clear the
-    // context and then lose the summary. A fork does not block prompts
-    // (`blockedBy('renew')`), so it does not refuse a renewal either. MCP
-    // surfaces soft-refuse rather than throw. Re-arming a RENEWAL is deliberately
-    // still allowed: same instance, same mechanism, so arm() is idempotent and it
-    // is not an interleaving.
+    // THE interlock, MCP side. A prune (or rewind) makes prompt() 409, and
+    // this renewal's reseed IS a prompt(), so arming now would clear the
+    // context and then lose the summary. A fork blocks no prompt, so
+    // `blockedBy('renew')` lets it through. Re-arming a RENEWAL is
+    // deliberately still allowed: same instance and mechanism, arm() is
+    // idempotent.
     if (r.inst.transition.blockedBy('renew')) {
       return { ok: false, code: 'SESSION_ROTATING', sessionId: callerId,
         reason: 'a context prune is in progress on this session — retry once it completes, '
@@ -1238,15 +1181,15 @@ export async function renewSession(
     return { ok: false, code: 'SESSION_ROTATING', sessionId: inst.sessionId,
       reason: 'a context rotation is already in progress on that worker — retry once it completes.' };
   }
-  // A request needs a turn OF ITS OWN. Mid-turn, the prompt lands in a turn the
-  // worker did not open for it, and that turn's end would (a) expire the request as
-  // a DECLINE the worker never saw, (b) drop the followUp, and (c) spend the
-  // conductor's armed wake on unrelated work. `status` alone does not answer the
-  // question: an IDLE worker can still owe a re-invocation turn, or have its sends
-  // parked in the overage queue (where `prompt()` queues and opens no turn at all,
-  // so the conductor would be told a healthy worker "did NOT finish" on every
-  // heartbeat instead). Same predicate the controller defers the `/clear` on —
-  // shared, never copied.
+  // A request needs a turn OF ITS OWN. Sent mid-turn, it lands in a turn the
+  // worker did not open for it, and that turn's end would expire it as a
+  // DECLINE the worker never saw, drop the followUp and spend the conductor's
+  // armed wake on unrelated work. `status` alone is not enough: an IDLE
+  // worker can still owe a re-invocation turn, or have its sends parked in
+  // the overage queue, where `prompt()` opens no turn and the conductor would
+  // be told on every heartbeat that a healthy worker "did NOT finish".
+  // `renewalDeferredBy` is the predicate the controller defers the `/clear`
+  // on — shared, never copied.
   const busy = inst.status !== 'idle' ? inst.status : renewalDeferredBy(inst);
   if (busy) {
     // The remedy must not say "wait for idle": every `renewalDeferredBy` state
@@ -1322,10 +1265,9 @@ export async function pruneSession(
   const res = await inst.pruneSession({ keepLatestTurns, pruneThinking, inputMode });
   const turnCount = res.turnCount as number;
   const cut = res.cutTurnIndex as number;
-  // `oldSessionId`/`newSessionId` are deliberately dropped: they are BACKING ids,
-  // and no conductor-facing payload emits an internal id. keptTurns/prunedTurns
-  // are the "what did it actually do" signal, and the only legible report of a
-  // clamped keepLatestTurns.
+  // `oldSessionId`/`newSessionId` are dropped on purpose: they are BACKING
+  // ids, which no conductor-facing payload emits. keptTurns/prunedTurns are
+  // the only legible report of a clamped keepLatestTurns.
   return {
     ok: true,
     sessionId: inst.sessionId,
@@ -1549,19 +1491,16 @@ async function landingRenewNudge(
 
 export async function deleteWorktree({ project, worktree, force = false }: { project: string; worktree: string; force?: boolean }, ctx: McpCtx) {
   const { instances } = ctx;
-  // Resolve ONCE, up front, and thread the canonical name through every
-  // consumer below: idsForWorktree and listDependentWorktrees are exact
-  // in-memory compares, so a bare slug would silently see no attached
-  // instances and no dependents — skipping both guards, and under force
-  // yanking the directory out from under live workers. Reused for the dirty
-  // check further down, so this is one resolution, not two.
+  // Resolve ONCE and pass the canonical name to every consumer below:
+  // idsForWorktree and listDependentWorktrees compare names exactly, so a
+  // bare slug would silently skip both guards, and under force pull the
+  // directory out from under live workers.
   const wt = await getWorktree(project, worktree);
-  // The user's lock refuses an agent's delete, and it is the ONE refusal here
-  // that force does not override: it precedes the attached-instance check and
-  // the whole `!force` block, so force reaches neither the kill nor
-  // removeWorktree. removeWorktree itself stays lock-agnostic — it is also the
-  // human's REST delete, which the lock deliberately leaves alone. An unknown
-  // name falls through to removeWorktree's 404.
+  // The user's lock refuses an agent's delete and force does not override it,
+  // so this precedes the kill and the `!force` block. removeWorktree stays
+  // lock-agnostic: it is also the human's REST delete, which the lock
+  // deliberately leaves alone. An unknown name falls through to
+  // removeWorktree's 404.
   if (wt?.locked === true) return worktreeLockedRefusal(wt, 'deleting');
   const wtName = wt?.worktreeName ?? worktree;
   let running: InstanceLike[] = [];
@@ -1637,11 +1576,10 @@ export async function syncWorktree({ project, worktree }: { project: string; wor
 }
 
 export async function mergeWorktree({ project, worktree, allowDirty }: { project: string; worktree: string; allowDirty?: boolean }) {
-  // The canonical-name lookup is store-derived — listWorktrees degrades an
-  // unreachable system to an unfiltered listing — so it never raises a system
-  // refusal: an unregistered name 404s listing the real worktrees whatever the
-  // system's state, and an unreachable system on a registered one is converted
-  // to SYSTEM_UNREACHABLE by mergeWorktreeIntoParent below.
+  // requireWorktree never raises a system refusal (listWorktrees degrades an
+  // unreachable system to an unfiltered listing): an unknown name still 404s
+  // listing the worktrees, and a known name on an unreachable system becomes
+  // SYSTEM_UNREACHABLE in mergeWorktreeIntoParent below.
   const wt = await requireWorktree(project, worktree);
   // The behind-guard lives inside mergeWorktreeIntoParent (shared with the
   // REST route); map its typed refusal to this surface's exact wording.
@@ -1657,11 +1595,9 @@ export async function mergeWorktree({ project, worktree, allowDirty }: { project
 }
 
 // ---------- workspaces ----------
-// Workspaces are sidebar-organisation primitives — registered names plus
-// a `workspace` field per project. The registry persists independently
-// of membership so an empty workspace still shows up. These tools mirror
-// the REST endpoints in src/routes/projects.ts and src/routes/workspaces.ts so a
-// conductor can set up its own organisation alongside the human.
+// Workspace names are registered independently of project membership, so an
+// empty one still shows. REST twins: src/routes/projects.ts,
+// src/routes/workspaces.ts.
 
 export async function listWorkspaces() {
   const rows = await summarizeWorkspaces();
@@ -1690,13 +1626,11 @@ export async function setProjectWorkspace({ project, workspace }: { project: str
   return { project, workspace: result.workspace };
 }
 
-// Change which TARGET of its system a project is on, or clear it back to the
-// provider's own default with remoteId:null (or "").
-//
-// The twin of the REST PUT, calling the same setProjectRemote — which is where
-// the guard lives, so neither surface can be built without it. `instances` is
-// the manager this module already holds for kill_instance/spawn_instance, and
-// supplying it is this caller's half of that guard's contract.
+// Change which TARGET of its system a project is on; remoteId null or ""
+// clears it to the provider's own default.
+// The guard lives in the shared setProjectRemote (projects.ts), so neither
+// this nor the REST PUT can skip it; passing `liveInstanceIds` is this
+// caller's half of its contract.
 export async function setProjectRemote(
   { project, remoteId }: { project: string; remoteId?: string | null },
   { instances }: McpCtx,
@@ -1727,11 +1661,9 @@ function warnDegradedComposition(op: 'createProject' | 'adoptProject', name: str
   console.warn(`${op}: project '${name}' composed over a DEGRADED convention catalog — a plugin's project conventions may be missing from its CONVENTIONS.md marker, and no later regeneration adds them back; a one-time scaffold directive may not have been emitted at all, and nothing reissues one`);
 }
 
-// The placement triple and the two convention fields are typed `unknown`,
-// matching `fsCreateProject` and `placementDisclosure`: both surfaces take
-// these straight off a request body (`POST /api/projects` delegates here), and
-// `validatePlacementInput` and `creationSelection` are what narrow them — a
-// `string | undefined` here would be a claim neither caller can make.
+// The placement and convention fields are `unknown`: both surfaces take them
+// straight off a request body (`POST /api/projects` delegates here), and
+// `validatePlacementInput` and `creationSelection` do the narrowing.
 export async function createProject({ name, conventions, noProjectConventions, system, remoteId, systemPath }: {
   name: string; conventions?: unknown; noProjectConventions?: unknown; system?: unknown; remoteId?: unknown; systemPath?: unknown;
 }, { capabilities = hostPlatform.capabilities }: { capabilities?: PlatformCapabilities } = {}) {
@@ -1750,11 +1682,10 @@ export async function createProject({ name, conventions, noProjectConventions, s
   return { ...created, ...(scaffold ? { scaffold } : {}) };
 }
 
-// Same shape as createProject: the selection and the scaffold are checked and
-// composed here, before anything is registered, so both surfaces (the MCP tool
-// and POST /api/projects/external) share one implementation. A bad selection is
-// a SOFT refusal, like every other adopt refusal; the scaffold rides on `ok:true`
-// only and is never persisted.
+// Like createProject, the selection and scaffold are checked and composed
+// before anything is registered, and POST /api/projects/external shares this.
+// A bad selection is a SOFT refusal, like every other adopt refusal; the
+// scaffold rides on `ok:true` only and is never persisted.
 export async function adoptProject({ name, path: targetPath, system, remoteId, onStaleRecord, conventions, noProjectConventions }: {
   name: unknown; path: unknown; system?: unknown; remoteId?: unknown; onStaleRecord?: unknown; conventions?: unknown; noProjectConventions?: unknown;
 }, { capabilities = hostPlatform.capabilities }: { capabilities?: PlatformCapabilities } = {}) {
@@ -1818,18 +1749,13 @@ function isTextBearing(m: ReconMessage): boolean {
   return m.text.length > 0 || !!m.narration || hasPlanOrQuestions(m);
 }
 
-// Boundary line prefixed into each get_recent_messages body when more than one
-// message is returned, so consecutive raw text blocks (content[k+1]) never
-// visually run together. Presentation-only — meta's textChars/index already
-// describe the raw prose.
+// Prefixed to each body when get_recent_messages returns more than one
+// message, so consecutive raw text blocks do not visually run together.
 function messageBoundaryHeader(index: number, total: number, msgId: string, textChars: number): string {
   return `--- message ${index + 1}/${total} · ${msgId} · ${textChars} chars ---`;
 }
 
-// Render an AskUserQuestion payload into the get_recent_messages body, index-
-// numbered so a reader can answer_question by index. answer_question re-derives
-// the array from the ring alone (see its handler); this is a readable rendering
-// of that same shape.
+// Index-numbered so a reader can answer_question by index.
 function renderQuestions(questions: Question[]): string {
   const lines = ['--- questions ---'];
   questions.forEach((q, i) => {
@@ -1842,13 +1768,10 @@ function renderQuestions(questions: Question[]): string {
   return lines.join('\n');
 }
 
-// Assemble a message's body from its prose/narration/plan/questions segments,
-// ordered by the arrival-order seq messageReconstruction.ts records (textSeq/
-// narrationSeq/planSeq/questionsSeq) — NOT hardcoded prose-then-plan — so the
-// body reflects the order those blocks actually occurred in the turn. A segment
-// missing its seq (shouldn't happen) sorts last rather than throwing. Narration
-// rides under its own `--- narration ---` header so a reader never takes the
-// worker's progress note for its answer.
+// Segments are ordered by the arrival-order seq messageReconstruction.ts
+// records, NOT hardcoded prose-then-plan; one missing its seq sorts last.
+// Narration gets its own header so a reader never takes the worker's progress
+// note for its answer.
 function renderMessageBody(m: ReconMessage, cappedText: string, questionsText?: string, narrationText?: string): string {
   const segments: Array<{ pos: number; text: string }> = [];
   if (cappedText) segments.push({ pos: m.textSeq ?? Infinity, text: cappedText });
@@ -1864,13 +1787,10 @@ function renderMessageBody(m: ReconMessage, cappedText: string, questionsText?: 
   return segments.map(s => s.text).join('\n');
 }
 
-// The forward size cap (MSG_TEXT_CAP, same as get_recent_messages) still
-// applies to each message's prose. Where it bites, splice an honest marker
-// into that message's prose before rendering: the receiving worker — not the
-// conductor, which has no lever to raise the cap or re-forward differently —
-// is the party who needs to know, and the marker must say whether a recovery
-// route exists (the plan file, when one backs the plan) without implying the
-// path recovers the cut prose itself.
+// Spliced into a forwarded message's prose where MSG_TEXT_CAP cuts it. It is
+// for the receiving worker (the conductor has no lever to raise the cap or
+// re-forward differently), so it must say whether a recovery route exists
+// (the plan file) without implying the path recovers the cut prose.
 function forwardTruncationMarker(planPath: string | undefined): string {
   return planPath
     ? '--- [truncated: this message\'s prose exceeded the forward size cap and was cut here. The plan ' +
@@ -1880,12 +1800,9 @@ function forwardTruncationMarker(planPath: string | undefined): string {
       'remainder is not recoverable from your side — ask the orchestrator rather than inferring it.] ---';
 }
 
-// Compose a send_prompt({forward}) prompt. The frame layout (header, footer,
-// boundary lines, blank-line joins) is owned by shared/forwardFrame.ts, which
-// the conversation view parses back to render the forward bubble; this
-// function only renders the per-message bodies. They reuse renderMessageBody
-// — the SAME renderer get_recent_messages uses — so a forwarded plan/questions
-// body is never forked or re-derived.
+// shared/forwardFrame.ts owns the frame layout, which the conversation view
+// parses back into the forward bubble; this only renders the bodies, with
+// get_recent_messages' own renderMessageBody.
 function renderForwardFrame(messages: ReconMessage[], guidingText: string): string {
   const bodies = messages.map(m => {
     const capped = capText(m.text ?? '', MSG_TEXT_CAP);
@@ -1897,15 +1814,10 @@ function renderForwardFrame(messages: ReconMessage[], guidingText: string): stri
   return buildForwardFrame({ messages: bodies, instruction: guidingText });
 }
 
-// get_recent_messages. Its payload, narration, default-call bonding and result
-// budget: docs/protocol/mcp-results.md.
-//
-// A turn can split its prose from its ExitPlanMode/AskUserQuestion call, because
-// the CLI starts a fresh message after the tool_result denial. So the selection
-// is bonded (bondTrailingTurn), but only when `count` was omitted, not merely
-// passed as 1. The result-budget fit below belongs to this path alone:
-// send_prompt's forward and the idle-wake fold are not MCP results and keep the
-// plain selection and caps.
+// get_recent_messages. Payload, narration, default-call bonding and result
+// budget: docs/protocol/mcp-results.md. Bonding exists because the CLI starts
+// a fresh message after the ExitPlanMode/AskUserQuestion tool_result denial,
+// which can split a turn's prose from that call.
 export async function getRecentMessages(args: McpArgs, ctx: McpCtx) {
   const a = args as { sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean };
   const sel = await selectRecentMessages(a, ctx);
@@ -1952,12 +1864,10 @@ export async function getRecentMessages(args: McpArgs, ctx: McpCtx) {
   return textPayload(r.meta, r.bodies);
 }
 
-// The selection half of get_recent_messages (resolve, reconstruct, bond; no
-// rendering), split out so send_prompt's `forward` reuses the exact same default
-// selection. It resolves through getInstOrDisk, so a retired session is served
-// from its transcript, on a forward too. What governs a forward source is not
-// liveness but the playbook gate, which checks it against its own stage from the
-// playbook projection (checkForwardSource, ../playbooks.ts).
+// The selection half of get_recent_messages, shared with send_prompt's
+// `forward`. A retired session is served from its transcript, on a forward
+// too: what governs a forward source is not liveness but the playbook gate
+// (checkForwardSource, ../playbooks.ts).
 async function selectRecentMessages(
   { sessionId, count, includeToolCalls = false, includeThinking = false }: {
     sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean;
@@ -1971,13 +1881,11 @@ async function selectRecentMessages(
   source: string;
   omittedToolOnly: number;
   requested: number;
-  // Is there a PROCESS behind this selection? Not the same question as
-  // `source`, which says where the bytes came from — a live worker whose ring
-  // evicted the range also reports source:'disk'. Callers that phrase a result
-  // in terms of what the worker will do next ("still working", "wait for its
-  // next turn_end", "the agent is active") must branch on THIS: a retired
-  // session will never act again, and telling a conductor to wait on one
-  // stalls it forever.
+  // Is there a PROCESS behind this selection? Not what `source` says: a live
+  // worker whose ring evicted the range also reports 'disk'. Anything phrased
+  // around what the worker will do next ("still working", "wait for its next
+  // turn_end") must branch on THIS: telling a conductor to wait on a retired
+  // session stalls it forever.
   live: boolean;
 } | { soft: SoftRefusal }> {
   const r = await getInstOrDisk(instances, sessionId);
@@ -2031,10 +1939,9 @@ async function selectRecentMessages(
   };
 }
 
-// Core of get_recent_messages, split out so the idle-wake callback can fold the
-// SAME content a default get_recent_messages call returns into its stub without
-// re-deriving the selection/bonding logic. `getRecentMessages` wraps this in a
-// textPayload; the wake path flattens it (see src/toolContent.ts flattenPayload).
+// get_recent_messages without its result-budget fit, for the idle-wake
+// callback to fold the same selection into its stub (flattened by
+// flattenPayload, src/toolContent.ts).
 export async function buildRecentMessages({ sessionId, count, includeToolCalls = false, includeThinking = false }: {
   sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean;
 }, ctx: McpCtx): Promise<{ meta: Record<string, unknown>; bodies: string[] } | { soft: SoftRefusal }> {
@@ -2058,13 +1965,10 @@ function renderRecentMessages(
   const textCap = stringCap ?? limits.msgTextCap ?? Infinity;
   const argCap = limits.toolArgValueCap ?? Infinity;
 
-  // Multi-block: the metadata block describes each message; one raw text block per
-  // message carries its rendered body, in order — block k+1 ↔ messages[k]. meta
-  // stays untouched by the boundary line (messageBoundaryHeader): textChars/index/etc.
-  // always describe the raw prose, not the decorated body. plan/questions CONTENT
-  // lives only in the body — meta carries just presence markers (hasPlan/
-  // questionCount) so a caller scanning metadata across a multi-message result
-  // can spot which index to read without opening every body.
+  // One raw text block per message, in order: block k+1 ↔ messages[k]. meta
+  // always describes the raw prose, not the body with its boundary line.
+  // plan/questions CONTENT lives only in the body; meta carries presence
+  // markers (hasPlan/questionCount) so a caller can spot which index to read.
   const bodies: string[] = [];
   const total = messages.length;
   const metaMessages = messages.map((m, index) => {
@@ -2109,10 +2013,9 @@ function renderRecentMessages(
     // On the disk path nothing is retained in memory, and this says so.
     retained: { firstSeq: trimmedBefore, lastSeq, trimmed: trimmedBefore > 0 },
   };
-  // Never a bare ambiguous result: when we couldn't fill the request, say why.
-  // Every branch here is phrased for the session's ACTUAL state: on a retired
-  // read there is no agent to be active and nothing more will arrive, so the
-  // live wordings ("the agent is active", "...yet") would send a conductor off
+  // Never a bare ambiguous result: when we couldn't fill the request, say
+  // why, in words true of the session's ACTUAL state. Live wordings ("the
+  // agent is active", "...yet") on a retired read would send a conductor off
   // to wait on a worker that cannot act again.
   if (messages.length < n) {
     if (omittedToolOnly > 0) {
