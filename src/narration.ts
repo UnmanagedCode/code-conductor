@@ -2,7 +2,7 @@
 // `thinking` block with text straight after a redacted (empty-text) one. This
 // is the ONE classification rule, applied by the live parser (src/parser.ts),
 // transcript replay (src/transcript.ts) and get_recent_messages' reconstruction
-// (src/mcp/messageReconstruction.ts), so all three agree.
+// (src/reconstructMessages.ts), so all three agree.
 //
 // It relies on Claude's current block ordering and takes nothing else: no
 // signature, no token estimate, no model or backend. A model whose thinking is

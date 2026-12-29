@@ -6,7 +6,7 @@
 // Nothing here ends the session: the caller maps the outcome and decides.
 
 import { IDLE_DRAIN_SETTLE_MS } from './idleSubscriptions.ts';
-import { reconstructMessages } from './mcp/messageReconstruction.ts';
+import { reconstructMessages } from './reconstructMessages.ts';
 import { schemaRetryPrompt } from './headless/fragment.ts';
 import { capSchemaErrors, checkStructuredOutput, type StructuredOutput } from './headless/structured.ts';
 import type { InstanceLike, InstanceManagerLike, InstanceSummary } from './instanceTypes.ts';

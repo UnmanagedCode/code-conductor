@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Parser } from '../src/parser.ts';
 import { loadPersistedTranscript, replayPersistedLine } from '../src/transcript.ts';
-import { reconstructMessages } from '../src/mcp/messageReconstruction.ts';
+import { reconstructMessages } from '../src/reconstructMessages.ts';
 import { stampArchiveEvents } from '../src/eventArchive.ts';
 import { EventLog } from '../src/instances.ts';
 import { isNarration } from '../src/narration.ts';
