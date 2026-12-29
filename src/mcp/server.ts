@@ -356,13 +356,13 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
   const v = validateArgs(tool.inputSchema, args, name);
   if (v) return { kind: 'fault', code: 'ARGS_INVALID', reason: v, tool };
   // sessionId prefix resolution — the single, uniform chokepoint for every
-  // worker-addressing tool. Accept any unambiguous prefix of a sessionId in
-  // place of the full 36-char UUID, resolved to the canonical full id before
-  // the handler touches the registry. Non-destructive: only rewrites on a
-  // confident prefix→full resolution; exact ids and no-matches pass through
-  // unchanged so the handler's existing SESSION_NOT_LIVE / SESSION_UNKNOWN /
-  // on-disk lookup paths still run. The only new outcome is SESSION_AMBIGUOUS,
-  // serialized exactly like a handler soft-refusal (no isError).
+  // worker-addressing tool. Accept any unambiguous prefix of a sessionId,
+  // resolved to the canonical public id before the handler touches the registry.
+  // Non-destructive: only rewrites on a confident resolution (of a prefix, or of
+  // an exact segment id); exact public ids and no-matches pass through unchanged
+  // so the handler's existing SESSION_NOT_LIVE / SESSION_UNKNOWN / on-disk lookup
+  // paths still run. The only new outcome is SESSION_AMBIGUOUS, serialized
+  // exactly like a handler soft-refusal (no isError).
   if (ctx.instances?.resolveSessionRef
       && hasSchemaProperty(tool.inputSchema, 'sessionId')
       && isRecord(args)
