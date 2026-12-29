@@ -1,40 +1,29 @@
 // ENUMERATING A SESSION'S PROCESSES BY SOMETHING THEY CARRY.
 //
-// THE PRINCIPLE THIS MODULE EXISTS TO SERVE: a teardown's "clean" verdict must
-// be established from NAMESPACE MEMBERSHIP, not from the recorded pid set. The
-// recorded set is what the bootstrap happened to write down; the namespace is
-// what is actually there. Three separate defects on this ticket were the same
-// flaw wearing different clothes — a leaked anchor whose record had been
-// deleted, an intent-only teardown that signalled nobody, and a live worker
-// child holding mounts open that no recorded pid named. Anything cc cannot
-// enumerate is a WEDGE, not a pass.
+// A teardown's "clean" verdict must be established from NAMESPACE MEMBERSHIP,
+// not from the recorded pid set: the recorded set is what the bootstrap
+// happened to write down, the namespace is what is actually there. Anything cc
+// cannot enumerate is a WEDGE, not a pass.
 //
-// TWO IDENTITIES, BOTH CARRIED BY THE PROCESS, NEITHER A NAME OR A PATTERN:
-//   * `/proc/<pid>/ns/mnt` — the mount namespace itself, compared against the
-//     `nsMntId` the bootstrap recorded. This is membership by definition, and
-//     it sees processes no record names (a Bash forwarder's children, say).
-//   * `CC_FUSE_INSTANCE_ID` / `CC_FUSE_RUNDIR` in `/proc/<pid>/environ`, put
-//     there by `execve` before the bootstrap forked anything, so they are in
-//     the exec image of everything it starts. This is the only handle left
-//     when a record is gone or was never written.
-// There is no match on comm, on cmdline, or on any name or pattern anywhere:
-// a generic needle like `sleep infinity` is exactly what a pattern kill reaches
-// beyond this run directory — up to the host's own init — which is why there
-// is none.
+// TWO IDENTITIES, BOTH CARRIED BY THE PROCESS:
+//   * `/proc/<pid>/ns/mnt`, compared against the `nsMntId` the bootstrap
+//     recorded. It sees processes no record names.
+//   * `CC_FUSE_INSTANCE_ID` / `CC_FUSE_RUNDIR` in `/proc/<pid>/environ`,
+//     inherited by everything the bootstrap starts. This is the only handle
+//     left when a record is gone or was never written.
+// Never match on comm, cmdline, or any name or pattern: a needle like
+// `sleep infinity` reaches processes far beyond this run directory.
 //
-// WHY TWO UID PASSES. `/proc/<pid>/ns/*` and `/proc/<pid>/environ` are both
-// governed by `ptrace_may_access`, which on a host without `CAP_SYS_PTRACE`
-// (this container: not even in the bounding set) grants access only when the
-// caller's uid equals the target's. So cc as itself sees the worker and its
-// children (uid 1000), and cc through `sudo` sees the bootstrap and the anchor
-// (uid 0) — and neither sees the other's. Both passes run and their results are
-// unioned by pid. The union daemon is invisible to both, because `setfsuid`
-// makes it non-dumpable; the record is the only handle on it, which is why the
-// record's ordering guarantee is the primary mechanism and this is the check.
+// TWO UID PASSES, unioned by pid. Without `CAP_SYS_PTRACE` both files are
+// readable only on a uid match, so cc as itself sees the worker and its
+// children, and cc through `sudo` sees the bootstrap and the anchor. The union
+// daemon is invisible to both (`setfsuid` makes it non-dumpable), so the record
+// is the only handle on it: the record's ordering guarantee is the primary
+// mechanism and this is the check. See `docs/components/fuse.md` → "The `/proc`
+// enumeration and the record-independent backstop".
 //
-// IT FAILS CLOSED, and the failure is REPORTED rather than swallowed: a scan
-// that could not run yields `ok: false`, and a caller that cannot enumerate
-// must treat the namespace as non-empty.
+// IT FAILS CLOSED: a scan that could not run yields `ok: false`, and a caller
+// that cannot enumerate must treat the namespace as non-empty.
 
 import { execFile } from 'node:child_process';
 import { parseProcStat } from './driver.ts';
