@@ -24,6 +24,9 @@
 //   3. `tool_result.content` stays a STRING — EXCEPT for pruned Read/Write
 //      results, which deliberately become a content-block array. Normalizing
 //      that back would look like a cleanup: see PRUNE_STUB_AS_BLOCKS.
+//
+// Independent of that cache:
+//
 //   4. No entry and no block is EVER removed — only block content is replaced.
 //      Because nothing is removed, the `parentUuid` chain never needs relinking
 //      and the tool_use/tool_result pairing invariant (every tool_use answered,
@@ -563,7 +566,8 @@ function unmeasurableBlock(block: PruneBlock | null | undefined): boolean {
 // next call's: the prompt grew by exactly the content appended in between, so
 // its measured growth is the next prompt minus this one, and its estimate is
 // blockTokens over its in-context user/assistant content (attachments are not
-// estimated).
+// estimated). A step whose prompt did not grow is skipped: a pruned copy keeps
+// its pre-prune usage, so the first call after a prune can report a smaller one.
 function usageCalibration(records: PruneRecord[]): { factor: number; steps: number; calibrated: boolean } {
   let prevPrompt: number | null = null;
   let prevId: unknown;

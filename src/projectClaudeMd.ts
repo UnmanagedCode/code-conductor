@@ -45,6 +45,10 @@ const PROJECT_HEADING = '# Project conventions';
 // project's placement, and it must arrive through the channel that already
 // reaches a worker on it: this file.
 //
+// Keep the first sentence: it tells a worker before its first command that the
+// tree and `Bash` are on a system other than cc's host. A refusal or the
+// discarded-`cd` notice says so only after a call.
+//
 // The CLI runs chrooted at `${system.path}`, so there is one spelling of one
 // file for both its file tools and the shell. Do not add a prohibition on using
 // that path, which would forbid the only path that works, or a claim about where
@@ -58,8 +62,8 @@ const PROJECT_HEADING = '# Project conventions';
 // volunteers" rule, conventions/workspace/system-prompt-docs.md): that a
 // command starts at the project root (cc's notice on a discarded `cd`,
 // src/systems/toolRedirect.ts), that `Glob`/`Grep` are gone (the tool
-// registry), that a write outside the project tree is refused (the refusal), or
-// that a write-back failed (the note on the tool result).
+// registry), that a file tool reaches the system only under the mirror root (the
+// refusal), or that a write-back failed (the note on the tool result).
 function systemDisclosure(system: { id: string; path: string }): string {
   return `# System\n\n`
     + `This project's tree is at \`${system.path}\` on system \`${system.id}\`, where \`Bash\` commands run. `
@@ -298,11 +302,12 @@ async function writeUnlocked(
   // cc writes INSIDE a project tree here, so read and write through the
   // project's system, never with a bare fs call.
   //
-  // resolveProjectDir, NOT resolveSystem: this needs a PATH as much as a handle.
-  // A record naming a reachable system with no `systemPath` resolves its system
-  // but has no tree, and composing against its empty path would write to a bare
-  // filename wherever the provider runs and report success. resolveProjectDir
-  // refuses instead.
+  // resolveProjectDir, NOT resolveSystem: this needs a PATH as much as a handle,
+  // and it takes both from one record read. Do not use the listing row's path:
+  // it is empty when cc cannot read the record, and composes to a bare filename,
+  // which a System refuses (requireAbsolute, src/systems/system.ts).
+  // readProjectRecord (src/projectRecord.ts) is what refuses a record with no
+  // path.
   const resolved = await resolveProjectDir(projectName);
   if (!resolved) return { skipped: 'no-project' };
   const { path: projPath, system } = resolved;
