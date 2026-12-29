@@ -1414,7 +1414,8 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         fmt('OUTPUT: a compact-JSON metadata block (content[0]) {exitCode, timedOut, truncated, durationMs, ' +
           'resultKind?, resultChars?, logsTruncated?, error?} PLUS two raw, un-escaped text blocks: content[1] the result ' +
           '(empty when nothing was returned), content[2] the logs.',
-        '`result` is the result text (null when nothing was returned) and `logs` the console output.'),
+        '`result` is the result text (null when nothing was returned) and `logs` the console output.') +
+        ' In the background the call itself answers only {runId, background, timeoutMs, note}.',
       inputSchema: {
         type: 'object',
         properties: {

@@ -1418,7 +1418,8 @@ test('a restart goes ahead past background programs, ends their process groups a
   }
 });
 
-// Invariant: a report the drain holds back is lost with the stop, so its caller is told.
+// Invariant: a report the drain holds back is lost with the stop, so the restored
+// caller's notice names background programs, finished but unreported ones included.
 test('a background program that ends during the drain is reported lost, not delivered', async () => {
   await api(baseUrl, 'POST', '/api/projects', { name: 'runproj' });
   const inst = await instances.create({ project: 'runproj' });
@@ -1434,6 +1435,16 @@ test('a background program that ends during the drain is reported lost, not deli
     assert.equal(wakesOf(inst, run.runId).length, 0);
     assert.deepEqual(entry.backgroundWorkLost, [inst.sessionId]);
     assert.equal(entry.wasBusy, true);
+
+    await waitFor(() => inst.proc === null);
+    const dir = path.join(claudeProjectsRoot, encodeCwd(inst.cwd));
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, `${inst.backingSessionId}.jsonl`), '{"type":"user","uuid":"u1"}\n');
+    await restoreFromResumeManifest({ instances, log, staggerMs: 0 });
+    const notice = await waitFor(() => userEchoes(instances.liveForSession(inst.sessionId))
+      .map(e => String(e.text ?? '')).find(text => text.startsWith(RESUME_TEXT)));
+    assert.match(notice, /background `run_code` programs/);
+    assert.match(notice, /still running or not yet reported in you\./);
   } finally {
     clearResumeManifest();
   }

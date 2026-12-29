@@ -1,10 +1,12 @@
 # Code mode — `run_code`
 
-One core MCP tool, `run_code`, runs an agent-written JavaScript function body in a Node child process. The child's `cc` object calls back into cc **as the calling session**, so every call it makes into cc's tools goes through the same `runTool` gate (argument validation, prefix resolution, playbook policy, event log) as a direct call. The agent chains or batches calls, filters or aggregates the results, and returns only the digest.
+Two core MCP tools. `run_code` runs an agent-written JavaScript function body in a Node child process; `cancel_run` stops one that runs in the background. The child's `cc` object calls back into cc **as the calling session**, so every call it makes into cc's tools goes through the same `runTool` gate (argument validation, prefix resolution, playbook policy, event log) as a direct call. The agent chains or batches calls, filters or aggregates the results, and returns only the digest.
 
 Code: `src/codeMode/` (`runCode.ts` the tools, `backgroundRuns.ts` the background runs, `runtime.ts` + `runtimeApi.ts` the child, `describeTools.ts`, `tsSignature.ts` + `typeModel.ts`, `precheck.ts`, `runs.ts`, `progressPump.ts`, `limits.ts`), `src/mcp/callStream.ts` (the SSE writer) and the run channel in `src/mcp/server.ts`. The skill that teaches when to use it is `code-conductor:scripting` ([features/mcp.md → Core skills](features/mcp.md#core-skills)). Tests: `tests/run-code*.test.mjs` (plugin-provided names: `tests/run-code-modules.test.mjs`, `tests/plugins-run-code-module.test.mjs`), `tests/code-mode-*.test.mjs`.
 
-## Tool
+## Tools
+
+`cancel_run` takes `runId` (string, required): see [Background runs](#background-runs). `run_code` takes:
 
 | Input | Type | Meaning |
 |---|---|---|
@@ -45,8 +47,9 @@ A foreground call answers:
 | Event | Program | Report |
 |---|---|---|
 | Interrupt, soft or forced | runs on | unchanged |
-| Renewal, or a typed `/clear` | runs on | held until the handoff is sent |
-| Prune, rewind, model switch, respawn | runs on; its calls wait up to `RUN_CALLER_RETURN_WAIT_MS` for the new process | held, then sent to the new process |
+| Renewal | runs on | held until the handoff is sent |
+| `/clear` typed by the user | runs on | not held: the CLI queues one that arrives behind the `/clear`, and it opens a turn in the new, empty context |
+| Prune, rewind, model switch | runs on; its calls wait up to `RUN_CALLER_RETURN_WAIT_MS` for the new process | held, then sent to the new process |
 | Fork | stays with the original | to the original only |
 | Kill or crash of the caller, or a relaunch that ends with no process | cancelled | a persistent session gets it if it is respawned; a normal one has left the registry, so none |
 | Session or project deleted | cancelled | none |

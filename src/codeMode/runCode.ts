@@ -1,7 +1,8 @@
 // The `run_code` tool: an agent-written async function body, run in a Node
 // child process whose `cc` object calls back into this server as the calling
 // session — so every call it makes goes through the same runTool gate as a
-// direct call. The contract is docs/code-mode.md.
+// direct call. And `cancel_run`, which stops one running in the background. The
+// contract is docs/code-mode.md.
 
 import { fileURLToPath } from 'node:url';
 import type { InstanceLike, InstanceManagerLike } from '../instanceTypes.ts';
