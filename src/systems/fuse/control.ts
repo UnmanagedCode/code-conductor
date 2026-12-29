@@ -253,14 +253,17 @@ export class ControlServer {
   // `#shape`, no truncate, no `#unmirror`, no re-copy, and no ghost-removal
   // from a parent `LIST`.
   //
-  // `createdHere` marks a path the worker created that the source may not have
-  // yet, so an absent source entry is not the source having deleted it.
-  // libfuse issues a `getattr` immediately after every `create`; without this
-  // that getattr answers -ENOENT, the create fails, and `#stat`'s stale-entry
-  // removal DELETES the file the worker is holding.
+  // THE CLAIM KEEPS A CREATED FILE ALIVE: libfuse issues a `getattr`
+  // immediately after every `create`, while the source still has nothing there.
+  // Unclaimed, that getattr would answer -ENOENT, the create would fail, and
+  // `#stat`'s stale-entry removal would DELETE the file the worker is holding.
+  // `createdHere` marks a claim taken on a path the source did not have. It
+  // lets `#createdHereHolds` drop the claim once the mirror entry is gone, and
+  // makes `#dirty` push a new directory's mode.
   //
-  // WHAT RELEASES A CLAIM, besides `#fetch` (its own reply was not READY) and
-  // `#createdHereHolds` (the mirror file is gone):
+  // WHAT RELEASES A CLAIM, besides `#fetch` (the claim its own frame took, when
+  // that fetch does not end READY; a FETCH refused by the fault gate releases
+  // nothing) and `#createdHereHolds` (the mirror file is gone):
   //   1. the op's own DIRTY. A `RELEASE_ONLY` frame releases it OUTRIGHT: that
   //      frame IS the release, so there is no handle left to ask about. A
   //      declared removal (whether the source op succeeded or not), a
@@ -291,10 +294,11 @@ export class ControlServer {
   // mirror entry it is no longer the author of, such as one replaced by a
   // rename, and serve whatever now sits at that path as fresh.
   //
-  // IT RESTS ON millisecond mtime. A SOURCE WHOSE `stat` COLLAPSES SUB-SECOND
-  // PRECISION MUST BE REFUSED before this check is trusted, and nothing here
-  // enforces that. A source file rewritten within one mtime tick AT AN
-  // IDENTICAL SIZE is missed; the window is nanoseconds.
+  // IT RESTS ON sub-second mtime, compared in whole milliseconds
+  // (`msFromNanos`). A SOURCE WHOSE `stat` COLLAPSES SUB-SECOND PRECISION MUST
+  // BE REFUSED before this check is trusted, and nothing here enforces that. A
+  // source file rewritten AT AN IDENTICAL SIZE, with an mtime that rounds to
+  // the same millisecond, is missed.
   #fresh = new Map<string, { size: number; mtimeMs: number; ino: bigint }>();
 
   // p → the mode the SOURCE had when cc last looked, and the mirror inode that
@@ -652,9 +656,9 @@ export class ControlServer {
   // A CLAIMED PATH WITH A MIRROR ENTRY IS ANSWERED FROM THE MIRROR, before any
   // source call: every non-error source answer for a claimed path ends in that
   // same reply, and a source outage would refuse a path the worker is holding.
-  // A claimed path with NO mirror entry is NOT short-circuited, because an
-  // absent source entry is what lets `#createdHereHolds` drop a stale create
-  // claim, and that drop is safe only after the source has been asked.
+  // A claimed path with NO mirror entry is NOT short-circuited: `#lookup` has to
+  // report the source entry absent (from K or the source) before
+  // `#createdHereHolds` may drop a stale create claim.
   async #stat(p: string, dest: string): Promise<Buffer> {
     if (this.#claimHeld(p) && await this.#exists(dest)) return encodeReply(CCU_STATUS.READY, 0);
     const st = await this.#lookup(p);
