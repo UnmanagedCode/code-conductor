@@ -1,11 +1,10 @@
 // Message-reconstruction engine for get_recent_messages. Rebuilds ordered
 // assistant messages from a UI-event array (ring or disk-replayed), merges the
 // in-memory ring with the on-disk transcript tail, and renders tool_use inputs
-// as a per-argument descriptor unless the caller asked for them verbatim.
-// Lifted out of the handler shell in ./handlers.ts — the metadata block shape,
-// ring-vs-disk merge, omittedToolOnly counting, inputTruncated / descriptor
-// rendering, and oldest-first ordering are a documented MCP contract; keep
-// them identical.
+// as a per-argument descriptor unless the caller asked for them verbatim. The
+// metadata block shape, ring-vs-disk merge, omittedToolOnly counting,
+// inputTruncated / descriptor rendering and oldest-first ordering are a
+// documented MCP contract (docs/protocol/mcp-results.md); keep them unchanged.
 
 import type { TranscriptPlacement } from '../projects.ts';
 import { loadPersistedTranscript } from '../transcript.ts';
@@ -25,17 +24,13 @@ import { normalizeQuestions, type Question } from '../../shared/userQuestionAnsw
 // unbounded body.
 export const MSG_TEXT_CAP = 32 * 1024;
 // Per-ARGUMENT cap for the default (descriptor) rendering of a tool_use input.
-// Deliberately three orders of magnitude below MSG_TEXT_CAP: the default read is
-// for orientation, and the actionable part of a tool call is its pointers — a
-// file_path, a command, a pattern — not its payload. 512 bytes holds every
-// realistic pointer whole (the longest observed plan path is ~90 bytes; a Bash
-// command or Grep pattern runs 100-300) while keeping a whole descriptor to a few
-// hundred bytes per key. Verbatim payloads are one includeToolCalls:true away.
+// The default read is for orientation, so this only has to hold a call's
+// pointers whole (a file_path, or a command or pattern of a few hundred bytes),
+// not its payload, which is one includeToolCalls:true away.
 export const TOOL_ARG_VALUE_CAP = 512;
-// Upper bound on how many trailing on-disk events get_recent_messages
-// reconstructs in its (rare) disk-fallback path, so a multi-MB session jsonl
-// can't make the call pathological. We only need the last few messages the `count` cap allows, which
-// fit comfortably in this many events.
+// Bound on the trailing on-disk events get_recent_messages reconstructs, so a
+// multi-MB session jsonl can't make the call pathological. The few messages the
+// `count` cap allows fit comfortably.
 const DISK_REPLAY_TAIL_CAP = 5000;
 
 // Cap a string to `cap` bytes, returning { text, truncated }.
@@ -98,11 +93,9 @@ export interface ReconMessage {
 // msgIds (skipping sub-agent content) then rebuilds each message.
 export function reconstructMessages(events: UiEvent[], includeThinking: boolean): ReconMessage[] {
   const ring = events as ReconEvent[];
-  // The plan an ExitPlanMode submitted, and the file backing it, are resolved
-  // once, upstream, onto the `plan_request` event (src/planFile.ts) — never
-  // re-derived here. That event carries no msgId, so the join key into the
-  // owning message is the toolUseId both the delta-path `tool_use` event and
-  // the reconciled envelope's `block.id` carry.
+  // A submitted plan and its file are resolved upstream onto the `plan_request`
+  // event (src/planFile.ts), never re-derived here. That event carries no msgId,
+  // so it joins its message by toolUseId.
   const plans = new Map<string, SubmittedPlan>();
   for (const ev of ring) {
     if (ev.parentToolUseId) continue;
@@ -136,10 +129,8 @@ export function reconstructMessages(events: UiEvent[], includeThinking: boolean)
   });
 }
 
-// The top-level msgIds whose first event follows an outer prompt the user or a
-// plugin wrote, with no other prompt in between, and who that was. A CLI-injected
-// echo (a skill load, a compaction summary) is not a prompt and changes nothing;
-// any other echo — conductor-authored, unknown, a wake — resets it.
+// Who wrote the latest outer prompt before each top-level msgId's first event,
+// by the rule in docs/protocol/mcp-results.md → `promptedBy`.
 function promptedByIds(events: ReconEvent[]): Map<string, PromptedBy> {
   const out = new Map<string, PromptedBy>();
   const decided = new Set<string>();
@@ -158,12 +149,9 @@ function promptedByIds(events: ReconEvent[]): Map<string, PromptedBy> {
   return out;
 }
 
-// Disk-fallback for getRecentMessages: load the on-disk transcript tail and
-// merge its reconstructed messages with the ring's, keyed by msgId. The ring
-// entry wins on collision (freshest / in-flight); disk fills evicted and
-// completed-but-evicted current-turn messages. Bounded by DISK_REPLAY_TAIL_CAP.
-// Returns null when no transcript exists (e.g. exited normal session) so the
-// caller degrades gracefully to ring-only.
+// Disk fallback: merge the transcript tail's messages with the ring's by msgId.
+// The ring entry wins on a collision, being freshest or in flight. Returns null
+// when no transcript loads, so the caller degrades to ring-only.
 export async function mergeRecentWithDisk(inst: InstanceLike, ringMessages: ReconMessage[], includeThinking: boolean): Promise<ReconMessage[] | null> {
   const result = await loadPersistedTranscript({
     place: inst.transcriptPlace, sessionId: inst.backingSessionId as string, seqHint: 0,
@@ -181,15 +169,10 @@ export async function mergeRecentWithDisk(inst: InstanceLike, ringMessages: Reco
   return [...byId.values()];
 }
 
-// Describe ONE tool argument for the default rendering: keep it verbatim when
-// small, else replace it with a marker naming its type and size. The rule is
-// type-agnostic — a node is kept WHOLE or replaced WHOLE, never partially
-// recursed into — which is what bounds a huge array of individually-small
-// elements (its own JSON blows the cap, so the array collapses to one marker).
-// Strings gate on their raw utf8 bytes, so "an argument up to
-// TOOL_ARG_VALUE_CAP bytes rides verbatim" is literally true and the marker's
-// byte count is the number a reader can compare against a file on disk;
-// everything else gates on its JSON encoding, which the marker labels.
+// Keep one argument verbatim when small, else replace it with a marker. A value
+// is kept or replaced WHOLE, never recursed into, which bounds a huge array of
+// individually small elements. A string is measured in raw utf8 bytes, so the
+// marker's count compares against a file on disk; anything else as JSON.
 function describeArg(v: unknown, argCap: number): { value: unknown; omitted: boolean } {
   if (typeof v === 'string') {
     const bytes = Buffer.byteLength(v, 'utf8');
@@ -223,15 +206,9 @@ function describeToolInput(input: Record<string, unknown> | null | undefined, ar
   return { input: out, omitted };
 }
 
-// Cap a block's large field for inline inclusion in the metadata block.
-//
-// `verbatim` is the caller's includeToolCalls: false emits a per-ARGUMENT
-// descriptor of a tool_use input (describeToolInput), true the whole input
-// capped as one unit. The `cap` ceiling applies on BOTH paths, so even an input
-// with dozens of keys cannot grow the descriptor past it.
-//
-// get_recent_messages' result-budget fit lowers `cap`; the JSON format passes
-// Infinity for both `cap` and `argCap` (src/mcp/limits.ts).
+// Cap a block's large field for the metadata block. `verbatim` is the caller's
+// includeToolCalls. `cap` applies on BOTH paths, so a descriptor of an input
+// with dozens of keys cannot grow past it either.
 export function capBlockInput(b: ReconBlockOut, verbatim: boolean, cap = MSG_TEXT_CAP, argCap = TOOL_ARG_VALUE_CAP) {
   if (b.type === 'tool_use') {
     const described = verbatim ? { input: b.input ?? null, omitted: false } : describeToolInput(b.input as Record<string, unknown> | null | undefined, argCap);
@@ -261,22 +238,17 @@ export function hasPlanOrQuestions(m: ReconMessage): boolean {
   return !!m.plan || !!m.planPath || (Array.isArray(m.questions) && m.questions.length > 0);
 }
 
-// What bondTrailingTurn needs to scope a walk-back to one turn: where each
-// top-level message starts, and the seqs that separate one turn from the next.
-// `turnBoundarySeqs` is deliberately not "turn_end seqs" — the ring supplies
-// turn_end seqs, the disk supplies outer-user_echo seqs (see diskTurnIndex),
-// and both partition the message list identically.
+// What bondTrailingTurn needs to scope its walk-back to one turn.
+// `turnBoundarySeqs` are not only turn_end seqs: see ringTurnIndex and
+// diskTurnIndex.
 export interface TurnIndex {
   firstSeqByMsgId: Map<string, number>;
   turnBoundarySeqs: number[];
 }
 
-// Index the ring for turn-scoped bonding: map each top-level msgId to the _seq
-// of its first ring event, and collect the non-parent turn_end seqs (and the
-// turn_boundary seqs a ring holding replayed history carries). The
-// current turn's messages are always in the ring (they just streamed), so this
-// lets the default-count bond scope its walk-back to the turn that produced the
-// last message even when the surrounding message list came from the disk merge.
+// Index the ring for bonding. A ring holding replayed history carries
+// `turn_boundary` too. The current turn's messages are always in the ring (they
+// just streamed), so this index serves even a message list from the disk merge.
 export function ringTurnIndex(ring: ReconEvent[]): TurnIndex {
   const firstSeqByMsgId = new Map<string, number>();
   const turnBoundarySeqs: number[] = [];
@@ -290,15 +262,11 @@ export function ringTurnIndex(ring: ReconEvent[]): TurnIndex {
   return { firstSeqByMsgId, turnBoundarySeqs };
 }
 
-// The same index over DISK-replayed events. `turn_end` is stream-only — the CLI
-// never persists it — so a replayed array carries no turn_end, and a
-// ringTurnIndex over it would miss where each prompted turn starts, silently
-// pulling a previous turn's plan into the bond.
-//
-// An outer `user_echo` STARTS a turn, so it sits exactly where a turn_end would
-// for partitioning: its seq is fed to bondTrailingTurn as a boundary. An
-// unprompted turn (the CLI delivering a background task's notification) has no
-// echo: replay marks its start with a `turn_boundary` in the same position.
+// The same index over DISK-replayed events. The CLI never persists `turn_end`, so
+// ringTurnIndex would miss where each prompted turn starts and pull a previous
+// turn's plan into the bond. Here an outer `user_echo` is the boundary, and
+// `turn_boundary` marks an unprompted turn (a background task's notification),
+// which has no echo.
 export function diskTurnIndex(events: ReconEvent[]): TurnIndex {
   const firstSeqByMsgId = new Map<string, number>();
   const turnBoundarySeqs: number[] = [];
@@ -312,14 +280,10 @@ export function diskTurnIndex(events: ReconEvent[]): TurnIndex {
   return { firstSeqByMsgId, turnBoundarySeqs };
 }
 
-// Reconstruct a NON-LIVE session's recent messages entirely from its persisted
-// jsonl — no instance, no ring (src/mcp/sessionLookup.ts getInstOrDisk's `{disk}`
-// branch). Returns null when no transcript exists, so the caller degrades to
-// the same empty-result path a live session with nothing to show takes.
-//
-// The DISK_REPLAY_TAIL_CAP slice happens AFTER stamping, so the surviving seqs
-// keep their original dense values — they stay monotonic, which is all
-// bondTrailingTurn compares.
+// Reconstruct a NON-LIVE session's recent messages from its persisted jsonl (the
+// `{disk}` branch of getInstOrDisk). Returns null when no transcript loads, so
+// the caller degrades to its empty-result path. The tail slice leaves seqs that
+// don't start at 0; bondTrailingTurn only compares them.
 export async function loadDiskSelection({ place, backingSessionId, includeThinking }: {
   place: TranscriptPlacement; backingSessionId: string; includeThinking: boolean;
 }): Promise<{ messages: ReconMessage[]; turnIndex: TurnIndex } | null> {
@@ -330,15 +294,10 @@ export async function loadDiskSelection({ place, backingSessionId, includeThinki
   return { messages: reconstructMessages(events, includeThinking), turnIndex: diskTurnIndex(events) };
 }
 
-// Default-count selection for get_recent_messages / the wake fold. Given the
-// text-bearing `filtered` messages (oldest-first) and the ring turn index,
-// return the trailing slice to surface. When the last message is pure prose,
-// walk back WITHIN THE SAME TURN and bond from the nearest preceding
-// plan/question message through the end of the turn — so a turn whose trailing
-// prose spans 2+ messages still surfaces the plan/question the conductor must
-// act on. A plan from a previous turn is never pulled in (the walk stops at the
-// turn boundary), and a last message that already carries its own plan/question
-// is returned alone.
+// Default-count selection (get_recent_messages and the wake fold): the trailing
+// slice of `filtered` (oldest-first). A pure-prose last message is bonded back to
+// the nearest plan/question message of the SAME TURN, so trailing prose cannot
+// hide what the conductor must act on.
 export function bondTrailingTurn(filtered: ReconMessage[], ringTurn: TurnIndex): ReconMessage[] {
   const lastIdx = filtered.length - 1;
   const last = filtered[lastIdx];
@@ -433,19 +392,15 @@ function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeTh
   const blockOrder: number[] = [];
   const otherBlocks: ReconBlockOut[] = []; // tool_use blocks etc, for context
   let hasToolUse = false;
-  // Content blocks merged across all assistant_message envelopes for this
-  // msgId, in arrival order, each with its message-level index (the envelope's
-  // blockIdx plus its position in that envelope) — null when the envelope
-  // carries no finite blockIdx, which leaves its blocks without a reconciled
-  // narration verdict.
+  // Content blocks of every assistant_message envelope for this msgId, in arrival
+  // order. `idx` is the message-level block index, null when the envelope has no
+  // finite blockIdx: such blocks get no reconciled narration verdict.
   let assistantContent: Array<{ idx: number | null; block: ReconBlock }> | null = null;
   // SHARED across both passes below — the delta pass writes these first and the
   // reconciled pass, if it runs, writes into the same object.
   const hoist: HoistTarget = { plan: null, planPath: null, questions: null };
-  // next/*Seq: arrival-order position of each segment within the message, so
-  // the body renderer (handlers.ts) can interleave prose/plan/questions in the
-  // order the underlying blocks actually occurred instead of hardcoding
-  // "prose then plan" — set once, at each segment's first occurrence.
+  // The delta pass's segment positions, so the body renderer (handlers.ts) can
+  // interleave prose, plan and questions in the order the blocks occurred.
   const d: SegmentSeqs = { next: 0, textSeq: null, planSeq: null, questionsSeq: null, narrationSeq: null };
   // Narration as the delta stream flagged it (the live parser, or transcript
   // replay), by blockIdx in arrival order — the only source for disk-replayed
@@ -478,13 +433,10 @@ function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeTh
       }
     }
   }
-  // If reconciled assistant_message envelopes arrived (real CLI), they're the
-  // authoritative source — extract text blocks from them instead of the
-  // delta accumulation (handles edge cases like deltas trimmed by the ring).
-  // A message may arrive as ONE multi-block envelope (legacy CLI) or as N
-  // single-block envelopes sharing the msgId, one per finalized content block
-  // (async-worker CLI); both are the concatenation of envelope content in
-  // arrival order, which matches block order.
+  // Reconciled assistant_message envelopes, when any arrived, are authoritative
+  // over the delta accumulation (the ring may have trimmed deltas). A message may
+  // come as one multi-block envelope or as one envelope per block sharing the
+  // msgId; concatenating in arrival order matches block order for both.
   if (assistantContent) {
     const textParts: string[] = [];
     const blocks: ReconBlockOut[] = [];
@@ -516,15 +468,10 @@ function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeTh
       }
     }
     let text = textParts.join('');
-    // Never regress below what the deltas captured: if the envelopes carried
-    // no text block but deltas streamed one, prefer the delta accumulation.
-    // Its seq lives on a DIFFERENT counter (`d`, not `r`) than the rest of
-    // this reconciled pass, so it can't be compared against r.planSeq/
-    // r.questionsSeq by value — instead pin it to -1 (guaranteed to sort
-    // before any r.next, which starts at 0). This is also semantically right:
-    // an envelope-less text block can only be the delta stream's own block,
-    // which — per the arrival-order comment above — always finalizes before
-    // any block a reconciled envelope in THIS pass reports on.
+    // Never regress below what the deltas captured: prefer them when the envelopes
+    // carried no text block. Their position is on `d`'s counter, not comparable with
+    // r's, so pin -1, which sorts before every r position. That order is also right:
+    // a text block with no envelope finalizes before any block the envelopes report.
     if (!text) { text = blockOrder.map(idx => byBlock.get(idx) ?? '').join(''); if (text) r.textSeq = -1; }
     // The same never-regress rule for narration, for the same reason (e.g. the
     // redacted predecessor's envelope evicted from the ring while the deltas

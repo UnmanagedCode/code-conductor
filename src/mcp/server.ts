@@ -1,10 +1,7 @@
-// MCP (Model Context Protocol) server, mounted at /mcp: Streamable HTTP,
-// JSON-RPC 2.0 over POST, exposing the orchestrator's verbs as MCP tools to
-// applications and agents alike. A tool result is one application/json
-// response, except that a single tools/call whose client accepts
-// text/event-stream may stream progress before it (src/mcp/callStream.ts,
-// docs/code-mode.md). The URL contract — caller in the path, `?format=` in the
-// query, the REST alias — is in docs/mcp-applications.md.
+// MCP (Model Context Protocol) server mounted at /mcp: the orchestrator's verbs
+// as MCP tools for applications and agents, over JSON-RPC 2.0 POSTs. The URL
+// contract and the REST alias are in docs/mcp-applications.md; progress streaming
+// on a single tools/call is in docs/code-mode.md.
 
 import express from 'express';
 import { capableTools } from './tools.ts';
@@ -41,8 +38,7 @@ interface JsonRpcResponse {
 
 // The per-request context handed to every tool handler: `tools` is the
 // per-request composition (core tools + this caller's plugin tools) that both
-// tools/list and tools/call read; `instances`/`callerId` are the caller-
-// resolved handles the handlers consume.
+// tools/list and tools/call read.
 interface McpCtx extends CodeModeCtx {
   instances?: InstanceManagerLike | null;
   tools: McpTool[];
@@ -71,12 +67,9 @@ interface McpCtx extends CodeModeCtx {
   cancel?: (requestId: unknown) => void;
 }
 
-// The tool shape the transport itself needs — deliberately broader than the
-// registry's `Tool` (tools.ts) so BOTH core tools (inputSchema typed as a
-// Record, handler ctx `ToolCtx`) and plugin tools (inputSchema: unknown,
-// handler ctx narrowed to `{callerId, format}`) satisfy it without a cast. `handler`'s
-// ctx is McpCtx (a supertype of both) so the assignment is contravariantly
-// sound in each direction.
+// The tool shape the transport needs, deliberately broader than the registry's
+// `Tool` (tools.ts) so that core tools and plugin tools (`inputSchema: unknown`,
+// a narrower handler ctx) both satisfy it without a cast.
 interface McpTool {
   name: string;
   description: string;
@@ -176,10 +169,9 @@ function hasSchemaProperty(schema: unknown, prop: string): boolean {
   return prop in props && !!props[prop];
 }
 
-// The SESSION_AMBIGUOUS soft refusal, shared by every prefix-resolution site
-// below. `where` names the argument the ambiguous prefix came from; `sessionId`
-// echoes the input whatever argument that was. `matches` carries public ids
-// WHOLE, never a slice: two collision-extended ids share their first 8 chars
+// The SESSION_AMBIGUOUS soft refusal. `sessionId` echoes the input whichever
+// argument (`where`) it came from. `matches` carries public ids WHOLE, never a
+// slice: two collision-extended ids share their first 8 chars
 // (PUBLIC_ID_LEN_EXTENDED, src/sessionLineage.ts).
 function ambiguousRefusal(
   ref: { ambiguous: string[]; tooShort: boolean }, input: string, where: string,
@@ -194,11 +186,9 @@ function ambiguousRefusal(
 type TextContent = Array<{ type: 'text'; text: string }>;
 
 // THE BACKSTOP for MCP_RESULT_CHAR_BUDGET. Every core tool bounds its own
-// result (paging, caps, flags); this catches one that does not — a cc defect —
-// before the harness rejects it, replacing the content with a logged soft
-// refusal that says so. `completed` tells the caller whether the call already
-// took effect: a tool that is not read-only (bash included) ran, and re-running
-// it blindly could repeat what it did.
+// result, so one over budget here is a cc defect, refused before the harness can
+// reject it. `completed` warns the caller that a tool that is not read-only
+// already ran, so re-running it blindly could repeat what it did.
 export function boundResult(
   tool: { name: string; annotations?: { readOnlyHint?: boolean } },
   content: TextContent,
@@ -215,12 +205,10 @@ export function boundResult(
   return [{ type: 'text', text: JSON.stringify({ ok: false, code: 'RESULT_OVER_BUDGET', tool: tool.name, chars, budget, completed, reason }) }];
 }
 
-// Echoed caller strings — a tool name, an argument key, a `stage`, a path in an
-// error message, a JSON-RPC method — are the one thing in a refusal or an error
-// that can grow without bound. ECHO_CAP is where the response boundary cuts
-// one: the head plus a tail of at most ECHO_TAIL chars — a quarter of a smaller
-// cap — so an error's "(HTTP 404)" suffix survives, joined by an in-band marker
-// carrying the full length.
+// Echoed caller strings (such as a tool name, an argument key, a path in an
+// error, a JSON-RPC method) are the one thing in a refusal or an error that can
+// grow without bound. capEcho keeps a tail as well as the head, so an error's
+// "(HTTP 404)" suffix survives the cut.
 const ECHO_CAP = TEXT_LIMITS.echoCap;
 const ECHO_TAIL = 64;
 export function capEcho(s: string, cap = ECHO_CAP): string {
@@ -251,15 +239,13 @@ function capEchoesIn(text: string, cap: number): string {
   return JSON.stringify(walk(parsed));
 }
 
-// THE RESPONSE BOUNDARY for MCP_RESULT_CHAR_BUDGET: every tools/call response
-// passes through here, whichever branch built it, so no echo can overflow it.
-//   - a handler RESULT over budget is withheld, never cut — cutting would change
-//     its data silently: a core tool's becomes boundResult's RESULT_OVER_BUDGET;
-//     a plugin tool's own result is outside cc's budget and passes as it is.
-//   - a REFUSAL or an ERROR carries its meaning in its code; what overflows is an
-//     echoed caller string, so every string in it is capped (capEcho), halving
-//     the cap until it fits, and logged. Should even the smallest cap not fit,
-//     it becomes RESULT_OVER_BUDGET.
+// THE RESPONSE BOUNDARY for MCP_RESULT_CHAR_BUDGET: every text-format
+// tools/call result passes through here.
+//   - A handler RESULT over budget is withheld, never cut, because cutting
+//     would change its data silently. A plugin tool's own result is outside
+//     cc's budget and passes as it is.
+//   - A REFUSAL or an ERROR carries its meaning in its code, and what overflows
+//     is an echoed caller string, so its strings are cut instead.
 export function boundToolCall(call: ToolCall, coreTools: ReadonlySet<McpTool>): ToolCall['result'] {
   const { result, tool, outcome } = call;
   const chars = contentChars(result.content);
@@ -308,12 +294,10 @@ type Outcome =
   | { kind: 'error'; error: unknown; tool: McpTool }
   | { kind: 'internal'; error: unknown; tool: McpTool | null };
 
-// THE tools/call core: lookup → argument validation → the four prefix-
-// resolution passes → playbook policy → project-ref validation → handler →
-// event-log commit. Shared by JSON-RPC tools/call and the REST alias, so both run
-// one validation, one gate and one handler path. TOTAL: it never rejects —
-// every way a call can end is an Outcome, so neither transport has a path
-// where a throw escapes it.
+// THE tools/call core, shared by JSON-RPC tools/call and the REST alias, so both
+// run one validation, one gate and one handler path. TOTAL: it never rejects.
+// Every way a call can end is an Outcome, so neither transport has a path where
+// a throw escapes it.
 async function runTool(name: unknown, rawArgs: unknown, ctx: McpCtx): Promise<Outcome> {
   const tool = ctx.tools.find(t => t.name === name) ?? null;
   try {
@@ -355,14 +339,10 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
   }
   const v = validateArgs(tool.inputSchema, args, name);
   if (v) return { kind: 'fault', code: 'ARGS_INVALID', reason: v, tool };
-  // sessionId prefix resolution — the single, uniform chokepoint for every
-  // worker-addressing tool. Accept any unambiguous prefix of a sessionId,
-  // resolved to the canonical public id before the handler touches the registry.
-  // Non-destructive: only rewrites on a confident resolution (of a prefix, or of
-  // an exact segment id); exact public ids and no-matches pass through unchanged
-  // so the handler's existing SESSION_NOT_LIVE / SESSION_UNKNOWN / on-disk lookup
-  // paths still run. The only new outcome is SESSION_AMBIGUOUS, serialized
-  // exactly like a handler soft-refusal (no isError).
+  // sessionId prefix resolution, the single chokepoint for every worker-addressing
+  // tool. It rewrites only on a confident resolution: a no-match passes through
+  // unchanged, so the handler's own SESSION_NOT_LIVE / SESSION_UNKNOWN / on-disk
+  // lookup paths still run.
   if (ctx.instances?.resolveSessionRef
       && hasSchemaProperty(tool.inputSchema, 'sessionId')
       && isRecord(args)
@@ -375,12 +355,10 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
       args = { ...args, sessionId: ref.sessionId };
     }
   }
-  // `provenance` values are sessionIds too (the {stage: sessionId} map — see
-  // src/playbooks.ts), so they get the SAME prefix treatment. Without this
-  // the conductor would have to pass full ids there while every other worker
-  // reference takes a prefix.
-  // Ordering is load-bearing: this must run before the policy checkpoint
-  // below, which compares these values against the projection's full ids.
+  // `provenance` values are sessionIds too (the {stage: sessionId} map, see
+  // src/playbooks.ts), so they take prefixes as well. Ordering is load-bearing:
+  // this must run before the policy checkpoint below, which compares these values
+  // against the projection's full ids.
   if (ctx.instances?.resolveSessionRef
       && hasSchemaProperty(tool.inputSchema, 'provenance')
       && isRecord(args) && isRecord(args.provenance)) {
@@ -395,12 +373,10 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
     }
     args = { ...args, provenance: resolved };
   }
-  // `forward.sessionId` (send_prompt) is a worker handle too, nested one
-  // level deep, so the top-level chokepoint above misses it. Mirrors the
-  // `provenance` loop; NOT generalised into one loop with the others — the
-  // four sites differ in shape (scalar, map, nested, and `resume`'s
-  // two-answer resolver) and the ordering comment above is load-bearing for
-  // `provenance`.
+  // `forward.sessionId` (send_prompt) is a worker handle too, nested one level
+  // deep, so the top-level chokepoint above misses it. The sites are deliberately
+  // not one loop: they differ in shape (scalar, map, nested, and `resume`'s
+  // two-answer resolver).
   if (ctx.instances?.resolveSessionRef
       && hasSchemaProperty(tool.inputSchema, 'forward')
       && isRecord(args) && isRecord(args.forward)
@@ -411,11 +387,9 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
     }
     if (ref?.sessionId) args = { ...args, forward: { ...args.forward, sessionId: ref.sessionId } };
   }
-  // `resume` (spawn_instance) is a worker handle too, under another name. Unlike
-  // the sites above, an exact SEGMENT id is not rewritten to the public id:
-  // create() opens the segment it is named, while the public id would resume the
-  // session's newest transcript. The public id the policy gate needs travels
-  // BESIDE the arg (`resumeHandle`). See InstanceManager.resolveResumeRef.
+  // `resume` (spawn_instance) is a worker handle too. Unlike the sites above, an
+  // exact SEGMENT id is not rewritten to the public id, which travels beside the
+  // arg as `resumeHandle`: see InstanceManager.resolveResumeRef.
   let resumeHandle: string | undefined;
   if (ctx.instances?.resolveResumeRef
       && hasSchemaProperty(tool.inputSchema, 'resume')
@@ -430,10 +404,8 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
       if (ref.resume !== args.resume) args = { ...args, resume: ref.resume };
     }
   }
-  // Playbook policy — the ONE enforcement point, deliberately AFTER
-  // validateArgs and after EVERY prefix-resolution pass above, and BEFORE
-  // the handler. Inert unless the caller is a conductor with enforcement on;
-  // see src/mcp/playbookGate.ts.
+  // Playbook policy: the ONE enforcement point, deliberately after validateArgs
+  // and after EVERY prefix-resolution pass above (see src/mcp/playbookGate.ts).
   const gate = await ctx.playbookGate.check({ toolName: name, args, callerId: ctx.callerId, resumeHandle });
   if ('refusal' in gate) return { kind: 'refused', body: { ...gate.refusal }, tool };
   args = gate.args;
@@ -441,20 +413,17 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
   // recorded as the call failing after commit() recorded it.
   let handled = false;
   try {
-    // Every core tool's `project` names an existing project (creation takes
-    // `name`), so a malformed one — most often a path — is refused here with
-    // the addressing guidance, through the same error envelope. An empty
-    // string is no path: it is left to each handler's own refusal
-    // (list_sessions answers it PROJECT_UNKNOWN).
+    // A core tool's `project` always names an existing project (creation takes
+    // `name`), so a malformed one, most often a path, is refused here. An empty
+    // string is left to each handler's own refusal.
     if (ctx.coreTools.has(tool) && isRecord(args) && typeof args.project === 'string' && args.project !== '') {
       validateProjectRef(args.project);
     }
     const value = await tool.handler(args, ctx);
     handled = true;
-    // Record the call only now that it has actually happened: commit() writes
-    // its row (an `ok:false` result as failed), and a throw is recorded by
-    // fail() in the catch below — one row either way. The gate reads the
-    // data, never a rendering, so every format records the same row once.
+    // Commit only now that the call has happened; a throw is recorded by fail()
+    // below instead, so one row either way. commit() gets the data, never a
+    // rendering, so every format records the same row.
     if (gate.commit) await gate.commit(isDual(value) ? value.json : value);
     return { kind: 'result', value, tool };
   } catch (e) {
@@ -541,10 +510,9 @@ function refusalBody(v: Record<string, unknown>, cap: number): Record<string, un
   return capRefusal(typeof v.code === 'string' ? v : { ...v, code: 'REFUSED' }, cap);
 }
 
-// A thrown handler error as the refusal schema: the same code the text view's
-// {error, code, statusCode} block carries, else TOOL_ERROR. A plugin refusal's
-// `details` is added after the echo cap, so json passes it through uncut;
-// `truncated` speaks for `reason` alone.
+// A thrown handler error as the refusal schema. A plugin refusal's `details` is
+// added after the echo cap so it passes through uncut; `truncated` speaks for
+// `reason` alone.
 function errorBody(e: unknown, cap: number): Record<string, unknown> {
   const sc = errStatus(e);
   const details = errDetails(e);
@@ -559,10 +527,8 @@ function errorBody(e: unknown, cap: number): Record<string, unknown> {
   };
 }
 
-// The JSON-format view of a non-fault outcome: the structured value, and
-// whether it is a refusal. Every tool reaching it has an outputSchema — core,
-// or a typed plugin tool whose bridge already validated its reply — so a
-// result that is not an object is a cc defect: `internal` carries why.
+// The JSON-format view of a non-fault outcome. Every tool reaching it has an
+// outputSchema, so a non-object result is a cc defect: `internal` says why.
 type JsonView =
   | { structured: Record<string, unknown>; isError: boolean }
   | { structured: null; internal: string };
@@ -706,10 +672,8 @@ function resolveCaller(instances: InstanceManagerLike | null | undefined, sid: s
     reason: `no live session '${capEcho(sid, URL_ECHO_CAP)}' — the /mcp/<sessionId> path takes the exact public sessionId of a running session` };
 }
 
-// The caller's kind for plugin-tool audience. Binary over sessions: a .conduct
-// session (top-level conductor or section lead) is a conductor; every other
-// live session is a worker (sessionKindOf — the same word the session's own env
-// carries as CC_SESSION_KIND). No session → anonymous.
+// The caller's kind for the tool audience: anonymous with no session, else
+// sessionKindOf (src/conduct.ts).
 function callerKindOf(instances: InstanceManagerLike | null | undefined, callerId: string | null): CallerKind {
   if (callerId === null) return 'anonymous';
   return sessionKindOf(instances?.liveForSession(callerId));
@@ -808,12 +772,9 @@ export function buildMcpRouter(
   const runs = createRunRegistry();
   const inflight = new Map<string, AbortController>();
 
-  // One core registry per format and caller kind: formats differ in the limits
-  // baked into an input schema (project_read's maxBytes) and in each description's
-  // result clause (tools/list shows the outputSchema in JSON only); kinds differ in
-  // the tools their audience admits. `set` is per entry because run_code's object
-  // differs per kind and `ctx.coreTools.has(tool)` relies on identity. `barred`
-  // names the capable core tools this kind is not offered.
+  // One core registry per format and caller kind. `set` is per entry because
+  // `ctx.coreTools.has(tool)` relies on object identity, and each entry holds its
+  // own tool objects.
   const CALLER_KINDS: readonly CallerKind[] = ['conductor', 'worker', 'anonymous'];
   type CoreRegistry = { tools: McpTool[]; set: ReadonlySet<McpTool>; barred: ReadonlyMap<string, ToolAudience> };
   const registry = (format: McpFormat, kind: CallerKind): CoreRegistry => {
@@ -826,13 +787,9 @@ export function buildMcpRouter(
   const byKind = (format: McpFormat) => Object.fromEntries(CALLER_KINDS.map(k => [k, registry(format, k)])) as Record<CallerKind, CoreRegistry>;
   const registries: Record<McpFormat, Record<CallerKind, CoreRegistry>> = { text: byKind('text'), json: byKind('json') };
 
-  // Per-request tool composition: core tools + the plugin tools this caller's
-  // audience admits (the rest are named in `barred`) that the format serves —
-  // in json, only plugin tools with an outputSchema; the others are named in
-  // `textOnly`. Audience is applied first, so `textOnly` never holds a barred
-  // tool. init() is memoized — after the first request it's a resolved
-  // promise. A plugin-subsystem failure must never take the core tools down
-  // with it.
+  // Per-request tool composition: core tools plus plugin tools. Audience is applied
+  // before format, so `textOnly` never holds a barred tool. A plugin-subsystem
+  // failure must never take the core tools down with it.
   const NONE: ReadonlyMap<string, McpTool> = new Map();
   const NO_MEMBERS: ReadonlyMap<string, readonly RunCodeMember[]> = new Map();
   async function composeTools(format: McpFormat, callerKind: CallerKind): Promise<{ tools: McpTool[]; textOnly: ReadonlyMap<string, McpTool>; barred: ReadonlyMap<string, ToolAudience>; runCodeMembers: ReadonlyMap<string, readonly RunCodeMember[]> }> {
@@ -915,12 +872,7 @@ export function buildMcpRouter(
     res.json(r1);
   }
 
-  // ---- the REST alias (docs/mcp-applications.md) ----
-  //
-  // POST /mcp[/<sid>]/tools/<name> with the arguments as the JSON body: the same
-  // runTool as tools/call (one validation, one gate, one handler), answered as
-  // plain HTTP — the structuredContent object itself on success, the refusal
-  // schema on a refusal, an HTTP status for a fault. JSON only.
+  // ---- the REST alias: JSON only (docs/mcp-applications.md → REST alias) ----
   const restFault = (res: express.Response, status: number, code: string, reason: string) => {
     res.status(status).json({ ok: false, code, reason: capEcho(reason, JSON_ECHO_CAP) });
   };
@@ -1073,10 +1025,9 @@ export function buildMcpRouter(
     res.status(404).json({ ok: false, code: 'ROUTE_UNKNOWN', reason: `no MCP route ${req.method} ${capEcho(req.path, URL_ECHO_CAP)}` });
   });
 
-  // Every error that reaches the router: a body express.json refused before
-  // any route ran, or a stray rejection from an async route. Answered in the
-  // shape of the route asked — the alias's REST body, or one JSON-RPC error —
-  // never Express's HTML page.
+  // Answers every error that reaches the router (a refused body, or a stray
+  // rejection from an async route) in the shape of the route asked, never as
+  // Express's HTML page.
   r.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (res.headersSent) { next(err); return; }
     const rest = /^\/(?:[^/]+\/)?tools(?:\/|$)/.test(req.path) || /^\/[^/]+\/run-result$/.test(req.path) || /^\/[^/]+\/run-modules\/[^/]+$/.test(req.path);
