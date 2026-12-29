@@ -47,25 +47,18 @@ export function worktreeStoreDir(projectName: string, worktreeName: string): str
   return path.join(worktreesStoreRoot(projectName), worktreeName);
 }
 
-// Where LOCAL places' transcripts live. A remote-backed place resolves its root
-// through `transcriptRoot()` instead — this function is that expression's local
-// branch, and nothing else may call it to name a remote place's directory.
-//
-// `CLAUDE_PROJECTS_ROOT` stays cc's own reader override (the fake CLIs in tests
-// honour it); unset, cc and the CLI agree by construction.
+// Where LOCAL places' transcripts live; never use it to name a remote place's
+// directory (`transcriptRoot` does that). `CLAUDE_PROJECTS_ROOT` is cc's own
+// reader override, which the fake CLIs in tests honour too.
 export function claudeProjectsRoot(): string {
   return process.env.CLAUDE_PROJECTS_ROOT ?? path.join(claudeConfigDir(), 'projects');
 }
 
 // ── ONE CLI CONFIG DIRECTORY PER REMOTE ─────────────────────────────────────
-//
-// The CLI derives its transcript directory from its own cwd, and under the FUSE
-// union a remote-backed worker's cwd is the REMOTE's path spelling, so two
-// projects at one absolute path on two boxes derive ONE directory name. cc keeps
-// them apart by giving each remote its own config directory, not by renaming the
-// CLI's.
-//
-// The farm needs no tier-table entry (docs/components/fuse.md).
+// The CLI names its transcript directory from its cwd, and under the FUSE union
+// that is the REMOTE's path spelling, so one absolute path on two boxes gives one
+// name. cc gives each remote its own config directory instead of renaming the
+// CLI's. The farm needs no tier-table entry (docs/components/fuse.md).
 export const CLAUDE_CONFIG_FARM_DIRNAME = 'claude-config';
 
 export function claudeConfigFarmRoot(): string {
@@ -79,53 +72,37 @@ function configSlug(s: string): string {
   return s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
 }
 
-// The directory name for one (system, remoteId) — the machine coordinate
-// `placementToken` already spells.
-//
-// NOT `remoteId` ITSELF. `validateRemoteId` deliberately permits `_`, `.`, `/`
-// and `..` — it refuses only empty, whitespace, control characters and >128
-// chars — so a raw remote id used as a directory name is a path-traversal
-// hazard. The 12-hex digest carries the whole uniqueness claim; the slugs are a
-// readability hint that truncation may eat down to nothing.
+// NOT `remoteId` itself: `validateRemoteId` deliberately permits `.`, `/` and
+// `..`, so a raw remote id used as a directory name is a path-traversal hazard.
+// The digest carries the whole uniqueness claim; the slugs are only a
+// readability hint.
 export function remoteConfigDirName(system: string, remoteId: string | null): string {
   const digest = createHash('sha256').update(`${system}\0${remoteId ?? ''}`).digest('hex').slice(0, 12);
   const parts = [configSlug(system), configSlug(remoteId ?? '')].filter(Boolean);
   return [...parts, digest].join('-');
 }
 
-// THE DIRECTORY `CLAUDE_CONFIG_DIR` POINTS AT for a worker on this remote.
-//
-// ITS LAST COMPONENT IS `.claude`, and that is load-bearing rather than
-// decorative: the CLI resolves its plans directory as `<configDir>/plans`, and
-// `planFileFromToolUse` (src/planFile.ts) recognises a plan file by a
-// `.claude` / `plans` segment pair (either separator) — home-agnostically, so it holds for a worker
-// whatever machine spelling its config dir has. Renaming this component breaks
-// plan-file detection for every remote-backed session.
+// The `CLAUDE_CONFIG_DIR` of a worker on this remote. Its last component must
+// stay `.claude`: the CLI puts plans in `<configDir>/plans`, and
+// `planFileFromToolUse` (src/planFile.ts) recognises a plan file by the
+// `.claude/plans` segment pair, so renaming it breaks plan-file detection for
+// every remote-backed session.
 export function remoteConfigDir(p: { system: string; remoteId: string | null }): string {
   return path.join(claudeConfigFarmRoot(), remoteConfigDirName(p.system, p.remoteId), '.claude');
 }
 
 export function encodeCwd(abs: string): string {
-  // Mirror Claude Code's own encoding: every char that isn't
-  // alphanumeric or a hyphen becomes `-`. This includes underscores!
-  // Keeping underscores silently breaks any project path containing
-  // `_` (notably the worktree dirs we create at
-  // `<project>_worktree_<id>`): the orchestrator's metadata appends
-  // land at `<…>_worktree_<…>` while real claude writes the actual
-  // session to `<…>-worktree-<…>`. Two separate dirs, both half-empty,
-  // and resume / history-replay both broken.
+  // Mirrors Claude Code's own encoding: every char that isn't alphanumeric or a
+  // hyphen becomes `-`, underscores included. Keeping `_` puts cc in a different
+  // directory from the CLI, breaking resume and history replay.
   return abs.replace(/[^A-Za-z0-9-]/g, '-');
 }
 
 
-// WHERE A PLACE'S TRANSCRIPTS LIVE — the coordinate every transcript path is
-// built from.
-//
-// A CWD ALONE CANNOT NAME A DIRECTORY ANY MORE. Under the FUSE union a
-// remote-backed worker runs at the remote's own path spelling, so `/root/app3`
-// is the same cwd on two different machines. The machine coordinate is what
-// tells them apart, and it is carried here rather than re-derived, so no reader
-// can accidentally resolve a remote place against the local root.
+// The coordinate every transcript path is built from. A cwd alone cannot name
+// the directory: `/root/app3` is one cwd on two machines. The machine is carried
+// here, not re-derived, so no reader resolves a remote place against the local
+// root.
 export interface TranscriptPlacement {
   system: string;
   remoteId: string | null;
@@ -134,11 +111,8 @@ export interface TranscriptPlacement {
   cwd: string;
 }
 
-// The explicit spelling of a place on THIS machine. Callers that are local by
-// construction — `.conduct`, the summariser's scratch dir, a test fixture —
-// say so with this rather than letting a default decide for them: a silent
-// local default is precisely how a remote place would resolve against the
-// wrong root.
+// For callers that are local by construction. There is deliberately no local
+// default: a silent one is how a remote place resolves against the wrong root.
 export function localPlace(cwd: string): TranscriptPlacement {
   return { system: LOCAL_SYSTEM_ID, remoteId: null, cwd };
 }
@@ -150,32 +124,25 @@ export function placeOf(p: { system: string; remoteId: string | null }, cwd: str
   return { system: p.system, remoteId: p.remoteId, cwd };
 }
 
-// The transcript ROOT for a place: the directory whose `<encodeCwd(cwd)>`
-// subdirectory holds its session jsonls.
-//
-// `encodeCwd` IS UNCHANGED FOR EVERY PLACE, local and remote — what differs is
-// the root it is joined to. For a local place that root is exactly what it
-// always was, which is the control tests/systems-remote-config-dir.test.mjs T5
-// pins byte-identically.
+// The directory whose `<encodeCwd(cwd)>` subdirectory holds a place's session
+// jsonls. Places differ only in this root, never in the encoding.
 export function transcriptRoot(p: TranscriptPlacement): string {
   return p.system === LOCAL_SYSTEM_ID
     ? claudeProjectsRoot()
     : path.join(remoteConfigDir(p), 'projects');
 }
 
-// THE chokepoint for a persisted transcript path. Every read, write, append, copy
-// and unlink of a session jsonl resolves its path here — enforced by
-// tests/session-lineage-chokepoint.test.mjs, which fails on any other
-// `${…}.jsonl` construction outside this file.
+// THE chokepoint for a persisted transcript path: every read, write, append,
+// copy and unlink of a session jsonl resolves it here, enforced by
+// tests/session-lineage-chokepoint.test.mjs.
 export function sessionFilePath(place: TranscriptPlacement, backingId: string): string {
   assertBackingId(backingId, 'sessionFilePath');
   return path.join(transcriptRoot(place), encodeCwd(place.cwd), sessionFileName(backingId));
 }
 
-// The transcript FILENAME a backing id maps to. Split out of sessionFilePath so
-// findOrphanedTranscript — which walks encoded-cwd directories it cannot decode
-// back into a cwd — names the file through the same one interpolation site
-// (tests/session-lineage-chokepoint.test.mjs G4).
+// The one `.jsonl` interpolation here (G4 in
+// tests/session-lineage-chokepoint.test.mjs): code that already holds a
+// directory, such as findOrphanedTranscript, names the file through it.
 function sessionFileName(backingId: string): string {
   return `${backingId}.jsonl`;
 }
@@ -194,13 +161,8 @@ export function toolResultsDirPath(place: TranscriptPlacement, backingId: string
   return path.join(subAgentDirPath(place, backingId), 'tool-results');
 }
 
-// Resolve a caller-supplied session id to the BACKING id that names a transcript,
+// The BACKING id, which names a transcript, for a caller-supplied session id,
 // or null when nothing on disk can answer to it.
-//
-// The lazy import is required, not stylistic: sessionLineage.ts imports
-// orchStoreRoot() from this module, so a static edge here would close a cycle.
-// Same pattern (and same reason) as loadWorktreesFor below. Every caller is async
-// and off the hot path.
 export async function resolveToBackingId(sessionId: string): Promise<string | null> {
   if (typeof sessionId !== 'string' || !sessionId) return null;
   const { resolveBacking } = await import('./sessionLineage.ts');
@@ -295,7 +257,7 @@ async function rowScanFor(place: TranscriptPlacement): Promise<RowScan> {
   const dir = path.join(transcriptRoot(place), encodeCwd(place.cwd));
   const index = await loadSessions();
   const { liveSegmentIdsOf } = await import('./sessionLineage.ts');
-  // Same cycle as above: the scanner reads transcripts through this module.
+  // Lazy to avoid a cycle: the scanner reads transcripts through this module.
   const { deriveAwaitingUser, chainEndingAt } = await import('./awaitingUserTranscript.ts');
   return { place, dir, index, liveSegmentIdsOf, deriveAwaitingUser, chainEndingAt };
 }
@@ -352,14 +314,10 @@ async function buildSessionRow(
 
 const byLastActivityDesc = (a: SessionRow, b: SessionRow): number => b.lastActivity - a.lastActivity;
 
-// One directory walk answering both "which sessions are here" and "how many of
-// them are archived". A caller that needs the count as well as the rows must
-// use this rather than pairing listSessionsForCwd with summarizeSessions: that
-// pairing costs a second readdir, a second stat of every transcript and a
-// second archived-set load, for a number this walk already has in hand.
-// Archived rows are counted before the includeArchived filter, so the count is
-// the same either way — but their `firstPrompt` is only read when they are
-// actually being listed, which is where the per-transcript cost lives.
+// Rows and archived count from one directory walk. A caller that needs both must
+// use this, not listSessionsForCwd plus summarizeSessions, which walks and
+// stats everything again. Archived rows are counted before the `includeArchived`
+// filter, so the count is the same either way, and are only built when listed.
 export async function listSessionsForCwdWithCounts(
   place: TranscriptPlacement,
   excludeSessionIds: Set<string> | null = null,
@@ -450,11 +408,9 @@ export async function projectRootPlace(projectName: string, treePath: string): P
   return placement ? placeOf(placement, treePath) : localPlace(treePath);
 }
 
-// Archive the session at the conventional path: keep the jsonl (so it
-// stays resumable) and just flag its segment archived. The session's facts
-// are untouched, so a restore brings the session back intact. Returns true on success, false if the
-// jsonl didn't exist (404 path from the route). This is the single
-// "remove from the normal list" action — it never deletes from disk.
+// Flags the segment archived and keeps the jsonl, so the session stays
+// resumable and a restore brings it back intact. False when there is no jsonl
+// (the route's 404).
 export async function archiveSessionForCwd(place: TranscriptPlacement, sessionId: string): Promise<boolean> {
   const backingId = await resolveToBackingId(sessionId);
   if (backingId === null) return false; // unknown session — the route's 404
@@ -469,24 +425,20 @@ export async function archiveSessionForCwd(place: TranscriptPlacement, sessionId
   return true;
 }
 
-// Permanently remove the persisted session jsonl at the conventional
-// path. Returns true on success, false if the file didn't exist (404
-// path from the route). This is the ONLY code path that deletes a
-// session jsonl from disk; it is reachable only from the explicit
-// per-session Delete on the Settings → Archived page. Caller is
-// responsible for killing any running instance attached to this
-// sessionId first.
+// Permanently removes the session jsonl; false when there is none (the route's
+// 404). The only code path that deletes a jsonl holding a conversation, reached
+// only from Delete on Settings → Archived. The caller kills any running instance
+// on the session first.
 export async function deleteSessionForCwd(place: TranscriptPlacement, sessionId: string): Promise<boolean> {
   const backingId = await resolveToBackingId(sessionId);
   if (backingId === null) return false; // unknown session — the route's 404
   const file = sessionFilePath(place, backingId);
   try {
     await fs.unlink(file);
-    // The transcript this segment named is gone for good: tombstone the segment
-    // (clearing its flags), and once no live segment is left, delete the
-    // session's record with every fact on it — the only path that may.
-    // Deliberately on the DELETE path, not on reads — a write inside a read path
-    // races concurrent readers.
+    // The transcript is gone for good: tombstone the segment (clearing its flags),
+    // and once no live segment is left, delete the session's record with every fact
+    // on it — the only path that may. Never on a read path: a write there races
+    // concurrent readers.
     try { const { dropSegment } = await import('./sessionLineage.ts'); await dropSegment(backingId); }
     catch { /* best-effort */ }
     return true;
@@ -496,10 +448,8 @@ export async function deleteSessionForCwd(place: TranscriptPlacement, sessionId:
   }
 }
 
-// The two lazy worktrees imports below sit on a circular edge
-// (projects ↔ worktrees) that must stay lazy — worktrees.ts already imports
-// from projects.ts (encodeCwd, etc.). The dynamic import is typed via the
-// static `import type` above, so it stays lazy at runtime with no cast.
+// Import worktrees.ts only lazily from this module: it statically imports
+// projects.ts, so a static edge here closes a cycle.
 async function loadWorktreesFor(projectName: string): Promise<WorktreeMeta[]> {
   const { listWorktrees } = await import('./worktrees.ts');
   return listWorktrees(projectName);
@@ -556,39 +506,26 @@ export async function findSessionLocation(sessionId: string): Promise<SessionLoc
   // anything that's safe to interpolate into a filename. The point is to
   // reject path-traversal payloads before they touch the filesystem.
   if (!isSessionId(sessionId)) return null;
-  // Resolve ONCE, here, rather than at each call site — they pass
-  // mixed provenance (a conductor's public id, a REST path param, a segment id
-  // off an archived row, an already-backing id from _doCreate) and this is the
-  // one home that can normalise all of them.
+  // Resolve here, not at each call site: callers pass public ids, segment ids and
+  // backing ids alike.
   const backingId = await resolveToBackingId(sessionId);
   if (backingId === null) return null; // unknown session, not an error
 
-  // `.conduct` is included: conductor sessions live there and must still be
-  // locatable for summaries/staleness-checks/locate. It is a registered project
-  // like any other now, so it is an opt-in on the listing rather than a
-  // hand-rolled synthesis.
+  // `.conduct` is included: conductor sessions must be locatable too.
   const projects: ProjectInfo[] = await listProjects({ includeConduct: true });
 
-  // One place, one cwd, whatever machine it is on. Under the FUSE-union geometry
-  // a remote session runs at the project's real path on its system, and a remote
-  // row's `path` IS that path (listProjects) — so local and remote compose
-  // identically and there is no search space to enumerate any more.
-  //
-  // THE MACHINE COORDINATE TRAVELS WITH THE CWD. `/root/app3` is the same cwd on
-  // two different boxes, so a place that carried only its path would probe one
-  // remote's transcripts for another remote's session and answer with the wrong
-  // project.
+  // A remote session runs at the project's real path on its system, which is the
+  // row's `path`, so local and remote places compose alike. `placeOf` carries the
+  // machine with the cwd: `/root/app3` is one cwd on two boxes, and a bare path
+  // would answer with the wrong project.
   const compose = async (
     proj: ProjectInfo, worktreeName: string | null, treePath: string,
   ): Promise<SessionPlace> => ({
     project: proj.name, worktreeName, primary: [placeOf(proj, treePath)],
   });
 
-  // THE PLACE LIST IS COMPOSED LAZILY, IN PROBE ORDER. Composing a project's
-  // worktree places can run `git worktree list` through its system, so an eager
-  // list would let one wedged provider stall, up to the operation timeout, every
-  // lookup that a nearer place answers. The memo only saves cost: a later
-  // probe() does not re-walk.
+  // Places are composed lazily, in probe order (see the function comment). The
+  // memo only saves a later probe() from walking again.
   const rootMemo: Array<SessionPlace | undefined> = new Array(projects.length);
   const rootPlace = async (i: number): Promise<SessionPlace> => {
     const cached = rootMemo[i];
@@ -625,10 +562,7 @@ export async function findSessionLocation(sessionId: string): Promise<SessionLoc
     };
     for (let i = 0; i < projects.length; i++) {
       // The project's own place BEFORE its worktrees, so a hit at a project root
-      // does not pay that project's OWN worktree walk either — the within-project
-      // half of the same invariant, and the half a per-project eager build would
-      // lose silently. Its observable consequence (no frame reaches that
-      // project's box) is pinned by T13 in
+      // does not pay that project's own worktree walk. Pinned by T13 in
       // tests/systems-remote-session-location.test.mjs.
       const root = await rootPlace(i);
       const atRoot = await first(root, root.primary);
@@ -644,12 +578,10 @@ export async function findSessionLocation(sessionId: string): Promise<SessionLoc
   const hit = await probe(backingId);
   if (hit) return hit;
 
-  // READ TOLERANCE. `current`'s transcript can vanish without going through our
-  // delete path — Claude prunes its own ~/.claude/projects after ~30 days. Walk
-  // the row's segments newest-first and locate the first one that still exists, so
-  // a session with a surviving older segment stays findable. Read-only on purpose:
-  // self-pruning here would put a write inside a hot read path and race concurrent
-  // readers (the delete path and loadHistory's ENOENT branch own the pruning).
+  // `current`'s transcript can vanish outside our delete path (the CLI prunes old
+  // ones), so fall back to older segments, newest first. Read-only on purpose:
+  // pruning here would put a write in a hot read path and race concurrent readers
+  // (the delete path and loadHistory's ENOENT branch own it).
   const { publicIdFor, segmentsFor } = await import('./sessionLineage.ts');
   const publicId = await publicIdFor(sessionId);
   const segments = await segmentsFor(publicId);
@@ -664,11 +596,8 @@ export async function findSessionLocation(sessionId: string): Promise<SessionLoc
     if (older) return older;
   }
 
-  // RECORDED PLACE. A worktree session whose worktree is no longer registered
-  // (delete_worktree removes the registration, never the transcript) is found
-  // through the place its session record names — so the `worktreeName` this
-  // returns may name a worktree that no longer exists. Only for a listed
-  // project: a deregistered project's sessions stay unlocated.
+  // Recorded place, for a removed worktree (see the function comment). Only for a
+  // listed project: a deregistered project's sessions stay unlocated.
   const rec = (await loadSessions()).byPublic.get(publicId);
   const proj = rec?.worktree ? projects.find(p => p.name === rec.project) : undefined;
   if (rec?.worktree && proj) {
@@ -690,11 +619,8 @@ async function transcriptAt(place: TranscriptPlacement, id: string): Promise<boo
   }
 }
 
-// Where a worktree's transcripts are, from its NAME alone: the worktree layout
-// is a pure function of project + name (worktreePathFor), so this holds whether
-// or not the worktree is still registered. The one home for that derivation —
-// the recorded-place fallback above and the removed-worktree rows of
-// listArchivedGroupedByProject both read through it.
+// A worktree's transcript place from its NAME alone: worktreePathFor needs no
+// registration, so this holds for a removed worktree too.
 async function recordedPlace(
   proj: ProjectInfo, worktreeName: string,
 ): Promise<{ cwd: string; place: TranscriptPlacement }> {
@@ -806,14 +732,10 @@ export async function transcriptIdsOnDisk(): Promise<Set<string>> {
   return ids;
 }
 
-// EVERY transcript root cc knows about: the local one, plus one per registered
-// remote. There is no single root any more, so the reverse scanner above has to
-// be told where to look — left local-only it would answer "no such session" for
-// every remote session, turning the informative SESSION_NOT_LIVE refusal into a
-// bare SESSION_UNKNOWN exactly where a transcript does exist.
-//
-// Store reads only, like `registeredPlaces`: no System handle is taken, so a box
-// being down cannot stop a refusal from being composed.
+// The local root plus one per registered remote, for findOrphanedTranscript:
+// without those a remote session's SESSION_NOT_LIVE refusal degrades to
+// SESSION_UNKNOWN. Store reads only, so a box that is down cannot stop a refusal
+// from being composed.
 async function transcriptRoots(): Promise<string[]> {
   const roots = new Set<string>([claudeProjectsRoot()]);
   for (const proj of await listProjects()) {

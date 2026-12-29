@@ -31,11 +31,9 @@ async function createProjectSteps(
   name: string,
   { conventionsDoc = null, system: systemId = null, remoteId = null, systemPath = null }: {
     conventionsDoc?: string | null;
-    // The system to place the project on, and the path on it. Both or neither:
-    // a system with no path is not a placement, and a path with no system is a
-    // path on the wrong machine. Omitting them creates an in-root local project,
-    // which is what every existing caller does. Typed `unknown` because they
-    // arrive from a request body; validatePlacementInput is what narrows them.
+    // The system to place the project on, and the path on it: both or neither.
+    // Omitting both creates an in-root local project. Typed `unknown` because
+    // they arrive from a request body; validatePlacementInput narrows them.
     system?: unknown;
     // WHICH TARGET of that system, when it serves more than one. Optional even
     // with a system: absence means the provider's own default target.
@@ -48,26 +46,19 @@ async function createProjectSteps(
 } & GitIdentityFragment> {
   validateName(name);
   const placement = validatePlacementInput(systemId, remoteId, systemPath);
-  // THE THIRD BRANCH. On a non-local system the mkdir, `git init` and the seed
-  // files below all happen ON THE SYSTEM at the caller's path, rather than under
-  // the local projects root — and the record, not a directory here, is what
-  // registers the project.
+  // With a `placement`, the mkdir, `git init` and seed files below all happen
+  // on that system, at the caller's path.
   const system = placement
     ? await systemById(placement.system, placement.remoteId, `project '${name}'`)
     : localSystem();
   const full = placement ? placement.systemPath : path.join(projectsRoot(), name);
-  // The RECORD, not the mkdir alone: a project registered ANYWHERE holds the
-  // name, and a tree outside the root is invisible to this mkdir — two records
-  // for one name would share one store entry and one encoded session dir. The
-  // EEXIST branch below stays as the race backstop.
+  // Ask the records, not only the mkdir below: a project registered anywhere
+  // holds the name, and a tree outside the projects root is invisible to it.
   if (await heldNameReason(name)) {
     throw httpError(409, `project '${name}' already exists`);
   }
-  // A name is free and still unusable when the CLI's TRANSCRIPT DIRECTORY for
-  // its working directory is already taken — by any place, on any system. Not
-  // placement-only any more: a remote cwd is now the project's real path on its
-  // system rather than something under cc's store, so it can collide with a
-  // local project's path.
+  // A name is free and still unusable when the CLI's transcript directory for
+  // its working directory is already taken (projectKeyCollisionReason).
   {
     const why = await projectKeyCollisionReason(
       placement?.system ?? LOCAL_SYSTEM_ID, placement?.remoteId ?? null, name, full);
@@ -86,21 +77,17 @@ async function createProjectSteps(
         ? `'${full}' already exists on ${describePlacement(placement)}`
         : `project '${name}' already exists`);
     }
-    // A failure caused by a REMOTE machine has to name that machine. A raw
-    // SystemError carries no statusCode, so this surfaced as a bare 500 reading
-    // `mkdir '<path>': provider exited` — which a reader takes for cc's own
-    // mkdir failing on cc's own disk. adoptProject's twin already answers "on
-    // system 's'"; this is the same sentence for the create path. A LOCAL create
-    // is left alone: there is no other machine to name.
+    // A remote failure has to name the machine: a raw SystemError carries no
+    // statusCode and would surface as a bare 500 that reads as cc's own mkdir
+    // failing on cc's own disk.
     if (placement) {
       throw httpError(502, `could not create '${full}' on ${describePlacement(placement)}: ${errMsg(e)}`);
     }
     throw e;
   }
-  // Registered only once the directory is ours: the mkdir above is what proves
-  // the path was not already someone else's tree, and a record written ahead of
-  // it would adopt whatever was there on a refusal. BOTH branches register now —
-  // there is no in-root directory that registers a project by existing.
+  // Registered only once the directory is ours: the mkdir above proves the path
+  // was not already someone else's tree, and a record written ahead of it would
+  // adopt whatever was there on a refusal.
   await registerProject(name, placement
     ? { kind: 'remote', system: placement.system, remoteId: placement.remoteId, path: placement.systemPath }
     : { kind: 'local', path: full });
@@ -129,19 +116,14 @@ async function createProjectSteps(
       + '`git init` and a commit first';
     console.warn(`createProject: ${gitSkipped}`);
   }
-  // Seed a CLAUDE.md importing the in-project CONVENTIONS.md — the sole channel
-  // for both workspace and project conventions, so it is unconditional and
-  // travels with the tree wherever the project is mounted. The caller passes the
-  // composed document (no circular dep on projectConventions here); that file is
-  // app-owned + regenerated later (src/projectClaudeMd.ts), which also re-ensures
-  // this import line, so a caller that passes none still converges.
+  // Seed a CLAUDE.md importing CONVENTIONS.md, the sole channel for workspace
+  // and project conventions, so it is unconditional. The caller passes the
+  // composed document (no circular dep on projectConventions here); a caller
+  // that passes none still converges through src/projectClaudeMd.ts.
   const importLine = '@CONVENTIONS.md\n';
   const claudeMdPath = path.join(full, 'CLAUDE.md');
-  // Collected as the files are written, and handed to commitScaffold so the
-  // commit is guaranteed to hold them whatever the user's ignore rules say.
-  // Appended at each write site rather than declared as a list up front: a
-  // literal list is a second source of truth for what creation wrote, and it
-  // would go stale silently.
+  // The files creation writes, for commitScaffold to force into the commit.
+  // Append at each write site: a list declared up front would go stale silently.
   const scaffolded: string[] = ['CLAUDE.md'];
   try {
     await system.writeFile(claudeMdPath, importLine, { exclusive: true });
@@ -215,18 +197,14 @@ function gitIdentityFragment(probe: GitIdentityProbe | undefined): GitIdentityFr
   };
 }
 
-// The identity a scaffold commit falls back to when the repo has none of its
-// own. The email is under RFC 2606's reserved `.invalid` TLD, so it is
-// unroutable by construction and can never be mistaken for a real mailbox.
-// Not exported: tests assert the literals a user reads in `git log`, which an
-// imported constant would not pin.
+// The scaffold commit's fallback identity. `.invalid` is reserved (RFC 2606),
+// so the address is never a real mailbox. Not exported: tests assert the
+// literals, which an imported constant would not pin.
 const SCAFFOLD_AUTHOR_NAME = 'code-conductor';
 const SCAFFOLD_AUTHOR_EMAIL = 'code-conductor@invalid';
 
-// Subject reads correctly in `git log --oneline`; the body names the tool so an
-// unfamiliar author in the history is self-explaining. It does NOT enumerate the
-// files — `git show` already does, and a list would go stale the moment the
-// scaffold set changes.
+// The body names the tool so the unfamiliar author explains itself. Do not
+// list the files in it: the list would go stale when the scaffold set changes.
 const SCAFFOLD_COMMIT_MESSAGE =
   'Initial commit\n\nScaffolded by code-conductor when the project was created.\n';
 
@@ -237,14 +215,9 @@ function revParseLines(stdout: string): (string | undefined)[] {
   return stdout.replace(/\r?\n$/, '').split(/\r?\n/);
 }
 
-// Close creation with a commit of what creation wrote, so a brand-new project is
-// worktree-ready immediately (createWorktree refuses an unborn HEAD).
-//
-// NON-FATAL BY DESIGN: everything else is already on disk, so throwing would
-// surface a 500 over a half-created project. "No commit" needs no second channel:
-// the project listings report `unbornHead`.
-//
-// `scaffolded` is the project-relative path of every file creation wrote.
+// Commits what creation wrote, so a new project is worktree-ready
+// (createWorktree refuses an unborn HEAD). Non-fatal by design: a throw would be
+// a 500 over a half-created project, and the listings report `unbornHead`.
 async function commitScaffold(
   system: System, full: string, runGit: typeof import('./worktrees.ts').runGit,
   scaffolded: string[], identity: GitIdentityProbe,
@@ -315,12 +288,9 @@ async function commitScaffold(
   }
 }
 
-// The (system, remoteId, systemPath) triple a creation path was given, or null
-// for a local project.
-//
-// The path is required to be ABSOLUTE because a relative one would be resolved
-// against whatever working directory the provider process happens to have —
-// which is not a property of the system, and not one the caller can see.
+// The (system, remoteId, systemPath) triple of a creation, or null for a local
+// project. The path must be absolute: a relative one would resolve against the
+// provider process's working directory, which the caller cannot see.
 function validatePlacementInput(
   systemId: unknown, remoteId: unknown, systemPath: unknown,
 ): { system: string; remoteId: string | null; systemPath: string } | null {
@@ -334,11 +304,9 @@ function validatePlacementInput(
   }
   if (!p) throw httpError(400, `system '${id}' was named without a systemPath — cc has no default location on another machine`);
   if (!path.isAbsolute(p)) throw httpError(400, `systemPath must be absolute (got '${p}')`);
-  // NORMALISED, NOT MERELY TRIMMED: the value is stored verbatim, and the adopt
-  // duplicate check compares it with a realpath'd string, so one directory needs
-  // one spelling. `path.posix`, not the host's `path`: this is a path on the
-  // SYSTEM's filesystem, and a Windows-hosted cc must not fold `/srv/app` into
-  // `\srv\app`.
+  // Normalised because it is stored verbatim and adopt's duplicate check compares
+  // it with a realpath'd string. `path.posix`, not the host's `path`: this is a
+  // path on the SYSTEM, and a Windows-hosted cc must not fold it to backslashes.
   return { system: id, remoteId: remote, systemPath: normalizeSystemPath(p) };
 }
 
@@ -454,13 +422,9 @@ export async function getProjectForDelete(
   return { name, location: record.location };
 }
 
-// DELETE MEANS DEREGISTER. The record goes; the TREE stays unless the caller
-// ticks `deleteDirectory`, and for a project on another machine there is no
-// such tick at all — cc owns no area there and removing a directory on a
-// machine it does not own needs its own design.
-//
-// Nothing here resolves the SYSTEM: nothing needs to reach it, and a project on
-// a system that is down must not be stranded in the registry for ever.
+// Delete means deregister: the tree stays unless the caller passes
+// `deleteDirectory`, which is refused on a system, where cc owns no area.
+// Nothing here may resolve the system (see getProjectForDelete).
 export async function deleteProject(
   name: string,
   { deleteDirectory = false }: { deleteDirectory?: boolean } = {},
@@ -492,10 +456,8 @@ export async function deleteProject(
   };
 }
 
-// The central-store entry holds attachments, debug captures and worktree
-// metadata — all of it cc-owned bookkeeping about a project cc no longer
-// tracks, so all of it goes with the project. Always LOCAL, on every branch:
-// the store is cc's own, wherever the tree lives.
+// Removes the project's whole central-store entry. Always local, on every
+// branch: the store is cc's own, wherever the tree lives.
 export async function removeProjectStoreDir(name: string): Promise<void> {
   forgetWorktreeLandings(name);
   try { await fs.rm(projectStoreDir(name), { recursive: true, force: true }); }
@@ -503,15 +465,10 @@ export async function removeProjectStoreDir(name: string): Promise<void> {
   markProjectsChanged(name, { reregistered: true });
 }
 
-// Is `inner` the same directory as `outer`, or inside it? Decided with
-// path.relative rather than a string prefix, which needs TWO corrections to be
-// right and still isn't: a bare prefix test matches a merely prefix-SHARING
-// sibling (`<root>-backup` "inside" `<root>`), anchoring it with a separator
-// fixes that but then misses the filesystem root (`'/' + path.sep` is `'//'`,
-// which prefixes nothing — so `/`, which contains everything, tested as
-// containing nothing). path.relative gets every case right with no special
-// case: '' means equal, a result that escapes upward means outside.
-// Both paths must already be resolved — every caller passes a realpath.
+// Is `inner` the same directory as `outer`, or inside it? Both paths must
+// already be resolved. path.relative, not a string prefix: a bare prefix matches
+// a sibling (`<root>-backup` "inside" `<root>`), and appending a separator then
+// misses the filesystem root (`//` prefixes nothing).
 function isWithin(inner: string, outer: string): boolean {
   const rel = path.relative(outer, inner);
   if (rel === '') return true;                       // the same directory
@@ -539,15 +496,11 @@ export type AdoptResult =
 //   'replace'  — discard the store subtree and register the target afresh.
 export type StaleRecordAction = 'relocate' | 'replace';
 
-// Adopt a directory that already exists on disk as the project `name`, by
-// writing its record. Shared by the REST and MCP surfaces. Every refusal is
-// RETURNED with a machine-readable `code`, never thrown — same contract as
-// syncWorktree / mergeWorktreeIntoParent.
-//
-// Every check runs BEFORE any filesystem mutation, so a refused adopt writes
-// nothing.
-// The refusal for a system that answered nothing. Separate from every code that
-// asserts something about the TREE: those are facts, and cc has none here.
+// `adoptProject` registers an existing directory, for both REST and MCP. Every
+// refusal is RETURNED with a `code`, never thrown. Every check runs BEFORE any
+// filesystem mutation, so a refused adopt writes nothing.
+// The refusal for a system that answered nothing, kept apart from every code
+// that asserts something about the TREE: cc has no such fact here.
 function unreachableDuring(systemId: string, what: string, e: unknown): AdoptResult {
   return {
     ok: false,
@@ -581,20 +534,17 @@ async function adoptProjectSteps(
   if (typeof name !== 'string' || !NAME_RE.test(name)) {
     return { ok: false, code: 'INVALID_NAME', reason: 'project name must match ^[a-zA-Z0-9._-]+$.' };
   }
-  // Dot-leading names are reserved for orchestrator-managed projects — this is
-  // what stops an adopted project shadowing `.conduct`. (The create path enforces
-  // the same rule in src/routes/projects.ts; this one lives in the shared function so both
-  // adopt surfaces are covered.)
+  // Dot-leading names are reserved for orchestrator-managed projects. This stops
+  // an adopted project shadowing `.conduct`, a name registerProject admits.
   if (name.startsWith('.')) {
     return { ok: false, code: 'INVALID_NAME', reason: `project name '${name}' cannot start with "." — reserved for orchestrator-managed projects.` };
   }
   if (typeof target !== 'string' || target.trim() === '' || !path.isAbsolute(target)) {
     return { ok: false, code: 'INVALID_TARGET_PATH', reason: 'path must be a non-empty absolute path.' };
   }
-  // WHICH MACHINE: there is no record yet to read a system from, so the CALLER
-  // names it; absent or `local`, the tree is on cc's own machine. Every probe of
-  // the tree (realpath, stat, git) goes through `system`, never bare `fs`, which
-  // would ask cc's own machine about a path on another one.
+  // There is no record yet, so the caller names the machine (absent or `local`:
+  // cc's own). Probe the tree only through `system`: bare `fs` would ask cc's own
+  // machine about a path on another one.
   const namedSystem = typeof systemId === 'string' ? systemId.trim() : '';
   let namedRemote: string | null;
   try { namedRemote = validateRemoteId(remoteId); }
@@ -615,10 +565,8 @@ async function adoptProjectSteps(
   } else {
     system = localSystem();
   }
-  // TARGET_NOT_FOUND is a claim ABOUT THE TREE, so it is only made when the
-  // system actually answered "no such path". A transport that died mid-probe
-  // asserted a fact cc never got to ask about — and sent the user hunting for a
-  // missing directory that was there all along.
+  // TARGET_NOT_FOUND is a claim about the TREE: make it only when the system
+  // answered "no such path", never for a transport that died mid-probe.
   let real: string;
   try { real = await system.realpath(target); }
   catch (e) {
@@ -640,15 +588,12 @@ async function adoptProjectSteps(
     return { ok: false, code: 'TARGET_NOT_A_DIRECTORY', reason: `'${real}' is not a directory.` };
   }
 
-  // NESTING UNDER THE PROJECTS ROOT IS LEGAL: a directory there is a project only
-  // when a record says so. Refused are a target that CONTAINS the root, which
-  // would put every managed project and the store inside one "project", and a
-  // target inside cc's own state. Keep `.plugins` in that list: a Library
-  // install's post-clone step is best-effort, so a half-installed directory can
-  // sit there for a free-text adopt to find.
-  //
-  // SKIPPED FOR A REMOTE ADOPT: these are paths on cc's OWN machine, so the
-  // comparison would refuse a good remote tree for resembling a local one.
+  // Nesting under the projects root is legal. Refused are a target that CONTAINS
+  // the root (every managed project and the store inside one "project") and one
+  // inside cc's own state. Keep `.plugins` in that list: a Library install's
+  // post-clone step is best-effort, so a half-installed directory can sit there.
+  // Skipped for a remote adopt: these are paths on cc's own machine, and would
+  // refuse a good remote tree for resembling one.
   if (!placement) {
     let rootReal = projectsRoot();
     try { rootReal = await fs.realpath(rootReal); } catch { /* root may not exist yet */ }
@@ -663,11 +608,8 @@ async function adoptProjectSteps(
       }
     }
   }
-  // A path identifies a tree only together with the machine it is on — and one
-  // registered system can BE many machines, so the machine is (system,
-  // remoteId). Two targets each hosting `/app` are two different trees, so the
-  // duplicate test compares the whole triple and not a path alone. It runs for
-  // BOTH kinds now: a local record carries its path too.
+  // A path names a tree only together with its machine, (system, remoteId): two
+  // targets each hosting `/app` are two trees, so compare the whole triple.
   const wantSystem = placement?.system ?? LOCAL_SYSTEM_ID;
   const wantRemote = placement?.remoteId ?? null;
   for (const p of await listProjects()) {
@@ -737,14 +679,10 @@ async function adoptProjectSteps(
       };
     }
   } else if (bareOrGitDir) {
-    // A repository cc cannot host a project in. Adopting one writes
-    // CONVENTIONS.md, CLAUDE.local.md and the git wiring INTO A REPOSITORY'S
-    // INTERNALS — and for a `.git` that repository is an ENCLOSING one the user
-    // never chose, which is the exact hazard the branch above refuses and the
-    // one `--show-toplevel` is blind to. A bare repo is the other half: it
-    // reports `isGitRepo: true`, promising a full git surface, while `git
-    // status` fails in it and project_status answers `dirtyUnknown` instead of a
-    // measurement. Half-working is worse than a named refusal.
+    // A repository cc cannot host a project in. Adopting a `.git` would write cc's
+    // files into the internals of an enclosing repo the user never chose. A bare
+    // repo reports `isGitRepo: true`, promising a git surface, while `git status`
+    // fails in it (`dirtyUnknown`).
     return {
       ok: false, code: 'TARGET_NO_WORK_TREE',
       reason: `'${real}' is a git directory with no work tree (a bare repository, or a repo's own '.git') — adopt a work tree instead.`,
@@ -755,10 +693,6 @@ async function adoptProjectSteps(
     ? { kind: 'remote', system: placement.system, remoteId: placement.remoteId, path: real }
     : { kind: 'local', path: real };
 
-  // THE NAME. A record that still resolves is an ordinary PROJECT_EXISTS. One
-  // whose path no longer resolves is a STALE record — the project moved, or its
-  // volume went — and the caller is offered the two repairs rather than told to
-  // pick another name for a project it already has.
   let heldRecord: ProjectRecord | null;
   try { heldRecord = await readProjectRecord(name); }
   catch (e) {
@@ -818,15 +752,12 @@ async function adoptProjectSteps(
           };
         }
       }
-      // THE TRANSCRIPT-KEY GUARD, made explicitly: the name is held by the very
-      // record being repointed, so this path cannot go through `registerProject`.
-      // The duplicate-target loop above does not cover it: it compares paths, and
-      // `encodeCwd` folds `/` and `-` alike (`/srv/a-b`, `/srv/a/b`), so two
-      // projects could interleave sessions in one CLI transcript directory.
-      // `transcriptCwdCollision` skips the candidate's own identity, so the stale
-      // record cannot refuse its own relocation. Pass BOTH system and remoteId: a
-      // candidate without the target is compared against the provider's DEFAULT
-      // target's directory.
+      // The transcript-key guard, made here because this path cannot go through
+      // `registerProject`: the name is held by the record being repointed. The
+      // duplicate-target loop above compares paths only, and `encodeCwd` folds `/`
+      // and `-` alike, so two projects could interleave sessions in one CLI
+      // transcript directory. Pass BOTH system and remoteId: without the target the
+      // candidate is compared against the provider's DEFAULT target's directory.
       const why = await projectKeyCollisionReason(
         location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID,
         location.kind === 'remote' ? location.remoteId : null,
@@ -834,12 +765,8 @@ async function adoptProjectSteps(
       if (why) return { ok: false, code: 'TRANSCRIPT_DIR_COLLISION', reason: why };
       await writeProjectRecord(name, { location });
       // Its worktrees' back-references name the old path, in both directions.
-      //
-      // NON-FATAL: the RECORD is what makes the relocation stand, and it is
-      // already written. Throwing would answer a 500 for a relocation that
-      // succeeded, and the retry would get PROJECT_EXISTS because the name now
-      // resolves. The git step warns by itself; this catch covers the rest
-      // (resolving the project, the store writes).
+      // Non-fatal: the record is already written, so a throw would answer 500 for a
+      // relocation that succeeded, and the retry would get PROJECT_EXISTS.
       try {
         const { repairWorktreesAfterProjectMove } = await import('./worktrees.ts');
         await repairWorktreesAfterProjectMove(name);
@@ -906,12 +833,10 @@ async function staleDiscards(name: string): Promise<{ attachments: number; debug
   };
 }
 
-// Deliver the conventions into the adopted tree NOW, so the first write into the
-// user's tree happens inside the call they authorised, not at a later boot sweep.
-// The git wiring goes FIRST so the exclude entries exist before the files land
-// and the tree never reads dirty. A given selection replaces the tree's marker;
-// an unset one keeps it. Non-fatal: the RECORD is what makes the adoption stand,
-// and the next boot sweep retries the conventions.
+// Writes the conventions now, so the first write into the user's tree happens in
+// the call they authorised. The git wiring goes FIRST, so the exclude entries
+// exist before the files land and the tree never reads dirty. Non-fatal: the
+// record is what makes the adoption stand; the boot sweep retries them.
 async function deliverAdopted(
   name: string, real: string, system: System, isGit: boolean, selection: ProjectConventionSelection,
 ): Promise<{ worktreeWiring: WorktreeWiring } & GitIdentityFragment> {
