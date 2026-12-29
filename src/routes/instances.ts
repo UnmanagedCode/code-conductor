@@ -147,7 +147,10 @@ export function mountInstances(r: express.Router, { instances, playbookGate }: {
   // `{ boundary }` forks from before the renewal at that divider
   // (Instance.forkAtRenewal), mid-turn too. It is checked first, or that body
   // would read as the anchorless whole-session fork.
-  // The last two forms drop no prompt: `droppedText` is null.
+  // `droppedText` is null for the whole-session and `{ boundary }` forms:
+  // neither prefills the composer. `{ boundary }` can still cut the pre-renewal
+  // segment before the turn that asked for the renewal (renewalCut,
+  // src/renewalBoundary.ts).
   r.post('/instances/:id/fork', async (req, res, next) => {
     try {
       const inst = instances.get(req.params.id);

@@ -28,9 +28,11 @@ export function intQueryParam(v: unknown, name: string): number | null {
 
 // The shared read of a route's session-id path param. `sid` is the caller's
 // id: the response echoes it, and session-level facts (title, summaries)
-// resolve any id form inside the session store. `backing`, from resolveBacking
-// (src/sessionLineage.ts, which says what each id form resolves to), is for
-// what is keyed to one segment: the transcript jsonl and its archived flag.
+// resolve any id form inside the session store. A route that touches what is
+// keyed to one segment, the transcript jsonl or its archived flag, must pass
+// `backing`, from resolveBacking (src/sessionLineage.ts, which says what each
+// id form resolves to), unless the function it calls resolves the id itself,
+// as deleteSessionForCwd does. Any other route can use assertValidSid alone.
 export async function sidParam(raw: unknown): Promise<{ sid: string; backing: string }> {
   const sid = String(raw || '');
   assertValidSid(sid);

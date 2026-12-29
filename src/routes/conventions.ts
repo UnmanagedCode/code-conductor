@@ -128,8 +128,11 @@ export function mountConductorConventions(r: express.Router): void {
   // Like the project route above, this one deliberately does not carry the
   // catalog's `degraded` flag, though the MCP `list_conductor_conventions` tool
   // does, so the Settings panel renders a catalog missing an unreachable
-  // plugin's conventions exactly like a complete one. Deferred by decision: this
-  // is a read-only view and nothing is committed from it.
+  // plugin's conventions exactly like a complete one. Showing the flag here is
+  // deferred by decision. The GET commits nothing, but a selection saved from a
+  // panel that loaded short, once the plugin is readable again, records that
+  // plugin's conventions as switched off (nextDisabled,
+  // src/conventionSelection.ts).
   r.get('/settings/conventions/conductor', async (_req, res, next) => {
     try {
       const [conventions, enabled, catalog, defaultPlaybook, defaultPlaybookEnforcement, missing] = await Promise.all([

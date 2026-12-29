@@ -182,9 +182,11 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
   // projects, is removeAllWorktreesForProject's (src/worktrees.ts). Whether the
   // tree goes is deleteProject's rule (src/projectLifecycle.ts).
   // The worktrees must be removed before the project is deregistered:
-  // everything after getProjectForDelete uses proj.NAME, never a path, and
-  // unregistering first would turn listWorktrees into a 404 and orphan both the
-  // worktree dirs and the registrations.
+  // deleteProject deletes their registrations and cc's local checkouts without
+  // checking them, and removeAllWorktreesForProject would then find nothing, so
+  // its guards, delete hooks and git cleanup would be skipped and uncommitted
+  // work in those checkouts lost.
+  // Everything after getProjectForDelete uses proj.NAME, never a path.
   // Session transcripts are deliberately left in place (getProjectForDelete).
   r.delete('/projects/:name', async (req, res, next) => {
     try {
