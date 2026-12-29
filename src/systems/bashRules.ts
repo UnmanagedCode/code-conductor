@@ -1,49 +1,23 @@
-// The two ways a settings file can silently break a redirected session, and the
-// refusals that keep either from happening quietly.
-//
-// Both are read from the SAME files at the SAME moment — before the CLI is
-// launched — because both are
-// questions about settings the CLI is about to obey and cc cannot override.
-//
-//   1. A `Bash(...)` permission rule, which the forwarder rewrite makes
-//      undiscriminating (below).
-//   2. `disableAllHooks: true`, which turns the ENTIRE redirect off.
-//
-// THE SECOND IS THE WORSE ONE. Measured against 2.1.250 with cc's exact settings
-// shape: with the key present the PreToolUse hook fires zero times and the
-// WORKER'S OWN command runs — on the orchestrator's machine, in the CLI's cwd
-// — while every result tells the worker it ran on the system. The write-back
-// dies with it. And it does NOT disable `permissions.*`, so cc's injected denies
-// still fire and nothing anywhere fails loudly: the session silently diverges,
-// which is the one outcome the redirect exists to prevent.
-//
-// It needs no malice. `.claude/settings.json` is PULLED OFF THE SYSTEM every
-// spawn (§3.4), so a user who turned hooks off locally and committed the file
-// is enough.
+// The two settings that would silently break a redirected session, and the
+// refusals for them: a `Bash(...)` permission rule, which the forwarder rewrite
+// makes undiscriminating, and `disableAllHooks: true`, which turns the ENTIRE
+// redirect off. The second is the worse one (measured against 2.1.250): the
+// worker's own commands run on the orchestrator's machine while every result
+// says they ran on the system, and nothing fails loudly. Measurements:
+// docs/components/systems.md → src/systems/bashRules.ts.
 
-// The one permission rule redirection breaks, and how cc refuses to break it
-// quietly.
-//
 // MEASURED against claude 2.1.250: a `permissions.deny` entry like
-// `Bash(touch:*)` IS enforced under `--permission-mode bypassPermissions
-// --allow-dangerously-skip-permissions`, which is how every cc worker launches.
-// Rules also match the POST-hook tool input. Put those together with the Bash
-// forwarder — which rewrites EVERY command into one invocation of one script —
-// and every Bash call becomes byte-identical to the permission layer: no
-// `Bash(...)` rule can tell any two commands apart, so a pattern rule silently
-// stops applying to every one of them.
+// `Bash(touch:*)` IS enforced even under `--permission-mode bypassPermissions
+// --allow-dangerously-skip-permissions`, and rules match the POST-hook tool
+// input. The Bash forwarder rewrites EVERY command into one invocation of one
+// script, so no `Bash(...)` rule can tell two commands apart and a pattern rule
+// silently stops applying.
 //
-// WHY A REFUSAL AND NOT AN ENFORCER. cc could match the rules itself against the
-// pre-rewrite command, but only approximately: the CLI splits a command on `&&`
-// and `|` and matches each part, so a cc-side prefix matcher would let
-// `npm test && rm -rf /` past a `Bash(rm:*)` deny while claiming the rule was
-// honoured. A subset matcher that under-denies is FALSE ASSURANCE about a
-// safety rule, which is worse than the collapse it was meant to fix.
-//
-// WHY NOT A WARNING. The rule is the operator's own safety decision. Trading it
-// away to use a feature is their call to make knowingly, at the moment they are
-// looking — which is the spawn — rather than in a log line under a session that
-// already started.
+// A REFUSAL, NOT AN ENFORCER: cc could only approximate the CLI's matcher, which
+// splits a command on `&&` and `|` and matches each part, and a matcher that
+// under-denies is false assurance about a safety rule. NOT A WARNING either:
+// trading the operator's rule away is their call to make knowingly, at the
+// spawn, not in a log line under a session that already started.
 //
 // Only `deny` and `ask` are checked. An `allow` that stops matching costs a
 // prompt, never a command that should not have run.
@@ -60,19 +34,14 @@ export interface UnenforceableRule { rule: string; source: string }
 // redirection leaves it working exactly as before.
 const BASH_PATTERN_RULE = /^Bash\(.*\)$/;
 
-// Where the CLI's managed policy lives. 2.1.250's own layer list is
-// `["userSettings","projectSettings","localSettings","flagSettings",
-// "policySettings"]`, and `policySettings` is this file.
+// The CLI's managed policy, its `policySettings` layer (2.1.250). It is the most
+// authoritative layer and the one that fails worst: a `Bash(...)` deny there is
+// the operator's least-revocable safety decision, is enforced today, and would
+// go silently dead under redirection.
 //
-// IT IS THE MOST AUTHORITATIVE LAYER AND THE ONE THAT FAILS WORST. A
-// `Bash(touch:*)` deny there is enforced today; under redirection the forwarder
-// rewrite makes it silently dead. It is the operator's least-revocable safety
-// decision, so skipping it would leave exactly the gap this module exists to
-// close.
-//
-// Linux only, which is the only platform cc supports for a host; on anything
-// else the path simply does not exist and the read is skipped like any other
-// absent file.
+// The Linux path is enough: only a redirected session reads it, and that needs
+// the FUSE union, which needs a Linux host (assertFuseAvailable). An absent file
+// is skipped.
 const MANAGED_POLICY_PATH = '/etc/claude-code/managed-settings.json';
 
 // Which machine a settings file lives on. The project pair are on the SYSTEM —

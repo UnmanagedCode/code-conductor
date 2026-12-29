@@ -32,17 +32,15 @@ function kindOf(s: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink()
   return 'other';
 }
 
-// Shared mkdir-parent → write tmp(.pid.seq) → rename. Exported (and re-exported
-// from src/projects.ts, where most callers import it)
-// because cc's own STORE writes go through it too — the store is always local,
-// so its atomic write and this system's are the same operation, not two.
+// Shared mkdir-parent → write tmp(.pid.seq) → rename, for cc's own STORE writes
+// too: the store is always local.
 //
-// The tmp name must be
-// unique per call: pid separates processes, the counter separates concurrent
-// calls within one process (a shared name lets the winner's rename delete the
-// loser's still-in-flight source file). The `unlink` below is
-// required *because* the name is unique, and is only safe for that same reason.
-// Concurrent writers to one target are last-write-wins, not merged or locked.
+// The tmp name must be unique per call: pid separates processes, the counter
+// separates concurrent calls within one process (a shared name lets the winner's
+// rename delete the loser's still-in-flight source file). The `unlink` on
+// failure is required *because* the name is unique, and is only safe for that
+// same reason. Concurrent writers to one target are last-write-wins, not merged
+// or locked.
 let atomicWriteSeq = 0;
 
 // Windows refuses a rename onto a file another process (a scanner, an indexer)
@@ -193,18 +191,12 @@ export class LocalSystem implements System {
     return { ...this.#lstatOf(s), target: s.isSymbolicLink() ? await fs.readlink(p) : null };
   }
 
-  // WHAT A DERIVATION CAN REPORT IS WHAT THIS REPORTS, in both fields, so the
-  // two implementations are comparable EXACTLY rather than within a tolerance
-  // that would hide a real drift:
-  //
-  //   mode    — `find -printf '%m'` carries permission bits alone, so the type
-  //             bits come from the kind on both sides (see `typeBitsFor`).
-  //   mtimeMs — through `msFromNanos`, the SAME function the wire side uses,
-  //             from exact integer nanoseconds. Rounding each side in its own
-  //             arithmetic disagreed on a half-millisecond boundary about once
-  //             in 20k. (`stat` above is left at fs.stat's own sub-millisecond
-  //             value; its callers ask about a target, and its conformance row
-  //             already carries a tolerance.)
+  // What a derivation can report is what this reports, in both fields, so the
+  // two implementations compare EXACTLY: the type bits of `mode` come from the
+  // kind (`typeBitsFor`), and `mtimeMs` goes through `msFromNanos` from exact
+  // integer nanoseconds, as on the wire side. `stat` above is left at fs.stat's
+  // own sub-millisecond value; its callers ask about a target, and its
+  // conformance row carries a tolerance.
   #lstatOf(s: {
     size: bigint; mode: bigint; mtimeNs: bigint;
     isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean;

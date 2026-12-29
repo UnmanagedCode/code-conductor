@@ -1,40 +1,22 @@
 // Sentinel framing for a redirected shell command. CC OWNS THIS, NOT THE
-// PROVIDER: the provider gives cc one `exec`, and cc turns that single byte
-// stream into a sequence of commands with exit codes and a cwd.
-//
-// The framing was MEASURED against a real `bash -l` — including how it breaks.
-// Driving one shell with `{ <cmd>\n} < /dev/null` plus a sentinel carrying `$?`
-// and base64 `$PWD`: `cd` persisted, `export` persisted, exit codes were
-// captured, stderr carried its own sentinel. But a command that ECHOED the
-// sentinel desynchronised the parser — five stdout frames for four commands,
-// the forgery parsed as `rc=999`. The two rules below are the fix, and each is
-// exercised by tests/systems-shell-framing.test.mjs.
-//
-// ONE `exec` PER COMMAND: this script is what cc runs, with an explicit cwd,
-// through whatever interpreter the provider chooses (card 2026-0312 §5).
+// PROVIDER: the provider gives cc only `exec`. ONE `exec` PER COMMAND: this
+// script is what cc runs, with an explicit cwd, through whatever interpreter the
+// provider chooses. The whole contract: docs/systems-shell-framing.md, pinned
+// by tests/systems-shell-framing.test.mjs.
 
 import { randomBytes } from 'node:crypto';
 
 // RANDOM AND UNGUESSABLE. 128 bits is what makes accidental emission of the
-// sentinel impossible; a CONSTANT nonce is forgeable, which is the measured
+// sentinel impossible; a CONSTANT nonce is forgeable, which is a measured
 // desync. Deliberate self-inspection by the command is out of scope (the
 // operator already has arbitrary execution on their own machine).
 //
-// PER COMMAND BY CONSTRUCTION, AND THAT FRESHNESS IS NO LONGER LOAD-BEARING —
-// stated because the rationale here used to rest on it. It came from a world
-// with a long-lived shell, where one byte stream carried every command and a
-// forged sentinel could move the NEXT command's boundary. Card 2026-0312 gave
-// each command its own `exec`, its own stream and its own parser, so a forgery
-// is confined to its own command by CONSTRUCTION rather than by freshness, and a
-// nonce shared across a session's commands would break nothing.
-//
-// WHAT IS STILL LOAD-BEARING IS THE PAIRING: the value a command is FRAMED with
-// must be the value it is PARSED with. Today that is lexical — one `const` per
-// call in providerShell.ts's `#runOneShot`, read by `frameCommand` and by both
-// parsers. Move it to a field ASSIGNED PER RUN and two concurrent commands
-// overwrite each other's, so the first parses its own output with the second's
-// nonce and fails ESHELLGONE; that is what the concurrency tests catch, not the
-// freshness.
+// Per-command freshness is NOT load-bearing: each command has its own `exec`,
+// stream and parser. The PAIRING is: a command must be PARSED with the value it
+// was FRAMED with, today one `const` per call in providerShell.ts's
+// `#runOneShot`. Move it to a field ASSIGNED PER RUN and two concurrent
+// commands overwrite each other's, so the first parses its own output with the
+// second's nonce and fails ESHELLGONE.
 export function newNonce(): string {
   return randomBytes(16).toString('hex');
 }
@@ -56,21 +38,15 @@ export function beginFor(nonce: string): string {
   return `__CC_${nonce}_BEGIN__`;
 }
 
-// WHAT FOLLOWS A CLOSING SENTINEL ON ITS OWN LINE, and the ONE definition of
-// it. stdout carries `$?` and the base64 `$PWD`; stderr carries nothing at all.
-// A line that starts with the sentinel and fails this is a FORGERY — the
-// command's own output — and ALL FOUR readers below keep scanning past it,
-// rather than stopping: a real frame may still be arriving behind one.
+// What follows a closing sentinel on its own line: stdout carries `$?` and the
+// base64 `$PWD`, stderr nothing at all. A line that starts with the sentinel and
+// fails this is a FORGERY, the command's own output, and every reader of the
+// rule keeps scanning past it, because a real frame may still be arriving behind
+// one.
 //
-// FOUR READERS, SHARING IN TWO DIFFERENT WAYS, and the distinction is worth the
-// line because only one of them is a function call:
-//   * `parseFramedStderr`, `FramedStreamFilter` and ProviderSystem's settle-scan
-//     call `closingTailMatches`;
-//   * `parseFramedStdout` reads `CLOSING_STDOUT_TAIL` directly, because it needs
-//     the capture groups rather than a boolean. It shares the PATTERN, not the
-//     function — which is the whole of what could drift.
-// The settle-scan is the reader that made sharing necessary: a settle that
-// disagreed with a parse resolves a command and then fails it (card 2026-0318 §5.2).
+// `parseFramedStdout` reads `CLOSING_STDOUT_TAIL` directly, for its capture
+// groups; the other readers call `closingTailMatches`. Keep them agreeing:
+// ClosingLineScan (providerSystem.ts) says what a disagreement costs.
 const CLOSING_STDOUT_TAIL = /^ (\d+) (\S*)$/;
 
 export function closingTailMatches(kind: 'out' | 'err', tail: string): boolean {
@@ -94,23 +70,20 @@ function afterMarkerLine(text: string, marker: string): number {
 //
 // - BRACES, not a subshell: `cd` and `export` must land in the shell itself.
 // - `< /dev/null` on the group, matching project_bash's `stdin:'ignore'` and
-//   the CLI's own Bash tool, which has no stdin parameter — so it is not a
-//   regression.
+//   the CLI's own Bash tool.
 // - `$PWD` is base64'd because a path may contain spaces or newlines.
 // - stderr gets its own sentinel, opening AND closing, so cc knows when both
 //   streams are done and where each one's command output starts.
 // - THE INVARIANT, and the one to keep if any line here is ever edited: EVERY
-//   sentinel — opening and closing, on BOTH streams — is emitted with an
-//   injected leading `\n`, because a sentinel only counts when it STARTS a
-//   line. Whatever precedes it may have no trailing newline of its own: a
-//   command that ends with `printf err >&2`, or a login profile that prints an
-//   unterminated banner. Without the injected newline the marker glues itself
-//   to that text, never matches, and the command wedges until its deadline —
-//   on EVERY command, because every command gets its own shell and its own
-//   copy of that banner.
-//   The CLOSING sentinels' newline is stripped back off by the parser, so a
-//   blank line is never attributed to the command. The OPENING ones need no
-//   strip: everything before them is discarded by definition.
+//   sentinel, opening and closing, on BOTH streams, is emitted with an injected
+//   leading `\n`, because a sentinel only counts when it STARTS a line. What
+//   precedes it may have no trailing newline: a command that ends with
+//   `printf err >&2`, or a login profile that prints an unterminated banner.
+//   Without the injected newline the marker never matches and the command wedges
+//   until its deadline; with such a banner, EVERY command does.
+//   The parser strips the CLOSING sentinels' newline back off, so a blank line
+//   is never attributed to the command. Everything before the OPENING ones is
+//   discarded anyway.
 export function frameCommand(nonce: string, command: string): string {
   const s = sentinelFor(nonce);
   const b = beginFor(nonce);
@@ -183,38 +156,26 @@ export function parseFramedStderr(text: string, nonce: string): FramedStderr | n
 
 // ── Streaming the same frame, without leaking it ─────────────────────
 
-// The parser above answers "what did this command print" once the whole frame
-// has arrived. A redirected `Bash` also has to show output AS IT ARRIVES, which
-// means forwarding bytes before the boundary has been seen — and that is the
-// one place the framing can leak into a worker's output.
+// The parsers above need the whole frame. A redirected `Bash` also has to show
+// output AS IT ARRIVES, forwarding bytes before the boundary has been seen, so
+// this applies the parser's rules incrementally.
 //
-// THE CONTRACT, and the only one worth stating: whatever this emits,
-// concatenated, is byte-identical to what the parser extracts from the same
-// stream. Every rule below is the parser's own, applied incrementally rather
-// than at the end, so the streaming and buffered paths cannot disagree:
+// THE CONTRACT: whatever this emits, concatenated, is byte-identical to what the
+// parser extracts from the same stream.
 //
-//   * nothing before the OPENING sentinel is the command's (a login shell's
-//     profile banner is not this command's stdout);
-//   * the closing sentinel only counts when it STARTS a line, so a command that
-//     echoes it mid-line is output;
-//   * FIRST MATCH WINS, and everything after the boundary is discarded;
-//   * cc's injected newline before the sentinel is stripped.
-//
-// Three things are therefore held back rather than emitted, each until the next
-// byte resolves it:
-//   1. a tail that is a PREFIX of the sentinel at a line start — it may be the
+// Three things are held back rather than emitted, each until the next byte
+// resolves it:
+//   1. a tail that is a PREFIX of the sentinel at a line start: it may be the
 //      boundary arriving one byte at a time;
-//   2. a COMPLETE sentinel at a line start whose line has not ended — its tail
-//      decides whether it is the boundary or a forgery, and it has not arrived;
-//   3. a trailing newline at the very end of the buffer — it may be the one cc
+//   2. a COMPLETE sentinel at a line start whose line has not ended: its tail
+//      decides whether it is the boundary or a forgery;
+//   3. a trailing newline at the very end of the buffer: it may be the one cc
 //      injected before the sentinel, which the parser strips.
 // (3) is why a paused command's last line arrives without its newline until the
-// next output: emitting it eagerly would put one byte in the stream that the
-// buffered result does not contain, and byte-equality is the contract.
+// next output; emitting it eagerly would break the contract.
 //
 // One filter per (command, stream): stdout and stderr carry separate sentinels
-// and must be filtered separately, which is also what keeps them separable
-// downstream.
+// and must be filtered separately.
 export class FramedStreamFilter {
   readonly #sentinel: string;
   readonly #begin: string;
