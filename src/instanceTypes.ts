@@ -28,6 +28,7 @@ import type { PristineTracker } from './pristine.ts';
 import type { Actor, ResumeCause } from './eventLog.ts';
 import type { NotifyResult } from './idleSubscriptions.ts';
 import type { BackgroundRuns } from './codeMode/backgroundRuns.ts';
+import type { RunAgents } from './codeMode/runAgents.ts';
 import type { InstanceSummary, InstanceListRow, ModelSwitchState } from '../shared/wireRows.ts';
 import type { ResetSnapshotPayload } from '../shared/wsFrames.ts';
 import type { Usage } from '../shared/usage.ts';
@@ -380,6 +381,8 @@ export interface InstanceManagerLike {
   _maybeReleaseOverageLock(): void;
   // The background run_code programs of every session here.
   backgroundRuns: BackgroundRuns;
+  // The workers those programs start with `cc.agent`.
+  runAgents: RunAgents;
   liveOwnedBy(conductorId: string): Array<{
     sessionId: string | null;
     project: string;

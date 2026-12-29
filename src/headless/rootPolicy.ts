@@ -26,7 +26,7 @@ type Ask = 'question' | 'plan';
 // Answers one tool ask of `session` with no person present: a question gets
 // HEADLESS_QUESTION_ANSWER, a plan is approved as the UI's Approve does (out of
 // plan mode first). A failed send names itself through `onError`.
-function askAnswerer(session: InstanceLike, author: 'human' | 'conductor', onError: (message: string) => void): (ask: Ask) => void {
+export function askAnswerer(session: InstanceLike, author: 'human' | 'conductor', onError: (message: string) => void): (ask: Ask) => void {
   const send = (text: string): Promise<void> => session.promptOrQueueSteer(text, [], { author })
     .catch((e: unknown) => { onError(`answering the session failed: ${errMsg(e)}`); });
   return (ask) => {

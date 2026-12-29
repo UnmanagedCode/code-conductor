@@ -176,6 +176,7 @@ export function _handleOverageTrip(this: InstanceManager, inst: Instance | null,
   // Global queueing engages ONLY in stop-resume mode (it has a flush path).
   this._overageResumeMode = resume;
   this._routeOverageStop({ resume, resetsAt: this._overageResetsAt });
+  this.runAgents.usageLimitReached();
   this._armOverageClear(this._overageResetsAt);
 }
 

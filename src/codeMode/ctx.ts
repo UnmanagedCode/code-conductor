@@ -20,11 +20,18 @@ export interface RunCodeMember {
   outputSchema?: Record<string, unknown>;
 }
 
-export interface ProgressTiming { heartbeatMs: number; minIntervalMs: number }
+export interface ProgressTiming {
+  heartbeatMs: number;
+  minIntervalMs: number;
+  // In place of AGENT_KEEPALIVE_MS (src/codeMode/limits.ts).
+  agentKeepaliveMs?: number;
+}
 
 export interface CodeModeCtx {
   // Set when the call arrived from a run_code child (a valid run token).
   run?: { callerId: string } | null;
+  // Set on the one spawn_instance call `cc.agent` makes: the program it belongs to.
+  agentRunId?: string;
   // The CLI's id for this call (`params._meta["claudecode/toolUseId"]` on a
   // JSON-RPC tools/call; src/toolResultNudges.ts), or null when the call
   // carried none — every REST-alias call included.

@@ -18,7 +18,7 @@ export type SessionOutcome =
   | { kind: 'schema_mismatch'; errors: string[]; retries: number }
   | { kind: 'turn_error' }
   | { kind: 'interrupted' }
-  // `detail` is the exit's cause as a parenthesis with a leading space, or ''.
+  // `detail` is `exitDetail`'s.
   | { kind: 'exited'; status: string; detail: string }
   | { kind: 'send_failed'; message: string };
 
@@ -42,10 +42,19 @@ export interface SessionWatch {
   stop(): void;
 }
 
-// The session's last top-level assistant text, or null.
-export function lastText(inst: InstanceLike): string | null {
-  const msgs = reconstructMessages(inst.ringSnapshot(), false).filter((m) => m.text.trim() !== '');
+// The session's last top-level assistant text, or null. `except` is a text to
+// pass over: the CLI also writes a failed turn's error as a message.
+export function lastText(inst: InstanceLike, except: string | null = null): string | null {
+  const skip = except?.trim() ?? '';
+  const msgs = reconstructMessages(inst.ringSnapshot(), false).filter((m) => m.text.trim() !== '' && m.text.trim() !== skip);
   return msgs.at(-1)?.text ?? null;
+}
+
+// How the session's process ended, as a parenthesis with a leading space, or ''
+// when no cause is recorded (a commanded exit).
+export function exitDetail(instances: Pick<InstanceManagerLike, 'exitCauseFor'>, sessionId: string): string {
+  const cause = instances.exitCauseFor(sessionId);
+  return cause ? ` (code ${cause.code}, signal ${cause.signal}${cause.stderrTail ? `; stderr: ${cause.stderrTail.trim()}` : ''})` : '';
 }
 
 // Start it before the session's first prompt; a session with no turn behind it is not finished.
@@ -106,9 +115,7 @@ export function watchSession({ instances, inst, send, structured, failOnStop = f
   }
 
   function died(status: string): void {
-    const cause = inst.sessionId ? instances.exitCauseFor(inst.sessionId) : null;
-    const detail = cause ? ` (code ${cause.code}, signal ${cause.signal}${cause.stderrTail ? `; stderr: ${cause.stderrTail.trim()}` : ''})` : '';
-    finish({ kind: 'exited', status, detail });
+    finish({ kind: 'exited', status, detail: inst.sessionId ? exitDetail(instances, inst.sessionId) : '' });
   }
 
   function onStatus(s: InstanceSummary): void {

@@ -169,8 +169,8 @@ test('serializeOutcome: a thrown non-Error is stringified', () => {
 
 test('run registry: the first delivery wins, close revokes and returns it', () => {
   const runs = createRunRegistry();
-  const token = runs.open('caller');
-  assert.deepEqual(runs.get(token), { callerId: 'caller' });
+  const token = runs.open('caller', 'run-1');
+  assert.deepEqual(runs.get(token), { callerId: 'caller', runId: 'run-1' });
   const body = { result: '1', resultChars: 1, truncated: false };
   assert.equal(runs.deliver(token, body), 'ok');
   assert.equal(runs.deliver(token, { ...body, result: '2' }), 'delivered');
@@ -182,6 +182,7 @@ test('run registry: the first delivery wins, close revokes and returns it', () =
 
 test('run registry: tokens are distinct per run and unknown tokens are unknown', () => {
   const runs = createRunRegistry();
+  assert.equal(runs.get(runs.open('a')).runId, null, 'a foreground run has no run id');
   assert.notEqual(runs.open('a'), runs.open('a'));
   assert.equal(runs.get('nope'), undefined);
   assert.equal(runs.deliver('nope', { result: null, resultChars: 0, truncated: false }), 'unknown');

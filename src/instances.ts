@@ -88,6 +88,7 @@ import { buildArchive, currentSegmentScope } from './eventArchive.ts';
 import { IdleSubscriptionHub, PARKED_BACKSTOP_MS, type NotifyResult } from './idleSubscriptions.ts';
 import { reconcileBackgroundJobs, jobWaiters, type BackgroundJob } from './backgroundJobs.ts';
 import { BackgroundRuns } from './codeMode/backgroundRuns.ts';
+import { RunAgents } from './codeMode/runAgents.ts';
 import { OverageResumeController } from './overageResume.ts';
 import { UsageOverageMonitor } from './usageOverageMonitor.ts';
 import { usageDomainOfBackend } from './usageWindowDomains.ts';
@@ -3613,6 +3614,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   _claudePluginDirsResolver: () => Promise<string[]>;
   _coreClaudePluginRoot: string;
   _idleHub: IdleSubscriptionHub;
+  runAgents: RunAgents;
   backgroundRuns: BackgroundRuns;
   _overageResume: OverageResumeController;
   _sessionRenew: SessionRenewController;
@@ -3672,10 +3674,13 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // carrying a fixture skill, or at a broken root.
     this._coreClaudePluginRoot = CORE_CLAUDE_PLUGIN_ROOT;
     this._idleHub = new IdleSubscriptionHub(this);
+    this.runAgents = new RunAgents(this);
     this.backgroundRuns = new BackgroundRuns({
       platform,
       deliver: (callerInstanceId, runId, run) => { void this._idleHub.deliver(callerInstanceId, runId, { run }); },
       onChange: (runId) => { this.emit('subscription_changed', { targetId: runId }); },
+      openAgents: (runId) => this.runAgents.openRun(runId),
+      endAgents: (runId) => this.runAgents.endRun(runId),
     });
     this._overageResume = new OverageResumeController(this);
     // Managed session renewal (`renew_session`, src/sessionRenew.ts), keyed by
@@ -3750,8 +3755,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // Stop every wake delivery — the resume-restart drain's, so no session it
   // winds down starts another turn on the way out — until resumeWakes(), which
   // an aborted restart calls (abortDrain, src/resumeRestart.ts).
-  suspendWakes(): void { this._idleHub.suspend(); this._idleRenewNudge.suspend(); }
-  resumeWakes(): void { this._idleHub.resume(); this._idleRenewNudge.resume(); }
+  suspendWakes(): void { this._idleHub.suspend(); this._idleRenewNudge.suspend(); this.runAgents.suspend(); }
+  resumeWakes(): void { this._idleHub.resume(); this._idleRenewNudge.resume(); this.runAgents.resume(); }
   // Settings → Models saved the idle-renewal nudge: start or stop its sweep.
   syncIdleRenewNudge(): void { this._idleRenewNudge.sync(); }
   // The sessionIds of the targets THIS instanceId owns, i.e. whose next turn will

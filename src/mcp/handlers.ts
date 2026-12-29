@@ -103,6 +103,8 @@ export interface McpCtx {
   capabilities?: PlatformCapabilities;
   limits?: FormatLimits;
   format?: McpFormat;
+  // The background program whose `cc.agent` this spawn is (src/codeMode/ctx.ts).
+  agentRunId?: string;
 }
 
 // Loose type for handlers that don't destructure their args (schema-validated
@@ -911,6 +913,7 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
       // panel. An instanceId, not a sessionId: SubagentPanel and
       // conductedSubtreeOf match on instanceId.
       callerInstanceId: callerInst?.id ?? null,
+      runId: ctx.agentRunId ?? null,
       actor: callerId ? { type: 'conductor' as const, sessionId: callerId } : { type: 'system' as const },
     };
     inst = await instances.create(createArgs);

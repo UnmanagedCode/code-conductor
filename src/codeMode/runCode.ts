@@ -82,6 +82,18 @@ function refusal(code: string, reason: string, extra: Record<string, unknown> = 
   return { ok: false, code, reason, ...extra };
 }
 
+// Why a program of this caller cannot use `cc.agent`, or null. Asked before the
+// program runs, and by the run-agent route for a call the pre-check cannot see.
+export function agentRefusal({ tools, callerKind }: Pick<CodeModeCtx, 'tools' | 'callerKind'>, background: boolean): { code: string; reason: string } | null {
+  if (!tools?.some(t => t.name === 'spawn_instance')) {
+    return { code: 'TOOL_UNAVAILABLE_TO_CALLER', reason: `cc.agent starts a worker, and spawn_instance is not offered to ${callerKind ?? 'this'} sessions.` };
+  }
+  if (!background) {
+    return { code: 'AGENT_NEEDS_BACKGROUND', reason: 'cc.agent would hold your turn until the worker finishes. Pass `background: true`.' };
+  }
+  return null;
+}
+
 // The live session a call of `tool` came from.
 function callerOf(ctx: RunCodeCtx, tool: string): { instances: InstanceManagerLike; callerId: string; inst: InstanceLike } {
   const { instances, callerId } = ctx;
@@ -139,6 +151,10 @@ export async function runCode(
       `the program calls ${barred.map(u => u.path).join(', ')}, which ${barred.length === 1 ? 'is a tool' : 'are tools'} not offered to ${ctx.callerKind ?? 'this'} sessions — nothing ran.`,
       { unavailable: barred.map(u => u.path) });
   }
+  if (paths.some(p => p.segments[0] === 'agent')) {
+    const refused = agentRefusal(ctx, background === true);
+    if (refused) return refusal(refused.code, `${refused.reason} Nothing ran.`);
+  }
   if (!ctx.runs || !ctx.selfUrl) throw new Error('run_code: the MCP router did not provide the run channel');
   const { runs, selfUrl } = ctx;
 
@@ -146,14 +162,14 @@ export async function runCode(
   // lives exactly as long as its process.
   const execute = async (
     signal: AbortSignal | undefined, limitMs: number,
-    { progress, onSpawn }: Pick<CodeModeCtx, 'progress'> & Pick<ExecOptions, 'onSpawn'>,
+    { progress, onSpawn, runId }: Pick<CodeModeCtx, 'progress'> & Pick<ExecOptions, 'onSpawn'> & { runId?: string },
   ) => {
     let token: string | null = null;
     let pump: ProgressPump | null = null;
     let result: ExecResult;
     let delivered: RunOutcome | undefined;
     try {
-      token = runs.open(callerId);
+      token = runs.open(callerId, runId);
       const live = pump = progress
         ? startProgressPump({
           emit: progress,
@@ -187,8 +203,8 @@ export async function runCode(
     const limitMs = clampRunCodeTimeoutMs(timeoutMs, true);
     const { runId } = instances.backgroundRuns.start({
       inst, title: description || code, timeoutMs: limitMs,
-      execute: async ({ signal, onSpawn }) => {
-        const { result, delivered, cancelled } = await execute(signal, limitMs, { onSpawn });
+      execute: async ({ runId, signal, onSpawn }) => {
+        const { result, delivered, cancelled } = await execute(signal, limitMs, { onSpawn, runId });
         return runReport(result, delivered, cancelled);
       },
     });
