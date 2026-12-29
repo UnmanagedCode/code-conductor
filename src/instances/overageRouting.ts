@@ -8,8 +8,10 @@ import { usageDomainOfBackend, isMonitoredDomain } from '../usageWindowDomains.t
 
 // Bounds an ARMED soft interrupt for the callers with no human behind them (the
 // overage stops and the resume-restart drain): they cannot wait forever on a
-// turn that never ends, e.g. on a wedged tool. Manual ⏸ / interrupt_turn stay
-// UNBOUNDED: a human and a conductor both already have ⏹.
+// turn that never ends, e.g. on a wedged tool. A stop still unfired at expiry is
+// FORCED, whatever holds it, so a healthy tool call still running then is cut off
+// too and its work discarded. Manual ⏸ / interrupt_turn stay UNBOUNDED: a human
+// and a conductor both already have ⏹.
 // ORCH_SOFT_INTERRUPT_DEADLINE_MS is the test seam, read at call time so a test
 // can set it after import.
 const SOFT_INTERRUPT_DEADLINE_MS = 120_000;

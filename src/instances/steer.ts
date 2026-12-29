@@ -11,12 +11,13 @@ import type { WidgetReply } from '../../shared/widget.ts';
 import { combineAuthors } from '../promptAuthor.ts';
 import { pluginAuthor } from '../../shared/promptOrigin.ts';
 
-// An abort does not clear the CLI's input queue: a message written to stdin
-// before it starts a SPURIOUS NEW TURN afterwards, which the drain window kills
+// An abort does not clear the CLI's input queue. Each message still queued there
+// starts a SPURIOUS NEW TURN after the abort, which the drain window severs
 // (`_openDrainWindow`).
 //
 // How long to watch after an abort. Increase it if spurious turns are observed
-// arriving later.
+// arriving later, but no further than needed: the window severs ANY turn the CLI
+// opens by itself, one for a background task's notification included.
 const POST_ABORT_DRAIN_WINDOW_MS = 3000;
 
 // How long a stop on a host without a soft SIGTERM (`Platform.softSigterm` false)
@@ -304,7 +305,8 @@ export function _emitSteerSettled(this: Instance): void {
   this._emitUi({ kind: 'system', subtype: 'steer_settled', data: { pending: this._pendingSteers.length } });
 }
 
-// Open a drain window after a hard abort. Attaches a one-time-per-event
+// Open a drain window after an abort: a forced one once it is ACKed, or an armed
+// soft one as it fires. Attaches a one-time-per-event
 // listener on 'event' that watches for system/init — the earliest signal
 // that the CLI has dequeued a leftover message and started a spurious new
 // turn. On each hit, fires _controlRequest interrupt immediately (before
