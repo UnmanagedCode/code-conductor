@@ -9,7 +9,7 @@
 //
 // The flow STOPS an instance only if its ROOT agent tree touches a monitored
 // domain: the unit of stopping is the tree (`InstanceManager.agentTreeRoot`).
-// Monitoring another backend's window means adding its domain to
+// Once another backend's window has a monitor, add its domain to
 // MONITORED_DOMAINS; no exemption logic elsewhere changes.
 //
 // `_handleOverageTrip` asks a different question: it tests the EMITTING

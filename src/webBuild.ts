@@ -1,8 +1,8 @@
 // Build the web frontend (web/ → web/dist/) when its inputs changed since the
 // last build. "Changed" is a content hash of every input file, stored beside the
-// output. Vite runs as a child process, with no shell and no npx, because a
-// long-lived process that has just run `npm install` holds the pre-install vite
-// in its module cache.
+// output. Vite runs as a child process because a long-lived process that has
+// just run `npm install` holds the pre-install vite in its module cache. It uses
+// no shell and no npx, so Linux, Windows and Termux share one code path.
 //
 // Callers:
 //   - a relaunch (src/relaunchPrep.ts) stages the build into `web/dist.next` in

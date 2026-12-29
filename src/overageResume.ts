@@ -145,11 +145,11 @@ export class OverageResumeController {
     this.fetchUsage = fetchUsage;
     // Pending overage auto-resume DEADLINES, keyed by the stable instanceId,
     // valued by the wall-clock epoch-MS instant the resume should fire. Armed on
-    // the idle transition after an `onOverage: 'stop-resume'` soft-interrupt; the
-    // sweep POLLS usage once due and only resumes when the account is verified
-    // under the overage bar (else it reschedules). In-memory only — lost on
-    // restart (restore re-arms off the freshly-created Instance's id, see
-    // resumeRestart.ts; the session otherwise stays manually resumable).
+    // the idle transition after an `onOverage: 'stop-resume'` soft-interrupt. The
+    // Map is in memory only. A deadline crosses a restart in the session's resume
+    // entry (`overageResumeAt`), and restoreFromResumeManifest
+    // (src/resumeRestart.ts) decides whether to re-arm it under the new Instance's
+    // id. A session it does not re-arm stays manually resumable.
     this.timers = new Map(); // instanceId → fireAtMs (epoch ms)
     // Instances with an in-flight usage-verify (a deadline that came due and is
     // awaiting the fetch result). Guards the sweep from re-firing them on the next
@@ -335,14 +335,13 @@ export class OverageResumeController {
   run(inst: InstanceLike, id: string): void {
     if (inst.proc) {
       // Deliver the messages queued during the wait as ONE combined prompt with
-      // the resume text. Snapshot and empty the queue FIRST, then cancel() (the
-      // single teardown, which would drop whatever is still queued). The send is
-      // `internal:true` so it BYPASSES the prompt() queue intercept: the window
-      // may still be active with a future resetsAt when this fires (the
-      // _fireAutoResumeNow path, or a per-session deadline that beats the global
-      // clear), and the GLOBAL gate would otherwise re-queue the resume prompt
-      // forever. internal also skips the user_prompt emit — fine, cancel()
-      // already did the teardown.
+      // the resume text. Snapshot and empty the queue and build the text FIRST,
+      // then cancel(): the single teardown, which drops whatever is still queued
+      // and clears the flags the text is built from. The send is `internal:true`
+      // so it BYPASSES the prompt() queue intercept: the window may still be
+      // active with a future resetsAt when this fires (the _fireAutoResumeNow
+      // path, or a per-session deadline that beats the global clear), and the
+      // GLOBAL gate would otherwise re-queue the resume prompt forever.
       const queue = inst._overageQueue.slice() as OverageQueueItem[];
       inst._overageQueue = [];
       const attachments: unknown[] = queue.flatMap(e => Array.isArray(e.attachments) ? e.attachments as unknown[] : []);
