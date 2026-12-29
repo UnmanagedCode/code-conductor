@@ -2,9 +2,11 @@
 // assistant messages from a UI-event array (ring or disk-replayed), merges the
 // in-memory ring with the on-disk transcript tail, and renders tool_use inputs
 // as a per-argument descriptor unless the caller asked for them verbatim. The
-// metadata block shape, ring-vs-disk merge, omittedToolOnly counting,
-// inputTruncated / descriptor rendering and oldest-first ordering are a
-// documented MCP contract (docs/protocol/mcp-results.md); keep them unchanged.
+// ring-vs-disk merge, inputTruncated / descriptor rendering and oldest-first
+// ordering are a documented MCP contract (docs/protocol/mcp-results.md and the
+// tool description in src/mcp/tools.ts), as are the metadata block shape and
+// omittedToolOnly counting that ./handlers.ts implements on this output; keep
+// them unchanged.
 
 import type { TranscriptPlacement } from '../projects.ts';
 import { loadPersistedTranscript } from '../transcript.ts';
@@ -470,8 +472,9 @@ function buildMessageFromRing(ring: ReconEvent[], targetMsgId: string, includeTh
     let text = textParts.join('');
     // Never regress below what the deltas captured: prefer them when the envelopes
     // carried no text block. Their position is on `d`'s counter, not comparable with
-    // r's, so pin -1, which sorts before every r position. That order is also right:
-    // a text block with no envelope finalizes before any block the envelopes report.
+    // r's, so pin -1, which sorts before every r position. That includes text with no
+    // envelope that streamed after an enveloped plan, questions or narration block:
+    // it sorts before that block.
     if (!text) { text = blockOrder.map(idx => byBlock.get(idx) ?? '').join(''); if (text) r.textSeq = -1; }
     // The same never-regress rule for narration, for the same reason (e.g. the
     // redacted predecessor's envelope evicted from the ring while the deltas

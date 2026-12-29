@@ -404,8 +404,9 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
       if (ref.resume !== args.resume) args = { ...args, resume: ref.resume };
     }
   }
-  // Playbook policy: the ONE enforcement point, deliberately after validateArgs
-  // and after EVERY prefix-resolution pass above (see src/mcp/playbookGate.ts).
+  // Playbook policy: the ONE enforcement point for a conductor's calls (any other
+  // caller passes it), deliberately after validateArgs and after EVERY
+  // prefix-resolution pass above (see src/mcp/playbookGate.ts).
   const gate = await ctx.playbookGate.check({ toolName: name, args, callerId: ctx.callerId, resumeHandle });
   if ('refusal' in gate) return { kind: 'refused', body: { ...gate.refusal }, tool };
   args = gate.args;
@@ -414,8 +415,10 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
   let handled = false;
   try {
     // A core tool's `project` always names an existing project (creation takes
-    // `name`), so a malformed one, most often a path, is refused here. An empty
-    // string is left to each handler's own refusal.
+    // `name`), so a malformed one, most often a path, is refused here, inside the
+    // try, so that it is answered as a handler error and, where the gate records the
+    // call, recorded as failed. An empty string is left to each handler's own
+    // refusal.
     if (ctx.coreTools.has(tool) && isRecord(args) && typeof args.project === 'string' && args.project !== '') {
       validateProjectRef(args.project);
     }
@@ -510,9 +513,10 @@ function refusalBody(v: Record<string, unknown>, cap: number): Record<string, un
   return capRefusal(typeof v.code === 'string' ? v : { ...v, code: 'REFUSED' }, cap);
 }
 
-// A thrown handler error as the refusal schema. A plugin refusal's `details` is
-// added after the echo cap so it passes through uncut; `truncated` speaks for
-// `reason` alone.
+// A thrown handler error as the refusal schema, with the same code as the text
+// view's error block (serializeText), else TOOL_ERROR. A plugin refusal's
+// `details` is added after the echo cap so it passes through uncut; `truncated`
+// speaks for `reason` alone.
 function errorBody(e: unknown, cap: number): Record<string, unknown> {
   const sc = errStatus(e);
   const details = errDetails(e);
@@ -528,7 +532,8 @@ function errorBody(e: unknown, cap: number): Record<string, unknown> {
 }
 
 // The JSON-format view of a non-fault outcome. Every tool reaching it has an
-// outputSchema, so a non-object result is a cc defect: `internal` says why.
+// outputSchema, and a plugin tool's bridge has already validated its reply, so a
+// non-object result is a cc defect: `internal` says why.
 type JsonView =
   | { structured: Record<string, unknown>; isError: boolean }
   | { structured: null; internal: string };
@@ -788,7 +793,8 @@ export function buildMcpRouter(
   const registries: Record<McpFormat, Record<CallerKind, CoreRegistry>> = { text: byKind('text'), json: byKind('json') };
 
   // Per-request tool composition: core tools plus plugin tools. Audience is applied
-  // before format, so `textOnly` never holds a barred tool. A plugin-subsystem
+  // before format, so `textOnly` never holds a barred tool. The plugin host
+  // memoizes init(), so awaiting it per request is cheap. A plugin-subsystem
   // failure must never take the core tools down with it.
   const NONE: ReadonlyMap<string, McpTool> = new Map();
   const NO_MEMBERS: ReadonlyMap<string, readonly RunCodeMember[]> = new Map();
