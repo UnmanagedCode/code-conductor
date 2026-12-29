@@ -1,29 +1,13 @@
 // Lineage scroll-back for the web UI: page a session backward past the start of
 // its current backing segment into every earlier segment of its lineage row.
 //
-// This module owns the CROSS-SEGMENT WALK and nothing else. Every page is served
-// by one single-segment pager that MCP reads through too (src/eventArchive.ts):
-// the live ring by pageInstanceEvents, the segment owning the ring head (when it
-// is no longer current) by pageInstanceEvents over a past view of the instance
-// (segmentRingView), and each older segment by the disk pager's two halves. No
-// cut, anchor, correlation, snap or stitch logic lives here — a change to how
-// one segment pages belongs in eventArchive.ts, where MCP sees it too.
+// This module owns the CROSS-SEGMENT WALK and nothing else: every page comes
+// from a single-segment pager of src/eventArchive.ts, which MCP reads through
+// too. No cut, anchor, correlation, snap or stitch logic lives here; a change to
+// how one segment pages belongs there, where MCP sees it too.
 //
-// Cursor spaces (the `segment` a page names for the next request):
-//   null        — the live space: ring seqs, plus the current segment's archive
-//                 seqs, exactly as GET /events uses them.
-//   H           — the view of the ring-head segment when it is not current: its
-//                 archive indices, all below the ring's trimmedBefore.
-//   <disk id>   — that segment's file, its own dense archive indices.
-// Within a space the cursor strictly decreases (each page's own nextBefore);
-// across spaces the walk only ever moves to a strictly older chain position, so
-// a client accepts a page iff its segment is unchanged with a lower cursor, or
-// is one it has not visited.
-//
-// Markers are seq-less: `{kind:'segment_seam', segmentId}` (a renew boundary,
-// labelled with the segment BELOW it in the rendering, i.e. the newer one) and
-// `{kind:'history_gap'}` (content that is gone). The walk places them at the
-// start of the newer source's terminal page, so each is served once per walk.
+// The cursor spaces, the progress rule and the marker placement:
+// docs/protocol/rest-instances.md → Lineage scrollback.
 
 import {
   pageInstanceEvents, loadStampedTranscript, pageStampedTranscript, segmentOfSeq, insertRingSeamDividers,
@@ -63,19 +47,11 @@ export interface LineageStep {
   markersBelow: Array<'seam' | 'gap'>;
 }
 
-// Which older segments a walk from `fromId` serves, newest first, over the FULL
-// chain `c` (tombstones included, src/sessionLineage.ts chainFor):
-//   - an entry whose successor is a `prune` is that prune's original — it is
-//     skipped and never read (the prune's copy already holds its content). The
-//     skip keys on the immediate predecessor in the full chain, tombstones
-//     included, so a tombstoned original still hides its predecessor's content
-//     from being mistaken for it.
-//   - every other boundary is a renew: one divider, plus one gap when the
-//     skipped run directly above it contained a tombstone.
-//   - `top` is one gap above everything when the walk ends on a skipped run with
-//     a tombstone in it, or when the chain does not open on its `initial` entry
-//     (an entry missing outright rather than tombstoned).
-// A `fromId` absent from the chain walks nothing.
+// Which older segments a walk from `fromId` serves, newest first, and where the
+// markers go (docs/protocol/rest-instances.md → Lineage scrollback). `chain` is
+// the FULL chain, tombstones included (chainFor, src/sessionLineage.ts): a
+// prune's original is its IMMEDIATE predecessor there, tombstoned or not, and
+// is never read because the prune's copy holds its content.
 export function lineageSteps(chain: LineageSegment[], fromId: string): { steps: LineageStep[]; top: Array<'gap'> } {
   const h = chain.findIndex(s => s.id === fromId);
   if (h === -1) return { steps: [], top: [] };
@@ -100,21 +76,15 @@ export interface RingCapture {
 }
 
 // The instance as it stood just before rotation k+1, minus what the ring has
-// since evicted: its ring restricted to segment k's seq range, the seams up to
-// k, segment k as its backing session. pageInstanceEvents over it pages segment
-// k's file cut at the ring head exactly as it did while k was current.
+// since evicted, so pageInstanceEvents pages segment k's file cut at the ring
+// head exactly as it did while k was current.
 //
-// ONE value is not recoverable from the seams, which carry no echo ordinal on
-// purpose: `_userEchoCount` must be the echo counter AT seam k+1. It is the
-// `userIndex` of the first outer user_echo with `_seq >= seams[k+1].startSeq`
-// in the captured ring, or the live counter when there is none. Exact because
-// Instance._emitUi is the only stamper (`userIndex = _userEchoCount++` on every
-// outer echo it pushes), EventLog.push declines no echo kind, and the ring holds
-// every seq >= tb with seams[k+1].startSeq > tb — so the first retained echo at
-// or after the seam carries exactly the count at the seam, and when none was
-// emitted after it the live counter has not moved past it. The archive cut
-// reads the count only in its no-echo branches, which are uncalibratable for a
-// segment starting above seq 0 (cut 0), so it is load-bearing only for k = 0.
+// The seams carry no echo ordinal, on purpose, so `_userEchoCount` is read off
+// the first outer user_echo at or after seam k+1, else the live counter. That
+// is exact while Instance._emitUi is the sole stamper of `userIndex`,
+// EventLog.push declines no echo kind, and the ring holds every seq from its
+// head with seam k+1 above the head. The count is load-bearing only for k = 0
+// (docs/components/sessions.md → `src/lineagePager.ts`).
 export function segmentRingView(snap: RingCapture, k: number): PagerSource {
   const start = snap.seams[k].startSeq;
   const end = snap.seams[k + 1].startSeq;

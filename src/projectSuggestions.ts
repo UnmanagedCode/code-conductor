@@ -1,38 +1,22 @@
-// CANDIDATE DIRECTORIES FOR ADOPTION — the scan behind `GET
-// /api/projects/suggestions` and the Adopt dialog's list.
-//
-// Registration is user-initiated: nothing on disk is authoritative and a human
-// confirms every adoption. So this module never answers "is this a project?" —
-// it answers "which directories under the projects root are NOT registered",
-// ranks the likely ones first, and leaves the decision to the person reading
-// the list. `adoptProject` re-checks everything before writing anything.
+// CANDIDATE DIRECTORIES FOR ADOPTION: the scan behind `GET
+// /api/projects/suggestions` and the Adopt dialog's list. It never answers "is
+// this a project?", only which directories under the projects root are NOT
+// registered, likely ones first; a human confirms each adoption.
 //
 // ITS CORRECTNESS CONDITION IS AGREEMENT WITH `adoptProject`: a candidate the
-// backend would refuse is a broken suggestion. Each rule below is therefore
-// derived from one of that function's refusals, and
-// `tests/project-suggestions.test.mjs` adopts every candidate a fixture root
-// yields to keep the two from drifting apart.
+// backend would refuse is a broken suggestion, so derive each rule from one of
+// that function's refusals (`tests/project-suggestions.test.mjs` adopts every
+// candidate a fixture root yields).
 //
-// A SEPARATE MODULE from `src/projects.ts` deliberately: filesystem discovery
-// of unregistered directories is a second responsibility, and the dependency
-// runs one way — this imports the registry, never the reverse.
+// This module imports the registry, never the reverse.
 //
-// WHY `node:fs` AND NOT A `System` HANDLE. The System seam is for
-// PROJECT-SCOPED I/O (docs/architecture.md → Conventions). A suggestion is not
-// a project and has no handle to take, and the question this scan asks is
-// about CC'S OWN MACHINE by construction: the dialog names a system but
-// shows this list only for the local placement, and a remote adopt's probes
-// already run on the named system inside `adoptProject`. Same standing as
-// `listProjects`, which readdirs the store with `node:fs`.
+// `node:fs`, not a `System` handle: a suggestion is not a project and has no
+// handle to take, and the dialog shows this list only for the local placement.
 //
-// WHY THERE IS NO `node_modules` / `vendor` / `target` SKIP-LIST, and why one
-// must not be added: a hardcoded name list is inference about directory
-// CONTENTS, which is exactly what the registration model refuses. The
-// stop-descend-at-a-repo rule below disarms the hazard almost entirely — a
-// tree with `node_modules` in it is nearly always inside a repo, and the walk
-// stops at that repo's toplevel. What leaks past is bounded by the two caps
-// and ranks below every `.git`-bearing hit. A drifting name list costs more
-// than a few low-ranked junk rows.
+// DO NOT ADD a `node_modules` / `vendor` / `target` SKIP-LIST: a name list is
+// inference about directory CONTENTS, which the registration model refuses.
+// Stopping at a repo already covers nearly every such tree, and what leaks past
+// is bounded by the two caps and ranks below every `.git`-bearing hit.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -83,16 +67,10 @@ export interface AdoptSuggestions {
 const ILLEGAL_IN_NAME = /[^a-zA-Z0-9._-]/g;
 
 // A directory basename turned into a project name the server will accept, or
-// `null` when nothing usable is left. Derived HERE rather than in the dialog
-// because both rules it encodes belong to `src/projects.ts` — `NAME_RE`'s
-// charset, and `registerProject`'s refusal of a dot-leading name — and
-// suggesting a name the server would refuse is a worse affordance than
-// suggesting none.
-//
-// Two directories may legitimately sanitise to the same name (`work/api` and
-// `personal/api`). They are NOT disambiguated: both are registrable under
-// distinct names, and the collision surfaces as `PROJECT_EXISTS` for the user
-// to resolve by picking one.
+// `null` when nothing usable is left. It mirrors the server's charset (NAME_RE)
+// and registerProject's refusal of a dot-leading name. Two directories may
+// sanitise to the same name and are deliberately NOT disambiguated: the
+// collision surfaces as `PROJECT_EXISTS` for the user to resolve.
 export function suggestedNameFor(basename: string): string | null {
   const sanitised = basename.replace(ILLEGAL_IN_NAME, '-').replace(/^\.+/, '');
   return sanitised === '' ? null : sanitised;
@@ -188,17 +166,11 @@ async function hasGitEntry(dir: string): Promise<boolean> {
   catch { return false; }
 }
 
-// The already-registered skip set, as CANONICAL paths.
-//
-// LOCAL PLACEMENTS ONLY. A remote record's `path` is a path on another
-// machine, so a local directory spelling the same string is a different tree
-// and must still be offered. A DEGRADED row carries `path: ''` and contributes
-// nothing — it names no directory, so it can suppress none.
-//
-// Each entry is realpath'd because the walk compares against realpaths:
-// `createProject` stores `path.join(projectsRoot(), name)` unresolved, so a
-// root reached through a symlink would otherwise never match its own
-// projects.
+// The already-registered skip set, as CANONICAL paths. LOCAL PLACEMENTS ONLY: a
+// remote record's `path` is on another machine, so a local directory spelling
+// the same string must still be offered. Each entry is realpath'd because the
+// walk compares realpaths, and `createProject` stores
+// `path.join(projectsRoot(), name)` unresolved.
 async function registeredLocalPaths(): Promise<Set<string>> {
   const out = new Set<string>();
   for (const p of await listProjects({ includeConduct: true })) {
