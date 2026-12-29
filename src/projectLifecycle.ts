@@ -316,8 +316,7 @@ async function commitScaffold(
 }
 
 // The (system, remoteId, systemPath) triple a creation path was given, or null
-// for a local project. Shared by createProject and adoptProject so the two
-// cannot drift on what a placement means.
+// for a local project.
 //
 // The path is required to be ABSOLUTE because a relative one would be resolved
 // against whatever working directory the provider process happens to have —
@@ -593,8 +592,9 @@ async function adoptProjectSteps(
     return { ok: false, code: 'INVALID_TARGET_PATH', reason: 'path must be a non-empty absolute path.' };
   }
   // WHICH MACHINE: there is no record yet to read a system from, so the CALLER
-  // names it; absent or `local`, the tree is on cc's own machine. The probes of
-  // the tree (realpath, stat, git) run ON THAT SYSTEM, never on cc's own disk.
+  // names it; absent or `local`, the tree is on cc's own machine. Every probe of
+  // the tree (realpath, stat, git) goes through `system`, never bare `fs`, which
+  // would ask cc's own machine about a path on another one.
   const namedSystem = typeof systemId === 'string' ? systemId.trim() : '';
   let namedRemote: string | null;
   try { namedRemote = validateRemoteId(remoteId); }

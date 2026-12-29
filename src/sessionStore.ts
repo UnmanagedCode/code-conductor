@@ -16,15 +16,18 @@
 //
 // WRITES go through mutateSessions. A failure in the locked half leaves the
 // cache alone, so the next per-turn call's precheck still sees the old value and
-// retries. `serialize` lets a precheck see every earlier same-process write;
-// withLock (src/storeLock.ts) is the cross-process guard, contended during a hot
-// restart.
+// retries. Every writer goes through `serialize`: it lets a precheck see every
+// earlier same-process write, and it keeps same-process writers from spending
+// withLock's bounded retries on each other. withLock (src/storeLock.ts) is the
+// cross-process guard, contended during a hot restart.
 //
 // The store file is ALWAYS written, never unlinked, so an absent primary always
 // means external loss. The rolling `.bak` is not refreshed by a write that drops
 // the record count or the archived-segment count by more than one against it: no
 // single mutation removes more than one of either, so such a write has a wrongly
-// small base. A bulk removal declares its `expectedDrop`.
+// small base. The exception is undoRenewal over a pruned post run, which can
+// lower the archived count by two or more and so also skips the refresh. A bulk
+// removal declares its `expectedDrop`.
 //
 // READ BARRIER. loadSessions and the segment-level writers wait for the writes
 // registered by trackLineageWrite before them. DEADLOCK RULE: nothing reachable
