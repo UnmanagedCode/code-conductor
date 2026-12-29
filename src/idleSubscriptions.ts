@@ -581,7 +581,7 @@ export class IdleSubscriptionHub {
   // A rotation finished. Fire the wake immediately IFF the mechanism declared the
   // session comes up IDLE with no turn: this event is then the only wake point
   // that will ever arrive (who declares what: the comment on
-  // Instance.signalRotationTurnLost).
+  // Instance._emitRotationComplete).
   //
   // Declared by the mechanism rather than read off `inst.status`, because status is
   // 'idle' at this moment both for a prune and for a renewal whose reseed turn is

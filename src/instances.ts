@@ -1854,39 +1854,28 @@ export class Instance extends EventEmitter implements InstanceLike {
     // restart has no plan written before it to fall back on.
     if (result.planFile) this._planFiles.seed(result.planFile);
     if (result.replayedCount > 0) {
-      // Replay emits no `message_start` of its own, so nothing would latch
-      // _lastContextUsage and a resumed/respawned/rewound session's ctx chip
-      // would read `ctx —` until its first live turn. Feed the jsonl's reading
-      // (loadPersistedTranscript owns the snapshot-not-a-sum argument) through
-      // the one event kind that already drives the readout end to end: _emitUi
-      // latches it, wsHub ships the latch as the snapshot's `lastContextUsage`
-      // field, and the live frame reaches UsageTracker.apply — which is what
-      // covers a rewind/respawn while a client is subscribed (the wipe nulls
-      // the value and broadcasts reset_snapshot BEFORE this replay runs, so a
-      // field-only fix could not reach that client).
+      // Replay emits no `message_start` of its own, so without this a
+      // resumed/respawned/rewound session's ctx chip would read `ctx —` until
+      // its first live turn. An event rather than a field write: a
+      // rewind/respawn nulls the reading and broadcasts reset_snapshot BEFORE
+      // this replay runs, so only a live frame reaches an already-subscribed
+      // client (docs/protocol/websocket.md → `lastContextUsage`).
       //
-      // `replayed: true` keeps it OUT of the ring (EventLog.push declines it),
-      // so it is emitted seq-less to the live feed only. Two reasons: `events[]`
-      // stays free of synthetic message_starts (see docs/protocol/websocket.md's snapshot
-      // entry), and it can never become the ring head after a trim and fake a
-      // `history_gap` at the archive seam (message_start is quiescent —
-      // parser.ts). Non-retention also keeps it invisible to ring.nextSeq, which
-      // idleSubscriptions.ts arms on as its "activity since arm" marker — that
-      // one matters because loadHistory's emit loop can land after a turn has
-      // started (prompt() has no spawning guard), inside an arm→fire window.
+      // `replayed: true` keeps it OUT of the ring (EventLog.push declines it):
+      // it must not put a synthetic message_start in `events[]`, become the ring
+      // head after a trim and fake a `history_gap` at the archive seam
+      // (message_start is quiescent — parser.ts), or move ring.nextSeq, which
+      // idleSubscriptions.ts reads as "activity since arm". This loop can land
+      // after a turn has started (prompt() has no spawning guard), inside an
+      // arm→fire window.
       //
-      // `model` is deliberately omitted: UsageTracker.apply only adopts
-      // ev.model when present, so leaving it out keeps the tracker falling back
-      // to the instance's TAGGED model for the window denominator — which we
-      // already recover durably at spawn. The jsonl reports it bare (`glm-5.2`,
-      // not `glm-5.2:cloud`), so carrying it here would be a redundant second
-      // source of truth for the model.
+      // `model` is deliberately omitted: UsageTracker.apply only adopts ev.model
+      // when present, so the window denominator stays the instance's TAGGED
+      // model, and the jsonl reports it bare (`glm-5.2`, not `glm-5.2:cloud`).
       //
-      // Emitted inside this `replayedCount > 0` guard, before the divider: at
-      // least one real replayed event has already reached the client, so this
-      // one can't be the event that strips the conversation's empty-state
-      // placeholder (its only effect on the renderer — conversation.apply has
-      // no `message_start` case).
+      // Emitted inside this `replayedCount > 0` guard: a real replayed event has
+      // already reached the client, so this one can't be the event that strips
+      // the conversation's empty-state placeholder.
       if (result.lastAssistantUsage && !skipUsageSeed) {
         this._emitUi({
           kind: 'message_start', ...result.lastAssistantUsage,
@@ -1927,27 +1916,23 @@ export class Instance extends EventEmitter implements InstanceLike {
     // await.
     const refusedAtEntry = this.transition.startRefusal();
     if (refusedAtEntry) throw refusedAtEntry;
-    // THE one mint site in the codebase. It lives here rather than in spawn()
-    // because minting is async (it persists the lineage row under the store
-    // lock) and must complete BEFORE the process starts and before the first
-    // emit('status', summary()) inside _setStatus('spawning') — so no surface
-    // can ever observe a session without its permanent public id. launch() is
+    // THE one mint site in the codebase. Minting is async (it persists the
+    // lineage row under the store lock) and must complete BEFORE the process
+    // starts and before the first emit('status') inside spawn(), so that no
+    // surface can observe a session without its permanent public id. launch() is
     // the sole caller of spawn(), so this covers every fresh-spawn entry point.
     //
     // The contract at the other end: launch() resolves only after the spawn-time
-    // facts (persistent, backend, conducted, mode) are durable or have failed and been
-    // logged by the store — never rejecting for them — so every awaited caller
-    // (create, rewind, respawn, prune, restart-resume) can read them back. Each
-    // write spawn() kicks (up to four) reaches the store lock independently and
-    // spends its own LOCK_RETRY_MAX budget, so a lock held by another process
-    // delays launch() by up to the SUM of those budgets, not one.
+    // store facts are durable or have failed (see spawn()), so every awaited
+    // caller — create, rewind, respawn, prune, restart-resume — can read them
+    // back. A lock held by another process can delay it by the sum of those
+    // writes' retry budgets (docs/components/store.md → Read barrier).
     //
-    // Distinguished STRUCTURALLY, never by id length: a fresh spawn is the one
-    // with neither a resume target nor an id already in hand. The
-    // `!this.backingSessionId` half is what preserves the fresh relaunch of a
-    // segment with no conversation — rewind's or a model switch's, through
-    // _relaunchSegment (`launch({})` on an instance that already has ids), which
-    // deliberately reuses the same id under `--session-id`.
+    // Fresh is decided STRUCTURALLY, never by id length: neither a resume target
+    // nor an id already in hand. The `!this.backingSessionId` half preserves the
+    // fresh relaunch of a segment with no conversation — rewind's or a model
+    // switch's, through _relaunchSegment (no resume, on an instance that already
+    // has ids), which deliberately reuses the same id under `--session-id`.
     const fresh = !resume && !this.backingSessionId;
     if (fresh) {
       this.backingSessionId = randomUUID();
@@ -1956,22 +1941,16 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
     // Recompose the conductor's role doc into `.conduct/CONVENTIONS.md` before
     // the process starts, so it reflects the live convention selection. HERE and
-    // not in spawn(): every (re)launch entry point — fresh spawn, resume,
-    // respawn, rewind, resume-after-restart — funnels through launch(), which is
-    // also the sole caller of the synchronous spawn(). A compose/write failure
-    // propagates deliberately: a role-less conductor is worse than a surfaced
-    // error, and every caller is async and returns errors to REST/MCP.
+    // not in spawn(): spawn() is synchronous, and every (re)launch entry point
+    // funnels through launch(). A compose/write failure propagates deliberately:
+    // a role-less conductor is worse than a surfaced error.
     //
-    // The convention SKILL roots are regenerated here too, off the same
-    // selection reads as the inline text (src/conventionSkills.ts): the doc is
-    // rewritten at every launch — resume, respawn and rewind included — so
-    // skills frozen at create would outlive a convention switched off since. A
-    // renewal is an in-process `/clear`, not a launch, so it refreshes neither.
-    // A conductor's come out of the same materialize call as its role doc (and
-    // fail its launch with it); any other session's follow its own
-    // CONVENTIONS.md, read through its project's System — and a failure there
-    // costs that session its convention skills, never its launch: a session can run
-    // without them.
+    // The convention SKILL roots are regenerated here too (lifecycle:
+    // docs/components/playbooks.md → Convention skill parts). A conductor's come
+    // out of the same materialize call as its role doc, and fail its launch with
+    // it. Any other session's follow its own CONVENTIONS.md, read through its
+    // project's System, and a failure there costs that session its convention
+    // skills, never its launch.
     if (isConductorInstance(this)) {
       this._conventionPluginDirs = await materializeCurrentConduct(this._conventionSkillsDir);
     } else if (this._conventionSkillsDir !== null) {
@@ -2198,9 +2177,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // The process starts synchronously. The returned promise settles once the
-  // spawn-time store facts (persistent, backend, conducted, mode) are durable or have
-  // failed — it never rejects, a failed write being logged by the store and
-  // re-asserted at the next turn end. launch() awaits it.
+  // spawn-time store facts are durable or have failed. It never rejects: the
+  // store logs a failed write, and only the persistent and conducted flags are
+  // re-asserted at the next turn end (_writeSessionMetadata). launch() awaits it.
   spawn({ resume }: { resume?: string } = {}): Promise<void> {
     if (this.proc) throw new Error('already running');
     // This method is synchronous, so neither a removal nor a restart's stop can
@@ -2355,14 +2334,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     });
     const args = buildSpawnArgs.call(this, launchPrefix);
     const spawnEnv = buildSpawnEnvironment.call(this, backendEnvVars);
-    // SINGLE-SLOT CHANNEL — do not add an append-system-prompt flag here. The
-    // conductor's role doc is delivered over the MESSAGES stream instead, as a
-    // CLAUDE.md `@`-import (see conduct.ts → conductConventionsPath): a
-    // translation proxy in front of a non-Anthropic backend may drop the CLI's
-    // extra `system` block, and every backend here is that same CLI behind such
-    // a proxy. Any future feature that wants to append system-prompt text must
-    // compose into that SAME document, not reach for a flag.
-    // Uniform --model append for EVERY backend (no backend check). For a
+    // SINGLE-SLOT CHANNEL — do not add an append-system-prompt flag here: any
+    // system-prompt text must compose into the conductor's `@`-imported role doc
+    // (docs/components/store.md → Single-slot channel).
+    // --model is appended for EVERY backend, with no backend check. For a
     // template that names {model} this duplicates the launch-slot --model with
     // the same value — a confirmed no-op for ollama (it consumes its own copy and
     // re-injects the tag).
@@ -2550,20 +2525,18 @@ export class Instance extends EventEmitter implements InstanceLike {
         const data = evData(ev);
         const sid = data?.session_id;
         if (sid && typeof sid === 'string' && sid !== this.backingSessionId) {
-          // A `/clear` rotation: the CLI minted a new session_id and has ALREADY
-          // written the new transcript, so durable-before-first-use is
-          // physically impossible here. In-memory truth is corrected in this
-          // tick (that is what every live consumer reads) and the durable write
-          // is kicked onto the chain immediately;
-          // SessionRenewController awaits flushLineage() before it reseeds.
+          // A `/clear` rotation, typed or managed: the CLI minted a new
+          // session_id and has ALREADY written the new transcript, so
+          // durable-before-first-use is physically impossible here. In-memory
+          // truth, which every live consumer reads, is corrected in this tick
+          // and the durable write (_rotationWrite) is kicked onto the chain
+          // immediately; SessionRenewController awaits flushLineage() before it
+          // reseeds.
           //
           // `this.sessionId` is NOT reassigned — pinning it across this rotation
-          // is the whole point of the public id.
-          //
-          // A typed `/clear` and a managed renew take this same path: the kicked
-          // item records the new segment (which inherits persistent) and archives the
-          // pre-clear one. Session facts — title, mode, backend, conducted — are
-          // keyed by the public id, so there is nothing to carry.
+          // is the whole point of the public id. Session facts such as title,
+          // mode, backend and conducted are keyed by it, so there is nothing to
+          // carry.
           const publicId = this.sessionId;
           const oldBacking = this.backingSessionId;
           this.backingSessionId = sid;
@@ -2677,23 +2650,13 @@ export class Instance extends EventEmitter implements InstanceLike {
       }
       // With `--permission-prompt-tool stdio`, the CLI routes tool-permission
       // prompts to us as `can_use_tool` control_requests. The interactive tools
-      // (ExitPlanMode / EnterPlanMode / AskUserQuestion) are DENIED with a
-      // friendly message. ExitPlanMode's request also carries the plan being
-      // submitted, which releases the held plan_request; a user_question was
-      // already emitted from the tool-use surfaces. The deny releases the tool
-      // call, but it does NOT reliably end the turn: the model gets an is_error
-      // tool_result and wraps up only if the CLI has nothing else to do. In a conducted
-      // session a wake callback already sitting in the CLI's stdin is injected
-      // right after the deny and the SAME turn keeps running for as long as the
-      // conductor keeps working, so an answer clicked in that window lands
-      // mid-turn (Instance.prompt annotates it with MID_TURN_NOTE). Either way
-      // the drive-forward path is unchanged: the conductor's wake fires on the
-      // eventual turn_end, and approvals/answers are sent unconditionally rather
-      // than waiting for idle. Holding the request open for an in-turn answer
-      // would break that contract — no turn_end, so the conductor's wake never
-      // fires. Any OTHER tool arriving here (rare —
-      // --allow-dangerously-skip-permissions auto-allows normal tools, so they
-      // don't reach can_use_tool) is allowed through unchanged.
+      // are DENIED with AWAITING_INPUT_MESSAGE, and ExitPlanMode's request
+      // releases the held plan_request; any OTHER tool is allowed through. The
+      // deny does NOT reliably end the turn, so an answer can land mid-turn, and
+      // answers are sent without waiting for idle
+      // (docs/protocol/subprocess.md → Interactive tools). Do not hold the
+      // request open for an in-turn answer instead: no turn_end, so the
+      // conductor's wake never fires.
       if (ev.kind === 'system' && ev.subtype === 'control_request') {
         const req = evData(ev)?.request as { subtype?: unknown; tool_name?: unknown; tool_use_id?: unknown; input?: unknown } | null | undefined;
         if (req?.subtype === 'can_use_tool') {
@@ -3096,17 +3059,16 @@ export class Instance extends EventEmitter implements InstanceLike {
     try { await dropSegment(this.backingSessionId); } catch { /* best-effort */ }
   }
 
-  // Archive a killed normal session: retain the .jsonl (stays resumable) but
-  // retire its segment (archived on) so it disappears from the session list and surfaces in the — archived — section instead. The
-  // sub-agent dir is still cleaned up (it is ephemeral; only the main .jsonl
-  // matters for restore). The session's facts are untouched — they are still
-  // meaningful on an archived session.
+  // Archive a normal session whose process ended: retain the .jsonl (stays
+  // resumable) but retire its segment, which moves the session from the session
+  // list to the — archived — section. The sub-agent dir is still removed (it is
+  // ephemeral; only the main .jsonl matters for restore). The session's facts
+  // are untouched — they are still meaningful on an archived session.
   //
-  // Reached by a session whose spawn FAILED as well as by a killed one
-  // there is no jsonl, so this marks a sessionId no file
-  // backs. Inert only because every reader stat-gates the file first (see
-  // src/projects.ts's session-row build); a reader that enumerates segments
-  // without that stat would surface a phantom row.
+  // Reached by a session whose spawn FAILED, too: there is no jsonl, so this
+  // marks a sessionId no file backs. Inert only because every reader stat-gates
+  // the file first (see the session-row build in src/projects.ts); a reader that
+  // enumerates segments without that stat would surface a phantom row.
   //
   // Awaits this instance's own lineage chain first: a rotation kicked just
   // before the exit must have recorded the segment this retires.
@@ -3128,24 +3090,20 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.proc.stdin.write(line + '\n');
   }
 
-  // Send a user turn to the CLI. `attachments` is an optional list of
-  // {name, mediaType, dataBase64} objects produced by the composer.
-  // Every attachment is saved into the central store's attachments
-  // dir for this project / worktree and a single
-  // "Attached file: `<abs-path>`" text block is appended to the
-  // message — Claude's Read tool handles both image files (returns
-  // vision content) and arbitrary file bytes on demand. This avoids
-  // re-paying the base64 token cost on every subsequent turn and
-  // keeps the prompt-cache prefix stable.
+  // Send a user turn to the CLI. Each of `attachments` (the composer's
+  // {name, mediaType, dataBase64}) is saved into the central store's attachments
+  // dir for this project / worktree and named by an
+  // "Attached file: `<abs-path>`" text block, not inlined: Claude's Read tool
+  // loads it on demand (vision content for images), so its base64 is not re-paid
+  // on every later turn and the prompt-cache prefix stays stable.
   //
-  // `author` says who wrote the prompt — the human (a UI surface), the
-  // conductor (an MCP send) or a plugin. Recorded as a trailing marker block on
-  // the line and on the echo (src/promptAuthor.ts): a plugin always, the other
-  // two only on a CONDUCTED worker; omitted for a
-  // server- or CLI-injected prompt, which has no author.
+  // `author` says who wrote the prompt, recorded as a trailing marker block on
+  // the line and on the echo (src/promptAuthor.ts): a plugin always, the human
+  // (a UI surface) and the conductor (an MCP send) only on a CONDUCTED worker.
+  // Omitted for a server- or CLI-injected prompt, which has no author.
   // `idleNudge` marks the turn as the idle-renewal nudge (see `_turnNudgeChain`).
-  // `actor` names who sent the prompt, for the event log's turn row — the MCP
-  // caller on a conductor send. See the turn-actor assignment below.
+  // `actor` names who sent the prompt, for the event log's turn row — see the
+  // turn-actor assignment below.
   // `widgetReplies` names what in the text came from chat widgets: recorded as a
   // block of its own (shared/widget.ts), and the only way a reply is ever recorded.
   async prompt(text: string, attachments: unknown[] = [], { annotateIfMidTurn = true, internal = false, midTurnNote, author, idleNudge = false, actor, widgetReplies = [] }: { annotateIfMidTurn?: boolean; internal?: boolean; midTurnNote?: string; author?: PromptAuthor; idleNudge?: boolean; actor?: Actor; widgetReplies?: WidgetReply[] } = {}): Promise<void> {
@@ -3167,21 +3125,17 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!this.proc) throw new Error('not running');
     this._endPristine();
     // An explicit new turn closes the drain window immediately so an intentional
-    // follow-up prompt is never intercepted by the post-hard-abort drain logic.
+    // follow-up prompt is never intercepted by the post-abort drain logic.
     this._closeDrainWindow();
     // While the overage window is active, a genuine (user/MCP-driven) prompt must
     // NOT resume/hit the still-throttled account — it is QUEUED and delivered as
     // one combined prompt when the resume deadline fires (see
-    // OverageResumeController.run). Two ways in: this session was stopped mid-turn
-    // and armed (autoStoppedForOverage+autoResumeAt), OR the GLOBAL gate is active
-    // (idle/never-stopped/brand-new session sending during the window). The gate
-    // enforces the safety rail (only a valid FUTURE resetsAt engages it) — see
-    // InstanceManager._overageGate. Return BEFORE emitting `user_prompt` so the
-    // manager's resume-cancel handler never runs. `internal:true` is the WHOLE
-    // condition for falling through here — no site list gates it — so this stays
-    // true as senders come and go. Today's senders, as examples: the idle-wake
-    // stub, the renewal reseed (sessionRenew.ts), and the auto-resume's own send
-    // (which first clears these flags via cancel).
+    // OverageResumeController.run). Two ways in: this session was stopped
+    // mid-turn and armed, OR the GLOBAL gate is active (idle/never-stopped/
+    // brand-new session sending during the window; its safety rail is stated in
+    // src/instances/managerWiring.ts). Return BEFORE emitting `user_prompt` so
+    // the manager's resume-cancel handler never runs. `internal:true` is the
+    // WHOLE condition for falling through here — no site list gates it.
     const gate = this._overageGate ? this._overageGate() : { active: false, resetsAt: null };
     // A worker the overage stop left UN-ARMED has no resume deadline and must never
     // get one: its conductor is the sole driver, and arming it would have the
@@ -3429,26 +3383,24 @@ export class Instance extends EventEmitter implements InstanceLike {
 
   overageReportedNow(now: number): boolean { return now < this._overageReportedUntilMs; }
 
-  // A rotation's completion, announced on the instance's event stream.
-  // `comesUpIdle` is declared by the MECHANISM, never inferred from status:
-  //   - renew  → false. A reseed turn follows by construction, so the correct wake
-  //              point is that turn's turn_end (renewalSettled).
-  //   - prune  → true. There is no turn at all; this event IS the wake trigger.
-  // Every abandonment announces one too, or the hub's defer wedges and the
-  // heartbeat reports "did NOT finish" for a rotation that merely gave up.
-  // A rotation already announced as settled has failed to produce the turn it
-  // promised — a renewal reseed that never landed. It was announced with
-  // `comesUpIdle:false` on the promise that a reseed turn was coming; when
-  // that promise breaks, re-announce with `comesUpIdle:true` so a conductor
-  // waiting on this worker is woken NOW. Without it the wake waits out the full
-  // idle-wake heartbeat and then reports that a perfectly healthy worker
-  // "did NOT finish" — the same reasoning that makes every ABANDONMENT path
-  // declare comesUpIdle, applied to the one failure that happens after the
-  // renewal was announced. Same event the hub already consumes; no hub change.
+  // A rotation announced with `comesUpIdle:false` has failed to produce the
+  // turn it promised — a renewal reseed that never landed. Re-announce with
+  // `comesUpIdle:true` so a conductor waiting on this worker is woken NOW,
+  // instead of waiting out the full idle-wake heartbeat and then being told
+  // that a healthy worker "did NOT finish".
   signalRotationTurnLost(reason: RotationMechanism): void {
     this._emitRotationComplete(reason, false, true);
   }
 
+  // A rotation's completion, announced on the instance's event stream.
+  // `comesUpIdle` is declared by the MECHANISM, never inferred from status:
+  //   - renew  → false once the `/clear` is done: a reseed turn follows, so the
+  //              correct wake point is that turn's turn_end (renewalSettled).
+  //              Abandoned: true while the process stays up, as no turn is
+  //              coming (SessionRenewController._clear).
+  //   - prune  → true. There is no turn at all; this event IS the wake trigger.
+  // Every abandonment announces one too, or the hub's defer wedges and the
+  // heartbeat reports "did NOT finish" for a rotation that merely gave up.
   private _emitRotationComplete(reason: RotationMechanism, ok: boolean, comesUpIdle: boolean): void {
     this._emitUi({
       kind: 'system', subtype: 'rotation_complete',
@@ -3557,17 +3509,15 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // IDLE-ONLY. Mid-turn the CLI queues an incoming line and flushes it combined
-  // with the next turn's input, so it would stop being a lone message and land as
-  // prose instead of running as a slash command.
+  // with the next turn's input, so it would land as prose instead of running as
+  // a slash command.
   //
-  // Unlike setModel there is deliberately no backend guard: nothing here repoints
-  // an endpoint, every backend runs the same inner CLI, and `--effort` is already
-  // passed unconditionally at launch.
+  // Unlike setModel there is deliberately no backend guard: nothing here
+  // repoints an endpoint, every backend runs the same inner CLI, and `--effort`
+  // is already passed unconditionally at launch.
   //
-  // No on-disk store to touch: `this.effort` is the single source every downstream
-  // surface reads (summary(), the `--effort` relaunch arg, fork's createArgs, the
-  // restart manifest). The debug meta.json `effort` stays put — it records what the
-  // process LAUNCHED with, which is still true.
+  // No on-disk store to touch: `this.effort` is the single source. The debug
+  // meta.json `effort` stays put — it records what the process LAUNCHED with.
   setEffort(effort: string): string {
     // Validate before anything reaches stdin: an unknown level must never be
     // written to the CLI, where it would land as an ordinary prose message.
@@ -3824,21 +3774,18 @@ export class Instance extends EventEmitter implements InstanceLike {
     return { newSessionId, createArgs: await this._finishFork(pin.id, newSessionId, undefined) };
   }
 
-  // Both forks' guards, their source pin and their hold. A
-  // rewind/prune on the SAME instance rewrites (or truncates) the very jsonl a
-  // fork is about to read, and a second fork would race this one's wait.
-  // Refuse — the mirror of the check those two already do.
-  // `requireIdle` (the whole-session fork) refuses unless between turns.
+  // Both forks' guards, their source pin and their hold. A rewind/prune on the
+  // SAME instance rewrites (or truncates) the very jsonl a fork is about to
+  // read, and a second fork would race this one's wait, so refuse.
+  // `requireIdle` (the whole-session fork) also refuses unless between turns.
   //
-  // Claim the hold SYNCHRONOUSLY with the check: no await may sit between
-  // them, or two concurrent forks both pass the check, both claim,
-  // and the first one's `finally` releases it while the second is still
-  // reading — letting a rewind rewrite the file under that read. A rotation
-  // in flight refuses via the SHARED method, not a local re-check of the same
-  // two flags: that method exists so these guards cannot drift, and a third
-  // condition added to it must reach fork too. Synchronous, and ahead of the
-  // claim below. The caller must release the hold (`pin.release()`) in a
-  // `finally` entered with no await after this returns.
+  // Claim the hold SYNCHRONOUSLY with the check: with an await between them, two
+  // concurrent forks both pass it, and the first one's `finally` releases the
+  // hold while the second is still reading — letting a rewind rewrite the file
+  // under that read. The refusal comes from transition.blockedBy, not a local
+  // re-check, so these guards cannot drift.
+  // The caller must release the hold (`pin.release()`) in a `finally` entered
+  // with no await after this returns.
   _claimForkSource({ requireIdle }: { requireIdle: boolean }): ForkPin {
     const held = this.transition.blockedBy('fork');
     if (held) throw rewriteRefusedError(held, this.sessionId, 'another rewind/fork/prune is in progress');
@@ -4192,8 +4139,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
 
   hasArmedWake(instanceId: string): boolean { return this._idleHub.hasArmedWake(instanceId); }
 
-  // Returns true when instanceId is the *caller* (conductor) of any armed wake —
-  // i.e. one of its sessions is mid-turn and it is due a report at that turn's end.
+  // True while instanceId is the *caller* (conductor) of a wake it has yet to
+  // take in: armed, deferred or in flight (IdleSubscriptionHub.isCaller).
   isIdleCaller(instanceId: string): boolean { return this._idleHub.isCaller(instanceId); }
 
   // `awaitingWake` is the CALLER side (isIdleCaller — "this instance is waiting on
@@ -4350,37 +4297,23 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       .filter(i => answersTo(i, sessionId))
       .map(i => i.id);
   }
-  // The single live (proc-attached) instance for a sessionId, or null. Folds
-  // the `idsForSession(sid).map(get).find(i => i && i.proc)` idiom scattered
-  // across the MCP handlers + idle-callback delivery.
+  // The single live (proc-attached) instance for a sessionId, or null.
   //
   // Answers a DIFFERENT question from isSessionLive below: "is there a proc I
-  // can address right now" (can I prompt/interrupt/kill it this instant), not
-  // "is this worker coming back". The two deliberately DISAGREE during a
-  // coming-up window (a resume in flight, a prune/rewind/respawn relaunch):
-  // this reads null there, isSessionLive reads true. That is intended, not a
-  // bug to reconcile. Its readers fall into three groups, and only the third
-  // is what "governance reads isSessionLive exclusively" is actually about:
-  //   - STRICT-LIVE worker-addressing resolution (src/mcp/sessionLookup.ts's
-  //     getInst/getInstOrDisk), which hard-refuses SESSION_NOT_LIVE for every
-  //     worker-addressing tool — CORRECTLY reads this one, not isSessionLive:
-  //     you cannot prompt/interrupt/kill a proc that is not attached yet, so
-  //     refusing during a coming-up window is the right answer, not a gap.
-  //   - Caller resolution and idle-wake dispatch (handlers.ts's caller
-  //     lookups, playbookGate.ts's conductor-caller check, and
-  //     src/idleSubscriptions.ts's delivery paths) — same "is there a proc to
-  //     act on" question, asked of the CALLER or the WATCHED target rather
-  //     than the addressed worker.
-  //   - Advisory text (a forward/get_recent_messages hint, a
-  //     NOTHING_TO_FORWARD reason) — merely describes state to a human/LLM
-  //     reader, refuses nothing.
-  // Playbook policy (decide()) is the one caller that must NOT read this —
-  // it takes `isLive` as a required parameter, always isSessionLive. Do not
-  // fold liveForSession and isSessionLive into one function: that would
-  // either make the strict-live resolver wrongly permissive during a
-  // coming-up window, or reintroduce a second liveness authority on the
-  // governance side — the two questions are different, not the same
-  // question answered two different ways.
+  // can address right now", not "is this worker coming back". The two
+  // deliberately DISAGREE during a coming-up window (a resume in flight, or a
+  // relaunch — see isLiveOrComingUp): this reads null there, isSessionLive
+  // reads true. That is not a bug to reconcile.
+  //
+  // So code that needs the attached process, or its instance, reads this one:
+  // caller lookups (the playbook gate's conductor check included) and the
+  // strict-live worker lookup (getInst in src/mcp/sessionLookup.ts), which is
+  // right to refuse SESSION_NOT_LIVE during the window: a proc that is not
+  // attached yet cannot be prompted, interrupted or killed. Playbook policy
+  // (decide()) must NOT read this — its required `isLive` parameter is always
+  // isSessionLive. Do not fold the two into one function: that would either make
+  // the strict-live lookup wrongly permissive during a coming-up window, or put
+  // a second liveness authority on the governance side.
   liveForSession(sessionId: string): Instance | null {
     return this.idsForSession(sessionId).map(id => this.byId.get(id))
       .find((i): i is Instance => i != null && i.proc != null) ?? null;
