@@ -156,6 +156,7 @@ const CONDUCTOR_VIEW_TYPES: Record<string, Schema> = {
 };
 const LIST_ONLY_TYPES: Record<string, Schema> = {
   awaitingWake: bool,
+  backgroundRuns: arr(obj({ runId: str, title: str, startedAt: num, timeoutMs: int, state: oneOf('running', 'ended') })),
   playbook: nullable(str),
   stage: nullable(str),
   agentName: { ...nullable(str), description: "The session's SendMessage address, as ListAgents names it; null when none was confirmed." },
@@ -277,11 +278,15 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
   set_idle_timeout: obj({ sessionId: str, armed: bool }),
   set_session_title: obj({ sessionId: str, title: nullable(str) }),
   notify_conductor: obj({ delivered: int, held: int }),
-  run_code: obj({
-    result: nullable(str), logs: str, exitCode: nullable(int), timedOut: bool, truncated: bool, durationMs: num,
-    resultKind: oneOf('text', 'json'), resultChars: int, logsTruncated: lit(true),
-    error: obj({ name: str, message: str, code: str, status: int }, { optional: ['code', 'status'] }),
-  }, { optional: ['resultKind', 'resultChars', 'logsTruncated', 'error'] }),
+  run_code: variants(
+    obj({
+      result: nullable(str), logs: str, exitCode: nullable(int), timedOut: bool, truncated: bool, durationMs: num,
+      resultKind: oneOf('text', 'json'), resultChars: int, logsTruncated: lit(true),
+      error: obj({ name: str, message: str, code: str, status: int }, { optional: ['code', 'status'] }),
+    }, { optional: ['resultKind', 'resultChars', 'logsTruncated', 'error'] }),
+    obj({ runId: str, background: lit(true), timeoutMs: int, note: str }),
+  ),
+  cancel_run: obj({ runId: str, cancelling: lit(true) }),
   renew_session: variants(
     obj({ ok: lit(true), sessionId: str, willClearAtTurnEnd: lit(true), message: str }),
     obj({ requested: lit(true), sessionId: nullable(str), note: str }),

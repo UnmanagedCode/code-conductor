@@ -171,6 +171,7 @@ test('tools/list returns the full expected tool catalog', async () => {
     'adopt_project',
     'answer_question',
     'approve_plan',
+    'cancel_run',
     'create_project', 'create_workspace', 'create_worktree',
     'delete_workspace', 'delete_worktree',
     'describe_playbook', 'describe_session',

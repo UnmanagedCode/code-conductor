@@ -4,7 +4,7 @@
 // direct call. The contract is docs/code-mode.md.
 
 import { fileURLToPath } from 'node:url';
-import type { InstanceManagerLike } from '../instanceTypes.ts';
+import type { InstanceLike, InstanceManagerLike } from '../instanceTypes.ts';
 import { localSystem } from '../systems/registry.ts';
 import { LOCAL_SYSTEM_ID } from '../systems/localSystem.ts';
 import type { ExecOptions, ExecResult } from '../systems/system.ts';
@@ -81,19 +81,39 @@ function refusal(code: string, reason: string, extra: Record<string, unknown> = 
   return { ok: false, code, reason, ...extra };
 }
 
-export async function runCode({ code, timeoutMs }: { code: string; timeoutMs?: number; description?: string }, ctx: RunCodeCtx) {
+// The live session a call of `tool` came from.
+function callerOf(ctx: RunCodeCtx, tool: string): { instances: InstanceManagerLike; callerId: string; inst: InstanceLike } {
+  const { instances, callerId } = ctx;
+  if (!instances) throw new Error('orchestrator has no InstanceManager');
+  if (!callerId) {
+    throw new Error(
+      'caller identity missing — call the MCP URL as `/mcp/<sessionId>`. ' +
+      `${tool} runs as the calling session, so it only works for a code-conductor-managed instance.`,
+    );
+  }
+  const inst = instances.liveForSession(callerId);
+  if (!inst) throw new Error(`session ${callerId} is not live`);
+  return { instances, callerId, inst };
+}
+
+export async function cancelRun({ runId }: { runId: string }, ctx: RunCodeCtx) {
+  const { instances, inst } = callerOf(ctx, 'cancel_run');
+  if (instances.backgroundRuns.cancel(runId, inst.id)) return { runId, cancelling: true };
+  const active = instances.backgroundRuns.listFor(inst.id).filter(r => r.state === 'running').map(({ runId, title }) => ({ runId, title }));
+  return refusal('RUN_UNKNOWN',
+    `no running background program of this session has the id '${runId}'` +
+    (active.length ? ` — running: ${active.map(r => r.runId).join(', ')}` : ' — none is running'),
+    { active });
+}
+
+export async function runCode(
+  { code, timeoutMs, description, background }: { code: string; timeoutMs?: number; description?: string; background?: boolean },
+  ctx: RunCodeCtx,
+) {
   if (ctx.run) {
     return refusal('SCRIPT_NESTED', 'run_code cannot be called from inside a run_code program — call the tool directly from the program with cc.<tool>(args)');
   }
-  if (!ctx.instances) throw new Error('orchestrator has no InstanceManager');
-  if (!ctx.callerId) {
-    throw new Error(
-      'caller identity missing — call the MCP URL as `/mcp/<sessionId>`. ' +
-      'run_code runs as the calling session, so it only works for a code-conductor-managed instance.',
-    );
-  }
-  const inst = ctx.instances.liveForSession(ctx.callerId);
-  if (!inst) throw new Error(`session ${ctx.callerId} is not live`);
+  const { instances, callerId, inst } = callerOf(ctx, 'run_code');
   if (inst.transcriptPlace.system !== LOCAL_SYSTEM_ID) {
     return refusal('SCRIPT_UNAVAILABLE_REMOTE',
       "run_code runs on cc's own machine, and this session's project lives on another system — call the tools directly instead");
@@ -119,7 +139,7 @@ export async function runCode({ code, timeoutMs }: { code: string; timeoutMs?: n
       { unavailable: barred.map(u => u.path) });
   }
   if (!ctx.runs || !ctx.selfUrl) throw new Error('run_code: the MCP router did not provide the run channel');
-  const { runs, selfUrl, callerId } = ctx;
+  const { runs, selfUrl } = ctx;
 
   // One run of the program, from its token's mint to its revocation: a token
   // lives exactly as long as its process.
@@ -161,6 +181,21 @@ export async function runCode({ code, timeoutMs }: { code: string; timeoutMs?: n
     }
     return { result, delivered, cancelled: signal?.aborted === true };
   };
+
+  if (background) {
+    const limitMs = clampRunCodeTimeoutMs(timeoutMs, true);
+    const { runId } = instances.backgroundRuns.start({
+      inst, title: description || code, timeoutMs: limitMs,
+      execute: async ({ signal, onSpawn }) => {
+        const { result, delivered, cancelled } = await execute(signal, limitMs, { onSpawn });
+        return runReport(result, delivered, cancelled);
+      },
+    });
+    return {
+      runId, background: true, timeoutMs: limitMs,
+      note: 'The program is running. End your turn when you have nothing else to do: one message brings you its result and logs when it ends. cancel_run stops it.',
+    };
+  }
 
   const { result, delivered, cancelled } = await execute(ctx.signal, clampRunCodeTimeoutMs(timeoutMs), { progress: ctx.progress });
   return assembleResult(result, delivered, cancelled);

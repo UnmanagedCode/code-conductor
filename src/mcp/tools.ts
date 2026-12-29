@@ -26,10 +26,10 @@ import { limitsFor, type FormatLimits } from './limits.ts';
 import type { McpFormat } from '../toolContent.ts';
 import { listPlaybooks } from '../playbooks.ts';
 import { OUTPUT_SCHEMAS } from './outputSchemas.ts';
-import { runCode } from '../codeMode/runCode.ts';
+import { cancelRun, runCode } from '../codeMode/runCode.ts';
 import type { CodeModeCtx } from '../codeMode/ctx.ts';
 import {
-  RUN_RESULT_CAP, RUN_LOGS_CAP, RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS, describeDuration,
+  RUN_RESULT_CAP, RUN_LOGS_CAP, RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS, RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS, RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS, describeDuration,
 } from '../codeMode/limits.ts';
 
 const VALID_THINKING = ['adaptive', 'enabled', 'disabled'];
@@ -181,6 +181,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         '`displayStatus` reads `running` while an idle worker still has background subagents, and ' +
         '`backgroundJobs` lists the background Bash jobs it still has running (each one\'s exit re-invokes it) — ' +
         'read both, not `status`, to decide whether work is actually finished. ' +
+        '`backgroundRuns` lists its background run_code programs, whose end wakes it. ' +
         '`contextTokens` is the context in use — the latest API call\'s prompt — and `contextWindowTokens` the model\'s capacity, in tokens; either is null when unknown (`contextTokens` until a call measures it, including after a prune, compaction, renewal or model switch); after a live switch to an unrecognised model `contextWindowTokens` stays the previous model\'s. ' +
         '`lastResponseAt` separates a long-silent worker from one producing output moments ago. ' +
         '`rotationReason` says whether the session\'s context was last reset by its own ' +
@@ -1403,9 +1404,13 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'import of a `node:` specifier; the working directory is your checkout, and in plan mode the program can ' +
         'read but not write files or start processes. A program cannot wait for a worker: spawn_instance and ' +
         'send_prompt return at once, and the worker\'s turn end wakes you as usual. ' +
+        'The call holds your turn until the program ends. For a long program pass `background: true`: the call ' +
+        'returns a `runId` at once, and one message brings you the result and logs when the program ends, also ' +
+        'when it failed, timed out or was cancelled. ' +
         `\`timeoutMs\` defaults to ${describeDuration(RUN_CODE_DEFAULT_TIMEOUT_MS)} and is clamped to at most ` +
-        `${describeDuration(RUN_CODE_MAX_TIMEOUT_MS)}; on timeout the whole process group is killed and timedOut ` +
-        'is true. ' +
+        `${describeDuration(RUN_CODE_MAX_TIMEOUT_MS)}, or in the background ` +
+        `${describeDuration(RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS)} and ${describeDuration(RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS)}; ` +
+        'on timeout the whole process group is killed and timedOut is true. ' +
         fmt('OUTPUT: a compact-JSON metadata block (content[0]) {exitCode, timedOut, truncated, durationMs, ' +
           'resultKind?, resultChars?, logsTruncated?, error?} PLUS two raw, un-escaped text blocks: content[1] the result ' +
           '(empty when nothing was returned), content[2] the logs.',
@@ -1415,13 +1420,28 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         properties: {
           code: { type: 'string', minLength: 1, description: 'The body of an async function; `cc` is in scope.' },
           description: RUN_CODE_DESCRIPTION_PROP,
-          timeoutMs: { type: 'integer', minimum: 1, default: RUN_CODE_DEFAULT_TIMEOUT_MS, description: 'Wall-clock limit in milliseconds.' },
+          background: { type: 'boolean', default: false, description: 'true = return a `runId` at once and be woken with the result.' },
+          timeoutMs: { type: 'integer', minimum: 1, description: 'Wall-clock limit in milliseconds.' },
         },
         required: ['code'],
       },
       audience: 'all',
       handler: runCode,
       // No readOnlyHint: a program may call any tool, mutating ones included.
+    },
+    {
+      name: 'cancel_run',
+      description:
+        'Stop a background `run_code` program of yours. Whatever it already did stays done. You are still woken ' +
+        'once, with what it logged. list_sessions shows the programs you have running.',
+      inputSchema: {
+        type: 'object',
+        properties: { runId: { type: 'string', minLength: 1, description: 'The `runId` run_code returned.' } },
+        required: ['runId'],
+      },
+      audience: 'all',
+      handler: cancelRun,
+      annotations: { destructiveHint: true },
     },
   ];
 }

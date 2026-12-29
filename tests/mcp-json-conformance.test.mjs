@@ -260,6 +260,17 @@ test('run_code: a program\'s return value is `result`, its console output `logs`
   assert.equal(s.resultKind, 'text');
 });
 
+test('run_code in the background, and cancel_run', async () => {
+  const caller = await spawnRest('demo');
+  const run = await ok('run_code', { code: 'await new Promise(r => setTimeout(r, 60_000));', background: true }, { caller });
+  assert.equal(run.background, true);
+  const { groups } = await ok('list_sessions', { project: 'demo' }, { caller });
+  const row = groups.flatMap(g => g.live).find(r => r.sessionId === caller);
+  assert.deepEqual(row.backgroundRuns.map(r => r.runId), [run.runId]);
+  assert.deepEqual(await ok('cancel_run', { runId: run.runId }, { caller }), { runId: run.runId, cancelling: true });
+  await refused('cancel_run', { runId: 'run-none' }, 'RUN_UNKNOWN', { caller });
+});
+
 test('systems', { skip: !REMOTE && 'no remoteSystems capability on this host' }, async () => {
   await ok('enumerate_remotes', {});
   const r = await ok('system_bash', { system: remote.id, command: 'echo there', description: 'Say there' });

@@ -114,7 +114,7 @@ import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../sh
 import { formatWidgetReplyBlock, promptTextBlock, type WidgetReply } from '../shared/widget.ts';
 import { authorMarkerBlock, outsidePromptFields, type HumanPromptQuote, type OutsidePromptFields } from './promptAuthor.ts';
 import type { WorktreeMeta } from './worktrees.ts';
-import type { WorktreeHookResult } from '../shared/wireRows.ts';
+import type { InstanceListRow, WorktreeHookResult } from '../shared/wireRows.ts';
 import type { Usage } from '../shared/usage.ts';
 import type { TaskRecord } from './taskReconstruct.ts';
 import type { Response } from 'express';
@@ -3837,14 +3837,16 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // `awaitingWake` is the CALLER side (isIdleCaller: this instance is waiting on
   // someone), never the target side. `waitingOnJob` is display-only and UI-only: a
   // live session with a running background Bash job, or any live owner above one.
-  // It is not the held-wake predicate, which is `awaitingWake`.
-  list(): Array<InstanceSummary & { awaitingWake: boolean; waitingOnJob: boolean }> {
+  // It is not the held-wake predicate, which is `awaitingWake`. `backgroundRuns`
+  // lists the background programs that count into `awaitingWake`.
+  list(): InstanceListRow[] {
     const insts = [...this.byId.values()];
     const waiters = this._jobWaiters();
     return insts.map(i => ({
       ...i.summary(),
       awaitingWake: this.isIdleCaller(i.id),
       waitingOnJob: waiters.has(i.id),
+      backgroundRuns: this.backgroundRuns.listFor(i.id),
     }));
   }
 
@@ -3904,7 +3906,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // list() minus the hidden pristine conductors: what every list PAYLOAD serves
   // (GET /api/instances, list_sessions, describe_session). Lifecycle code keeps
   // list() or byId, so teardown and the restart drain still see them.
-  listVisible(): Array<InstanceSummary & { awaitingWake: boolean; waitingOnJob: boolean }> {
+  listVisible(): InstanceListRow[] {
     return this.list().filter((row) => {
       const inst = this.byId.get(row.id);
       return !inst || !isHiddenPristine(inst);

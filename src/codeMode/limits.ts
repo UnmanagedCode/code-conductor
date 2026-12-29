@@ -22,6 +22,10 @@ export function clampRunCodeTimeoutMs(timeout: unknown, background = false): num
   return Math.min(timeout, max);
 }
 
+// How long a program's call waits for its session's process to come back from a
+// relaunch (a rewind, a prune, a model switch) before the call is refused.
+export const RUN_CALLER_RETURN_WAIT_MS = 60_000;
+
 // Claude Code aborts an HTTP MCP request whose response headers have not
 // arrived within the per-server `timeout` (60 s when none is set). The
 // `--mcp-config` entry cc writes carries this one, so cc's own timeout always

@@ -6,6 +6,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { JOB_TITLE_MAX } from '../backgroundJobs.ts';
+import { humanizeDuration } from '../duration.ts';
 import { trunc } from '../textRender.ts';
 import type { BackgroundRun } from '../../shared/wireRows.ts';
 import type { InstanceLike } from '../instanceTypes.ts';
@@ -174,6 +175,13 @@ export class BackgroundRuns {
     }
     this.#deps.onChange(rec.runId);
   }
+}
+
+// One run as a session row's line shows it.
+export function runLine({ runId, title, startedAt, timeoutMs, state }: BackgroundRun, now: number): string {
+  return `${runId} "${title}" — ` + (state === 'running'
+    ? `running ${humanizeDuration(now - startedAt)}, limit ${humanizeDuration(timeoutMs)}`
+    : 'ended, its report is on its way');
 }
 
 function publicRow({ runId, title, startedAt, timeoutMs, state }: RunRecord): BackgroundRun {

@@ -25,3 +25,12 @@ export const textOf = (msg) => (msg.type === 'user' ? msg.message.content.map((c
 export const endTurn = (inst) => say(inst.proc, {
   type: 'result', subtype: 'success', stop_reason: 'end_turn', is_error: false, duration_ms: 1, total_cost_usd: 0.0001,
 });
+
+let rotations = 0;
+// What a `/clear` makes the CLI do: announce a new session id, then end the turn.
+export function rotate(inst) {
+  const sid = `c0000000-0000-4000-8000-${String(++rotations).padStart(12, '0')}`;
+  say(inst.proc, { type: 'system', subtype: 'init', session_id: sid, cwd: inst.cwd, model: 'claude-sonnet-4-6', permissionMode: inst.mode });
+  endTurn(inst);
+  return sid;
+}

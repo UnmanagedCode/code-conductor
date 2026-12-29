@@ -74,19 +74,19 @@ const publishedKeys = () => Object.keys(
 
 test('the published list_sessions row schema matches what toConductorView emits, one-for-one', () => {
   const documented = publishedKeys();
-  // Four fields are appended downstream by listSessions, not by the
-  // projection: `awaitingWake` (added by list()), `playbook`/`stage`
+  // Some fields are appended downstream by listSessions, not by the
+  // projection: `awaitingWake`/`backgroundRuns` (added by list()), `playbook`/`stage`
   // (joined from the sessionId-keyed playbook projection) and `agentName`
   // (read from the CLI's session registry). None of them exists on
   // InstanceSummary, so putting them in the allowlist would publish permanently-
   // undefined fields on the four other projections — hence list_sessions
-  // publishes exactly the allowlist plus these four.
+  // publishes exactly the allowlist plus these.
   const expected = [...CONDUCTOR_VIEW_KEYS, ...LIST_ONLY_KEYS];
 
   // Non-vacuity: a lookup that found nothing would compare [] to [] under a
   // sloppier assertion. Pin the count first, then the contents.
   assert.ok(documented.length >= 20, `found only ${documented.length} keys — the schema shape changed`);
-  assert.equal(documented.length, 38);
+  assert.equal(documented.length, 39);
   assert.equal(CONDUCTOR_VIEW_KEYS.length, 34);
   assert.deepEqual(sorted(documented), sorted(expected));
   // list()'s `waitingOnJob` is a UI-only tree derivation: a conductor reads the
