@@ -29,10 +29,7 @@ import type { InstanceLike, InstanceManagerLike, InstanceSummary, SubtreeRow } f
 import { errMsg, sleep } from '../shared/basics.ts';
 
 // The drain's grace window. Each time it expires with a session still unsettled,
-// the drain escalates every turn to the forced tier and waits another. (The soft
-// arms are bounded too — see softInterruptDeadlineMs — so a stop that never
-// reaches a block boundary escalates on its own deadline; this is the outer
-// backstop for a turn that is running fine but long.)
+// the drain escalates every turn to the forced tier and waits another.
 const RESUME_DRAIN_GRACE_MS = 60000;
 // How long a drain waits in all before the restart goes ahead regardless.
 const RESUME_DRAIN_LIMIT_MS = 300_000;
@@ -71,10 +68,9 @@ interface WorkerRow {
 }
 
 // A conductor's spawn subtree and what to do with it: every session in it, each
-// naming the session that spawned it. The conductor resumes the rows spawned by
-// it and tells each section lead (a listed row in the conduct project) which
-// rows that lead spawned. A row spawned by a listed non-conduct session is the
-// conductor's to resume: a worker cannot spawn. `before` names the stop.
+// naming the session that spawned it. A row spawned by a listed non-conduct
+// session is the conductor's to resume: a worker cannot spawn. `before` names
+// the stop.
 function subtreeBlock(rootSessionId: string, workers: WorkerRow[], before: string): string {
   const projectOf = new Map(workers.map((w) => [w.sessionId, w.project] as const));
   const lines = workers.map((w) => {
@@ -95,19 +91,16 @@ function subtreeBlock(rootSessionId: string, workers: WorkerRow[], before: strin
   );
 }
 
-// The restart notice for a session that had spawned workers.
 export function buildWorkersResumeText(rootSessionId: string, workers: WorkerRow[]): string {
   return `${RESTART_NOTICE_TRUNK}, and you should resume the workers you had spawned.\n\n` +
     subtreeBlock(rootSessionId, workers, 'the restart');
 }
 
-// The unclean-stop notice for a session that had spawned workers.
 export function buildWorkersUncleanResumeText(rootSessionId: string, workers: WorkerRow[]): string {
   return `${UNCLEAN_STOP_NOTICE_TRUNK}${MID_FLIGHT} Your workers were killed mid-turn too, and you should resume them.\n\n` +
     subtreeBlock(rootSessionId, workers, 'the stop');
 }
 
-// Appended to a notice when background work died with the stop.
 export function backgroundWorkLostNote(rootSessionId: string, sessionIds: string[], cause: RestoreKind = 'restart'): string {
   const who = sessionIds.map((s) => s === rootSessionId ? 'you' : `\`${s}\``).join(', ');
   return `Background work — background Bash runs, Monitors or background subagents — was still running in ${who}. ` +
@@ -125,7 +118,6 @@ function noticeFor(e: ResumeEntry, kind: RestoreKind): string {
 
 // --- Phase 1+2: drain + restart (old process) ----------------------------
 
-// Classify a live instance into a resume group.
 function groupOf(inst: InstanceLike): 'worker' | 'conductor' | 'other' {
   if (inst.conducted) return 'worker';
   if (isConductorInstance(inst)) return 'conductor';
@@ -212,12 +204,12 @@ export function captureResumeFacts(instances: InstanceManagerLike): ResumeFacts 
   // "Resumable work" separates sessions that need a continue notice from idle
   // ones with nothing pending (resurrected silently): mid-turn, or idle but
   // waiting on a wake, such as a conductor that ended its turn to wait on a
-  // worker and still has re-conduct work. isIdleCaller is wider than "its
-  // worker is mid-turn": it also counts a wake still armed on an idle target
-  // after a deferred turn_end or a dropped idle-drain settle, and the held and
-  // undelivered wakes IdleSubscriptionHub.isCaller lists. A stop widens this
-  // for top-level sessions whose background work it kills — in
-  // buildResumeEntries, since an aborted restart kills none.
+  // worker. isIdleCaller is wider than "its worker is mid-turn": it also counts a
+  // wake still armed on an idle target after a deferred turn_end or a dropped
+  // idle-drain settle, and the held and undelivered wakes
+  // IdleSubscriptionHub.isCaller lists. A stop widens this for top-level sessions
+  // whose background work it kills — in buildResumeEntries, since an aborted
+  // restart kills none.
   const busy = new Set(
     live.filter((i) => i.status === 'turn' || instances.isIdleCaller(i.id)).map((i) => i.id),
   );
@@ -242,21 +234,19 @@ export async function drainToIdle({ instances, log = console, graceMs = RESUME_D
   instances.suspendWakes();
 
   // (2) Stop mid-turn instances — the SOFT tier, so completed work and finished
-  // tool results survive and no tool_use is left dangling. wss/http stay UP
-  // throughout. A stop, not a steer: a wind-down message is silently dropped by a
-  // model that cannot take a mid-turn injection, so a swallowed steer would hold
-  // the restart to its limit. The explanation the steer would carry is delivered
-  // on boot by RESUME_TEXT / buildWorkersResumeText, which is its durable owner
-  // either way. Once per turn: a turn that begins during the drain (a reseed's)
-  // is stopped too, and its session has resumable work.
+  // tool results survive and no tool_use is left dangling. A stop, not a steer: a
+  // wind-down message is silently dropped by a model that cannot take a mid-turn
+  // injection. Once per turn: a turn that begins during the drain (a reseed's) is
+  // stopped too, and its session has resumable work.
   const stopped = new Map<InstanceLike, number>();
   const stopSoftly = (inst: InstanceLike): void => {
     if (!inst.proc || inst.status !== 'turn' || !interruptible(inst)) return;
     if (stopped.has(inst) && stopped.get(inst) === inst._turnStarts) return;
     stopped.set(inst, inst._turnStarts);
     facts.busy.add(inst.id);
-    // BOUNDED: nothing here is watching the arm, so an undischargeable one must
-    // escalate on its own rather than hold the drain to its limit.
+    // BOUNDED, so a stop still unfired at the deadline is forced: the grace loop
+    // below does not retry a forced interrupt that timed out, and the deadline
+    // may be set shorter than the grace.
     inst.interrupt({ deadlineMs: softInterruptDeadlineMs() })
       .catch((e: unknown) => log.warn?.('resume-restart: interrupt failed', errMsg(e)));
   };
@@ -287,11 +277,10 @@ export async function drainToIdle({ instances, log = console, graceMs = RESUME_D
     log.warn?.(`resume-restart: drain grace (${graceMs}ms) elapsed; ${stragglers.length} session(s) still unsettled — escalating`);
     for (const inst of instances.byId.values()) {
       // Already forced once ⇒ leave it alone; a second control_request buys
-      // nothing and the turn is already severed as far as we can sever it.
-      // No status check: BOTH tiers are contracted to no-op off-turn
+      // nothing. No status check: BOTH tiers are contracted to no-op off-turn
       // (docs/protocol/subprocess.md → Two-tier interrupt), pinned for the forced tier by
       // tests/instances.test.mjs → 'forced interrupt is a no-op when not in a
-      // turn'. Re-adding one here would duplicate a guarantee the callee owns.
+      // turn'.
       if (inst.turnForceAborted || !interruptible(inst)) continue;
       inst.interrupt({ force: true })
         .catch((e: unknown) => log.warn?.('resume-restart: forced interrupt failed', errMsg(e)));
@@ -337,8 +326,7 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
       contextWindowTokens: (s.contextWindowTokens ?? null) as number | null,
       // Backend id. The session store's recorded backend is the authority on
       // resume; carried here too as belt-and-braces so a restart reconstructs it
-      // directly. The model itself rides in `model` above (recovered from jsonl
-      // uniformly for every backend).
+      // directly.
       backend,
       worktreeName: ((s.worktree as { worktreeName: string | null } | null)?.worktreeName ?? null),
       persistent: !!s.persistent,
@@ -353,12 +341,10 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
       playbookEnforcement: normalizePlaybookEnforcement(s.playbookEnforcement),
       group,
       wasBusy: busy.has(inst.id) || lost.length > 0,
-      // Pending overage auto-resume (in-memory-only until now). `autoResumeAt`
-      // is the already-computed fire DEADLINE (epoch secs = resetsAt+buffer),
-      // present iff a resume was armed; `overageStopped` is the stop-resume
-      // intent. On boot these re-arm the wall-clock sweep (see
-      // restoreFromResumeManifest); a deadline that elapsed during the restart
-      // fires on the first post-boot tick. Both falsy for non-overage sessions.
+      // Pending overage auto-resume. `autoResumeAt` is the already-computed fire
+      // DEADLINE (epoch secs), present iff a resume was armed; `overageStopped` is
+      // the stop-resume intent. On boot these re-arm the wall-clock sweep (see
+      // restoreFromResumeManifest). Both falsy for non-overage sessions.
       overageResumeAt: (s.autoResumeAt ?? null) as number | null,
       overageStopped: !!inst.autoStoppedForOverage,
       // Was this session stopped mid-work (full "continue" preamble) vs.
@@ -367,9 +353,7 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
       overageWasStopped: !!inst._overageWasStopped,
       // The third preamble selector (the stop found the session already idle),
       // carried for the same reason: losing it resumes an idle-parked conductor on
-      // "continue where you left off", which was never true for it. ADDITIVE — a
-      // pre-upgrade manifest reads `false`, which is the TRUE value: the old code
-      // prompted an idle conductor instead, so no session was ever idle-parked.
+      // "continue where you left off", which was never true for it.
       overageIdleParked: !!inst._overageWasIdleParked,
       // The two conductor resume-text selectors, carried for the same reason as
       // overageWasStopped: losing either delivers a resume prompt missing a fact the
@@ -394,12 +378,9 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
   return entries;
 }
 
-// Steps 4–6 of the drain, after the caller has torn networking down: write the
-// manifest (normal sessions are carried over, not archived), gracefully close
-// subprocesses without archiving any session, then remove the running record — the manifest is
-// now the clean-stop fact. `clis` (the running recorder's rows) ride in the
-// manifest, so a CLI that ignores EOF past the stop's grace is still reaped at
-// the next boot. Returns the manifest entries written.
+// Steps 4–6 of the drain, after the caller has torn networking down. `clis`
+// (the running recorder's rows) ride in the manifest, so a CLI that ignores EOF
+// past the stop's grace is still reaped at the next boot.
 export function finishDrain(
   { instances, log = console }: { instances: InstanceManagerLike; log?: RestartLog },
   facts: DrainState,
@@ -415,8 +396,7 @@ export function finishDrain(
   catch (e) { log.warn?.('resume-restart: shutdownForResumeSync error', errMsg(e)); }
 
   // (6) Drop the record only now. A crash anywhere before this leaves both
-  // files: the boot restores from the manifest, and the orphan reap — which
-  // reads only the record — still terminates any CLI the stop left running.
+  // files: the boot restores from the manifest.
   clearRunningRecord();
 
   return entries;
@@ -574,14 +554,10 @@ export async function restoreFromResumeManifest({ instances, log = console, stag
           try { instances._armRestoredAutoResume(inst, (e.overageResumeAt ?? 0) * 1000); }
           catch (err) { log.warn?.('resume-restart: overage re-arm failed', errMsg(err)); }
         }
-        // Only notify sessions that had work in flight at the stop (wasBusy).
-        // Idle sessions are resurrected silently — they have nothing to resume.
         // Skip overage-stopped sessions: the sweep delivers the resume preamble their
-        // restored selectors resolve to (overageResumeKind — an idle-parked entry gets
-        // IDLE_PARKED_RESUME_TEXT, not AUTO_RESUME_TEXT) once the window resets, so a
-        // notice here would double-prompt. A mark DECLINED by the policy gate above
-        // is not skipped: it falls back to the ordinary path, which is exactly what a
-        // plain-`stop` session gets.
+        // restored selectors resolve to (overageResumeKind) once the window resets, so
+        // a notice here would double-prompt. A mark DECLINED by the policy gate above
+        // is not skipped: it falls back to the ordinary path.
         if (e.wasBusy !== false && !honourMark) {
           const text = noticeFor(e, src.kind);
           if (src.deliver === 'auto') {
@@ -607,7 +583,7 @@ export async function restoreFromResumeManifest({ instances, log = console, stag
 }
 
 // A resume entry (built from summary()/instance fields by buildResumeEntries,
-// restored on boot). Fields are typed to the exact shapes it writes.
+// restored on boot).
 export interface ResumeEntry {
   project: string;
   sessionId: string;
