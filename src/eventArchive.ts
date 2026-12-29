@@ -162,12 +162,12 @@ const RING_ONLY_KINDS = new Set([
 // ONLY condition under which the head scan may step over an event.
 function neverPersisted(ev: UiEvent): boolean {
   if (RING_ONLY_KINDS.has(ev.kind)) return true;
-  // Replay emits `system` only for the subtypes carved out below; every other
-  // one is a live annotation with no persisted line behind it. A
-  // `task_notification` is replayed only when notified (a foreground or stopped
-  // task's is live-only). If replay ever emits another subtype, the tripwire
-  // test in tests/archive-correlated-cut.test.mjs fails and it must be carved
-  // out here.
+  // `system` is skipped except for the subtypes below, the only ones replay
+  // emits; every other one is a live annotation with no persisted line behind
+  // it. A `task_notification` is replayed only when notified (a foreground or
+  // stopped task's is live-only). If replay ever emits another subtype, the
+  // tripwire test in tests/archive-correlated-cut.test.mjs fails and this skip
+  // must be narrowed to leave it out.
   if (ev.kind !== 'system') return false;
   if (ev.subtype === 'task_notification') return !isNotifiedTask(ev);
   // A model-switch divider is spliced from the session record's ledger
@@ -552,8 +552,8 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
 
   // An empty backward page means the window itself was empty (`end === 0`; the
   // backstop above serves any non-empty one). That is terminal: at `end === 0`
-  // either the archive was loaded or none can be, so `hasMore` is false and the
-  // 0 cursor strands nothing.
+  // nothing was evicted, the archive was loaded, or none can be, so `hasMore`
+  // is false and the 0 cursor strands nothing.
   const nextBefore = events.length ? events[0]._seq as number : 0;
 
   // Mark the evicted-content seam with a `{kind:'history_gap'}` event (no

@@ -162,8 +162,10 @@ export class OverageResumeController {
 
   // Recheck cadence for a parked (still-over / can't-confirm) session; the env
   // override is a test seam. A default shorter than accountUsage.ts's
-  // success-cache TTL adds no network load, since rechecks inside it re-read
-  // the cache. With FAIL_OPEN_AFTER it sets the fail-open bound (see there).
+  // success-cache TTL adds no network load while fetches succeed, since
+  // rechecks inside the TTL re-read the cache; while they fail, it can add
+  // calls, as far as accountUsage.ts's backoff allows. With FAIL_OPEN_AFTER it
+  // sets the fail-open bound (see there).
   _recheckMs(): number {
     const env = Number(process.env.ORCH_OVERAGE_RECHECK_MS);
     return Number.isFinite(env) && env > 0 ? env : 60_000;
@@ -349,8 +351,9 @@ export class OverageResumeController {
 
   // Test/control seam: bring a pending overage auto-resume due now. Same
   // usage-verified resolve as the sweep, but the fetch is fire-and-forget, so
-  // the resume or reschedule lands after this returns. Returns false if nothing
-  // was armed or the session is gone.
+  // the resume or reschedule lands after this returns. Until then the deadline
+  // stays in `timers`, as in _tick, which keeps the global lockout held.
+  // Returns false if nothing was armed or the session is gone.
   fireNow(instanceId: string): boolean {
     if (!this.timers.has(instanceId)) return false;
     const inst = this.manager.byId.get(instanceId);
