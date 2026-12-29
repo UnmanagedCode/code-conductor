@@ -84,8 +84,9 @@ export interface RemoteSource {
   // `push_mirror` callers).
   //
   // `opts.dirMode` is for a DIRECTORY only: a number is chmod'd onto the source
-  // directory, `null` makes sure it exists and sends no chmod. Never take that
-  // mode from `src`: a mirror directory always carries cc's owner rwx.
+  // directory, `null` makes sure it exists and sends no chmod. An implementation
+  // never reads that mode from `src`: a mirror directory normally carries cc's
+  // added owner rwx, and only the caller knows when its mode is the worker's.
   push(src: string, p: string, opts: { dirMode: number | null }): Promise<'ok' | { error: string }>;
   // THE PATHS A WRITE THROUGH THE SAME SYSTEM HANDLE NAMED — any session's
   // push, any caller's path-known write — so the control server can stale what

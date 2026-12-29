@@ -262,10 +262,11 @@ export interface FusePlanInput {
   cwdInside: string;
   // WHERE THE SOURCE'S BYTES COME FROM WHEN THEY DO NOT COME FROM THE SYSTEM —
   // a local directory standing in for the remote, or null in production. It is
-  // the LIFECYCLE GATE'S INSTRUMENT, not a production knob: criteria 3 and 4
-  // are only checkable when the remote's bytes DIFFER from the host's at the
-  // same path, and that gate must not need a container. `src/instances.ts` is
-  // the one reader of the environment variable behind it.
+  // the LIFECYCLE GATE'S INSTRUMENT, not a production knob: that gate must see
+  // which side answered, so the remote's bytes must DIFFER from the host's at
+  // the same path, and it must not need a container. `attachRemote`
+  // (src/instances/remoteAttach.ts) is the one reader of the environment
+  // variable behind it, `CC_FUSE_SOURCE_OVERRIDE_ROOT`.
   sourceOverrideRoot: string | null;
   markPath: string;
   // THE TIER TABLE, BUILT BY THE CALLER AND CARRIED BY REFERENCE: `attachRemote`
@@ -283,8 +284,10 @@ export function buildFusePlan(input: FusePlanInput): FusePlan {
 
   // CONFIGURATION-TIME REFUSAL: THE CWD MUST BE A NORMALISED ABSOLUTE PATH. cc
   // owns this value (`plan.cwdInside`), so any other spelling is a cc defect and
-  // the repair belongs at the caller. That ground covers the whole refused class;
-  // no one consequence does, so the message names it per shape.
+  // the repair belongs at the caller. That ground covers the whole refused class.
+  // No one consequence does, so the message names it per shape: what each shape
+  // does to `policy_cwd_component` (policy.h), which compares this value to a
+  // candidate path byte for byte, at a component boundary.
   //
   // REFUSED HERE AND IN THE DAEMON, NORMALISED IN NEITHER: resolving `..` needs
   // the filesystem, because a component may be a symlink. This is the layer where

@@ -8,8 +8,9 @@
 //
 // The boot sweep is LOAD-BEARING. The synchronous shutdown path
 // (shutdownForResumeSync, at the end of every restart and shutdown) cannot run
-// the async teardown, a killed or crashed cc runs none, and cc's running record
-// leaves FUSE-wrapped sessions out for this sweep to handle.
+// the async teardown, a killed or crashed cc runs none, and the orphan-CLI reap
+// never sees a FUSE-wrapped CLI: `cliRows` (src/runningRecord.ts) leaves its pid
+// to this sweep.
 //
 // Best-effort throughout: a directory cc cannot reclaim must never stop a boot.
 
