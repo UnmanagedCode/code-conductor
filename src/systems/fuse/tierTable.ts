@@ -66,10 +66,8 @@ export type Tier = 'host' | 'project' | 'hide' | 'fail' | 'bind';
 export interface TierEntry {
   tier: Tier;
   prefix: string;
-  // Why this prefix is pinned, carried into the rendered file as a comment so
-  // an operator reading a session's pins.txt can tell a derived entry from a
-  // hand-written one — AND into the refusal a worker reads, so the sentence
-  // that denies a path names the rule that denied it.
+  // Why this prefix is pinned: rendered as a comment in the session's pins.txt,
+  // and quoted in the bind-mount and host-pin refusals a worker reads.
   why: string;
   // What a FILE TOOL aimed here gets. `project` allows, everything else denies,
   // EXCEPT a `localRoots`-derived entry, which carries the bit its declaration
@@ -101,24 +99,19 @@ export interface LocalRoot {
 // what each has to say about the answer Bash gives — see the wordings below.
 export type ToolDenyClass = 'excluded' | 'outside-mirror-root' | 'bind-mount' | 'host-pinned';
 
-// UNCONDITIONAL, AND NEVER MERGED INTO THE TIER TABLE. The reasoning,
-// restated once here so a later editor cannot merge them: a provider
-// advertising no excludes would otherwise lose /proc bind-mounting (and
-// /proc/self/exe with it), while an unusual exclude like /var/lib/secrets would
-// be silently served from the host. /proc CANNOT be a tier — a passthrough
-// serving /proc/self/* answers with the DAEMON's identity and breaks
-// /proc/self/exe, which is how a bun single-file executable finds its embedded
-// payload.
+// UNCONDITIONAL, AND NEVER MERGED WITH THE PROVIDER'S `exclude` LIST: `bind`
+// entries come only from this constant, `fail` entries only from the
+// advertisement. Merged, a provider advertising no excludes would lose /proc
+// bind-mounting (and /proc/self/exe with it), while an unusual exclude like
+// /var/lib/secrets would be silently served from the host. /proc CANNOT be a
+// passthrough tier (`bootstrap.sh` step 9 says why).
 export const BIND_MOUNTS = ['/proc', '/sys', '/dev'] as const;
 
-// Identity, name resolution, TLS trust and managed settings: the host-side
-// files a CLI run needs to resolve names, trust TLS and read managed settings.
-// The array below IS the artifact and the single source.
-// ld.so.cache indexes THIS host's libraries; served from the
-// remote it would name objects that do not exist here. ld.so.preload and
-// /etc/claude-code are pinned on the hazard rather than on a measurement: a
-// remote-supplied one would preload a remote object into a host binary, or
-// inject settings into the CLI.
+// ld.so.cache indexes THIS host's libraries; served from the remote it would
+// name objects that do not exist here. ld.so.preload and /etc/claude-code are
+// pinned on the hazard rather than on a measurement: a remote-supplied one
+// would preload a remote object into a host binary, or inject settings into the
+// CLI.
 const ETC_PINS = [
   '/etc/ld.so.cache', '/etc/ld.so.preload',
   '/etc/passwd', '/etc/group', '/etc/hosts', '/etc/host.conf',
@@ -131,11 +124,6 @@ const ETC_PINS = [
 // visible in `ldd` output, and only found by running the real CLI. A host
 // libc that dlopens the REMOTE's NSS or gconv modules is a version mismatch
 // waiting to happen.
-//
-// THE LIST IS HAND-MAINTAINED, and entries keep arriving the expensive way:
-// several were added by reading the refusal log AFTER a spawn had already died
-// on them. Deriving it from `ldd` of the binaries this file already pins is the
-// shape that stops the next one being found that way.
 const LOADER_OBJECTS = [
   '/usr/lib64/ld-linux-x86-64.so.2',
   '/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2',
@@ -198,18 +186,13 @@ const LOADER_PINS = [...new Set([...LOADER_OBJECTS, ...realpathsOf(LOADER_OBJECT
 // `binaryPins(execPath)` below.
 
 export interface TierTableInput {
-  // The host-local prefixes a redirected session may legitimately reach, each
-  // DECLARING whether a file tool may name it. One array, one construction site,
-  // two consumers — the daemon's host pins and the hook's ALLOW set — so the
-  // paths the daemon serves from the host and the paths a tool may name cannot
-  // disagree.
+  // See `LocalRoot`. One array feeds both the daemon's host pins and the hook's
+  // ALLOW set, so the paths the daemon serves from the host and the paths a
+  // tool may name cannot disagree.
   localRoots: readonly LocalRoot[];
-  // The resolved `claude` command (RealClaudeLauncher's, i.e. resolveClaudeBin's
-  // `command`) and node's own binary.
-  //
-  // `process.execPath` and the repo are host-pinned because the redirected Bash
-  // tool is rewritten to `node <repo>/src/systems/bashForwarder.ts …` — a REAL
-  // subprocess, which must run host bytes.
+  // The resolved `claude` command (`resolveClaudeBin`'s `command`) and node's
+  // own binary. `execPath` and the repo are host-pinned for the redirected Bash
+  // tool's forwarder, a REAL subprocess, which must run host bytes.
   claudeCommand: string;
   execPath: string;
   // cc's own bash, resolved — the shell the CLI starts the Bash forwarder with.
@@ -218,12 +201,10 @@ export interface TierTableInput {
   // The repo cc itself runs from — separate because it is not guaranteed to be
   // under `projectsRoot`.
   selfProjectDir: string;
-  // ONE prefix, covering three things at once: the cc repo, `orchStoreRoot()`
-  // (which is `projectsRoot()/.code-conductor` by construction) and the
-  // `--plugin-dir` targets. Pinned so a remote box cannot shadow a host-owned
-  // plugin. `fuseRunDir` still needs its narrower `hide`, and wins on it:
-  // `tier_of` (union.c) skips any pin no longer than the best match so far, so
-  // a longer prefix always beats a shorter one whatever the file order.
+  // ONE prefix over the store (`orchStoreRoot()`) and the plugin dirs under
+  // this root, pinned so a remote box cannot shadow a host-owned plugin.
+  // `fuseRunDir` still needs its narrower `hide`, which wins: a longer prefix
+  // beats a shorter one whatever the file order (`tier_of`, policy.h).
   projectsRoot: string;
   homeDir: string;
   // This session's scaffolding — hidden, so the union never serves its own
@@ -238,19 +219,16 @@ export interface TierTableInput {
   // this outwards. Remote only, no host fallback, which is why it is the
   // advertisement's job to be right about it (src/systems/mirror.ts).
   mirrorRoot: string;
-  // THE PROVIDER'S `exclude` LIST (MirrorScope.exclude), and the SECOND
-  // mechanism — never merged with BIND_MOUNTS above. Each entry inside the
-  // mirror root renders `fail`: served from neither side, and refused at the
-  // file-tool seam too — it fails BOTH surfaces. An exclude
-  // OUTSIDE the mirror root is inert by criterion 4 and renders nothing —
-  // `resolveMirrorScope` has already reported it on the session's stream.
+  // THE PROVIDER'S `exclude` LIST (MirrorScope.exclude), a SECOND mechanism,
+  // never merged with BIND_MOUNTS above. Each entry inside the mirror root
+  // renders `fail` and fails BOTH surfaces: the union serves the marked CLI
+  // neither side, and the file-tool seam refuses it. An exclude OUTSIDE the
+  // mirror root renders nothing; `resolveMirrorScope` has already reported it.
   exclude: readonly string[];
 }
 
 // ['', 'usr', 'bin'] is the shallowest useful answer: pinning `/usr` or `/` is
-// never what a caller means. A CONSTANT AND NOT A PARAMETER — the only value
-// any caller would pass is this one, and a knob nothing varies invites a future
-// tune of the one number this module's correctness rests on.
+// never what a caller means, and this module's correctness rests on it.
 const PIN_FLOOR = 3;
 
 // `dir` and every ancestor of it that clears the floor, shallowest first.
@@ -315,14 +293,8 @@ export function resolveOnPath(cmd: string): string {
   return '';
 }
 
-// A launcher binary's pins: the path itself, its realpath, and whatever
-// `installPins` derives above the two — one prefix where they share a deep
-// enough ancestor, the realpath's ancestor chain where they do not. Pinning the
-// leaves alone left every parent directory in an npm-global chain falling back
-// on a getattr.
-//
-// TWO CALLERS, both in `buildTierTable`: `claudeCommand` and `execPath`. The
-// third binary that table pins, `shellCommand`, goes through `shellPins`.
+// A launcher binary's pins: the path itself, its realpath, and the directory
+// prefixes `installPins` derives for the two.
 export function binaryPins(bin: string): string[] {
   const abs = resolveOnPath(bin);
   if (!abs) return [];
@@ -376,11 +348,9 @@ const LIB_DIRS = ['/lib/', '/lib64/', '/usr/lib/', '/usr/lib64/'];
 const BIN_DIRS = ['/bin/', '/sbin/', '/usr/bin/', '/usr/sbin/'];
 
 // THE `/usr/`-PREFIXED SPELLING, AND IT IS LOAD-BEARING RATHER THAN TIDY.
-// `LOADER_PINS` derives the `/lib` spelling AND the realpath from whatever is
-// in `LOADER_OBJECTS`, so an entry added in the `/lib` spelling leaves the
-// closure open — which is exactly the `libcap-ng.so.0.0.0` failure this file's
-// own comment records. Adding the `/usr/` spelling gets both spellings and the
-// realpath; adding the other one gets neither.
+// `LOADER_PINS` adds the `/lib` spelling only to a `/usr/` path, so add that
+// one: a `/lib` entry that is itself a symlink never gets its `/usr/lib` link
+// spelling.
 function usrSpelling(p: string): string {
   return p.startsWith('/lib/') || p.startsWith('/lib64/') ? `/usr${p}` : p;
 }
@@ -401,14 +371,9 @@ export function suggestPin(refusedPath: string): PinSuggestion {
       note: `add the /usr/-prefixed spelling: LOADER_PINS derives the /lib spelling AND the realpath from it, so the other spelling leaves the closure open. Then ${restart}`,
     };
   }
-  // A BIN DIRECTORY IS NOT A GUESS, and the note says what the denial
-  // MEANS rather than naming an array. `bootstrap.sh` fires no marking event,
-  // so the chroot'd shell, `setpriv` and the backend launch command are all
-  // unmarked and host-served without any pin — a refusal here therefore means
-  // the MARKED CLI reached for it, and the first thing to check is whether it
-  // is the launcher's own closure, which `binaryPins(claudeCommand)` already
-  // pins. The CLI's search for a shell lands here too, for each spelling it
-  // tries besides the pinned bash (`shellPins`).
+  // A BIN DIRECTORY IS NOT A GUESS: `list` is null and the note says what the
+  // denial MEANS. The CLI's search for a shell lands here too, for each
+  // spelling it tries besides the pinned bash (`shellPins`).
   if (BIN_DIRS.some(d => refusedPath.startsWith(d))) {
     return {
       list: null,
@@ -523,13 +488,9 @@ export type ToolAccessDecision =
   | { decision: 'allow' }
   | { decision: 'deny'; class: ToolDenyClass; reason: string };
 
-// Longest prefix wins, matched at a COMPONENT BOUNDARY — the same rule
-// union.c's `tier_of` applies, so the hook and the daemon agree about which
-// entry owns a path. `/tmp/apple` must not match the pin `/tmp/app`.
-//
-// Exported because it answers the DAEMON's question too — "which entry owns
-// this path" — and a test that wanted that answer would otherwise transcribe
-// the rule a third time.
+// Longest prefix wins, matched at a COMPONENT BOUNDARY (`/tmp/apple` must not
+// match the pin `/tmp/app`): the rule `tier_of` (policy.h) applies, so the hook
+// and the daemon agree about which entry owns a path.
 export function resolveTierEntry(entries: readonly TierEntry[], p: string): TierEntry | null {
   const len = (e: TierEntry): number => (e.prefix === '/' ? 1 : e.prefix.length);
   let best: TierEntry | null = null;
@@ -573,11 +534,9 @@ export function classifyForTool(
 
 // ── the refusals `excludedRefusal` (src/systems/mirror.ts) does not cover
 //
-// All keep ITS anti-ENOENT discipline — cc named as the actor, the act
-// named as a refusal, the PREFIX named so the model generalises, and an explicit
-// "this is not the file being absent" — because the failure mode is the same one
-// in every class: a model that reads a refusal as file-not-found concludes the
-// file is absent instead of using the channel that works.
+// All keep ITS anti-ENOENT discipline (the comment there says why): cc named as
+// the actor, the act named as a refusal, the PREFIX named so the model
+// generalises, and an explicit "this is not the file being absent".
 
 // OUTSIDE THE REMOTE TIER'S BOUNDARY. Bash execs on the system and reaches this
 // path, so the channel exists and is named.
