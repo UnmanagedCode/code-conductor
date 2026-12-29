@@ -1,21 +1,17 @@
 // Prompt authorship: whether a prompt into a CONDUCTED worker came from the human
 // (the web UI) or the conductor (an MCP send), and, on every session, whether a
-// plugin wrote it. Recorded in-band so it persists in the session's own CLI jsonl
-// — and the quoting that reports to a worker's conductor the prompts it did not
-// send (the wake notice, send-time `humanPrompts` / `pluginPrompts`).
+// plugin wrote it — plus the quoting that reports to a worker's conductor the
+// prompts it did not send.
 //
 // A plugin author has two forms, and the entrance alone picks one: `plugin:<id>`
-// for its backend (send_prompt's `plugin`), `plugin-page:<id>` for its page. What
-// each means is in shared/promptOrigin.ts. The mark is a label, not protection:
+// for its backend (send_prompt's `plugin`), `plugin-page:<id>` for its page (what
+// each means: shared/promptOrigin.ts). The mark is a label, not protection:
 // nothing checks that the plugin exists.
 //
-// The record is a separate trailing text block holding exactly one author
-// marker, appended by Instance.prompt. Its
-// own block for the reason MID_TURN_NOTE is (the prefix-safety invariant,
-// docs/components/platform.md); LAST so a reader taking a line's first text block as
-// "the prompt" keeps reading the prompt. consolidateUserContent (src/parser.ts)
-// turns it into `user_echo.author` and drops it from the text. A line without
-// one is author unknown: nothing falls back to text shape.
+// The record is a separate text block holding exactly one author marker,
+// appended LAST by Instance.prompt (why: the prefix-safety invariant,
+// docs/components/platform.md), so it persists in the session's own CLI jsonl. A
+// line without one is author unknown: nothing falls back to text shape.
 
 import type { PromptAuthor } from '../shared/uiEvent.ts';
 import { isPluginPageAuthor, pluginAuthor } from '../shared/promptOrigin.ts';

@@ -1,22 +1,15 @@
 // The two files a boot restores sessions from, both under the central store.
 //
 //   - `pending-resume.json`, the resume manifest: written by finishDrain
-//     (src/resumeRestart.ts) at the end of every drain — Restart, Shut down,
-//     self-update, a supervised relaunch. Its presence means the previous
-//     process stopped cleanly. `deliver` says how its continue notices reach
-//     the sessions: `auto` prompts each at once, `gated` holds them behind the
-//     resume banner (src/pendingContinue.ts).
+//     (src/resumeRestart.ts) at the end of every drain. Its presence means the
+//     previous process stopped cleanly. `deliver` says how its continue notices
+//     reach the sessions: `auto` prompts each at once, `gated` holds them behind
+//     the resume banner (src/pendingContinue.ts).
 //   - `running-sessions.json`, the running record: rewritten by the running
 //     recorder (src/runningRecord.ts) whenever the live set changes, and
 //     removed by finishDrain once it has written the manifest and stopped the
-//     CLIs. Its presence
-//     WITHOUT a manifest means the previous process stopped without a drain —
-//     a crash, a kill or a reboot.
-//
-// takeRestoreSource reads both once at boot and unlinks both, so a crash
-// mid-restore cannot loop. Every write is a tmp-write + rename, so a crash
-// mid-write never leaves a torn file; parse failures are non-fatal — the file
-// is removed and treated as absent.
+//     CLIs. Its presence WITHOUT a manifest means the previous process stopped
+//     without a drain — a crash, a kill or a reboot.
 
 import path from 'node:path';
 import { writeFileSync, readFileSync, rmSync, existsSync, mkdirSync, renameSync } from 'node:fs';

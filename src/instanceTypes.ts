@@ -1,21 +1,13 @@
 // Shared structural contract for the Instance / InstanceManager shapes.
 //
-// Type-only module — zero runtime exports. The collaborator modules that
-// receive an instance/manager as an injected parameter (routes, mcp/handlers,
-// plugins/registry, resumeRestart, overageResume, sessionRenew, idleSubscriptions,
-// usageOverageMonitor, wsHub, mcp/server, server.ts) import these types via
-// `import type`, which `verbatimModuleSyntax` fully erases — so this file adds
-// no runtime import edge and can never create a cycle, even though several of
-// its consumers convert before src/instances.ts exists (instances.ts imports
-// nearly everything, so it converts last).
+// Type-only module — zero runtime exports. The collaborators that receive an
+// instance/manager as an injected parameter import these types via
+// `import type`, which `verbatimModuleSyntax` fully erases, so this file adds
+// no runtime import edge and can never create a cycle.
 //
-// src/instances.ts is statically checked against this contract (its classes
-// `implements` these interfaces), so the Instance/InstanceManager shapes have
-// exactly ONE home — a member added here without a matching implementation, or
-// implemented with an incompatible type, is a compile error at the class, not
-// a silent drift across per-consumer copies.
-// The summary row itself (InstanceSummary) lives in shared/wireRows.ts and is
-// re-exported here.
+// src/instances.ts's classes `implements` these interfaces, so the shapes have
+// exactly ONE home: a member added here without a matching implementation, or
+// implemented with an incompatible type, is a compile error at the class.
 
 import type { RenewalHold, TransitionQuestions } from './sessionTransition.ts';
 import type { UiEvent, PromptAuthor } from '../shared/uiEvent.ts';

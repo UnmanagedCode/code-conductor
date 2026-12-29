@@ -4,12 +4,7 @@
 // projects-root lock".
 //
 // A holder is judged ONLY by whether the socket its record names accepts a
-// connection — never by its pid. A pid means nothing to a reader in another pid
-// namespace (two containers sharing one bind-mounted store, or a host and a
-// container): it reads as absent, or as the reader's own pid, and either would
-// steal a live lock. The kernel closes a dead holder's listener whatever killed
-// it, and completes a connect into the backlog of a live holder whose event
-// loop is starved, so the probe needs no exit handler and no age rule.
+// connection — never by its pid or its age (why: the same doc section).
 //
 // Records are generation-numbered (`<gen>.json`, the highest is the lock) and
 // every holder — a restart's replacement included — takes the lock the same
