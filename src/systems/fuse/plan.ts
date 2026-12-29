@@ -15,15 +15,11 @@ import { withinPosix } from '../mirror.ts';
 import { httpError } from '../../httpError.ts';
 import { renderPinsFile, type TierEntry } from './tierTable.ts';
 
-// Zero kernel caching. `attr_timeout`/`entry_timeout`/`negative_timeout` are
-// libfuse HIGH-LEVEL mount options, so the frozen daemon passes them through
-// `fuse_main` untouched and needs no source change to honour them (its
-// `pt_init` sets only `use_ino` and `kernel_cache`).
-//
-// The reason: FUSE's attribute cache is per-inode, not per-caller, so
-// one path measurably answered 15 bytes to `stat` and 33 to `cat` across the
-// routing boundary. `allow_other` + `default_permissions` are mandatory from
-// the first mount — the daemon runs as root and serves callers of another uid.
+// Zero kernel caching, for the reason in union.c's header ("zero kernel
+// caching"). These timeouts are libfuse HIGH-LEVEL mount options, and
+// `pt_init` sets the other half (`kernel_cache = 0`). `allow_other` +
+// `default_permissions` are mandatory from the first mount — the daemon runs as
+// root and serves callers of another uid.
 export const MOUNT_OPTS = 'allow_other,default_permissions,attr_timeout=0,entry_timeout=0,negative_timeout=0';
 
 export const RECORD_SCHEMA = 1;
@@ -81,11 +77,9 @@ export async function writeJsonAtomic(file: string, value: unknown): Promise<voi
   await fsp.rename(tmp, file);
 }
 
-// THE STORE-WIDE EVENT LOG — where a session's rows are appended before its run
-// directory is reclaimed. A SIBLING of `run/`, deliberately: `run/<id>` is
-// destroyed with the session and this is the only record that outlives it, which
-// is what makes a pin derivable after the fact rather than only while the
-// session is up.
+// THE STORE-WIDE EVENT LOG — a session's rows are appended here before its run
+// directory is reclaimed. A SIBLING of `run/`, so it outlives the session and a
+// pin stays derivable after the fact.
 export function fuseEventStore(): string {
   return path.join(orchStoreRoot(), 'systems', 'fuse', EVENT_LOG_NAME);
 }
@@ -116,14 +110,11 @@ export function fuseBinDir(): string {
   return path.join(orchStoreRoot(), 'systems', 'fuse', 'bin');
 }
 
-// EVERY DIRECTORY CC CREATES ON THE WAY TO A RUN DIRECTORY, outermost first,
-// and ONE list because two creators reach these levels: `ensureUnionBinary`
-// makes `<store>/systems/fuse/bin` and `FuseSession.prepare` makes `run/<id>`.
-// A mode set by only one of them leaves the other's levels at 0777 & ~umask —
-// group-writable on a host with umask 002 and a shared primary group — and
-// write access at ANY level above the run directory is write access to the
-// NAME of the environment files' directory. Derived from `fuseRunRoot()` so the
-// layout is spelled once.
+// EVERY DIRECTORY CC CREATES ON THE WAY TO A RUN DIRECTORY, outermost first.
+// `ensureUnionBinary` creates the upper ones too and sets no mode, leaving them
+// 0777 & ~umask — group-writable on a host with umask 002 and a shared primary
+// group — and write access at ANY level above the run directory is write access
+// to the NAME of the environment files' directory.
 export function fuseStoreChain(): string[] {
   const run = fuseRunRoot();
   const fuse = path.dirname(run);
@@ -144,11 +135,10 @@ export interface FuseIntent {
   spawnedAt: number;
 }
 
-// The bootstrap's handshake, written at step 7 while the mount exists. `minor`
-// is captured from /proc/self/mountinfo AT MOUNT TIME and never re-resolved:
-// teardown's abort is a CHECK that the union root is still attached on this
-// recorded minor, and a minor re-resolved from the root would make that check
-// pass for whatever is mounted there.
+// The bootstrap's handshake record. `minor` is captured from
+// /proc/self/mountinfo AT MOUNT TIME and never re-resolved: teardown aborts
+// only if the union root is still attached on this recorded minor, and a minor
+// re-resolved from the root would pass for whatever is mounted there.
 export interface FuseMountRecord extends FuseIntent {
   // `starting` — the bootstrap has started processes but the mount is not up
   // yet; `mounted` — the handshake is complete. cc's awaitHandshake waits for
@@ -188,18 +178,13 @@ export interface FusePlan {
   recordPath: string;
   daemonLog: string;
   // THE TWO ENVIRONMENT FILES cc writes into the run directory before the
-  // spawn, because nothing cc means the bootstrap or the CLI to have travels
-  // through sudo (`wrap.ts`). `bootstrap.sh` takes the PLAN file's path
-  // positionally and reads the WORKER file's out of it.
+  // spawn; `bootstrap.sh` step 0 says why and how it reads them.
   planEnvPath: string;
   workerEnvPath: string;
-  // THE POLICY EVENT LOG the daemon writes (`CC_UNION_EVENTS`) — a `#` header
-  // line, then `<kind>\t<op>\t<path>\t<reason>\t<pid>\t<tgid>\t<comm>\t<cmdline>`
-  // per distinct (path, reason, tgid). It is the
-  // instrument the pin list is derived from, and the channel whose `deny` rows
-  // must be empty by the end; the real gate reads it (R4). Harvested into
-  // `fuseEventStore()` by `runTeardown` immediately before the run directory is
-  // reclaimed, because the reclaim would otherwise destroy the evidence.
+  // THE DAEMON'S POLICY EVENT LOG (`CC_UNION_EVENTS`; format in
+  // docs/protocol/fuse-event-log.md). The pin list is derived from it, and its
+  // `deny` rows must be empty by the end (real gate R4). `runTeardown` harvests
+  // it into `fuseEventStore()` before the reclaim destroys it.
   eventLog: string;
   // The diverged-path record, and where its bytes are copied at teardown.
   divergedRecordPath: string;
@@ -208,25 +193,18 @@ export interface FusePlan {
   // its exact spelling, which is why this is simply the CLI's cwd.
   cwdInside: string;
   mountOpts: string;
-  // cc's control socket, which the daemon connects to and refuses to mount
-  // without. It is under `rundir` — a SIBLING of `root`, tiered `hide` — so
-  // nothing inside the chroot can name it THROUGH THE UNION. That is the whole
-  // of the property and it is not structural containment: the bind-mounted
-  // /proc reaches the same socket at `/proc/<ccpid>/root/<rundir>/` today.
-  // See `control.ts`'s header.
+  // cc's control socket; the daemon refuses to mount without it. Under
+  // `rundir`, tiered `hide`, it cannot be named THROUGH THE UNION, which is not
+  // structural containment (`control.ts`'s header).
   controlSock: string;
-  // cc's EPOCH PAGE: a 4-byte counter the control server bumps whenever its
-  // knowledge of the remote goes stale, and the daemon maps read-only so its
-  // own cache misses across the bump (policy.h's cache header). Created 0600
-  // by `FuseSession.prepare()`; the daemon refuses to mount without it.
+  // cc's EPOCH PAGE: the counter cc bumps to invalidate the daemon's cache
+  // (policy.h's cache header). `FuseSession.prepare()` creates it 0600; the
+  // daemon refuses to mount without it.
   epochPath: string;
-  // THE LAUNCHER BINARY'S ABSOLUTE PATH, whose resolution marks a thread group as
-  // the CLI. The daemon refuses to mount without it: with no marking event the
-  // project tier is unreachable, which looks exactly like a containment success.
-  //
-  // THE COMMAND SPELLING, NEVER THE REALPATH. Symlinks are resolved in the VFS,
-  // so the daemon is asked about the LINK first and marks there, and the target's
-  // ancestor chain is then walked already marked. Real gate `R16`.
+  // THE LAUNCHER BINARY'S ABSOLUTE PATH, whose resolution marks a thread group
+  // as the CLI. The daemon refuses to mount without it. THE COMMAND SPELLING,
+  // NEVER THE REALPATH (docs/components/fuse-daemon.md, "AND IT MUST STAY THE
+  // COMMAND SPELLING").
   markPath: string;
   tiers: TierEntry[];
   pinsText: string;
@@ -236,23 +214,15 @@ export interface FusePlan {
   // `FusePlanInput.sourceOverrideRoot`; the only thing this field does here is
   // feed the containment refusal below.
   sourceOverrideRoot: string;
-  // WHERE THE DAEMON WRITES ITS PER-OP TRACE, or '' when tracing is off — and
-  // off is the default, because the daemon's `tr()` resolves ids per op and
-  // reads /proc, which production must not pay for. `CC_FUSE_TRACE=1` turns it
-  // on (and nothing else does — see resolveTraceEnabled); it is the instrument
-  // the two-handle premise and the per-op accounting are measured with.
+  // WHERE THE DAEMON WRITES ITS PER-OP TRACE, or '' when tracing is off
+  // (`resolveTraceEnabled`).
   tracePath: string;
 }
 
-// THE DAEMON'S PER-OP TRACE, off by default. `union.c` has honoured
-// `CC_UNION_TRACE` since the fork and cc has never set it; `tr()` calls
-// `resolve_ids` per op and reads /proc, so it is opt-in rather than always-on.
-//
-// EXACTLY `'1'`, AND THE WORKER-SIDE VARIABLE HAS A DIFFERENT NAME. This is the
-// operator's switch and cc is its only reader; the PATH the bootstrap hands the
-// daemon is `CC_FUSE_TRACE_LOG` (wrap.ts). One name for both would put an
-// operator's `CC_FUSE_TRACE=0` — the natural way to turn something OFF — into
-// the worker's path slot, where a non-emptiness test reads it as on.
+// Off by default: the daemon's `tr()` calls `resolve_ids` per op and reads
+// /proc. EXACTLY `'1'`. `CC_FUSE_TRACE` is the operator's switch; the bootstrap
+// gets a PATH under another name, `CC_FUSE_TRACE_LOG` (`wrapLaunch`), so
+// `CC_FUSE_TRACE=0` cannot read as on there.
 export function resolveTraceEnabled(): boolean {
   return process.env.CC_FUSE_TRACE === '1';
 }
@@ -260,13 +230,10 @@ export function resolveTraceEnabled(): boolean {
 export interface FusePlanInput {
   instanceId: string;
   cwdInside: string;
-  // WHERE THE SOURCE'S BYTES COME FROM WHEN THEY DO NOT COME FROM THE SYSTEM —
-  // a local directory standing in for the remote, or null in production. It is
-  // the LIFECYCLE GATE'S INSTRUMENT, not a production knob: that gate must see
-  // which side answered, so the remote's bytes must DIFFER from the host's at
-  // the same path, and it must not need a container. `attachRemote`
-  // (src/instances/remoteAttach.ts) is the one reader of the environment
-  // variable behind it, `CC_FUSE_SOURCE_OVERRIDE_ROOT`.
+  // A local directory standing in for the remote, or null in production: the
+  // lifecycle gate's instrument, not a production knob (`attachRemote`,
+  // src/instances/remoteAttach.ts, says why, and alone reads
+  // `CC_FUSE_SOURCE_OVERRIDE_ROOT`).
   sourceOverrideRoot: string | null;
   markPath: string;
   // THE TIER TABLE, BUILT BY THE CALLER AND CARRIED BY REFERENCE: `attachRemote`
