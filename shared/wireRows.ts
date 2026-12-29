@@ -15,6 +15,16 @@ export interface BackgroundJob {
   startedAt: number;
 }
 
+// A background run_code program of the row's session, until its wake is sent.
+// `ended`: the program is over and only its wake is pending.
+export interface BackgroundRun {
+  runId: string;
+  title: string;
+  startedAt: number;
+  timeoutMs: number;
+  state: 'running' | 'ended';
+}
+
 // A worktree hook's report: `postWorktreeCreate` / `postWorktreeMerge` /
 // `preWorktreeDelete`.
 export interface WorktreeHookResult {

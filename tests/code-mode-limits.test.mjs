@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clampRunCodeTimeoutMs, RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS, CC_MCP_SERVER_TIMEOUT_MS,
+  clampRunCodeTimeoutMs, RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS,
+  RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS, RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS, CC_MCP_SERVER_TIMEOUT_MS,
   RUN_RESULT_CAP, RUN_LOGS_CAP, RUN_ERROR_MESSAGE_CAP, RUN_META_HEADROOM, PROGRESS_HEARTBEAT_MS, describeDuration,
 } from '../src/codeMode/limits.ts';
 import { clampBashTimeoutMs } from '../src/mcp/handlers.ts';
@@ -20,6 +21,16 @@ test('the timeout clamp: a missing, non-numeric or non-positive value is the def
   }
   assert.equal(clampRunCodeTimeoutMs(1234), 1234);
   assert.equal(clampRunCodeTimeoutMs(RUN_CODE_MAX_TIMEOUT_MS * 10), RUN_CODE_MAX_TIMEOUT_MS);
+});
+
+test('a background run has its own default and max, and the foreground pair is unmoved', () => {
+  for (const bad of [undefined, null, 'x', 0, -5, NaN, Infinity]) {
+    assert.equal(clampRunCodeTimeoutMs(bad, true), RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS, String(bad));
+  }
+  assert.equal(clampRunCodeTimeoutMs(1234, true), 1234);
+  assert.equal(clampRunCodeTimeoutMs(RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS * 10, true), RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS);
+  assert.ok(RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS > RUN_CODE_MAX_TIMEOUT_MS, 'a background run outlasts what a call can hold open');
+  assert.equal(clampRunCodeTimeoutMs(RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS), RUN_CODE_MAX_TIMEOUT_MS);
 });
 
 test('the MCP server timeout outlasts every call cc can hold open', () => {
@@ -69,7 +80,8 @@ test('the run_code description lists every core tool the host serves, except its
   assert.deepEqual(listed, tools.map(t => t.name).filter(n => n !== 'run_code'));
 });
 
-test('describeDuration spells whole minutes as minutes and the rest as seconds', () => {
+test('describeDuration spells whole hours as hours, whole minutes as minutes and the rest as seconds', () => {
+  assert.equal(describeDuration(7_200_000), '2 h');
   assert.equal(describeDuration(300_000), '5 min');
   assert.equal(describeDuration(90_000), '90 s');
 });

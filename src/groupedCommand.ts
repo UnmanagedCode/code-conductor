@@ -82,7 +82,7 @@ export type GroupedCommandSpec = ExecSpec;
 
 export function runGroupedCommand(
   spec: GroupedCommandSpec,
-  { cwd, env = process.env, timeoutMs, cap, headCapBytes, maxBufferBytes, onChunk, killGraceMs, stdin, signal, envOverlay, encoding }: GroupedCommandOptions,
+  { cwd, env = process.env, timeoutMs, cap, headCapBytes, maxBufferBytes, onChunk, killGraceMs, stdin, signal, envOverlay, encoding, onSpawn }: GroupedCommandOptions,
   platform: Platform,
 ): Promise<GroupedCommandResult> {
   // The overlay ADDS to the environment. An argv command takes it as a merge;
@@ -127,6 +127,7 @@ export function runGroupedCommand(
       resolve(collector.result(1, { timedOut: false, spawnError: msg, durationMs: Date.now() - start }));
       return;
     }
+    if (proc.pid !== undefined) onSpawn?.(proc.pid);
 
     if (input) {
       // EPIPE when the command exits without reading all of it — the command's

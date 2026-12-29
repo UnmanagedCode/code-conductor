@@ -7,11 +7,19 @@
 export const RUN_CODE_DEFAULT_TIMEOUT_MS = 300_000;
 export const RUN_CODE_MAX_TIMEOUT_MS = 1_800_000;
 
+// The same two for a background run, which holds no request open. The max fits
+// a program left running overnight and still ends a forgotten one.
+export const RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS = 2 * 3_600_000;
+export const RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS = 12 * 3_600_000;
+
 // A non-number, non-finite or non-positive timeout is the default; anything
 // above the max is clamped, never refused.
-export function clampRunCodeTimeoutMs(timeout: unknown): number {
-  if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) return RUN_CODE_DEFAULT_TIMEOUT_MS;
-  return Math.min(timeout, RUN_CODE_MAX_TIMEOUT_MS);
+export function clampRunCodeTimeoutMs(timeout: unknown, background = false): number {
+  const [byDefault, max] = background
+    ? [RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS, RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS]
+    : [RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS];
+  if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) return byDefault;
+  return Math.min(timeout, max);
 }
 
 // Claude Code aborts an HTTP MCP request whose response headers have not
@@ -79,6 +87,7 @@ export const SUMMARY_CAP = 300;
 
 // The agent-facing spelling of a millisecond bound, e.g. 300000 → "5 min".
 export function describeDuration(ms: number): string {
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000} h`;
   if (ms % 60_000 === 0) return `${ms / 60_000} min`;
   return `${Math.round(ms / 1000)} s`;
 }
