@@ -104,7 +104,8 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
   // conventions() cannot replace it: a scan whose label was voided can still
   // insert after a newer scan has swept. The sweep is needed too: a label can
   // recur (a project moved away and back, with no invalidate()), and the check
-  // would then accept a body read before the move.
+  // would then accept a body read before the move. The sweep drops that body
+  // only if conventions() ran while the project was away.
   const fragmentBodyCache = new Map<string, { label: string; body: string }>();
 
   // Bumped by invalidate(). The label's two halves answer two different
@@ -269,7 +270,8 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
         && conventionsCache.dirs.every(d => existsSync(d))) {
       return conventionsCache.value;
     }
-    // Needed as well as readFragment's label check (see fragmentBodyCache).
+    // The sweep below is needed as well as readFragment's label check (see
+    // fragmentBodyCache).
     const label = cacheLabel(fp);
     for (const [k, v] of fragmentBodyCache) {
       if (v.label !== label) fragmentBodyCache.delete(k);
