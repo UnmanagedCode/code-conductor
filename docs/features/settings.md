@@ -9,10 +9,10 @@
   A **Conventions** block's add or edit form keeps its typed values and the convention it edits the same way, and also across collapsing its block; it clears on a successful save, on **Cancel**, or on a page reload.
   A refusal on a block's status line (such as `Delete failed: …`) likewise stays across collapsing the block and a section switch, until that block's next delete, successful save or failed toggle, a plugin change (including one made while the block or the Conventions section was not shown), reopening Settings, or a page reload replaces it; a successful toggle or a refused save leaves it in place.
   Each Conventions block stays expanded or collapsed as you left it until a page reload.
-  **Plugins** keeps its lists, both status lines, the library's install/update output, each entry's live log, the selected Installed/Library tab, the Library and Installed filter text and **Show installed** across a section switch (the tab and both filters reset on a page reload).
-  An install, update, Update all, Restart all or plugin action still running then keeps its progress line and lands its outcome in the section shown, and only one plugin action runs at a time across those switches.
+  **Plugins** keeps its lists, both status lines, the library's install/update/setup output, each entry's live log, the selected Installed/Library tab, the Library and Installed filter text and **Show installed** across a section switch (the tab and both filters reset on a page reload).
+  An install, update, Update all, setup run, Restart all or plugin action still running then keeps its progress line and lands its outcome in the section shown, and only one plugin action runs at a time across those switches.
   Reopening Settings while a plugin action is running keeps that action's progress line and live log; while none is running it replaces a finished action's message on either status line and drops the live logs, as every reload after a plugin action does.
-  The install/update output stays until the next install, update or Update all starts.
+  The install/update/setup output stays until the next install, update, Update all or setup run starts.
   Exactly one full-page view (Settings, commits, review, costs, plugin) shows at a time: opening one — or selecting a session — closes whichever other is showing, and the URL names the view now open (review over the commit list is the one layering).
   A view opened from another replaces it, and **Back** (the view's Back, Escape or the browser's Back) returns to the view it replaced: review → commit history → wherever the history was opened from.
   Back from a view the app did not open itself (a deep link or an address-bar hash) goes to the active session, so Back never leaves the app.

@@ -100,6 +100,7 @@ describe('Plugins → setup notice', () => {
       expect(notice(card(id))!.textContent).toMatch(text);
       expect(rerun(card(id))!.disabled).toBe(false);
       expect(output(card(id))).toBe(setup.tail ?? '');
+      if (!setup.tail) expect(within(card(id)).queryByText('Setup output')).toBeNull();
     }
   });
 
