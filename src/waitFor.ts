@@ -2,9 +2,9 @@
 // timeout". The teardown is owned here and runs exactly once, on whichever of
 // settle/fail/timeout fires first.
 //
-// For LISTENER-driven waits only: the polling loops (plugins/registry.ts
-// `waitSettled`, plugins/supervisor.ts `poll`) have no emitter and nothing to
-// detach, so they stay as they are.
+// For LISTENER-driven waits only: a polling loop (plugins/registry.ts
+// `waitSettled`, plugins/supervisor.ts `poll`) has no emitter and nothing to
+// detach, so it gains nothing from this helper.
 
 export interface WaitForSpec<T> {
   // Already-satisfied fast path, checked BEFORE any listener is attached. Return

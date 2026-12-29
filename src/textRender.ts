@@ -4,8 +4,9 @@
 // spell a missing value, and nothing about projects, workers or worktrees. The
 // per-tool renderers compose these (src/mcp/readRenderers.ts).
 //
-// Everything here is pure and synchronous — a renderer is a function of its
-// payload, which is what lets the tests pin exact output strings.
+// Everything here is pure and synchronous, which lets the tests pin exact output
+// strings. The per-tool renderers are functions of their payload too, except
+// that `instanceRows` reads the clock for a background job's running time.
 
 export const DASH = '—';
 

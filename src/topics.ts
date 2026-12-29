@@ -4,9 +4,8 @@
 // every browser; the active scope is per browser and never stored here.
 //
 // src/jsonDocument.ts owns reads, the write queue and what happens to a damaged
-// or unreadable file. A mutation that changes the document fires every
-// onTopicsChanged listener once; a refused or no-op one writes and fires
-// nothing.
+// or unreadable file. A mutation that lands fires every onTopicsChanged
+// listener once; a refused or no-op one writes and fires nothing.
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';

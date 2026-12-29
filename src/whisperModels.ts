@@ -1,9 +1,9 @@
-// Curated catalog of whisper.cpp models offered in the Settings → Transcribe
-// group. Single source of truth: the API ships this list to the frontend
-// (so the model picker isn't duplicated client-side) AND it doubles as the
-// allow-list that gates the install/switch endpoints — only a name present
-// here may be passed to the install shell script or activated, which keeps
-// arbitrary strings out of `download-ggml-model.sh` and the model path.
+// Curated catalog of whisper.cpp models offered in the Settings → Voice →
+// Dictation group. Single source of truth: the API ships this list to the
+// frontend (so the model picker isn't duplicated client-side) AND it doubles
+// as the allow-list that gates the install/switch endpoints — only a name
+// present here may be passed to the install shell script or activated, which
+// keeps arbitrary strings out of `download-ggml-model.sh` and the model path.
 //
 // `name` is the whisper.cpp model id (what download-ggml-model.sh expects);
 // the on-disk file is always `ggml-<name>.bin`.

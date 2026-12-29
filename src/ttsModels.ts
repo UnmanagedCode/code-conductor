@@ -1,5 +1,5 @@
-// Curated catalog of Piper voices offered in the Settings → TTS group.
-// Single source of truth: the API ships this list to the frontend (so the
+// Curated catalog of Piper voices offered in the Settings → Voice → Speech
+// group. Single source of truth: the API ships this list to the frontend (so the
 // voice picker isn't duplicated client-side) AND it doubles as the allow-list
 // that gates the install/switch endpoints — only a name present here may be
 // passed to the install shell script or activated, which keeps arbitrary

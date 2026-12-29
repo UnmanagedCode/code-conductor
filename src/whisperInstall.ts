@@ -1,6 +1,6 @@
 // The whisper config for installRunner.ts, which drives bin/install-whisper.sh
-// from the web UI (Settings → Transcribe). The selected model name is gated
-// against the whisperModels allow-list before it ever reaches the shell.
+// from the web UI. The selected model name is gated against the whisperModels
+// allow-list before it ever reaches the shell.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

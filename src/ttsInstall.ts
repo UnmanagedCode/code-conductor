@@ -1,6 +1,6 @@
 // The Piper config for installRunner.ts, which drives bin/install-piper.sh
-// from the web UI (Settings → TTS). The selected voice name is gated against
-// the ttsModels allow-list before it ever reaches the shell.
+// from the web UI. The selected voice name is gated against the ttsModels
+// allow-list before it ever reaches the shell.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

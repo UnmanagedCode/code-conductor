@@ -12,8 +12,8 @@ import * as ttsInstall from '../ttsInstall.ts';
 import { httpError } from '../httpError.ts';
 import { jsonBody } from './shared.ts';
 
-// Mounts the four parallel routes shared by the Settings → Transcribe and
-// Settings → TTS groups: GET the catalog state, POST to switch the active item
+// Mounts the four parallel routes shared by the Settings → Voice → Dictation
+// and Speech groups: GET the catalog state, POST to switch the active item
 // (allow-list + on-disk gate), POST to start an install, GET install status.
 // cfg.itemKey ('model' | 'voice') drives the URL segment, the request-body
 // field, and the active/list state keys; the on-disk-before-activate check is
@@ -114,7 +114,7 @@ export function mountTranscribe(r: express.Router): void {
     } catch (e) { next(e); }
   });
 
-  // Settings → Transcribe group. Reports the curated model catalog (with
+  // Settings → Voice → Dictation group. Reports the curated model catalog (with
   // per-model on-disk presence), the active model (the explicit choice else the
   // built-in default, per resolveModelPath), and lets the UI switch models /
   // kick off an install of whisper.cpp + a chosen model.
@@ -178,9 +178,10 @@ export function mountTts(r: express.Router): void {
     } catch (e) { next(e); }
   });
 
-  // Settings → TTS group. Reports the curated voice catalog (with per-voice
-  // on-disk presence), the active voice, the auto-speak/rate prefs, and lets
-  // the UI switch voices / kick off an install of piper + a chosen voice.
+  // Settings → Voice → Speech group. Reports the curated voice catalog (with
+  // per-voice on-disk presence), the active voice, the auto-speak/rate prefs,
+  // and lets the UI switch voices / kick off an install of piper + a chosen
+  // voice.
   const tts = mountInstallableCatalog(r, {
     prefix: 'tts',
     itemKey: 'voice',
