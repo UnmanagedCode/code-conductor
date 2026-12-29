@@ -104,20 +104,16 @@ async function createProjectSteps(
   await registerProject(name, placement
     ? { kind: 'remote', system: placement.system, remoteId: placement.remoteId, path: placement.systemPath }
     : { kind: 'local', path: full });
-  // A repo from birth when git can make one — worktrees, diffs and commits are
-  // the whole workflow — and otherwise an ordinary non-git project, the same as
-  // an adopted plain directory. The mkdir above proves the dir is brand new, so
-  // there is nothing to clobber and no repo check to make: isGitRepo() walks UP,
-  // so it would answer "yes" for this empty dir whenever the projects root
-  // itself sits inside a repo, and skip the init. Dynamic import because
-  // worktrees.ts statically imports projects.ts, which imports this module.
+  // A repo from birth when git can make one, and otherwise an ordinary non-git
+  // project. The mkdir above proves the dir is brand new, so make no repo check:
+  // isGitRepo() walks UP, so it would answer "yes" for this empty dir whenever
+  // the projects root itself sits inside a repo, and skip the init.
   //
   // NOT FATAL, and the failure is reported rather than thrown: by now the dir
   // and the record exist, so a 500 here would leave a half-created project whose
-  // retry is a 409. The try wraps the CALL, not just `code`: runGit throws
-  // httpError(504 GIT_TIMED_OUT) / httpError(502 GIT_DID_NOT_RUN) before it
-  // returns a result — a timed-out init may even have run on the far side, so
-  // the reason for that shape is the throw's own text.
+  // retry is a 409. The try wraps the CALL, not just `code`: runGit can throw
+  // before it returns a result, and a timed-out init may even have run on the
+  // far side, so for a throw the reason is its own text.
   const { runGit } = await import('./worktrees.ts');
   let gitSkipped: string | undefined;
   try {
@@ -241,21 +237,14 @@ function revParseLines(stdout: string): (string | undefined)[] {
   return stdout.replace(/\r?\n$/, '').split(/\r?\n/);
 }
 
-// Close creation with a commit of exactly what creation wrote, so a brand-new
-// project is worktree-ready immediately (worktrees branch off HEAD, and
-// createWorktree refuses an unborn one).
+// Close creation with a commit of what creation wrote, so a brand-new project is
+// worktree-ready immediately (createWorktree refuses an unborn HEAD).
 //
-// NON-FATAL BY DESIGN. By the time this runs the directory, the store record,
-// the repo and every seed file exist and are correct, so throwing would surface
-// a 500 over a project that is already fully on disk — the half-created state
-// this ordering exists to avoid. The observable for "no commit" already exists
-// and needs no second channel: `unbornHead` on the project listings.
-// `deliverAdopted` warns-and-continues for the same reason.
+// NON-FATAL BY DESIGN: everything else is already on disk, so throwing would
+// surface a 500 over a half-created project. "No commit" needs no second channel:
+// the project listings report `unbornHead`.
 //
-// `runGit` is passed in rather than imported: worktrees.ts statically imports
-// projects.ts, so createProject reaches it through a dynamic import and there is
-// no reason for a second one here. `scaffolded` is the project-relative path of
-// every file creation actually wrote.
+// `scaffolded` is the project-relative path of every file creation wrote.
 async function commitScaffold(
   system: System, full: string, runGit: typeof import('./worktrees.ts').runGit,
   scaffolded: string[], identity: GitIdentityProbe,
@@ -268,25 +257,18 @@ async function commitScaffold(
     // a configured one.
     if ('error' in identity) throw identity.error;
     // COMMIT ONLY TO THE REPO CREATION JUST MADE, and establish that BEFORE
-    // anything is staged. An ambient `GIT_DIR` can send the `git init` above to
-    // a foreign repo that accepts it (a pre-existing dent, pinned by
-    // tests/project-initial-commit-foreign-repo.test.mjs), and without this check the staging
-    // below then writes a commit into somebody else's history: measured, the
-    // stray "Initial commit" lands on their branch carrying a tree that DELETES
-    // every file they had tracked. Misplacing a repo is recoverable; rewriting
-    // a user's branch is a different class of harm, so the identity of the
-    // target is a precondition rather than something to notice afterwards.
+    // anything is staged. An ambient `GIT_DIR` can send the `git init` above to a
+    // foreign repo, and the commit would then land on its branch with a tree that
+    // DELETES the files it tracked (see
+    // tests/project-initial-commit-foreign-repo.test.mjs).
     //
-    // Both halves matter and both come from one command: the git dir says WHICH
-    // repository the commit would land in, an empty `--show-cdup` says `full`
-    // IS that repository's work-tree root, so `add -A` sweeps only this tree.
-    // Both are answers relative to the cwd, so they carry no path spelling: a
-    // System's git may print absolute paths in a form cc does not hold, and
-    // comparing one would refuse the project's own fresh repo. From a fresh
-    // repo's root `--git-dir` is `.git`; an ambient `GIT_DIR` prints a foreign
-    // absolute path, and `core.worktree` / `GIT_WORK_TREE` makes the cdup
-    // non-empty — both still refuse. The git dir is resolved against the
-    // realpath, since `full` itself can differ by a symlinked ancestor.
+    // Both halves matter: the git dir says WHICH repository the commit would land
+    // in, and an empty `--show-cdup` says `full` IS its work-tree root, so
+    // `add -A` sweeps only this tree. Both answers are relative to the cwd on
+    // purpose: a System's git may print absolute paths in a form cc does not
+    // hold, and comparing one would refuse the project's own fresh repo. The git
+    // dir is resolved against the realpath, since `full` itself can differ by a
+    // symlinked ancestor.
     const real = await system.realpath(full);
     const where = await runGit(system, full, ['rev-parse', '--git-dir', '--show-cdup']);
     const [gitDir, cdup] = revParseLines(where.stdout);
@@ -304,20 +286,15 @@ async function commitScaffold(
     // history; overriding a name they set would be gratuitous.
     const fallback = { 'user.name': SCAFFOLD_AUTHOR_NAME, 'user.email': SCAFFOLD_AUTHOR_EMAIL };
     const idArgs = identity.missing.flatMap(field => ['-c', `${field}=${fallback[field]}`]);
-    // `add -A` with NO PATHSPEC keeps the commit forwards-compatible with
-    // whatever a future scaffold writes — but it HONOURS the user's
-    // `core.excludesFile`, so on its own a global ignore listing `CLAUDE.md`
-    // (a real habit) would silently drop it, and a worktree branched off that
-    // HEAD would check out no CLAUDE.md and lose the `@CONVENTIONS.md` import
-    // chain for every worker. Hence the second, forced add of exactly the paths
+    // `add -A` with NO PATHSPEC also takes whatever a future scaffold writes, but
+    // it HONOURS the user's `core.excludesFile`: a global ignore of `CLAUDE.md`
+    // would drop it, and a worktree off that HEAD would lose the
+    // `@CONVENTIONS.md` import. Hence the second, forced add of the paths
     // creation wrote: `-A` decides the SCOPE, `-f` guarantees the FLOOR.
     //
-    // `-c` PAIRS IN THE ARGV, never a persisted config and never an env frame:
-    // the fallback is this one command's and must outlive nothing. (A frame
-    // `env` REPLACES the far side's environment — see providerSystem.ts — and
-    // runGit takes no env parameter anyway. src/gitDiff.ts is the precedent for
-    // leading `-c` in a runGit argv, and runGit's `sub` extraction already skips
-    // them, so a refusal still names `commit`.)
+    // The identity goes in as `-c` pairs in the argv, never a persisted config or
+    // an env frame: the fallback is this one command's and must outlive nothing,
+    // and a frame `env` REPLACES the far side's environment.
     //
     // No `--no-verify` and no gpgsign override: a user's hooks and signing key
     // are theirs, and a failure from one degrades below like any other.
@@ -358,17 +335,11 @@ function validatePlacementInput(
   }
   if (!p) throw httpError(400, `system '${id}' was named without a systemPath — cc has no default location on another machine`);
   if (!path.isAbsolute(p)) throw httpError(400, `systemPath must be absolute (got '${p}')`);
-  // NORMALISED, NOT MERELY TRIMMED, and this is a correctness fix rather than
-  // tidiness. The value is stored verbatim and is the candidate the transcript
-  // guard compares, so `/srv/app/` and `/srv/app` — one directory — encoded
-  // differently and did NOT collide: two projects could take one CLI transcript
-  // directory and interleave their sessions in it. It is also what the adopt
-  // duplicate check compares against a realpath'd string.
-  //
-  // POSIX, always: this is a path on the SYSTEM's filesystem, which A4 fixes at
-  // `/`, so `path.posix` and not the host's `path` — a Windows-hosted cc must
-  // not fold `/srv/app` into `\srv\app`. The trailing slash is stripped after
-  // normalising (`normalize` keeps it), except at the root itself.
+  // NORMALISED, NOT MERELY TRIMMED: the value is stored verbatim, and the adopt
+  // duplicate check compares it with a realpath'd string, so one directory needs
+  // one spelling. `path.posix`, not the host's `path`: this is a path on the
+  // SYSTEM's filesystem, and a Windows-hosted cc must not fold `/srv/app` into
+  // `\srv\app`.
   return { system: id, remoteId: remote, systemPath: normalizeSystemPath(p) };
 }
 
@@ -404,22 +375,18 @@ function describePlacement(p: { system: string; remoteId: string | null }): stri
   return p.remoteId === null ? `system '${p.system}'` : `remote '${p.remoteId}' of system '${p.system}'`;
 }
 
-// CHANGING WHICH TARGET A PROJECT IS ON — the one mutation path for `remoteId`,
-// so every surface inherits the same guard rather than each route carrying its
-// own copy.
+// Changing which target of its system a project is on. The guard is here, not in
+// each route, so every surface that calls this inherits it.
 //
-// `liveInstanceIds` is REQUIRED and has no default. src/instances.ts imports
-// src/projects.ts, so the reverse import would close a cycle and the manager cannot
-// be reached from here; a required, non-defaultable getter is what raises the
-// bar over a plain array, since a caller has to consciously supply a source
-// rather than pass `[]`. BE HONEST ABOUT WHAT THAT IS: a caller that supplies
-// `() => []` still defeats it, so the instance half is a CALLER CONTRACT. The
-// worktree half below is an INVARIANT — read inside this function, unreachable
-// by any caller — and it is the half the "a worktree only ever re-derives to
-// the target it was created against" property rests on (see WorktreeMeta).
+// `liveInstanceIds` is a required getter with no default: src/instances.ts
+// imports src/projects.ts, so this module cannot reach the manager without a
+// cycle. A caller that supplies `() => []` still defeats it, so the live-session
+// half of the guard is a CALLER CONTRACT. The worktree half is read inside this
+// function, so no caller can bypass it, and "a worktree only ever re-derives to
+// the target it was created against" rests on it (see WorktreeMeta).
 //
 // The refusal NAMES what must be cleared rather than clearing it: nothing the
-// user did not ask about is discarded. Same contract as removeSystem's 409.
+// user did not ask about is discarded.
 export async function setProjectRemote(
   name: string,
   remoteId: unknown,
@@ -465,25 +432,15 @@ export async function setProjectRemote(
   return { name, system: location.system, remoteId: next, systemPath: location.path };
 }
 
-// Delete the entire project directory + the project's central-store
-// entry. Caller is responsible for first killing any running instances
-// and removing worktree registrations (the cascade is orchestrated in
-// src/routes/projects.ts). Sessions under ~/.claude/projects/<encoded>/ are
-// deliberately left in place — they might still be referenced by
-// `claude --resume` outside the orchestrator.
-// The project a DELETE addresses, resolved WITHOUT reaching its system.
+// The project a DELETE addresses, resolved WITHOUT reaching its system: do not
+// put `getProject` in front of `deleteProject`. It resolves the system, so a
+// project on a system that is down could not be unregistered, and `removeSystem`
+// refuses 409 while a project still names that system.
 //
-// Unregistering needs the name and the placement, never the tree. `getProject`
-// resolves the system, so putting it in front of `deleteProject` made
-// deleteProject's remote branch — written precisely so a project on a system
-// that is down is never stranded — unreachable from the only surface a user
-// has, and turned that into a DEADLOCK: the project stayed registered, and
-// `removeSystem` then refused 409 because that project still named the system.
-//
-// A remote project EXISTS by virtue of its record, including when that record is
-// malformed (a `system` with no `systemPath`): deleting it is the repair for
-// exactly that state, so this must not refuse it. Only the local branch can 404,
-// and resolving a local project never consults a remote system.
+// `deleteProject`'s caller first kills the project's running instances and
+// removes its worktree registrations (src/routes/projects.ts). Session
+// transcripts are deliberately left in place: `claude --resume` outside cc may
+// still use them.
 export async function getProjectForDelete(
   name: string,
 ): Promise<{ name: string; location: ProjectLocation | null }> {
@@ -635,16 +592,9 @@ async function adoptProjectSteps(
   if (typeof target !== 'string' || target.trim() === '' || !path.isAbsolute(target)) {
     return { ok: false, code: 'INVALID_TARGET_PATH', reason: 'path must be a non-empty absolute path.' };
   }
-  // WHICH MACHINE. Adoption has no record yet to read a system from, so the
-  // CALLER names it; absent, the tree is on cc's own machine and the location
-  // is `local`.
-  //
-  // Every check below then runs ON THE NAMED SYSTEM — the realpath, the stat and
-  // the git-toplevel probe are all questions about the tree, and asking cc's own
-  // machine about a path on another one is the wrong-machine read this phase
-  // exists to close.
-  // `target` is already known to be a non-empty absolute path here, so the
-  // placement is decided by the system alone.
+  // WHICH MACHINE: there is no record yet to read a system from, so the CALLER
+  // names it; absent or `local`, the tree is on cc's own machine. The probes of
+  // the tree (realpath, stat, git) run ON THAT SYSTEM, never on cc's own disk.
   const namedSystem = typeof systemId === 'string' ? systemId.trim() : '';
   let namedRemote: string | null;
   try { namedRemote = validateRemoteId(remoteId); }
@@ -690,22 +640,15 @@ async function adoptProjectSteps(
     return { ok: false, code: 'TARGET_NOT_A_DIRECTORY', reason: `'${real}' is not a directory.` };
   }
 
-  // NESTING UNDER THE PROJECTS ROOT IS LEGAL. A directory there is only a
-  // project when a record says so, so a grouping directory can hold projects at
-  // any depth and the containment test that used to refuse them is gone.
+  // NESTING UNDER THE PROJECTS ROOT IS LEGAL: a directory there is a project only
+  // when a record says so. Refused are a target that CONTAINS the root, which
+  // would put every managed project and the store inside one "project", and a
+  // target inside cc's own state. Keep `.plugins` in that list: a Library
+  // install's post-clone step is best-effort, so a half-installed directory can
+  // sit there for a free-text adopt to find.
   //
-  // What stays refused is a target that CONTAINS the projects root — adopting
-  // it would put every managed project, cc's own checkout and the store itself
-  // inside one "project" the conductor's hard boundary then forbids anyone from
-  // working inside — and a target inside cc's OWN STATE: the store, the
-  // worktree area, or the Library's plugin checkouts. `.plugins` is not
-  // optional there: a Library install's post-clone step is best-effort, so a
-  // half-installed directory can sit under it for a free-text adopt to find.
-  //
-  // SKIPPED FOR A REMOTE ADOPT, and not as a shortcut: these are paths on cc's
-  // OWN machine, so a path on another one neither is inside them nor contains
-  // them however the two strings compare. Running the test anyway would refuse
-  // a perfectly good remote tree for resembling a local one.
+  // SKIPPED FOR A REMOTE ADOPT: these are paths on cc's OWN machine, so the
+  // comparison would refuse a good remote tree for resembling a local one.
   if (!placement) {
     let rootReal = projectsRoot();
     try { rootReal = await fs.realpath(rootReal); } catch { /* root may not exist yet */ }
@@ -733,54 +676,40 @@ async function adoptProjectSteps(
     }
   }
 
-  // NOT A REPO IS NOT A REFUSAL — a plain directory is an adoptable non-git
-  // project, a state the rest of cc already models (projectStatus and
-  // computeGitFacts short-circuit on isGitRepo, getProjectCommits returns an
-  // empty history, createWorktree refuses by name).
+  // NOT A REPO IS NOT A REFUSAL: a plain directory is an adoptable non-git
+  // project.
   //
-  // TWO PROBES, AND THE ORDER IS LOAD-BEARING. Each answers ONE question, and
-  // neither answers the other's:
+  // TWO PROBES, AND THE ORDER IS LOAD-BEARING. Each answers ONE question:
   //
   //   rev-parse --show-toplevel --show-cdup
-  //                    its EXIT answers "which work tree claims `real`?" — it
-  //                    ANSWERS only when one does; its failure says no more than
-  //                    "none does", equally true of a plain directory, of a git
-  //                    dir with no work tree, and of a system carrying no `git`
-  //                    binary at all. Its RELATIVE `--show-cdup` line answers "is
-  //                    `real` that work tree's root?" — empty exactly then.
-  //                    Decided from that, never by comparing the printed
-  //                    absolute toplevel: a System's git may spell absolute
-  //                    paths in a form cc does not hold. A git dir outside its
-  //                    work tree prints the work tree itself as the cdup
-  //                    (absolute), so it is never the root and refuses.
-  //   --git-dir        "is there a git dir at or above `real`?" — asked ONLY on
-  //                    that failure, which is where it separates those three.
+  //                    its EXIT answers "which work tree claims `real`?"; a
+  //                    failure says only "none does", equally true of a plain
+  //                    directory, a git dir with no work tree, and a system with
+  //                    no `git` binary. Its `--show-cdup` line is empty exactly
+  //                    when `real` is that work tree's root; decide from that,
+  //                    never from the printed absolute toplevel, which a
+  //                    System's git may spell in a form cc does not hold. (A git
+  //                    dir outside its work tree prints an absolute cdup, so it
+  //                    refuses too.)
+  //   --git-dir        "is there a git dir at or above `real`?", asked ONLY on
+  //                    that failure, where it separates those three.
   //
-  // Do not merge the probes and do not reorder them. Asking the second only on
-  // the first's failure holds the common repo-root path to one exec, and a system with no
-  // git fails BOTH and lands in the allow branch — the case this whole check
-  // exists to admit.
+  // Do not merge or reorder them: the common repo-root path then costs one exec,
+  // and a system with no git fails BOTH and lands in the allow branch, the case
+  // this check exists to admit.
   //
   // REASON FROM THOSE TWO MEANINGS, never from a table of shapes and exit codes:
-  // which shape lands in which branch is git's business and it moves. A
-  // submodule's git dir, for one, ANSWERS `--show-toplevel` — with the work tree
-  // its back-reference names — so it refuses as TARGET_INSIDE_REPO and never
-  // reaches here.
+  // which shape lands in which branch is git's business and it moves (a
+  // submodule's git dir ANSWERS `--show-toplevel`, and so refuses as
+  // TARGET_INSIDE_REPO).
   //
-  // `isGitRepo()` walks UP, which is why it cannot answer the FIRST question —
-  // it says "yes" for any subdirectory of a repo. Reusing it here is still
-  // sound, and NOT because the walk finds nothing: from a `.git`, or inside a
-  // bare repo, it does find a git dir — that is how it answers true at all. It
-  // is sound because no work tree ANSWERED for `real`, or the branch above would
-  // have run, so the walk can only confirm a git dir and can never turn up a
-  // work tree this refusal would be wrong about.
-  //
-  // Dynamic import for the same reason as createProject's — worktrees.ts
-  // statically imports projects.ts.
+  // `isGitRepo()` walks UP, so it cannot answer the FIRST question. Using it for
+  // the second is sound only because no work tree answered for `real`, so the
+  // walk cannot turn up a work tree.
   //
   // Git refusing the repo on ownership answers neither question, and reading it
-  // as "no repo" would adopt a foreign-owned repo as a plain directory and
-  // write into it — so it is a refusal of its own, carrying git's fix.
+  // as "no repo" would adopt a foreign-owned repo as a plain directory and write
+  // into it, so it is a refusal of its own, carrying git's fix.
   const { runGit, isGitRepo, isGitOwnershipRefusal } = await import('./worktrees.ts');
   let top: Awaited<ReturnType<typeof runGit>>;
   let bareOrGitDir = false;
@@ -863,30 +792,19 @@ async function adoptProjectSteps(
       };
     }
     if (staleAction === 'relocate') {
-      // A WORKTREE RE-DERIVES ITS PATH FROM ITS PARENT, SO THE PARENT CANNOT
-      // MOVE WHILE A REGISTRATION EXISTS — the same invariant, in the same
-      // refusal shape, that `setProjectRemote` already enforces for a target
-      // change.
+      // A WORKTREE ON A SYSTEM RE-DERIVES ITS PATH FROM ITS PARENT'S, and the
+      // checkout does not move. `worktreePathFor` derives a LOCAL checkout from
+      // cc's own `.worktrees` root, so the derivation is safe only when BOTH ends
+      // of the relocation are local. Otherwise stored and derived paths can
+      // diverge permanently, and the transcript guard, which re-derives, stops
+      // covering the real checkout. Remote to local is worse still: the repair
+      // below would run `git worktree repair` through cc's own handle on another
+      // machine's paths, and rewrite `parentPath` to a tree neither the checkout
+      // nor its gitdir is under.
       //
-      // THE PREDICATE IS OVER THE DERIVATION, NOT OVER EITHER ENDPOINT.
-      // `worktreePathFor` derives a LOCAL checkout from cc's own `.worktrees`
-      // root, which does not depend on where the project's tree is, and a
-      // REMOTE one from `dirname(location.path)`. So the derivation survives a
-      // relocation only when BOTH ends are local; every other combination
-      // changes where the checkout is derived to while the checkout itself
-      // stays put. Stored and derived then diverge permanently — and the
-      // transcript guard, which re-derives precisely so it cannot disagree with
-      // what it guards, checks paths that hold nothing while the real checkout
-      // goes unprotected. A remote→local move is worse still: the repair below
-      // would run `git worktree repair` through cc's own handle on paths that
-      // exist on another machine, and rewrite `parentPath` to a tree neither
-      // the checkout nor its gitdir is under.
-      //
-      // NOT narrowed to "only when the system has no `worktreesDir`": that
-      // override can be cleared afterwards, and the divergence would appear
-      // retroactively over a move nothing refused. `'replace'` needs no such
-      // guard — it discards the registrations along with the store subtree,
-      // which is what its `discards.worktrees` count tells the caller.
+      // Do not narrow this to a system with no `worktreesDir`: that setting can
+      // be cleared later, and the divergence would appear over a move nothing
+      // refused. `'replace'` needs no such guard: it discards the registrations.
       if (heldRecord.location.kind !== 'local' || location.kind !== 'local') {
         const { registeredWorktreeNames } = await import('./worktrees.ts');
         const held = await registeredWorktreeNames(name);
@@ -900,38 +818,28 @@ async function adoptProjectSteps(
           };
         }
       }
-      // THE TRANSCRIPT-KEY GUARD RUNS HERE TOO. This is the one registration
-      // path that cannot go through `registerProject` — the name is held, by
-      // the very record being repointed — so the check it would have made is
-      // made explicitly. Without it a relocation writes a path that encodes to
-      // a CLI transcript directory another project already occupies, and the
-      // two interleave their sessions in it with nothing refusing: the
-      // duplicate-target loop above compares paths EXACTLY, and `encodeCwd`
-      // folds `/` and `-` alike, so `/srv/a-b` and `/srv/a/b` pass it.
-      // `transcriptCwdCollision` skips the candidate's own identity, so the
-      // stale record being replaced cannot refuse its own relocation.
-      //
-      // BOTH COORDINATES OF THE LOCATION, not the system alone: a transcript
-      // directory is keyed on (system, remoteId, cwd), so a candidate that
-      // dropped the target would be compared against the provider's DEFAULT
-      // target's directory — refused by a holder it shares nothing with, and
-      // admitted past one it does.
+      // THE TRANSCRIPT-KEY GUARD, made explicitly: the name is held by the very
+      // record being repointed, so this path cannot go through `registerProject`.
+      // The duplicate-target loop above does not cover it: it compares paths, and
+      // `encodeCwd` folds `/` and `-` alike (`/srv/a-b`, `/srv/a/b`), so two
+      // projects could interleave sessions in one CLI transcript directory.
+      // `transcriptCwdCollision` skips the candidate's own identity, so the stale
+      // record cannot refuse its own relocation. Pass BOTH system and remoteId: a
+      // candidate without the target is compared against the provider's DEFAULT
+      // target's directory.
       const why = await projectKeyCollisionReason(
         location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID,
         location.kind === 'remote' ? location.remoteId : null,
         name, real);
       if (why) return { ok: false, code: 'TRANSCRIPT_DIR_COLLISION', reason: why };
       await writeProjectRecord(name, { location });
-      // Its worktrees' back-references name the old path, in both directions. Lazy
-      // import for the projects.ts ↔ worktrees.ts edge, as everywhere here.
+      // Its worktrees' back-references name the old path, in both directions.
       //
-      // NON-FATAL, for the same reason deliverAdopted below is: the
-      // RECORD is what makes the relocation stand, and it is already written.
-      // Throwing here would answer a 500 for a relocation that succeeded — and
-      // the retry then gets an ordinary PROJECT_EXISTS, because the name now
-      // resolves. The git half already warns and continues on its own; this
-      // covers the two steps that are not git (resolving the project, and the
-      // store writes).
+      // NON-FATAL: the RECORD is what makes the relocation stand, and it is
+      // already written. Throwing would answer a 500 for a relocation that
+      // succeeded, and the retry would get PROJECT_EXISTS because the name now
+      // resolves. The git step warns by itself; this catch covers the rest
+      // (resolving the project, the store writes).
       try {
         const { repairWorktreesAfterProjectMove } = await import('./worktrees.ts');
         await repairWorktreesAfterProjectMove(name);
@@ -998,17 +906,12 @@ async function staleDiscards(name: string): Promise<{ attachments: number; debug
   };
 }
 
-// Deliver the conventions into the adopted tree NOW — symmetric with
-// createProject, which seeds both files at creation. Without this the first
-// write into the user's tree would happen silently at some later boot sweep
-// instead of inside the call they authorised. The git wiring goes FIRST so the
-// exclude entries exist before the files land and the tree never reads dirty.
-// A given selection replaces the tree's marker; an unset one keeps it.
-// Non-fatal: the RECORD (the symlink, or the project.json placement) is what
-// makes the adoption stand, so a failure here leaves the project adopted and
-// the next boot sweep retries the conventions.
-// Answers what every successful adopt reports about the tree: the wiring, and
-// for a git target the identity fields it lacks.
+// Deliver the conventions into the adopted tree NOW, so the first write into the
+// user's tree happens inside the call they authorised, not at a later boot sweep.
+// The git wiring goes FIRST so the exclude entries exist before the files land
+// and the tree never reads dirty. A given selection replaces the tree's marker;
+// an unset one keeps it. Non-fatal: the RECORD is what makes the adoption stand,
+// and the next boot sweep retries the conventions.
 async function deliverAdopted(
   name: string, real: string, system: System, isGit: boolean, selection: ProjectConventionSelection,
 ): Promise<{ worktreeWiring: WorktreeWiring } & GitIdentityFragment> {
