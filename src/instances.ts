@@ -1930,8 +1930,8 @@ export class Instance extends EventEmitter implements InstanceLike {
     const stderr = this._stderr.trim();
     // WHAT THE DAEMON REFUSED, READ BEFORE TEARDOWN, which deletes the run
     // directory and the event log with it. For a missing pin, stderr says only
-    // "cannot open shared object file"; the event log names the refused paths and
-    // the array.
+    // "cannot open shared object file"; the event log names the refused paths,
+    // from which describePolicyEvents works out the repair.
     let events = '';
     try {
       // `latin1`, because the event log is a BYTE file — see parsePolicyEvents.
@@ -1957,9 +1957,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (err) { this._lineageError = null; throw err; }
   }
 
-  // Kick a durable lineage write onto the serialised chain. The synchronous
-  // `.catch` REMEMBERS a failure for flushLineage() to rethrow, and keeps one
-  // failed write from wedging every later one behind a rejected promise.
+  // Kick a durable lineage write onto the serialised chain. The `.catch` is
+  // attached synchronously, so a failure is never an unhandled rejection. It
+  // REMEMBERS the failure for flushLineage() to rethrow, and keeps one failed
+  // write from wedging every later one behind a rejected promise.
   _kickLineageWrite(write: () => Promise<void>): void {
     this._lineageWrite = this._lineageWrite.then(write).catch((err: unknown) => {
       this._lineageError = err instanceof Error ? err : new Error(String(err));
