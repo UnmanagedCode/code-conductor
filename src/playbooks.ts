@@ -1389,8 +1389,8 @@ function decideSpawn(
     stage, stageName, playbook, toolName: 'spawn_instance', args,
     move: { kind: 'spawn', to: stageName, playbook: playbook.id },
     // ADOPTION — `resume` naming a session the projection holds nothing for. It
-    // genuinely declares a new binding (hence the `spawn` move), but it creates
-    // no process, so the spawn-shape half of the pin has no subject. Same rule as
+    // genuinely declares a new binding (hence the `spawn` move), but it is still
+    // a resume, so the spawn-shape half of the pin is skipped. Same rule as
     // decideResume's, stated there.
     ...(resumeId ? { skipPins: SPAWN_SHAPE_PINS } : {}),
   });

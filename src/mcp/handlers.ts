@@ -1056,7 +1056,7 @@ export async function sendPrompt(
     // Unlike `stage`/`provenance` below, this handler consumes `forward`
     // itself, so it IS destructured. `sessionId` is `unknown` here because the
     // schema declares `forward` as a bare object — validateArgs does no
-    // nested-object validation (src/mcp/server.ts), so a malformed
+    // nested-object validation (src/argValidation.ts), so a malformed
     // `forward:{}` or `forward:{sessionId:123}` reaches the handler as-is and
     // must be checked below.
     forward?: { sessionId?: unknown };

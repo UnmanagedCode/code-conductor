@@ -19,7 +19,7 @@
 // Pinned to claude-haiku-4-5 deliberately: the guard is only enforced for a
 // fixed set of models (haiku-4-5, sonnet-4-5/4-0, opus ≤4-6, 3-x). Newer models
 // let the Edit through with a note, so running this on Sonnet 5 or Opus 5 would
-// pass vacuously and stop being a regression test.
+// fail the refusal assertion below.
 //
 // Run with:  RUN_REAL_CLAUDE=1 node tests/run.mjs tests/prune.real.test.mjs
 

@@ -11,12 +11,12 @@
 // also probes $ZSH_VERSION/$BASH_VERSION to record which shell produced the
 // dump, and that shell is baked into the cache filename
 // (bundle-<version>-<bash|zsh>.sh, see bundleShellKind()) so project_bash
-// (mcp/handlers.ts) can spawn a matching shell to source it. Generated once
-// per (claude version, shell) and cached on disk. The daemon runs fixed code
-// between restarts, so a version/shell change can only happen across a
-// restart — the resolved path is additionally memoized in-memory for the
-// life of the process (see `_singleton` below), skipping the `claude
-// --version` spawn and disk scan on every call after the first.
+// (mcp/handlers/systemTools.ts) can spawn a matching shell to source it.
+// Generated once per (claude version, shell) and cached on disk. The resolved
+// path is additionally memoized in-memory for the life of the process (see
+// `_singleton` below), skipping the `claude --version` spawn and disk scan on
+// every call after the first, so a `claude` upgraded under a running server
+// takes effect at the next restart.
 
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';

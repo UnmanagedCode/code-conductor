@@ -1,5 +1,5 @@
 // Host-OS differences in spawning, shells, killing, command-line splitting and
-// path identity. One implementation per OS (`posix.ts`), selected once in
+// path identity. One implementation per OS, selected once in
 // `index.ts`; call sites take the platform by injection and never branch on the
 // OS themselves.
 
