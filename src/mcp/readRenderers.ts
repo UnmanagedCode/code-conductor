@@ -2,8 +2,9 @@
 // rendering (docs/protocol/mcp-results.md → Rendered read results). There is no
 // JSON channel beside it, so every fact a conductor acts on must be in the text.
 //
-// A field is either rendered unconditionally or DEVIANT: surfaced only when it
-// leaves its declared default (deviations(), src/textRender.ts).
+// A field that reaches the text is either rendered unconditionally or DEVIANT:
+// surfaced only when it leaves its declared default (deviations(),
+// src/textRender.ts).
 //
 // DELIBERATELY DROPPED — not rendered in the text format:
 //   list_projects  worktrees[].parentProject / .parentPath — derivable from the

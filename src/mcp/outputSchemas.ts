@@ -6,8 +6,9 @@
 // stripping — there is no build step to generate them from types. Objects are
 // CLOSED (`additionalProperties:false`) unless built with `open()`, so a handler
 // that adds a field fails tests/mcp-json-conformance.test.mjs until its schema
-// learns it. `open()` is reserved for pass-through data cc does not own the
-// shape of here. The vocabulary is the subset src/jsonSchemaSubset.ts validates.
+// learns it. Reserve `open()` for pass-through objects defined elsewhere (only
+// playbook_state's `run` is not one). The vocabulary is the subset
+// src/jsonSchemaSubset.ts validates.
 
 import { CONDUCTOR_VIEW_KEYS, LIST_ONLY_KEYS } from './handlers.ts';
 

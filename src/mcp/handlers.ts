@@ -1436,6 +1436,8 @@ interface AnswerEntry {
 // get_recent_messages renders 1-based in its "--- questions ---" body section.
 // They are re-derived from the ring via reconstructMessages. Soft-refuses (never
 // throws) on mismatch.
+// Ring only: a question that only the transcript still holds is refused
+// NO_PENDING_QUESTION, although get_recent_messages can show it.
 export async function answerQuestion(
   { sessionId, answers, idleTimeoutSeconds }: {
     sessionId: string; answers: AnswerEntry[]; idleTimeoutSeconds?: number;
@@ -1719,8 +1721,8 @@ export async function setProjectRemote(
 // the plugin.
 // Create and adopt only: `ensureProjectConventionsMd`'s regeneration sweep
 // composes once per project and would warn for projects a degrade cannot have
-// touched. Adopt calls this only when the selection names slugs: an omitted or
-// `none` selection composes no project convention.
+// touched. Adopt calls this only when the selection names slugs: `none` has no
+// slug to lose, and an omitted selection keeps the tree's own marker as it is.
 function warnDegradedComposition(op: 'createProject' | 'adoptProject', name: string): void {
   console.warn(`${op}: project '${name}' composed over a DEGRADED convention catalog — a plugin's project conventions may be missing from its CONVENTIONS.md marker, and no later regeneration adds them back; a one-time scaffold directive may not have been emitted at all, and nothing reissues one`);
 }
@@ -1823,9 +1825,9 @@ function messageBoundaryHeader(index: number, total: number, msgId: string, text
 }
 
 // Render an AskUserQuestion payload into the get_recent_messages body, index-
-// numbered so a reader can answer_question by index against the SAME array
-// (answer_question re-derives it independently from the ring — see its
-// handler — this is just a readable rendering of that same shape).
+// numbered so a reader can answer_question by index. answer_question re-derives
+// the array from the ring alone (see its handler); this is a readable rendering
+// of that same shape.
 function renderQuestions(questions: Question[]): string {
   const lines = ['--- questions ---'];
   questions.forEach((q, i) => {

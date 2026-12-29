@@ -72,8 +72,8 @@ interface DiskRef { sessionId: string; backingSessionId: string; cwd: string; pl
 // The READ-ONLY sibling of getInst, for the call sites that need a session's
 // BYTES rather than a subprocess. Resolves live instance → disk location →
 // soft refusal; no disk work happens above the liveForSession hit. A transcript
-// in a directory no registered project or worktree owns cannot be served and is
-// refused SESSION_NOT_LIVE (findOrphanedTranscript, ../projects.ts).
+// that only findOrphanedTranscript (../projects.ts) finds has no known cwd, so
+// it cannot be served and is refused SESSION_NOT_LIVE.
 //
 // This resolver never READS the file. A transcript that vanishes between probe
 // and read degrades through each call site's existing empty-result path.
