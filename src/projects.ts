@@ -60,13 +60,12 @@ export function claudeProjectsRoot(): string {
 // ── ONE CLI CONFIG DIRECTORY PER REMOTE ─────────────────────────────────────
 //
 // The CLI derives its transcript directory from its own cwd, and under the FUSE
-// union a remote-backed worker's cwd is the REMOTE's path spelling — so two
-// projects at one absolute path on two boxes derive ONE directory. cc does not
-// rename that directory; it gives each remote a config directory of its own, so
-// the cwd-derived name is scoped by a root that already differs.
+// union a remote-backed worker's cwd is the REMOTE's path spelling, so two
+// projects at one absolute path on two boxes derive ONE directory name. cc keeps
+// them apart by giving each remote its own config directory, not by renaming the
+// CLI's.
 //
-// The farm lives under the store, which `buildTierTable` already host-pins whole
-// through `projectsRoot` — no tier-table entry is required to reach it.
+// The farm needs no tier-table entry (docs/components/fuse.md).
 export const CLAUDE_CONFIG_FARM_DIRNAME = 'claude-config';
 
 export function claudeConfigFarmRoot(): string {
@@ -211,19 +210,13 @@ export async function resolveToBackingId(sessionId: string): Promise<string | nu
   return isMintedPublicId(backingId) ? null : backingId;
 }
 
-// Project a transcript FILENAME to the id a client should be handed.
+// The id a client is handed for a transcript FILENAME: the session's PUBLIC id
+// when the file is its CURRENT segment (or has no lineage row), so the sidebar
+// can match a live instance, which reports its public id, to its row on disk.
 //
-// A row is projected to its session's PUBLIC id only when it is that session's
-// CURRENT segment (or has no lineage row at all — the base case, where the two are
-// the same string anyway). That is what makes the sidebar's live/on-disk
-// correlation work: a live instance reports its public id, and its one
-// non-archived row on disk is always `current`, so the two match again.
-//
-// A SUPERSEDED segment deliberately keeps its filename. Such a row exists to
-// address one specific transcript — Settings → Archived restores and deletes
-// individual files — and every superseded segment of a session shares one public
-// id, so projecting them would collapse distinct rows onto a single ambiguous
-// handle and point Delete at the live transcript instead of the archived one.
+// A SUPERSEDED segment keeps its filename: Settings → Archived restores and
+// deletes individual files, and one shared public id would collapse those rows
+// and point Delete at the live transcript.
 function projectRowId(filename: string, index: SessionIndex): string {
   const publicId = index.byBacking.get(filename);
   if (!publicId) return filename; // no record ⇒ public id IS the filename
@@ -408,8 +401,8 @@ export async function listSessionsForCwdWithCounts(
 
 // The row `listSessionsForCwdWithCounts(...).rows.find(r => r.sessionId === sessionId)`
 // would be, built from that session's own transcript(s) with no directory read.
-// `describe_session`'s retired branch uses it, and derives an archived row's
-// awaiting-user too (never a conducted one).
+// Unlike the listing it derives an archived row's awaiting-user too (never a
+// conducted one).
 //
 // Candidate files: the listing's filter `projectRowId(f) === sessionId` holds
 // only for (a) the session's current segment, and (b) a file named `sessionId`
@@ -531,58 +524,39 @@ export interface SessionLocation {
   place: TranscriptPlacement;
 }
 
-// Look up which project (and optionally which worktree) owns a given
-// sessionId, and the cwd its transcript was actually found at, by probing the
-// conventional `<transcriptRoot(place)>/<encoded-cwd>/<sid>.jsonl` path against
-// every place every known project + worktree admits. Returns a SessionLocation
-// on hit, null when nothing matches. A worktree session whose worktree is no
+// Which project (and worktree) owns `sessionId`, and the cwd its transcript was
+// found at; null when nothing matches. `encodeCwd` is lossy ('_' and '/' both
+// become '-'), so this probes every known project and worktree place rather
+// than reverse-mapping a directory name. A worktree session whose worktree is no
 // longer registered is found last, at the place its session record names
-// (recordedPlace) — its `worktreeName` then names a worktree that no longer
+// (recordedPlace): its `worktreeName` then names a worktree that no longer
 // exists, so a caller that needs the worktree itself must still resolve it.
-// `encodeCwd` is one-way (lossy: '_' and '/' both collapse to '-'), so
-// we can't reverse-map a directory name back to a project — enumerating
-// known paths and probing is the only correct approach.
 //
-// `cwd` IS THE ANSWER, not a convenience: a caller that re-derives it from the
-// project's tree path lands on the OTHER MACHINE for a project on a system, and
-// then reads an empty transcript. It is REQUIRED for that reason — an optional
-// field invites `hit.cwd ?? proj.path`, which is precisely the bug this fixes
-// It is NOT a public field: `GET /sessions/:id/locate`
-// projects the body explicitly so it stays in-process.
+// `cwd` IS REQUIRED: a caller that re-derives it from the project's tree path
+// lands on the OTHER MACHINE for a project on a system and reads an empty
+// transcript. An optional field invites `hit.cwd ?? proj.path`, which is that
+// bug. `cwd` and `place` stay in-process: `GET /sessions/:id/locate` projects
+// its body explicitly.
 //
-// WHICH CWD A PLACE ADMITS is the same question wherever its tree is: the CLI
-// runs at the place's own path, on whatever machine that is — exactly one
-// candidate per place.
-//
-// ONE PASS: the place's own path is the primary and only candidate.
-// WHAT THIS NEEDS FROM THE SYSTEM. THE ONE HOME for this contract — point here
-// instead of keeping a copy, because two comfortable summaries are both FALSE
-// and a third paraphrase is how the last two got written:
-//   NOT "it never touches the box" — `loadWorktreesFor` reaches for it.
-//   NOT "a box that is down cannot change what this returns" — it can.
-//
-// Almost every candidate cwd is computed from cc's own store and disk:
-// `listProjects` (store-derived for a remote row) and `worktreePathFor` — and
-// the transcripts are on cc's own disk, because the CLI is always local even
-// when its cwd names another machine's tree. ONE INPUT IS NOT, the WORKTREE STORE. `loadWorktreesFor` is
-// `listWorktrees`, which runs `git worktree list` THROUGH the project's system
-// and then lets the answer PRUNE any registration the box no longer reports,
-// while SWALLOWING the box's refusal when it cannot answer (so every
-// registration lists). Consequences, both real:
-//   - A DOWN box SURFACES a worktree place a HEALTHY box PRUNES. The box's git
-//     answer is data this lookup consumes, and losing it changes the answer
-//     rather than only costing a swallowed failure.
+// WHAT THIS NEEDS FROM THE SYSTEM (the one home for this contract; point here).
+// It DOES reach the box, and a box that is down CAN change the answer.
+// Transcripts are on cc's own disk, and candidate cwds come from cc's own store
+// and disk, except for one input: `loadWorktreesFor` is `listWorktrees`, which
+// runs `git worktree list` through the project's system, hides any registration
+// the box no longer reports, and lists every registration when the system
+// refuses.
+//   - So a DOWN box surfaces a worktree place that a HEALTHY box hides.
 //   - A WEDGED box can stall this lookup up to DEFAULT_OP_TIMEOUT_MS
-//     (src/systems/providerSystem.ts) — one exec per project on that box,
-//     measured. Bounded, not removed.
-// The lazy composition below is what keeps both off a lookup that a nearer
-// place already answers.
+//     (src/systems/providerSystem.ts): one exec per project on that box,
+//     measured.
+// The lazy place composition below keeps both off a lookup that a nearer place
+// already answers.
 export async function findSessionLocation(sessionId: string): Promise<SessionLocation | null> {
   // Permissive validation: sessionIds are UUIDs in practice but we accept
   // anything that's safe to interpolate into a filename. The point is to
   // reject path-traversal payloads before they touch the filesystem.
   if (!isSessionId(sessionId)) return null;
-  // Resolve ONCE, here, rather than at each of the four call sites — they pass
+  // Resolve ONCE, here, rather than at each call site — they pass
   // mixed provenance (a conductor's public id, a REST path param, a segment id
   // off an archived row, an already-backing id from _doCreate) and this is the
   // one home that can normalise all of them.
@@ -610,21 +584,11 @@ export async function findSessionLocation(sessionId: string): Promise<SessionLoc
     project: proj.name, worktreeName, primary: [placeOf(proj, treePath)],
   });
 
-  // THE PLACE LIST IS COMPOSED LAZILY, IN PROBE ORDER, AND MEMOISED — and the
-  // laziness is load-bearing rather than a micro-optimisation. Composing a
-  // project's WORKTREE places calls `loadWorktreesFor` = `listWorktrees`, which
-  // resolves the project and runs `git worktree list` THROUGH ITS SYSTEM: for a
-  // project on a remote system that is a real `exec` over the provider wire. An
-  // eager list would therefore put every registered system's responsiveness on
-  // the critical path of a lookup that a nearer place already answers, so one
-  // wedged provider would stall every locate, transcript read, summary and bare
-  // resume up to the operation timeout. Pass 1 composes a place only when the
-  // sweep reaches it, exactly as the pre-session-root probe did.
-  //
-  // The memo means a place is composed AT MOST ONCE per lookup, so pass 2 and
-  // the read-tolerance loop do not re-walk. Nothing depends on that beyond
-  // cost: pass 2 runs only when pass 1 missed everywhere, which is precisely
-  // the case that has already composed every place.
+  // THE PLACE LIST IS COMPOSED LAZILY, IN PROBE ORDER. Composing a project's
+  // worktree places can run `git worktree list` through its system, so an eager
+  // list would let one wedged provider stall, up to the operation timeout, every
+  // lookup that a nearer place answers. The memo only saves cost: a later
+  // probe() does not re-walk.
   const rootMemo: Array<SessionPlace | undefined> = new Array(projects.length);
   const rootPlace = async (i: number): Promise<SessionPlace> => {
     const cached = rootMemo[i];
@@ -762,22 +726,18 @@ export async function spawnedSessionRows(parentPublicId: string): Promise<Spawne
   return out.sort(byLastActivityDesc);
 }
 
-// Does a transcript for `sessionId` exist ANYWHERE under any transcript root cc
-// knows about — the local one or any registered remote's — including under an
-// encoded-cwd directory no registered project or worktree owns? Returns the
-// absolute path on hit, null otherwise.
+// The absolute path of a transcript for `sessionId` under any root in
+// transcriptRoots(), including an encoded-cwd directory no registered project or
+// worktree owns; else null.
 //
-// Existence only — deliberately NOT a route to the content. `encodeCwd` is
-// one-way (see its note above: '_' and '/' both collapse to '-'), so the
-// directory name this finds cannot be reversed into the `cwd` that
-// `loadPersistedTranscript` requires. A caller can therefore say "this session
-// is retired and unreachable" instead of "no such session", which is all the
-// distinguishability the refusal needs.
+// Existence only, deliberately NOT a route to the content: `encodeCwd` is
+// one-way, so the directory found cannot be reversed into the `cwd` that
+// `loadPersistedTranscript` requires. A caller can still say "this session is
+// retired and unreachable" instead of "no such session".
 //
-// Callers must reach this only AFTER findSessionLocation has already missed —
-// it costs one readdir plus one stat per encoded-cwd dir, and that miss is
-// itself the proof that no registered project or worktree, and no recorded
-// place, owns the directory.
+// Call only AFTER findSessionLocation has missed: this costs a readdir per root
+// and a stat per encoded-cwd dir, and that miss is the proof that no registered
+// project or worktree, and no recorded place, owns the directory.
 export async function findOrphanedTranscript(sessionId: string): Promise<string | null> {
   const backingId = await resolveToBackingId(sessionId);
   if (backingId === null) return null;
@@ -872,24 +832,17 @@ export interface ArchivedSessionRow {
   worktreeName: string | null;
 }
 
-// List every archived session, grouped by the project (and worktree)
-// that owns it — plus every session of a worktree that is no longer registered
-// but that a session record still names (recordedPlace). The archived flag is on a transcript's segment, which records
-// no location, so we enumerate known project + worktree paths and keep the rows
-// listSessionsForCwd already flags as archived (it also reads firstPrompt
-// + title). Used by the Settings → Archived page. Only projects with at
-// least one listed row are returned; sessions are lastActivity-desc.
+// Every archived session, grouped by the project (and worktree) that owns it,
+// for the Settings → Archived page — plus every session of a worktree that is no
+// longer registered but that a session record still names (recordedPlace). The
+// archived flag is on a transcript's segment, which records no location, so this
+// enumerates known project and worktree paths. Only projects with at least one
+// listed row are returned.
 //
-// DELIBERATELY passes no `excludeSessionIds`. The public-id work required that
-// filter to run BEFORE the row projection wherever it is used (both exclusion sets
-// yield backing ids, because what they exclude is a FILE) — but there is no filter
-// to order here, and adding one would be wrong: both sets name LIVE sessions, and
-// a live session's transcript is never archived (archiving force-kills
-// the instance first). So the archived view has nothing to exclude, and it keeps
-// the behaviour it had before this change. The row ids it reports come already
-// projected from listSessionsForCwd, whose rule keeps a SUPERSEDED segment's
-// filename precisely so each archived transcript stays individually addressable
-// for restore/delete — see projectRowId.
+// Passes no `excludeSessionIds`, so a listed session can be LIVE: resuming an
+// archived session does not clear its flag (Restore does), and a removed
+// worktree lists every row. The row ids keep a SUPERSEDED segment's filename, so
+// each archived transcript stays addressable for restore/delete (projectRowId).
 export async function listArchivedGroupedByProject(): Promise<{ project: string; sessions: ArchivedSessionRow[] }[]> {
   // `.conduct` is included here so its archived normal sessions are visible in
   // Settings → Archived — the same opt-in findSessionLocation makes.
@@ -960,21 +913,16 @@ async function recordedWorktreesByProject(): Promise<Map<string, Set<string>>> {
   return out;
 }
 
-// Lightweight session summary — used by /api/projects to show a count +
-// "last active" stamp in the sidebar without paying the firstPrompt read
-// listSessionsForCwd does on every jsonl.
+// Session counts and "last active" for the sidebar, without the first-prompt
+// read listSessionsForCwd does on every jsonl.
 //
-// It reports the SAME recency value as the session rows underneath it, so a
-// project's "last N ago" can't disagree with its own sessions. That costs a
-// bounded tail read per transcript, but only on a transcript that changed
-// since the last walk (lastActivityOf memoizes on the stat this loop already
-// does) — so the steady-state fan-out across every project stays readdir +
-// stat, which is the property this walk has always been protecting.
+// `lastActivity` is the SAME recency the session rows report, so a project's
+// "last N ago" cannot disagree with its own sessions. Keep the steady state at
+// readdir + stat: lastActivityOf reads a file tail only when its stat changed,
+// and `handCount` rides the one session-store read per walk.
 //
-// `handCount` is the non-conducted subset of `count` — what the sidebar's
-// Hand-spawned only filter reads to decide whether a place holds a session it
-// would list, before any Sessions subnode has loaded its rows. It rides the one
-// session-store read per walk, not a read per transcript.
+// `handCount` is the non-conducted subset of `count`, for the Hand-spawned only
+// filter to tell whether a place holds a session before its rows are loaded.
 export async function summarizeSessions(
   place: TranscriptPlacement,
   excludeSessionIds: Set<string> | null = null,

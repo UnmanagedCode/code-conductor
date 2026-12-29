@@ -1,31 +1,20 @@
 // Playbooks — the definition catalog, the load-time graph validator, and the
 // pure policy decision `decide()`.
 //
-// A playbook is a JSON graph of STAGES. Workers are bound to a stage; the
-// conductor states its intent on the calls that create or move workers; this
-// module verifies the move against the graph. Playbooks govern two scopes of
-// tool call, one key each on a stage:
+// A playbook is a JSON graph of STAGES that governs two scopes of tool call,
+// one key each on a stage:
 //   • `tools`       — the CONDUCTOR's calls that address a worker in the stage
-//                     (decide(), enforced at the MCP boundary by
-//                     src/mcp/playbookGate.ts → check). A worker is not offered
-//                     the tools this governs (core tool audience).
-//   • `workerTools` — the bound worker's OWN calls, any tool name (built-in or
-//                     MCP, a subagent's included), checked live per call by the
-//                     PreToolUse hook (resolveWorkerTool below, enforced by
+//                     (decide(), via src/mcp/playbookGate.ts → check).
+//   • `workerTools` — the bound worker's OWN calls (resolveWorkerTool, via
 //                     playbookGate.ts → checkWorkerTool).
 //
-// The two entry conditions a stage can declare:
-//   • `needs` — WORKER PROVENANCE: which other worker must exist, in which
-//               stage. Supplied at the call site as `provenance`.
-//   • `pin`   — ARGUMENT VALUES: what one tool call's arguments must be.
+// A stage also declares entry conditions: `needs` is which other worker must
+// exist (supplied at the call site as `provenance`), `pin` is what one tool
+// call's arguments must be.
 //
-// GOVERNABLE SURFACE (targeted-only policy scope). A tool is governable iff its
-// inputSchema declares a `sessionId` — it names a worker — plus `spawn_instance`,
-// which is governed by the stage being ENTERED. A tool declaring no `sessionId`
-// names no worker for policy to be read from, so it is ungoverned by construction
-// and can never appear in a stage's `tools` map. That gap is accepted. The
-// membership of that class is not restated anywhere: governableToolNames()
-// computes it from buildTools(), and a hand-maintained copy would drift.
+// Which tools `tools` can govern, and the accepted gap, are in
+// docs/protocol/playbooks.md → Playbooks. Never list them by hand:
+// governableToolNames() computes them from buildTools().
 
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
@@ -721,20 +710,10 @@ function validateToolPolicy(
 }
 
 // A stage is spawnable iff it EXPLICITLY declares spawn_instance as "allow" or
-// {pin:…}. Deliberately NOT resolvePolicy(): a `"*"` wildcard must never
-// confer spawnability.
-//
-// This is where the schema's two rules would otherwise collide — the general
-// lookup rule ("exact name, else the `"*"` entry, else the default") and the
-// fail-closed rule ("a stage is spawnable only if it DECLARES spawn_instance").
-// Fail-closed wins, because the entire point of the default is that forgetting
-// one line must not let the conductor spawn straight into `implement` and skip
-// planning; a wildcard silently rescuing that omission is precisely the failure
-// the rule exists to prevent. Creating a worker is the one irreversible entry
-// into the graph, so it is the one tool that must be named to be permitted.
-//
-// resolvePolicy keeps its general lookup for every other tool, including for
-// spawn_instance's `pin` constraints once a stage IS spawnable.
+// {pin:…}. Deliberately NOT resolvePolicy(): a `"*"` entry must never confer
+// spawnability, because forgetting one line must not let the conductor spawn
+// straight into `implement` and skip planning. Once a stage IS spawnable,
+// resolvePolicy still supplies its spawn_instance `pin`.
 export function isSpawnable(stage: Stage | undefined): boolean {
   if (!stage) return false;
   const declared = stage.tools['spawn_instance'];
@@ -866,8 +845,7 @@ async function userPlaybookFiles(): Promise<ExtraEntry[]> {
 
 // The third definition source: enabled plugins' playbooks, as raw bodies. `id`
 // is namespaced `<plugin-id>/<slug>`; the body's own `id` must equal `slug`.
-// Injected after construction (server.ts wires it to the plugin host); the
-// default contributes nothing so plugin-less imports and tests work.
+// Injected after construction (server.ts wires it to the plugin host).
 //
 // THE `/` INVARIANT. Built-in and user-overlay ids are slugs, which cannot
 // contain `/`, so a plugin playbook can never collide with one — and an id
@@ -930,36 +908,30 @@ async function loadFrom(plugins: { records: PluginPlaybookRecord[] } | { error: 
 
 // ── definition cache ────────────────────────────────────────────────────────
 //
+// The contract is in docs/protocol/playbooks.md → Worker tools, Definition
+// cache. The constraints behind it:
+//
 // EXACT, NOT TIMED. Every loadPlaybooks() call revalidates the last result
-// against a stat FINGERPRINT of every file it was read from — each seed file,
-// the catalog store file, the overlay directory and each overlay `*.json` —
-// in one parallel batch, and compares the plugin records by (id, slug, plugin,
-// body).
-// Any difference, a stat error other than ENOENT, or a throwing plugin
-// provider takes the full load. So an edit that completed before a call began
-// governs that call, and an unchanged set costs one stat batch and no read.
+// against a stat fingerprint of every file it was read from, and compares the
+// plugin records, so an edit that completed before the call began governs it.
 //
 // ORDER. A full load stats the directory before listing it and every file
 // before the loader reads it, so a change racing the load moves a field the
 // next call compares.
 //
 // RACY ENTRIES. A filesystem timestamp is coarse (one kernel tick, or up to
-// 2 s on FAT), so a same-size rewrite inside one granule can leave every
-// field equal. A fingerprint any of whose times falls within RACY_WINDOW_MS of
-// the moment it was taken is therefore never trusted: the next call reloads.
+// 2 s on FAT), so a same-size rewrite inside one granule can leave every field
+// equal. Hence a fingerprint with a time inside RACY_WINDOW_MS of the moment it
+// was taken is never trusted.
 //
 // COALESCING. A call joins a revalidation only if that one started after the
-// call arrived; otherwise it waits for the next. At most one runs and one is
-// queued, so the cost is bounded independent of the call rate and joining
-// never serves a pre-edit answer.
+// call arrived, so joining never serves a pre-edit answer.
 //
-// TIME BOX. A revalidation that has not settled after
-// DEFINITIONS_REVALIDATE_TIMEOUT_MS (an fs op that never returns) is abandoned:
-// its waiters reject, and the next call starts a fresh one instead of queuing
-// behind it for the life of the process. The box is strictly longer than the
-// http hook timeout (HOOK_HTTP_TIMEOUT_S, src/settings.ts — not imported:
-// settings.ts reaches this module through toolResultNudges.ts), so it fires
-// only after the CLI has stopped waiting on that check.
+// TIME BOX. It frees callers from an fs op that never returns.
+// DEFINITIONS_REVALIDATE_TIMEOUT_MS must stay strictly longer than
+// HOOK_HTTP_TIMEOUT_S (src/settings.ts), so it fires only after the CLI has
+// stopped waiting on that check. That constant is not imported: settings.ts
+// reaches this module through toolResultNudges.ts.
 
 export const RACY_WINDOW_MS = 2000;
 export const DEFINITIONS_REVALIDATE_TIMEOUT_MS = 690_000;
@@ -1111,12 +1083,7 @@ export async function listPlaybooks() {
 // cause is NOT asserted: the reason builders see only the loaded map, which
 // cannot tell a disabled plugin from an unavailable plugin host, an invalid
 // body, or a plugin whose whole manifest is invalid (a missing playbook file, a
-// bad role binding — enabled still, but dropped from contributors). The text
-// routes the reader to list_playbooks' errors for an unavailable host (a
-// `plugins` entry) and an invalid body (an entry under the id). A disabled
-// plugin and an invalid manifest both show there only as absence; the text
-// names both, sending the manifest case to the plugin's Settings → Plugins row,
-// where its errors live and re-enabling is refused.
+// bad role binding — enabled still, but dropped from contributors).
 export function missingPlaybookCause(id: string): string {
   const plugin = pluginIdOfPlaybook(id);
   if (plugin === null) return 'its definition was removed or renamed';
@@ -1280,17 +1247,15 @@ function decideSpawn(
   }
   const noMoves: LegalMoves = { playbook: null, stage: null, transitions: [] };
 
-  // A RESUME OF A TRACKED WORKER IS NOT A SPAWN. The binding is already on the
-  // session record, so it is read from there rather than demanded again — which
-  // is what makes the bare spawn_instance({resume}) the SESSION_NOT_LIVE refusal
-  // names actually work. A `resume` naming no tracked worker falls through to the
-  // run-root logic below, so adopting a loose session by naming playbook + stage
-  // is unchanged.
-  // THE HANDLE, not necessarily the string create() will be handed: `bySession`
-  // is keyed by public id, and the transport leaves an exact SEGMENT id in
-  // `args.resume` untouched so the resume opens the transcript it names (see
-  // DecideInput.resumeHandle). Every id this function prints or looks up is the
-  // handle — a segment's first 8 chars would read like a public id and be none.
+  // A RESUME OF A TRACKED WORKER IS NOT A SPAWN. Its binding is already on the
+  // session record, so it is not demanded again, which is what lets the bare
+  // spawn_instance({resume}) that the SESSION_NOT_LIVE refusal names work. A
+  // `resume` naming no tracked worker falls through to the logic below, so a
+  // loose session is adopted by naming playbook + stage.
+  // Every id this function looks up or prints for a resume is the public HANDLE,
+  // which `args.resume` need not be (see DecideInput.resumeHandle): `bySession` is
+  // keyed by public id, and a segment's first 8 chars would read like a public id
+  // and be none.
   const resumeId = resumeHandle || (typeof args.resume === 'string' ? args.resume : '');
   const recorded = resumeId ? projection.bySession.get(resumeId) : undefined;
   if (recorded) return decideResume({ args, resumeId, recorded, playbooks });
@@ -1398,33 +1363,20 @@ function decideSpawn(
 
 // spawn_instance({resume}) where the resumed session IS playbook-tracked.
 //
-// A RESUME IS NOT A STAGE ENTRY — one principle, and it decides every check at
-// once: no spawnability, no `needs`, no capacity count. The worker is already
-// bound to this stage and already belongs to this run; it is coming back to where
-// it was, not arriving. One of those follows necessarily rather than as a
-// preference: spawnability — a worker that transitioned into a transition-only
-// stage (say solo's `implement`) and then died must still be resumable, and
-// isSpawnable is false for exactly those stages.
+// A RESUME IS NOT A STAGE ENTRY: no spawnability, no `needs`, no capacity
+// count, because the worker is returning to the stage and run it is already
+// bound to. A spawnability check would strand a worker that transitioned into a
+// transition-only stage (say solo's `implement`) and then died.
 //
-// `pin` SPLITS, and it is the one check a resume does not skip wholesale:
-//   • SPAWN-SHAPE keys (SPAWN_SHAPE_PINS, above applyPin) are dropped. relay's
-//     `plan` pins createWorktree, and injecting it would hand a resumed session a
-//     brand-new worktree — a cwd that by construction holds none of its history.
-//     `title` is dropped too: it names the session at birth and must not undo a rename.
-//   • POLICY keys — `mode`, above all — still apply, filled or refused exactly as
-//     on a spawn. Skipping them would be a WIDENING, not a simplification: with
-//     no pinned mode and none supplied, _doCreateResolved falls back to
-//     effectiveResumeMode(null) = DEFAULT_RESUME_MODE, i.e. bypassPermissions
-//     (src/sessionModes.ts) — inside a stage that asked for something narrower.
-//     A resume never grants; it re-asserts what the stage declared.
-// So `patchedArgs` is the caller's own `args` object whenever the policy
-// remainder is empty, which is the common case.
+// `pin` SPLITS. SPAWN_SHAPE_PINS are dropped; every other key is POLICY and is
+// filled or refused exactly as on a spawn. Skipping those would WIDEN: with no
+// `mode` pinned or supplied, a resume takes its recorded mode, else
+// DEFAULT_RESUME_MODE (bypassPermissions, src/sessionModes.ts), inside a stage
+// that asked for something narrower.
 //
-// The binding therefore comes off the record, and a supplied one is checked
-// against it rather than applied: MATCH-OR-REFUSE, the same rule (and the same
-// PLAYBOOK_MISMATCH code) a non-root spawn already uses for an inherited playbook
-// — "omit it, or name the recorded one". `playbook` and `stage` are checked
-// INDEPENDENTLY: a matching playbook with a differing stage is still a conflict.
+// A supplied `playbook`/`stage` is checked against the record, never applied:
+// MATCH-OR-REFUSE, each checked INDEPENDENTLY, as a non-root spawn treats an
+// inherited playbook.
 function decideResume(
   { args, resumeId, recorded, playbooks }:
   { args: Record<string, unknown>; resumeId: string; recorded: WorkerState; playbooks: Map<string, Playbook> },
@@ -1570,14 +1522,11 @@ function decideTargeted(
   return applyPin({ stage: resulting, stageName: resultingName, playbook, toolName, args, move });
 }
 
-// `needs` — WORKER PROVENANCE (not argument values; that is `pin`). The
-// caller passes {stage: sessionId}; each named worker must be in the run, must
-// have passed through the anchor stage, and must satisfy the entry's `liveness`
-// and `position`.
+// `needs` is WORKER PROVENANCE; argument values are `pin`'s.
 //
 // LIVENESS IS CHECKED BEFORE POSITION, deliberately: a worker that is both gone
-// and moved on should report the gone-ness, which is the more actionable fact
-// and the one that subsumes the other. A test pins the order.
+// and moved on should report the gone-ness, which is the more actionable fact.
+// A test pins the order.
 // The prose form of one entry, for the "you did not pass it" refusal. The
 // strict default renders as plainly as it reads in the definition.
 function describeNeed(need: NeedsEntry): string {
@@ -1700,22 +1649,18 @@ function checkNeedEntry(
   return null;
 }
 
-// The FORWARD SOURCE — send_prompt's second subject. A forward READS that
-// worker's recent output (selectRecentMessages, src/mcp/handlers.ts), so the
-// source is checked for `get_recent_messages` against ITS OWN current stage.
-// PERMISSION ONLY: `stage`/`provenance` on this call belong to the TARGET, so
-// running the target's move against the source would refuse relay's own
-// implement<-plan forward as a TRANSITION_ILLEGAL plan -> implement.
+// The FORWARD SOURCE is send_prompt's second subject. A forward READS that
+// worker's recent output, so the source is checked for `get_recent_messages`
+// against ITS OWN current stage. PERMISSION ONLY: `stage`/`provenance` on this
+// call belong to the TARGET, so running the target's move against the source
+// would refuse relay's own implement<-plan forward as a TRANSITION_ILLEGAL
+// plan -> implement. No `pin` either: a forward makes no get_recent_messages
+// call to constrain.
 //
-// Only the deny/allow axis is read. A `pin` names argument values of a CALL,
-// and a forward makes no get_recent_messages call to constrain.
+// Run membership is deliberately NOT checked (docs/protocol/playbooks.md →
+// Known limitations).
 //
-// Run membership is deliberately NOT checked — see protocol/playbooks.md's known
-// limitations. freeform declares no `needs`, so its workers are each their own
-// run root and a same-run rule would refuse the fan-out that stage invites.
-//
-// `legalMoves` is the TARGET's: it answers "where can the worker you are
-// driving go", and edges out of the source's stage are noise.
+// `legalMoves` is the TARGET's: where the worker you are driving can go.
 function checkForwardSource(
   { args, projection, playbooks, subject }:
   { args: Record<string, unknown>; projection: Projection; playbooks: Map<string, Playbook>;
@@ -1748,22 +1693,16 @@ function checkForwardSource(
     legalMovesFrom(targetPlaybook, subject?.stage ?? null));
 }
 
-// The pinned args a RESUME drops: every one describes how to CREATE a process
-// (or, for `title`, how to name the session at its creation), and a resume's
-// subject already exists. `createWorktree` is the damaging one —
-// injecting it hands a resumed session a brand-new worktree, at a cwd that by
-// construction holds none of its history — and `model` is merely moot, since
-// the session record (else the jsonl) recovers it. `backend` goes with `model`:
-// it only picks among the backends serving a named model id, so injected alone
-// it gets the resume refused BAD_MODEL, and the session record already holds
-// the pair. `title` names the session at birth; the resumed session already has
-// its name, which the worker or the human may have changed since, so re-applying
-// the pin would overwrite that rename. A title is not policy, so skipping it
-// widens nothing.
+// The pinned args a RESUME drops: each describes how to CREATE a process (or,
+// for `title`, names the session at birth), and a resume's subject already
+// exists. Injecting `createWorktree` hands the session a brand-new worktree, at
+// a cwd that holds none of its history. `model` is merely moot, since the
+// session record (else the jsonl) recovers it; `backend` goes with it, because
+// injected alone it gets the resume refused BAD_MODEL. Re-applying `title`
+// would overwrite a later rename.
 //
-// ENUMERATING WHAT TO STRIP, not what to keep, is the fail-safe direction: a
-// future pinned key stays enforced by default rather than being silently
-// dropped. Everything not listed is POLICY and still applies — see decideResume.
+// Listing what to STRIP, not what to keep, is the fail-safe direction: a new
+// pinned key stays enforced by default.
 const SPAWN_SHAPE_PINS: ReadonlySet<string> = new Set(['createWorktree', 'baseWorktree', 'name', 'model', 'backend', 'title']);
 
 // `pin` — ARGUMENT VALUES (not worker provenance; that is `needs`). Omitted
@@ -1804,16 +1743,10 @@ function refuse(code: RefusalCode, reason: string, legalMoves: LegalMoves): Deci
   return { ok: false, code, reason, legalMoves };
 }
 
-// Every playbook with the stages it can actually be entered at, e.g.
-// "solo (enter at: plan), freeform (enter at: freeform)".
-//
-// Under `enforce` a conductor's FIRST spawn is refused unless it already names a
-// playbook — and it has no way to know one without asking. Naming
-// the entry stages here, not just the playbook ids, is what makes that refusal
-// recoverable in one round-trip instead of two (name, then stage). `legalMoves`
-// cannot carry this: it describes edges out of ONE known stage, and there is no
-// stage yet. Spawnable-only, since a transition-only entry stage would be a dead
-// end (isSpawnable is the same predicate the spawn check below uses).
+// Every playbook with the stages it can be entered at, e.g.
+// "solo (enter at: plan), freeform (enter at: freeform)". A refusal for a
+// missing `playbook` has no stage, so `legalMoves` cannot carry this; naming the
+// entry stages here makes it recoverable in one round-trip instead of two.
 function knownPlaybooksHint(playbooks: Map<string, Playbook>): string {
   const ids = [...playbooks.keys()].sort();
   if (ids.length === 0) return '(none)';

@@ -1,13 +1,10 @@
 // The statusCode-bearing Error the REST and MCP surfaces consume.
 //
-// `err.statusCode` is what the express error handler (src/routes/errors.ts) reads to pick
-// a response code, and what `codeForStatus` (src/toolContent.ts) maps to a JSON-RPC
-// code. `extra` merges arbitrary fields onto the error for handlers that render
-// more than a message — the plugin routes attach `{ status, tail, retryAfter }`
-// so a 503 body can explain a crashed/backed-off child.
-//
-// One home for the construction; every module that needs it imports from here
-// rather than declaring its own copy.
+// The express error handler (src/routes/errors.ts) picks the response code from
+// `err.statusCode`, and `codeForStatus` (src/toolContent.ts) maps it to an MCP
+// result's `code`. `extra` merges further fields onto the error for handlers
+// that render more than a message, as src/plugins/proxy.ts does for a crashed or
+// backed-off plugin. Construct it here rather than declaring a local copy.
 export function httpError(
   statusCode: number,
   message: string,
