@@ -9,8 +9,9 @@
 //   * `/proc/<pid>/ns/mnt`, compared against the `nsMntId` the bootstrap
 //     recorded. It sees processes no record names.
 //   * `CC_FUSE_INSTANCE_ID` / `CC_FUSE_RUNDIR` in `/proc/<pid>/environ`,
-//     inherited by everything the bootstrap starts. This is the only handle
-//     left when a record is gone or was never written.
+//     inherited by everything the bootstrap starts, but absent from the
+//     bootstrap shell itself until it execs. This is the only handle left when
+//     a record is gone or was never written.
 // Never match on comm, cmdline, or any name or pattern: a needle like
 // `sleep infinity` reaches processes far beyond this run directory.
 //
