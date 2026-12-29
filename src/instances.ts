@@ -2837,8 +2837,8 @@ export class Instance extends EventEmitter implements InstanceLike {
         // cross-turn comparison. A turn with no requests leaves P unchanged.
         if (this._turnLastReqPrefix !== null) this._prevTurnPrefix = this._turnLastReqPrefix;
         this.lastResponseAt = Date.now();
-        // The turn whose end fires a renewal's `/clear`, and that `/clear`'s own
-        // turn, hand their origin to the next turn of the renewal.
+        // The last turn to end before a renewal's `/clear`, and that `/clear`'s
+        // own turn, hand their origin to the next turn of the renewal.
         if (this.transition.renewing) this._renewalNudgeChain = this._turnNudgeChain;
         this._lastTurnEndNudgeChain = this._turnNudgeChain;
         // A turn a commanded stop interrupted is not a turn finishing, and a
@@ -4103,7 +4103,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this._idleHub = new IdleSubscriptionHub(this);
     this._overageResume = new OverageResumeController(this);
     // Managed session renewal (`renew_session` MCP tool): drives a server-side
-    // `/clear` at the caller's turn_end and reseeds the rotated session with a
+    // `/clear` on the caller and reseeds the rotated session with a
     // handoff summary. Keyed by instanceId so it tracks the caller across the
     // backing-id rotation `/clear` performs. See src/sessionRenew.ts.
     this._sessionRenew = new SessionRenewController(this);
@@ -4190,7 +4190,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   ownedWakeTargetsOf(instanceId: string): string[] { return this._idleHub.ownedWakeTargetsOf(instanceId); }
 
   // Managed session renewal — see src/sessionRenew.ts. Arm a `/clear`+reseed
-  // on the given instance; the controller picks the turn boundary it fires at.
+  // on the given instance; the controller decides when it fires.
   // No sessionId-rotation bookkeeping is needed: the idle-wake graph and
   // overage timers are keyed by the stable instanceId, which `/clear` preserves.
   armSessionRenew(instanceId: string, opts: RenewalOpts): { armed: true; rearmed: boolean } { return this._sessionRenew.arm(instanceId, opts); }
