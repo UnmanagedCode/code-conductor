@@ -4,7 +4,7 @@
 // transcript (src/awaitingUserTranscript.ts). Both classify user turns with ONE
 // function, classifyUserTurn, so a session's value is the same before and after
 // a restart. The state is STICKY: the most recent ask with no REAL user message
-// after it (rules: reduceAsk).
+// after it, except that a text ask never replaces a pending ask (reduceAsk).
 //
 // Known limit: an MCP send into a non-worker that names no plugin is
 // byte-identical to the user's own and so reads as real. Workers never carry

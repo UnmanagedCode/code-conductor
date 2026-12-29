@@ -5,7 +5,8 @@
 // src/sessionCleanup.ts.
 //
 // Keeps a record whenever it cannot be sure:
-//   - a restore or a Continue is about to reach it (protectedIds);
+//   - a restore or a Continue is about to reach it (protectedIds), whether by
+//     its public id or by any segment id;
 //   - any segment id fails isSessionId, or the transcript scan throws;
 //   - its newest segment is younger than CLEANUP_GRACE_MS: mintPublicId writes
 //     the record before the CLI writes its jsonl, and during a hot restart the
