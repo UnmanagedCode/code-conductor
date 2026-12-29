@@ -87,7 +87,7 @@ describe('workers panel', () => {
     mount([
       worker('w-wake', { displayStatus: 'idle', awaitingWake: true }),
       worker('w-jobwait', { displayStatus: 'idle', waitingOnJob: true }),
-      worker('w-run', { displayStatus: 'idle', awaitingWake: true, backgroundRuns: [{ runId: 'run-1', title: 'Nightly digest', startedAt: 1, timeoutMs: 60_000, state: 'running' }] }),
+      worker('w-program', { displayStatus: 'idle', awaitingWake: true, backgroundRuns: [{ runId: 'run-1', title: 'Nightly digest', startedAt: 1, timeoutMs: 60_000, state: 'running' }] }),
       worker('w-plain', { displayStatus: 'idle' }),
       worker('w-turn', { displayStatus: 'turn', awaitingWake: true }),
       worker('w-runjob', { displayStatus: 'running', waitingOnJob: true }),
@@ -96,8 +96,8 @@ describe('workers panel', () => {
     expect(hint(/job w-wake/)).toBeTruthy();
     expect(hint(/job w-jobwait/)).toBeTruthy();
     expect(hint(/job w-wake/)).not.toBe(hint(/job w-jobwait/));
-    expect(hint(/job w-run/)).toBeTruthy();
-    expect(hint(/job w-run/)).not.toBe(hint(/job w-wake/));
+    expect(hint(/job w-program/)).toBeTruthy();
+    expect(hint(/job w-program/)).not.toBe(hint(/job w-wake/));
     expect(hint(/job w-plain/)).toBeNull();
     expect(hint(/job w-turn/)).toBeNull();
     expect(hint(/job w-runjob/)).toBeNull();
