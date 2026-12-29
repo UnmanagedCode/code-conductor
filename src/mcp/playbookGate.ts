@@ -7,8 +7,9 @@
 // handler has run, so check() decides and commit()/fail() record what ran.
 //
 // EXACTLY ONE `call` row per governed call that is refused (either level, any
-// tool), and per governed interaction call or spawn_instance that runs. A
-// governed read-only call that is not refused writes nothing.
+// tool), and per spawn_instance, or governed interaction call that names a
+// worker, that runs. A governed read-only call that is not refused writes
+// nothing.
 //
 // SCOPE. check() applies policy only when the caller is the conductor
 // (isConductorInstance), and only to tools in the derived governable set.
@@ -19,13 +20,15 @@
 // spawn is bound under either level, while an illegal one under `warn` proceeds
 // with only the refusal recorded and no binding, leaving that worker untracked.
 //
-// THE SECOND SCOPE: a bound worker's OWN calls (`checkWorkerTool`). The
-// PreToolUse hook's worker-tools entry (src/settings.ts) asks it on every tool
-// call of every session. A move or a definition edit governs the next call. A
-// match writes one `refused` row by the worker at either level. It FAILS OPEN —
-// passes and warns — when the binding's playbook or stage is no longer loaded or
-// the log cannot be loaded: failing closed would deny every tool on every
-// session until restart, since the memoised load stays rejected.
+// THE SECOND SCOPE: a bound worker's OWN calls, against its stage's
+// `workerTools` (`checkWorkerTool`). The PreToolUse hook's worker-tools entry
+// (src/settings.ts) asks it on every tool call of every session. A move or a
+// definition edit governs the next call. A call the stage denies writes one
+// `refused` row by the worker at either level; which level applies is in
+// docs/protocol/playbooks.md → Worker tools, "Level". It FAILS OPEN — passes and
+// warns — when the binding's playbook or stage is no longer loaded or the log
+// cannot be loaded: failing closed would deny every tool on every session until
+// restart, since the memoised load stays rejected.
 
 import {
   decide, loadToolIndex, loadInteractionTools, loadPlaybooks, normalizeToolName,

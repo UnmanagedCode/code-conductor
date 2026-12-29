@@ -293,7 +293,8 @@ interface ToolCall {
 
 // One tools/call, up to (not including) the response: how it ended, in a
 // format-neutral shape both serializers (and the REST alias) read.
-//   - fault:    refused before anything ran, over the call itself (`code`);
+//   - fault:    refused before anything ran because the tool is not available
+//               to this call, or its arguments fail the inputSchema (`code`);
 //   - refused:  refused before the handler, as a soft refusal (prefix
 //               ambiguity, playbook policy);
 //   - result:   the handler's own return, a soft refusal ({ok:false}) included;
@@ -411,9 +412,10 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
     if (ref?.sessionId) args = { ...args, forward: { ...args.forward, sessionId: ref.sessionId } };
   }
   // `resume` (spawn_instance) is a worker handle too, under another name. Unlike
-  // the sites above, only a PREFIX is rewritten, and the public id the policy
-  // gate needs travels BESIDE the arg (`resumeHandle`). See
-  // InstanceManager.resolveResumeRef before changing this.
+  // the sites above, an exact SEGMENT id is not rewritten to the public id:
+  // create() opens the segment it is named, while the public id would resume the
+  // session's newest transcript. The public id the policy gate needs travels
+  // BESIDE the arg (`resumeHandle`). See InstanceManager.resolveResumeRef.
   let resumeHandle: string | undefined;
   if (ctx.instances?.resolveResumeRef
       && hasSchemaProperty(tool.inputSchema, 'resume')

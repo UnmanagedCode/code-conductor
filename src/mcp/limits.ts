@@ -1,11 +1,11 @@
-// Every cap an MCP result is cut at, per output format — the one home for them.
-// Context caps apply to the `text` format only; `json` has SAFETY ceilings
-// alone, and each one flags what it cut (docs/mcp-applications.md → JSON-format
-// ceilings).
+// Every MCP result cap that differs by output format is set here: add one as a
+// `FormatLimits` field, never in a handler. Of these, the context caps are for
+// the `text` format alone; `json` gets only SAFETY ceilings, and each one flags
+// what it cut (docs/mcp-applications.md → JSON-format ceilings).
 //
 // A handler with a cap reads it from `ctx.limits`; a `null` limit means no cut.
-// Caps that bound stored data or input are the same in both formats and stay in
-// their own modules.
+// A cap that is the same in both formats, on a result, stored data or input,
+// stays in its own module.
 
 import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET, type McpFormat } from '../toolContent.ts';
 import { MSG_TEXT_CAP, TOOL_ARG_VALUE_CAP } from './messageReconstruction.ts';
