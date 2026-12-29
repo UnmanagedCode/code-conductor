@@ -45,9 +45,12 @@ const WORKTREE_META_FILENAME = 'worktree.json';
 //
 // THE STORED FIELDS BELOW ARE NOT DECORATIVE. `worktreePath` and `parentPath`
 // are read back as stored, the latter driving removal and the whole merge
-// lifecycle. `baseWorktree` is matched LITERALLY in `listDependentWorktrees`,
-// where a reference that matches nothing yields an EMPTY dependents list rather
-// than an error, so a stale one silently stops a guard firing.
+// lifecycle. Not every reader does so: some derive the cwd through
+// `worktreePathFor` and never see a changed `worktreePath` (for one, see
+// `registeredPlaces`, src/systems/transcriptKey.ts). `baseWorktree` is matched
+// LITERALLY in `listDependentWorktrees`, where a reference that matches nothing
+// yields an EMPTY dependents list rather than an error, so a stale one silently
+// stops a guard firing.
 export type { WorktreeMeta } from '../shared/wireRows.ts';
 
 function baseStoreDir(project: string, worktreeName: string | null): string {
@@ -100,8 +103,10 @@ interface GitResult {
   code: number;
 }
 
-// Git is DERIVED from the `exec` primitive: it is not a system operation of its
-// own, so a provider never implements it.
+// In this file, run git through `runGit`: it adds the output fence and the
+// refusals that keep "git never answered" from reading as git's answer. Git is
+// DERIVED from the `exec` primitive: it is not a system operation of its own, so
+// a provider never implements it.
 //
 // `-C <cwd>` is kept alongside the exec cwd: it anchors git to the repo even
 // if a provider normalises the working directory, and it makes the argv
@@ -1656,8 +1661,8 @@ async function cascadePreDeleteHook(system: System, meta: WorktreeMeta): Promise
 // "COULD NOT ASK" IS NOT "NOTHING TO PROTECT". `system.stat` answers absence
 // with `null` and throws only on a real fault, and `isGitRepo` throws a system
 // refusal when git could not be spawned or never answered. Reading either throw
-// as `false` would drop the registration with the dirty and dependents guards
-// skipped. So a fault PROPAGATES and the cascade refuses.
+// as `false` would drop the registration with the dirty check skipped. So a
+// fault PROPAGATES and the cascade refuses.
 async function checkoutIsProtectable(system: System, wt: WorktreeMeta): Promise<boolean> {
   if ((await system.stat(wt.worktreePath))?.kind !== 'dir') return false;
   return isGitRepo(system, wt.parentPath);
