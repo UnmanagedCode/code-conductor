@@ -50,7 +50,8 @@ import type {
 // timeout; this only stops a WEDGED provider from turning a bounded command
 // into an unbounded wait.
 //
-// EXPORTED so a test computes the abandon bound instead of restating it.
+// EXPORTED so src/projectFacts.ts and the tests compute their bounds from it
+// instead of restating it.
 export const EXEC_TIMEOUT_SLACK_MS = 5_000;
 
 // THE CEILING ON EVERY OPERATION THE CALLER DID NOT BOUND ITSELF. A provider
@@ -209,8 +210,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   // What this target says about how much of its filesystem cc mirrors. MEMOISED
   // per connection generation (see #probedAgainst), so a provider restart
   // re-asks. DELIBERATELY NOT FOLDED INTO assertRemoteKnown, at the cost of a
-  // second round trip: without the capability that one refuses and this one
-  // shrugs.
+  // second round trip: each tests its own capability, and when it is absent that
+  // one refuses and this one shrugs.
   async mirror(): Promise<MirrorAdvertisement> {
     const hs = await this.#conn.ensureUp();
     // THE GATE. A provider that never heard of this frame gets `false` from
@@ -585,9 +586,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   async #request<T>(
     prefix: string,
     open: (id: string) => ClientFrame,
-    // `fail` refuses on a frame other than an `error` frame, which #request answers
-    // itself (a payload past the consumer's own fence, say). Both go through
-    // `done()`, so the id is closed exactly once.
+    // `fail` refuses on a frame other than an `error` frame: a payload past the
+    // consumer's own fence, say. #request answers an `error` frame itself. Both go
+    // through `done()`, so the id is closed exactly once.
     onFrame: (id: string, f: AnyFrame, resolve: (v: T) => void, fail: (e: Error) => void) => void,
     afterOpen?: (id: string) => void,
   ): Promise<T> {

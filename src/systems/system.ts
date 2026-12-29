@@ -158,14 +158,15 @@ export interface ExecResult {
   outputOverflowed?: true;
   // How long cc waited, in ms, before giving up on a provider that never
   // reported the command's exit; its presence is that fact. Only
-  // ProviderSystem's abandon timer sets it. A message must name this wait, not
-  // the deadline: `timedOut` alone also covers a timeout the provider reported,
-  // at the caller's own deadline.
+  // ProviderSystem's abandon timer sets it. When it is set, the number a worker
+  // is told must be this one, not the deadline: `timedOut` alone also covers a
+  // timeout the provider reported, at the caller's own deadline.
   abandonedAfterMs?: number;
   // The retained output as raw bytes — present exactly when the caller asked
   // for `encoding: 'buffer'` (empty Buffers on a command that never started),
-  // absent otherwise. The same caps and fence apply as to the strings. A
-  // spawn-error message still lands in `stderr`, never in these.
+  // absent otherwise. `headCapBytes` and the fence apply as to the strings
+  // (`cap` is refused in this mode). A spawn-error message still lands in
+  // `stderr`, never in these.
   stdoutBytes?: Buffer;
   stderrBytes?: Buffer;
 }
