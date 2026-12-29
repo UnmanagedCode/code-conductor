@@ -1,15 +1,9 @@
-// Piper text-to-speech for the conversation's "🔊 speak" affordance. The
-// inverse of transcribe.ts: takes assistant text and produces audio. Piper's
-// PiperVoice.synthesize() yields one AudioChunk per sentence, so we synthesize
-// *streaming* — a small Python helper (bin/piper-synth.py) loads the voice once
-// and writes one self-contained WAV per sentence to stdout, length-prefixed,
-// flushing as each sentence is ready (first sentence in ~0.3s). synthesize()
-// returns that child process so the route can pipe stdout straight to the
-// HTTP response without buffering the whole paragraph.
+// Piper text-to-speech for the conversation's "🔊 speak" affordance, the
+// inverse of transcribe.ts. It synthesizes *streaming*, one WAV per sentence,
+// through bin/piper-synth.py (which documents the wire format), so the route
+// can send audio before the whole paragraph is ready.
 //
-// Feature is gated on the presence of the piper venv python + the active
-// voice's .onnx and .onnx.json (env vars override the defaults under
-// <orchStoreRoot>/piper/). If anything is missing, /api/tts/status reports
+// The feature is gated on isAvailable(): without it /api/tts/status reports
 // unavailable and the frontend hides the speak button.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';

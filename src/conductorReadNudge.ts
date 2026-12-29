@@ -1,15 +1,12 @@
 // The conductor read nudge: a conductor-only PreToolUse hook that counts the
 // conductor's own project_read/project_bash calls since its last delegation and,
-// when the run reaches a threshold, hands the model one short in-band reminder
-// pointing at the role doc's "does this read change a gate decision I own?"
-// rule. It never denies or alters a call.
+// when the run reaches a threshold, hands the model one short in-band reminder.
+// It never denies or alters a call.
 //
-// The single source for everything the nudge is made of: the tool lists, the
-// settings matcher, the thresholds and the wording. Wired by src/settings.ts
-// (the hook entry), src/hookBroker.ts (the answer) and src/instances.ts (the
-// per-instance counter + its reset at every exit from `turn`). The user sees
-// the nudge as an ordinary hook context (src/hookContext.ts), live and on
-// replay.
+// The single source for what the nudge is made of. Wired by src/settings.ts,
+// src/hookBroker.ts and src/instances.ts (which also resets the counter at
+// every exit from `turn`). The user sees the nudge as an ordinary hook context
+// (src/hookContext.ts), live and on replay.
 
 import { TOOL_NAME_PREFIX } from './playbooks.ts';
 

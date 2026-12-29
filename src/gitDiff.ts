@@ -1,12 +1,8 @@
 // Owns the REST diff surface for all three git-history views (worktree
-// review, single-commit diff, uncommitted working tree). Each surface has a
-// summary endpoint (per-file numstat/name-status, no cap — safe for any
-// change size) and a per-file endpoint (full hunks for one path, fetched
-// lazily by web/src/features/views/ReviewView.tsx when a card is expanded).
+// review, single-commit diff, uncommitted working tree). Each has a summary
+// endpoint (per-file numstat/name-status, no cap — safe for any change size)
+// and a per-file endpoint (one path's hunks, fetched lazily).
 //
-// The MCP project_diff handler (src/mcp/handlers.ts) shares DIFF_BYTE_CAP,
-// assertValidBaseRef, parseNumstat and parseNameStatus with this module —
-// that sharing is import-path only; project_diff's own behavior is untouched.
 // src/mcp/diffPaging.ts parses the same `diff --git ` / `@@ ` headers
 // independently; the two stay separate deliberately — the overlap is two
 // header tests, and diffPaging.ts is dependency-free by design.

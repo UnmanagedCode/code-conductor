@@ -1,16 +1,13 @@
-// The boot half of carrying sessions across a stop, in the order server.ts
-// runs it (startHolding):
+// The boot half of carrying sessions across a stop; server.ts (startHolding)
+// runs it in two steps:
 //
-//   1. prepareResumeBoot — before any instance exists, in every mode: terminate
-//      the CLIs the previous process left running (reapOrphanedClis), so no
-//      resumed session ever shares its transcript with its old self.
-//   2. (cleanupSessionsWithoutTranscripts and createServer run here.)
-//   3. startResumeLifecycle — once the port is bound, interactive mode only:
-//      take the restore source (consuming the manifest and the running record),
-//      start the running recorder, drop a pending notice whenever its session
-//      starts a turn, and restore the sessions (fire-and-forget). A headless run
-//      skips it, so it never consumes or kills the interactive server's
-//      sessions: both files wait for the next interactive boot.
+//   - prepareResumeBoot reaps the CLIs the previous process left running, in
+//     every mode and before any instance exists, so no resumed session ever
+//     shares its transcript with its old self.
+//   - startResumeLifecycle runs once the port is bound, in interactive mode
+//     only. A headless run skips it, so it never consumes or kills the
+//     interactive server's sessions: the resume manifest and the running record
+//     wait for the next interactive boot.
 
 import type { Platform } from './platform/index.ts';
 import { reapOrphanedClis } from './runningRecord.ts';

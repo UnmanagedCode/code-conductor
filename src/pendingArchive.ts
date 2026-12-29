@@ -1,15 +1,11 @@
-// The boot sweep of `<orchStoreRoot>/pending-archive.json`: a list of normal
-// sessions to archive (jsonl kept, subagents dir deleted, segment retired), then
-// the file is unlinked. Idempotent and crash-safe. cc itself writes no such
-// file; a build whose restart archives normal sessions writes one on its
-// restart, and this sweep consumes it on the boot that follows.
+// The boot sweep of `<orchStoreRoot>/pending-archive.json`, a list of normal
+// sessions to archive; the file is then unlinked. Idempotent and crash-safe.
+// cc itself writes no such file; a build whose restart archives normal sessions
+// writes one on its restart, and this sweep consumes it on the boot that
+// follows.
 //
-// Entries may omit `place` — migration 0036 clears the placement of any entry
-// written before the file carried one. Those entries skip the dir cleanup and
-// only get the segment retirement.
-//
-// THE PLACEMENT, NOT A BARE CWD: `subAgentDirPath` needs the machine coordinate
-// as well, because `/root/app3` names a different directory on each remote.
+// An entry may omit `place` (migration 0036 leaves none on an entry written
+// before the file carried one). Such an entry only gets the segment retirement.
 
 import path from 'node:path';
 import { readFileSync, rmSync, existsSync } from 'node:fs';
