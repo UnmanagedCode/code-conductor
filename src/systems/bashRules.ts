@@ -7,10 +7,11 @@
 // docs/components/systems.md → src/systems/bashRules.ts.
 
 // MEASURED against claude 2.1.250: a `permissions.deny` entry like
-// `Bash(touch:*)` IS enforced under the bypass-permissions flags every cc worker
-// launches with, and rules match the POST-hook tool input. The Bash forwarder
-// rewrites EVERY command into one invocation of one script, so no `Bash(...)`
-// rule can tell two commands apart and a pattern rule silently stops applying.
+// `Bash(touch:*)` IS enforced even under `--permission-mode bypassPermissions
+// --allow-dangerously-skip-permissions`, and rules match the POST-hook tool
+// input. The Bash forwarder rewrites EVERY command into one invocation of one
+// script, so no `Bash(...)` rule can tell two commands apart and a pattern rule
+// silently stops applying.
 //
 // A REFUSAL, NOT AN ENFORCER: cc could only approximate the CLI's matcher, which
 // splits a command on `&&` and `|` and matches each part, and a matcher that
@@ -38,8 +39,9 @@ const BASH_PATTERN_RULE = /^Bash\(.*\)$/;
 // the operator's least-revocable safety decision, is enforced today, and would
 // go silently dead under redirection.
 //
-// This is the Linux path; where it does not exist the read is skipped like any
-// other absent file.
+// The Linux path is enough: only a redirected session reads it, and that needs
+// the FUSE union, which needs a Linux host (assertFuseAvailable). An absent file
+// is skipped.
 const MANAGED_POLICY_PATH = '/etc/claude-code/managed-settings.json';
 
 // Which machine a settings file lives on. The project pair are on the SYSTEM —
