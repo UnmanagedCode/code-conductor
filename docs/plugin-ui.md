@@ -166,13 +166,14 @@ What cc runs on Library **Install** and **Update**:
 |---|---|
 | **Install** (Settings → Plugins → Library) | `git clone`, then the catalog entry's `postClone`, before the plugin's first start |
 | **Update** | `git pull --ff-only`, then the entry's `postPull`, then a restart of the plugin's backend if it is running (a stopped one picks the pull up when it next starts) |
+| **Run setup again** (Settings → Plugins) | the entry's command for the failed or unfinished step, else `postPull`, else `postClone`, with no `git` step; then a restart of the backend if it is running |
 
 - **The hook is the catalog entry's command**, run through `bash -lc`, with cc's own environment, with cwd = the checkout. cc runs nothing else: no `npm install`, no `pip install`, no build.
 - **The hook inherits cc's environment**, so a variable set on the cc process (a build-mode or package-manager switch, say) changes what the hook does. A step that depends on one can be skipped or fail under a cc started differently from yours.
 - **Whatever builds the UI (and installs the backend's dependencies) happens in that hook**, so the checkout is servable by the time the plugin first starts. Built output is not tracked in git.
 - **A drop-in catalog JSON sets the hooks itself** (schema: [docs/plugins/rest.md](plugins/rest.md) → Plugin Library). A built-in entry is the authority for its own command: `DEFAULT_ENTRIES` in `src/plugins/library.ts`.
 - **The hook runs code with cc's privileges:** as cc's user with cc's environment. That is the trust the hook itself carries ([docs/plugins/rest.md](plugins/rest.md) → **`postClone`/`postPull` execution**), and it extends to whatever the command runs (lifecycle scripts, dependency install scripts). Add no dependency you would not run as cc.
-- A failed hook is a warning, not an error: the clone or pull stays. Update is the retry. A failed `postPull` skips the restart.
+- A failed hook is a warning, not an error: the clone or pull stays. Run setup again (Settings → Plugins) is the retry. A failed `postPull` skips the restart.
 - **Start anyway when the UI is not built.** The plugin can still be started after a failed or skipped build, and nothing in cc tells the user the entry file is missing. Have the backend start regardless, log the missing entry file, and keep the API and `healthPath` up.
   - **HTML entry pages** (`/`, `/index.html`, any other `.html` the plugin serves) answer a readable plain-text 503 that says to build or reinstall.
   - **Every other non-API path answers 404,** the two host URLs included, so the standalone 404 rule below holds while unbuilt.

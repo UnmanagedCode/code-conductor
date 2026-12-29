@@ -13,8 +13,8 @@ import { ApiError } from '@shared/http';
 import { json, post, errText, streamAction, capLog } from './api';
 import { notifyPluginsChanged, type PluginsChange } from './pluginsSignal';
 import {
-  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
-  type LibraryEntry, type PluginRow, type UpdateResult,
+  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hasSetup, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, restartSkippedRows, setupEntry, setupFailed, setupLine, setupWarning, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
+  type LibraryEntry, type PluginRow, type PluginSetup, type SetupResult, type UpdateResult,
 } from './pluginLogic';
 import { createStore, useStore } from '@/state/createStore';
 
@@ -49,7 +49,8 @@ type PluginsState = {
   busy: boolean;
   /** The control whose action holds the guard: a plugin row's (`id`) or Rescan (`id: null`). */
   acting: Acting | null;
-  busyEntry: { id: string; label: string } | null;
+  /** The library entry whose install, update or setup run holds the guard. */
+  busyEntry: { id: string; label: string; setup?: boolean } | null;
   updatingAll: string | null;
   restartingAll: string | null;
   /** The selected tab, the Library filter and the Installed filter; kept for the page's lifetime, never touched by a load or a reset. */
@@ -173,6 +174,31 @@ async function update(entry: LibraryEntry) {
   }
 }
 
+async function runSetup(entry: LibraryEntry) {
+  if (!claim()) return;
+  // Either tab may be showing, so progress and outcome go on both lines.
+  const show = (line: Line) => pluginsStore.set({ note: line, libNote: line });
+  pluginsStore.set((s) => ({ busyEntry: { id: entry.id, label: 'Running setup…', setup: true }, live: { ...s.live, [entry.id]: '' }, libTail: '' }));
+  show({ text: `Running setup for ${entry.name}…` });
+  try {
+    const result: SetupResult = await streamAction(`/api/plugins/library/${entry.id}/setup`, appendLive(entry.id));
+    await loadPlugins(true);
+    if (result.setup.ok) {
+      const ids = result.restarted?.ids;
+      notifyPluginsChanged(ids?.length ? { action: 'restart', ids } : undefined);
+    }
+    const w = setupWarning(entry.name, result);
+    show(w ? { error: true, text: w.text } : { text: `Setup of ${entry.name} finished` });
+    if (w?.tail) pluginsStore.set({ libTail: w.tail });
+  } catch (e) {
+    const tail = e instanceof ApiError ? e.tail : undefined;
+    show({ error: true, text: `Running setup for ${entry.name} failed: ${errText(e)}` });
+    if (tail) pluginsStore.set({ libTail: tail });
+  } finally {
+    pluginsStore.set({ busyEntry: null, busy: false });
+  }
+}
+
 async function updateAll() {
   const targets = updatableEntries(pluginsStore.get().library);
   if (!targets.length || !claim()) return;
@@ -214,6 +240,7 @@ async function updateAll() {
 
 async function restartAll() {
   const targets = restartableRows(pluginsStore.get().rows);
+  const skipped = restartSkippedRows(pluginsStore.get().rows).map((r) => r.id);
   if (!targets.length || !claim()) return;
   const outcomes: { id: string; error?: string }[] = [];
   try {
@@ -235,7 +262,9 @@ async function restartAll() {
     const okIds = outcomes.filter((o) => !o.error).map((o) => o.id);
     if (okIds.length) notifyPluginsChanged({ action: 'restart', ids: okIds });
     const failures = outcomes.filter((o) => o.error);
-    let text = `Restarted ${okIds.length} of ${targets.length} plugin${targets.length === 1 ? '' : 's'}${failures.length ? ` — ${failures.map((f) => `${f.id} failed: ${f.error}`).join('; ')}` : ''}`;
+    const notes = failures.map((f) => `${f.id} failed: ${f.error}`);
+    if (skipped.length) notes.push(`skipped, setup not complete: ${skipped.join(', ')}`);
+    let text = `Restarted ${okIds.length} of ${targets.length} plugin${targets.length === 1 ? '' : 's'}${notes.length ? ` — ${notes.join('; ')}` : ''}`;
     // The summary would otherwise cover the reload's own error on the shared Installed line.
     if (!reloaded) text += ` — ${pluginsStore.get().loaded?.text}`;
     pluginsStore.set({ note: { text, error: failures.length > 0 || !reloaded } });
@@ -276,6 +305,37 @@ function BackendLog({ id }: { id: string }) {
       {open && view && ('error' in view
         ? <Status className="mt-1" text={view.error} tone="error" />
         : view.text ? <LogBox text={view.text} className="mt-1" /> : <div className="mt-1 text-xs text-muted-foreground">No output</div>)}
+    </div>
+  );
+}
+
+// The setup labels are wider than a card in the narrowest layout, so these buttons wrap.
+const WRAPPING = 'h-auto min-h-8 max-w-full whitespace-normal';
+
+/**
+ * A setup that is not complete, with its output and the way to run it again. `entry` is null when the library has no command for the row.
+ * `running`: this page's own re-run of the project is in progress, so the loaded `setup` may be the previous run's.
+ */
+function SetupNotice({ setup, entry, running, liveText, locked }: { setup: PluginSetup; entry: LibraryEntry | null; running: boolean; liveText: string; locked: boolean }) {
+  const inProgress = running || setup.state === 'running';
+  // Only a loaded 'running' record carries the command and start time of the run under way.
+  const text = running && setup.state !== 'running' ? 'Setup is running' : setupLine(setup)!;
+  return (
+    <div className="mt-2 space-y-2 break-words [overflow-wrap:anywhere]" data-setup={inProgress ? 'running' : setup.state}>
+      {inProgress
+        ? <div className="text-xs text-muted-foreground">{text}</div>
+        : <Status text={text} tone="error" />}
+      {!inProgress && setup.tail && (
+        <details><summary className="cursor-pointer text-xs text-destructive">Setup output</summary><LogBox text={setup.tail} className="mt-1" /></details>
+      )}
+      {running && <LogBox text={liveText} className="max-h-40" />}
+      {(running || setup.state !== 'running') && (entry
+        ? (
+          <Button size="sm" className={WRAPPING} disabled={locked} onClick={() => void runSetup(entry)}>
+            {running ? <><LoaderCircleIcon className="animate-spin" /> Running setup…</> : <><RotateCwIcon /> Run setup again</>}
+          </Button>
+        )
+        : <div className="text-xs text-muted-foreground">The Plugin Library has no setup command for this plugin any more, so it can't be run from here.</div>)}
     </div>
   );
 }
@@ -353,8 +413,11 @@ export function PluginsSection() {
           {shownRows.map((row) => {
             const localOnly = Array.isArray(row.localOnly) ? row.localOnly : [];
             const contribs = contributions(row);
+            const entry = setupEntry(row, library);
+            // Matched by the running entry's project, not the row id (two rows can share one) nor `entry` (the run may be another entry's).
+            const settingUp = !!busyEntry?.setup && !!library?.some((e) => e.id === busyEntry.id && e.installedAs === row.project);
             return (
-              <div key={row.id} data-plugin={row.id} className="min-w-0 rounded-xl border px-4 py-3">
+              <div key={`${row.project}/${row.id}`} data-plugin={row.id} className="min-w-0 rounded-xl border px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <PlugIcon className="size-4 text-muted-foreground" />
                   <span className="min-w-0 font-medium break-words">{row.name}</span>
@@ -380,6 +443,9 @@ export function PluginsSection() {
                   <details className="mt-2"><summary className="cursor-pointer text-xs text-destructive">Crash output</summary><LogBox text={row.crashTail} className="mt-1" /></details>
                 )}
                 {row.hasBackend && !backendLocalOnly(row) && isUsable(row) && <BackendLog id={row.id} />}
+                {row.setup && (setupFailed(row) || row.setup.state === 'running') && (
+                  <SetupNotice setup={row.setup} entry={entry} running={settingUp} liveText={settingUp ? live[busyEntry!.id] ?? '' : ''} locked={locked} />
+                )}
                 {isUsable(row) && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     {!row.enabled ? (
@@ -481,11 +547,12 @@ export function PluginsSection() {
               <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={e.repo}>{e.repo}</div>
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
                 {busyEntry?.id === e.id ? (
-                  <Button size="sm" disabled><LoaderCircleIcon className="animate-spin" /> {busyEntry.label}</Button>
+                  <Button size="sm" className={WRAPPING} disabled><LoaderCircleIcon className="animate-spin" /> {busyEntry.label}</Button>
                 ) : e.installed ? (
                   <>
                     <span className="min-w-0 text-xs break-words text-muted-foreground">installed as {e.installedAs}{!e.updateAvailable && ' · up to date'}</span>
                     {e.updateAvailable && <Button size="sm" disabled={locked} onClick={() => void update(e)}><RefreshCwIcon /> Update</Button>}
+                    {hasSetup(e) && <Button size="sm" variant="ghost" className={cn(WRAPPING, 'text-muted-foreground')} disabled={locked} onClick={() => void runSetup(e)}>Run setup again</Button>}
                   </>
                 ) : (
                   <Button size="sm" disabled={locked} onClick={() => void install(e)}><DownloadIcon /> Install</Button>

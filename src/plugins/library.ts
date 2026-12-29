@@ -15,6 +15,7 @@ import { renameWithRetry } from '../systems/localSystem.ts';
 import { pullPastGeneratedConventions } from '../conventionsCheckout.ts';
 import { getPluginLibrarySettings } from '../appSettings.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
+import type { SetupHook, SetupRecord } from './store.ts';
 
 // Plugin Library — a catalog of installable plugins (git repo URLs) offered
 // alongside the discovered-plugins list in Settings → Plugins. An install is
@@ -275,17 +276,40 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   },
 ];
 
-// The plugin-host surface install()/update() read (see createPluginHost in
+// The plugin-host surface install()/update()/setup() read (see createPluginHost in
 // registry.ts — its PluginRow type is internal, so this is the read subset).
 interface PluginHostLike {
   rescan(): Promise<unknown>;
-  list(): Promise<Array<{ id: string | null; project: string; state: string }>>;
+  list(): Promise<Array<{ id: string | null; project: string; state: string; enabled: boolean }>>;
   enable(id: string): Promise<unknown>;
   restart(id: string): Promise<unknown>;
+  recordSetup(project: string, rec: SetupRecord | null): Promise<void>;
+  setupRecord(project: string): Promise<SetupRecord | null>;
 }
 
+type HookResult = { ran: boolean; ok: boolean; code: number; tail: string };
+
 type InstallOpts = { onChunk?: (phase: 'clone' | 'hook', text: string) => void; onValidated?: () => void };
-type InstallResult = { id: string; name: string; project: string; path: string; postClone: { ran: boolean; ok: boolean; code: number; tail: string } | null };
+type InstallResult = { id: string; name: string; project: string; path: string; postClone: HookResult | null };
+type UpdateOpts = { onChunk?: (phase: 'pull' | 'hook' | 'restart', text: string) => void; onValidated?: () => void };
+type UpdateResult = { id: string; name: string; project: string; path: string; postPull: HookResult | null; restarted: RestartOutcome | null };
+type SetupOpts = { onChunk?: (phase: 'hook' | 'restart', text: string) => void; onValidated?: () => void };
+type SetupResult = { id: string; name: string; project: string; path: string; hook: SetupHook; setup: HookResult; restarted: RestartOutcome | null };
+
+// The operations that run in a project's checkout, one per project at a time:
+// each one's refusal while it runs.
+const RUNNING_REFUSAL = {
+  install: { what: 'an install', code: 'PLUGIN_INSTALL_RUNNING' },
+  update: { what: 'an update', code: 'PLUGIN_UPDATE_RUNNING' },
+  setup: { what: 'a setup run', code: 'PLUGIN_SETUP_RUNNING' },
+} as const;
+
+// The command a re-run uses: the one that failed or never finished, else the
+// update's, else the install's. The text is always the current entry's.
+function rerunHook(entry: LibraryEntry, last: SetupRecord | null): SetupHook | null {
+  if (last && (last.result === null || last.result.code !== 0) && entry[last.hook]) return last.hook;
+  return entry.postPull ? 'postPull' : entry.postClone ? 'postClone' : null;
+}
 
 interface GitCommandResult {
   code: number;
@@ -602,7 +626,8 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     skipped: LibrarySkip[];
   }>;
   install(id: string, opts?: InstallOpts): Promise<InstallResult>;
-  update(id: string, opts?: { onChunk?: (phase: 'pull' | 'hook' | 'restart', text: string) => void; onValidated?: () => void }): Promise<{ id: string; name: string; project: string; path: string; postPull: { ran: boolean; ok: boolean; code: number; tail: string } | null; restarted: RestartOutcome | null }>;
+  update(id: string, opts?: UpdateOpts): Promise<UpdateResult>;
+  setup(id: string, opts?: SetupOpts): Promise<SetupResult>;
 } {
   const clone = _cloneImpl ?? cloneRepo;
   const pull = _pullImpl ?? pullRepo;
@@ -611,10 +636,21 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
   // Never throws — `command` unset means "nothing to run" (null). A failed
   // hook is reported, never masked and never fatal to its caller (see
   // install()/update() below): the clone/pull it follows already succeeded.
-  async function runHook(command: string | undefined, cwd: string, onChunk: (s: string) => void): Promise<{ ran: boolean; ok: boolean; code: number; tail: string } | null> {
+  async function runHook(command: string | undefined, cwd: string, onChunk: (s: string) => void): Promise<HookResult | null> {
     if (!command) return null;
     const r = await runHookImpl(command, cwd, { onChunk, platform });
     return { ran: true, ok: r.code === 0, code: r.code, tail: (r.output ?? '').slice(-4000) };
+  }
+
+  // runHook, with the start and the outcome stored for the plugin's row.
+  async function runSetup(entry: LibraryEntry, hook: SetupHook, name: string, cwd: string, onChunk: (s: string) => void): Promise<HookResult | null> {
+    const command = entry[hook];
+    if (!command) return null;
+    const rec = { entryId: entry.id, hook, command, startedAt: new Date().toISOString() };
+    await pluginHost?.recordSetup(name, { ...rec, result: null });
+    const out = await runHook(command, cwd, onChunk);
+    if (out) await pluginHost?.recordSetup(name, { ...rec, result: { at: new Date().toISOString(), code: out.code, tail: out.tail } });
+    return out;
   }
 
   async function list(): Promise<{
@@ -660,23 +696,40 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     return { entries: enriched, skipped };
   }
 
-  // Project names with an install running. By name, not entry id: two entries
+  // Project names with an operation running. By name, not entry id: two entries
   // can name one project.
-  const installing = new Set<string>();
+  const running = new Map<string, keyof typeof RUNNING_REFUSAL>();
 
-  async function install(id: string, opts: InstallOpts = {}): Promise<InstallResult> {
+  async function claimed<T>(name: string, op: keyof typeof RUNNING_REFUSAL, fn: () => Promise<T>): Promise<T> {
+    // No await between the check and the claim.
+    const held = running.get(name);
+    if (held) {
+      const { what, code } = RUNNING_REFUSAL[held];
+      throw httpError(409, `${what} of '${name}' is already running`, { code });
+    }
+    running.set(name, op);
+    try { return await fn(); }
+    finally { running.delete(name); }
+  }
+
+  async function entryFor(id: string): Promise<CatalogEntry> {
     const { entries } = await readLibraryEntries();
     const entry = entries.find(e => e.id === id);
     if (!entry) throw httpError(404, `unknown library plugin '${id}'`);
-    const { cloneUrl, name } = projectNameFor(entry);
+    return entry;
+  }
 
-    // No await between the check and the claim.
-    if (installing.has(name)) {
-      throw httpError(409, `an install of '${name}' is already running`, { code: 'PLUGIN_INSTALL_RUNNING' });
-    }
-    installing.add(name);
-    try { return await installClaimed(entry, cloneUrl, name, opts); }
-    finally { installing.delete(name); }
+  async function installedProject(name: string) {
+    let resolved: Awaited<ReturnType<typeof resolveProjectDir>> = null;
+    try { resolved = await resolveProjectDir(name); } catch { resolved = null; }
+    if (!resolved) throw httpError(404, `'${name}' is not installed`);
+    return resolved;
+  }
+
+  async function install(id: string, opts: InstallOpts = {}): Promise<InstallResult> {
+    const entry = await entryFor(id);
+    const { cloneUrl, name } = projectNameFor(entry);
+    return claimed(name, 'install', () => installClaimed(entry, cloneUrl, name, opts));
   }
 
   async function installClaimed(entry: CatalogEntry, cloneUrl: CloneUrl, name: string, { onChunk, onValidated }: InstallOpts): Promise<InstallResult> {
@@ -717,12 +770,16 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
       await cloneIntoPlace({ clone, cloneUrl, name, target, onChunk: (text) => onChunk?.('clone', text), platform });
     }
 
-    if (pluginHost) await pluginHost.rescan();
+    if (pluginHost) {
+      // An earlier install of this name may have left its outcome behind.
+      await pluginHost.recordSetup(name, null);
+      await pluginHost.rescan();
+    }
 
     // The checkout is registered and already discoverable — a postClone failure
     // is reported, not fatal, and the checkout is NOT rolled back. Retry path:
     // docs/plugins/rest.md → "`postClone`/`postPull` execution".
-    const postClone = await runHook(entry.postClone, target, (text) => onChunk?.('hook', text));
+    const postClone = await runSetup(entry, 'postClone', name, target, (text) => onChunk?.('hook', text));
 
     // A fresh install is enabled, so its conventions apply at once, whatever
     // postClone's outcome. This must stay after the hook: enable() starts a
@@ -741,15 +798,14 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     return { id: entry.id, name, project: name, path: target, postClone };
   }
 
-  async function update(id: string, { onChunk, onValidated }: { onChunk?: (phase: 'pull' | 'hook' | 'restart', text: string) => void; onValidated?: () => void } = {}): Promise<{ id: string; name: string; project: string; path: string; postPull: { ran: boolean; ok: boolean; code: number; tail: string } | null; restarted: RestartOutcome | null }> {
-    const { entries } = await readLibraryEntries();
-    const entry = entries.find(e => e.id === id);
-    if (!entry) throw httpError(404, `unknown library plugin '${id}'`);
+  async function update(id: string, opts: UpdateOpts = {}): Promise<UpdateResult> {
+    const entry = await entryFor(id);
     const { name } = projectNameFor(entry);
+    return claimed(name, 'update', () => updateClaimed(entry, name, opts));
+  }
 
-    let resolved: Awaited<ReturnType<typeof resolveProjectDir>> = null;
-    try { resolved = await resolveProjectDir(name); } catch { resolved = null; }
-    if (!resolved) throw httpError(404, `'${name}' is not installed`);
+  async function updateClaimed(entry: CatalogEntry, name: string, { onChunk, onValidated }: UpdateOpts): Promise<UpdateResult> {
+    const resolved = await installedProject(name);
     const target = resolved.path;
 
     // Past this point we're actually doing work (pull + hook) — the route
@@ -774,7 +830,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
       },
     });
 
-    const postPull = await runHook(entry.postPull, target, (text) => onChunk?.('hook', text));
+    const postPull = await runSetup(entry, 'postPull', name, target, (text) => onChunk?.('hook', text));
     // Resolve the eligible-to-restart set FIRST, before looking at postPull —
     // "nothing was running" must report the same `null` regardless of postPull,
     // and a skip claim ("your backend was left on the old code") is only true
@@ -797,8 +853,46 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
         restarted = await restartIds(pluginHost, running.ids, (t) => onChunk?.('restart', t));
       }
     }
-    return { id, name, project: name, path: target, postPull, restarted };
+    return { id: entry.id, name, project: name, path: target, postPull, restarted };
   }
 
-  return { list, install, update };
+  // Runs setup again in the installed checkout: no pull, no rescan.
+  async function setup(id: string, opts: SetupOpts = {}): Promise<SetupResult> {
+    const entry = await entryFor(id);
+    const { name } = projectNameFor(entry);
+    return claimed(name, 'setup', () => setupClaimed(entry, name, opts));
+  }
+
+  async function setupClaimed(entry: CatalogEntry, name: string, { onChunk, onValidated }: SetupOpts): Promise<SetupResult> {
+    const target = (await installedProject(name)).path;
+    const hook = rerunHook(entry, await pluginHost?.setupRecord(name) ?? null);
+    const noCommand = () => httpError(409, `library plugin '${entry.id}' has no setup command`, { code: 'PLUGIN_SETUP_NO_COMMAND' });
+    if (!hook) throw noCommand();
+    onValidated?.();
+    const out = await runSetup(entry, hook, name, target, (text) => onChunk?.('hook', text));
+    if (!out) throw noCommand();
+
+    let restarted: RestartOutcome | null = null;
+    // A failed run leaves the backend alone, as update() does.
+    if (pluginHost && out.ok) {
+      const found = await resolveRunningIds(pluginHost, name);
+      if ('error' in found) restarted = { ids: [], ok: false, error: found.error };
+      else if (found.ids.length) restarted = await restartIds(pluginHost, found.ids, (t) => onChunk?.('restart', t));
+      else {
+        // enable() starts a dynamic-tools plugin with no cached tool set once
+        // (the start its failed setup cost it) and nothing otherwise, and it
+        // clears a `failed` state, so lazy start works again.
+        try {
+          const row = (await pluginHost.list()).find(r => r.project === name && r.enabled
+            && (r.state === 'stopped' || r.state === 'crashed' || r.state === 'failed'));
+          if (row?.id) await pluginHost.enable(row.id);
+        } catch (e) {
+          onChunk?.('hook', `\n[re-enable skipped: ${errMsg(e)}]\n`);
+        }
+      }
+    }
+    return { id: entry.id, name, project: name, path: target, hook, setup: out, restarted };
+  }
+
+  return { list, install, update, setup };
 }

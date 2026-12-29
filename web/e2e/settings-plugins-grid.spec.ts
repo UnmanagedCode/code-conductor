@@ -19,12 +19,13 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
 const longRow = row(0, {
   id: 'grid-plug-long', name: LONG, project: LONG, errors: [`${LONG} ${LONG}`], conventions: [{ name: LONG, description: LONG }],
   exits: [{ pid: 1, startedAt: new Date(0).toISOString(), at: new Date(0).toISOString(), how: 'exit', code: 1, signal: null, stopRequested: false, lastAliveAt: null }],
+  setup: { entryId: 'grid-lib-long', hook: 'postPull', command: LONG, state: 'failed', startedAt: new Date(0).toISOString(), finishedAt: new Date(0).toISOString(), code: 1, tail: `${LONG} ${LONG}` },
 });
 const entry = (n: number, over: Record<string, unknown> = {}) => ({
   id: `grid-lib-${n}`, name: `Grid Lib ${n}`, description: 'A page-local library entry.', repo: `https://example.test/grid-lib-${n}`,
   installed: false, installedAs: null, updateAvailable: false, ...over,
 });
-const longEntry = entry(0, { id: 'grid-lib-long', name: LONG, repo: `https://example.test/${LONG}/${LONG}/${LONG}` });
+const longEntry = entry(0, { id: 'grid-lib-long', name: LONG, repo: `https://example.test/${LONG}/${LONG}/${LONG}`, installed: true, installedAs: LONG, updateAvailable: true, postPull: LONG });
 
 type Setup = { viewport: { width: number; height: number }; sidebar: number; column?: { width: number; full: boolean }; rows: unknown[]; entries: unknown[] };
 

@@ -409,3 +409,79 @@ test('commitReportedTools: a later successful rollback clears the rollback-failu
     assert.deepEqual(store.notices().filter(n => n.file === 'tools.json'), [], 'the notice is cleared');
   } finally { await env.restore(); }
 });
+
+// setup.json {<project>: SetupRecord} — the last setup run of each installed plugin.
+const setupFile = () => path.join(orchStoreRoot(), 'plugins', 'setup.json');
+const setupRec = (command, result = null) => ({
+  entryId: 'owned', hook: 'postClone', command, startedAt: '2026-01-01T00:00:00.000Z', result,
+});
+const setupResult = { at: '2026-01-01T00:01:00.000Z', code: 1, tail: 'boom' };
+const loadedStore = async () => {
+  const store = createPluginStore({ onRegistryChange() {} });
+  await store.load();
+  return store;
+};
+
+test('setup.json envelope: concurrent saves land in order, a fresh store loads the same, null deletes', async () => {
+  const env = await makePluginRoot();
+  try {
+    const store = await loadedStore();
+    await Promise.all(Array.from({ length: 12 }, (_, i) => store.recordSetup('proj', setupRec(`c${i}`, setupResult))));
+    await store.recordSetup('gone', setupRec('x'));
+    await store.recordSetup('gone', null);
+    assert.deepEqual(await readJson(setupFile()), { proj: setupRec('c11', setupResult) });
+    assert.deepEqual((await loadedStore()).setupRecord('proj'), setupRec('c11', setupResult));
+    assert.equal(store.setupRecord('gone'), null);
+  } finally { await env.restore(); }
+});
+
+test('a corrupt setup.json is preserved as .corrupt and reported as a notice', async () => {
+  const env = await makePluginRoot();
+  try {
+    await fs.mkdir(path.dirname(setupFile()), { recursive: true });
+    await fs.writeFile(setupFile(), '{not json');
+    const store = await loadedStore();
+    assert.equal(await fs.readFile(`${setupFile()}.corrupt`, 'utf8'), '{not json');
+    assert.equal(store.setupRecord('proj'), null);
+    assert.equal(store.notices().some(n => n.file === 'setup.json' && n.backup), true);
+  } finally { await env.restore(); }
+});
+
+test('a malformed setup.json record is dropped with a notice while the others are kept', async () => {
+  const env = await makePluginRoot();
+  try {
+    const good = setupRec('c', setupResult);
+    await fs.mkdir(path.dirname(setupFile()), { recursive: true });
+    await fs.writeFile(setupFile(), JSON.stringify({
+      good, text: 'x', hookless: { ...good, hook: 'other' }, unresulted: { ...good, result: { code: 'x' } },
+    }));
+    const store = await loadedStore();
+    assert.deepEqual(store.setupRecord('good'), good);
+    for (const name of ['text', 'hookless', 'unresulted']) {
+      assert.equal(store.setupStatus(name), null);
+      assert.ok(store.notices().some(n => n.file === 'setup.json' && n.reason.startsWith(`${name}:`)), name);
+    }
+  } finally { await env.restore(); }
+});
+
+test('a setup.json that is not an object is ignored with a notice', async () => {
+  const env = await makePluginRoot();
+  try {
+    await fs.mkdir(path.dirname(setupFile()), { recursive: true });
+    await fs.writeFile(setupFile(), '[]');
+    const store = await loadedStore();
+    assert.equal(store.setupRecord('0'), null);
+    assert.ok(store.notices().some(n => n.file === 'setup.json'));
+  } finally { await env.restore(); }
+});
+
+test('setup.json: prototype keys never reach a reader', async () => {
+  const env = await makePluginRoot();
+  try {
+    const store = await loadedStore();
+    for (const name of ['constructor', '__proto__', 'toString']) {
+      assert.equal(store.setupRecord(name), null);
+      assert.equal(store.setupStatus(name), null);
+    }
+  } finally { await env.restore(); }
+});

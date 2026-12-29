@@ -45,6 +45,7 @@ const ROW_FIELDS = [
   'port',
   'project',
   'roles',
+  'setup',
   'stale',
   'startedAt',
   'state',

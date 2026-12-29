@@ -17,7 +17,8 @@ import { createPluginHost } from '../src/plugins/registry.ts';
 import { pidAlive } from '../src/plugins/ports.ts';
 import { orchStoreRoot } from '../src/projects.ts';
 import { buildMcpRouter } from '../src/mcp/server.ts';
-import { makePluginRoot, readFixtureManifest, waitFor } from './plugin-helpers.mjs';
+import { createPluginLibrary } from '../src/plugins/library.ts';
+import { makePluginRoot, readFixtureManifest, stopHosts, waitFor, FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 
 const ID = 'dynplug';
 const PROJECT = 'dynproj';
@@ -710,3 +711,45 @@ test('a stop in the spawn window: the child dies at once, a fresh start waits an
   assert.equal(row.pid, pids[2]);
   assert.ok(pidAlive(pids[2]), 'the retired attempt did not stop the newer child');
 }));
+
+// PINS: an install whose setup failed leaves a dynamic plugin with no tools; a successful setup re-run learns them.
+test('a successful setup re-run learns the tools a failed install setup left unreported', async () => {
+  const env = await makePluginRoot();
+  const host = createPluginHost();
+  try {
+    const libraryDir = path.join(orchStoreRoot(), 'plugins', 'library');
+    await fs.mkdir(libraryDir, { recursive: true });
+    await fs.writeFile(path.join(libraryDir, 'dyn.json'), JSON.stringify(
+      { id: 'dyn', name: 'Dyn', repo: `https://example.com/org/${PROJECT}`, postClone: 'setup-deps' }));
+    const manifest = await dynManifest({ timeoutMs: 10_000 });
+    let fail = true;
+    const lib = createPluginLibrary({
+      pluginHost: host,
+      _cloneImpl: async (_url, dir) => {
+        await fs.cp(FAKE_PLUGIN_DIR, dir, { recursive: true });
+        await fs.writeFile(path.join(dir, 'conductor.plugin.json'), JSON.stringify(manifest));
+        await removeReport(dir);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+      // The report file stands in for the dependencies the setup installs.
+      _runHookImpl: async (_command, cwd) => {
+        if (fail) return { code: 1, output: 'boom' };
+        await writeReport(cwd, { body: { tools: SET_A } });
+        return { code: 0, output: '' };
+      },
+    });
+    await lib.install('dyn');
+    const rowOf = async () => (await host.list()).find(r => r.id === ID);
+    assert.equal((await rowOf()).state, 'failed');
+    assert.equal((await rowOf()).setup.state, 'failed');
+    assert.deepEqual(toolNames(host), []);
+
+    fail = false;
+    await lib.setup('dyn');
+    assert.equal((await rowOf()).setup.state, 'ok');
+    assert.deepEqual(toolNames(host), names(SET_A));
+  } finally {
+    await stopHosts(host);
+    await env.restore();
+  }
+});

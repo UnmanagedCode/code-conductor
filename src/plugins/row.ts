@@ -1,6 +1,6 @@
 import { headSha } from './supervisor.ts';
 import type { Platform } from '../platform/index.ts';
-import type { ExitRecord } from './store.ts';
+import type { ExitRecord, PluginSetup } from './store.ts';
 import { claudePluginPaths, type PluginManifest, type ManifestSource } from './manifest.ts';
 
 // The warning an enabled dynamic-tools plugin carries while cc holds no
@@ -55,6 +55,8 @@ export interface PluginRow {
   crashTail: string | null;
   // How the backend's recent runs ended, newest first (src/plugins/store.ts ExitRecord).
   exits: ExitRecord[];
+  // The project's last setup run (src/plugins/store.ts), null when none is recorded.
+  setup: PluginSetup | null;
 }
 
 export interface PluginRowInput {
@@ -85,9 +87,10 @@ export interface PluginRowInput {
   platform: Platform;
   // Enabled, dynamic tools, no reported set cached, and not ready/starting.
   toolsPending: boolean;
+  setup: PluginSetup | null;
 }
 
-export async function buildPluginRow({ entry, reg, runtime, record, exits, activeVersion, cwd, platform, toolsPending }: PluginRowInput): Promise<PluginRow> {
+export async function buildPluginRow({ entry, reg, runtime, record, exits, activeVersion, cwd, platform, toolsPending, setup }: PluginRowInput): Promise<PluginRow> {
   const id = entry.id;
   const hasBackend = !!entry.manifest?.backend;
   let state: string;
@@ -152,5 +155,6 @@ export async function buildPluginRow({ entry, reg, runtime, record, exits, activ
     warnings: entry.discoveryState === 'ok' ? [...entry.warnings, ...(toolsPending ? [TOOLS_PENDING_WARNING] : [])] : [],
     crashTail: runtime?.tail ?? null,
     exits,
+    setup,
   };
 }
