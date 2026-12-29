@@ -1,44 +1,13 @@
 // Builds the inline `--settings` JSON the orchestrator passes to every
 // claude subprocess. Hooks are registered only when `hookCallbackUrl` is
-// provided. PreToolUse:
+// provided. Which entries a session gets and what the callback answers:
+// docs/protocol/subprocess.md. The worker-tools entry goes on every session
+// because launch cannot know whether, or to which stage, the session will be
+// bound.
 //
-//   - An `http` hook on the mutating tools that POSTs back to the
-//     orchestrator's hook-callback endpoint. The endpoint's HookBroker allows
-//     every local call and applies the redirect policy to a redirected
-//     session's calls.
-//   - On a CONDUCTOR only, a second `http` entry on the read-nudge tools
-//     (READ_NUDGE_MATCHER, src/conductorReadNudge.ts), answered with no
-//     permission decision — at most an `additionalContext` reminder.
-//   - On EVERY session, LAST, the worker-tools entry: matcher `*` (every tool,
-//     built-in and MCP, a subagent's included), the same URL plus
-//     `?policy=worker-tools`. The route answers it from the playbook gate
-//     (`checkWorkerTool`, src/mcp/playbookGate.ts) with `deny` or `{}`, never
-//     `allow`. It goes on every session because launch cannot know whether, or
-//     to which stage, the session will be bound, and the stage's list is read
-//     live per call.
-//
-// PostToolUse:
-//
-//   - On EVERY session, an `http` entry on the tool-result nudge tools
-//     (TOOL_RESULT_NUDGE_MATCHER, src/toolResultNudges.ts): any live session
-//     can call them, and the broker answers with the nudge queued for that call.
-//   - On a redirected session, a second entry on the mutating tools
-//     (REDIRECT_POST_TOOL_MATCHER below).
-//
-// On EVERY session, whatever the hook URL, redirect or conductor flag:
-// top-level `disableAutoMode: "disable"`.
-//
-// The interactive tools (AskUserQuestion / ExitPlanMode / EnterPlanMode)
-// are NO LONGER gated by a static PreToolUse deny hook. Under CLI 2.1.x
-// they are enabled via `--permission-prompt-tool stdio` (see Instance.spawn)
-// and gated at the `can_use_tool` control-request layer instead: the
-// orchestrator answers with a `deny` control_response carrying
-// AWAITING_INPUT_MESSAGE, leaving the existing plan_request / user_question card
-// + approve_plan/reject_plan drive-forward path unchanged. The deny does not
-// reliably end the turn — anything already queued in the CLI's stdin keeps it
-// running. See Instance._handleStdoutLine.
-//
-// All inputs are pure JS values — no Instance state involved.
+// The interactive tools (AskUserQuestion / ExitPlanMode / EnterPlanMode) are
+// not gated by a hook here: Instance._handleStdoutLine denies their
+// `can_use_tool` request with AWAITING_INPUT_MESSAGE.
 
 import { READ_NUDGE_MATCHER } from './conductorReadNudge.ts';
 import { TOOL_RESULT_NUDGE_MATCHER } from './toolResultNudges.ts';
@@ -75,17 +44,15 @@ export const EARLIER_AWAITING_INPUT_MESSAGES: readonly string[] = [
 // this list.
 const MUTATING_TOOL_MATCHER = 'Edit|Write|NotebookEdit|Bash';
 
-// A session on a REMOTE system hooks three tools more. `Glob` and `Grep` are
-// here as the SECOND guard described below.
+// A session on a REMOTE system also hooks `Glob`, `Grep` and `Read`. `Glob`
+// and `Grep` are a second guard (see REDIRECT_DENIED_TOOLS).
 //
-// `Read` IS HOOKED, AND NOT TO GATE: the union puts a served path's bytes
-// there, so no fetch is needed — but a Read aimed at a path the union does not
-// serve to this session must meet cc's refusal rather than an -ENOENT a model
-// reads as "the file is absent" (src/systems/fuse/tierTable.ts →
-// classifyForTool). It is hooked to REFUSE.
+// `Read` needs no fetch, as the union puts a served path's bytes there. It is
+// hooked to REFUSE: a Read aimed at a path the union does not serve to this
+// session must meet cc's refusal rather than an -ENOENT a model reads as "the
+// file is absent" (`classifyForTool`, src/systems/fuse/tierTable.ts).
 //
-// EXPORTED so a test can assert that every FILE_TOOLS key is in it: a fifth
-// file tool must fail that assertion rather than silently escape the boundary.
+// Every FILE_TOOLS key (src/systems/toolRedirect.ts) belongs in this matcher.
 const REDIRECT_PRE_TOOL_MATCHER = `${MUTATING_TOOL_MATCHER}|Glob|Grep|Read`;
 
 // AND ITS CONSUMER IS `SessionRedirect.postToolUse`, which reports a reconcile
@@ -98,22 +65,16 @@ const REDIRECT_PRE_TOOL_MATCHER = `${MUTATING_TOOL_MATCHER}|Glob|Grep|Read`;
 // no reconcile to report.
 const REDIRECT_POST_TOOL_MATCHER = MUTATING_TOOL_MATCHER;
 
-// The two tools that read the filesystem and CANNOT be redirected: a PreToolUse
-// hook rewrites input, and there is no channel to substitute a result, so a
-// Glob or a Grep would answer about the orchestrator's own filesystem — the
-// project's config surface and nothing else. Answering about the wrong machine
-// is the leak that costs a worker its trust in every other tool result; the
-// model falls back to `find`/`grep` through the redirected Bash unprompted,
-// which answers about the right one.
+// The tools that read the filesystem and CANNOT be redirected: a PreToolUse
+// hook rewrites input and has no channel to substitute a result, so a Glob or
+// a Grep would answer about the orchestrator's filesystem, not the system's.
 //
 // MEASURED (claude 2.1.250, cc's exact launch flags): a headless `-p` session
-// does not carry Glob or Grep in its tool registry at all, and `ToolSearch`
-// cannot surface them — so today this denial removes nothing. It is kept
-// because the tool profile is undocumented surface that has already moved once,
-// and the redirection policy denies both BY NAME at the hook as well
-// (src/systems/toolRedirect.ts). Two independent guards, because the invariant
-// they protect — no tool answers about the wrong machine — is the one that
-// makes the whole feature safe rather than merely convenient.
+// does not carry Glob or Grep at all, and `ToolSearch` cannot surface them, so
+// today this denial removes nothing. It is kept because the tool profile is
+// undocumented and has already moved once. It is one of two independent guards:
+// the redirection policy (src/systems/toolRedirect.ts) also denies both by
+// name at the hook.
 const REDIRECT_DENIED_TOOLS = ['Glob', 'Grep'];
 
 // The worker-tools entry: every tool, and the query value the hook-callback
@@ -176,24 +137,19 @@ export function buildSettingsJSON({ hookCallbackUrl, redirect = false, conductor
   // Not `--disallowedTools`: that flag is variadic and swallows the following
   // prompt argument.
   if (redirect) out.permissions = { deny: REDIRECT_DENIED_TOOLS };
-  // THE CLI'S DYNAMIC GIT INSTRUCTIONS, off for a redirected session.
-  //
-  // IT STAYS OFF. The CLI shells out to run that git itself, unmarked and
-  // outside cc's remote-forwarded Bash tool — and an unmarked caller never
-  // reaches the REMOTE working tree at all: it resolves in `VIEW_HOST`
-  // (src/systems/fuse/policy.h), where the `project` pins are struck, so it is
-  // served the ORCHESTRATOR's own file where the orchestrator has one and
-  // `-ENOENT` where it has none. Neither is the
-  // tree this session is working in, so the answer is wrong either way — and in
-  // the shadowed case it is wrong about a DIFFERENT REPOSITORY. Guidance
-  // derived from that is worse than none. The cwd chain changes only WHERE that
-  // spawn dies: it starts, chdir's into the project root, and dies at its first
-  // read of a remote file rather than at its chdir.
+  // THE CLI'S DYNAMIC GIT INSTRUCTIONS stay off for a redirected session. The
+  // CLI shells out to that git itself, unmarked and outside cc's
+  // remote-forwarded Bash, and an unmarked caller never reaches the REMOTE tree:
+  // it resolves in `VIEW_HOST` (src/systems/fuse/policy.h), where the `project`
+  // pins are struck, so it gets the ORCHESTRATOR's own file where there is one
+  // and `-ENOENT` where there is none. Guidance from either is worse than none,
+  // and from the first it is about a DIFFERENT REPOSITORY. The cwd chain changes
+  // only WHERE that spawn dies: at its first read of a remote file rather than
+  // at its chdir.
   //
   // Chosen over CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: 2.1.250 reads that var as
   // `e !== undefined ? !e : settings.includeGitInstructions ?? true`, so "0"
-  // disables while an EMPTY STRING re-enables — a footgun the moment anything
-  // sets it to a computed value.
+  // disables while an EMPTY STRING re-enables.
   if (redirect) out.includeGitInstructions = false;
   // THE SHELL THE CLI STARTS THE BASH FORWARDER WITH. The CLI picks a shell from
   // the filesystem it sees, preferring a zsh, and then starts that path on THIS
