@@ -1,19 +1,14 @@
-// Overage auto-resume timer machine, extracted from InstanceManager as a
-// composed collaborator. Owns the per-session resume-DEADLINE map; the
-// per-Instance overage flags (autoResumeAt / autoStoppedForOverage /
-// _overageHandled / _overageResetsAt) live on the Instance and are read/written
-// here via the passed `inst`. In-memory only — deadlines are lost on
-// orchestrator restart (the session just stays manually resumable). Never kills
-// or respawns a process.
+// Overage auto-resume timer machine, a composed collaborator of InstanceManager.
+// Owns the per-session resume-DEADLINE map; the per-Instance overage flags live
+// on the Instance and are read and written here via the passed `inst`. Never
+// kills or respawns a process.
 //
 // Firing is driven by a single shared WALL-CLOCK sweep interval, NOT one
-// setTimeout per session. A multi-hour setTimeout cannot survive Android
-// Doze / Termux backgrounding: Node timers run off the libuv MONOTONIC clock,
-// which does not advance while the process is suspended, so the deadline (in
-// monotonic terms) is pushed out by however long the device slept and the
-// resume fires very late or never. The sweep instead re-reads Date.now()
-// (wall-clock) each tick and fires every deadline that is now due, so a
-// deadline that elapsed during suspension fires on the FIRST tick after wake.
+// setTimeout per session: Node timers run off the libuv MONOTONIC clock, which
+// does not advance while the process is suspended (Android Doze, Termux
+// backgrounding), so a multi-hour setTimeout would fire very late or never. The
+// sweep re-reads Date.now() each tick and fires every deadline that is due, so
+// one that elapsed during suspension fires on the FIRST tick after wake.
 
 import { getAccountUsage } from './accountUsage.ts';
 import { usageOverThreshold } from './appSettings.ts';
@@ -48,16 +43,15 @@ function baseFor(kind: ResumeKind): string {
   return kind === 'idle-parked' ? IDLE_PARKED_RESUME_TEXT : AUTO_RESUME_TEXT;
 }
 
-// The two facts a resumed session must ACT on, appended to AUTO_RESUME_TEXT — a
-// stopped conductor's, and the dropped-callbacks one also any session the overage
-// sever arms idle-parked, a plain session with no workers included.
-// Each is gated on its OWN flag because either can hold without the other — a
-// callback can be severed with no un-armed worker (the conductor was waiting on a
-// session it does not own), and a worker can be stopped un-armed while the
-// conductor holds no subscription at all — so a single selector would make the
-// other clause assert something that did not happen. Neither describes HOW
-// anything was stopped: the conductor does nothing differently for that, and it
-// cannot be stated truthfully for a mixed set.
+// The two facts a resumed session must ACT on, appended to the resume preamble.
+// They are a stopped conductor's, and the dropped-callbacks one is also that of
+// any session the overage sever arms idle-parked, a plain session with no
+// workers included.
+// Each is gated on its OWN flag because either can hold without the other (a
+// callback severed while the conductor waited on a session it does not own; a
+// worker stopped un-armed while the conductor held no subscription). Neither
+// describes HOW anything was stopped: the conductor does nothing differently for
+// that, and it cannot be stated truthfully for a mixed set.
 const DROPPED_CALLBACKS_CLAUSE =
   'Pending idle callbacks in your tree were dropped — re-check the sessions you or your ' +
   'workers were waiting on directly with `mcp__code-conductor__list_sessions` and ' +
@@ -151,11 +145,11 @@ export class OverageResumeController {
     this.fetchUsage = fetchUsage;
     // Pending overage auto-resume DEADLINES, keyed by the stable instanceId,
     // valued by the wall-clock epoch-MS instant the resume should fire. Armed on
-    // the idle transition after an `onOverage: 'stop-resume'` soft-interrupt; the
-    // sweep POLLS usage once due and only resumes when the account is verified
-    // under the overage bar (else it reschedules). In-memory only — lost on
-    // restart (restore re-arms off the freshly-created Instance's id, see
-    // resumeRestart.ts; the session otherwise stays manually resumable).
+    // the idle transition after an `onOverage: 'stop-resume'` soft-interrupt. The
+    // Map is in memory only. A deadline crosses a restart in the session's resume
+    // entry (`overageResumeAt`), and restoreFromResumeManifest
+    // (src/resumeRestart.ts) decides whether to re-arm it under the new Instance's
+    // id. A session it does not re-arm stays manually resumable.
     this.timers = new Map(); // instanceId → fireAtMs (epoch ms)
     // Instances with an in-flight usage-verify (a deadline that came due and is
     // awaiting the fetch result). Guards the sweep from re-firing them on the next
@@ -193,12 +187,11 @@ export class OverageResumeController {
   }
 
   // Arm a per-session overage auto-resume DEADLINE. Called from the status
-  // handler on the idle transition after a `stop-resume` soft-interrupt. Fires a
-  // usage-VERIFIED resume once due (the sweep polls usage and only resumes when the
-  // account is confirmed under the overage bar). A missing/past resetsAt is NOT a
-  // dead-end anymore: it schedules the first usage-check at `now + recheck` instead
-  // of giving up — the verify decides whether to resume. `auto_resume_skipped`
-  // comes from run() only for the "process gone" case.
+  // handler on the idle transition after a `stop-resume` soft-interrupt. A
+  // missing/past resetsAt is NOT a dead-end anymore: it schedules the first
+  // usage-check at `now + recheck` instead of giving up — the verify decides
+  // whether to resume. `auto_resume_skipped` comes from run() only for the
+  // "process gone" case.
   arm(inst: InstanceLike): void {
     // Slack past the reported reset time before the FIRST check. Overridable via env
     // (a test seam — lets integration tests fire the resume promptly).
@@ -340,16 +333,14 @@ export class OverageResumeController {
   // if the process vanished. No respawn, ever.
   run(inst: InstanceLike, id: string): void {
     if (inst.proc) {
-      // Deliver any messages the user queued during the wait window as ONE
-      // combined prompt alongside the resume text. Snapshot + empty the queue
-      // FIRST, then cancel() (the single teardown: deletes the Map entry, clears
-      // flags, emits status to drop the badge + queuedCount, stops the sweep if
-      // last). The resume send is `internal:true` so it BYPASSES the prompt()
-      // queue intercept — critical for the global lockout: the window may still
-      // be active with a future resetsAt when this fires (the _fireAutoResumeNow
+      // Deliver the messages queued during the wait as ONE combined prompt with
+      // the resume text. Snapshot and empty the queue and build the text FIRST,
+      // then cancel(): the single teardown, which drops whatever is still queued
+      // and clears the flags the text is built from. The send is `internal:true`
+      // so it BYPASSES the prompt() queue intercept: the window may still be
+      // active with a future resetsAt when this fires (the _fireAutoResumeNow
       // path, or a per-session deadline that beats the global clear), and the
-      // GLOBAL gate would otherwise re-queue the resume prompt forever. internal
-      // also skips the user_prompt emit — fine, cancel() already did the teardown.
+      // GLOBAL gate would otherwise re-queue the resume prompt forever.
       const queue = inst._overageQueue.slice() as OverageQueueItem[];
       inst._overageQueue = [];
       const attachments: unknown[] = queue.flatMap(e => Array.isArray(e.attachments) ? e.attachments as unknown[] : []);

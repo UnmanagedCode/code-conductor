@@ -1,19 +1,11 @@
-// Detached process-group command runner.
+// Detached process-group command runner, for a child that can fork
+// grandchildren. It gives such a child:
 //
-// Five places in the tree spawn a child that can fork grandchildren (`npm ci`,
-// `npm install`, a plugin's start command, a post-worktree hook, `git`). All of
-// them need the same two things:
-//
-//   - the platform's `group` spawn options, so the child leads its own process
-//     GROUP and one `platform.killGroup` reaches every grandchild. Killing just
-//     the direct child orphans the rest, so a timed-out `npm ci` would keep
-//     running after the request that started it was gone.
-//   - a SIGTERM → SIGKILL backstop, because a shell script that traps or ignores
-//     SIGTERM (`sleep` does on some platforms) would otherwise never die.
-//
-// `runGroupedCommand` is the full runner for one-shot commands.
-// `killProcessGroup` is exported separately for the long-lived case (the plugin
-// supervisor owns its child's lifecycle and only needs the kill).
+//   - the platform's `group` spawn options, so it leads its own process GROUP
+//     and one `platform.killGroup` reaches every grandchild. Killing just the
+//     direct child orphans the rest, so a timed-out `npm ci` would keep running
+//     after the request that started it was gone.
+//   - a SIGTERM → SIGKILL backstop, for a script that traps or ignores SIGTERM.
 //
 // The runner NEVER rejects: every failure mode resolves to a result. A spawn
 // error is `{code: 1}` with the error message as output, and a timeout is
@@ -41,19 +33,14 @@ export const RESULT_TAIL_CAP = 4000;
 const DEFAULT_KILL_GRACE_MS = 100;
 
 // How long after the DIRECT child has exited the runner still waits for its
-// stdio to close. A descendant that outlives it holding the pipes (a daemon
+// stdio to close: a descendant that outlives it holding the pipes (a daemon
 // started with inherited stdio) would otherwise keep the call open forever.
-// Past the grace — and only once a poll phase has passed with nothing read, so
-// a stalled event loop never discards data already in a pipe — the streams are
-// destroyed and the call resolves with what was buffered, flagged
-// `outputMayBeIncomplete` when a stream had not ended, and the direct child's
-// exit code. A descendant that keeps writing re-arms the grace. When the drain
-// gives up on unended streams the command's process group gets the same
-// SIGTERM → SIGKILL a timeout sends, so a background child that stayed in the
-// group is stopped (one that detached into its own group escapes it, as it
-// does a timeout's kill) — but only where the child leads a group at all. On
-// Windows it does not, and its pid is already gone, so a kill rooted at it
-// could only miss or hit a reused pid: the drain reaps nothing there.
+// Output that keeps arriving re-arms the grace. Giving up on a stream that has
+// not ended sends the command's process group the same SIGTERM → SIGKILL as a
+// timeout, so a background child that stayed in the group is stopped (one that
+// detached into its own group escapes it, as it does a timeout's kill) — but
+// only where the child leads a group at all. On Windows it does not, and its pid
+// is already gone, so a kill rooted at it could only miss or hit a reused pid.
 const STDIO_DRAIN_GRACE_MS = 250;
 
 // The hard ceiling on the drain, counted from the direct child's exit: re-arming

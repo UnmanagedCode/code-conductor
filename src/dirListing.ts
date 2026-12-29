@@ -1,22 +1,16 @@
 // SUBDIRECTORY LISTING OF ONE ABSOLUTE PATH ON ONE SYSTEM — the server half of
 // the path autocomplete in the Adopt and New-project dialogs (`GET
-// /api/fs/dirs`).
-//
-// ONE RESPONSIBILITY: answer "which subdirectories does this path hold?" for
-// `local` and for every registered system alike. It goes through
-// `systemById(...)` → `System.readDir`, the same seam `adoptProject` uses to
-// probe a tree that is not yet a project, so it is a use of the System seam and
-// not an entry on the bare-`fs` exception list.
+// /api/fs/dirs`). It goes through `systemById(...)` → `System.readDir` for
+// `local` and every registered system alike, so it is a use of the System seam,
+// not a bare-`fs` exception.
 //
 // COST BOUND: one `readDir` plus at most DIR_LIST_MAX_LINK_STATS symlink
-// `stat`s IN TOTAL per listing, however many symlinks the directory holds. `readDir` reports a
-// symlink as `symlink` without saying what it points at, and `stat` (which
-// follows links) is the only System call that answers it. Links past the budget,
-// or unanswered when DIR_LIST_LINK_DEADLINE_MS passes, are returned MARKED in
-// `links` — offered as candidates, never claimed to be directories.
-//
-// WHY THE LINK PHASE SITS OUTSIDE THE DIR_LIST_DEADLINE_MS RACE: once `readDir`
-// has answered, a slow link must not turn that answer into a refusal.
+// `stat`s IN TOTAL per listing. `readDir` does not say what a symlink points at,
+// and `stat` (which follows links) is the only System call that does. Links past
+// the budget, or unanswered when DIR_LIST_LINK_DEADLINE_MS passes, are returned
+// in `links` — offered as candidates, never claimed to be directories. The link
+// phase sits outside the DIR_LIST_DEADLINE_MS race, so a slow link cannot turn
+// an answered `readDir` into a refusal.
 //
 // WHY NO SINGLE-EXEC ALTERNATIVE: nothing on the `System` interface asks "is
 // this a directory, following links" for many entries in one round trip, and a
@@ -24,15 +18,12 @@
 // living outside `src/systems/` — one that also spawns `find` on LocalSystem,
 // which Windows lacks.
 //
-// WHY ITS OWN DEADLINE: the System layer's DEFAULT_OP_TIMEOUT_MS is a liveness
-// fence, not a performance budget, and is far too long for a keystroke-driven
-// dropdown. `readDir` takes no AbortSignal, so an operation that misses the
-// deadline is left to that fence; its promise is given a no-op catch so it
-// cannot surface as an unhandled rejection.
+// WHY ITS OWN DEADLINE: DEFAULT_OP_TIMEOUT_MS is a liveness fence, far too long
+// for a keystroke-driven dropdown. `readDir` takes no AbortSignal, so an
+// operation that misses the deadline is left to that fence.
 //
-// EXPOSURE: no auth, like the rest of the REST surface. It discloses directory
-// names anywhere cc's user (or the provider's user) can read — the trust level
-// of `adopt_project` / `system_bash`.
+// EXPOSURE: no auth. It discloses directory names anywhere cc's user (or the
+// provider's user) can read — the trust level of `adopt_project` / `system_bash`.
 
 import path from 'node:path';
 import { systemById, isSystemRefusal } from './systems/registry.ts';

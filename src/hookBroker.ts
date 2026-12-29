@@ -1,37 +1,15 @@
 // Per-instance answerer for the tool-hook http callbacks, plus the JSON
-// response helpers, so none of that needs to clutter the Instance class. The
-// broker only reaches back into the Instance via the getRedirect() and
-// onHookContext() callbacks and the pending tool-result nudges it's constructed
-// with, keeping the dependency arrow one-way.
-//
-// It answers two hook events. `PreToolUse`: a local session's calls are all
-// allowed; a redirected session's calls follow the SessionRedirect policy —
-// allow (optionally with a rewritten input), or deny — and a redirector that
-// throws is answered with a deny.
-//
-// `PostToolUse` on the tool-result nudge tools (src/toolResultNudges.ts),
-// registered for every session: answered with whatever is pending under the
-// envelope's `tool_use_id` as `additionalContext`, or `{}`. Those tools never
-// reach the redirect.
-//
-// `PostToolUse` on the mutating tools is registered only for a session
-// redirected to another system and has no consumer today: the union writes
-// through, so there is nothing to report back. It stays wired because the
-// daemon's lazy per-open mirror pushes at `release`, which can fail AFTER the
-// tool has already returned success, and `additionalContext` is the only
-// channel that can put that in front of the worker in band — a tool result can
-// be annotated but never replaced.
+// response helpers. It reaches the Instance only through what it is constructed
+// with, keeping the dependency arrow one-way. The response bodies per event are
+// tabled in docs/protocol/subprocess.md.
 //
 // On a conductor it also answers the read-nudge tools (src/conductorReadNudge.ts)
 // — with NO permission decision, because an explicit `allow` skips the CLI's own
-// permission flow, plan mode included. The body is `{}`, or `additionalContext`
-// alone when the call earns a nudge. Those tools never reach the redirect.
+// permission flow, plan mode included. Neither those tools nor the tool-result
+// nudge tools (src/toolResultNudges.ts) reach the redirect.
 //
-// Every answer carrying `additionalContext` (a tool-result nudge, a redirect
-// note, a read nudge) is reported through `onHookContext` AFTER its body is
-// sent, so the user sees what the model was given (src/hookContext.ts). The
-// CLI's live hook frames carry no tool_use_id; this is the only live source
-// that ties a tool hook's context to its call.
+// Every answer carrying `additionalContext` is reported through `onHookContext`,
+// so the user sees what the model was given (src/hookContext.ts).
 
 import type { Response } from 'express';
 import type { RedirectDecision } from './systems/toolRedirect.ts';

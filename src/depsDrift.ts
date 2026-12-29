@@ -1,29 +1,9 @@
 // Whether node_modules on disk satisfies package.json. Read from the packages
-// themselves — never package-lock.json nor npm's hidden lockfile:
-// the failure this guards is a package absent on disk, which only the disk can
-// show. One rule for every caller — the relaunch prep (src/relaunchPrep.ts),
-// self-update, the cold-start build failure hint (src/webBuild.ts) and the
-// container entrypoint's probe (docker/deps-complete.mjs).
+// themselves — never package-lock.json nor npm's hidden lockfile: the failure
+// this guards is a package absent on disk, which only the disk can show.
 //
-// First offender wins, in this order:
-//   1. roots — each `dependencies` / `optionalDependencies` entry, plus each
-//      `devDependencies` entry when a dev root is on disk that the prod roots'
-//      graph does not reach (so an `--omit=dev` install is in sync while a full
-//      install sees a devDep change). `node_modules/<name>/package.json` must
-//      exist (an absent optional root is fine) with a `version` inside the range;
-//   2. transitive — every `dependencies` name of every reached package resolves
-//      by Node's lookup (own node_modules, then each ancestor's). A missing
-//      `optionalDependencies` entry is fine; present optional and peer
-//      dependencies count toward reachability only;
-//   3. extraneous — a top-level `node_modules/<name>` (or `@scope/<name>`) with a
-//      package.json, not a symlink, not a dot-entry, and unreached: a dependency
-//      removed from package.json.
-//
-// Ranges: `X.Y.Z`, `^X.Y.Z`, `~X.Y.Z`, `>=X.Y.Z` (an installed prerelease
-// satisfies none); any other range is drift, so an unsupported one fails loudly.
-// Not detected: transitive versions (existence only), extraneous packages nested
-// below the top level, a missing peer, a newer in-range release, a corrupt
-// package whose package.json is intact, non-npm layouts.
+// The first offender wins. The check order, the supported range grammar and
+// what is not detected: docs/components/restart.md → `src/depsDrift.ts`.
 // Leaf module: node:fs/node:path only, so it works when node_modules is broken.
 
 import fs from 'node:fs';

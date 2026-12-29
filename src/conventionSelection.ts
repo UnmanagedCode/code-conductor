@@ -1,32 +1,19 @@
 // Shared convention SELECTION layer — which of a fragment catalog's entries are
-// currently enabled, and how a submitted checkbox set is persisted.
+// currently enabled, and how a submitted checkbox set is persisted. The project
+// scope does not use it: its picks live in the in-tree CONVENTIONS.md line-1
+// marker, owned by src/projectClaudeMd.ts.
 //
-// Selection is a second concern from the catalog's own CRUD/compose, so it is a
-// composed collaborator built ON TOP of a FragmentCatalog rather than another
-// method on it. Two scopes use it (workspace + conductor); the project scope has
-// no selection concept at all — its picks live in the in-tree CONVENTIONS.md
-// line-1 marker, owned by src/projectClaudeMd.ts.
+// THE PERSISTED STATE IS A DENY-LIST (`disabled`), never an allow-list.
+// Everything the scope knows about is enabled unless the user switched it off,
+// so a slug added to SEED_CONVENTIONS reaches every install, fresh or existing,
+// with no migration.
 //
-// THE PERSISTED STATE IS A DENY-LIST (`disabled`), never an allow-list — card
-// 2026-0123. Everything the scope knows about is enabled unless the user
-// switched it off, so a slug added to SEED_CONVENTIONS reaches every install,
-// fresh or existing, with no migration. The allow-list this replaced needed one
-// per added seed (migrations 0015, 0029): any store that had ever persisted a
-// selection froze the set it was written with, and every later seed sat
-// unchecked forever.
-//
-// The shared body owns the base read (everything the scope knows, minus
-// `disabled`), the setSelection validation (array guard + unknown-slug 400), the
-// submitted-set → `disabled` diff, and the delete-prunes-it-from-`disabled`
-// rule. A scope that derives more than it persists rides one hook:
-//
-//   derive  — store state → effective selection (conductor folds in the enabled
-//             plugins' conventions, minus `disabled`)
-//
-// `derive` receives the catalog as a LAZY THUNK, not a resolved list. Workspace's
-// derivation is store-read-only, and every composeCurrentWorkspace() /
-// GET /settings/conventions/workspace would otherwise re-read all seed fragments
-// off disk for nothing. The default derive never invokes the thunk.
+// A scope that derives more than it persists supplies `derive`, store state →
+// effective selection (conductor folds in the enabled plugins' conventions,
+// minus `disabled`). It receives the catalog as a LAZY THUNK, not a resolved
+// list: workspace's derivation is store-read-only, and every
+// composeCurrentWorkspace() / GET /settings/conventions/workspace would
+// otherwise re-read all seed fragments off disk for nothing.
 
 import type { CatalogList, FragmentCatalog } from './fragmentCatalog.ts';
 import { httpError } from './httpError.ts';
