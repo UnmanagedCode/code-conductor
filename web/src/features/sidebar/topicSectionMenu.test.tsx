@@ -1,4 +1,4 @@
-// A topic section header's ⋮ (Topic menu): Edit opens the topic dialog, Move up/down PUT the swapped order and are
+// A topic section header's ⋮ (Topic menu): Conduct spawns a conductor under that topic, Edit opens the topic dialog, Move up/down PUT the swapped order and are
 // offered only where they can move, Delete confirms with the conductor count then DELETEs (falling back to All when
 // the topic was the scope), Other has no menu, and view mode none at all.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,13 +9,17 @@ import { setUiMode } from '@shared/viewOnly';
 import { ConfirmHost } from '@/ui/feedback';
 import { conductor, el, seed } from '@/test/sidebarFleet';
 import { settle } from '@/test/settle';
-import { pickRowMenuItem, rowMenuLabels } from '@/test/rowMenu';
-import { routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
+import { closeRowMenu, openRowMenu, pickRowMenuItem, rowMenuItemLabel, rowMenuItems, rowMenuLabels } from '@/test/rowMenu';
+import { held, routeFetch, type Route, type RouteAnswer, type RoutedCall } from '@/test/routeFetch';
+import { selectInstance } from '@/app/controller';
+import { newConductorSpawnBody } from '@shared/newConductor';
 import { dialogStore } from '@/features/dialogs/api';
 import { scopeStore, setScope, setTopicsDoc } from '@/features/topics/store';
 import type { TopicsDoc } from '@shared/wireRows';
 
-vi.mock('@/app/controller', () => ({ selectInstance: vi.fn(), send: vi.fn(), refreshProjects: vi.fn(), refreshInstances: vi.fn() }));
+vi.mock('@/app/controller', () => ({
+  adoptInstance: vi.fn(), selectInstance: vi.fn(), send: vi.fn(), refreshProjects: vi.fn(async () => {}), refreshInstances: vi.fn(),
+}));
 vi.mock('@/app/sessionActions', () => ({
   loadSessions: vi.fn(async () => []), closeSession: vi.fn(), resumeSession: vi.fn(), persistSession: vi.fn(), removeWorktree: vi.fn(),
 }));
@@ -52,15 +56,15 @@ beforeEach(() => {
   withDoc({ topics: [A, B, C], members: {} });
   seed({ instances: [conductor('o')] });
 });
-afterEach(() => { setUiMode('full'); vi.unstubAllGlobals(); });
+afterEach(() => { setUiMode('full'); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('items', () => {
   it('the first topic has no Move up, the last no Move down, a middle one both, and Other has no menu', async () => {
     // Invariant: a move is offered only where the topic can move; Other is not a topic and cannot be edited.
     await renderSidebar();
-    expect(await rowMenuLabels(head(A.id), MENU)).toEqual(['Edit topic…', 'Move down', 'Delete topic…']);
-    expect(await rowMenuLabels(head(B.id), MENU)).toEqual(['Edit topic…', 'Move up', 'Move down', 'Delete topic…']);
-    expect(await rowMenuLabels(head(C.id), MENU)).toEqual(['Edit topic…', 'Move up', 'Delete topic…']);
+    expect(await rowMenuLabels(head(A.id), MENU)).toEqual(['Conduct', 'Edit topic…', 'Move down', 'Delete topic…']);
+    expect(await rowMenuLabels(head(B.id), MENU)).toEqual(['Conduct', 'Edit topic…', 'Move up', 'Move down', 'Delete topic…']);
+    expect(await rowMenuLabels(head(C.id), MENU)).toEqual(['Conduct', 'Edit topic…', 'Move up', 'Delete topic…']);
     expect(await rowMenuLabels(head('other'), MENU)).toEqual([]);
   });
 
@@ -73,6 +77,35 @@ describe('items', () => {
 });
 
 describe('what the items do', () => {
+  it('Conduct starts a conductor filed under the menu\'s topic, selects it and leaves the scope', async () => {
+    // Invariant: under scope All, the spawn names the topic whose menu was used, the new conductor is selected, and
+    // the scope stays All.
+    routes['POST /api/instances'] = () => ({ json: { id: 'i9', sessionId: 's9' } });
+    await renderSidebar();
+    await pickRowMenuItem(head(B.id), MENU, 'Conduct');
+    expect(writes()).toEqual([['POST', '/api/instances', newConductorSpawnBody('code', B.id)]]);
+    expect(selectInstance).toHaveBeenCalledWith('i9', { userGesture: true, gesture: expect.any(Number) });
+    expect(scopeStore.get().scope).toBe('all');
+  });
+
+  it('Conduct is disabled while a conductor is starting', async () => {
+    // Invariant: while a spawn is in flight, every topic's Conduct item is disabled; it is enabled again after.
+    const spawn = held<RouteAnswer>();
+    routes['POST /api/instances'] = () => spawn.answer;
+    await renderSidebar();
+    const conductDisabled = async () => {
+      const item = rowMenuItems(await openRowMenu(head(C.id), MENU)).find((i) => rowMenuItemLabel(i) === 'Conduct')!;
+      const disabled = item.getAttribute('aria-disabled') === 'true';
+      await closeRowMenu();
+      return disabled;
+    };
+    await pickRowMenuItem(head(B.id), MENU, 'Conduct');
+    expect(await conductDisabled()).toBe(true);
+    await act(async () => { spawn.release({ json: { id: 'i9', sessionId: 's9' } }); });
+    await settle();
+    expect(await conductDisabled()).toBe(false);
+  });
+
   it('Edit topic… opens the topic dialog on that topic', async () => {
     // Invariant: Edit goes through openTopicDialog(id).
     await renderSidebar();

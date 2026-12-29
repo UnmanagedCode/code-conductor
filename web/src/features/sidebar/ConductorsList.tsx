@@ -1,6 +1,8 @@
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon, PencilIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { openTopicDialog } from '@/features/dialogs/api';
+import { conductStore, startConducting } from '@/features/dialogs/conduct';
+import { useStore } from '@/state/createStore';
 import { deleteTopicConfirmed, moveTopic } from '@/features/topics';
 import { RowMenu } from './RowMenu';
 import { conductorTitle, hasSessionId, sectionLeadRow, sessionFromInstance, stageText, workersOf, type ConductorChip, type ConductorRow } from '@shared/conductors';
@@ -223,14 +225,16 @@ function ConductorBlock({ m, c, depth, open, nested = false, stage = null }: {
 const rootBlocks = (m: SidebarModel, list: ConductorRow[], expanded: string[]): TreeKid[] =>
   list.map((c) => ({ key: c.sessionId, bar: c.sessionId, dim: !c.live, node: <ConductorBlock m={m} c={c} depth={0} open={expanded.includes(c.sessionId)} /> }));
 
-/** A topic section header's ⋮: Edit topic…, Move up / Move down (not past either end), Delete topic…. */
+/** A topic section header's ⋮: Conduct (a new conductor under this topic), Edit topic…, Move up / Move down (not past either end), Delete topic…. */
 function TopicMenu({ m, section }: { m: SidebarModel; section: Section }) {
   const list = m.topics.topics;
   const i = list.findIndex((t) => t.id === section.key);
   const topic = list[i];
   const inactive = section.inactive.length;
+  const starting = useStore(conductStore, (s) => s.starting);
   return (
     <RowMenu label="Topic menu">
+      <DropdownMenuItem disabled={starting} onSelect={() => void startConducting(topic.id)}><SparklesIcon />Conduct</DropdownMenuItem>
       <DropdownMenuItem onSelect={() => openTopicDialog(topic.id)}><PencilIcon />Edit topic…</DropdownMenuItem>
       {i > 0 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, -1)}><ArrowUpIcon />Move up</DropdownMenuItem>}
       {i < list.length - 1 && <DropdownMenuItem onSelect={() => void moveTopic(topic.id, 1)}><ArrowDownIcon />Move down</DropdownMenuItem>}
