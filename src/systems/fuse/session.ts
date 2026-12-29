@@ -539,8 +539,8 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     }
     // KEPT for step 7, which re-scans only when there is a record: without
     // these rows a process that survived the reclaim is missing from `members`.
-    // Each is re-checked so that `members` rests on an observation, apart from
-    // the reclaim's own return value.
+    // Each is re-checked so that `members` rests on an observation; the
+    // reclaim's own return value is a separate wedge test in step 7.
     for (const row of scanned.rows) {
       if (await stillOurs(driver, row.pid, row.starttime)) intentRows.push(row);
     }
@@ -936,8 +936,10 @@ export class FuseSession {
     // SECURE THE PREVIOUS LIFECYCLE'S DIVERGED BYTES BEFORE ANYTHING TOUCHES THE
     // MIRROR: never discard the list or the pending entry unrescued. A relaunch
     // can reach here beside a non-wedged `mount.json` (a failed wedge write), or
-    // with the paths only in memory. If the copy fails, REFUSE with all of it and
-    // the mirror intact.
+    // with the paths only in memory. Once copied, drop the list, or a later
+    // teardown can rescue the paths again and report them as not landed. If the
+    // copy fails, REFUSE with the record, the pending entry and the mirror
+    // intact.
     const pending = PENDING_DIVERGED.get(p.rundir);
     if (pending || await fsp.lstat(p.divergedRecordPath).then(() => true, () => false)) {
       const r = await rescueDiverged({ rundir: p.rundir, dest: p.recoveredDir, extraPaths: [...(pending ?? [])] });
@@ -960,8 +962,10 @@ export class FuseSession {
     await fsp.rm(p.recordPath, { force: true }).catch(() => {});
     this.record = null;
     this.#tornDown = false;
-    // 0700 ON THE WHOLE CHAIN (`fuseStoreChain`, plan.ts, says why). `chmod`
-    // and not just `mode:`, which applies only where a directory is CREATED.
+    // 0700 ON THE WHOLE CHAIN (`fuseStoreChain`, plan.ts, says why every level
+    // matters), because bootstrap.sh sources the environment files here as root.
+    // `chmod` and not just `mode:`, which applies only where a directory is
+    // CREATED.
     for (const d of [...fuseStoreChain(), p.rundir]) {
       await fsp.mkdir(d, { recursive: true, mode: 0o700 });
       await fsp.chmod(d, 0o700);
@@ -1045,7 +1049,8 @@ export class FuseSession {
     // CLOSED FIRST: closing turns each daemon call blocked on a reply
     // into -EIO instead of leaving it until its receive timeout, so the
     // worker's threads leave FUSE and can be signalled. And outside the latch,
-    // which only stops the state machine running twice.
+    // which only stops the state machine running twice: defence in depth, since
+    // with `#exclusive` a latched teardown holds no live server.
     const ctl = this.#control;
     await ctl?.close().catch(() => {});
     this.#control = null;
