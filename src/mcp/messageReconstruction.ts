@@ -225,23 +225,13 @@ function describeToolInput(input: Record<string, unknown> | null | undefined, ar
 
 // Cap a block's large field for inline inclusion in the metadata block.
 //
-// `verbatim` is the caller's includeToolCalls. FALSE (the default read, and the
-// idle-wake fold) emits a per-ARGUMENT descriptor: pointers ride
-// whole, oversized arguments become `[omitted: …]` markers, and the block
-// carries inputTruncated:true. TRUE emits the whole input, capped as one unit at
-// MSG_TEXT_CAP exactly as before.
+// `verbatim` is the caller's includeToolCalls: false emits a per-ARGUMENT
+// descriptor of a tool_use input (describeToolInput), true the whole input
+// capped as one unit. The `cap` ceiling applies on BOTH paths, so even an input
+// with dozens of keys cannot grow the descriptor past it.
 //
-// The MSG_TEXT_CAP cap stays on BOTH paths, so it remains a hard structural
-// ceiling: even a pathological input with dozens of keys can only ever grow the
-// descriptor to what today's single cap already allowed.
-//
-// A thinking block is unchanged on both paths — includeThinking already gates it
-// (narration never reaches blocks[]), and its text is prose through the same cap
-// as message text, not JSON-escaped tool arguments.
-//
-// `cap` lowers that ceiling for get_recent_messages' result-budget fit; `argCap`
-// is the per-argument descriptor cap. The JSON-format MCP result passes
-// Infinity for both (src/mcp/limits.ts): every input rides whole.
+// get_recent_messages' result-budget fit lowers `cap`; the JSON format passes
+// Infinity for both `cap` and `argCap` (src/mcp/limits.ts).
 export function capBlockInput(b: ReconBlockOut, verbatim: boolean, cap = MSG_TEXT_CAP, argCap = TOOL_ARG_VALUE_CAP) {
   if (b.type === 'tool_use') {
     const described = verbatim ? { input: b.input ?? null, omitted: false } : describeToolInput(b.input as Record<string, unknown> | null | undefined, argCap);
@@ -301,18 +291,14 @@ export function ringTurnIndex(ring: ReconEvent[]): TurnIndex {
 }
 
 // The same index over DISK-replayed events. `turn_end` is stream-only — the CLI
-// never persists it (src/transcript.ts; the reason is recorded in the header of
-// src/eventArchive.ts) — so a replayed array carries no turn_end at all and a
-// ringTurnIndex over it would hand bondTrailingTurn an empty boundary list,
-// silently pulling a previous turn's plan into the bond.
+// never persists it — so a replayed array carries no turn_end, and a
+// ringTurnIndex over it would miss where each prompted turn starts, silently
+// pulling a previous turn's plan into the bond.
 //
-// The substitution: an outer `user_echo` STARTS a turn, so it sits between the
-// previous turn's last message and this turn's first — exactly the position a
-// turn_end occupies for partitioning purposes. Feeding echo seqs where
-// bondTrailingTurn expects boundary seqs yields the same partition, so its
-// comparison logic is unchanged. An unprompted turn (the CLI delivering a
-// background task's notification) has no echo: replay marks its start with a
-// `turn_boundary` in the same position, so that counts too.
+// An outer `user_echo` STARTS a turn, so it sits exactly where a turn_end would
+// for partitioning: its seq is fed to bondTrailingTurn as a boundary. An
+// unprompted turn (the CLI delivering a background task's notification) has no
+// echo: replay marks its start with a `turn_boundary` in the same position.
 export function diskTurnIndex(events: ReconEvent[]): TurnIndex {
   const firstSeqByMsgId = new Map<string, number>();
   const turnBoundarySeqs: number[] = [];
@@ -333,9 +319,7 @@ export function diskTurnIndex(events: ReconEvent[]): TurnIndex {
 //
 // The DISK_REPLAY_TAIL_CAP slice happens AFTER stamping, so the surviving seqs
 // keep their original dense values — they stay monotonic, which is all
-// bondTrailingTurn compares. (Truncating away the echo that opened the last
-// turn is possible only for a turn longer than the cap; bonding then safely
-// degrades to last-message-only.)
+// bondTrailingTurn compares.
 export async function loadDiskSelection({ place, backingSessionId, includeThinking }: {
   place: TranscriptPlacement; backingSessionId: string; includeThinking: boolean;
 }): Promise<{ messages: ReconMessage[]; turnIndex: TurnIndex } | null> {
@@ -404,10 +388,7 @@ interface SegmentSeqs {
 
 // Hoist an ExitPlanMode / AskUserQuestion tool_use out of a message's blocks[]
 // into the message-level plan / planPath / questions fields, stamping the
-// segment's arrival position on this pass's counter. `name`/`id` are `unknown`
-// because the delta path supplies `ev.name`/`ev.toolUseId` and the reconciled
-// path supplies `block.name`/`block.id`; both are guarded by the same
-// `typeof … === 'string'` / literal comparisons.
+// segment's arrival position on this pass's counter.
 //
 // The questions are the model's raw tool input; they are normalised here, once,
 // so every MCP reader (rendering and answer_question alike) walks the same
@@ -419,10 +400,9 @@ interface SegmentSeqs {
 // unhoistable ExitPlanMode still pushes it even though the first pass already
 // filled `out.plan`.
 //
-// A path with no text still hoists: bonding survives either way (planPath is
-// set outside `hoisted`), but without it the ExitPlanMode block ALSO lands in
-// blocks[], contradicting that contract, and planSeq is never assigned so the
-// plan segment sorts last instead of in arrival order.
+// A path with no text counts as hoisted too: otherwise the ExitPlanMode block
+// ALSO lands in blocks[], and planSeq is never assigned, so the plan segment
+// sorts last instead of in arrival order.
 function hoistPlanAndQuestions(
   name: unknown,
   input: Record<string, unknown> | null | undefined,

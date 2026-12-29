@@ -8,18 +8,15 @@ import type { InstanceLike } from '../instanceTypes.ts';
 import type { OutsidePromptFields } from '../promptAuthor.ts';
 import type { PromptAuthor } from '../../shared/uiEvent.ts';
 
-// Record the caller's OWNERSHIP of the target before every turn-starting call,
-// so the wake the turn arms belongs to the conductor that drove it. Called
-// BEFORE the send at every site, without exception: the arm happens
-// synchronously inside prompt() → _setStatus('turn'), so an ownership record
-// made afterwards is already too late for the turn it was made for.
+// Record the caller's OWNERSHIP of the target, so the wake the turn arms goes
+// to the conductor that drove it. Call it BEFORE the send: the arm happens
+// synchronously inside prompt() → _setStatus('turn'), so a later record is too
+// late for that turn.
 //
-// Silent and result-free by design. There is nothing for a conductor to act on —
-// it cannot opt out, and it is woken either way once the edge exists — and a
-// failure to record (e.g. the caller died in between) must never turn a
-// successful prompt-send into an error.
-// The seconds→ms boundary conversion for every turn-starting tool: the MCP
-// param is whole seconds, everything below it is ms.
+// Result-free by design, and a failure to record (e.g. the caller died in
+// between) must never turn a successful prompt-send into an error.
+// `idleTimeoutSeconds` is the MCP param, in whole seconds; everything below
+// this call is ms.
 function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleTimeoutSeconds?: number): void {
   if (!callerId) return;                  // anonymous /mcp — a UI/REST-shaped call
   if (callerId === sessionId) return;     // a session cannot wait on its own turn
