@@ -63,7 +63,7 @@ function GitIdentityNotice({ fields }: { fields: string[] }) {
   const them = fields.length > 1 ? 'them' : 'it';
   return (
     <p className="text-sm text-muted-foreground" data-git-identity>
-      Git has no {fields.join(' and ')} set where this project lives. A session will stop to ask for {them} before its first commit. Set {them} there with git config, or put the {fields.length > 1 ? 'values' : 'value'} in your first prompt for this project.
+      Git has no {fields.join(' and ')} set where this project lives. A session will ask for {them} when git refuses a commit. Set {them} there with git config --global, or put the {fields.length > 1 ? 'values' : 'value'} in your first prompt for this project.
     </p>
   );
 }

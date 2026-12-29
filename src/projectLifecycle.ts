@@ -210,12 +210,12 @@ type GitIdentityFragment = { gitIdentityMissing?: GitIdentityField[]; gitIdentit
 // known to be unset. The hint addresses the calling agent.
 function gitIdentityFragment(probe: GitIdentityProbe | undefined): GitIdentityFragment {
   if (!probe || !('missing' in probe) || probe.missing.length === 0) return {};
-  const [them, values] = probe.missing.length === 1 ? ['it', 'value'] : ['them', 'values'];
+  const them = probe.missing.length === 1 ? 'it' : 'them';
   return {
     gitIdentityMissing: probe.missing,
     gitIdentityHint: `git has no value for ${probe.missing.join(' and ')} where this project lives. `
-      + `Ask the user for ${them} and put the ${values} in the first worker's prompt; `
-      + 'otherwise that worker stops to ask before its first commit.',
+      + `Ask the user for ${them}, then set ${them} with \`git config --global\` through project_bash before you start a worker. `
+      + 'This one write is allowed there.',
   };
 }
 

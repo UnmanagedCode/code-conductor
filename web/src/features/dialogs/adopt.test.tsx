@@ -736,6 +736,7 @@ describe('Add project dialog: conventions', () => {
     await waitFor(() => expect(document.querySelector('[data-git-identity]')).toBeTruthy());
     const notice = document.querySelector('[data-git-identity]')!.textContent!;
     expect(['user.name', 'user.email'].filter((f) => notice.includes(f))).toEqual(fields);
+    expect(notice).toContain('git config --global');
     expect(document.querySelector('[data-scaffold]') !== null).toBe(withScaffold);
     expect(dialogStore.get().adoptProject).toBe(true);
   });

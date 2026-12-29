@@ -131,8 +131,11 @@ test('create and adopt name exactly the unset identity fields', async (t) => {
         assert.equal('gitIdentityMissing' in res, missing !== undefined);
         // The two keys never appear apart.
         assert.equal('gitIdentityHint' in res, missing !== undefined);
-        // The hint names exactly the missing fields.
-        if (missing) assert.deepEqual(res.gitIdentityHint.match(/user\.\w+/g), missing);
+        if (!missing) return;
+        // The hint names exactly the missing fields, and how the caller sets them.
+        assert.deepEqual(res.gitIdentityHint.match(/user\.\w+/g), missing);
+        assert.match(res.gitIdentityHint, /git config --global/);
+        assert.match(res.gitIdentityHint, /project_bash/);
       });
     }
   }
