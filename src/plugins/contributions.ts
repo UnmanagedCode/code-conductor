@@ -11,12 +11,10 @@ import { errMsg } from '../../shared/basics.ts';
 import type { LinkKind } from '../../shared/linkKinds.ts';
 import type { LinkHandlerEntry } from '../links/handlers.ts';
 
-// What enabled plugins contribute to the conductor beyond an HTTP backend:
-// convention fragments, role bindings, playbook graphs and Claude Code plugin
-// roots. Composed by the registry (src/plugins/registry.ts), which hands it
-// narrow accessors over its own discovery/persistence state and keeps the
-// matching public members (conventions/roles/playbooks/claudePluginDirs)
-// pointing straight at this module.
+// What enabled plugins contribute to the conductor beyond an HTTP backend.
+// Composed by the registry (src/plugins/registry.ts), which hands it narrow
+// accessors over its own discovery/persistence state and points its matching
+// public members straight at this module.
 //
 // Owns the fragment-body cache, the memoized conventions() result and the
 // generation counter that invalidates the latter. The registry holds no cache
@@ -27,8 +25,7 @@ import type { LinkHandlerEntry } from '../links/handlers.ts';
 export type ConventionGroups = Record<string, Array<ConventionContribution> & { degraded?: boolean }>;
 type ConventionContribution = { slug: string; name: string; description: string; body: string; scaffold?: string; skill?: SkillPart; plugin: string };
 
-// The registry's PluginEntry, narrowed to what contributions actually reads —
-// declared locally so neither module has to import the other's types.
+// The registry's PluginEntry, narrowed to what contributions actually reads.
 //
 // IT CARRIES NO PLACEMENT (`dir`, `system`, `remoteId`), and must not be given
 // one. A copy stamped at the last rescan yields an internally consistent cache
@@ -103,14 +100,11 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
   // always writes the label its caller was handed, so a scan whose label is
   // voided while it runs cannot contribute a SERVABLE entry.
   //
-  // TWO GUARDS KEEP A RETIRED ENTRY OUT, AND THE REDUNDANCY IS DELIBERATE: the
-  // lookup refuses an entry whose label does not match, and the start-of-scan
-  // sweep in conventions() deletes it. NEITHER IS "THE" GUARD — mutation proof
-  // measured that removing either one ALONE leaves the whole suite green,
-  // because each is sufficient on its own; what breaks the invariant is removing
-  // BOTH. They are kept together because they cover it from opposite ends (one
-  // refuses to serve, one refuses to retain) for the price of a string compare,
-  // so a future edit that drops one has not silently created a hole.
+  // THE LABEL CHECK IN readFragment IS NEEDED, and the start-of-scan sweep in
+  // conventions() cannot replace it: a scan whose label was voided can still
+  // insert after a newer scan has swept. The sweep is needed too: a label can
+  // recur (a project moved away and back, with no invalidate()), and the check
+  // would then accept a body read before the move.
   const fragmentBodyCache = new Map<string, { label: string; body: string }>();
 
   // Bumped by invalidate(). The label's two halves answer two different
@@ -133,19 +127,15 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
   async function readFragment(system: System, abs: string, label: string): Promise<string> {
     const key = `${system.id}\0${system.remoteId ?? ''}\0${abs}`;
     const cached = fragmentBodyCache.get(key);
-    // GUARD 1 of the deliberately redundant pair above: an entry whose label
-    // does not match is not a hit — it is a body read under state that no longer
-    // holds, and re-reading is the only correct answer.
+    // A body read under another label is not a hit (see fragmentBodyCache).
     if (cached !== undefined && cached.label === label) return cached.body;
     const body = (await system.readFile(abs)).replace(/\s+$/, '');
     fragmentBodyCache.set(key, { label, body });
     return body;
   }
 
-  // Bodies above are keyed by absolute path and otherwise live for the whole
-  // process — a `git pull` into the same checkout leaves the key unchanged.
   // Every explicit "the checkout on disk moved, or a disabled plugin's
-  // fragments are about to matter again" event therefore drops the whole map:
+  // fragments are about to matter again" event drops the whole map:
   // rescanInternal (and with it a projectsRoot() swap), doStart,
   // setActiveVersion, and enable (a fragment can be edited while its plugin
   // sits disabled).
@@ -182,10 +172,7 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
   }
 
   // Convention entries contributed by enabled plugins, GROUPED BY SCOPE so
-  // each scope routes to its own catalog. `project` and `conductor` are both
-  // wired today (server.ts routes each into its own catalog); `workspace` is
-  // rejected at manifest load (manifest.ts's SUPPORTED_CONVENTION_SCOPES), so
-  // its group here stays empty.
+  // each scope routes to its own catalog.
   // If an entry's placement cannot be RESOLVED, that is transient infra (e.g. a
   // worktree checkout not yet mounted, or a system that is down) rather than
   // "this plugin genuinely contributes nothing here": the entry is silently
@@ -203,24 +190,19 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
   // any throw out of resolveProjectDir, and resolvePlacement lets every such
   // throw propagate to the catch below.
   //
-  // So the scan-time flag is a strict SUPERSET of the compose-time one. Every
-  // compose-path filter except store.isEnabled is read out of the manifest,
-  // which the scan never got to read. Only store.isEnabled is answerable, off
-  // cc's own disk, and the persisted record it reads is `{project, enabled,
-  // activeVersion}` and nothing else, identically for a plugin declaring
-  // conventions and one declaring none. An enabled plugin in an unresolvable
-  // project therefore degrades the catalog even if its manifest would have
-  // turned out invalid, incompatible, id-less, or free of any conventions
-  // entry. That direction is deliberate: over-flagging costs a freeze, which
-  // the next Rescan clears; under-flagging rewrites a committed CONVENTIONS.md.
+  // So for a project that does not resolve, the scan-time flag is a strict
+  // SUPERSET of the compose-time one. Every compose-path filter except
+  // store.isEnabled is read out of the manifest, which the scan never got to
+  // read. An enabled plugin in an unresolvable project therefore degrades the
+  // catalog even if its manifest would have turned out invalid, incompatible,
+  // id-less, or free of any conventions entry. That direction is deliberate:
+  // over-flagging costs a freeze, which the next Rescan clears; under-flagging
+  // rewrites a committed CONVENTIONS.md.
   //
-  // An UNREGISTERED project is the third case and NOT degraded: cc's own record
-  // and the artefact registering the project are both gone (resolvePlacement in
-  // registry.ts owns that test), which is the most authoritative answer in the
-  // system and is read locally. So the plugin's fragments are simply absent, and
-  // a referencing project regenerates without them — rather than freezing until
-  // someone presses Rescan, which in a running server is the ONLY thing that
-  // retires a discovery entry.
+  // An UNREGISTERED project (resolvePlacement in registry.ts owns that test) is
+  // the third case and NOT degraded: the answer is authoritative and read
+  // locally. So the plugin's fragments are simply absent, and a referencing
+  // project regenerates without them rather than freezing until a rescan.
   //
   // MEMOIZED, because this is not a cheap read: it resolves every contributing
   // plugin's placement, and server.ts wires TWO providers onto it (project +
@@ -237,7 +219,7 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
   //      never-blanks decline in projectClaudeMd.ts's
   //      ensureProjectConventionsMd depends on. A vanished dir falls through to
   //      the real scan, which degrades exactly as it does uncached.
-  //   3. A per-call PLACEMENT FINGERPRINT — placementFingerprint() below.
+  //   3. A per-call PLACEMENT FINGERPRINT — placementFingerprint().
   //      A project's PLACEMENT is state this host does not own, like its tree,
   //      so (1) cannot see it either.
   //
@@ -247,18 +229,12 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
   // is covered by (1).
   //
   // The discovery-sourced degrade adds no fourth part. It is a memo BYPASS, not
-  // an invalidation: it does not mark a memo stale, it declines to serve one
-  // that may be perfectly valid for the scan that produced it. And it is
-  // redundant by construction today, on both of its terms: the unreachable set
-  // only gains entries in rescanInternal, which calls invalidate() first, and a
-  // record only becomes enabled either through the store's single save path
-  // (which calls noteRegistryChange()) or through the boot load, which
-  // ensureInit follows with that same rescanInternal. So no memo written by a
-  // healthy scan can still be live while this reads true. It is kept for the
-  // same reason the second guard at fragmentBodyCache is kept: it makes "a memo
-  // may not be served while the scan that produced it is known to have been
-  // incomplete" structural, rather than an argument spanning two modules.
-  // Redundant, kept — not necessary.
+  // an invalidation, and it is NEEDED: rescanInternal calls invalidate() when it
+  // starts but swaps in the new catalog when it ends, so a conventions() call in
+  // between can memoize a healthy result under a generation that is still
+  // current after the swap. The fingerprint does not always differ by then: it
+  // is the same when the unreachable project's plugin was not contributing
+  // before the scan either (its manifest was invalid, say).
   //
   // A COMPOSE-SOURCED DEGRADED RESULT IS NOT MEMOIZED: a remote system coming
   // back up changes neither the generation nor the fingerprint, so a cached one
@@ -293,11 +269,7 @@ export function createContributions({ ensureInit, contributingEntries, resolvePl
         && conventionsCache.dirs.every(d => existsSync(d))) {
       return conventionsCache.value;
     }
-    // The sweep below is GUARD 2 of the deliberately redundant pair documented
-    // at fragmentBodyCache. Do not read either half as merely decorative —
-    // measured, each is sufficient alone and only removing both reopens the
-    // hole — and the sweep additionally reclaims the memory of entries that can
-    // never be served again, over a map holding a handful of small .md files.
+    // Needed as well as readFragment's label check (see fragmentBodyCache).
     const label = cacheLabel(fp);
     for (const [k, v] of fragmentBodyCache) {
       if (v.label !== label) fragmentBodyCache.delete(k);

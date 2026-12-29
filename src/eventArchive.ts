@@ -343,11 +343,9 @@ export function insertRingSeamDividers(events: UiEvent[], seams: readonly RingSe
 // `segmentStartSeq` is the ring seq where `sessionId`'s segment starts
 // (currentSegmentScope). 0 means the ring was filled from this file alone, so
 // live and file ordinals align. Above 0 every ordinal is shifted by the
-// calibrated offset, and when none can be measured nothing is served from the
-// file (`cut: 0`, gap marked) — an unmeasured ordinal is never guessed. The
-// returned archive echoes are then restamped into live space (`userIndex` =
-// file ordinal − offset, dropped when that is negative), AFTER the cut: the
-// calibration reads the file ordinals. The
+// calibrated offset, and an unmeasured one is never guessed. The returned
+// archive echoes are then restamped into live space (restampToLive), AFTER the
+// cut: the calibration reads the file ordinals. The
 // precondition `ring[0]._seq >= segmentStartSeq` holds by construction: both
 // callers only get here when `archivable` (tb >= startSeq), tb IS ring[0]._seq
 // for a non-empty ring, and each reads the ring, tb and the scope in one
@@ -470,10 +468,9 @@ export async function pageInstanceEvents(inst: PagerSource, { before = null, aft
 
   ({ before, after } = normalizeWindow(before, after, lastSeq));
 
-  // Load the archive whenever the tentative window itself dips below the
-  // ring. The quiescent snap can never reach below the ring head from inside
-  // the ring (the trim keeps the head on a boundary, which terminates the
-  // backward search), so quiescence needs no extra reach margin.
+  // Load the archive whenever the tentative window itself dips below the ring.
+  // Quiescence needs no extra reach margin: its search stops at the ring head
+  // (quiesceStart, src/parser.ts).
   //
   // Group integrity does, though: heads are resolved over the WHOLE loaded
   // array, not bounded by the ring head. A ring-side sub-agent child whose
@@ -558,10 +555,9 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
     // contains only whole blocks and complete tool round-trips, so the client's
     // isolated per-page renderer never shows a half block. Since the client
     // echoes `nextBefore` (= this page's first seq), the NEXT page ends exactly
-    // where this one starts — page ends are aligned for free once page
-    // starts are. The helper also enforces sub-agent group
-    // integrity (a child whose head is missing would be silently orphaned by
-    // the renderer — conversation.js:apply → toolBlocks lookup), which is
+    // where this one starts — page ends are aligned for free once page starts
+    // are. The helper also enforces sub-agent group integrity (a child whose
+    // head is missing would be silently orphaned by the renderer), which is
     // what keeps NESTED blocks whole across seams. The archive→ring seam
     // (`resetIdx`) is a scan-opaque boundary: state is never computed across
     // the possibly-missing events.
