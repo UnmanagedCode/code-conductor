@@ -4432,8 +4432,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // inactive row. Dead instances stay out on purpose: reappearing as an inactive
   // row is how an exited session stays resumable.
   //
-  // KEYED ON THE PLACE, NOT THE CWD: one cwd can exist on several machines, and
-  // a bare cwd match would drop another remote's row from THIS place's listing.
+  // KEYED ON THE PLACE, NOT THE CWD, like the walk it feeds: one cwd can exist on
+  // several machines, each with its own transcript directory, and a bare cwd
+  // match would put another machine's live workers in THIS place's exclusion set.
   liveBackingIdsForPlace(place: TranscriptPlacement): Set<string> {
     const out = new Set<string>();
     for (const i of this.byId.values()) {
@@ -4839,9 +4840,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
 
     // Resume pre-flight: refuse a resume id with no resumable conversation at the
-    // resolved cwd BEFORE constructing an Instance or spawning. The
-    // findSessionLocation net above runs only when the caller left `worktree`
-    // undefined, so a mistyped sessionId could otherwise spawn
+    // resolved cwd BEFORE constructing an Instance or spawning. When the caller
+    // gave `project`, nothing above refuses an id findSessionLocation cannot
+    // place, so a mistyped sessionId would otherwise spawn
     // `claude --resume <bogus>` and crash, repeatably. Bailing here registers no
     // phantom crashed Instance, so a retry soft-refuses identically.
     if (resume && !(await hasResumableConversation({ place: transcriptPlace, sessionId: resume }))) {
@@ -4972,8 +4973,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // Recover firstPrompt from the jsonl on resume: a resumed session gets a NEW
     // Instance with firstPrompt null, so prompt()'s fallback-when-null would
     // relabel the session with whatever is typed next. `--resume` appends to the
-    // same jsonl (verified across a real resume), so its first line still holds
-    // the true prompt.
+    // same jsonl (verified across a real resume), so the original first prompt is
+    // still in it.
     let recoveredFirstPrompt: string | null = null;
     if (resume) {
       try { recoveredFirstPrompt = await readFirstPrompt(sessionFilePath(transcriptPlace, resume)); }
@@ -5025,12 +5026,12 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     wireInstance.call(this, inst, id);
 
     // ---- the resume reclaim ----
-    // LAST THING BEFORE REGISTRATION, on purpose: nothing above is rolled back, so
-    // reclaiming earlier would let a REFUSED resume destroy the session's existing
-    // instance. From `new Instance(…)` to here there must be no await and no
-    // throw, and the one thing between the reclaim and `byId.set` that can fail is
-    // the create refusal asked below, set by a restart after which the process
-    // ends.
+    // LAST THING BEFORE REGISTRATION, on purpose: the reclaim cannot be undone, so
+    // a refusal added to this method goes above it, or a REFUSED resume would
+    // destroy the session's existing instance. The one thing between the reclaim
+    // and `byId.set` that can fail is the create refusal asked below, set by a
+    // restart after which the process ends. Nothing from `new Instance(…)` to
+    // here awaits.
     //
     // Past _doCreate's guard every in-memory instance answering to this session
     // is a superseded husk, and remove() reclaims what it holds. The
@@ -5179,8 +5180,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // Instance dropped from byId, unaddressable, on the new worker's jsonl.
     //
     // SYNCHRONOUS: no await between this check and beginRespawn() below, which is
-    // what makes the pair airtight. The reverse order is closed by the respawn's
-    // hold, which _doCreate's isSessionLive guard reads (see isLiveOrComingUp).
+    // what makes the pair airtight. A resume that reaches _doCreate's
+    // isSessionLive guard after beginRespawn() is refused by the respawn's hold
+    // (see isLiveOrComingUp).
     const held = inst.transition.blockedBy('respawn');
     if (held) throw httpError(409, held === 'resume' ? beingResumed(inst.sessionId) : RELAUNCH_IN_PROGRESS);
     const sessionId = inst.backingSessionId;
