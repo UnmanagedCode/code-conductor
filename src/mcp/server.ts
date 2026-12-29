@@ -531,8 +531,8 @@ function errorBody(e: unknown, cap: number): Record<string, unknown> {
   };
 }
 
-// The JSON-format view of a non-fault outcome. Every tool reaching it has an
-// outputSchema, and a plugin tool's bridge has already validated its reply, so a
+// The JSON-format view of a non-fault outcome. cc's own tools all return an object
+// in JSON format, and a plugin tool's bridge has already validated its reply, so a
 // non-object result is a cc defect: `internal` says why.
 type JsonView =
   | { structured: Record<string, unknown>; isError: boolean }
