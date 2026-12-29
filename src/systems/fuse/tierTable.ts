@@ -99,10 +99,12 @@ export interface LocalRoot {
 // what each has to say about the answer Bash gives — see the wordings below.
 export type ToolDenyClass = 'excluded' | 'outside-mirror-root' | 'bind-mount' | 'host-pinned';
 
-// UNCONDITIONAL, AND NEVER MERGED INTO THE TIER TABLE. A provider advertising
-// no excludes would otherwise lose /proc bind-mounting (and /proc/self/exe with
-// it), while an unusual exclude like /var/lib/secrets would be silently served
-// from the host. /proc CANNOT be a tier (`bootstrap.sh` step 9 says why).
+// UNCONDITIONAL, AND NEVER MERGED WITH THE PROVIDER'S `exclude` LIST: `bind`
+// entries come only from this constant, `fail` entries only from the
+// advertisement. Merged, a provider advertising no excludes would lose /proc
+// bind-mounting (and /proc/self/exe with it), while an unusual exclude like
+// /var/lib/secrets would be silently served from the host. /proc CANNOT be a
+// passthrough tier (`bootstrap.sh` step 9 says why).
 export const BIND_MOUNTS = ['/proc', '/sys', '/dev'] as const;
 
 // ld.so.cache indexes THIS host's libraries; served from the remote it would

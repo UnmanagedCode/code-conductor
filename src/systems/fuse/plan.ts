@@ -110,11 +110,12 @@ export function fuseBinDir(): string {
   return path.join(orchStoreRoot(), 'systems', 'fuse', 'bin');
 }
 
-// EVERY DIRECTORY CC CREATES ON THE WAY TO A RUN DIRECTORY, outermost first.
-// `ensureUnionBinary` creates the upper ones too and sets no mode, leaving them
-// 0777 & ~umask — group-writable on a host with umask 002 and a shared primary
-// group — and write access at ANY level above the run directory is write access
-// to the NAME of the environment files' directory.
+// EVERY DIRECTORY CC CREATES ON THE WAY TO A RUN DIRECTORY, outermost first, so
+// `FuseSession.prepare` can set 0700 on each. `ensureUnionBinary` creates the
+// upper ones too and sets no mode, which alone would leave them 0777 & ~umask —
+// group-writable on a host with umask 002 and a shared primary group — and
+// write access at ANY level above the run directory is write access to the NAME
+// of the environment files' directory.
 export function fuseStoreChain(): string[] {
   const run = fuseRunRoot();
   const fuse = path.dirname(run);
@@ -136,9 +137,10 @@ export interface FuseIntent {
 }
 
 // The bootstrap's handshake record. `minor` is captured from
-// /proc/self/mountinfo AT MOUNT TIME and never re-resolved: teardown aborts
-// only if the union root is still attached on this recorded minor, and a minor
-// re-resolved from the root would pass for whatever is mounted there.
+// /proc/self/mountinfo AT MOUNT TIME and never re-resolved: teardown aborts the
+// FUSE connection only if the union root is still attached on this recorded
+// minor, and a minor re-resolved from the root would pass for whatever is
+// mounted there.
 export interface FuseMountRecord extends FuseIntent {
   // `starting` — the bootstrap has started processes but the mount is not up
   // yet; `mounted` — the handshake is complete. cc's awaitHandshake waits for
@@ -182,9 +184,10 @@ export interface FusePlan {
   planEnvPath: string;
   workerEnvPath: string;
   // THE DAEMON'S POLICY EVENT LOG (`CC_UNION_EVENTS`; format in
-  // docs/protocol/fuse-event-log.md). The pin list is derived from it, and its
-  // `deny` rows must be empty by the end (real gate R4). `runTeardown` harvests
-  // it into `fuseEventStore()` before the reclaim destroys it.
+  // docs/protocol/fuse-event-log.md). The pin list is derived from it. Real gate
+  // R4 fails on a `deny` row inside the project tree or one meaning cc could not
+  // or would not answer; other `deny` rows may remain. `runTeardown` harvests it
+  // into `fuseEventStore()` before the reclaim destroys it.
   eventLog: string;
   // The diverged-path record, and where its bytes are copied at teardown.
   divergedRecordPath: string;
