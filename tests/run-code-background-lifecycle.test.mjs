@@ -10,12 +10,13 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { waitFor } from './poll.mjs';
+import { seedSessionJsonl } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { boot, ollamaModels, ALPHA, TO_BETA } from './relaunchCase.mjs';
 import { endTurn, rotate, say, textOf } from './playedCli.mjs';
 import { pidAlive } from './codeModeClient.mjs';
-import { gate, pidProgram, startRun, callTool, parseRunWake } from './backgroundRunCase.mjs';
+import { gate, heldRun, pidProgram, startRun, callTool, parseRunWake } from './backgroundRunCase.mjs';
 import { WAKE_CALLBACK_MARKER } from '../shared/wakeCallback.ts';
 
 const RELAUNCHES = [
@@ -135,6 +136,46 @@ test('a relaunch that ends with no process stops the program', async (t) => {
   await r.kept(c);
 });
 
+// Invariant: only the end of the respawn decides that no process is coming back;
+// a renewal that ends before it does not stop the session's program.
+//
+// The renewal is one the old process began, still waiting for its lineage write.
+// The program was started by the respawned process, which then died before the
+// respawn was over.
+test('a renewal that ends while a respawn is under way does not stop the program', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  r.instances.armSessionRenew(c.id, { summary: 'HANDOFF' });
+  await c.prompt('go');
+  endTurn(c);
+  await waitFor(() => c.proc.sent.some((m) => textOf(m).includes('/clear')));
+  const lineage = r.holdNext(c, 'flushLineage');
+  const rotated = rotate(c);
+  await lineage.entered();
+  await seedSessionJsonl(c.transcriptPlace, rotated, [{ type: 'user', uuid: 'u1', message: { role: 'user', content: 'p1' } }]);
+  await c.kill({ graceMs: 50 });
+  const launch = r.holdNext(c, 'launch', { after: true });
+  const respawning = r.respawn(c);
+  await launch.entered();
+  const g = await gate();
+  const run = await startRun(r, c.sessionId, `${g.block} return 'kept';`);
+  await r.die(c);
+  assert.deepEqual([c.transition.renewing, c.transition.comingBack], [true, true], 'premise: both are under way');
+
+  lineage.open();
+  await waitFor(() => !c.transition.renewing);
+  assert.equal(c.transition.comingBack, true, 'premise: the renewal ended first');
+  await g.open();
+  await waitFor(() => r.instances.backgroundRuns.listFor(c.id)[0].state === 'ended');
+  launch.open();
+  await respawning;
+  await r.respawned(c);
+  const { summary, meta, result } = parseRunWake(await r.deliveredOnce(c));
+  assert.equal(meta.runId, run.runId);
+  assert.match(summary, /finished/);
+  assert.equal(result, 'kept', 'it ran to its own end');
+});
+
 test('a normal caller that exits takes its program and the report with it', async (t) => {
   const r = await boot(t);
   const c = await r.conductor({ persistent: false });
@@ -160,6 +201,25 @@ for (const [name, remove] of [
     await r.nothingLeft(c);
   });
 }
+
+// Invariant: a session leaves the registry with nothing owed to it, a report that
+// was only waiting to be sent included.
+test('removing a caller whose ended program\'s report is still held leaves nothing owed and sends nothing', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const run = heldRun(r.instances, c);
+  const gap = await r.gap(c, r.rewind);
+  run.end();
+  await waitFor(() => r.instances.backgroundRuns.listFor(c.id)[0].state === 'ended');
+  await r.kept(c);
+  const removing = r.remove(c);
+  gap.open();
+  await r.ok(removing);
+  await gap.done;
+  assert.equal(r.instances.get(c.id) ?? null, null, 'premise: the session has left the registry');
+  assert.equal(r.instances.backgroundRuns.owes(c.id), false);
+  await r.nothingLeft(c);
+});
 
 test('interrupting the caller leaves its program running', async (t) => {
   const r = await boot(t);

@@ -40,7 +40,7 @@ A foreground call answers:
 `run_code({code, background: true})` runs the same checks, then answers `{runId, background: true, timeoutMs, note}` while the program runs. The caller ends its turn; one wake brings the report. The program has the same `cc` object, permissions, caps and refusals as a foreground one. There is no progress stream.
 
 - **The report** is the **Run** wake ([protocol/mcp.md](protocol/mcp.md) → Idle wake-stub text): the metadata block with `runId` added, then the result and the logs. It is sent once, however the run ended: returned, threw, hit its limit, was cancelled. Nothing else keeps the result.
-- **Waiting.** From the start until the report is sent the caller counts as waiting on a wake (`BackgroundRuns.owes` → `IdleSubscriptionHub.isCaller` → `awaitingWake`), so its owner's wake is held and a headless run does not end.
+- **Waiting.** From the start until the report is sent the caller counts as waiting on a wake (`BackgroundRuns.owes` → `IdleSubscriptionHub.isCaller` → `awaitingWake`). While it also has a process, or one on its way, its owner's wake is held (`_waitsOnWork`) and a headless run does not end.
 - **What the caller sees of it:** `backgroundRuns` (`{runId, title, startedAt, timeoutMs, state}`) on its own row in `list_sessions` and `describe_session`, and a line per program in the state block of a renewal. `title` is `description`, else the start of the program, cut at `JOB_TITLE_MAX`.
 - **`cancel_run({runId})`** kills the program's process group and answers `{runId, cancelling: true}` at once; the report follows with `error.code` `RUN_CANCELLED`. An id that is unknown, ended or another session's is refused `RUN_UNKNOWN` with `active: [{runId, title}]`, the caller's running programs.
 

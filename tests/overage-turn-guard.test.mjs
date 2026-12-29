@@ -477,3 +477,27 @@ test('a background program\'s report waits out the lockout, then arrives once', 
   assert.equal(wakes(), 1);
   assert.equal(instances.backgroundRuns.owes(inst.id), false);
 });
+
+// Invariant: a policy that no longer locks sessions releases a held report at
+// once, although the window's reset, which the clear timer waits for, is still ahead.
+test('changing the policy away from stop-resume sends a background program\'s held report at once, once', async () => {
+  await boot('stop-resume');
+  const { inst } = await createInst({}, 'g-run-policy');
+  await warm(inst);
+  const evs = collect(inst);
+  const run = heldRun(instances, inst);
+  const wakes = () => evs.filter((e) => e.kind === 'user_echo' && isRunWake(e.text, run.runId)).length;
+  trip();
+  run.end();
+  await waitFor(() => instances.backgroundRuns.listFor(inst.id)[0]?.state === 'ended');
+  await quiesceHub(instances._idleHub);
+  assert.equal(wakes(), 0, 'premise: the lockout holds the report');
+
+  await setOnOverageAction('stop');
+  instances.syncOveragePolicy();
+  await waitFor(() => wakes() >= 1);
+  await quiesceHub(instances._idleHub);
+  assert.equal(wakes(), 1);
+  assert.equal(instances._overageActive && instances._overageClearTimer != null, true, 'the clear timer is still waiting');
+  assert.equal(instances.backgroundRuns.owes(inst.id), false);
+});
