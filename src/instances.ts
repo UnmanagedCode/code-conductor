@@ -2177,9 +2177,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // The process starts synchronously. The returned promise settles once the
-  // spawn-time store facts (persistent, backend, conducted, mode) are durable or have
-  // failed — it never rejects, a failed write being logged by the store and
-  // re-asserted at the next turn end. launch() awaits it.
+  // spawn-time store facts are durable or have failed — it never rejects, a
+  // failed write being logged by the store and re-asserted at the next turn end.
+  // launch() awaits it.
   spawn({ resume }: { resume?: string } = {}): Promise<void> {
     if (this.proc) throw new Error('already running');
     // This method is synchronous, so neither a removal nor a restart's stop can
@@ -3384,7 +3384,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   overageReportedNow(now: number): boolean { return now < this._overageReportedUntilMs; }
 
   // A rotation announced with `comesUpIdle:false` has failed to produce the
-  // turn that promised — a renewal reseed that never landed. Re-announce with
+  // turn it promised — a renewal reseed that never landed. Re-announce with
   // `comesUpIdle:true` so a conductor waiting on this worker is woken NOW,
   // instead of waiting out the full idle-wake heartbeat and then being told
   // that a healthy worker "did NOT finish".
@@ -3396,6 +3396,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `comesUpIdle` is declared by the MECHANISM, never inferred from status:
   //   - renew  → false once the `/clear` is done: a reseed turn follows, so the
   //              correct wake point is that turn's turn_end (renewalSettled).
+  //              Abandoned: true while the process stays up, as no turn is
+  //              coming (SessionRenewController._clear).
   //   - prune  → true. There is no turn at all; this event IS the wake trigger.
   // Every abandonment announces one too, or the hub's defer wedges and the
   // heartbeat reports "did NOT finish" for a rotation that merely gave up.
@@ -4303,14 +4305,15 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // relaunch — see isLiveOrComingUp): this reads null there, isSessionLive
   // reads true. That is not a bug to reconcile.
   //
-  // So a caller that must act on a process reads this one. The strict-live
-  // worker lookup (getInst in src/mcp/sessionLookup.ts) is right to refuse
-  // SESSION_NOT_LIVE during the window: a proc that is not attached yet cannot
-  // be prompted, interrupted or killed. Playbook policy (decide()) must NOT read
-  // this — its required `isLive` parameter is always isSessionLive. Do not fold
-  // the two into one function: that would either make the strict-live lookup
-  // wrongly permissive during a coming-up window, or put a second liveness
-  // authority on the governance side.
+  // So code that needs the attached process, or its instance, reads this one:
+  // caller lookups (the playbook gate's conductor check included) and the
+  // strict-live worker lookup (getInst in src/mcp/sessionLookup.ts), which is
+  // right to refuse SESSION_NOT_LIVE during the window: a proc that is not
+  // attached yet cannot be prompted, interrupted or killed. Playbook policy
+  // (decide()) must NOT read this — its required `isLive` parameter is always
+  // isSessionLive. Do not fold the two into one function: that would either make
+  // the strict-live lookup wrongly permissive during a coming-up window, or put
+  // a second liveness authority on the governance side.
   liveForSession(sessionId: string): Instance | null {
     return this.idsForSession(sessionId).map(id => this.byId.get(id))
       .find((i): i is Instance => i != null && i.proc != null) ?? null;

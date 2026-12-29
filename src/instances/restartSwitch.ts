@@ -308,10 +308,10 @@ export async function _relaunchSegment(this: Instance, segment: string, resumabl
   await this.launch({ cause });
 }
 
-// After a wipe that NO replay follows (`launch({})`): put the segment's
-// null-anchored ledger dividers into the ring as the replay would have. The
-// archive (loadPersistedTranscript) leads with them, so without this the ring
-// lacks them and its seq space runs one short of the archive's — a false
+// After a wipe that NO replay follows (a launch with no `resume`): put the
+// segment's null-anchored ledger dividers into the ring as the replay would
+// have. The archive (loadPersistedTranscript) leads with them, so without this
+// the ring lacks them and its seq space runs one short of the archive's — a false
 // `history_gap` and an event dropped at the archive/ring cut.
 export async function _seedUnanchoredSwitches(this: Instance, segment: string): Promise<void> {
   for (const e of await getModelSwitchesForSegment(segment)) {
