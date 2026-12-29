@@ -360,8 +360,8 @@ const WORKTREE_HOOKS: Record<WorktreeHookEvent, { script: string; disableVar: st
 const WORKTREE_HOOK_TIMEOUT_MS = 120_000;
 
 // The in-tree hook is on the project's system, the store one on cc's own disk.
-// A `stat` FAULT THROWS: "could not ask" is not "no hook", and reading it as
-// absent would silently skip the delete hook's guard.
+// A `stat` FAULT on the in-tree path THROWS: "could not ask" is not "no hook",
+// and reading it as absent would silently skip the delete hook's guard.
 export async function findWorktreeHook(
   system: System,
   event: WorktreeHookEvent,
@@ -375,9 +375,10 @@ export async function findWorktreeHook(
   return null;
 }
 
-// Run a worktree lifecycle hook, resolved by findWorktreeHook at run time, so an
-// in-tree script need not be committed. Always resolves when `system.exec` does.
-// Exported so a test can drive it with a fake `System`.
+// Run a worktree lifecycle hook. findWorktreeHook picks up an in-tree script
+// from the parent checkout at run time, so it need not be committed. Always
+// resolves when `system.exec` does. Exported so a test can drive it with a fake
+// `System`.
 export async function runWorktreeHook(
   system: System,
   event: WorktreeHookEvent,
@@ -752,8 +753,9 @@ export function worktreePathFor(
 
 // The worktree names REGISTERED under this project, from cc's store alone. A
 // GUARD needs this rather than listWorktrees: no system being down and no git
-// filter can change the answer. A registered worktree re-derives its target from
-// the parent project, so it must be gone before that target may move.
+// filter can change the answer. A registration is what makes a worktree
+// re-derive its target from the parent project, so the registration must be
+// gone before that target may move.
 export async function registeredWorktreeNames(projectName: string): Promise<string[]> {
   try {
     return (await fs.readdir(worktreesStoreRoot(projectName), { withFileTypes: true }))
@@ -949,11 +951,11 @@ export function dependentsRefusal(
 
 // Remove a worktree and its branch. Without `force` it refuses uncommitted
 // changes, so in-progress agent work is not silently thrown away, and a worktree
-// another is based on, whose base the branch delete would take away. With or
-// without `force` it refuses if requirePreDeleteHook does. Every refusal
-// precedes every removal and the hook runs after the others, so a refused delete
-// leaves the directory, branch and store entry intact, and one refused for
-// another reason never runs the hook.
+// with others based on it, since the branch delete would take those children's
+// base away. With or without `force` it refuses if requirePreDeleteHook does.
+// Every refusal precedes every removal and the hook runs after the others, so a
+// refused delete leaves the directory, branch and store entry intact, and one
+// refused for another reason never runs the hook.
 export async function removeWorktree(
   projectName: string,
   worktreeName: string,
@@ -1418,8 +1420,9 @@ export async function syncWorktree(projectName: string, worktreeName: string): P
 // The prompt a caller sends to the worktree's agent when git could not land the
 // sync itself. Neither brief asserts any history the sender observed, since the
 // state can have moved by dispatch (see the /rebase-prompt route): the conflict
-// brief states only that a failed rebase is aborted and has the agent verify the
-// rest. Keep `--rebase-merges` in step with syncWorktree's own rebase above.
+// brief states the request and that a failed rebase is always aborted, and has
+// the agent verify the rest. Keep `--rebase-merges` in step with syncWorktree's
+// own rebase above.
 export function buildRebasePrompt(meta: WorktreeMeta, blocker: 'dirty' | 'conflict'): string {
   const rebaseStep = `Run \`git rebase --rebase-merges ${meta.baseBranch}\` inside this worktree so the work sits on top of the parent's current ${meta.baseBranch}. Keep \`--rebase-merges\`: without it any merge commit on this branch is silently flattened.`;
   const steps = blocker === 'dirty'
@@ -1521,13 +1524,13 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   }
 }
 
-// THE DELETE HOOK FOR CHECKOUTS deleteProject's SWEEP WOULD REMOVE UNHOOKED. It
-// `fs.rm`s `<localWorktreesRoot>/<project>` whatever cc's records say, so read
-// registrations from the store, not the git-filtered listing. `except` names
-// those the caller hooks itself. A failing hook aborts the cascade before
-// anything is dropped, but earlier hooks have run and a retry repeats them
-// (hooks must be idempotent). These checkouts are on this machine, hence
-// `localSystem()` whatever the project's record says or fails to.
+// THE DELETE HOOK FOR CHECKOUTS deleteProject's SWEEP WOULD REMOVE UNHOOKED.
+// deleteProject `fs.rm`s `<localWorktreesRoot>/<project>` whatever cc's records
+// say, so read registrations from the store, not the git-filtered listing.
+// `except` names those the caller hooks itself. A failing hook aborts the
+// cascade before anything is dropped, but earlier hooks have run and a retry
+// repeats them (hooks must be idempotent). These checkouts are on this machine,
+// hence `localSystem()` whatever the project's record says or fails to.
 async function hookSweptCheckouts(projectName: string, except: Set<string>): Promise<void> {
   const root = path.join(localWorktreesRoot(), projectName);
   for (const key of await registeredWorktreeNames(projectName)) {
@@ -1603,7 +1606,7 @@ export async function getProjectCommits(
   commits: CommitRow[];
   truncated: boolean;
   limit: number;
-  // `undefined` when `git status` did not answer — absent rather than `false`,
+  // `undefined` when `git status` failed — absent rather than `false`,
   // because "no uncommitted changes" is a positive claim about the tree.
   // `uncommittedUnknown` is set in exactly that case, so a consumer that only
   // checks truthiness is not silently told the tree is clean.
