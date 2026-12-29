@@ -1,74 +1,43 @@
 // The redirection policy for one worker session on a remote system: which tool
 // call crosses to the system, which is refused, and what the worker is told.
 //
-// THE ONE INVARIANT, and everything here is in service of it: THE BOUNDARY IS
-// CONSISTENT. Every tool that can observe or mutate the system's tree is either
-// fully redirected or refused by name. A half-redirected boundary — a path
-// visible from one side and not the other — is measurably the worst outcome
-// available: against a clean boundary a worker does the task and notices
-// nothing, and against a leaky one it burns exploratory calls, distrusts its
-// own tool results and reports the environment as broken. That is not a
-// hypothesis; it was reproduced on demand by leaking.
+// THE ONE INVARIANT: THE BOUNDARY IS CONSISTENT. Every tool that can observe or
+// mutate the system's tree is fully redirected or refused by name. A
+// half-redirected boundary is the worst outcome: a worker comes to distrust its
+// own tool results and reports the environment as broken.
 //
-// So the three tool families are handled, and nothing is left to fall through:
+// How each tool is handled:
 //   Bash          — REWRITTEN into a local forwarder that runs the command on
 //                   the system as its own `exec`, one per command
-//                   (src/systems/bashForwarder.ts). Nothing outlives a command,
-//                   so no command's state reaches any later one and there is
-//                   nothing to keep one agent's commands apart from another's.
-//                   EXCEPT a command naming one of the CLI's own host-only
-//                   output dirs, which is REFUSED and pointed at Read — see
-//                   #guardBash.
-//   Read/Write/    — HOOKED, AND FOR ONE REASON ONLY: to REFUSE a path the
-//   Edit/Notebook    union does not serve to this session. The CLI runs inside
-//                    a chroot onto the union, so at an allowed path it opens
-//                    the system's own bytes at the system's own path — nothing
-//                    to translate, fetch or write back, and no second spelling
-//                    for a path to have. What the hook adds is the sentence a
-//                    worker reads instead of an -ENOENT: the decision comes
-//                    from the shared tier table (classifyForTool,
-//                    src/systems/fuse/tierTable.ts) and NEVER from probing the
-//                    filesystem. ONE exception rides on top of the table:
-//                    Read (only) of the session's own `tool-results/` dirs —
-//                    see #classifyFile.
+//                   (src/systems/bashForwarder.ts), so no command's state reaches
+//                   a later one. A command naming one of the CLI's host-only
+//                   output dirs is REFUSED instead (#guardBash).
+//   Read/Write/   — HOOKED, never rewritten: the CLI runs inside a chroot onto
+//   Edit/Notebook   the union, so at an allowed path it opens the system's own
+//                   bytes at the system's own path. A path the union does not
+//                   serve to this session is REFUSED with a sentence instead of
+//                   an -ENOENT, decided by the shared tier table
+//                   (classifyForTool, src/systems/fuse/tierTable.ts) and NEVER
+//                   by probing the filesystem. #classifyFile holds the one
+//                   exception, for the session's own `tool-results/` dirs.
 //   Glob/Grep     — removed from the tool registry by the injected settings
-//                   (src/settings.ts) AND refused here by name. A marked CLI's
-//                   `Grep` spawns an UNMARKED `rg`, which the union routes as a
-//                   stranger — so it would search the wrong side and return
-//                   silently wrong results rather than failing.
+//                   (src/settings.ts) AND refused here by name; see
+//                   UNREDIRECTABLE_TOOLS.
 //
-// WHAT "EVERY TOOL" MEANS ABOVE, and the one carve-out, because the invariant
-// otherwise claims a completeness the code does not have.
+// THE SET OF TOOLS IS CLOSED AGAINST A MEASUREMENT of the CLI's tool registry,
+// not its documentation: tests/fixtures/cli-tool-registry.measured.json, pinned
+// by tests/systems-cli-contract.real.test.mjs under RUN_CLI_CONTRACT=1. Its
+// result: the only tools that can observe or mutate the tree are `Bash` and
+// those in FILE_TOOLS.
 //
-// The set is closed against a MEASUREMENT, not against the CLI's documentation.
-// The measurement is DATA, not a number quoted here:
-// tests/fixtures/cli-tool-registry.measured.json carries the argv, the
-// `--settings` JSON and the full tool lists verbatim, and
-// tests/systems-cli-contract.real.test.mjs pins it under RUN_CLI_CONTRACT=1.
-// Its result: the tools that can observe or mutate the tree are exactly `Bash`
-// and the four in FILE_TOOLS — no `LS`, no `Glob`, no `Grep`, no `MultiEdit`,
-// no `NotebookRead`.
-//
-// WHAT MAKES THAT ARGV THE RIGHT ONE: the argv is read off
-// `Instance._spawnArgv` of a REAL redirected worker rather than reconstructed,
-// so it includes `--permission-prompt-tool stdio` and cc's own `--settings`.
-// `stdio` CHANGES THE PROFILE — it un-strips the interactive tools, 30 with it
-// against 27 without — so a probe run on the four format flags alone measures a
-// different session than cc ships and cannot answer this question at all. The
-// deny-off control is in the same fixture: removing `permissions.deny` as the
-// only variable leaves the list identical, so `Glob`/`Grep` are absent by
-// PROFILE and not by cc's denial.
-//
-// SO `LS` IS A DELIBERATE CARVE-OUT, not an oversight: it is named in
-// src/settings.ts's list of ungated read tools, it is in neither FILE_TOOLS nor
-// REDIRECT_PRE_TOOL_MATCHER, and `preToolUse` falls THROUGH to allow for it. On
-// the measured CLI that fall-through is unreachable because the tool does not
-// exist. IF IT RETURNS, it is a boundary hole and not a cosmetic one: an `LS` of
-// an excluded path answers a bare -ENOENT — exactly what the refusal wording
-// below exists to stop a worker reading as "absent" — and a listing additionally
-// discloses the shape of a subtree whose `Read` is refused. The gated case above
-// goes red when that happens; the fix is to add it to FILE_TOOLS with its
-// MEASURED argument name, which is not in the fixture and must not be guessed.
+// SO `LS` IS A DELIBERATE CARVE-OUT: it is in neither FILE_TOOLS nor
+// REDIRECT_PRE_TOOL_MATCHER, and `preToolUse` falls THROUGH to allow for it,
+// which is unreachable because the measured CLI has no such tool. IF IT
+// RETURNS, it is a boundary hole: an `LS` of an excluded path answers a bare
+// -ENOENT, which a worker reads as "absent", and a listing discloses the shape
+// of a subtree whose `Read` is refused. The gated test goes red then; the fix
+// is to add it to FILE_TOOLS with its MEASURED argument name, which is not in
+// the fixture and must not be guessed.
 //
 // This module is composition and policy only. The shell framing lives in
 // src/systems/providerShell.ts, and the deny surface below.
@@ -83,18 +52,14 @@ import type { Fault } from './fuse/control.ts';
 import type { UiEvent } from '../../shared/uiEvent.ts';
 import { errMsg, shQuote } from '../../shared/basics.ts';
 
-// A System cc can run one command on. Every non-local system is one
-// (registry.ts resolves a non-local id to a ProviderSystem); the type says so
-// structurally rather than naming the class, so a test can drive this with a
-// fake host.
+// A System cc can run one command on, typed structurally rather than by class
+// name so that a test can drive this with a fake host.
 //
-// THE PROBE IS `execOneShot`, and the choice is load-bearing in both
-// directions: it is declared on ProviderSystem and NOT on the base `System`
-// interface, so a bare System (LocalSystem) is correctly refused while every
-// provider-backed one is accepted. Re-basing it on `exec` — which `System` does
-// have — would make every local project look redirectable
-// src/instances.ts reads this to refuse
-// 501 WORKER_SESSIONS_NEED_A_SHELL.
+// THE PROBE IS `execOneShot`: it is declared on ProviderSystem and NOT on the
+// base `System` interface, so LocalSystem is refused while every
+// provider-backed system is accepted. Probing `exec`, which `System` does have,
+// would make every local project look redirectable. src/instances.ts reads this
+// to refuse 501 WORKER_SESSIONS_NEED_A_SHELL.
 export type RedirectableSystem = System & ShellHost;
 
 export function isRedirectable(sys: System): sys is RedirectableSystem {
@@ -118,16 +83,13 @@ export interface ForwardedResult {
   notice: string | null;
 }
 
-// Where a forwarded command's output goes AS IT ARRIVES. The route hands one of
-// these to `runForwarded` and turns each call into a frame on the open HTTP
-// response, which the forwarder replays onto its own stdout/stderr — so the
-// worker sees a long command's output while it is still running instead of at
-// exit.
+// Where a forwarded command's output goes AS IT ARRIVES, so the worker sees a
+// long command's output while it is still running. The route turns each call
+// into a frame on the open HTTP response, which the forwarder replays.
 //
-// The three are separate rather than one interleaved callback because the
-// forwarder has to write each to a different file descriptor, and because the
-// notice has to be separable from the command's own stderr rather than mixed
-// into it.
+// The calls are separate because the forwarder writes stdout and stderr to
+// different file descriptors, and because the notice has to be separable from
+// the command's own stderr.
 export interface ForwardSink {
   notice(text: string): void;
   out(text: string): void;
@@ -144,17 +106,15 @@ export const FILE_TOOLS: Record<string, string> = {
   Read: 'file_path', Write: 'file_path', Edit: 'file_path', NotebookEdit: 'notebook_path',
 };
 
-// STILL REFUSED BY NAME under the chroot, and this is not a leftover.
-// `permissions.deny` already asks the CLI to remove these (src/settings.ts) and
-// measurably does on the profiles where they exist at all — but that is
-// undocumented surface, and the invariant it protects is the one the whole
-// feature rests on.
+// REFUSED BY NAME even though `permissions.deny` (src/settings.ts) already asks
+// the CLI to remove them, because the CLI's tool profile is undocumented
+// surface.
 //
-// A marked CLI's `Grep` spawns an UNMARKED `rg`, which the union routes by the
-// caller rule as a stranger — so it would search the wrong side and return
-// silently wrong results rather than failing. Re-enabling them needs mark
-// inheritance, which is measured CLOSED: cc's plumbing IS the worker's process
-// subtree, so no ancestry cut separates them.
+// A marked CLI's `Grep` spawns an UNMARKED `rg`, which the union routes as a
+// stranger, so it would search the wrong side and return silently wrong results
+// rather than failing. Re-enabling them needs mark inheritance, which is
+// measured CLOSED: cc's plumbing IS the worker's process subtree, so no
+// ancestry cut separates them.
 const UNREDIRECTABLE_TOOLS = new Set(['Glob', 'Grep']);
 
 // THE OUTPUT FENCE for one redirected command, and the reason the redirected
@@ -258,20 +218,16 @@ export class SessionRedirect {
   // keep apart.
   #shell: ProviderShell | null = null;
 
-  // WHAT `close()` PULLS. There is no shell process to close any more, so
-  // teardown needs its own lever on the commands still running: this is aborted,
-  // and every command combines it with its caller's own signal. Without it a
-  // command survives its session and runs to completion on someone else's
-  // machine with nobody left to read the result — measured, and reachable in
-  // production on any provider without `persistentShell`.
+  // WHAT `close()` PULLS. There is no shell process, so this is aborted to stop
+  // the commands still running: every command combines it with its caller's own
+  // signal. Without it, on any provider without `persistentShell`, a command
+  // outlives its session and runs to completion on the system with nobody left
+  // to read the result.
   //
-  // REPLACED ON EVERY close(), NOT ABORTED ONCE, and this is load-bearing:
-  // `close()` is NOT terminal for a redirect. Instance exit and DELETE never
-  // touch it again, but a REWIND/RESPAWN also calls it — the CLI's prefix is
-  // rewritten, so whatever was running belongs to a conversation the worker no
-  // longer has — and the SAME redirect then serves the next turn. A single
-  // controller left aborted makes every later command fail ECANCELLED the
-  // instant it is issued.
+  // REPLACED ON EVERY close(), NOT ABORTED ONCE: `close()` is NOT terminal for
+  // a redirect. A REWIND/RESPAWN calls it too, and the SAME redirect then
+  // serves the next turn, so a controller left aborted makes every later
+  // command fail ECANCELLED the instant it is issued.
   #abort = new AbortController();
 
   constructor(opts: SessionRedirectOptions) {
@@ -402,19 +358,16 @@ export class SessionRedirect {
     return { decision: 'allow' };
   }
 
-  // A COMMAND NAMING ONE OF THE CLI'S HOST-ONLY OUTPUT DIRS, refused before it
-  // is forwarded. The CLI writes those files on cc's host and cites their paths
-  // to the worker; forwarded, the command would act on a different path on the
-  // system. Read reaches them, so the refusal says so.
+  // A COMMAND NAMING ONE OF THE CLI'S HOST-ONLY OUTPUT DIRS is refused before
+  // it is forwarded: the CLI writes those files on cc's host and cites their
+  // paths to the worker, so forwarded, the command would act on a different
+  // path on the system.
   //
-  // BEST-EFFORT, A SUBSTRING MATCH ON THE COMMAND AS THE MODEL WROTE IT. It
-  // misses a path the command never spells out: a shell expansion (`$VAR/…`,
-  // `~`, a glob or brace that splits the prefix, quote-splitting, a backslash
-  // escape or line continuation), a relative path after a `cd`, an alternate
-  // spelling (`//`, `/./`, a symlinked parent) and a path assembled at runtime.
-  // Other sessions' dirs are not matched on purpose: Read cannot serve them
-  // either. A prefix that only appears inside an `echo`, a comment or a commit
-  // message is refused too — rare, and the refusal says how to proceed.
+  // BEST-EFFORT, A SUBSTRING MATCH ON THE COMMAND AS THE MODEL WROTE IT: a path
+  // the command never spells out is missed, and a prefix that appears only
+  // inside an `echo` or a comment is refused too. docs/components/systems.md →
+  // "The host-only output guard" lists the deliberate misses. Other sessions'
+  // dirs are not matched on purpose: Read cannot serve them either.
   #guardBash(toolInput: Record<string, unknown>): RedirectDecision | null {
     const command = typeof toolInput.command === 'string' ? toolInput.command : '';
     if (!command) return null;
@@ -448,17 +401,10 @@ export class SessionRedirect {
   #redirectBash(toolInput: Record<string, unknown>): RedirectDecision {
     const command = typeof toolInput.command === 'string' ? toolInput.command : '';
     if (!command) return { decision: 'allow' };
-    // THE TOOL'S OWN `timeout` IS NOT FORWARDED, and cc needs it for nothing.
-    //
-    // AT THE TOOL TIMEOUT THE CLI DETACHES, IT DOES NOT KILL, and hands the
-    // agent a background task — measured at CLI 2.1.258, for a rewritten
-    // forwarder command and for the same command left un-rewritten alike, and
-    // whether its output was flowing or silent. The
-    // command keeps running, bounded by cc's ceiling, which is why that ceiling
-    // sits above the documented max rather than at it. What the CLI DOES kill
-    // the forwarder for — an interrupt, or a background task the worker stops —
-    // closes the socket, and that is cc's cancellation channel; it carries no
-    // number either.
+    // THE TOOL'S OWN `timeout` IS NOT FORWARDED. At that timeout the CLI
+    // DETACHES the forwarder rather than killing it (measured at CLI 2.1.258),
+    // and the command keeps running until cc's ceiling; see `ShellRunOptions`
+    // in src/systems/providerShell.ts.
     const argv = [
       shQuote(process.execPath), shQuote(FORWARDER),
       '--url', shQuote(this.#forwarderUrl),
@@ -471,19 +417,14 @@ export class SessionRedirect {
 
   // ── PostToolUse ────────────────────────────────────────────────────
 
-  // Returns the note to attach to the tool result, or null. A note is the ONLY
-  // channel available: a tool result cannot be substituted, only annotated, so
-  // cc can say where a write landed but can never rewrite a `/app` path inside
-  // a command's output into its local counterpart.
-  // WHAT IT REPORTS: a reconcile that failed AFTER the tool already returned
-  // success. The union writes through, so there is nothing to push here — but
-  // the push cc issues from the daemon's `flush` can refuse, and
-  // `additionalContext` is the only channel that can put that in front of the
-  // worker IN BAND rather than in a log (hookBroker.ts already emits it).
+  // Returns the note to attach to the tool result, or null. It reports a
+  // reconcile that failed AFTER the tool already returned success: a tool
+  // result cannot be substituted, only annotated, and `additionalContext`
+  // (src/hookBroker.ts) is what puts the failure in front of the worker rather
+  // than in a log.
   //
-  // `Read` is deliberately outside the matcher (REDIRECT_POST_TOOL_MATCHER,
-  // src/settings.ts): a read-only open pushes nothing, so it can report
-  // nothing.
+  // `Read` is deliberately outside REDIRECT_POST_TOOL_MATCHER
+  // (src/settings.ts): a read-only open pushes nothing.
   async postToolUse(toolName: string, toolInput: Record<string, unknown>, _toolResponse: unknown): Promise<string | null> {
     const key = FILE_TOOLS[toolName];
     if (key === undefined) return null;
@@ -502,64 +443,30 @@ export class SessionRedirect {
 
   // ── The forwarded command ──────────────────────────────────────────
 
-  // Run one command on the system. Called by the forwarder's HTTP request.
-  //
-  // EVERY COMMAND OF A SESSION GENUINELY OVERLAPS EVERY OTHER — nothing
-  // serialises. That holds because the layers below are multiplexed, which was
-  // measured rather than assumed: each `exec` owns its own never-reused id on
-  // the connection, every frame is routed by that id BEFORE any decoder sees the
-  // bytes, and each command owns its own parser — so two commands' bytes never
-  // enter one parser even though a single read from the provider was observed
-  // carrying frames for both. The per-command nonce defends something else
-  // (forgery within one stream) and is not what makes this safe.
-  //
-  // WHAT BOUNDS cc's HEAP WITH N IN FLIGHT: the output
-  // fence below is PER COMMAND, so the exposure is `N × maxOutputBytes`. N is
-  // whatever the CLI's own Bash concurrency is — realistically 1-10, since the
-  // model issues Bash calls one turn at a time and a wide fan-out is a handful
-  // of subagents each issuing one — i.e. 8 MiB to 80 MiB. It is UNBOUNDED IN
-  // PRINCIPLE and small in practice, and it is strictly better than what it
-  // replaced: the old ceiling was `17 × fence` (the main agent plus the
-  // 16-subagent cap), ~136 MiB, and cc had no say in it either.
+  // Run one command on the system, for the forwarder's HTTP request. Commands
+  // of a session overlap freely and the output fence is PER COMMAND;
+  // docs/components/systems.md → "Concurrency is now unbounded by cc" and "What
+  // bounds cc's heap" say why that is safe and what it costs.
   //
   // NEVER REJECTS. Every failure — a command that destroyed its own framing, a
-  // dead provider, a deadline — comes back as a non-zero exit with the reason on
-  // stderr, because that is the channel the worker actually reads. A rejected
-  // HTTP request would reach it as an opaque forwarder crash instead.
+  // dead provider, a deadline — comes back as a non-zero exit with the reason
+  // on stderr, because that is the channel the worker actually reads. A
+  // rejected HTTP request would reach it as an opaque forwarder crash instead.
   async runForwarded(command: string, { signal, sink }: { signal?: AbortSignal; sink?: ForwardSink } = {}): Promise<ForwardedResult> {
     let notice: string | null = null;
-    // TWO REASONS A COMMAND STOPS, relayed into the one signal `exec` takes.
-    // Declared OUT here rather than inside the try, because the `finally` is
-    // what detaches them and it has to reach them however the call ended.
-    // The caller's is the socket closing — the CLI kills the forwarder when the
-    // worker interrupts or stops a background task, and that is cc's only signal
-    // that the worker no longer wants THIS command. It reaches the far side as a
-    // `close` on this command's own `exec` id, so nothing else is disturbed. The
-    // session's own teardown is the other, and it reaches every command at once.
+    // TWO REASONS A COMMAND STOPS, relayed into the one signal `exec` takes:
+    // the caller's signal (the forwarder's socket closing) and this session's
+    // own teardown. Declared outside the `try` so that the `finally` can detach
+    // them.
     //
-    // A PER-CALL CONTROLLER WITH EXPLICIT REMOVAL, and NOT `AbortSignal.any`.
-    // `any` retains per-call state on the LONGEST-LIVED input for as long as
-    // that input lives, which here is the session controller: measured on node
-    // v24.18.0, heapUsed climbed linearly with the number of commands a session
-    // had ever run, while this shape and a bare per-call signal both stayed
-    // flat. The `removeEventListener` in the `finally` is what makes it flat —
-    // the identical shape WITHOUT it grows just as `any` does, measured.
-    //
-    // WHAT IS AUDITABLE AND WHAT IS NOT, because the two halves differ and an
-    // earlier wording here claimed neither was:
-    //   * THE RELAY BELOW IS AUDITABLE. It is an ordinary `addEventListener`, so
-    //     `getEventListeners(sig, 'abort')` reads 1 while it is attached and 0
-    //     once the `finally` removes it — and deleting that removal is caught by
-    //     a test, not only by a heap profile
-    //     (tests/systems-tool-redirect.test.mjs).
-    //   * `any` IS NOT. It attaches through internals `getEventListeners` does
-    //     not enumerate: it reads 0 on a signal with a thousand live combined
-    //     signals hanging off it. So the `any`-versus-manual COMPARISON is the
-    //     part that can only be a heap measurement, and that measurement is what
-    //     this comment records.
-    // MEASURE WITH THE EVENT-NAME FORM EITHER WAY. The no-name form,
-    // `getEventListeners(sig)`, reads 0 for all three cases above, so a reader
-    // reaching for it measures 0/0/0 and concludes this comment miscounts.
+    // A PER-CALL CONTROLLER WITH EXPLICIT REMOVAL, and NOT `AbortSignal.any`,
+    // which retains per-call state on the LONGEST-LIVED input, here the session
+    // controller: measured on node v24.18.0, heapUsed climbed linearly with the
+    // number of commands a session had run. This shape grows the same way
+    // without the `removeEventListener` in the `finally`. A test catches a
+    // dropped removal through `getEventListeners(sig, 'abort')`
+    // (tests/systems-tool-redirect.test.mjs); `any` attaches through internals
+    // that call does not show, so comparing the two takes a heap measurement.
     const call = new AbortController();
     const relay = () => call.abort();
     const sources = signal ? [signal, this.#abort.signal] : [this.#abort.signal];
@@ -612,38 +519,19 @@ export class SessionRedirect {
     return this.#shell;
   }
 
-  // THE CWD-RESET PARITY NOTICE, and the only thing standing between a
-  // redirected agent and a `cd` that silently vanishes. Every command runs in
-  // its own shell, so a `cd` reaches nothing after it — exactly as it does
-  // LOCALLY, where the CLI's own harness announces the same thing (measured on
-  // CLI 2.1.258, which prints its own `Shell cwd was reset to <root>` line;
-  // cc's wording is its own and claims no byte-identity with it).
+  // THE NOTICE THAT KEEPS A DISCARDED `cd` FROM VANISHING SILENTLY: every
+  // command runs in its own shell. ONLY WHEN THE COMMAND MOVED, because a local
+  // session says nothing otherwise. The CLI's own `Shell cwd was reset` line
+  // does not double it (docs/components/systems.md → "What a worker is told
+  // when its `cd` is discarded").
   //
-  // ONLY WHEN THE COMMAND ACTUALLY MOVED, matching local's silence: a notice on
-  // every command is noise, and noise is itself a divergence from a local
-  // session, where nothing is said unless the cwd moved.
-  //
-  // NO DOUBLE EMISSION. The CLI emits its own line only when ITS OWN shell's cwd
-  // moved; a subshell's `cd` and a child process's `chdir` both leave it silent
-  // (measured). The forwarder is exactly that shape — a child the CLI's shell
-  // spawns — so cc's notice is the only one a worker sees.
-  //
-  // THE COMPARISON IS BYTE-EXACT, and a real transport can break the silence
-  // half on that alone. The sentinel reports the shell's own `$PWD`, so a
-  // provider whose interpreter canonicalises it — a symlinked project root, or
-  // anything with `pwd -P` semantics — returns a path that never equals
-  // `systemPath` and every command gets a notice, which is the noise divergence
-  // this guard exists to avoid. The reference provider passes `cwd` through
-  // unchanged, so no test here can see it.
-  //
-  // ADVERTISING CANNOT FIX IT, so do not reach for the mirror advertisement: the
-  // comparison is against `systemPath`, the REGISTERED spelling, which no
-  // advertisement changes — and a `mirrorRoot` that does not contain the
-  // registered project path is refused MIRROR_ROOT_EXCLUDES_PROJECT outright, so
-  // advertising a differing canonical root is refused rather than effective. A
-  // provider whose interpreter canonicalises `$PWD` should serve its targets at
-  // already-canonical paths, so the registered spelling and the shell's answer
-  // agree.
+  // THE COMPARISON IS BYTE-EXACT: a provider whose interpreter canonicalises
+  // `$PWD` (a symlinked project root, `pwd -P` semantics) gives every command a
+  // notice, and the reference provider passes `cwd` through unchanged, so no
+  // test here can see it. Advertising a canonical `mirrorRoot` cannot fix it:
+  // the comparison is against the REGISTERED `systemPath`, and a root that does
+  // not contain that path is refused MIRROR_ROOT_EXCLUDES_PROJECT. Such a
+  // provider should serve its targets at already-canonical paths.
   #cwdNotice(endedAt: string): string | null {
     if (!endedAt || endedAt === this.systemPath) return null;
     return `[cc] the command ended in ${endedAt}; the next command starts at ${this.systemPath} `

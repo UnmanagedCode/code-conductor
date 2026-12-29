@@ -1,13 +1,7 @@
 // Output accounting for one `exec`, shared by BOTH implementations of the
-// primitive: the in-process runner (src/groupedCommand.ts) and the wire one
-// (src/systems/providerSystem.ts).
-//
-// It lives on its own because the two must be indistinguishable. Every subtlety
-// here — the per-stream decoder, the tail cap that also clips the interleaved
-// `output`, the head cap that keeps DRAINING after it stops retaining, the
-// max-buffer fence that is a FAILURE rather than a truncation — is behaviour
-// callers already depend on, and a second copy of it would drift on the first
-// bug fixed in one of them.
+// primitive (src/groupedCommand.ts and src/systems/providerSystem.ts) so that a
+// caller cannot tell them apart. Change the behaviour here, never in a copy of
+// it.
 
 import { StringDecoder } from 'node:string_decoder';
 import type { SystemErrorCode } from './protocol.ts';
