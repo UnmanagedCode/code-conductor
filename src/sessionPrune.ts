@@ -5,10 +5,6 @@
 // with short stubs. No LLM pass: this is a mechanical file transform. The
 // original file is never mutated (the caller archives it).
 //
-// Sibling of sessionEdit.ts (rewind/fork) and shares its conventions: atomic
-// tmp+rename write, `sessionId` rewritten inside each copied line, resume-picker
-// metadata appended for the new id.
-//
 // ── INVARIANTS (load-bearing — derived by probing the real CLI, do not "clean
 //    up") ────────────────────────────────────────────────────────────────────
 // The Claude CLI rebuilds its read-before-edit cache (`readFileState`) by
@@ -18,29 +14,25 @@
 //
 //   1. NEVER rewrite a `tool_use.input` object's key set. Only string VALUES
 //      are edited, and path-bearing keys are never touched at all. Replacing an
-//      input with a marker object drops `file_path`, the harness loses the file,
-//      and every later Edit in the pruned session fails with "File has not been
-//      read yet" (measured, on claude-haiku-4-5).
+//      input with a marker object drops `file_path`, and every later Edit in
+//      the pruned session fails with "File has not been read yet" (measured,
+//      on claude-haiku-4-5).
 //   2. NEVER touch `toolUseResult`. It is a disk-only sidecar (NOT in the
 //      model's context, so pruning it saves zero context), and its ABSENCE is
 //      the CLI's discriminator for "this is a human user turn" — clearing it
 //      corrupts turn counting and last-human-message lookups.
 //   3. `tool_result.content` stays a STRING — EXCEPT for pruned Read/Write
-//      results, which deliberately become a content-block array. See
-//      PRUNE_STUB_AS_BLOCKS: the CLI only reconstructs a readFileState entry
-//      when `typeof content === "string"`, so the array form is what makes the
-//      read-before-edit guard RE-ARM after the file's content leaves the
-//      context. Normalizing that back to a string would look like a cleanup and
-//      would silently re-break the guarantee.
+//      results, which deliberately become a content-block array. Normalizing
+//      that back would look like a cleanup: see PRUNE_STUB_AS_BLOCKS.
 //
-// Two further structural rules come from the feature brief and are equally
-// load-bearing:
+// Independent of that cache:
+//
 //   4. No entry and no block is EVER removed — only block content is replaced.
 //      Because nothing is removed, the `parentUuid` chain never needs relinking
 //      and the tool_use/tool_result pairing invariant (every tool_use answered,
 //      no empty content array) cannot be violated.
-//   5. Sidechain (sub-agent) entries are never pruned — the user wants them
-//      fully readable in the GUI.
+//   5. Sidechain (sub-agent) entries are never pruned, so they stay fully
+//      readable in the GUI.
 //   6. Some tools are EXEMPT by name: their `tool_use` and the `tool_result`
 //      answering it are copied verbatim in every mode. See isPruneExemptTool.
 //   7. An image in a pruned turn never survives partially: a tool_result's stub
@@ -60,26 +52,15 @@ import { errCode } from '../shared/basics.ts';
 // Stub shape for a pruned Read/Write tool_result. `true` (the default) makes the
 // stub a content-block array instead of a plain string.
 //
-// This is not cosmetic. The CLI reconstructs a readFileState entry only when
+// The CLI reconstructs a readFileState entry only when
 // `typeof tool_result.content === "string"`; the array form fails that test, the
 // entry is dropped, and the read-before-edit guard RE-ARMS. That is the point:
 // the guard exists to guarantee the model holds current file content in context
-// before mutating a file, and pruning is precisely the act of removing that
-// content. A string stub would keep the guard satisfied while what's actually in
-// context is a size marker — the harness asserting something false. The concrete
-// failure that protects against is a model reconstructing an `old_string` from its
-// narrative memory of a file it can no longer see, and either failing the match or
-// hitting the wrong occurrence. The cost of re-arming is one refused Edit per
-// file, self-corrected by a re-Read: the mechanism working as designed.
+// before mutating a file, and a string stub would keep it satisfied while what's
+// actually in context is a size marker. The cost of re-arming is one refused
+// Edit per file, self-corrected by a re-Read: the mechanism working as designed.
 //
-// Scope: Read and Write results only (SEEDING_TOOLS) — those are the two whose
-// tool_result content seeds readFileState. Every other tool's output keeps the
-// plain string stub. An Edit-seeded entry is out of reach either way: the CLI
-// re-reads that file from DISK using only `input.file_path` and a non-error
-// result, neither of which Prune may touch (invariant 1).
-//
-// Flip to `false` to go back to string stubs everywhere (guard stays satisfied,
-// no re-Read tax, harness bookkeeping stale).
+// Read and Write results only: see SEEDING_TOOLS.
 export const PRUNE_STUB_AS_BLOCKS = true;
 
 // Tools whose tool_result content the CLI turns into a readFileState entry.
@@ -91,12 +72,8 @@ export const PRUNE_STUB_AS_BLOCKS = true;
 //           (its result only has to exist and be non-error)
 //   Edit  → the CLI re-reads the file from DISK; the result content is
 //           irrelevant, so a block array would change nothing ⇒ not listed
-// `NotebookEdit` is a defined tool-name constant in the bundle but is NEVER
-// referenced by the reconstruction pass, so a notebook result cannot seed the
-// cache and does not belong here. (NotebookEdit *does* check readFileState and
-// refuses with "File has not been read yet" when it's empty — but since nothing
-// ever seeds it from a transcript, a notebook edit already needs a live Read
-// after ANY resume. Pruning neither causes nor worsens that.)
+// `NotebookEdit` is never referenced by that pass, so a notebook result cannot
+// seed the cache and does not belong here.
 const SEEDING_TOOLS = new Set(['Read', 'Write']);
 
 // ── the exemption (invariant 6) ─────────────────────────────────────────────
@@ -123,9 +100,9 @@ export const PRUNABLE_CONDUCTOR_MCP_TOOLS = new Set([
 //   AskUserQuestion: the question card is rebuilt entirely from
 //   `input.questions` on replay (transcript.ts), and the answer is recovered by
 //   STRING-MATCHING the question text and option labels against the user echo
-//   that follows (shared/userQuestionAnswers.ts, driven from
-//   web/src/conversation/model.ts). Squeezing either side leaves the human with an
-//   unreadable question and silently drops the answer off the card.
+//   that follows (shared/userQuestionAnswers.ts). Squeezing either side leaves
+//   the human with an unreadable question and silently drops the answer off the
+//   card.
 //
 //   Core conductor MCP calls: the orchestration record — what was spawned,
 //   approved, merged, filed. Exempt as a NAMESPACE so a core tool added later is
@@ -133,13 +110,10 @@ export const PRUNABLE_CONDUCTOR_MCP_TOOLS = new Set([
 //
 // Matching the prefix alone is NOT enough. What remains after the prefix must
 // also contain no further `__`: a plugin-forwarded tool carries one
-// (`…__code-kanban__file_task`, or a third-party `…__acme-tools__run`) and its
-// payload is ordinary bulk
-// output that stays prunable by default. The separator tested is `__`, not `_`,
-// which is what keeps a core tool whose own name contains a single underscore —
-// `spawn_instance`, `merge_worktree` — on the exempt side. Testing for `__` and
-// not for a first-party plugin naming habit (`code-*`) is deliberate: a
-// third-party plugin id must classify the same way.
+// (`…__code-kanban__file_task`) and stays prunable by default. The separator
+// tested is `__`, not `_`, which keeps a core tool such as `spawn_instance` on
+// the exempt side. Nor is the test the first-party plugin naming habit
+// (`code-*`): a third-party plugin id must classify the same way.
 export function isPruneExemptTool(name: unknown): boolean {
   if (typeof name !== 'string') return false;
   if (name === 'AskUserQuestion') return true;
@@ -316,16 +290,14 @@ function stubToolResultContent(content: unknown, toolName: string | undefined): 
 // THE single block transform — both the savings preview and the actual rewrite
 // call this, so the number the dialog shows can never drift from what Prune does.
 //
-// Returns { block, category, saved, imageSaved }. `saved` is the token delta and
-// is never negative: a stub that would be BIGGER than what it replaces (an empty
-// thinking block, a two-byte tool output) is skipped and the original block is
-// returned verbatim. Pruning must never inflate the context.
+// `saved` is the token delta and is never negative: a stub that would be BIGGER
+// than what it replaces is skipped and the original block is returned verbatim.
+// Pruning must never inflate the context.
 //
 // `imageSaved` is the part of `saved` owed to images, whose cost is real (the
 // patch rule), not an estimate — so the calibration factor must not scale it.
-// The rule: the stub's whole cost is charged to the block's images. The image
-// part is the images' cost less the stub's, floored at 0 and capped at `saved`;
-// the rest of `saved` is the non-image content's full estimate.
+// The stub's whole cost is charged to the block's images, so the rest of `saved`
+// is the non-image content's full estimate.
 function pruneBlock(block: PruneBlock | null | undefined, { inCut, pruneThinking, exemptThinking, toolNames, inputMode }: PruneOpts): {
   block: PruneBlock | null | undefined; category: string | null; saved: number; imageSaved: number;
 } {
@@ -406,12 +378,7 @@ function toolNamesById(objs: Array<PersistedLine | null | undefined>): Map<strin
 // surrogate pair. `String.prototype.slice` counts UTF-16 code units, so a naive
 // cut can leave a lone leading surrogate — an unpaired code unit with no valid
 // UTF-8 encoding — which then gets written into the pruned jsonl and replayed
-// into context on resume. Astral-plane characters (emoji, CJK ext, math script)
-// turn up in exactly the values truncate mode targets: Edit old_string /
-// new_string, Write content, Bash command.
-//
-// Only a trailing HIGH surrogate can be orphaned: if `value[end-1]` is a LOW
-// surrogate its partner sits at `end-2`, already inside the cut.
+// into context on resume. Only a trailing HIGH surrogate can be orphaned.
 function sliceCodePoints(value: string, max: number): string {
   if (value.length <= max) return value;
   const last = value.charCodeAt(max - 1);
@@ -507,13 +474,11 @@ function unresolvedThinkingMessageIds(objs: Array<PersistedLine | null | undefin
 
 interface PruneRecord { raw: string; obj: PersistedLine | null; turn: number; prunable: boolean; inContext: boolean }
 
-// Parse the jsonl into `{ obj, raw, turn, prunable }` records. `turn` is the
-// 0-based index among pure user-prompt lines — the SAME index space fork/rewind
-// use (`isPureUserPromptLine`) and the same `userIndex` the conversation view
-// stamps on user bubbles, which is what makes the slider snap to turn boundaries
-// structurally rather than cosmetically. Lines before the first prompt ride turn 0,
-// and a local-command caveat (not a prompt line) rides the turn before its
-// command.
+// `turn` is the 0-based index among pure user-prompt lines — the SAME index
+// space fork/rewind use (`isPureUserPromptLine`) and the same `userIndex` the
+// conversation view stamps on user bubbles, which is what makes the slider snap
+// to turn boundaries. Lines before the first prompt ride turn 0, and a
+// local-command caveat (not a prompt line) rides the turn before its command.
 //
 // Everything before the LAST compaction boundary has left the model's context:
 // neither prunable nor in context, so no estimate counts it and the transform
@@ -601,11 +566,8 @@ function unmeasurableBlock(block: PruneBlock | null | undefined): boolean {
 // next call's: the prompt grew by exactly the content appended in between, so
 // its measured growth is the next prompt minus this one, and its estimate is
 // blockTokens over its in-context user/assistant content (attachments are not
-// estimated). A step is dropped when it holds unmeasurable content, an attachment
-// outside PER_STEP_ATTACHMENTS, or did not grow (a prune or compaction drop).
-//
-// `calibrated` is false when too little growth was measured and the factor fell
-// back to 1; `steps` is reported either way. A clamped factor is calibrated.
+// estimated). A step whose prompt did not grow is skipped: a pruned copy keeps
+// its pre-prune usage, so the first call after a prune can report a smaller one.
 function usageCalibration(records: PruneRecord[]): { factor: number; steps: number; calibrated: boolean } {
   let prevPrompt: number | null = null;
   let prevId: unknown;
@@ -656,13 +618,8 @@ export function contextReading(usage: unknown): number | null {
   return promptTokenSum(usage) || null;
 }
 
-// Per-turn, per-category savings. Savings are measured by running the ACTUAL stub
-// functions and diffing the token estimate, so the preview can never drift from
-// what the transform does.
-//
-// Counted over in-context entries ONLY: sidechain lines are skipped (a sub-agent's
-// transcript is not in the parent's context — only the Task tool_result carrying
-// its report is), and `toolUseResult` bytes are never counted (disk-only sidecar).
+// Per-turn, per-category savings, counted over in-context entries ONLY (see
+// readRecords); `toolUseResult` is never counted.
 //
 // Every per-turn figure is RAW (uncalibrated); the client scales its sums by
 // `calibration.factor` exactly as pruneSessionToNewId scales `saved`.
@@ -737,7 +694,7 @@ async function copySubAgentDir({ place, sessionId, newSessionId }: { place: Tran
 }
 
 // Copy <cwd>/<sessionId>.jsonl into a new sessionId, stubbing block content per
-// the options. The original file is untouched.
+// the options.
 //
 //   cutTurnIndex — prune turns [0, cutTurnIndex). Valid range 0 … turnCount, so
 //                  a full cut (every turn, newest included) is expressible.
@@ -746,15 +703,9 @@ async function copySubAgentDir({ place, sessionId, newSessionId }: { place: Tran
 //                  against the turn count read below, because that is the only
 //                  point past the subprocess kill — a caller that pre-read the
 //                  count could have a turn land in between and silently keep one
-//                  turn too many. Exactly one of the two must be supplied.
-//   pruneThinking — global, independent of the cut (thinking staleness is
-//                  categorical, not temporal), minus the unresolved-tool_use
-//                  exemption.
-//   inputMode    — 'truncate' | 'minimal', applied inside the pruned region only.
+//                  turn too many.
 //
-// Returns { newSessionId, turnCount, cutTurnIndex, saved:{…}, lastSurvivingUuid }.
-// `saved` is calibrated: each category's raw non-image estimate × usageCalibration's
-// factor, plus its image part unscaled (see pruneBlock).
+// The returned `saved` is calibrated, its image part unscaled (see pruneBlock).
 export async function pruneSessionToNewId({
   place, sessionId, cutTurnIndex, keepLatestTurns, pruneThinking = false, inputMode = 'truncate',
   mode, newSessionId,

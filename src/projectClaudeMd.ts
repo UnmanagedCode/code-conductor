@@ -1,19 +1,10 @@
-// Ownership of a project's in-tree `CONVENTIONS.md`, imported via
-// `@CONVENTIONS.md` by that project's `CLAUDE.md` when it already says so and
-// otherwise by `CLAUDE.local.md` (src/conventionsImport.ts) — the tracked
-// CLAUDE.md is never written. Regeneration touches no git state. It carries BOTH convention scopes:
+// Ownership of a project's in-tree `CONVENTIONS.md`; src/conventionsImport.ts
+// owns how the project imports it. Regeneration touches no git state. It carries
+// BOTH convention scopes:
 //   - workspace ("applies to every project"), composed unconditionally from the
 //     installation-wide selection in <store>/conventions/workspace.json;
 //   - project (per-project pick), whose source of truth is line 1 of this very
-//     file — a machine-readable marker recording one of three states
-//     (ProjectConventionSelection):
-//       <!-- cc:conventions -->                                      unset: never chosen
-//       <!-- cc:conventions :none -->                                none: chosen to have none
-//       <!-- cc:conventions design-guidelines,testing-guidelines --> selected: these slugs
-//
-// The selection is chosen at creation, or afterwards by setProjectConventions
-// (the sidebar's Edit conventions…), which rewrites the file through the same
-// writer as regeneration and leaves it uncommitted.
+//     file, a machine-readable marker (MARKER_RE).
 //
 // The project selection travels WITH the project so any cc instance (a fresh
 // install, a moved/renamed project, an import into a different store) can
@@ -22,17 +13,9 @@
 // Nothing here assumes the project sits under the projects root.
 //
 // The file is app-owned: cc overwrites it, whatever is in it. No sentinel, no
-// backup, no hand-edit detection — recovery for a hand-authored body is git
-// (a project is a repo from birth when git could make one, and the file is
-// tracked there). The one
-// safety net is a transient-failure guard: regeneration composes whichever
-// marker slugs it *can* resolve and names the rest in a visible in-body note,
-// keeping them in the marker so they recover verbatim if they resolve again,
-// and it declines to write at all when a marker slug is unresolvable while the
-// catalog is degraded (can't tell "genuinely gone" from "temporarily
-// unreachable" — see getCatalog). That is the ONLY decline: a project whose
-// selection is unset (no file, a non-marker first line, a zero-slug marker) or
-// none is regenerated with the workspace block and an empty project part.
+// backup, no hand-edit detection. The one safety net is a transient-failure
+// guard, the only case where regeneration declines to write: see
+// ensureProjectConventionsMd.
 
 import path from 'node:path';
 import { listProjects, resolveProjectDir } from './projects.ts';
@@ -57,45 +40,30 @@ const CONVENTIONS_FILENAME = 'CONVENTIONS.md';
 // conventions would read as workspace ones. Heading only — no prose.
 const PROJECT_HEADING = '# Project conventions';
 
-// THE TWO SENTENCES A REMOTE PROJECT ADDS TO EVERY WORKER'S SYSTEM PROMPT.
+// What a remote project adds to every worker's system prompt. It is here rather
+// than in the workspace or conductor scope because it is a fact about THIS
+// project's placement, and it must arrive through the channel that already
+// reaches a worker on it: this file.
 //
-// It is here rather than in the workspace or conductor scope because it is a
-// fact about THIS project's placement, and it must arrive through the channel
-// that already reaches a worker on it: this file, imported by the project's
-// CLAUDE.md or CLAUDE.local.md.
+// Keep the first sentence: it tells a worker before its first command that the
+// tree and `Bash` are on a system other than cc's host. A refusal or the
+// discarded-`cd` notice says so only after a call.
 //
-// Held to the workspace "System-prompt docs" rule — each sentence changes what
-// the agent does, and both were measured:
+// The CLI runs chrooted at `${system.path}`, so there is one spelling of one
+// file for both its file tools and the shell. Do not add a prohibition on using
+// that path, which would forbid the only path that works, or a claim about where
+// such a path can APPEAR.
 //
-//   * The first pre-empts the coordinate divergence the worker meets the first
-//     time a command prints a path. Told, a worker did the task and remarked on
-//     nothing; untold, it took a system path from a stack trace, tried to read
-//     it, and spent a call recovering.
-//   * The second says the CLI's file tools and the shell see the SAME path:
-//     the CLI runs chrooted at `${system.path}`, so a prohibition on using that
-//     path would forbid the only path that works. There is one spelling of one
-//     file, which is the fact a worker acts on — and the sentence makes no
-//     claim about where such a path can APPEAR, which is the claim a wrong
-//     wording gets wrong.
+// Do not add a "shell state is per agent" sentence: there is no long-lived
+// shell, so nothing an agent's command sets reaches ANY later command, its own
+// included.
 //
-// NOTHING IS ADDED ABOUT SHELL STATE, AND A "SHELL STATE IS PER AGENT" SENTENCE
-// MUST NOT BE RE-ADDED: it has no subject. Nothing an agent's command sets
-// reaches ANY later command, its own included — there is no long-lived shell —
-// exactly as locally. Such a sentence would be a per-session cost with no
-// behaviour behind it.
-//
-// SPECIFICALLY NOT ADDED IN ITS PLACE: anything about each command starting at
-// the project root. That fact IS delivered — by cc's own notice on the one
-// command where it matters, the one whose `cd` was discarded
-// (src/systems/toolRedirect.ts) — and the workspace "push what nothing
-// volunteers" rule makes a channel that fires at the point of use beat a
-// sentence every session pays for.
-//
-// Nothing more. `Glob`/`Grep` being gone is volunteered by the tool registry; a
-// write outside the project tree is named by its own refusal; a failed
-// write-back is named by the note on the tool result. Each of those is
-// delivered at the point of use by a channel the worker cannot miss, so
-// repeating it here would be a per-session cost for no change in behaviour.
+// Do not add what reaches the worker at the point of use (the "push what nothing
+// volunteers" rule, conventions/workspace/system-prompt-docs.md): that a
+// command starts at the project root (cc's notice on a discarded `cd`,
+// src/systems/toolRedirect.ts), that `Glob`/`Grep` are gone (the tool
+// registry), that a file tool reaches the system only under the mirror root (the
+// refusal), or that a write-back failed (the note on the tool result).
 function systemDisclosure(system: { id: string; path: string }): string {
   return `# System\n\n`
     + `This project's tree is at \`${system.path}\` on system \`${system.id}\`, where \`Bash\` commands run. `
@@ -218,22 +186,14 @@ export function creationSelection({ conventions, noProjectConventions }: { conve
   return slugSelection(slugs);
 }
 
-// Full CONVENTIONS.md document for a project selection: marker, the composed
-// workspace conventions, then the project ones under their own H1.
-// `missing` (marker slugs that don't resolve here) is kept in the MARKER — so the
-// convention recovers verbatim if it returns — but contributes a visible note
-// instead of a body. Unknown slug outside `missing` → 400 (via
-// composeProjectConventionsBlockWithMeta); callers at project creation rely on that.
-// With no project part at all (unset or none, or no slug resolving to a body
-// or a note) the heading is omitted too and the document is marker + workspace.
+// Full CONVENTIONS.md document for a project selection.
+// `missing` (marker slugs that don't resolve here) is kept in the MARKER but
+// contributes a visible note instead of a body. Unknown slug outside `missing`
+// → 400 (via composeProjectConventionsBlockWithMeta); callers at project
+// creation rely on that.
 // Also returns the project catalog's `degraded` flag, off the read the block
-// composition already makes — because degradedness is a property OF THIS
-// DOCUMENT and its consequences differ per caller. The create
-// path takes this shape and warns the operator; the regeneration path takes the
-// plain `composeProjectConventionsDoc` below and stays silent, because it
-// reaches this composition once per project per sweep and a project whose
-// marker names no unresolvable slug composes byte-identically to healthy.
-// The WORKSPACE block can never be the degraded one (no extraProvider — see
+// composition already makes, for a caller that has a policy for it. The
+// WORKSPACE block can never be the degraded one (no extraProvider — see
 // src/workspaceConventions.ts), so the flag comes from the project block alone.
 export async function composeProjectConventionsDocWithMeta(
   selection: ProjectConventionSelection,
@@ -296,18 +256,14 @@ type WriteResult =
 
 // Regenerate one project's CONVENTIONS.md: the workspace block always, plus
 // whatever the file's own marker selects for the project scope.
-//   - project not found        → { skipped: 'no-project' }
-//   - a marker slug is unresolvable AND the catalog is degraded (can't tell "gone"
-//     from "temporarily unreachable") → { skipped: 'catalog-degraded', missing }
-//     — the ONLY decline, and it freezes the WHOLE file, workspace block
-//     included; transient by definition, so the next regenerate picks it up.
-//   - anything else            → recompose + overwrite → { regenerated: true, missing }
-//     (no file / non-marker line 1 / zero-slug marker all mean unset; unset and
-//     none carry no slug, so they never decline. The old body is discarded and
-//     the marker — when there is one — is kept verbatim.)
-// Also ensures the project imports it (CLAUDE.md already, else CLAUDE.local.md —
-// ensureProjectConventionsImport) on every non-declining run: a CONVENTIONS.md nothing imports delivers nothing,
-// and a project can appear at any time (a repo dropped into the projects root).
+// The ONLY decline for an existing project: a marker slug is unresolvable AND
+// the catalog is degraded (can't tell "gone" from "temporarily unreachable").
+// It freezes the WHOLE file, workspace block included. Otherwise the old body is
+// discarded and the file recomposed; no file, a non-marker line 1 and a
+// zero-slug marker all mean unset.
+// Also ensures the project imports it (ensureProjectConventionsImport) on every
+// non-declining run, since a project can appear at any time (a repo dropped into
+// the projects root).
 // `announce: false` leaves the changed-project signal to the caller.
 export async function ensureProjectConventionsMd(projectName: string, { log, announce }: WriteOptions = {}): Promise<WriteResult> {
   return writeProjectConventions(projectName, current => current, { log, announce });
@@ -343,17 +299,15 @@ async function writeUnlocked(
 ): Promise<WriteResult> {
   const projects = await listProjects();
   if (!projects.some(p => p.name === projectName)) return { skipped: 'no-project' };
-  // This is one of the only two places cc writes INSIDE a project tree, so it
-  // reads and writes through the project's system, never with a bare fs call.
+  // cc writes INSIDE a project tree here, so read and write through the
+  // project's system, never with a bare fs call.
   //
-  // resolveProjectDir, NOT resolveSystem: this needs a PATH as much as a
-  // handle, and the two are not the same question. A record naming a reachable
-  // system with no `systemPath` resolves its system perfectly well and has no
-  // tree — and the listing row it comes from carries an empty path, so
-  // composing against it wrote `CLAUDE.md` and `CONVENTIONS.md` to a bare
-  // filename on the far side, landing wherever the provider ran and reporting
-  // success. Resolving the project refuses instead, and the sweep's
-  // per-project catch turns that into an error entry.
+  // resolveProjectDir, NOT resolveSystem: this needs a PATH as much as a handle,
+  // and it takes both from one record read. Do not use the listing row's path:
+  // it is empty when cc cannot read the record, and composes to a bare filename,
+  // which a System refuses (requireAbsolute, src/systems/system.ts).
+  // readProjectRecord (src/projectRecord.ts) is what refuses a record with no
+  // path.
   const resolved = await resolveProjectDir(projectName);
   if (!resolved) return { skipped: 'no-project' };
   const { path: projPath, system } = resolved;
@@ -369,18 +323,13 @@ async function writeUnlocked(
   // body in favour of a visible note. The resolvable ones refresh normally.
   const bySlug = new Map(catalog.map(e => [e.slug, e]));
   const missing = slugsOf(selection).filter(s => !bySlug.has(s));
-  // A degraded catalog (extraProvider threw, or a plugin's own cwd resolution
-  // transiently failed — see CatalogList) can't tell "genuinely gone" from
+  // A degraded catalog (see CatalogList) can't tell "genuinely gone" from
   // "temporarily unreachable" for a slug it's about to drop. Degradation only
   // ever OMITS catalog entries — it never alters the body of one that's still
-  // present — so it matters only when this marker actually has a slug about
-  // to be dropped (i.e. `missing` is non-empty here): if every marker slug
-  // still resolves, the composed output is identical to what a healthy
-  // catalog would produce, and declining the write would freeze a project
-  // over a failure that has nothing to do with it. An unset or none project
-  // therefore always writes — `missing` is empty — and the
-  // WORKSPACE catalog carries no extraProvider (src/workspaceConventions.ts),
-  // so it can never be the degraded one.
+  // present — so it matters only when `missing` is non-empty here: otherwise the
+  // composed output is identical to what a healthy catalog would produce, and
+  // declining the write would freeze a project over a failure that has nothing
+  // to do with it.
   if (catalog.degraded && missing.length > 0) {
     if (log?.log) log.log(`CONVENTIONS.md left as-is for '${projectName}': catalog degraded, unresolvable ${missing.join(', ')}`);
     return { skipped: 'catalog-degraded', missing };
