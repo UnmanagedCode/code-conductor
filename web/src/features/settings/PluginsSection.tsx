@@ -309,6 +309,9 @@ function BackendLog({ id }: { id: string }) {
   );
 }
 
+// The setup labels are wider than a card in the narrowest layout, so these buttons wrap.
+const WRAPPING = 'h-auto min-h-8 max-w-full whitespace-normal';
+
 /** A setup that is not complete, with its output and the way to run it again. `entry` is null when the library has no command for the row. */
 function SetupNotice({ setup, entry, running, liveText, locked }: { setup: PluginSetup; entry: LibraryEntry | null; running: boolean; liveText: string; locked: boolean }) {
   const text = setupLine(setup)!;
@@ -323,7 +326,7 @@ function SetupNotice({ setup, entry, running, liveText, locked }: { setup: Plugi
       {running && <LogBox text={liveText} className="max-h-40" />}
       {setup.state !== 'running' && (entry
         ? (
-          <Button size="sm" disabled={locked} onClick={() => void runSetup(entry)}>
+          <Button size="sm" className={WRAPPING} disabled={locked} onClick={() => void runSetup(entry)}>
             {running ? <><LoaderCircleIcon className="animate-spin" /> Running setup…</> : <><RotateCwIcon /> Run setup again</>}
           </Button>
         )
@@ -539,12 +542,12 @@ export function PluginsSection() {
               <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={e.repo}>{e.repo}</div>
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
                 {busyEntry?.id === e.id ? (
-                  <Button size="sm" disabled><LoaderCircleIcon className="animate-spin" /> {busyEntry.label}</Button>
+                  <Button size="sm" className={WRAPPING} disabled><LoaderCircleIcon className="animate-spin" /> {busyEntry.label}</Button>
                 ) : e.installed ? (
                   <>
                     <span className="min-w-0 text-xs break-words text-muted-foreground">installed as {e.installedAs}{!e.updateAvailable && ' · up to date'}</span>
                     {e.updateAvailable && <Button size="sm" disabled={locked} onClick={() => void update(e)}><RefreshCwIcon /> Update</Button>}
-                    {hasSetup(e) && <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={locked} onClick={() => void runSetup(e)}>Run setup again</Button>}
+                    {hasSetup(e) && <Button size="sm" variant="ghost" className={cn(WRAPPING, 'text-muted-foreground')} disabled={locked} onClick={() => void runSetup(e)}>Run setup again</Button>}
                   </>
                 ) : (
                   <Button size="sm" disabled={locked} onClick={() => void install(e)}><DownloadIcon /> Install</Button>
