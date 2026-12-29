@@ -366,21 +366,17 @@ function isOverageEvent(data: unknown): boolean {
 const VALID_THINKING = new Set(['adaptive', 'enabled', 'disabled']);
 const DEFAULT_THINKING = 'adaptive';
 
-// Bounded drop-oldest event log per instance. `_seq` is stamped here at
-// push time and stays monotonic for the life of the Instance — eviction
-// never renumbers, so consumers keyed on `_seq` (WS client dedup,
-// get_transcript({fromSeq}), GET /api/instances/:id/events) survive
-// trims. Evicted events remain reconstructable from the session jsonl
-// (see src/eventArchive.ts).
+// Bounded drop-oldest event log per instance. `_seq` is stamped here at push
+// time and is monotonic until clear() — eviction never renumbers, so consumers
+// keyed on `_seq` (WS client dedup, get_transcript({fromSeq}),
+// GET /api/instances/:id/events) survive trims. Evicted events remain
+// reconstructable from the session jsonl (see src/eventArchive.ts).
 //
-// Trimming is batched (amortized O(1) per push): once the buffer exceeds
-// cap + slack, the front is spliced down to cap, then "snapped" forward so
-// the surviving head is an outer user_echo — a turn boundary — which lets
-// the jsonl-replay archive be cut against the retained ring with no
-// overlap. When no echo is within cap/2 of the tail (a single giant turn
-// spans the whole droppable region), the snap falls back to the nearest
-// QUIESCENT point (whole blocks only — see parser.ts) so the gap-case head
-// still renders cleanly; only a giant non-quiescent span forces a plain cut.
+// Trimming is batched (amortized O(1) per push): once the buffer exceeds cap +
+// slack, the front is spliced down to cap, then "snapped" forward to an outer
+// user_echo — a turn boundary — so the jsonl-replay archive can be cut against
+// the retained ring with no overlap. `_trim` holds the fallbacks for when no
+// echo is in reach.
 const DEFAULT_RING_CAP = 2000;
 const RING_TRIM_SLACK = 256;
 // Max events sent in a WS `subscribe` snapshot (see Instance.snapshotTail).
@@ -425,32 +421,24 @@ export class EventLog {
   }
   // First retained `_seq` — everything below it was evicted.
   get trimmedBefore(): number { return this.buf.length ? this.buf[0]._seq : this.nextSeq; }
-  // Retention is storage-only — it never gates what _emitUi emits to the live
-  // WS feed. A `v` this method declines to retain simply never receives a
-  // `_seq`, so _emitUi still emits it seq-less (the client renders seq-less
-  // events unconditionally — see web/src/conversation/model.ts). The per-token
-  // live-stream floods (one system/thinking_tokens per thinking_delta token,
-  // emitted by the Claude CLI as a live progress estimate — docs/protocol/ws-events.md owns
-  // the observed-emitter list; it is NOT specific to any one backend, and prose
-  // streams one text_delta per token on every backend) are kept OUT of the ring so
-  // a single long turn can't overflow it and strand the archive mid-turn
-  // (history_gap):
-  //   - thinking_tokens is a live-only counter (last-value-wins, never
-  //     persisted, no-op on replay) → never retained. Its final value is
-  //     stamped onto the retained thinking_redacted slot (see _emitUi) —
-  //     that block replays no text, so the slot is the only place the
-  //     estimate can outlive the block.
-  //   - consecutive thinking_delta OR text_delta of one block fold into ONE slot
-  //     — the same one-delta-per-block shape disk replay produces
-  //     (src/transcript.ts), so ring + jsonl-archive reconstruct identically. The
-  //     LIVE per-token stream is untouched; only the retained representation
-  //     coalesces. The two kinds never fold into each other (tail.kind === v.kind),
-  //     and msgId is per-message so a sub-agent block can never fold into an
-  //     outer one.
-  // The replay-path `message_start` (`replayed: true`, emitted by loadHistory to
-  // seed the ctx readout) is declined for the same storage-only reason: it is
-  // synthetic, so it must not become history — see loadHistory for why keeping it
-  // off the ring is load-bearing rather than merely tidy.
+  // Retention is storage-only: it never gates what _emitUi sends to the live WS
+  // feed. A `v` declined here gets no `_seq` and is still emitted, seq-less (the
+  // client renders seq-less events unconditionally — see
+  // web/src/conversation/model.ts). The per-token live-stream floods
+  // (docs/protocol/ws-events.md, `thinking_tokens`; prose streams one
+  // text_delta per token on every backend) are kept OUT of the ring so a single
+  // long turn can't overflow it and strand the archive mid-turn (history_gap):
+  //   - thinking_tokens is a live-only counter (never persisted, no-op on
+  //     replay): never retained. _emitUi stamps its final value onto the
+  //     thinking_redacted slot, the only place it can outlive the block.
+  //   - consecutive thinking_delta OR text_delta of one block fold into ONE
+  //     slot, the one-delta-per-block shape disk replay produces
+  //     (src/transcript.ts), so ring and jsonl archive reconstruct identically.
+  //     `msgId` is per-message, so a sub-agent block never folds into an outer
+  //     one.
+  // The replay-path `message_start` (`replayed: true`, loadHistory's ctx seed) is
+  // declined too: it is synthetic, so it must not become history — loadHistory
+  // says why keeping it off the ring is load-bearing.
   push(v: UiEvent): void {
     if (v.kind === 'system' && v.subtype === 'thinking_tokens') return;
     if (v.kind === 'message_start' && v.replayed) return;
@@ -713,20 +701,15 @@ export class Instance extends EventEmitter implements InstanceLike {
   // to a char count), while a closed REDACTED block keeps the final estimate
   // on its ring slot (see _emitUi). Reset on resume (see _wipeForResume).
   _liveThinkingTokens: number | null = null;
-  // Last observed message_start.usage, or context_usage.usage on a backend
-  // whose message_start is all-zero — the current context-size reading that
-  // drives the header's ctx chip. Held as O(1) state because the ring is NOT a
-  // reliable carrier: the snapshot tail is capped and its start snaps FORWARD
-  // past any open block (snapshotTail → snapStartToQuiescent), so a turn whose
-  // final text block runs longer than the tail pushes every message_start below
-  // the window and a re-subscribing client would rebuild an empty tracker
-  // (`ctx —`). A backend that answers in one long unbroken text block hits that
-  // routinely. Unlike _liveThinkingTokens this deliberately SURVIVES turn_end —
-  // it's last-value-wins for the life of the process. Cleared only through
-  // _dropContextReading, whose call sites are listed there; a fork or a
-  // resume-after-restart needs none, since each builds a NEW Instance that
-  // starts here at null (and a fork must leave the parent's value alone —
-  // that session continues).
+  // The current context-size reading behind the header's ctx chip: the last
+  // message_start.usage, or context_usage.usage on a backend whose message_start
+  // is all-zero. Held as O(1) state because the ring is NOT a reliable carrier:
+  // the snapshot tail is capped and its start snaps FORWARD past any open block
+  // (snapStartToQuiescent), so a final text block longer than the tail leaves no
+  // message_start in it. Unlike _liveThinkingTokens this deliberately SURVIVES
+  // turn_end. Cleared only through _dropContextReading; a fork or a
+  // resume-after-restart needs no clear, since each builds a new Instance (a
+  // fork must leave the parent's value alone).
   _lastContextUsage: Usage | null = null;
   _callUsage: CallUsageTracker;
   _cacheEstimate: CacheEstimator;
@@ -800,9 +783,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // the wsHub subscribe handler (consumePrefill), so a later re-subscribe
   // never re-prefills and clobbers the user's edits.
   pendingPrefill: string | null = null;
-  // Post-hard-abort drain window: timer handle + listener for killing
-  // spurious turns the CLI starts from its leftover input queue after a
-  // hard abort. Both null when the window is closed. See _openDrainWindow.
+  // Post-abort drain window: timer handle + listener for killing
+  // spurious turns the CLI starts from its leftover input queue after an
+  // abort. Both null when the window is closed. See _openDrainWindow.
   _drainTimer: NodeJS.Timeout | null = null;
   _drainListener: ((ev: UiEvent) => void) | null = null;
   // Set true at the top of kill() so _handleExit can tell a COMMANDED
@@ -873,16 +856,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   // Steers waiting for a block-edge stop to complete before they are sent, on a
   // model that cannot take a mid-turn injection. See queueSteerAfterStop.
   _pendingSteers: PendingSteer[] = [];
-  // In-flight Agent-tool (subagent) tasks, keyed by task_id → tool_use_id.
-  // Populated from the raw `system/task_started` event and cleared on a
-  // terminal `system/task_updated` / `task_notification` (see the stdout
-  // event loop in _handleStdoutLine). A backgrounded Agent call's tool_use
-  // resolves immediately (`isAsync:true`), so `turn_end` can legitimately
-  // fire while this is still non-empty — that's the whole point: `status`
-  // stays the true process lifecycle value, while `summary().displayStatus`
-  // (see below) overlays `running` for as long as this map is non-empty.
-  // Reset on (re)spawn and cleared in _handleExit, so a stale entry never
-  // survives a respawn/resume and a dead CLI never reports a running agent.
+  // In-flight Agent-tool (subagent) tasks, task_id → tool_use_id. A backgrounded
+  // Agent call's tool_use resolves immediately (`isAsync:true`), so `turn_end`
+  // can legitimately fire while this is non-empty: `status` stays the true
+  // process lifecycle value, and `summary().displayStatus` overlays `running` on
+  // `idle` meanwhile. Cleared on (re)spawn and in _handleExit, so a dead CLI
+  // never reports a running agent.
   _activeAgentTasks: Map<string, string | null> = new Map<string, string | null>();
   // Running background Bash jobs, keyed by task_id, from the CLI's
   // `background_tasks_changed` snapshot (src/backgroundJobs.ts). Display-only:
@@ -917,10 +896,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // A prompt the CLI may hold queued and has not taken in yet. The CLI folds a
   // mid-turn message only at a top-level tool round-trip; with none before the
   // turn ends it opens a new turn for it after the old turn's `result` (see
-  // _resultSinceTurnStart for how that turn announces itself). A queued prompt is
-  // dequeued into a new turn after the old turn's end_turn; a folded one is removed
-  // in the same turn. A fold leaves no stdout signal, so this is a model, not an
-  // observation: SET by prompt() after the send when the write may be queued —
+  // _resultSinceTurnStart for how that turn announces itself). A fold leaves no
+  // stdout signal, so this is a model, not an observation: SET by prompt() after
+  // the send when the write may be queued —
   // into a running turn, or into the idle gap between a `result` and the
   // opener of a turn the CLI already holds (this flag still set, and the last
   // top-level `result` less than PARKED_BACKSTOP_MS ago: the CLI dequeues a
@@ -956,57 +934,44 @@ export class Instance extends EventEmitter implements InstanceLike {
   // that opener, so every reader (hub arming, awaitingWake, displayStatus)
   // sees it from there. Before the process's first `result` the opener
   // belongs to the spawn or a prompt()-started turn, never a CLI-opened one.
-  // SET at a top-level turn_end, CLEARED by every idle→turn transition (see
-  // _setStatus) and on (re)spawn.
   _resultSinceTurnStart: boolean = false;
   // When this process's last top-level `result` was processed (`_now()`), null
   // before the first. Bounds prompt()'s idle-gap read of _queuedPromptPending.
   _lastResultAt: number | null = null;
   _now: () => number;
-  // True when any NON-task-lifecycle event was processed while this
-  // instance was idle — i.e. the current idle window is not pure background-
-  // task bookkeeping. The load-bearing case: an unprompted re-invocation
-  // turn's opener (`system/init` or a UserPromptSubmit `hook_started`, see
-  // _resultSinceTurnStart) arrives under `idle` and dirties the window before
-  // it moves the status to `turn`; so does any idle-time line that opens no
-  // turn. A background task draining inside such a window must NOT fire the
-  // idle task-drain wake (a turn the CLI is opening owns it), so the hub
-  // refuses to arm a settle while this is set. SET at the top of the
-  // _handleStdoutLine event loop for any idle-time event outside
-  // TASK_LIFECYCLE_SUBTYPES; CLEARED on turn_end (a fresh idle window starts
-  // clean) and on (re)spawn. Replayed history (loadHistory) bypasses
-  // _handleStdoutLine entirely, so replay can never corrupt it.
+  // True when a NON-task-lifecycle event was processed while idle: the current
+  // idle window is not pure background-task bookkeeping. The load-bearing case
+  // is a re-invocation turn's opener (see _resultSinceTurnStart), which arrives
+  // under `idle` and dirties the window before it moves the status to `turn`; so
+  // does any idle-time line that opens no turn. A background task draining in
+  // such a window must NOT fire the idle task-drain wake (a turn the CLI is
+  // opening owns it), so the hub refuses to arm a settle while this is set.
+  // Replayed history (loadHistory) bypasses _handleStdoutLine, so replay can
+  // never corrupt it.
   _idleWindowDirty: boolean = false;
-  // Cache-miss detection — a CROSS-TURN rule that catches partial (minority)
-  // evictions a stateless `creation>read` rule misses. Each turn is one
-  // or more API requests; `message_start` carries that request's cumulative
-  // usage (cache_read + cache_creation), and read ACCUMULATES across a turn's
-  // tool-call iterations. Two data points drive the verdict:
-  //   read_N  = this turn's FIRST request's cache_read (pre-tool-call, before
-  //             the cache re-warms) — `_turnFirstReqCacheRead`.
+  // Cache-miss detection — a CROSS-TURN rule, because a stateless
+  // `creation>read` rule misses partial (minority) evictions. Each API request's
+  // `message_start` carries its cache_read and cache_creation, and read
+  // accumulates across a turn's tool-call iterations, so the data points are:
+  //   read_N  = this turn's FIRST request's cache_read (before the cache
+  //             re-warms) — `_turnFirstReqCacheRead`.
   //   P_{N-1} = the PREVIOUS turn's LAST request's full prefix
-  //             (cache_read + cache_creation) — `_prevTurnPrefix`. Captured by
-  //             overwriting `_turnLastReqPrefix` on every message_start (no
-  //             per-iteration array exists; the CLI result.usage is passed
-  //             through verbatim by parser.ts), then latched at turn_end.
+  //             (cache_read + cache_creation) — `_prevTurnPrefix`, latched at
+  //             turn_end from `_turnLastReqPrefix`, which every message_start
+  //             overwrites: result.usage is the CLI's, passed through verbatim,
+  //             with no per-request array.
   // MISS ⇔ read_N < P_{N-1} - tolerance: this turn served less of the prefix
-  // than was demonstrably cached at the end of last turn ⇒ eviction (full OR
-  // partial). Warm continuation reads exactly P_{N-1} (drop 0). Tolerance
-  // (the tolerance computed in _detectCacheMiss) absorbs tokenization-boundary noise.
-  //   Turn 1 (no prior P) or a guard-invalidated turn (see _prefixBaselineInvalid)
-  //   falls back to the stateless `creation>read` rule — which still flags a
-  //   genuinely COLD prefix (cold start, expiry, resume, cold rewind).
-  // GUARDS: compaction/summarization, model switch, and rewind/respawn all
-  // legitimately shrink the prefix (read < P with no real eviction). Each sets
-  // `_prefixBaselineInvalid`; the next turn's first request consumes it, uses
-  // the fallback, and re-establishes P fresh — so the cross-turn rule never
-  // false-fires on a legitimate shrink.
-  // KNOWN LIMITATION: a miss on a request AFTER the first (e.g. a turn running
-  // past the ~1h cache TTL so a later request evicts) is not caught — detection
-  // is first-request-only. Rare; not built for.
-  // Per-turn fields reset in _setStatus's into-'turn' branch and on (re)spawn;
-  // `null` cache-read means "no first request seen yet this turn". `_prevTurnPrefix`
-  // and `_prefixBaselineInvalid` persist across the turn boundary (NOT in those resets).
+  // than was cached at the end of last turn (full OR partial eviction).
+  //   Turn 1 (no prior P) or a guard-invalidated turn falls back to the stateless
+  //   `creation>read` rule, which still flags a genuinely COLD prefix.
+  // GUARDS: compaction/summarization, model switch and rewind/respawn all
+  // legitimately shrink the prefix. Each sets `_prefixBaselineInvalid`; the next
+  // turn's first request consumes it and re-establishes P.
+  // KNOWN LIMITATION: detection is first-request-only, so a miss on a later
+  // request (e.g. a turn running past the ~1h cache TTL) is not caught.
+  // A `null` cache-read means "no first request seen yet this turn".
+  // `_prevTurnPrefix` and `_prefixBaselineInvalid` are cross-turn: they are NOT
+  // in the per-turn resets (_setStatus into 'turn', (re)spawn).
   _turnFirstReqCacheRead: number | null = null;
   _turnFirstReqCacheCreation: number | null = null;
   _turnMissDetected: boolean = false;
@@ -1157,14 +1122,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._planFiles = new PlanFileTracker(); // binds a ~/.claude/plans/*.md Write to an ExitPlanMode
     this._heldPlans = new HeldPlans(); // plan cards waiting for the CLI to submit the plan
     // Live quiescence of the OUTER event stream, fed from _emitUi with the same
-    // predicate the paging snap uses (QuiescenceScan, parser.ts): empty ⇒
-    // nothing is mid-stream and every dispatched tool has returned its result.
-    // An armed interrupt fires at the first such point, so no half-streamed
-    // block is cut and no completed tool work is thrown away. _interruptArmed
-    // is the fire's own gate — deliberately NOT `interrupting`, which is also the
-    // WS-visible "stopping…" flag — and _interruptFired suppresses any further
-    // control_request until a request rejects or the turn exits; an ACK does not
-    // clear it, and it is NOT one per arm. Full rule: docs/protocol/subprocess.md → Two-tier
+    // scan the paging snap uses (QuiescenceScan, parser.ts). An armed interrupt
+    // fires against it; the fire rule, and what _interruptArmed and
+    // _interruptFired gate, are in docs/protocol/subprocess.md → Two-tier
     // interrupt.
     this._quiescence = new QuiescenceScan();
     // The clock _lastResultAt and prompt()'s idle-gap read use; a field so a test injects one.
@@ -1257,16 +1217,9 @@ export class Instance extends EventEmitter implements InstanceLike {
       lastTurnError: this.lastTurnError,
       liveAsks: this.liveAsks,
       lastResponseAt: this.lastResponseAt,
-      // Rotation tell. Pinning the public id makes a rotation invisible, which
-      // removes the ONLY signal a conductor has that one happened — a
-      // renewed or pruned worker would otherwise be indistinguishable from one
-      // that had simply gone quiet. Rotation-GENERIC, not renew-specific: a
-      // conductor deciding what to make of a quiet worker needs to know a prune
-      // reset its context just as much as a renewal did.
-      //
-      // `backingSessionId` is deliberately NOT here. That absence IS the
-      // enforcement of the invariant: a rotating id can never reach a conductor
-      // if the one projection they all read cannot see it.
+      // Rotation tell, for renew and prune alike (see `lastRotatedAt`).
+      // `backingSessionId` is deliberately NOT here: a rotating id cannot reach
+      // a conductor if the one projection they all read does not carry it.
       lastRotatedAt: this.lastRotatedAt,
       rotationReason: this.rotationReason,
       segmentCount: this._segments.length,
@@ -1397,29 +1350,18 @@ export class Instance extends EventEmitter implements InstanceLike {
   // all, so for that kind this field is the only carrier.
   get lastContextUsage(): Usage | null { return this._lastContextUsage; }
 
-  // Trailing slice of the ring for the WS `subscribe` snapshot — tabs receive
-  // only this tail on subscribe; older events are
+  // Trailing slice of the ring for the WS `subscribe` snapshot; older events are
   // lazy-loaded via GET /api/instances/:id/lineage-events. The window start is
-  // snapped to a QUIESCENT point (no open block, no unresolved tool — see
-  // snapStartToQuiescent in parser.ts): the first one inside the window when
-  // present, else the nearest one below it. A non-quiescent tail start would
-  // strand a half block / a result-less tool across the isolated page
-  // renderer and the live view. Quiescent points are dense, so the snap
-  // normally moves a few events; the worst case (one giant non-quiescent
-  // span) is the whole ring. The
-  // helper also enforces sub-agent group integrity — an in-tail child pulls
-  // its Task head (and thus the whole group so far) into the tail, which is
-  // what keeps NESTED blocks whole; a child with no head at or before it in
-  // the array advances the start past that child, since an orphaned
-  // child cannot be rendered (lazy paging reunites them only on a page that
-  // holds the head too). INVARIANT (see EventLog.toArray): a still-open
-  // thinking_delta or text_delta slot in the returned slice keeps growing its
-  // `.text` in place until its block closes. wsHub's subscribe therefore
-  // copies the slice in the same synchronous step that subscribes the socket
-  // and starts holding its frames, and sends the held frames (seq-less folded
-  // deltas included) after the snapshot — so the copy plus the held frames is
-  // exact across its await. Unsafe to re-read a slot expecting byte-stable text
-  // or to page/merge by array position rather than `_seq`.
+  // snapped to a QUIESCENT point (snapStartToQuiescent, parser.ts): the first
+  // one inside the window when present, else the nearest one below it, so no
+  // half block or result-less tool is stranded across the isolated page renderer
+  // and the live view. Sub-agent group integrity moves the start too
+  // (docs/protocol/websocket.md, `snapshot`).
+  // A still-open delta slot in the slice keeps growing (see EventLog.toArray).
+  // wsHub's subscribe therefore copies the slice in the same synchronous step
+  // that subscribes the socket and starts holding its frames, and sends the held
+  // frames (seq-less folded deltas included) after the snapshot, so the copy plus
+  // the held frames is exact across its await.
   snapshotTail(max?: number): UiEvent[] {
     const envMax = Number(process.env.ORCH_SNAPSHOT_TAIL);
     const cap = (typeof max === 'number' && Number.isInteger(max) && max > 0) ? max
@@ -1660,30 +1602,22 @@ export class Instance extends EventEmitter implements InstanceLike {
     } else if (ev.kind === 'thinking_end' || ev.kind === 'turn_end') {
       this._liveThinkingTokens = null;
     }
-    // Same funnel, same reason (every emit path stays consistent): latch the
-    // current context-size reading so a re-subscribe can seed the client's
-    // UsageTracker from the snapshot frame instead of depending on a
-    // message_start surviving the tail's quiescent snap. NOT cleared at
-    // turn_end — the reading stays valid between turns, which is exactly the
-    // window where a reload would otherwise show `ctx —`.
-    // Last-wins over MEASUREMENTS only: the parser nulls out an all-zero usage
-    // block (src/parser.ts), and a substitution backend's gateway sends one on
-    // every frame — so a null block must leave the latch alone or the very
-    // first live frame would wipe the reading loadHistory seeded from the
-    // jsonl, and a reload would drop to `ctx —` while the already-subscribed
-    // client still shows the number. Mirrors shared/usage.ts's `&& ev.usage`.
-    // `context_usage` is the parser's fallback reading for a backend whose
-    // message_start is all-zero (src/parser.ts); it is armed only when THAT
-    // message produced no message_start reading, so the two can never fight
-    // within one message. Whole-object last-wins, same as above — there is no
-    // per-field merge site anywhere on this path.
-    // Cleared via _dropContextReading (its call sites are listed there) — one
-    // of them is right here: a top-level compaction replaces the context, on
-    // live and replay alike.
-    // The per-call tracker is driven from here because its baseline is the
-    // latch as it stood BEFORE this call's message_start updates it. A
-    // zero-usage message_start (usage null) still opens the call. The replayed
-    // seed is not a call.
+    // Same funnel: latch the current context-size reading for the snapshot frame
+    // (see _lastContextUsage). NOT cleared at turn_end. Last-wins over
+    // MEASUREMENTS only: the parser nulls out an all-zero usage block, which a
+    // substitution backend's gateway sends on every frame, so a null block must
+    // leave the latch alone or the first live frame would wipe the reading
+    // loadHistory seeded from the jsonl. Mirrors shared/usage.ts's `&& ev.usage`.
+    // `context_usage` is the parser's fallback reading for such a backend, armed
+    // only when THAT message produced no message_start reading (src/parser.ts),
+    // so the two never fight within one message; whole-object last-wins, with no
+    // per-field merge.
+    // Cleared via _dropContextReading — here on a top-level compaction, which
+    // replaces the context, on live and replay alike.
+    // The per-call tracker is driven from here because its baseline is the latch
+    // as it stood BEFORE this call's message_start updates it. A zero-usage
+    // message_start (usage null) still opens the call. The replayed seed is not
+    // a call.
     if (ev.kind === 'message_start' && !ev.replayed) {
       this._callUsage.onMessageStart(ev.msgId, contextReading(this._lastContextUsage), ev.usage);
     } else if (ev.kind === 'message_start' && ev.usage && this.backend !== CLAUDE_BACKEND_ID) {
@@ -1777,29 +1711,21 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (!canonical) return;
     if (canonical === this.model) return;
     // A SUBSTITUTION backend's configured model is NEVER replaced by the CLI's
-    // report — not even when the report looks like an unrelated model. Taking it
-    // would overwrite `this.model`, which for these backends IS the registry key. That
-    // breaks the next resume's `<template> --model <key>`, drops the context env
-    // vars, and poisons the session's recorded backend (the authority for both
-    // the id and the capacity) with a foreign model.
+    // report, not even when it names an unrelated model: `this.model` IS the
+    // registry key here, so taking the report breaks the next resume's
+    // `<template> --model <key>`, drops the context env vars and poisons the
+    // session's recorded backend (the authority for both the id and the
+    // capacity). These backends change model only by a restart onto a configured
+    // id (switchModel), never live, so the report carries nothing we want.
     //
-    // Unconditional is correct rather than merely safe: these backends change
-    // model only by a restart onto a configured id (switchModel), never live,
-    // so the configured exact id is authoritative by construction and the inner
-    // CLI's self-report carries no information we want. Matching more report
-    // shapes would only shrink the hole; this closes the class.
+    // Keyed on "not the identity backend", not on any one backend id: do not
+    // narrow it to `=== 'ollama'`, which reintroduces the bug for every
+    // USER-DEFINED backend while most of this suite still passes.
     //
-    // Deliberately keyed on "not the identity backend" rather than on any one
-    // backend id. An `=== 'ollama'` test still passes most of this suite while
-    // silently reintroducing the bug for every USER-DEFINED backend — do not
-    // narrow it. The `claude` path is untouched, so a genuine interactive
-    // switch still fires model_changed.
-    //
-    // Returning here also skips `_prefixBaselineInvalid`, so if such a backend's
-    // inner CLI really did switch model, the next turn reports a spurious
-    // cross-turn cache miss instead of re-baselining. Accepted: that path is
-    // unsupported (cc never switches these backends live), and a wrong
-    // cache-miss notice is strictly cheaper than a corrupted registry key.
+    // Returning here also skips `_prefixBaselineInvalid`, so if the inner CLI
+    // really did switch model, the next turn reports a spurious cross-turn cache
+    // miss. Accepted: that path is unsupported, and a wrong cache-miss notice is
+    // strictly cheaper than a corrupted registry key.
     if (this.backend !== CLAUDE_BACKEND_ID && this.model) return;
     if (this.model) {
       const from = this.model;
@@ -1838,21 +1764,16 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
   }
 
-  // The ONE place a model switch is announced and the context reading dropped.
-  // Both switch sites (_trackModel's real-switch branch, setModel) route through
-  // here so the event shape and the latch clear cannot drift apart.
+  // Both LIVE switch sites (_trackModel's real-switch branch, setModel) announce
+  // through here, so the event shape and the latch clear cannot drift apart.
+  // A switch moves the window DENOMINATOR without changing what the retained
+  // reading measured, so the reading is dropped rather than shown against the new
+  // model's window.
   //
-  // A switch moves the DENOMINATOR (_refreshModelCapabilities) without changing
-  // what the retained numerator measured, so keeping the reading renders the old
-  // model's used-token count against the new model's window. A known-wrong number
-  // is worse than none — drop it and let the chip read `ctx —` until the next
-  // usage-bearing message_start/context_usage. Same rule pruneSession applies via
-  // _skipUsageSeed (see loadHistory).
-  //
-  // Safe to clear unconditionally despite a switch frame that also carries usage:
-  // _handleStdoutLine calls _trackModel BEFORE the loop's _emitUi(ev), so such a
-  // frame re-latches the new model's own reading in the same line and the chip
-  // never flashes `ctx —`.
+  // Safe to clear even when the switching frame also carries usage:
+  // _handleStdoutLine calls _trackModel BEFORE the loop's _emitUi(ev), so that
+  // frame re-latches the new model's own reading and the chip never flashes
+  // `ctx —`.
   _announceModelSwitch(from: string, to: string): void {
     this._dropContextReading();
     this._emitUi({ kind: 'system', subtype: 'model_changed', data: { from, to } });
@@ -1869,24 +1790,19 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._cacheEstimate.reset();
   }
 
-  // Re-resolve capacity from the current {backend, model}.
+  // Re-resolve capacity and the mid-turn-steering capability. Both are pure
+  // functions of {backend, model}, and a live model change must move them
+  // together or a steer is routed by the OLD model's rules for the rest of the
+  // session.
   //
-  // `carryKnownWindow` is passed by the two LIVE-switch sites only. When the new
-  // model's window resolves to unknown and the session already holds a known one,
-  // the known one is kept: a wrong-but-populated denominator is the accepted
-  // trade against a chip stuck on `ctx —` after switching to a model the catalog
-  // hasn't learned. It can mislabel capacity — a Haiku 4.5 session switched to an
-  // out-of-catalog 1M-class id reads `ctx 95% · 190k/200k`. A switch to a KNOWN
-  // model still takes that model's window. Without the flag (silent adoption, or
-  // a caller setting the model directly) the result is exactly what resolves,
-  // INCLUDING null, so a session that starts on an unknown model reads unknown.
+  // `carryKnownWindow` is passed by the LIVE-switch sites only: an unknown new
+  // window then keeps the known one (docs/models.md → Resolution). Without it
+  // the result is exactly what resolves, INCLUDING null, so a session that starts
+  // on an unknown model reads unknown.
   //
-  // The mid-session row-deletion case is NOT handled here and does not need to
-  // be: nothing recomputes while the model is unchanged, and a deletion observed
-  // across a resume is covered by `carriedContextWindowTokens` in create().
-  // Also re-resolves the mid-turn-steering capability: both are pure functions of
-  // {backend, model}, and a live model change must move them together or a steer
-  // is routed by the OLD model's rules for the rest of the session.
+  // A mid-session row deletion needs no handling here: nothing recomputes while
+  // the model is unchanged, and across a resume `carriedContextWindowTokens`
+  // covers it.
   _refreshModelCapabilities({ carryKnownWindow = false }: { carryKnownWindow?: boolean } = {}): void {
     const cw = resolveContextWindowTokens({ backend: this.backend, model: this.model });
     const resolved = Number.isFinite(cw) ? cw : null;
