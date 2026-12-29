@@ -1,23 +1,13 @@
-// Per-tool plain-text renderers for the MCP tools whose whole result is text:
-// the five recon read tools (list_projects, list_worktrees, list_sessions,
-// describe_session, project_status) plus describe_playbook and
-// enumerate_remotes.
+// Plain-text renderers for the MCP tools whose whole text-format result is a
+// rendering (docs/protocol/mcp-results.md → Rendered read results). There is no
+// JSON channel beside it, so every fact a conductor acts on must be in the text.
 //
-// In text format the rendering is the tool's ENTIRE result — there is no JSON
-// channel beside it (src/toolContent.ts textResult); the JSON format answers
-// with the data instead (dualResult, docs/mcp-applications.md). So the bar is: every fact a conductor acts
-// on must be in the text. These functions are pure, so tests pin exact strings.
+// A field is either rendered unconditionally or DEVIANT: surfaced only when it
+// leaves its declared default (deviations(), src/textRender.ts).
 //
-// Two ways a field reaches the text. Most are rendered unconditionally. The
-// rest are DEVIANT: declared with a default in a `DeviantSpec[]` and surfaced
-// only when the value leaves it — overage, archived, a non-repo, a truncated
-// dirty list. See src/textRender.ts deviations(). That is what lets the
-// common case stay short without a conductor ever missing live state.
-//
-// DELIBERATELY DROPPED — not rendered, and no longer reachable anywhere:
-//   list_projects  worktrees[].parentProject / .parentPath — byte-identical to
-//                  the project header one line above (list_worktrees, which has
-//                  no such header, does render them).
+// DELIBERATELY DROPPED — not rendered in the text format:
+//   list_projects  worktrees[].parentProject / .parentPath — derivable from the
+//                  listing (see renderWorktrees).
 //                  worktrees[].sessions.{archivedCount,lastActivity} — per-worktree
 //                  session detail, a 2-call derivation away via
 //                  list_sessions({project, worktree}). Accepted: a leaner
@@ -26,8 +16,8 @@
 //                  input to the sidebar's Hand-spawned only filter;
 //                  list_sessions carries each row's `conducted`.
 //                  The live workers themselves — `live N` is a COUNT. Naming
-//                  them is list_sessions' job, and printing both made the two
-//                  tools look like they disagreed whenever a worker exited
+//                  them is list_sessions' job, and printing them in both makes
+//                  the two tools look like they disagree when a worker exits
 //                  between the calls.
 //   list_sessions  pid (no tool takes one — sessionId is the handle);
 //                  createdAt (status + lastResponseAt answer "is it moving?");
@@ -41,11 +31,9 @@
 //   both           firstPrompt when a title exists — the title supersedes it.
 //   describe_session
 //                  on the RETIRED branch, the same runtime fields list_sessions
-//                  drops from an inactive row, for the same reason — there is no
-//                  process to read a mode/effort/model off. The LIVE branch drops
-//                  nothing list_sessions does not: it renders the identical block.
-//                  Location is rendered on the RETIRED branch ONLY — see
-//                  renderSession for why the asymmetry is deliberate.
+//                  drops from an inactive row, for the same reason. The LIVE
+//                  branch drops nothing list_sessions does not: it renders the
+//                  identical block.
 //
 // Handles stay full-length: sessionIds, absolute paths, branch names. A baseSha
 // is informational context, not something pasted back into a call, so it is
@@ -245,17 +233,10 @@ function instanceRows(rows: Row[]): Array<string | string[]> {
   return parts;
 }
 
-// Inactive rows are SessionRows (src/projects.ts) — persisted sessions with no
-// live process. They carry none of a worker's runtime facts (no status, effort
-// or model) because there is no process to have them, so they render as ONE
-// compact line each rather than a 7-line worker block padded with — , which
-// would imply those fields were looked up and came back empty. A reader cannot
-// confuse the two shapes: a live worker is an indented multi-line block, an
-// inactive session is a single table row.
-//
-// The columns are what identifies a session for a RESUME — id, when, what
-// workflow it is mid-way through, what it would come back as, what it was
-// about. `size` is gone: it identifies nothing and cost a column.
+// Inactive rows are SessionRows (src/projects.ts): persisted sessions with no
+// live process, so no status, effort or model. Each renders as ONE table row,
+// because a worker block padded with — would imply those fields were looked up
+// and came back empty. The columns are what identifies a session for a RESUME.
 const SESSION_DEVIANT: DeviantSpec[] = [
   { key: 'conducted', default: false, label: 'conducted' },
   { key: 'persistent', default: false, label: 'persistent' },
@@ -311,25 +292,16 @@ function groupDivergence(v: unknown): string {
   return `↑${n(m.ahead)} ↓${n(m.behind)} vs base`;
 }
 
-// Groups arrive already ordered and filtered — the caller (src/mcp/handlers.ts
-// listSessions) owns the isDeadStatus() split, the session scan, the git
-// lookups and every sort, so this stays a pure formatter with no instance-model
-// or filesystem dependency.
+// Groups arrive ordered and filtered: the caller (listSessions,
+// src/mcp/handlers.ts) owns the isDeadStatus() split, the session scan, the git
+// lookups and every sort, so this stays a formatter with no instance-model or
+// filesystem dependency. Live rows lead their group.
 //
-// Ordering is load-bearing: the main checkout comes first in every project,
-// because it is the one group that always exists, so the top of the output
-// stays put as worktrees come and go. Live rows lead their group.
-//
-// `project` is echoed on the heading whenever the caller filtered, because an
-// empty filtered list otherwise reads as "no sessions anywhere" and would send
-// a conductor down the wrong path.
-//
-// `expanded` says the caller passed includeArchived, i.e. the archived rows are
-// already in `inactive`. It gates the `+N archived` CALL TO ACTION only, never
-// the count: `archivedCount` is deliberately counted before the filter, so the
-// group header's `archived N` is right in both forms. Without this the expanded
-// listing prints every archived row and then invites the reader to pass a flag
-// they already passed, to reveal sessions that are already on screen.
+// `project` is echoed on the heading because an empty filtered list otherwise
+// reads as "no sessions anywhere". `expanded` (the caller passed includeArchived,
+// so archived rows are already in `inactive`) gates the `+N archived` call to
+// action only, never the count: `archivedCount` is counted before the filter, so
+// the header's `archived N` is right in both forms.
 export function renderSessions(
   groups: unknown,
   { project = null, expanded = false }: { project?: string | null; expanded?: boolean } = {},
@@ -374,17 +346,11 @@ export function renderSessions(
 
 // ---------- describe_session ----------
 
-// One session, live or retired. Both branches REUSE list_sessions' own row
-// renderers verbatim (instanceRows / inactiveRows), so the two tools cannot
-// drift on what a row says — which is the whole value of the tool: the same row
-// list_sessions prints, addressable by handle.
-//
-// The location block is on the RETIRED branch only, deliberately: instanceRows
-// already renders project / worktree / cwd, so hoisting them into the header
-// would print them twice, while inactiveRows carries no location at all (in
-// list_sessions that is the group header's job, and describe_session has no
-// group). Same shape as renderWorktrees below, which hoists the row-invariant
-// parentProject into its header and drops it from the rows.
+// One session, live or retired. Both branches REUSE list_sessions' row renderers,
+// so the two tools cannot drift on what a row says. The location block is on the
+// RETIRED branch only: instanceRows already renders project / worktree / cwd,
+// while inactiveRows carries no location (in list_sessions that is the group
+// header's job).
 export function renderSession(session: unknown): string {
   const s = asRow(session);
   const live = s.live ? asRow(s.live) : null;
@@ -502,33 +468,23 @@ export function renderProjectStatus(status: unknown): string {
 
 // ---------- describe_playbook ----------
 //
-// The sibling renderer is renderPlaybookConvention (src/playbookConvention.ts),
-// which renders a playbook into the conductor's SYSTEM PROMPT and deliberately
-// omits `needs`, `spawnable` and every `tools` entry except `spawn_instance`'s
-// pin (docs/protocol/playbooks.md → Playbooks). Do not
-// merge the two: this surface answers "what does this stage permit?" when asked,
-// and folding it into the prompt renderer would push every stage's tools policy
-// into every conductor's system prompt.
+// Do not merge with renderPlaybookConvention (src/playbookConvention.ts), which
+// renders a playbook into the conductor's SYSTEM PROMPT and deliberately omits
+// parts of the graph (docs/protocol/playbooks.md → Playbooks). This surface
+// answers "what does this stage permit?" when asked; folding the two would push
+// every stage's tools policy into every conductor's system prompt.
 //
-// Assembled by hand instead of with block(): block() collapses blank-line runs
-// and strips trailing whitespace, but an authored `description` — any non-empty
-// string readDescription accepts, blank-line runs included — must reach the
-// reader VERBATIM, never reflowed, truncated or summarised.
+// Assembled by hand instead of with block(), which collapses blank-line runs and
+// strips trailing whitespace: an authored `description` must reach the reader
+// VERBATIM.
 
-// Authored prose goes under its own label, one level deeper than the fields
-// above it. The label is what tells a reader where the rendering stops and the
-// author's text begins; the extra indent keeps prose out of the columns the
-// renderer itself emits at (0 for a stage header, 4 for its fields).
+// Authored prose goes under its own label, one level deeper than the fields above
+// it, so a reader can tell where the author's text begins. A prose line indented
+// like a rendered entry is still byte-identical to one, and nothing here tries to
+// stop that: the containment is editorial (docs/protocol/playbooks.md →
+// Playbooks, "Optional `description`").
 //
-// What that does NOT buy: a prose line indented to match a rendered field —
-// "      set_mode deny" inside a description — is byte-identical to a real tools
-// entry, and no label or indent separates those. Nothing here can fix that, and
-// nothing tries to: the containment is editorial, the rule being that a
-// description states the conductor's MOVE and never restates the graph
-// (docs/protocol/playbooks.md → Playbooks, "Optional `description`").
-//
-// Absent (unauthored) means NO line at all, not a — : the field is either
-// authored prose or nothing.
+// Absent (unauthored) means NO line at all, not a —.
 function describedBlock(label: string, description: unknown, at: number): string[] {
   if (typeof description !== 'string') return [];
   return [...indent([label], at), ...indent(description.split('\n'), at + 2)];
@@ -554,15 +510,11 @@ function toolPolicy(policy: unknown): string {
 }
 
 // `workers` and `spawnable` are rendered unconditionally, NOT through
-// deviations(): "what does this stage permit?" needs both answers stated. That
-// deliberately differs from renderPlaybookConvention's stageFlags, which
-// suppresses the `workers: "one"` default — different surface, different rule.
-// One cell per need, carrying both axes: `<anchor>@<liveness> in <positions>`.
-// The anchor is doing double duty — the stage the worker must have passed
-// through AND the key its sessionId is passed under — so it leads. Position is
-// rendered even when it is the default [anchor]: a reader checking a list
-// against the graph needs to see the list, and "absent means the anchor alone"
-// is a rule they would have to already know.
+// deviations(), unlike renderPlaybookConvention's stageFlags: "what does this
+// stage permit?" needs both answers stated.
+// One cell per need. The anchor leads, being both the stage the worker must have
+// passed through and the key its sessionId is passed under. Position is rendered
+// even at the default [anchor], so a reader never has to know that default.
 function needCell(n: Row): string {
   const position = Array.isArray(n.position) ? n.position.map(String) : [];
   const where = position.length ? position.join('|') : DASH;

@@ -7,12 +7,7 @@
 // CLOSED (`additionalProperties:false`) unless built with `open()`, so a handler
 // that adds a field fails tests/mcp-json-conformance.test.mjs until its schema
 // learns it. `open()` is reserved for pass-through data cc does not own the
-// shape of here: transcript events, tool-call inputs, and event-log history
-// rows (versioned, with their own contract in docs/event-log.md).
-//
-// The vocabulary is the subset src/jsonSchemaSubset.ts validates: type
-// (incl. unions), properties, required, additionalProperties, items, enum,
-// const, anyOf, description. Use nothing else.
+// shape of here. The vocabulary is the subset src/jsonSchemaSubset.ts validates.
 
 import { CONDUCTOR_VIEW_KEYS, LIST_ONLY_KEYS } from './handlers.ts';
 

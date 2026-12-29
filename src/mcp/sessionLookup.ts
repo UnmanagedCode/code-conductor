@@ -70,17 +70,10 @@ export async function getInst(instances: InstanceManagerLike | null | undefined,
 interface DiskRef { sessionId: string; backingSessionId: string; cwd: string; place: TranscriptPlacement }
 
 // The READ-ONLY sibling of getInst, for the call sites that need a session's
-// BYTES rather than a subprocess: get_transcript, get_recent_messages, and
-// send_prompt's `forward` source (which performs the same read).
-// Resolves live-instance → disk-location → soft refusal, with the same
-// pure-in-memory hot path as getInst: no disk work happens above the
-// liveForSession hit.
-//
-// NOTE — the findOrphanedTranscript branch catches a session
-// findSessionLocation cannot place: a read
-// refuses SESSION_NOT_LIVE naming that cause. `encodeCwd` is one-way, so the
-// found path cannot be reversed into a cwd and the content genuinely cannot be
-// served — re-registering the worktree is the fix.
+// BYTES rather than a subprocess. Resolves live instance → disk location →
+// soft refusal; no disk work happens above the liveForSession hit. A transcript
+// in a directory no registered project or worktree owns cannot be served and is
+// refused SESSION_NOT_LIVE (findOrphanedTranscript, ../projects.ts).
 //
 // This resolver never READS the file. A transcript that vanishes between probe
 // and read degrades through each call site's existing empty-result path.
