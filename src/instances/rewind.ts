@@ -60,12 +60,9 @@ export function promptUnresolved(): never {
 // backing file, segment or process changed while it was waiting.
 export const FORK_SOURCE_CHANGED = 'FORK_SOURCE_CHANGED';
 
-// Rewind this session to before the Nth user prompt (0-indexed). Kills
-// the live subprocess, truncates the persisted jsonl, wipes the in-memory
-// ring buffer, broadcasts a `snapshot_reset` so subscribed clients clear
-// their conversation view, then relaunches the session so the
-// freshly-truncated history is replayed into the ring — and resolves only
-// once that relaunch is confirmed (_awaitRelaunchConfirmed).
+// Rewind this session to before the Nth user prompt (0-indexed): kill,
+// truncate the jsonl, wipe, relaunch. Resolves only once the relaunch is
+// confirmed (_awaitRelaunchConfirmed).
 //
 // `userMessageIndex` is the bubble's live ordinal and `expectedText` its text;
 // both are checked against the file BEFORE the kill, so a refusal leaves the
@@ -76,9 +73,6 @@ export const FORK_SOURCE_CHANGED = 'FORK_SOURCE_CHANGED';
 // failure (a missing backend, a CLI dying at startup) would recur on a retry.
 // The relaunch window then archives and drops a normal session; a persistent
 // one stays registered, dead and resumable.
-//
-// Returns { droppedText }: the prompt text of the dropped user message,
-// so the frontend can prefill it back into the composer.
 export async function rewindToUserMessage(this: Instance, userMessageIndex: number, expectedText: string): Promise<{ droppedText: string }> {
   // Same interlock as pruneSession, for the same reason: a rewind kills the proc
   // and rewrites the transcript, so one landing inside a renewal's reseed window
@@ -165,12 +159,9 @@ export async function rewindToUserMessage(this: Instance, userMessageIndex: numb
 // Undo the renewal at the divider labelled `label` (a `segment_seam`'s
 // segmentId), as if it had failed: the pre-renewal segment, cut before the
 // turn that requested the renewal (renewalCut; a typed `/clear` is restored
-// whole), becomes the live backing segment again — un-archived, `persistent`
-// restored — and the post-renewal run leaves the chain with its files. Only
-// the divider directly above the current segment can be undone. The same
-// kill → rewrite → wipe → relaunch sequence as rewindToUserMessage, logged
-// with cause `rewind`; nothing is prefilled, since the dropped prompt is the
-// renewal request and resending it would ask for a renewal again.
+// whole), becomes the live backing segment again, and the post-renewal run
+// leaves the chain with its files. Nothing is prefilled, since the dropped
+// prompt is the renewal request and resending it would ask for a renewal again.
 //
 // Every refusal comes before the kill. A failure before the record is
 // rewritten puts the pre segment's file back to its exact pre-undo bytes and
@@ -352,20 +343,14 @@ export async function _finishFork(this: Instance, backingId: string, newSessionI
     model: this.model,
     contextWindowTokens: this.contextWindowTokens,
     worktree: this.worktree?.worktreeName ?? null,
-    // EXPLICIT, not inferable: the fork writes no persistent
-    // flag for the new id, and create()'s store recovery only ORs persistent
-    // in when the flag is already falsy AND the resumed id is marked — so
-    // without this the fork of a persistent session comes out silently
-    // normal. Set, spawn() marks the new backing id and the child stays
-    // listed when it exits; unset, it archives on its own exit.
-    // Fork deliberately withholds no exit the way rewind and
-    // prune do: those kill their source and respawn it, so the archive
-    // would fire on a session about to come back. Fork never kills
-    // anything, so a source exiting mid-fork is a REAL exit and must
-    // archive — and that archive's writes (sub-agent dir + the SOURCE
-    // transcript's segment flags) are disjoint
-    // from this fork's (source jsonl read-only, new id's jsonl + metadata
-    // written).
+    // EXPLICIT: the fork writes no persistent flag for the new id, so create()'s
+    // store recovery finds none, and without this the fork of a persistent session
+    // comes out silently normal.
+    // A fork also suppresses no exit archive, unlike rewind and prune, which
+    // respawn what they kill. A fork never kills anything, so a source exiting
+    // mid-fork is a REAL exit and must archive. That archive's writes (sub-agent
+    // dir + the SOURCE transcript's segment flags) are disjoint from this fork's
+    // (source jsonl read-only, new id's jsonl + metadata written).
     persistent: this.persistent,
     // Explicit, false included: an omitted value takes create()'s default
     // (debug-by-default, or a conductor's Settings enforcement level).

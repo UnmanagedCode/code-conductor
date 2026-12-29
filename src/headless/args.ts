@@ -1,15 +1,11 @@
-// The entry argv contract, for every boot `node server.ts` makes:
-//   node server.ts (--prompt <text> | --prompt-file <path|->) [--mode code|plan]
-//     [--output-format text|json|stream-json] [--include-workers]
-//     [--json-schema <json|@file> [--json-schema-retries <n>]] [--ui <mode>]
-//   node server.ts --replay [--session <id>] [--ui <mode>]   (src/headless/replay.ts)
-//   node server.ts [--ui full|view]                           (an ordinary server)
-// Pure — the entry (src/headless/entry.ts) reads the prompt and boots.
+// The entry argv contract, for every boot `node server.ts` makes; the forms are
+// ENTRY_SYNOPSIS. parseEntryArgs is pure: the entry (src/headless/entry.ts) reads
+// the prompt and boots.
 // One value-aware pass: `--ui` consumes its value, so a value is never read as
 // a flag. An argv with no headless flag (as a flag, not a value) is an
 // ordinary boot whose unknown arguments are ignored; once a headless flag is
 // present, every argument must be a headless flag or `--ui`. `--ui` alone
-// never makes a boot headless. Mode names: shared/uiMode.ts.
+// never makes a boot headless.
 
 import { promises as fs } from 'node:fs';
 import type { Readable } from 'node:stream';
