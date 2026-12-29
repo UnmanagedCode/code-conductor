@@ -31,31 +31,23 @@ import type { WorktreeHookResult, WorktreeMeta, MergeStatus, UpstreamStatus } fr
 const WORKTREE_META_FILENAME = 'worktree.json';
 
 // THE TARGET IS DELIBERATELY ABSENT. A worktree re-derives its (system,
-// remoteId, path) from its parent project on every operation, and storing a
-// second copy would be a second thing that can go stale — plus a migration for
-// every existing `worktree.json` and a mismatch policy no caller exercises.
+// remoteId, path) from its parent project on every operation; a stored copy
+// could go stale.
 //
-// What makes re-derivation safe is that no writer of the project record
+// Re-derivation is safe because no writer of the project record
 // (`writeProjectRecord`, src/projectRegistry.ts) can change where a registered
 // worktree's checkout is DERIVED (`worktreePathFor`) while the registration
 // exists: each either leaves that derivation alone or refuses while
 // registeredWorktreeNames is non-empty. The project's own path may still move
 // when the derivation does not depend on it (a local checkout's root is cc's
 // own), and the recorded `parentPath` is repaired afterwards. A hand-edited
-// `project.json` bypasses this, which is the same trust model the location
-// field already has.
+// `project.json` bypasses this.
 //
-// THE STORED FIELDS BELOW ARE NOT DECORATIVE. `registeredPlaces`
-// (src/systems/transcriptKey.ts) deliberately re-derives a worktree's cwd
-// through `worktreePathFor` instead of reading `worktreePath` back — so the
-// guard cannot disagree with the thing it guards — and that is the ONLY reader
-// that ignores them. `worktreePath` is read back by the REST session listings,
-// the whole `project_diff` surface, merge status and this module's own
-// `removeWorktree`/`mergeWorktreeIntoParent`/`syncWorktree`; `parentPath`
-// drives removal and the entire merge lifecycle; `baseWorktree` is matched
-// LITERALLY in `listDependentWorktrees`, where a reference that matches nothing
-// yields an EMPTY dependents list rather than an error — so a stale one does
-// not mis-address a directory, it silently stops a guard firing.
+// THE STORED FIELDS BELOW ARE NOT DECORATIVE. `worktreePath` and `parentPath`
+// are read back as stored, the latter driving removal and the whole merge
+// lifecycle. `baseWorktree` is matched LITERALLY in `listDependentWorktrees`,
+// where a reference that matches nothing yields an EMPTY dependents list rather
+// than an error, so a stale one silently stops a guard firing.
 export type { WorktreeMeta } from '../shared/wireRows.ts';
 
 function baseStoreDir(project: string, worktreeName: string | null): string {
@@ -108,59 +100,42 @@ interface GitResult {
   code: number;
 }
 
-// EVERY git invocation in the app funnels through here, which is why it is the
-// single site that gives git a System: one signature converts the whole git
-// surface. Git is DERIVED from the `exec` primitive — it is not a system
-// operation of its own, so a provider never implements it.
+// Git is DERIVED from the `exec` primitive: it is not a system operation of its
+// own, so a provider never implements it.
 //
 // `-C <cwd>` is kept alongside the exec cwd: it anchors git to the repo even
-// if a provider normalises the working directory, and it is what makes the
-// argv self-describing in a protocol trace.
+// if a provider normalises the working directory, and it makes the argv
+// self-describing in a protocol trace.
 //
-// OUTPUT IS FENCED, NOT CAPPED, and the difference is the whole design. Every
-// caller parses git's output WHOLE — porcelain, numstat, a unified diff — so a
-// cap that clipped it would hand back a short parse that reads as the truth. So
-// past GIT_OUTPUT_LIMIT_BYTES the command is killed and the call FAILS, with
-// whatever arrived first still in `stdout`. Callers need no new branch: a
-// non-zero code is what they already handle (a 500 from the diff surfaces, an
-// empty history from getProjectCommits).
-//
-// The fence is not optional. cc is a single process hosting every worker
-// session, and git output is unbounded in the ordinary case — a vendored-tree
-// deletion, a many-file rename, `status --porcelain` on a huge working tree.
+// OUTPUT IS FENCED, NOT CAPPED. Every caller parses git's output WHOLE, so a
+// cap that clipped it would hand back a short parse that reads as the truth.
+// Past GIT_OUTPUT_LIMIT_BYTES the command is killed and the call FAILS with a
+// non-zero code, which callers already handle, and with whatever arrived first
+// still in `stdout`. The fence is not optional: cc is a single process hosting
+// every worker session, and git output is unbounded in the ordinary case.
 export const GIT_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024;
 
-// A SPAWN ERROR IS NOT A GIT RESULT, and shaping it like one is the single
-// root cause of an entire family of wrong answers.
+// A SPAWN ERROR IS NOT A GIT RESULT. Returned as `code: 1` with the transport
+// diagnostic in `stderr`, it reads exactly like git having RUN and said no, so
+// "the command never ran" becomes a fact about a repository: an invented
+// worktree absence, or a safety check whose FAILURE reads as PASS.
 //
-// A `code: 1` return with the transport diagnostic in `stderr` is byte-for-byte
-// the shape of git having RUN and said no. Every caller checks `code !== 0`, so
-// "the command never ran" becomes a fact about a repository: `listWorktrees`
-// invents a worktree's absence, a merge reports a git-conflict code carrying a
-// transport cause, and — worst — safety checks whose FAILURE reads as PASS,
-// deleting a worktree whose dirtiness was never measured.
+// So it THROWS, tagged as a system refusal so that the structured vocabularies
+// (merge, sync, adopt, the listings) can convert it to their own named entry. A
+// marker on the result would not do: callers already treat a non-zero code as
+// git's answer, so an unaudited one has to be LOUD.
 //
-// So it THROWS, and the throw is tagged as a system refusal so the structured
-// vocabularies (merge, sync, adopt, the listings) can convert it to their own
-// named entry. A marker on the result would not do: callers already treat a
-// non-zero code as git's answer, and the default behaviour of an unaudited one
-// has to be LOUD, not silently wrong.
+// This covers the local system too. The exception is a command-level spawn error
+// the classification attributes to this command (neither `EUNKNOWN` nor one of
+// the cwd-silent codes below), which returns with the diagnostic in `stderr`
+// (see the `spawnError` branch).
 //
-// This covers the local system too — a git binary that could not be started is
-// not git saying no there either. The exception is a command-level spawn error
-// the classification attributes to this command — neither `EUNKNOWN` nor one of
-// the cwd-silent codes below — which returns, diagnostic in `stderr` (see the
-// `spawnError` branch).
-//
-// A NAMED SPAWN CODE THAT SAYS NOTHING ABOUT WHETHER THE CWD EXISTS. The kernel
-// refused to resolve the path, so the directory may or may not be there — and
-// every caller reads a returned code as git's answer about it (a registration
-// dropped, a tree adopted as a plain directory). A code belongs here when it is
-// a refusal to resolve rather than evidence of absence; ENOENT and ENOTDIR are
-// evidence, and stay out. EACCES fits the wording and is left out on purpose:
-// a spawn EACCES is ambiguous — a locked cwd parent, or a non-executable git
-// binary — and the non-executable-git route below depends on its being
-// returned.
+// A NAMED SPAWN CODE THAT SAYS NOTHING ABOUT WHETHER THE CWD EXISTS. A code
+// belongs here when it is the kernel refusing to resolve the path rather than
+// evidence of absence; ENOENT and ENOTDIR are evidence, and stay out. EACCES
+// fits the wording and is left out on purpose: a spawn EACCES is ambiguous (a
+// locked cwd parent, or a non-executable git binary), and the non-executable-git
+// route depends on its being returned.
 const SPAWN_CODES_SILENT_ON_CWD: ReadonlySet<FsErrorCode> = new Set(['ENAMETOOLONG', 'ELOOP']);
 
 // Why a command's result is no answer from the far side, or null when it is
@@ -179,33 +154,22 @@ export function noAnswerRefusal(system: System, cwd: string, what: string, r: Ex
       + 'before the operation deadline', { code: 'GIT_TIMED_OUT', systemRefusal: true });
   }
   if (r.spawnError) {
-    // NOT every spawn failure is a transport failure, and conflating them would
-    // launder in the OTHER direction: a missing cwd or a non-executable git is a
-    // real, local, actionable fact about THIS command, and reporting it as
-    // "the system could not be reached" would send the reader to the wrong
-    // machine.
+    // NOT every spawn failure is a transport failure: a missing cwd or a
+    // non-executable git is a real, local, actionable fact about THIS command,
+    // and calling it unreachability sends the reader to the wrong machine.
     //
-    // But WHICH it is comes from `transportFailure`, set by the wire layer that
-    // knows its own code paths — NEVER from the message text. A transport
-    // failure's message embeds the dying provider's stderr tail, so classifying
-    // it by substring reads the corpse as the diagnosis: a provider that dies of
-    // (or merely logs) an errno was taken for the far side answering about a
-    // command, and the throw was skipped. That decay compounds, because the tail
-    // is then captured into the backoff refusal every later call gets.
+    // WHICH it is comes from `transportFailure`, set by the wire layer that
+    // knows its own code paths, NEVER from the message text: a transport
+    // failure's message embeds the dying provider's stderr tail, so a provider
+    // that dies of (or merely logs) an errno would be taken for the far side
+    // answering about a command.
     //
     // The command-level branch is an answer deliberately: `runGit` returns it as
-    // a result whose `stderr` names the real cause, callers already surface it,
-    // and the safety property holds because a non-zero code reads as UNKNOWN at
-    // every guard rather than as "passed". `local` does not set
-    // `transportFailure` — but this branch turns on the CLASSIFICATION too, and
-    // an unclassifiable spawn error therefore throws on `local` as well. The
-    // mechanism, not a list: classifySpawnError names the errnos
-    // FS_ERROR_CODES tables and answers EUNKNOWN for anything else, and
-    // EUNKNOWN fails the second conjunct below; a named code in
-    // SPAWN_CODES_SILENT_ON_CWD fails the third. Both reach the 502 on `local`
-    // too (`spawn git EMFILE` under fd pressure, `spawn E2BIG` from an over-long
-    // argv). The CLASSIFIED case — a missing cwd or a non-executable git —
-    // is null here.
+    // a result whose `stderr` names the cause, and a non-zero code reads as
+    // UNKNOWN at every guard rather than as "passed". `local` does not set
+    // `transportFailure`, but an unclassifiable spawn error (`EUNKNOWN`) or a
+    // code in SPAWN_CODES_SILENT_ON_CWD throws on `local` as well
+    // (docs/components/systems.md).
     const spawnCode = classifySpawnError(r.spawnError);
     if (!r.transportFailure && spawnCode !== 'EUNKNOWN' && !SPAWN_CODES_SILENT_ON_CWD.has(spawnCode)) {
       return null;
@@ -217,23 +181,18 @@ export function noAnswerRefusal(system: System, cwd: string, what: string, r: Ex
 }
 
 // GIT'S OWNERSHIP REFUSAL IS NOT GIT'S ANSWER. When the uid git runs as does
-// not own the repository, git refuses EVERY command in it with exit 128 —
-// the exit a genuine non-repo gets — so read as an answer it made a
-// foreign-owned repo "not a git repo", its HEAD "unborn", and adoptable as a
-// plain directory, while the fix never reached the user.
+// not own the repository, git refuses EVERY command in it with exit 128, the
+// exit a genuine non-repo gets.
 //
 // The discriminator is git's own hint line, `git config --global --add
-// safe.directory <path>`: the surrounding prose is translated and has been
-// reworded across git versions, but that command is printed verbatim in every
-// locale and every version that has the check, so no `LC_ALL=C` is needed.
-// Gated on 128 so a hook merely printing that text on a non-fatal exit does
-// not match. The captured path is git's (the work tree's toplevel — a linked
-// worktree's own path for one) — the one the fix needs, which may differ
+// safe.directory <path>`, printed verbatim in every locale and every git version
+// that has the check, so no `LC_ALL=C` is needed. The 128 gate keeps a hook
+// merely printing that text on a non-fatal exit from matching. The captured path
+// is git's (the work tree's toplevel), the one the fix needs, and may differ
 // from `cwd`.
 //
-// Tagged a system refusal: like a timeout, git did not answer about the tree,
-// so every path that already degrades "could not measure" handles it as-is.
-// The CODE is what lets the listings name it rather than call the system
+// Tagged a system refusal, so every path that degrades "could not measure"
+// handles it; the CODE lets the listings name it rather than call the system
 // unreachable. cc only reports it; it never sets `safe.directory`.
 export function ownershipRefusal(system: System, r: { code: number; stderr: string }): Error | null {
   if (r.code === 128) {
@@ -456,16 +415,13 @@ export async function runWorktreeHook(
   const source = found?.source ?? null;
   if (!scriptPath) return { ran: false };
 
-  // A STORE-SOURCED HOOK IS LOCAL-ONLY. The script lives under cc's
-  // own store, so running it through the project's system would hand the remote
-  // `bash` a path that exists only on THIS machine — an exit-127 wearing the
-  // shape of a broken hook at best, and at worst whatever file happens to sit at
-  // that spelling on the system running instead. Shipping the body across would
-  // need a cc-owned place to put a file on the system, and there is none — a
-  // worker reads the project's tree through the union at its real path — so
-  // this refusal is the standing answer. It is reported rather than silently
-  // skipped, because a hook that quietly does nothing is the same defect
-  // restated. An IN-TREE hook is unaffected — it is already on the system.
+  // A STORE-SOURCED HOOK IS LOCAL-ONLY. The script is a path in cc's own store:
+  // the project's system would find nothing there (exit 127, looking like a
+  // broken hook) or run whatever file sits at that path on the system. Shipping
+  // the body across would need a cc-owned place to put a file on the system, and
+  // there is none (a worker reads the project's tree through the union at its
+  // real path). Reported rather than silently skipped. An IN-TREE hook is
+  // unaffected.
   if (source === 'store' && system.id !== LOCAL_SYSTEM_ID) {
     return { ran: false, source, skipped: 'STORE_HOOK_LOCAL_ONLY' };
   }
@@ -666,17 +622,10 @@ export async function createWorktree(
   let baseWorktreeName: string | undefined;
   if (baseWorktree !== undefined) {
     const base = await requireWorktree(projectName, baseWorktree, 'base worktree');
-    // The base may itself have a base: chains nest to any depth. Two structural
-    // facts hold that up, and the obvious "improvements" undo them:
-    //   - `baseWorktree` is written at ONE site (the meta literal below), at
-    //     creation, naming a record that already exists. Creation order is
-    //     therefore a topological order and the graph is a DAG by construction,
-    //     which is why no cycle check exists anywhere. A re-parenting API would
-    //     end that.
-    //   - every dependents guard is scoped to the one branch its operation
-    //     rewrites, and exactly one hop of records references that branch, so the
-    //     DIRECT child is always the first blocker to fire. The refusal predicate
-    //     is depth-independent; only the LIST it hands back walks the subtree.
+    // Chains nest to any depth, with no cycle check: `baseWorktree` is written
+    // only by the meta literal below, at creation, naming a record that already
+    // exists, so the graph is a DAG. A re-parenting API would end that. For how
+    // depth meets the dependents guards, see listDependentWorktrees.
     basePath = base.worktreePath;
     baseWorktreeName = base.worktreeName;
     baseLabel = `worktree '${baseWorktree}'`;
@@ -703,16 +652,13 @@ export async function createWorktree(
   const branch = worktreeBranchName(id);
 
   // THE TRANSCRIPT DIRECTORY THIS WORKTREE WOULD LAND IN, checked before any
-  // git state is touched — the reverse of createProject's order, and the other
-  // half of the same pair: a project registered at this checkout's path can
+  // git state is touched: a project registered at this checkout's path can
   // already hold it.
   //
   // THE MACHINE COORDINATE COMES OFF THE HANDLE. A transcript directory is
   // keyed on (system, remoteId, cwd), so a candidate missing the target would
-  // be compared against the provider's DEFAULT target — refused by a holder it
-  // does not share a directory with, and admitted past one it does. The handle
-  // is the project's own (`proj.system`), built by resolveProjectDir from the
-  // record's placement, so `system.remoteId` IS the record's target.
+  // be compared against the provider's DEFAULT target. The handle is the
+  // project's own, so `system.remoteId` IS the record's target.
   const candidate = {
     project: projectName, worktree: id, system: system.id,
     remoteId: system.remoteId, cwd: worktreePath,
@@ -726,19 +672,15 @@ export async function createWorktree(
     );
   }
 
-  // Collision pre-check. A random short id realistically never collides, but a
-  // slug does ('auth' twice). What this buys is a clean 409 instead of the
-  // httpError(500, 'git worktree add failed: …') git would otherwise produce —
-  // NOT cleanup: on a branch collision git fails before creating the directory,
-  // so there is nothing left behind either way.
+  // A random short id realistically never collides, but a slug does ('auth'
+  // twice). This pre-check buys a clean 409 instead of a 500 from git, NOT
+  // cleanup: on a branch collision git fails before creating the directory.
   //
-  // The branch ref is the only thing worth checking: the dir name and the branch
-  // both derive from the same slug, and a registered worktree always still has
-  // its branch (git refuses to delete a branch checked out in a worktree), so a
-  // directory collision implies this one. It is also strictly stronger — it
-  // catches a leftover branch with no worktree, which `removeWorktree`'s
-  // best-effort `git branch -d` can leave behind and a directory check cannot
-  // see.
+  // The branch ref is the only thing worth checking: dir name and branch derive
+  // from the same slug and a registered worktree always still has its branch, so
+  // a directory collision implies this one. It also catches a leftover branch
+  // with no worktree (`removeWorktree`'s best-effort branch delete can leave
+  // one), which a directory check cannot see.
   const existingBranch = await runGit(system, proj.path, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
   if (existingBranch.code === 0) {
     throw httpError(
@@ -782,18 +724,11 @@ export async function createWorktree(
   return { ...meta, postWorktreeCreate };
 }
 
-// List the worktrees registered for a project: STORE-DERIVED, with git as an
-// optional FILTER rather than the source.
-//
-// A worktree's REGISTRATION is cc's own record, not a git fact, so it must list
-// whether or not the system can be reached; only its git-measured divergence
-// goes unknown. Gating the enumeration on `isGitRepo` would hide every worktree
-// of a project on a down system, and the delete dialog would then offer to
-// unregister zero of them while one is registered.
-//
-// `git worktree list --porcelain` is consulted when it can answer, and only to
-// PRUNE: a worktree removed outside cc should stop listing. When git cannot
-// answer, no filter is applied — every registration lists.
+// List the worktrees registered for a project: STORE-DERIVED, with git only as a
+// FILTER that prunes a worktree removed outside cc. When git cannot answer, no
+// filter is applied and every registration lists. Never gate the enumeration on
+// `isGitRepo`: a project on a down system would show no worktrees, and the
+// delete dialog would offer to unregister zero of them.
 export async function listWorktrees(projectName: string): Promise<WorktreeMeta[]> {
   let live: Set<string> | null = null;
   try {
@@ -833,19 +768,14 @@ export async function registeredWorktrees(projectName: string): Promise<Worktree
   return out;
 }
 
-// WHERE A WORKTREE'S DIRECTORY GOES, in one place, in ONE layout:
-// `<worktrees root>/<project>/<key>`. `createWorktree` creates it here and the
-// transcript-collision guard derives every registered worktree's cwd with the
-// same call, so the guard cannot disagree with the thing it guards.
+// WHERE A WORKTREE'S DIRECTORY GOES, in one place: `createWorktree` and the
+// transcript-collision guard derive it with this same call, so the guard cannot
+// disagree with the thing it guards.
 //
-// The only thing that varies is the ROOT. Locally it is cc's own
-// `<projectsRoot>/.worktrees` — wherever the project's tree happens to live,
-// because cc owns that area and the user's parent directory is not cc's to
-// scatter checkouts in. On a system it is that system's configured
-// `worktreesDir`, else a `.worktrees` beside the project's tree: cc owns no
-// area on another machine, so the default sits where the tree already is.
-//
-// Synchronous and pure — `getSystem` reads already-loaded settings.
+// Only the ROOT varies. Locally it is cc's own `.worktrees` wherever the
+// project's tree lives, because the user's parent directory is not cc's to
+// scatter checkouts in. cc owns no area on another machine, so there the default
+// is beside the project's tree.
 export function worktreePathFor(
   proj: { name: string; path: string; system: string }, key: string,
 ): string {
@@ -1001,29 +931,20 @@ export function worktreeLockedRefusal(
   };
 }
 
-// Every worktree that descends from this one — the whole subtree, DEEPEST FIRST.
-// The predicate is over worktree RECORDS, not live instances: killing a worker is
-// not enough — a surviving child whose base sha was rewritten under it is
-// genuinely broken, so the worktree must actually be deleted before its base is
-// allowed to move.
+// Every worktree that descends from this one: the whole subtree, DEEPEST FIRST.
+// The predicate is over worktree RECORDS, not live instances: killing a child's
+// worker is not enough, because a surviving child whose base sha was rewritten
+// under it is broken, so the worktree must be deleted before its base moves.
 //
-// TRANSITIVE FOR THE MESSAGE, NOT FOR THE GATE. The walk permits and refuses
-// nothing new: a subtree is empty exactly when the direct-child set is, so every
-// guard built on this fires on precisely the records it fired on before, at any
-// depth. What it buys is the design value the gate was built for — naming the
-// real blocker on the first call. Direct children alone, `sync(A)` on A -> B -> C
-// answers "delete B"; the caller obeys and the delete of B is refused for C.
-// Deepest first because that is the order they have to go in.
+// TRANSITIVE FOR THE MESSAGE, NOT FOR THE GATE: a subtree is empty exactly when
+// the direct-child set is, so the walk permits and refuses nothing new. It names
+// the real blocker on the first call: given direct children only, the caller
+// would delete one and be refused for its child. Deepest first is the order
+// they have to go in.
 //
-// Bounded like agentTreeBackends (src/instances.ts): downward-only over one
-// already-loaded listWorktrees array, each record visited at most once. `seen`
-// costs nothing and terminates a hand-edited cycle that createWorktree cannot
-// produce.
-//
-// What is guaranteed is the order ACROSS levels — deeper before shallower, which
-// is what makes the list a delete order. Sibling order WITHIN a level is simply
-// listWorktrees's (`createdAt`, then registered-name order on an equal
-// timestamp) and is NOT guaranteed: siblings are independent, so any order of them deletes cleanly.
+// `seen` terminates a hand-edited cycle that createWorktree cannot produce.
+// Order is guaranteed only ACROSS levels (deeper before shallower), not among
+// siblings, which are independent and delete cleanly in any order.
 export async function listDependentWorktrees(projectName: string, worktreeName: string): Promise<string[]> {
   const all = await listWorktrees(projectName);
   // `worktreeName` must be the registered key: `baseWorktree` is matched
@@ -1138,39 +1059,27 @@ export async function removeWorktree(
     if (left?.code !== 0 || !liveWorktreeNames(left.stdout).has(meta.worktreeName)) markProjectsChanged(projectName);
     throw httpError(500, `git worktree remove failed: ${rm.stderr.trim() || rm.stdout.trim()}`);
   }
-  // THE REGISTRATION GOES HERE, NOT AFTER THE BRANCH DELETE, because the step
-  // below can THROW: runGit raises a system refusal when git could not be run
-  // or never answered, on `local` as well as over a provider. Dropped last, that
-  // throw would leave cc's record of a worktree git had already forgotten, and
-  // the two listings would disagree: listWorktrees prunes by `git worktree
-  // list` and stops showing it while registeredWorktreeNames still counts it,
-  // so setProjectRemote would refuse 409 naming a worktree no listing displays.
-  // Ordered here, no git step after the removal decides whether cc's record
-  // survives.
+  // THE REGISTRATION GOES HERE, BEFORE THE BRANCH DELETE, because that step can
+  // THROW (runGit's system refusal, on `local` too). Dropped after it, the throw
+  // would leave cc's record of a worktree git had already forgotten:
+  // listWorktrees prunes it while registeredWorktreeNames still counts it, so
+  // setProjectRemote would refuse 409 naming a worktree no listing displays.
   //
-  // THE BOUND ON THAT GUARANTEE IS STATED HERE AND CROSS-REFERENCED ELSEWHERE,
-  // because this is where it is readable beside the helper it is about:
-  // dropWorktreeStoreEntry swallows its own `fs.rm` failure, so a failing local
-  // store write still strands the registration, silently and with nothing
-  // raised. The ordering buys the GIT steps and nothing further.
+  // THE BOUND ON THAT GUARANTEE: dropWorktreeStoreEntry swallows its own `fs.rm`
+  // failure, so a failing local store write still strands the registration,
+  // silently. The ordering buys the GIT steps and nothing further.
   await dropWorktreeStoreEntry(projectName, meta.worktreeName);
-  // The branch delete is `-d`, or `-D` when `force`, and best-effort: GIT'S NO
-  // is tolerated and the exit code stays unread. That does not extend to a system refusal — "git could not be run on this box" is a
-  // real diagnosis about a real machine, and hiding it would report a transport
-  // failure as a clean removal. So the refusal is re-raised, ANNOTATED: the
-  // removal above already succeeded, and the bare refusal reads as a delete that
-  // failed. statusCode / code / systemRefusal are carried through, so both
+  // The branch delete is best-effort: GIT'S NO is tolerated and the exit code
+  // stays unread. A system refusal is not, since hiding it would report a
+  // transport failure as a clean removal. It is re-raised ANNOTATED, because the
+  // removal above already succeeded and the bare refusal reads as a failed
+  // delete; statusCode / code / systemRefusal are carried through, so both
   // surfaces map it as they did.
   //
-  // THE MESSAGE ASSERTS ONLY WHAT THIS CODE MEASURED, which is `rm.code`,
-  // tested above. Two claims it deliberately does NOT make. The store-entry drop
-  // ran first but reports nothing back (bound stated above), so "unregistered"
-  // would be a claim cc did not measure, false in exactly the case that bound
-  // describes. And the branch's fate is not known either: GIT_DID_NOT_RUN means
-  // the delete never started, but GIT_TIMED_OUT means the ANSWER never arrived
-  // and the far side may have deleted it — the same uncertainty
-  // mergeWorktreeIntoParent reports as `mayHaveCompleted`. So the branch clause
-  // is hedged, and it is still the actionable half: go look.
+  // THE MESSAGE ASSERTS ONLY WHAT THIS CODE MEASURED, which is `rm.code`. It
+  // does not say "unregistered", because the store-entry drop reports nothing
+  // back. The branch's fate is hedged because GIT_DID_NOT_RUN means the delete
+  // never started, but GIT_TIMED_OUT means only that the ANSWER never arrived.
   const delArgs = ['branch', force ? '-D' : '-d', meta.branch];
   try {
     await runGit(system, parentPath, delArgs);
@@ -1271,32 +1180,26 @@ interface MergeSuccess {
 }
 
 // Merge the worktree's branch into the parent repo. --no-ff always produces a
-// merge commit (even when a fast-forward would be possible) so each worktree's
-// contribution is a visible branch in the parent's history — easy to spot in
-// `git log --graph` and revertable as a single commit via
-// `git revert -m 1 <mergeSha>`. Once the merge commit lands, the worktree's own
-// branch is fast-forwarded up to it too (best-effort), which keeps a kept
-// worktree at ahead:0/behind:0 instead of looking permanently one commit
-// behind. A merge that can't proceed is RETURNED as {ok:false, code, reason},
-// not thrown, for the caller to surface. After a merge lands, the project's
-// `post-worktree-merge.sh` runs in the target (runMergeHook): serialised per
-// project, reported as `postWorktreeMerge`, and never able to change `ok`.
+// merge commit, so each worktree's contribution is one revertable commit in the
+// parent's history. The worktree's own branch is then fast-forwarded up to it
+// (best-effort), so a kept worktree is not left permanently one commit behind.
+// A merge that can't proceed is RETURNED as {ok:false, code, reason}, not
+// thrown. After a merge lands, runMergeHook runs the project's post-merge hook,
+// which never changes `ok`.
 export async function mergeWorktreeIntoParent(
   projectName: string,
   worktreeName: string,
   { allowDirty = false }: { allowDirty?: boolean } = {},
 ): Promise<MergeSuccess | MergeFailure> {
   // THE WHOLE BODY sits inside this try, so a system that goes away at any step
-  // is reported, not just one unreachable AT ENTRY. Callers here are promised a
-  // RETURNED refusal carrying a code they render; a throw would surface as a
-  // 500 with nothing to act on.
+  // is reported, not just one unreachable AT ENTRY: callers here are promised a
+  // RETURNED refusal carrying a code they render.
   //
-  // `mergeStarted` is the uncertainty this function owes its caller. `git merge`
-  // is NOT atomic across a kill: the orphaned command can complete the merge
-  // commit AFTER cc has reported failure, leaving the parent's HEAD moved,
-  // MERGE_HEAD set, and the worktree branch never fast-forwarded. So once step 7
-  // is issued, a refusal must say the merge MAY have landed — the same rule as
-  // descendantsMaySurvive, applied to a merge.
+  // `mergeStarted`: `git merge` is NOT atomic across a kill. The orphaned command
+  // can complete the merge commit AFTER cc has reported failure, leaving the
+  // parent's HEAD moved, MERGE_HEAD set, and the worktree branch never
+  // fast-forwarded. So once step 7 is issued, a refusal must say the merge MAY
+  // have landed.
   let mergeStarted = false;
   // Refs may have moved and nobody has been told. Cleared by git answering that
   // nothing moved, or by the mark.
@@ -1327,19 +1230,16 @@ export async function mergeWorktreeIntoParent(
   //    never on the one being merged INTO: a child lands into a locked base.
   if (meta.locked === true) return worktreeLockedRefusal(meta, 'merging');
   const system = await resolveSystem(projectName);
-  // 1. Refuse if another worktree is based on this one. THIS merge moves their
-  //    base on its own: step 8 below fast-forwards this worktree's own branch
-  //    onto the merge commit, and that branch IS what the children were created
-  //    from, so their baseSha stops being its tip the moment this call succeeds.
-  //    A fast-forward only moves the tip — the old sha stays a reachable
-  //    ancestor, so the children end up behind rather than broken — but the base
-  //    is not allowed to move at all while children exist, which is what this
-  //    gate enforces. Checked ahead of the behind-gate deliberately: merging
-  //    requires a prior sync, and that sync also refuses, so without this gate a
-  //    worktree with dependents and a moved base would report WORKTREE_BEHIND and
-  //    send the caller to a sync_worktree that refuses for the real reason. This
-  //    gate names the real blocker on the first call. Evaluated on the worktree
-  //    being MERGED, never on the one being merged INTO — see dependentsRefusal.
+  // 1. Refuse if another worktree is based on this one. Step 8 below
+  //    fast-forwards this worktree's own branch, which IS what the children were
+  //    created from, so their baseSha stops being its tip. That leaves them
+  //    behind rather than broken, but the base is not allowed to move at all
+  //    while children exist. Checked ahead of the behind-gate deliberately:
+  //    merging requires a prior sync, which also refuses, so a worktree with
+  //    dependents and a moved base would report WORKTREE_BEHIND and send the
+  //    caller to a sync_worktree that refuses for the real reason. Evaluated on
+  //    the worktree being MERGED, never on the one being merged INTO (see
+  //    dependentsRefusal).
   const dependents = await listDependentWorktrees(projectName, meta.worktreeName);
   if (dependents.length > 0) {
     return dependentsRefusal(worktreeName, dependents, 'merging');
@@ -1600,16 +1500,12 @@ export async function syncWorktree(projectName: string, worktreeName: string): P
 }
 
 // The prompt text a caller sends to the worktree's agent when git could not land
-// the sync itself. Two briefs, because the two blockers need different first
-// moves: 'dirty' must commit or discard before it can rebase; 'conflict' has a
-// clean tree and only the rebase itself left to do. Neither brief asserts any
-// history the sender observed — a dispatch can arrive against a worktree whose
-// state has since moved (see the /rebase-prompt route), so the conflict brief
-// states the request and the one invariant that always holds (the orchestrator
-// aborts a failed rebase, never leaves one half-applied) and tells the agent to
-// verify the rest itself. Kept in this module so the on-disk metadata and the
-// prompt phrasing stay consistent, and so both briefs keep --rebase-merges in
-// step with syncWorktree's own rebase above.
+// the sync itself, one brief per blocker. Neither brief asserts any history the
+// sender observed: a dispatch can arrive against a worktree whose state has
+// since moved (see the /rebase-prompt route), so the conflict brief states the
+// request and the one invariant that always holds (the orchestrator aborts a
+// failed rebase) and tells the agent to verify the rest. Both briefs keep
+// --rebase-merges in step with syncWorktree's own rebase above.
 export function buildRebasePrompt(meta: WorktreeMeta, blocker: 'dirty' | 'conflict'): string {
   const rebaseStep = `Run \`git rebase --rebase-merges ${meta.baseBranch}\` inside this worktree so the work sits on top of the parent's current ${meta.baseBranch}. Keep \`--rebase-merges\`: without it any merge commit on this branch is silently flattened.`;
   const steps = blocker === 'dirty'
@@ -1657,17 +1553,13 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
   try { known = await listWorktrees(projectName); }
   catch (e) { if (isSystemRefusal(e)) throw e; /* the project itself is gone */ }
   // Deleting a project on a non-local system unregisters it and never touches
-  // the tree — and `git worktree remove --force` plus `git branch -D` are
-  // exactly touching it: they delete a checkout and a branch inside the user's
-  // own repo, on their own machine. So here the registrations go and the
-  // directories and branches stay, for the same reason the project's own tree
-  // does.
+  // the tree, and `git worktree remove --force` plus `git branch -D` would touch
+  // it, in the user's own repo on their own machine. So there the registrations
+  // go and the directories and branches stay.
   // A record cc cannot READ has no location to act on, and deleting the project
-  // is the repair for exactly that state — so the registrations go with no
-  // dirty or dependents guard run. The refusals left come from
-  // hookSweptCheckouts, for a checkout deleteProject's sweep would remove: a
-  // failing delete hook, or a fault statting that checkout
-  // (PRE_DELETE_STAT_FAILED / PRE_DELETE_STAT_TIMED_OUT).
+  // is the repair for exactly that state, so the registrations go with no dirty
+  // or dependents guard. Only hookSweptCheckouts can refuse here, for a checkout
+  // deleteProject's sweep would remove.
   let placement: Awaited<ReturnType<typeof projectPlacement>> | 'unreadable';
   try { placement = await projectPlacement(projectName); }
   catch { placement = 'unreadable'; }
@@ -1697,16 +1589,12 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
     }
     // A CHECKOUT THAT IS NOT THERE HAS NOTHING TO PROTECT. Its dirty check
     // cannot answer, and refusing on that would make a project whose tree
-    // vanished out-of-band permanently undeletable — every registration lists
-    // (git cannot filter), every dirty check fails as dirty-unknown, and every
-    // delete 409s. Only a MEASURED dirty state, or a failed check on a checkout
-    // that DOES exist, refuses.
+    // vanished out-of-band permanently undeletable. Only a MEASURED dirty state,
+    // or a failed check on a checkout that DOES exist, refuses.
     //
     // A checkout that EXISTS under a parent that is no longer a repo still gets
-    // the delete hook before its registration drops: deleteProject sweeps its
-    // directory afterwards. cascadePreDeleteHook skips a vanished checkout and a
-    // non-directory at the checkout path (no checkout, no links; the sweep
-    // removes it), and throws on a failing hook, which aborts the cascade with
+    // the delete hook before its registration drops, because deleteProject
+    // sweeps its directory afterwards; a failing hook aborts the cascade with
     // the registration still in place.
     if (!(await checkoutIsProtectable(system, wt))) {
       await cascadePreDeleteHook(system, wt);
@@ -1732,16 +1620,13 @@ export async function removeAllWorktreesForProject(projectName: string): Promise
 
 // THE DELETE HOOK FOR CHECKOUTS deleteProject's SWEEP WOULD REMOVE UNHOOKED.
 // deleteProject `fs.rm`s `<localWorktreesRoot>/<project>` whatever cc's records
-// say, so every REGISTERED worktree whose checkout sits there gets
-// cascadePreDeleteHook first — read from the store, not from the git-filtered
-// listing, because a registration git no longer lists, or a project whose
-// record cannot be read, still has its directory swept. `except` names the
-// registrations the caller hooks itself (removeWorktree, or the
-// checkoutIsProtectable branch). A failing hook throws and aborts the cascade
-// before anything is dropped — though not before the hooks of earlier
-// registrations have run, which a retry repeats (hooks must be idempotent). The
-// checkout is cc's own, on this machine, so the hook runs on `localSystem()`
-// whatever the project's record says or fails to.
+// say, so registrations are read from the store, not the git-filtered listing:
+// one git no longer lists, or one of a project whose record cannot be read, is
+// still swept. `except` names the registrations the caller hooks itself. A
+// failing hook aborts the cascade before anything is dropped, though earlier
+// hooks have already run and a retry repeats them (hooks must be idempotent).
+// The checkout is cc's own, on this machine, so the hook runs on
+// `localSystem()` whatever the project's record says or fails to.
 async function hookSweptCheckouts(projectName: string, except: Set<string>): Promise<void> {
   const root = path.join(localWorktreesRoot(), projectName);
   for (const key of await registeredWorktreeNames(projectName)) {
@@ -1768,15 +1653,11 @@ async function cascadePreDeleteHook(system: System, meta: WorktreeMeta): Promise
 // a vanished checkout holds no uncommitted work, and a parent that is no longer
 // a repo cannot be asked about one (nor can `git worktree remove` run in it).
 //
-// "COULD NOT ASK" IS NOT "NOTHING TO PROTECT", and the difference is the whole
-// of this function's safety. `system.stat` ANSWERS absence with `null` and
-// throws only on a real fault; `isGitRepo` runs git, and `runGit` THROWS a
-// system refusal when git could not be spawned or never answered. Reading
-// either throw as `false` would drop the registration with the dirty,
-// dirty-unknown and dependents guards all skipped — a delete that succeeded
-// having measured nothing, which is exactly what `force: false` exists to stop.
-// So a fault PROPAGATES and the cascade refuses; only a measured absence
-// returns false.
+// "COULD NOT ASK" IS NOT "NOTHING TO PROTECT". `system.stat` answers absence
+// with `null` and throws only on a real fault, and `isGitRepo` throws a system
+// refusal when git could not be spawned or never answered. Reading either throw
+// as `false` would drop the registration with the dirty and dependents guards
+// skipped. So a fault PROPAGATES and the cascade refuses.
 async function checkoutIsProtectable(system: System, wt: WorktreeMeta): Promise<boolean> {
   if ((await system.stat(wt.worktreePath))?.kind !== 'dir') return false;
   return isGitRepo(system, wt.parentPath);
@@ -1808,14 +1689,10 @@ interface CommitRow {
   ahead: boolean;
 }
 
-// Return the commit history of a project's current branch (HEAD), newest first, in
-// TOPOLOGICAL order (a parent never precedes any of its children).
-// `worktree` names one of the project's worktrees to read instead of the project's
-// own tree; resolveProjectCwd validates both (404 for an unknown project or worktree).
-// Caps the log at `limit` (default `COMMITS_DEFAULT_LIMIT`, max `COMMITS_MAX_LIMIT`)
-// and sets `truncated` when more commits exist.
-// `parents` is the array of parent SHAs (empty for the root, ≥2 for a merge) — the
-// frontend uses it to compute the branch/merge graph lanes.
+// Return the commit history of a project's current branch (HEAD), or that of
+// `worktree` when one is named, newest first in TOPOLOGICAL order (a parent
+// never precedes any of its children). The frontend computes the graph lanes
+// from each commit's `parents`.
 // aheadCount/aheadOf: how many commits are ahead of the base (upstream or
 // worktree base branch), or null when unknown/not applicable; each commit's own
 // `ahead` says whether IT is one of them.
@@ -1893,25 +1770,16 @@ export async function getProjectCommits(
   // WHICH commits are ahead, not just how many. The set is NOT a prefix of the
   // log: --topo-order fixes only parents-after-children, and among commits that
   // are neither ancestor nor descendant of one another git falls back to
-  // committer date — so merging a moved-on base back into your branch
-  // interleaves already-merged commits among ahead ones. The executable record
-  // of that shape is `makeNonPrefixWorktree` in tests/project-commits.test.mjs:
-  // it emits M, m2, w2, w1, m1 with {M, w2, w1} ahead — re-run it rather than
-  // trusting this sentence.
+  // committer date, so merging a moved-on base back into your branch interleaves
+  // already-merged commits among ahead ones (`makeNonPrefixWorktree` in
+  // tests/project-commits.test.mjs).
   //
-  // Resolved from `aheadOf` itself, the ref the count above was measured
-  // against, so both answer about the same BASE. They also answer about the
-  // same TIP wherever HEAD is the ref the count was measured for: on the
-  // upstream path by construction (the count compares the checked-out branch to
-  // its own upstream), but on the worktree path the count is measured off the
-  // recorded branch ref while this set is measured off HEAD — so a detached
-  // HEAD inside a worktree can make the two disagree; the flags are the more
-  // truthful half of that.
-  //
-  // aheadCount counts the WHOLE ahead set, which can exceed the window, so the
-  // flags count out to aheadCount only when `truncated` is false.
-  //
-  // No base (aheadOf === null) means nothing is claimed: every row false.
+  // Resolved from `aheadOf`, the ref the count above was measured against, so
+  // both answer about the same BASE. On the worktree path the count is measured
+  // off the recorded branch ref but this set off HEAD, so a detached HEAD inside
+  // a worktree can make the two disagree; the flags are the more truthful half.
+  // aheadCount counts the WHOLE ahead set, so the flags add up to it only when
+  // `truncated` is false.
   const aheadSet = new Set<string>();
   if (aheadOf) {
     const rl = await runGit(system, cwd, ['rev-list', 'HEAD', `^${aheadOf}`]);
