@@ -1,7 +1,7 @@
 // The terminal primitive on `System` (`openTerminal`): its types, its per-system
 // cap, its spec validation and its three named refusals. Both implementations —
 // LocalSystem in-process and ProviderSystem over the protocol's `pty` exec
-// (docs/systems-protocol.md §5) — both build on it.
+// (docs/systems-protocol.md §5) — build on it.
 //
 // cc is the BYTE PIPE and nothing else: the caller owns the session, its
 // scrollback and its reconnects, and a terminal dying with cc, a plugin or a

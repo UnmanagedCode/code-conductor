@@ -4,10 +4,10 @@
 //
 // A restart is asked for (`needed`) only when a change may reach code the
 // server loads, judged by serverMayLoad over the BOOT commit's import graph, or
-// when the changes since boot cannot be listed. A moved HEAD is otherwise
-// `live`, or `unknown` when a git call never answers, and the server never
-// restarts itself. Uncommitted edits made after boot are not counted. Never
-// throws.
+// when git answers that it cannot list the changes since boot. A moved HEAD is
+// otherwise `live`, or `unknown` when a git call never answers, and the server
+// never restarts itself. Uncommitted edits made after boot are not counted.
+// Never throws.
 
 import { runGit } from './worktrees.ts';
 import { localSystem } from './systems/registry.ts';
