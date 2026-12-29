@@ -1,8 +1,6 @@
-// Instance's model-switch restart and the relaunch steps it shares with rewind
-// and prune: the live Claude switch and the restart dispatcher, the restart's
-// checks, run and rollback, the segment relaunch and its confirmation. Each function runs as the instance
+// Instance's model switch (live and by restart) and the relaunch steps other
+// transcript rewrites share with it. Each function runs as the instance
 // (`this: Instance`); the class keeps a same-name one-line delegate for each.
-// setEffort, _assertBetweenTurns and _wipeForResume stay on Instance.
 import { randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import type { Instance } from '../instances.ts';
@@ -26,10 +24,8 @@ export const RELAUNCH_FAILED = 'RELAUNCH_FAILED';
 // launched with no `--model` runs the account default.
 export const ACCOUNT_DEFAULT_MODEL_LABEL = '(account default)';
 
-// The FUSE_BACKEND_UNRESOLVED refusal (see its call site in
-// InstanceManager._doCreateResolved for why it exists): a remote-system
-// session's backend launch command must resolve on cc's own PATH. Also run by
-// Instance._beginRestartSwitch for the switch's target backend.
+// A remote-system session's backend launch command must resolve on cc's own
+// PATH. Why: the call site in InstanceManager._doCreateResolved.
 export function assertBackendLaunchResolvable({ backend, model, platform, project, systemId }: {
   backend: string; model: string | null; platform: Platform; project: string; systemId: string;
 }): void {
@@ -49,10 +45,9 @@ export function assertBackendLaunchResolvable({ backend, model, platform, projec
 }
 
 export async function setModel(this: Instance, model: string): Promise<unknown> {
-  // Live "Change model" sends a set_model control_request to the RUNNING
-  // process, whose endpoint + auth are fixed at launch time — so only a
-  // Claude session switching to a Claude model goes live. switchModel routes
-  // every other pair to a restart; reaching here off `claude` is a bug.
+  // A set_model control_request reaches the running process, whose endpoint and
+  // auth are fixed at launch, so only Claude → Claude goes live. switchModel
+  // restarts every other pair.
   if (this.backend !== CLAUDE_BACKEND_ID) {
     throw new Error('setModel is the live Claude path — switchModel restarts every other pair');
   }
@@ -65,30 +60,20 @@ export async function setModel(this: Instance, model: string): Promise<unknown> 
   // safe: an id the catalog can't price resolves to unknown, and the session
   // keeps the window it already held (see _refreshModelCapabilities).
   if (!model || !familyOf(model)) throw new Error('invalid model');
-  // Canonicalize the incoming pick rather than trusting the client to have
-  // baked the launch tag: the tag is catalog policy and the client now sends
-  // bare version ids. The backend is `claude` — the guard above refused
-  // every other.
+  // Clients send bare version ids: the launch tag is catalog policy, added here.
   const canonical = canonicalizeModel(model, CLAUDE_BACKEND_ID) as string;
   await this._controlRequest({ subtype: 'set_model', model: canonical });
-  // Read `from` AFTER the round-trip, not before it: a `message_start` (or a
-  // `system/init`) reporting a different model can land inside the await — a
-  // turn started during the round-trip, or the CLI's own `/model` — and
-  // _trackModel will already have announced THAT switch. A `from` captured
-  // before the await names a model the transcript has since moved off, so the
-  // notice either skips a step (an M1→M2 notice followed by M1→M3) or repeats
-  // one the CLI report already made. `from` is by definition the model
-  // immediately preceding the assignment below.
+  // Read `from` AFTER the round-trip: a different model can be reported during
+  // the await (a turn started then, or the CLI's own `/model`), and _trackModel
+  // has announced that switch already. A `from` read earlier would make the
+  // notice skip that step or repeat it.
   const from = this.model;
   this.model = canonical;
   // Capacity moves with the model.
   this._refreshModelCapabilities({ carryKnownWindow: true });
-  // The picker highlights the tier the session is already on, so re-selecting
-  // it must emit no notice and blank no chip. Compare CANONICAL forms: the
-  // client sends a bare version id and the catalog may add a launch tag, so a
-  // raw-string compare false-positives on every re-select of a tagged model.
-  // A null `from` (the model was never known) skips the announce, consistent
-  // with _trackModel's silent-adopt branch.
+  // Re-selecting the running tier must emit no notice and blank no chip, so
+  // compare CANONICAL forms, never the raw `model`. A null `from` (model never
+  // known) is not announced, as in _trackModel's silent adopt.
   if (from && from !== canonical) this._announceModelSwitch(from, canonical);
   // The jsonl names the old model until a turn runs on this one, so a cold
   // resume before that reads the record.
@@ -98,14 +83,10 @@ export async function setModel(this: Instance, model: string): Promise<unknown> 
   return this.model;
 }
 
-// The WS "Change model" entry point. Claude→Claude goes live through
-// setModel. Every other pair — within a substitution backend, or onto another
-// backend in either direction — restarts the CLI on the target backend's
-// launch template and env (a substitution model is baked into the wrapper's
-// argv and the context env at launch, so no control_request can reach it).
-// cc does no transcript compatibility check across providers.
-// Resolves once a restart is ACCEPTED ({restart:true}); its outcome arrives as
-// events. Refusals throw synchronously-checked errors.
+// The WS "Change model" entry point. Every pair but Claude → Claude restarts the
+// CLI, because a substitution model is baked into argv and context env at
+// launch. cc does no transcript compatibility check across providers. A restart
+// resolves once it is ACCEPTED; its outcome arrives as events.
 export async function switchModel(this: Instance, { model, backend, effort }: { model: string; backend: string; effort: string | null }): Promise<{ restart: boolean }> {
   // Same text and code as spawn()'s own refusal; a removal racing past this
   // check fails there and takes the switch's rollback.
@@ -161,13 +142,9 @@ export function _beginRestartSwitch(this: Instance, { model, backend, effort }: 
   return { restart: true };
 }
 
-// kill → relaunch on `to` → confirm, mirroring rewindToUserMessage's sequence.
-// spawn() reads this.backend and this.model for the launch template, the
-// argv, the context env and the session record, so setting them before
-// launch() is what makes the new pair both the one that runs and the one a
-// cold resume comes back on. On failure the session is resumed again on the
-// previous pair — it was idle and healthy there a moment ago — and the
-// record is rewritten to it. Never rejects.
+// spawn() reads this.backend and this.model, for the launch and for the session
+// record, so both are set before launch(). Never rejects: a failed switch
+// resumes the session on the previous pair.
 export async function _runRestartSwitch(this: Instance, { from, to, fromBackend, toBackend, effort }: ModelSwitchState & { effort: string | null }, sw: SwitchHold): Promise<void> {
   const prev = {
     backend: this.backend, model: this.model, effort: this.effort,
@@ -308,11 +285,10 @@ export async function _relaunchSegment(this: Instance, segment: string, resumabl
   await this.launch({ cause });
 }
 
-// After a wipe that NO replay follows (a launch with no `resume`): put the
-// segment's null-anchored ledger dividers into the ring as the replay would
-// have. The archive (loadPersistedTranscript) leads with them, so without this
-// the ring lacks them and its seq space runs one short of the archive's — a false
-// `history_gap` and an event dropped at the archive/ring cut.
+// For a launch no replay follows: put the segment's null-anchored dividers in
+// the ring as a replay would. The archive (loadPersistedTranscript) leads with
+// them, so a ring without them runs short in seq, giving a false `history_gap`
+// and a dropped event at the archive/ring cut.
 export async function _seedUnanchoredSwitches(this: Instance, segment: string): Promise<void> {
   for (const e of await getModelSwitchesForSegment(segment)) {
     if (e.afterUuid === null) this._emitUi(modelSwitchEvent(e, { replayed: true }), { replayed: true });

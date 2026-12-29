@@ -32,11 +32,8 @@ export function buildSpawnArgs(this: Instance, launchPrefix: string[]): string[]
     // system prompt — cc passes no --system-prompt, so this always
     // applies.
     '--exclude-dynamic-system-prompt-sections',
-    // Required so a mid-session `set_permission_mode bypassPermissions`
-    // control_request is accepted — without it the CLI rejects the
-    // switch with "session was not launched with
-    // --dangerously-skip-permissions" and the plan-approve flow can't
-    // leave plan mode.
+    // Without this the CLI rejects a mid-session `set_permission_mode
+    // bypassPermissions` control_request, and plan-approve cannot leave plan mode.
     '--allow-dangerously-skip-permissions',
     '--permission-mode', this.mode,
     // `effort` is always resolved to a concrete level by the manager's
@@ -53,40 +50,29 @@ export function buildSpawnArgs(this: Instance, launchPrefix: string[]): string[]
       conductor: isConductorInstance(this),
     }),
   ];
-  // Route tool-permission prompts over the stream-json control channel as
-  // `can_use_tool` control_requests. THIS is what un-strips the interactive
-  // tools (ExitPlanMode / EnterPlanMode / AskUserQuestion) under CLI 2.1.x:
-  // a headless `-p` session serves the coordinator/agent tool profile with
-  // those tools removed UNLESS the client presents as a permission consumer.
-  // Verified additive to --allow-dangerously-skip-permissions above (normal
-  // tools stay auto-allowed; only the interactive tools reach can_use_tool,
-  // which we answer in _handleStdoutLine). Kill-switch:
-  // ORCH_DISABLE_STDIO_PERMISSIONS=1 reverts to the fail-closed behavior.
+  // Sends permission prompts over stream-json as `can_use_tool`, answered in
+  // _handleStdoutLine. Without a permission consumer, CLI 2.1.x strips
+  // ExitPlanMode, EnterPlanMode and AskUserQuestion from a `-p` session. Verified
+  // additive to --allow-dangerously-skip-permissions: normal tools stay
+  // auto-allowed, and only those three reach can_use_tool.
+  // ORCH_DISABLE_STDIO_PERMISSIONS=1 is the kill switch.
   if (process.env.ORCH_DISABLE_STDIO_PERMISSIONS !== '1') {
     args.push('--permission-prompt-tool', 'stdio');
   }
-  // Auto-register the orchestrator's own MCP server so any spawned
-  // session reaches the `mcp__code-conductor__*` tools its audience admits without a prior
-  // `claude mcp add` step. Disabled when ORCH_DISABLE_MCP_AUTOREGISTER=1
-  // is set on the orchestrator (the URL comes through as null).
+  // Auto-registers cc's own MCP server, so a session needs no `claude mcp add`.
+  // `mcpServerUrl` is null when ORCH_DISABLE_MCP_AUTOREGISTER=1.
   if (this.mcpServerUrl) {
-    // The worker's own PUBLIC sessionId names it in the MCP URL path, so the
-    // MCP server can identify it when it calls caller-dependent tools
-    // (set_idle_timeout, renew_session, set_session_title, notify_conductor) and attribute the
-    // ownership edge a turn_end wake is routed along. The public id names the
-    // session for its whole life: a /clear, a renewal or a prune rotates only
-    // the backing id, and a restart-resume pins the same public id again.
-    // InstanceManager.liveCallerForPublicId resolves it per request.
-    // `?format=text` because the CLI's consumer is the model: the text view.
+    // The PUBLIC sessionId in the URL path names the caller to the MCP server
+    // (InstanceManager.liveCallerForPublicId), for caller-dependent tools and
+    // wake ownership. It names the session for its whole life; the backing id
+    // rotates. `?format=text` because the CLI's consumer is the model.
     if (!this.sessionId) throw new Error('spawn: public sessionId not minted');
     const url = `${this.mcpServerUrl}/${encodeURIComponent(this.sessionId)}?format=text`;
     args.push('--mcp-config', buildMcpConfigJSON({ url }));
   }
-  // Session-local Claude Code plugin roots (skills et al.): cc's built-in
-  // root, then those contributed by enabled cc plugins. Repeatable flag, one
-  // per validated root; lands on the claude side of a template's trailing `--`
-  // separator (same args array as every other claude flag), so it's correct
-  // for every backend. Empty only on a broken install (no built-in root).
+  // `--plugin-dir` roots: cc's built-in one first, then enabled cc plugins'. In
+  // this args array they follow a template's trailing `--`, so every backend
+  // gets them.
   for (const dir of this.claudePluginDirs) args.push('--plugin-dir', dir);
   // Then the convention skill roots the last launch() generated — none when no
   // skill part is in force, leaving argv as it is without them.
@@ -116,23 +102,18 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
     spawnEnv.CLAUDE_CONFIG_DIR = remoteConfigDir(this.transcriptPlace);
     spawnEnv.CLAUDE_SECURESTORAGE_CONFIG_DIR =
       claudeConfigDir() === path.join(os.homedir(), '.claude') ? '' : claudeConfigDir();
-    // THE CLI'S GIT-STATE WATCHER, switched from its 1 s `fs.watchFile` poll to
-    // stat-on-read: the poll is costly through the union's zero-timeout mount
-    // (docs/components/fuse.md → `MOUNT_OPTS`). Launch env only: a project
-    // `.claude/settings.json` `env` is applied after the watcher arms. Set only
-    // when undefined, because an operator's `0` or empty value is a real off
-    // switch. It must stay out of `STRIPPED` (`cliEnv.ts`).
-    // Read against Claude Code 2.1.337.
+    // Switches the CLI's git-state watcher from a 1 s poll, costly through the
+    // union mount, to stat-on-read. Set only when undefined: an operator's `0` or
+    // empty value is a real off switch. See docs/environment.md →
+    // `CLAUDE_CODE_CONFIG_WATCH_EVENTS`. Read against Claude Code 2.1.337.
     if (spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS === undefined) spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS = '1';
   }
   // The backend's user-configured env pairs (Settings → Backends). Applied
   // BEFORE the cc-managed context vars below so those always win — they are
   // deliberately not exposed in the Backends UI.
   Object.assign(spawnEnv, backendEnvVars);
-  // cc-managed, and set after the backend pairs so neither they nor a host
-  // value win. Consumers (harness/pluginDir.mjs) append `.plugins/<name>`.
-  // Remote workers get the same host value: their CLI runs on this machine,
-  // and their redirected Bash runs on the remote without cc's env.
+  // cc-managed: set after the backend pairs, so neither they nor a host value
+  // win. Remote workers get the same host value (docs/environment.md).
   spawnEnv.CC_PROJECTS_ROOT = path.resolve(projectsRoot());
   // Session identity for hooks / MCP servers in this session (docs/protocol/subprocess.md
   // → Session identity env). cc-managed like CC_PROJECTS_ROOT. The deletes back
@@ -140,25 +121,17 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
   if (this.sessionId) spawnEnv.CC_SESSION_ID = this.sessionId; else delete spawnEnv.CC_SESSION_ID;
   spawnEnv.CC_SESSION_KIND = sessionKindOf(this);
   if (this.conductorUrl) spawnEnv.CONDUCTOR_URL = this.conductorUrl; else delete spawnEnv.CONDUCTOR_URL;
-  // No session gets CONDUCTOR_MCP_URL: its own MCP endpoint comes through
-  // --mcp-config, and a worker chains cc calls through `run_code`
-  // (docs/code-mode.md). The variable names a plugin backend's server, so an
-  // outer cc's value is deleted and never leaks into a session.
+  // CONDUCTOR_MCP_URL is for plugin backends only. A session's MCP endpoint comes
+  // through --mcp-config, so an outer cc's value is deleted.
   delete spawnEnv.CONDUCTOR_MCP_URL;
   // Settings → Models → Task tools. The CLI offers TaskCreate/Get/List/Update
-  // only on its own model allowlist (Claude ≤4.x) unless this is truthy; the env
-  // var is the opt-in with no permission side effects (`--tools`/`--allowedTools`
-  // naming a task tool also opts in, but those restrict the tool set / add
-  // allow-rules). Unset when off, so the launch is exactly what it was without
-  // the setting.
+  // only on its own model allowlist (Claude ≤4.x) unless this is truthy. Why not
+  // `--tools`/`--allowedTools`: docs/protocol/subprocess.md → Task tools.
   if (getTaskToolsEnabled()) spawnEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
-  // Settings → Models → MCP auto-background, WORKERS ONLY (never the
-  // conductor). cc-managed on every launch: an inherited host value or a
-  // backend pair is deleted first, so the setting alone decides. The CLI
-  // ignores the threshold without the flag; with it, an MCP call (and an Agent
-  // call with run_in_background:false) running past the threshold moves to the
-  // background and the CLI starts its own turn when it completes. Measured
-  // against Claude Code 2.1.316.
+  // Settings → Models → MCP auto-background, WORKERS ONLY. Deleted first, so
+  // neither a host value nor a backend pair decides. With it, a slow MCP call (or
+  // Agent call with run_in_background:false) moves to the background
+  // (docs/protocol/subprocess.md → Auto-background).
   delete spawnEnv.CLAUDE_AUTO_BACKGROUND_TASKS;
   delete spawnEnv.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS;
   const autoBackground = getAutoBackground();
@@ -166,13 +139,10 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
     spawnEnv.CLAUDE_AUTO_BACKGROUND_TASKS = '1';
     spawnEnv.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = String(autoBackground.thresholdMs);
   }
-  // REDIRECTED SESSIONS ONLY: pin the CLI's per-uid tmp root to a cc-owned
-  // per-session directory, 0700 because the CLI validates the override's
-  // ownership and mode. A backgrounded Bash's result tells the worker to `Read`
-  // a task file under that root, on THIS machine, so the redirect needs it at
-  // one known host path: `sessionTmpDir(id)` is a `localRoots` `allow`, and the
-  // redirect refuses a forwarded Bash that names it
-  // (docs/components/systems.md → `CLAUDE_CODE_TMPDIR`).
+  // REDIRECTED SESSIONS ONLY: pins the CLI's tmp root to a cc-owned per-session
+  // directory, so a backgrounded Bash's task file, which the worker is told to
+  // `Read`, is at one known host path (docs/components/systems.md →
+  // `CLAUDE_CODE_TMPDIR`).
   if (this._redirect) {
     const tmpRoot = sessionTmpDir(this.id);
     // Sync, because spawn() is: the same reason the debug-capture directory
@@ -182,28 +152,20 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
     chmodSync(tmpRoot, 0o700);
     spawnEnv.CLAUDE_CODE_TMPDIR = tmpRoot;
   }
-  // SUBSTITUTION-backend sessions: give the CLI the model's native window so it
-  // auto-compacts at the real limit. BOTH variables are needed: the CLI clamps
-  // AUTO_COMPACT_WINDOW to its assumed window, 200k for any non-Claude id, and
-  // MAX_CONTEXT_TOKENS overrides that (docs/protocol/subprocess.md). An unknown
-  // window leaves both unset. Never applied to plain `claude`.
+  // Substitution backends only: gives the CLI the model's native window. Both
+  // variables are needed (docs/protocol/subprocess.md).
   //
   // Read `this.contextWindowTokens`, do not re-resolve here: it is the number
-  // summary() and the client report, and a registry row deleted mid-session must
-  // not drop the variables on the next respawn.
+  // summary() reports, and a registry row deleted mid-session must not drop the
+  // variables on the next respawn.
   if (this.backend !== CLAUDE_BACKEND_ID && this.model && this.contextWindowTokens) {
     spawnEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(this.contextWindowTokens);
     spawnEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(this.contextWindowTokens);
   }
-  // Apply the compact-window override ONLY to the Conduct orchestrator session
-  // (project === '.conduct'). Do NOT gate on this.conducted — that flag marks
-  // MCP-spawned *worker* agents that the orchestrator spawns, which is the
-  // opposite of the orchestrator session itself. This only overwrites
-  // AUTO_COMPACT_WINDOW, never MAX_CONTEXT_TOKENS, so when the conductor role
-  // itself runs on a substitution backend and both blocks apply, the effective window is
-  // min(MAX_CONTEXT_TOKENS, AUTO_COMPACT_WINDOW) — the knob wins only when
-  // it's smaller than the native window; otherwise the native window still
-  // binds, same as docs/protocol/subprocess.md's "remains the binding minimum".
+  // The compact-window override is for the `.conduct` session only. Do NOT gate
+  // on this.conducted: that flag marks MCP-spawned WORKERS. It overwrites only
+  // AUTO_COMPACT_WINDOW, so on a substitution backend the smaller of that and
+  // MAX_CONTEXT_TOKENS binds: the knob cannot raise the native window.
   if (isConductorInstance(this)) {
     const cw = getConductorCompactWindow();
     if (cw.enabled) {
