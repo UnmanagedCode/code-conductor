@@ -288,10 +288,10 @@ export class IdleSubscriptionHub {
     this._suspended = false;
   }
 
-  // The InstanceManager's `event` feed. Task-lifecycle completions get their own
-  // path (_onTaskEvent): a background task can finish while the worker is ALREADY
-  // idle with no re-invocation turn ever following, so waiting for the next
-  // turn_end would orphan the wake until the next heartbeat.
+  // The InstanceManager's `event` feed, without replayed events. Task-lifecycle
+  // completions get their own path (_onTaskEvent): a background task can finish
+  // while the worker is ALREADY idle with no re-invocation turn ever following, so
+  // waiting for the next turn_end would orphan the wake until the next heartbeat.
   onEvent({ id, ev }: { id: string; ev: UiEvent | null }): void {
     // A top-level tool_result (a fold) or the exit clears the caller's
     // queuedPromptPending before its event reaches here.
@@ -682,8 +682,8 @@ export class IdleSubscriptionHub {
   }
 
   // A target entered a turn, prompted or opened by the CLI itself. Arm one wake
-  // per live owner; owners already armed are left alone, which is what makes a
-  // mid-turn steer deliver ONE wake rather than two.
+  // per owner (ownersOf); owners already armed are left alone, which is what makes
+  // a mid-turn steer deliver ONE wake rather than two.
   onTurnStart(targetInstanceId: string): void {
     // As CALLER: a queued wake's turn has started, so the CLI took it in.
     this._cancelParkBackstop(targetInstanceId);
@@ -1201,9 +1201,10 @@ export class IdleSubscriptionHub {
     return markPlainStub(opts?.jobsNote ? `${text}\n${opts.jobsNote}` : text);
   }
 
-  // The folded stub. It reuses buildRecentMessages, so the fold holds what a
-  // default get_recent_messages call returns and cannot drift from it. Falls back
-  // to the plain stub on a soft refusal (e.g. the worker has gone).
+  // The folded stub. It reuses buildRecentMessages, so its selection and bonding
+  // are those of a default get_recent_messages call, but not that call's
+  // result-budget fit (see getRecentMessages). Falls back to the plain stub on a
+  // soft refusal (e.g. the worker has gone).
   async _buildFoldedStub(
     targetSessionId: string, note: string | null = null, jobsNote: string | null = null,
     outsideNote: string | null = null,
@@ -1259,8 +1260,9 @@ export class IdleSubscriptionHub {
   }
 
   // Read AND delete the note for one caller/target pair: a note belongs to
-  // exactly ONE wake. Every path that ends a caller's wait calls this, so a
-  // recorded note can never linger and mis-report on a later, unrelated wake.
+  // exactly ONE wake. Every path that ends a caller's wait calls this (purge of
+  // the target drops all its notes at once instead), so a recorded note can never
+  // linger and mis-report on a later, unrelated wake.
   _takeDecline(targetInstanceId: string, callerInstanceId: string): string | null {
     const notes = this._pendingDeclines.get(targetInstanceId);
     if (!notes) return null;
