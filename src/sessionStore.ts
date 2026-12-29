@@ -1,112 +1,38 @@
 // THE session store: one global file, `<store>/sessions.json`, keyed by a
-// session's PERMANENT public id. It holds every fact cc records about a session:
+// session's PERMANENT public id. It holds every fact cc records about a session.
+// Its shape, resolution rules, reads, writes and recovery are described in
+// docs/components/store.md → `src/sessionStore.ts`.
 //
-//   { "version": 2, "sessions": { "<publicId>": {
-//       "current":  "<backingId>",
-//       "segments": [ { "id", "reason", "at", "dropped"?, "persistent"?, "archived"? } ],
-//       "title"?, "mode"?, "backend"?: {backend, model, contextWindowTokens},
-//       "summaries"?: { <tier>: {summary, generatedAt, messageCount} },
-//       "conducted"?, "turnEndSeq"?, "viewedSeq"?, "parent"?, "project"?,
-//       "worktree"? } } }
+// A SESSION fact sits on the record, so a rotation, which moves only `current`,
+// has nothing to carry. A TRANSCRIPT fact (persistent, archived) sits on the
+// segment it describes: each segment is one jsonl.
 //
-// Two kinds of fact, and the split is the point of the shape:
-//   - SESSION facts (title, mode, backend, summaries, conducted, the turn marks,
-//     parent, project, worktree) sit on the record. A rotation moves only `current`, so nothing
-//     has to carry them from one transcript to the next.
-//   - TRANSCRIPT facts (persistent, archived) sit on the segment they describe: each
-//     segment is one jsonl, and each jsonl is one listing row.
-// Every optional field is present only when set — `true`, a non-empty value, or
-// a positive count — and the parser keeps a flag only when it is `=== true`.
+// The segment chain's identity rules belong to src/sessionLineage.ts. RECORD
+// INVARIANT, kept by every mutation: a persisted record has at least one live
+// (non-dropped) segment and `current` is live; a mutation that would leave none
+// deletes the record, and with it every session fact. Only the explicit session
+// delete may do that. The one other deleter, removeSessionRecords, removes whole
+// records, never a segment.
 //
-// The segment chain's identity rules (mint, rotation, tombstones, the BASE CASE)
-// belong to src/sessionLineage.ts, which runs over `mutateSessions` and
-// `loadSessions` below. RECORD INVARIANT, kept by every mutation: a persisted
-// record has at least one live (non-dropped) segment and `current` is live; a
-// mutation that would leave none deletes the record — and with it every session
-// fact. Only the explicit session delete may do that. The one other deleter,
-// removeSessionRecords (run at boot by src/sessionCleanup.ts), removes whole
-// records whose lineage has no transcript left, never a segment.
+// WRITES go through mutateSessions. A failure in the locked half leaves the
+// cache alone, so the next per-turn call's precheck still sees the old value and
+// retries. Every writer goes through `serialize`: it lets a precheck see every
+// earlier same-process write, and it keeps same-process writers from spending
+// withLock's bounded retries on each other. withLock (src/storeLock.ts) is the
+// cross-process guard, contended during a hot restart.
 //
-// RESOLUTION.
-//   - Readers resolve a public key first, then a LIVE segment's owner. Unknown
-//     means no facts.
-//   - Session-level writers (ensureRecord) resolve a public key, then ANY segment
-//     of the full chain (tombstones too, so a write never forks a second record
-//     for a known id). An unknown MINTED-shaped id (isMintedPublicId) is refused
-//     — it can only be a public id whose record is gone. Anything else unknown is
-//     the base case: a record `{current: id, segments: [{id, 'initial'}]}` is
-//     created, exactly the lazy promotion recordRotation does.
-//   - Segment-level writers (ensureSegment) take a backing id and an optional
-//     `owner`. A known segment wins, but a dropped one is refused. An `owner`
-//     whose record exists WITHOUT this segment is refused: the rotation write
-//     that would add it has not landed (or failed), and the next per-turn write
-//     retries. A minted-shaped id is refused; anything else is the base case.
+// The store file is ALWAYS written, never unlinked, so an absent primary always
+// means external loss. The rolling `.bak` is not refreshed by a write that drops
+// the record count or the archived-segment count by more than one against it: no
+// single mutation removes more than one of either, so such a write has a wrongly
+// small base. The exception is undoRenewal over a pruned post run, which can
+// lower the archived count by two or more and so also skips the refresh. A bulk
+// removal declares its `expectedDrop`.
 //
-// WRITES: mutateSessions = serialize → [precheck] → withLock → strict re-read →
-// apply → write → `.bak` refresh → cache.
-//   - serialize: one per-process chain for every writer, lineage included. It is
-//     a contention guard (withLock already excludes a same-process second
-//     caller, but by burning its bounded retries).
-//   - precheck: runs INSIDE serialize (so it sees every earlier same-process
-//     write) against the cached doc, and returns without locking or writing when
-//     nothing would change. The per-turn mode/persistent/conducted writes cost one
-//     `stat` each in steady state.
-//   - withLock (src/storeLock.ts): the cross-process correctness guard. The
-//     contended window is a hot restart, where the exiting and booting servers
-//     both write.
-//   - a failure anywhere in the locked half is logged HERE, once, then rethrown,
-//     and the cache is left alone — so the next per-turn call's precheck still
-//     sees the old value and retries. Fire-and-forget callers keep their
-//     `.catch(() => {})`; the failure is no longer silent.
-//
-// READS go through a stat-validated cache: the last doc read or written, with
-// the file's `{ino, size, mtimeNs, ctimeNs}`. A read whose stat matches serves
-// the cache; any other re-reads. Residual: another process rewriting the file
-// in place to the same size within the same nanosecond stamps, on the same
-// inode — a rename (every cc writer) changes ctime, so only a non-cc in-place
-// writer can reach it.
-//
-// RECOVERY: a rolling `<file>.bak`, refreshed inside the lock after each write.
-// A lenient read serves `.bak` when the primary is missing or corrupt; the strict
-// in-mutation read quarantines a corrupt primary to `.corrupt-<pid>-<ts>` and
-// recovers from `.bak`; absent primary AND absent `.bak` is legitimately empty;
-// any other I/O error aborts the mutation. The file is ALWAYS written, never
-// unlinked — an empty store is `{"version":2,"sessions":{}}` — so an absent primary always
-// means external loss.
-// The `.bak` refresh is skipped when a write would drop the record count or the
-// archived-segment count by more than one against the current `.bak`: no single
-// mutation removes more than one of either, so such a write is a wrongly-small
-// base (a leaked or blipped read), and canonizing it would lose the rest.
-//
-// READ BARRIER (kick-anchored). Two lineage writes are kicked fire-and-forget
-// onto an instance's `_lineageWrite` chain (Instance._kickLineageWrite: the
-// rotation seen in `system/init`, and dropSegment on a missing-transcript
-// replay), and registered here by trackLineageWrite. `loadSessions` — the
-// chokepoint every async reader funnels through — awaits one snapshot of that
-// set, so a read never serves the pre-rotation record. Segment-level writers
-// await it too before resolving, so a per-turn `setSegmentPersistent(newId)` after a
-// typed `/clear` lands on the recorded segment rather than forking a base-case
-// record. Session-level writers don't need it: the public id doesn't move.
-// DEADLOCK RULE: nothing reachable from a kicked write (recordRotation,
-// retireSegment, dropSegment) may await the barrier, and every mutation re-reads
-// with the strict loader, never `loadSessions` — or it waits on itself.
-// A rejected kicked write is swallowed by the barrier (its failure has an owner:
-// Instance._lineageError → flushLineage). `mintPublicId` is awaited in launch()
-// and deliberately untracked; a read racing a fresh spawn just misses the new
-// record, which is the base case. The spawn-time facts (persistent, backend,
-// conducted, mode) are likewise untracked: launch() awaits them, so a read
-// ordered after an awaited launch() caller sees them, and a read racing an
-// in-flight launch may miss them. Each such write takes the store lock on its
-// own and spends its own LOCK_RETRY_MAX budget, so a lock held by another
-// process delays launch() by up to the sum over the writes the spawn issued.
-//
-// TEARDOWN DRAIN: settleSessionWrites waits out both the serialize chain and
-// the barrier set, looping until neither moves. Only once the writers have
-// stopped; it is the barrier's one exception to the one-snapshot rule.
-//
-// Growth is bounded only by the two deleters: every session ever recorded keeps
-// its record until it is explicitly deleted or the boot cleanup finds no
-// transcript left anywhere in its lineage.
+// READ BARRIER. loadSessions and the segment-level writers wait for the writes
+// registered by trackLineageWrite before them. DEADLOCK RULE: nothing reachable
+// from a registered write may await the barrier, and every mutation re-reads
+// with the strict loader, never `loadSessions`, or it waits on itself.
 
 import { promises as fs, type BigIntStats } from 'node:fs';
 import path from 'node:path';

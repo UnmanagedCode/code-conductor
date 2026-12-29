@@ -1,17 +1,8 @@
 // Hook context: the text a hook adds to the model's context
 // (`hookSpecificOutput.additionalContext`), shown to the user as one
 // `hook_context` UI event per context string. The single source for that
-// event: its constructor and both recognizers.
-//
-// Live sources:
-// - UserPromptSubmit: the CLI's `system`/`hook_response` frame, recognized by
-//   hookContextFromResponse in src/parser.ts.
-// - PreToolUse/PostToolUse: cc's own HookBroker (src/hookBroker.ts), which
-//   emits through `onHookContext` after each answer carrying context. The
-//   live frames carry no tool_use_id, so a non-cc tool hook's context is not
-//   shown live; it appears on replay.
-// Replay source: the session jsonl's `hook_additional_context` attachment,
-// recognized by hookContextEventsFromAttachment in src/transcript.ts.
+// event: its constructor and both recognizers. Where each live and replay event
+// comes from: docs/protocol/ws-events.md → `hook_context`.
 
 import { isRecord } from '../shared/basics.ts';
 import type { UiEventOf } from '../shared/uiEvent.ts';
