@@ -228,6 +228,8 @@ export function _routeOverageStop(this: InstanceManager, { resume, resetsAt }: {
     // later trip, because `_clearOverage` resets it on every instance.
     inst._overageStoppedUnarmed = unarmed;
     if (!unarmed) continue;
+    // A background program's agent fails in its program, so nobody re-drives it.
+    if (inst.runId) continue;
     // Its conductor is marked too: severForOverageStop only reports a severed
     // CALLBACK, and a conductor can own workers while holding no subscription.
     const owner = this._ownerConductor(inst);

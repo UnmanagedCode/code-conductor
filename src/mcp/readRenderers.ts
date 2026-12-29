@@ -197,6 +197,7 @@ const INSTANCE_DEVIANT: DeviantSpec[] = [
   { key: 'parentSessionId', default: null, label: 'parent' },
   { key: 'awaitingUser', default: null, label: 'awaiting-user' },
   { key: 'awaitingUserSource', default: null, label: 'awaiting-user-via' },
+  { key: 'runId', default: null, label: 'run' },
 ];
 
 // Context in use against capacity, both raw tokens. Always rendered, like

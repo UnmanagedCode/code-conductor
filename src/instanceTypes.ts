@@ -88,6 +88,8 @@ export interface CreateInstanceInput {
   autoApprovePlan?: boolean;
   playbookEnforcement?: PlaybookEnforcement;
   callerInstanceId?: string | null;
+  // The background program starting this worker with `cc.agent` (Instance.runId).
+  runId?: string | null;
   prefill?: string;
   // Who asked for this create (the event log's `session` row actor; default
   // system) and why its launch happens, when not a plain spawn or resume.
@@ -106,6 +108,8 @@ export interface InstanceLike {
   readonly backend: string;
   readonly effort: string | null;
   readonly callerInstanceId: string | null;
+  // The background program that started this worker with `cc.agent`, else null.
+  readonly runId: string | null;
   // The public sessionId of the conductor that spawned or resumed this session.
   readonly parentSessionId: string | null;
   // The public sessionId of the run root this conducted session is attributed to (fixed at create).

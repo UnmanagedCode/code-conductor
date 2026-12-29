@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { api, waitFor, instForSession, driveTurn } from './helpers.mjs';
+import { quiesceHub } from './hubQuiesce.mjs';
 import { WAKE_CALLBACK_MARKER, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import {
   setupIdleWake, callTool, unwrap, spawnReady, spawnDriver, armWake,
@@ -350,4 +351,32 @@ test('approve_plan / reject_plan / answer_question each wake their caller', asyn
   assert.equal(res.subscribed, undefined, 'answer_question reports no subscription field');
   const caller = instForSession(instances, callerId);
   await waitFor(() => !!findStubFor(caller, targetId));
+});
+
+// Invariant: a background program's agent is not owned by the session that spawned
+// it, so its turn end wakes nobody; a session that dispatches to it owns it.
+test("a program's agent is owned by whoever prompts it, not by its spawner", async () => {
+  await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
+  const callerId = await spawnDriver();
+  const caller = instForSession(instances, callerId);
+  const make = async (runId) => {
+    const inst = await instances.create({ project: 'p', mode: 'bypassPermissions', conducted: true, callerInstanceId: caller.id, runId });
+    await waitFor(() => inst.status === 'idle');
+    return inst;
+  };
+  const worker = await make(null);
+  const agent = await make('run-00000001');
+  const owners = (inst) => instances._idleHub.ownersOf(inst.id);
+  assert.deepEqual(owners(worker), [caller.id], 'control: an ordinary worker is owned by its spawner');
+  assert.deepEqual(owners(agent), []);
+  assert.deepEqual(instances.liveOwnedBy(caller.id).map(w => w.sessionId), [worker.sessionId], 'nor is it in the renewal roster');
+
+  await driveTurn(instances, agent.sessionId, () => agent.prompt('go'));
+  await quiesceHub(instances._idleHub);
+  assert.equal(findStubFor(caller, agent.sessionId), undefined);
+
+  await driveTurn(instances, agent.sessionId, () => callTool('send_prompt',
+    { sessionId: agent.sessionId, text: 'go' }, { caller: callerId }));
+  assert.deepEqual(owners(agent), [caller.id]);
+  await waitFor(() => !!findStubFor(caller, agent.sessionId));
 });

@@ -86,8 +86,8 @@ test('the published list_sessions row schema matches what toConductorView emits,
   // Non-vacuity: a lookup that found nothing would compare [] to [] under a
   // sloppier assertion. Pin the count first, then the contents.
   assert.ok(documented.length >= 20, `found only ${documented.length} keys — the schema shape changed`);
-  assert.equal(documented.length, 39);
-  assert.equal(CONDUCTOR_VIEW_KEYS.length, 34);
+  assert.equal(documented.length, 40);
+  assert.equal(CONDUCTOR_VIEW_KEYS.length, 35);
   assert.deepEqual(sorted(documented), sorted(expected));
   // list()'s `waitingOnJob` is a UI-only tree derivation: a conductor reads the
   // worker's own `backgroundJobs` instead, so it is on no MCP row.

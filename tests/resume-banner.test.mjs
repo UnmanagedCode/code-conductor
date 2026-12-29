@@ -29,6 +29,7 @@ import {
 import { RESTART_NOTICE_TRUNK, UNCLEAN_STOP_NOTICE_TRUNK } from '../shared/injectedTurns.ts';
 import { createRunningRecorder } from '../src/runningRecord.ts';
 import { hostPlatform } from '../src/platform/index.ts';
+import { isArchived } from '../src/sessionStore.ts';
 import { createPendingContinue, pendingContinuePath } from '../src/pendingContinue.ts';
 import { startResumeLifecycle } from '../src/resumeBoot.ts';
 
@@ -422,4 +423,34 @@ test('POST /api/admin/restart {autoContinue:true}: auto manifest, record removed
   await waitFor(() => echoes().includes(RESUME_TEXT));
   assert.deepEqual(echoes().filter((e) => e.startsWith(UNCLEAN_STOP_NOTICE_TRUNK)), [], 'nothing reads as unclean');
   assert.equal(fs.readFileSync(pendingContinuePath(), 'utf8'), pendingBefore, 'the pending store is untouched');
+});
+
+// Invariant: after a restart or a crash alike, the boot archives the agents a
+// background program left behind, except one the user has already opened, and
+// leaves an ordinary worker to its conductor.
+test("the boot archives a program's agents, from the manifest and the running record alike", async (t) => {
+  for (const [source, write] of [
+    ['manifest', (rows) => writeResumeManifest(rows, { deliver: 'gated' })],
+    ['running record', (rows) => writeRunningRecord({ instances: rows, clis: [] })],
+  ]) {
+    await t.test(source, async () => {
+      const project = `agents-${source.replace(' ', '-')}`;
+      const base = source === 'manifest' ? 40 : 50;
+      await api(baseUrl, 'POST', '/api/projects', { name: project });
+      const [agent, opened, worker] = [sid(base), sid(base + 1), sid(base + 2)];
+      const conducted = { group: 'worker', conducted: true };
+      write([
+        await entry(project, agent, { ...conducted, runAgent: true }),
+        await entry(project, opened, { ...conducted, runAgent: true }),
+        await entry(project, worker, conducted),
+      ]);
+      const inst = await instances.create({ project, resume: opened });
+      await waitFor(() => inst.status === 'idle');
+
+      await boot().restored;
+      assert.deepEqual(await Promise.all([agent, opened, worker].map((id) => isArchived(id))), [true, false, false]);
+      assert.deepEqual(liveSids(), [opened], 'and none of them is started');
+      await instances.shutdown();
+    });
+  }
 });

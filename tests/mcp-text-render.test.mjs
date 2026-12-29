@@ -463,6 +463,11 @@ describe('renderSessions — live rows', () => {
     assert.match(liveOnly([INSTANCE]), new RegExp(`^ {4}\\[1\\] LIVE ${SID_A}$`, 'm'));
   });
 
+  test("a background program's agent names its program", () => {
+    assert.match(liveOnly([{ ...INSTANCE, runId: 'run-00000001' }]), /^ {8}flags run run-00000001$/m);
+    assert.doesNotMatch(liveOnly([{ ...INSTANCE, runId: null }]), /^ {8}flags /m);
+  });
+
   test('an untracked worker still renders the playbook line, as absent', () => {
     assert.match(liveOnly([{ ...INSTANCE, playbook: null, stage: null }]),
       /^ {8}playbook — \/ —$/m);

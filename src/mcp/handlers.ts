@@ -177,6 +177,8 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'segmentCount',
   // Explains an unexpected wake.
   'queuedCount',
+  // Which of the caller's background programs a worker belongs to.
+  'runId',
   // Explain a stalled worker and when it comes back.
   'autoResumeAt',
   'overageActive',
