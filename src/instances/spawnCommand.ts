@@ -54,7 +54,7 @@ export function buildSpawnArgs(this: Instance, launchPrefix: string[]): string[]
   // _handleStdoutLine. Without a permission consumer, CLI 2.1.x strips
   // ExitPlanMode, EnterPlanMode and AskUserQuestion from a `-p` session. Verified
   // additive to --allow-dangerously-skip-permissions: normal tools stay
-  // auto-allowed, and only those three reach can_use_tool.
+  // auto-allowed and rarely reach can_use_tool, where they are allowed.
   // ORCH_DISABLE_STDIO_PERMISSIONS=1 is the kill switch.
   if (process.env.ORCH_DISABLE_STDIO_PERMISSIONS !== '1') {
     args.push('--permission-prompt-tool', 'stdio');
@@ -104,7 +104,8 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
       claudeConfigDir() === path.join(os.homedir(), '.claude') ? '' : claudeConfigDir();
     // Switches the CLI's git-state watcher from a 1 s poll, costly through the
     // union mount, to stat-on-read. Set only when undefined: an operator's `0` or
-    // empty value is a real off switch. See docs/environment.md →
+    // empty value is a real off switch, so the name must stay out of `STRIPPED`
+    // (src/cliEnv.ts). Launch env only: see docs/environment.md →
     // `CLAUDE_CODE_CONFIG_WATCH_EVENTS`. Read against Claude Code 2.1.337.
     if (spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS === undefined) spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS = '1';
   }
@@ -128,8 +129,9 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
   // only on its own model allowlist (Claude ≤4.x) unless this is truthy. Why not
   // `--tools`/`--allowedTools`: docs/protocol/subprocess.md → Task tools.
   if (getTaskToolsEnabled()) spawnEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
-  // Settings → Models → MCP auto-background, WORKERS ONLY. Deleted first, so
-  // neither a host value nor a backend pair decides. With it, a slow MCP call (or
+  // Settings → Models → MCP auto-background, WORKERS ONLY. Both variables are
+  // deleted on every launch, the conductor's too, so only the setting decides,
+  // never a host value or a backend pair. When it is on, a slow MCP call (or
   // Agent call with run_in_background:false) moves to the background
   // (docs/protocol/subprocess.md → Auto-background).
   delete spawnEnv.CLAUDE_AUTO_BACKGROUND_TASKS;

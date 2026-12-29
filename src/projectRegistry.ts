@@ -190,7 +190,7 @@ export async function findSelfProject(selfDir: string = SELF_PROJECT_DIR): Promi
 }
 
 // Boot seed: put the conductor's own project into `workspaceName` while it is
-// assigned to none; an assigned one is never moved. Returns the assigned name,
+// assigned to none; an assigned one is never moved. Returns the project's name,
 // or null if nothing was done.
 export async function ensureSelfProjectWorkspace(workspaceName: string, selfDir: string = SELF_PROJECT_DIR): Promise<string | null> {
   const self = await findSelfProject(selfDir);

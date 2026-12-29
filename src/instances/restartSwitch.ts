@@ -1,5 +1,5 @@
-// Instance's model switch (live and by restart) and the relaunch steps other
-// transcript rewrites share with it. Each function runs as the instance
+// Instance's model switch (live and by restart) and the relaunch steps rewind
+// and prune share with it. Each function runs as the instance
 // (`this: Instance`); the class keeps a same-name one-line delegate for each.
 import { randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
