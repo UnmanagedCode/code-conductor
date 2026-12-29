@@ -450,7 +450,7 @@ test('transition descriptions are rendered when authored', async () => {
   assert.ok(out.includes('`alpha → beta` — This edge needs a fresh spawn.'));
 });
 
-// ── the system-prompt gate: no duplication of the authored fragments ──────────
+// ── no duplication of the authored fragments ─────────────────────────────────
 
 const NGRAM = 8;
 const shingles = (text) => {

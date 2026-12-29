@@ -121,7 +121,7 @@ export const describeToolsTool = {
     properties: {
       query: { type: 'string', description: 'Every whitespace-separated word must occur in the tool name or description (case-insensitive).' },
       names: { type: 'array', items: { type: 'string' }, description: 'Wire names or method paths to keep.' },
-      namespace: { type: 'string', description: "A plugin namespace, `code_kanban` or `code-kanban`." },
+      namespace: { type: 'string', description: "A plugin namespace; `-` and `_` are interchangeable." },
       detail: { type: 'string', enum: [...DETAILS], description: "'names', 'summary' (default) or 'full' (whole description plus a TypeScript signature)." },
     },
   },

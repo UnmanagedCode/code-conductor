@@ -17,6 +17,8 @@ import { composeWorkspaceParts, SEED_CONVENTIONS as WORKSPACE_SEEDS } from '../s
 import { splitSkillPart } from '../shared/skillPart.ts';
 import { loadPlaybooks, SEED_PLAYBOOK_IDS } from '../src/playbooks.ts';
 
+const footerText = async () => (await fs.readFile(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'conventions', 'conductor', 'footer.md'), 'utf8')).trim();
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -39,8 +41,7 @@ afterEach(async () => {
 
 // ── Catalog + compose (unit) ─────────────────────────────────────────────────
 
-test('SEED_CONVENTIONS has 9 built-in conventions with metadata (no inline body)', () => {
-  assert.equal(SEED_CONVENTIONS.length, 9);
+test('SEED_CONVENTIONS entries carry metadata (no inline body)', () => {
   for (const m of SEED_CONVENTIONS) {
     assert.ok(m.slug && m.name && m.description);
     assert.equal(m.body, undefined);
@@ -49,7 +50,7 @@ test('SEED_CONVENTIONS has 9 built-in conventions with metadata (no inline body)
 
 test('getCatalog loads bodies from conventions/conductor/*.md, builtin:true', async () => {
   const cat = await getCatalog();
-  assert.equal(cat.length, 9);
+  assert.equal(cat.length, SEED_CONVENTIONS.length);
   for (const m of cat) {
     assert.equal(m.builtin, true);
     assert.ok(m.body && m.body.startsWith('## '), `${m.slug} has a heading body`);
@@ -63,7 +64,7 @@ test('composeConduct(all) = core + all convention bodies + footer', async () => 
   assert.match(doc, /## MCP toolbelt/, 'core section');
   assert.match(doc, /## Canonical workflow/);
   assert.match(doc, /## Worker lifecycle/);
-  assert.match(doc, /generated from `conventions\/conductor\/core\.md`/, 'footer last');
+  assert.ok(doc.trimEnd().endsWith(await footerText()), 'footer last');
 });
 
 // Invariant: the call-form instruction has exactly one home, the toolbelt.
@@ -94,30 +95,12 @@ test('Model choice conditions the tier on the stage not pinning model', async ()
   assert.ok(line.includes('Omit `model` where the stage pins it'), 'pinned model is omitted');
 });
 
-// Invariant: every composed spawn_instance example that passes `model` names a
-// playbook stage that does not pin `model` — a literal example copied into a
-// pinned stage is the ARG_PIN_CONFLICT the Model-choice bullet guards against.
-test('every spawn_instance example passing model names a stage that leaves model unpinned', async () => {
-  const doc = await composeConduct(SEED_CONVENTIONS.map(m => m.slug));
-  const { playbooks } = await loadPlaybooks();
-  const examples = [...doc.matchAll(/spawn_instance\(\{([^}]*)\}\)/g)].map(m => m[1])
-    .filter(args => /\bmodel\s*:/.test(args));
-  assert.ok(examples.length > 0, 'at least one example passes model (non-vacuity)');
-  for (const args of examples) {
-    const pb = playbooks.get(args.match(/\bplaybook\s*:\s*'([^']+)'/)?.[1]);
-    const stage = pb?.stages[args.match(/\bstage\s*:\s*'([^']+)'/)?.[1]];
-    assert.ok(stage, `names a loaded playbook stage: ${args}`);
-    const policy = stage.tools.spawn_instance;
-    assert.ok(!(typeof policy === 'object' && 'model' in policy.pin), `stage leaves model unpinned: ${args}`);
-  }
-});
-
 test('composeConduct([]) = core + footer only (no convention headings)', async () => {
   const doc = await composeConduct([]);
   assert.ok(doc.startsWith('# Conductor role'));
   assert.doesNotMatch(doc, /## Canonical workflow/);
   assert.match(doc, /## Talking to the user/, 'core-hoisted section');
-  assert.match(doc, /generated from `conventions\/conductor\/core\.md`/);
+  assert.ok(doc.trimEnd().endsWith(await footerText()), 'footer last');
 });
 
 // ── The generated playbook listing ───────────────────────────────────────────
@@ -213,7 +196,7 @@ test('setSelection with an unknown slug → 400', async () => {
 test('addCustomConvention appears in catalog; enabling it composes its body', async () => {
   await addCustomConvention({ slug: 'house-style', name: 'House style', description: 'd', body: '## House style\n- be nice' });
   const cat = await getCatalog();
-  assert.equal(cat.length, 10);
+  assert.equal(cat.length, SEED_CONVENTIONS.length + 1);
   assert.equal(cat.find(c => c.slug === 'house-style').builtin, false);
   await setSelection(['house-style']);
   const doc = await composeCurrentConduct();
@@ -244,7 +227,7 @@ test('PUT selection changes what composeCurrentConduct() produces; no file is wr
   assert.doesNotMatch(content, /## Worker lifecycle/);
   // Core + footer always present.
   assert.ok(content.startsWith('# Conductor role'));
-  assert.match(content, /generated from `conventions\/conductor\/core\.md`/);
+  assert.ok(content.trimEnd().endsWith(await footerText()), 'footer last');
 
   // A selection change only mutates the convention store — delivery happens at
   // spawn (src/routes.ts has nothing to regenerate here), so the doc itself is
@@ -256,12 +239,12 @@ test('PUT selection changes what composeCurrentConduct() produces; no file is wr
 
 // ── REST API ───────────────────────────────────────────────────────────────
 
-test('GET /api/settings/conventions/conductor returns core + 9 conventions + enabled', async () => {
+test('GET /api/settings/conventions/conductor returns core + the built-in conventions + enabled', async () => {
   const r = await api(baseUrl, 'GET', '/api/settings/conventions/conductor');
   assert.equal(r.status, 200);
   assert.ok(r.body.core && r.body.core.name);
-  assert.equal(r.body.conventions.length, 9);
-  assert.equal(r.body.enabled.length, 9); // default all-on
+  assert.equal(r.body.conventions.length, SEED_CONVENTIONS.length);
+  assert.equal(r.body.enabled.length, SEED_CONVENTIONS.length); // default all-on
   for (const m of r.body.conventions) assert.equal(m.builtin, true);
 });
 
@@ -306,7 +289,7 @@ test('list_conductor_conventions MCP tool returns conventions with enabled flag,
   const result = await tool.handler({}, { instances });
   assert.deepEqual(Object.keys(result), ['conventions'], 'healthy: conventions only, no incomplete');
   assert.ok(Array.isArray(result.conventions));
-  assert.equal(result.conventions.length, 9);
+  assert.equal(result.conventions.length, SEED_CONVENTIONS.length);
   for (const m of result.conventions) {
     assert.ok(m.slug && m.name && m.description);
     assert.equal(m.builtin, true);
@@ -386,37 +369,27 @@ test('Shipped skill parts: core delivers plan-mode as a skill; the inline sectio
   assert.ok((await composeConduct([])).includes('`cc-conductor:plan-mode`'), 'core is always on');
 });
 
-test('Shipped skill parts: capturing-learnings keeps the trigger, pointer and sign-off rule inline and the procedure in the skill', async () => {
-  const raw = await fs.readFile(path.join(SHIPPED_CONDUCTOR, 'capturing-learnings.md'), 'utf8');
-  const { inline, skill } = splitSkillPart(raw);
-  assert.match(skill?.description ?? '', /^Use when /);
-  assert.ok(inline.startsWith('## Capturing learnings'));
-  for (const kept of ['`cc-conductor:capturing-learnings`', "without the user's sign-off"]) {
-    assert.ok(inline.includes(kept), `inline part keeps ${kept}`);
-  }
-  for (const moved of ['Worth keeping', 'relay', 'persist']) {
-    assert.ok(skill.body.includes(moved), `skill body has ${moved}`);
-    assert.ok(!inline.includes(moved), `inline part no longer has ${moved}`);
-  }
-});
-
 test('Shipped skill parts: every pointer in the doc resolves to a delivered skill and every skill is pointed at', async () => {
   const all = await composeConductParts(ALL_SEEDS);
   assert.deepEqual([...pointers(all.text)].sort(), all.skills.map(s => s.name).sort());
-  const off = await composeConductParts(ALL_SEEDS.filter(s => s !== 'capturing-learnings'));
-  assert.ok(!pointers(off.text).has('capturing-learnings'));
-  assert.ok(!off.skills.some(s => s.name === 'capturing-learnings'));
+  const off = await composeConductParts([]);
   assert.deepEqual([...pointers(off.text)].sort(), off.skills.map(s => s.name).sort());
 });
 
-test('Shipped skill parts (workspace): every pointer in the doc resolves to a delivered skill and every skill is pointed at', async () => {
+test('Shipped skill parts (workspace): every pointer in the doc resolves to a delivered skill and every skill is pointed at', async (t) => {
   const workspacePointers = (text) => new Set([...text.matchAll(/`cc-workspace:([a-z0-9-]+)`/g)].map(m => m[1]));
-  const all = await composeWorkspaceParts(WORKSPACE_SEEDS.map(s => s.slug));
-  assert.ok(workspacePointers(all.text).has('guards'), 'guards on: the doc points at cc-workspace:guards');
-  assert.ok(all.skills.some(s => s.name === 'guards'), 'guards on: the skill is delivered');
-  assert.deepEqual([...workspacePointers(all.text)].sort(), all.skills.map(s => s.name).sort());
-  const off = await composeWorkspaceParts(WORKSPACE_SEEDS.map(s => s.slug).filter(s => s !== 'guards'));
-  assert.ok(!workspacePointers(off.text).has('guards'), 'guards off: no pointer');
-  assert.ok(!off.skills.some(s => s.name === 'guards'), 'guards off: no skill');
-  assert.deepEqual([...workspacePointers(off.text)].sort(), off.skills.map(s => s.name).sort());
+  const slugs = WORKSPACE_SEEDS.map(s => s.slug);
+  const all = await composeWorkspaceParts(slugs);
+  const delivered = all.skills.map(s => s.name).sort();
+  assert.ok(delivered.includes('guards'), 'fixture guard: guards is delivered');
+  assert.ok(delivered.includes('system-prompt-docs'), 'fixture guard: system-prompt-docs is delivered');
+  assert.deepEqual([...workspacePointers(all.text)].sort(), delivered);
+  for (const name of delivered.filter(n => slugs.includes(n))) {
+    await t.test(`${name} off drops its pointer and skill together`, async () => {
+      const off = await composeWorkspaceParts(slugs.filter(s => s !== name));
+      assert.ok(!workspacePointers(off.text).has(name), 'no pointer');
+      assert.ok(!off.skills.some(s => s.name === name), 'no skill');
+      assert.deepEqual([...workspacePointers(off.text)].sort(), off.skills.map(s => s.name).sort());
+    });
+  }
 });

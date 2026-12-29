@@ -1,3 +1,3 @@
 ---
 
-This doc is `.conduct/CONVENTIONS.md`, generated from `conventions/conductor/core.md` + `conventions/conductor/*.md` in the code-conductor repo and rewritten before every conductor spawn — never hand-edit it. Edits to the built-in text go through a spawned worker on those fragments; convention toggles and custom conventions are managed in the orchestrator's **Settings → Conductor conventions**.
+This role doc is generated before every conductor spawn; never hand-edit it. To change it, use **Settings → Conventions → Conductor**: switch a built-in convention off or add a custom one.

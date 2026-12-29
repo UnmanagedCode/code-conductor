@@ -424,10 +424,7 @@ test('the projection publishes contextWindowTokens and withholds sonnetWindow / 
   }
 });
 
-test('cwd is present and absolute — the conductor self-identification check reads it', async () => {
-  // A conductor confirms its own cwd ends in `.conduct` and stops if it does not
-  // (i.e. it is running inside a worker). A present-but-null cwd would silently
-  // disable that check, so assert a usable value, not just the key.
+test('cwd is present and absolute', async () => {
   await api(baseUrl, 'POST', '/api/projects', { name: 'demo3' });
   const view = await callTool('spawn_instance', {
     project: 'demo3', mode: 'bypassPermissions', model: 'claude-haiku-4-5',

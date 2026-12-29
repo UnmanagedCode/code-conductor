@@ -139,9 +139,6 @@ type McpArgs = Record<string, unknown>;
 // wakes are held).
 export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'project',
-  // Load-bearing for the conductor's self-identification check: it confirms its
-  // own cwd ends in `.conduct` and stops if it doesn't (i.e. it is running
-  // inside a worker).
   'cwd',
   'sessionId',
   'status',
@@ -164,8 +161,8 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'conducted',
   'debug',
   // Together with `title`, how a conductor tells its own worker from another
-  // conductor's worker on the same task — the input to the "only drive workers
-  // you spawned" convention, which the server does not enforce.
+  // conductor's worker on the same task — the input to the "drive only sessions
+  // you spawned or the user hands you" rule, which the server does not enforce.
   'firstPrompt',
   'title',
   'createdAt',
@@ -1559,7 +1556,7 @@ export async function createWorktree(
 // landing renewal trigger, stated in full because renew_session's schema may
 // not be loaded when this arrives; the context-renewal convention carries none.
 export const LANDING_RENEW_NUDGE =
-  "This worktree's work has landed. If more work follows in this session — workers still in flight, queued cards, further steps of your plan — send your landing report, then call `renew_session` as this turn's last call. Don't renew if this landing ends the work or little of your history concerns now-landed work.";
+  "This worktree's work has landed. If more work follows in this session — workers still in flight, queued tasks, further steps of your plan — send your landing report, then call `renew_session` as this turn's last call. Don't renew if this landing ends the work or little of your history concerns now-landed work.";
 
 // The nudge text for a delete, or null. Never throws: the check must not be
 // able to change the delete's outcome, and an unreadable check is no nudge.

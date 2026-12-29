@@ -459,9 +459,7 @@ describe('renderSessions — live rows', () => {
       /^ {8}playbook — \/ —$/m);
   });
 
-  test('the conductor own-session check reads cwd straight off the text', () => {
-    // conventions/conductor/core.md tells the conductor to identify itself by
-    // the row whose cwd ends in .conduct. Dropping cwd would break it silently.
+  test('a live row renders its cwd', () => {
     const out = liveOnly([{ ...INSTANCE, project: '.conduct', worktree: null, cwd: '/w/cc-projects/.conduct' }]);
     assert.match(out, /^ {8}cwd \/w\/cc-projects\/\.conduct$/m);
   });
