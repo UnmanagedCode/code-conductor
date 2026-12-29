@@ -11,12 +11,10 @@ import { CORE_CLAUDE_PLUGIN_ROOT, withCoreClaudePlugin } from './coreClaudePlugi
 
 // The pid a SYNCHRONOUS shutdown path may signal for one instance.
 //
-// `inst.pid` is the process cc spawned, which under the FUSE wrap is SUDO — a
-// forking, waiting parent that cannot forward SIGKILL. The pid that matters is
-// the inner one the bootstrap recorded, and it is returned ONLY while
-// /proc/<pid>/stat field 22 still matches what was recorded: a recycled pid
-// wears the number but is a stranger, and this is the last thing between the
-// number and a SIGKILL.
+// Under the FUSE wrap `inst.pid` is SUDO, a forking, waiting parent that cannot
+// forward SIGKILL. The pid that matters is the inner one the bootstrap recorded,
+// returned ONLY while /proc/<pid>/stat field 22 still matches the record, so a
+// recycled pid is never signalled.
 function killablePid(inst: Instance): number | null {
   const rec = inst._fuse?.record;
   if (rec?.bootstrapPid && rec.bootstrapStart) {
@@ -55,12 +53,10 @@ import { SessionRenewController, type RenewalOpts } from './sessionRenew.ts';
 import { IdleRenewNudgeController, type NudgeTimers } from './idleRenewNudge.ts';
 import { CONDUCT_PROJECT_NAME, ensureConductProject, isConductorInstance, materializeCurrentConduct } from './conduct.ts';
 import { getDefaultPlaybookEnforcement } from './conductorConventions.ts';
-// The DEFAULT is imported rather than restated: a second copy of the level this
-// field is born at would drift from the allow-list that validates it. Safe as a
-// runtime edge — playbooks.ts reaches only projects/fragmentCatalog/playbookState
-// at module scope, and the tool registry through a lazy dynamic import, so nothing
-// here closes a cycle. The allow-list itself (PLAYBOOK_ENFORCEMENT_MODES) is still
-// applied at the ingress boundaries — the spawn route and the WS toggle — not here.
+// The DEFAULT is imported rather than restated, so it cannot drift from the
+// allow-list. Safe as a runtime edge: playbooks.ts reaches the tool registry only
+// through a lazy dynamic import, so nothing here closes a cycle. The allow-list is
+// applied at the ingress boundaries, not here.
 import { DEFAULT_PLAYBOOK_ENFORCEMENT, type PlaybookEnforcement } from './playbooks.ts';
 import { AWAITING_INPUT_MESSAGE } from './settings.ts';
 import { getOverageThreshold, getConductorIdleNudge, resolveContextWindowTokens, resolveMidTurnSteering, getDebugByDefault, getBackend, isKnownBackend, resolveSpawnEffort } from './appSettings.ts';
@@ -134,12 +130,9 @@ import { parseResetEpochSecs } from './rateLimitReset.ts';
 // and re-exported here.
 export { AUTO_RESUME_TEXT } from './overageResume.ts';
 
-// The subprocess handle an Instance launches through the injectable launcher
-// seam (default: RealClaudeLauncher → a raw ChildProcess; tests inject an
-// in-process fake). Structural — covers exactly the surface Instance.spawn()
-// consumes. Nullable streams match ChildProcess's own types; the real CLI
-// always spawns with ['pipe','pipe','pipe'], so the nulls are unreachable on
-// the production path (guarded at the few call sites that touch them).
+// What the launcher seam returns: structurally, the part of ChildProcess that
+// Instance consumes. The streams are nullable as on ChildProcess, but the nulls
+// are unreachable in production, where all three are pipes.
 interface LaunchedProc {
   // Optional to match ChildProcess's `pid?: number` (the fake in tests sets it
   // to null); Instance.pid is normalised with `?? null` at spawn.
@@ -169,10 +162,8 @@ interface LauncherLike {
   // mount, a named refusal; the alternative default would silently run a remote
   // worker with no union under it.
   readonly inProcess?: boolean;
-  // `wrap` is OPTIONAL on the seam, not on the production launcher: the
-  // in-process launcher tests inject runs the CLI inside cc's own process,
-  // where there is no subprocess to put in a mount namespace, so it ignores the
-  // field rather than implementing it.
+  // The in-process launcher tests inject ignores `wrap` (see `inProcess`); the
+  // production launcher applies it.
   launch(input: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; wrap?: LaunchWrap }): LaunchedProc;
 }
 
@@ -243,30 +234,22 @@ interface InstanceConstructorInput {
 // One home for the mode vocabulary and both defaults: sessionModes.ts.
 const VALID_MODES = new Set<string>(MODES);
 
-// `system/task_updated` patch.status values that mean an Agent-tool task is
-// actually done (vs. an in-flight progress patch). Unrecognized statuses are
-// treated as non-terminal on purpose — better to briefly over-report
-// `displayStatus:'running'` than to prematurely flip back to `idle` while a
-// backgrounded subagent is still working.
+// `system/task_updated` patch.status values that end an Agent-tool task. An
+// unrecognized status is non-terminal on purpose: briefly over-reporting
+// `displayStatus:'running'` beats flipping to `idle` while a backgrounded subagent
+// is still working.
 const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'cancelled', 'error']);
 
-// The task-lifecycle system subtypes. Events with any OTHER kind/subtype
-// arriving while the instance is idle mark the idle window "dirty" (see
-// _idleWindowDirty) — evidence that something beyond background-task
-// bookkeeping (e.g. an unprompted re-invocation turn opening) is happening.
+// The task-lifecycle system subtypes. Any OTHER event arriving while the instance
+// is idle marks the idle window dirty (see _idleWindowDirty).
 const TASK_LIFECYCLE_SUBTYPES = new Set(['task_started', 'task_updated', 'task_notification']);
 
-// Minimum length for a sessionId PREFIX to be eligible for resolution (see
-// InstanceManager.resolveSessionRef). An exact full-id match bypasses this floor;
-// it only guards non-exact prefixes against absurdly short, fragile matches
-// (a 1–3 char hit that the next spawn could collide with). Uniqueness within the
-// in-memory universe remains the real guard — this is just a sanity floor.
+// Minimum length for a sessionId PREFIX to resolve: a shorter match is fragile,
+// since the next spawn could collide with it. An exact full-id match bypasses
+// this floor (see InstanceManager.resolveSessionRef).
 export const SESSION_PREFIX_MIN = 4;
 
-// The two mechanisms that rotate a session's backing id. Rotation-generic on
-// purpose: prune is not MCP-exposed yet, but every seam it will land on — the
-// lineage `reason`, the interlock, the idle hub's completion trigger — treats the
-// two uniformly, so exposing it later needs no new branch.
+// The mechanisms that rotate a session's backing id.
 export type RotationMechanism = 'renew' | 'prune';
 
 // See InstanceManager.resolveSessionRef for what each shape means to a caller.
@@ -277,13 +260,10 @@ export type SessionRef = { sessionId: string } | { ambiguous: string[]; tooShort
 export type ResumeRef =
   { handle: string; resume: string } | { ambiguous: string[]; tooShort: boolean } | null;
 
-// The DECISION shared by both resolvers, over a `candidate → owning public id`
-// map: exact-beats-prefix, then the SESSION_PREFIX_MIN floor, then
-// one-owner-vs-many. Shared so the two universes cannot drift on the rule; the
-// only difference between them is what went into `owner`.
-//
-// Two segments of the SAME session sharing a prefix collapse to one answer, not
-// an ambiguity — the set here is of owning sessions, not of candidate strings.
+// The DECISION shared by both resolvers, so their rule cannot drift: they differ
+// only in what goes into `owner` (candidate → owning public id). The set below is
+// of owning sessions, so two segments of the SAME session sharing a prefix are one
+// answer, not an ambiguity.
 function decideSessionRef(owner: Map<string, string>, input: string): SessionRef {
   const exact = owner.get(input);
   if (exact !== undefined) return { sessionId: exact };
@@ -305,10 +285,9 @@ function answersTo(i: Instance, id: string): boolean {
   return i.sessionId === id || segmentsOf(i).includes(id);
 }
 
-// Bounds on the stderr kept as a spontaneous exit's cause (Instance.lastExit):
-// the last EXIT_STDERR_TAIL_LINES lines, then the last EXIT_STDERR_TAIL_CHARS of
-// those. A CLI dying on a crash loop can write without limit, and the tail is
-// carried in memory per dead session and into every refusal about it.
+// Bounds on the stderr kept as a spontaneous exit's cause (Instance.lastExit): a
+// crash-looping CLI writes without limit, and the tail is carried in memory per
+// dead session and into every refusal about it.
 export const EXIT_STDERR_TAIL_LINES = 20;
 export const EXIT_STDERR_TAIL_CHARS = 2000;
 // How many sessions' exit causes InstanceManager keeps, oldest dropped first.
@@ -331,11 +310,10 @@ export { RELAUNCH_FAILED } from './instances/restartSwitch.ts';
 // The default event-log actor: nothing a person or a conductor asked for.
 const SYSTEM_ACTOR: Actor = Object.freeze({ type: 'system' });
 
-// The root a new instance inherits from its spawner: a conducted caller
-// passes on its own root, anything else IS the root. Resolved once at create so a
+// The root a new instance inherits from its spawner: by induction a
+// non-conducted session's id, or null. It is stored on the instance, so a
 // grandchild stays attributed to its conductor after the intermediate worker has
-// exited and left byId. By induction the result is a non-conducted session's id,
-// or null.
+// exited and left byId.
 function rootSessionOf(caller: Instance | undefined): string | null {
   return caller ? sharedRootSessionOf(caller) : null;
 }
@@ -346,11 +324,9 @@ function attributedTo(root: InstanceLike, inst: InstanceLike): boolean {
 }
 
 // An instance with a process attached, or inside a window where one is coming
-// back (a rewind from its checks on, a prune, a model switch or a respawn). The
-// single PER-INSTANCE form of "is this worker live", read by isSessionLive (the
-// guard the resume reclaim in _doCreateResolved runs behind) and by the resume
-// entries (src/resumeRestart.ts). The reclaim's safety rests on it being false
-// only when every instance the reclaim can then reach is settled.
+// back (transition.comingBack). This is the single PER-INSTANCE form of "is this
+// worker live". The resume reclaim's safety (see isSessionLive) rests on it being
+// false only when every instance the reclaim can then reach is settled.
 export function isLiveOrComingUp(inst: Pick<InstanceLike, 'proc' | 'transition'>): boolean {
   return inst.proc != null || inst.transition.comingBack;
 }
@@ -384,9 +360,8 @@ const RING_TRIM_SLACK = 256;
 const DEFAULT_SNAPSHOT_TAIL = 500;
 // How long a relaunch (rewind, prune, restart model switch) watches the
 // relaunched process before calling it confirmed. A CLI that dies at startup
-// (a `--resume` with no conversation, a wrapper rejecting the model) exits
-// inside it; one that accepts the launch and rejects the first request is not
-// caught (docs/models.md → known limitation).
+// exits inside it; one that rejects the first request is not caught
+// (docs/models.md → known limitation).
 const RELAUNCH_GRACE_MS = 3000;
 // How long the relaunch may take to come up idle at all (its replay included)
 // before it is called failed. Generous: it bounds a CLI that stays alive but
@@ -520,10 +495,6 @@ function forkNotBetweenTurns(): Error {
 export const PROMPT_NOT_PERSISTED = 'PROMPT_NOT_PERSISTED';
 
 export class Instance extends EventEmitter implements InstanceLike {
-  // Every field is definite once constructed: a constant default is the
-  // field's initializer, anything else is assigned in the constructor below.
-  // `_skipUsageSeed`, `_spawnArgv` and `_overageGate` are the
-  // ones the manager and later methods reassign.
   id: string;
   _launcher: LauncherLike;
   _platform: Platform;
@@ -539,9 +510,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   model: string | null;
   contextWindowTokens: number | null;
   // False when this session's model cannot accept a user message injected into a
-  // running turn — see resolveMidTurnSteering. Re-resolved from the live registry
-  // whenever the model changes (never persisted: a deleted row degrades to the
-  // pre-flag behaviour, which is what a missing capability declaration means).
+  // running turn (resolveMidTurnSteering). Never persisted: it is re-resolved from
+  // the live registry whenever the model changes.
   acceptsMidTurnSteering: boolean;
   backend: string;
   hookCallbackUrl: string | null;
@@ -555,13 +525,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `--plugin-dir` roots spawn() appends after `claudePluginDirs`.
   readonly _conventionSkillsDir: string | null;
   _conventionPluginDirs: string[] = [];
-  // THE REDIRECTION, or null for a project on cc's own machine.
-  //
-  // A worker on a remote system runs the CLI locally but INSIDE A CHROOT onto
-  // the union, at the project's own path there; what still crosses the machine
-  // boundary tool by tool is `Bash` (src/systems/toolRedirect.ts).
-  // Its presence is what widens the injected hook surface, so it must be
-  // attached before launch() — see attachRedirect.
+  // THE REDIRECTION, or null for a project on cc's own machine. On a remote system
+  // `Bash` still crosses the machine boundary call by call
+  // (src/systems/toolRedirect.ts). Its presence widens the injected hook surface,
+  // so it must be attached before launch() — see attachRedirect.
   _redirect: SessionRedirect | null = null;
   // The FUSE-union chroot this session's CLI runs inside, or null. Attached
   // beside the redirect and for the same reason: spawn() reads it to wrap the
@@ -585,11 +552,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // create: from the caller, or on a caller-less resume from the stored chain.
   // Recorded on the session as `parent` at spawn.
   parentSessionId: string | null;
-  // Public sessionId of the root of this instance's live spawn chain, resolved
-  // once at create (see _doCreateResolved; from the caller, or on a caller-less
-  // resume from the stored chain; `adoptOwnedResume` re-forms it) and never
-  // persisted. Reported as
-  // summary().rootSessionId only while this conducted instance is live.
+  // Public sessionId of the root of this instance's live spawn chain, resolved at
+  // create (_doCreateResolved), re-formed by adoptOwnedResume, never persisted.
+  // summary() reports it only while this conducted instance is live.
   rootSessionId: string | null;
   // The sticky ask this session is waiting on the user for (src/awaitingUser.ts),
   // hydrated from the transcript at launch and reduced from live events after.
@@ -610,23 +575,18 @@ export class Instance extends EventEmitter implements InstanceLike {
   sessionId: string | null = null;
   // The CLI's OWN rotating session_id: what names the transcript file on disk and
   // what goes to `--resume` / `--session-id`. Confined to process launch and
-  // transcript resolution, and DELIBERATELY absent from summary() — that absence
-  // is what enforces the invariant that a rotating id never reaches a conductor.
-  //
-  // The two diverge from the first rotation onward. They are EQUAL only for a
-  // session with no lineage row (the store's base case — see sessionLineage.ts),
-  // where the public id simply is the first backing id.
+  // transcript resolution, and DELIBERATELY absent from summary(): that keeps a
+  // rotating id from ever reaching a conductor. It equals the public id only in the
+  // base case described in sessionLineage.ts.
   backingSessionId: string | null = null;
   // Every backing id this session has run under, oldest first — the in-memory
   // mirror of its lineage row's segments (src/sessionLineage.ts). Held here so
   // prefix/exact resolution on the MCP hot path stays synchronous and store-free.
   _segments: string[] = [];
-  // Serialised chain for this instance's DURABLE lineage writes, plus the last
-  // error one produced. A rotation observed in the stdout line loop is recorded
-  // in memory immediately and its persist is kicked onto this chain in the same
-  // tick — the earliest possible durability point, since the CLI has ALREADY
-  // written the new transcript by the time we see its system/init. flushLineage()
-  // is how a caller waits for it and learns whether it landed.
+  // Serialised chain for this instance's DURABLE lineage writes, and its last
+  // error. A rotation seen on stdout is kicked onto it in the same tick, because
+  // the CLI has ALREADY written the new transcript. flushLineage() waits for it
+  // and reports whether it landed.
   _lineageWrite: Promise<void> = Promise.resolve();
   _lineageError: Error | null = null;
   // Idle-renewal nudge chain (src/idleRenewNudge.ts). A chain turn is the
@@ -671,35 +631,26 @@ export class Instance extends EventEmitter implements InstanceLike {
   lastResponseAt: number | null = null;
   createdAt: number;
   proc: LaunchedProc | null = null;
-  // Resolved by the CURRENT launch's terminal latch — 'exit' OR 'close',
-  // whichever arrives first. kill() awaits THIS, never a raw 'exit': a child
-  // whose spawn FAILED emits 'error' then 'close' and never exits at all
-  // Non-nullable so kill() needs no fallback branch.
+  // Resolved by the current launch's terminal latch. kill() awaits THIS, never a
+  // raw 'exit', which a failed spawn never emits.
   _procEnded: Promise<void> = Promise.resolve();
   parser: Parser;
   ring: EventLog;
-  // Absolute LIVE ordinal of the next outer user_echo, stamped onto the event
-  // as `userIndex` in _emitUi. Within one segment it counts exactly the
-  // events that correspond 1:1 to `isPureUserPromptLine` jsonl lines (the
-  // rewind/fork anchor), so the index stays correct even after the ring trims
-  // away early bubbles — the client must NOT derive it by counting rendered
-  // bubbles. It runs on across a live rotation, where fork/rewind translate it
-  // into the new file (_fileOrdinalFor). Reset alongside the ring in
-  // _wipeForResume (replay recounts from 0).
+  // Absolute LIVE ordinal of the next outer user_echo, stamped onto the event as
+  // `userIndex` in _emitUi: the client must NOT count rendered bubbles, which the
+  // ring trims. Within one segment it is 1:1 with `isPureUserPromptLine` jsonl
+  // lines (the rewind/fork anchor); across a live rotation it runs on, and
+  // fork/rewind translate it (_fileOrdinalFor). Reset in _wipeForResume.
   _userEchoCount: number = 0;
   // Transitions INTO 'turn' (_setStatus), prompted or not; never reset. Lets
   // the whole-session fork tell whether any turn started during its read
   // (Instance.forkAtTip) — a status re-check misses one that also ended.
   _turnStarts: number = 0;
   _questionAnswers: QuestionAnswerCorrelator;
-  // Ephemeral live thinking-token estimate for the OPEN thinking block, or
-  // null when none is streaming. The per-token system/thinking_tokens events
-  // are never retained in the ring (see EventLog.push), so this O(1)
-  // last-value-wins state lets a fresh subscriber's snapshot carry the
-  // CURRENT count alongside the coalesced partial thinking text. Cleared when
-  // the block closes; a closed block that had text replays it (and finalizes
-  // to a char count), while a closed REDACTED block keeps the final estimate
-  // on its ring slot (see _emitUi). Reset on resume (see _wipeForResume).
+  // Live token estimate for the OPEN thinking block, or null when none is
+  // streaming. The ring never retains thinking_tokens (EventLog.push), so this is
+  // what a fresh subscriber's snapshot carries. A closed REDACTED block keeps its
+  // final estimate on its ring slot (see _emitUi). Reset on resume (_wipeForResume).
   _liveThinkingTokens: number | null = null;
   // The current context-size reading behind the header's ctx chip: the last
   // message_start.usage, or context_usage.usage on a backend whose message_start
@@ -725,40 +676,29 @@ export class Instance extends EventEmitter implements InstanceLike {
   _planFiles: PlanFileTracker;
   _heldPlans: HeldPlans;
   // Cached first user-prompt head (firstPromptHead, the same rule as
-  // readFirstPrompt in projects.ts). Surfaced via summary() so the sidebar
-  // can label a live normal session's row — those rows don't read the jsonl,
-  // so without this they'd stay as "(new session)" forever.
+  // readFirstPrompt in projects.ts). summary() carries it because a live normal
+  // session's sidebar row does not read the jsonl.
   firstPrompt: string | null = null;
-  // Custom human-readable label set via the ⋮ menu's Rename session
-  // action. When set, the sidebar + header render this in place of the
-  // first-prompt preview. Loaded from the session's record in the session
-  // store after sessionId is known; mutated by setTitle() from the PUT
-  // /api/sessions/:sid/title route.
+  // Custom label from ⋮ → Rename session, shown in place of the first-prompt
+  // preview. An in-memory mirror of the session record's title: loaded by
+  // _hydrateTitle; see setTitle.
   title: string | null = null;
   // In-memory mirror of the session record's turn marks (sessionStore.ts
   // getTurnMarks): unread ⇔ turnEndSeq > viewedSeq. Written only through
-  // setTurnMarks — by the turn_end store write, the resume hydrate and the
-  // POST /api/sessions/:sid/viewed route.
+  // setTurnMarks.
   turnEndSeq: number = 0;
   viewedSeq: number = 0;
-  // When true and the instance is in plan mode, an incoming
-  // plan_request is auto-approved server-side (mode flip + approval
-  // prompt) without waiting for a client click. Lives on the server so
-  // the auto-approve fires regardless of which tab/session is in
-  // focus, or whether any client is even connected.
+  // When true, a plan_request arriving in plan mode is approved server-side, with
+  // no client click (see _emitPlanRequest).
   autoApprovePlan: boolean = false;
-  // How hard this session's playbook is enforced at the MCP boundary, read by
-  // src/mcp/playbookGate.ts. Only meaningful on a CONDUCTOR — the gate scopes
-  // itself with isConductorInstance, so the field is simply never read on any
-  // other instance. The last-resort fallback only: a conductor spawned through
-  // Manager._doCreate takes the persisted Settings default (or the caller's
-  // explicit value) before it launches.
+  // How hard this session's playbook is enforced at the MCP boundary
+  // (src/mcp/playbookGate.ts), which reads it on conductors only. This initializer
+  // is a last-resort fallback: _doCreateResolved sets a conductor's level before
+  // launch.
   playbookEnforcement: PlaybookEnforcement = DEFAULT_PLAYBOOK_ENFORCEMENT;
-  // Transient flag layered on top of `status: 'turn'`: set true when a SOFT
-  // (deferred) interrupt is ARMED and the abort has not fired yet; cleared
-  // automatically by _setStatus on any exit from `turn` (turn_end → idle,
-  // crash, exit). Drives the "stopping…" marker + the "Interrupt now"
-  // escalate affordance.
+  // Layered on `status: 'turn'`: a SOFT (deferred) interrupt has been armed and the
+  // turn has not ended. _setStatus clears it on any exit from `turn`. Drives the
+  // "stopping…" marker and the "Interrupt now" escalate affordance.
   interrupting: boolean = false;
   _quiescence: QuiescenceScan;
   _interruptArmed: boolean = false;
@@ -770,29 +710,23 @@ export class Instance extends EventEmitter implements InstanceLike {
   // never reads true on such a stream.
   _interruptArmSeq: number = 0;
   _interruptDeadline: ReturnType<typeof setTimeout> | null = null;
-  // This turn was FORCE-aborted (partial output, work discarded). Read by
-  // IdleSubscriptionHub at turn_end so an owner is told the turn was interrupted
-  // rather than finished. Set in interrupt({force:true}) — the one chokepoint both
-  // doors (the MCP tool and the UI's stop button via wsHub) go through, so neither
-  // can forget it. Deliberately NOT cleared on a turn start inside _setStatus: the
-  // turn_end that reads it fires AFTER _setStatus('idle'), and a deferred wake may
-  // not read it until a later turn_end still belonging to the same abort.
+  // This turn was FORCE-aborted (partial output, work discarded):
+  // IdleSubscriptionHub tells an owner it was interrupted rather than finished.
+  // Set by interrupt({force:true}). Do NOT clear it in _setStatus: the turn_end
+  // that reads it fires AFTER _setStatus('idle'), and a turn can start before a
+  // deferred wake is delivered (see the note there).
   _turnForceAborted: boolean = false;
-  // Fork drops the dropped user prompt here so it can ride the new
-  // instance's first `snapshot` frame as `droppedText` — the inline
-  // analogue of rewind's `reset_snapshot` droppedText. Consumed once by
-  // the wsHub subscribe handler (consumePrefill), so a later re-subscribe
-  // never re-prefills and clobbers the user's edits.
+  // Fork drops the dropped user prompt here so it can ride the new instance's
+  // first `snapshot` frame as `droppedText`. Consumed once (consumePrefill), so a
+  // later re-subscribe never re-prefills and clobbers the user's edits.
   pendingPrefill: string | null = null;
   // Post-abort drain window: timer handle + listener for killing
   // spurious turns the CLI starts from its leftover input queue after an
   // abort. Both null when the window is closed. See _openDrainWindow.
   _drainTimer: NodeJS.Timeout | null = null;
   _drainListener: ((ev: UiEvent) => void) | null = null;
-  // Set true at the top of kill() so _handleExit can tell a COMMANDED
-  // teardown (user kill, project delete, shutdown, rewind — all route
-  // through kill()) from a spontaneous crash, and not mislabel the former
-  // as a substitution-backend launch failure. Reset to false on every spawn().
+  // Set by kill() so _handleExit can tell a commanded teardown from a spontaneous
+  // crash. Reset on every spawn().
   _killing: boolean = false;
   // Set when a commanded stop interrupted a busy turn: that turn's turn_end is
   // not a turn finishing. Reset on every spawn().
@@ -803,54 +737,41 @@ export class Instance extends EventEmitter implements InstanceLike {
   // of the request since. Read by plan auto-approve.
   _stopRequests: number = 0;
   _stopRequestsAtTurnStart: number = 0;
-  // Auto-stop / auto-resume on overage state. `autoStoppedForOverage` is
-  // set true when an `onOverage: 'stop-resume'` overage event soft-interrupts
-  // the turn; the manager arms a per-session resume timer on the next idle
-  // transition and stamps `autoResumeAt` (epoch SECONDS) for the UI badge.
-  // `_overageResetsAt` carries the reset time from the rate_limit_event to
-  // the manager's arm step; `_overageHandled` is a one-shot guard so repeated
-  // rate_limit_events don't re-trigger. All reset on (re)spawn.
+  // Auto-stop / auto-resume on overage. `autoResumeAt` (for the UI badge) and
+  // `_overageResetsAt` are epoch SECONDS; `_overageHandled` is a one-shot guard so
+  // repeated rate_limit_events don't re-trigger. All reset on (re)spawn.
   autoStoppedForOverage: boolean = false;
   autoResumeAt: number | null = null;
   _overageResetsAt: number | null = null;
   _overageHandled: boolean = false;
-  // True when this session was genuinely stopped MID-WORK by a direct interrupt.
-  // A resume-preamble selector resolved by `overageResumeKind`
-  // (src/overageResume.ts): this flag → AUTO_RESUME_TEXT ("continue where you left
-  // off"); `_overageWasIdleParked` below → IDLE_PARKED_RESUME_TEXT; neither →
-  // the softened queued-only line. Reset on (re)spawn; persisted across a
-  // resume-restart.
-  _overageWasStopped: boolean = false;
-  // True when the overage stop found this session ALREADY IDLE: nothing of its own
-  // was interrupted, so neither "continue where you left off" nor the queued-only
-  // line is true for it — it gets IDLE_PARKED_RESUME_TEXT. A selector of the
-  // resume preamble (src/overageResume.ts → overageResumeKind). Reset on (re)spawn;
+  // True when the overage stop interrupted this session MID-WORK. A selector of the
+  // resume preamble (overageResumeKind, src/overageResume.ts). Reset on (re)spawn;
   // persisted across a resume-restart.
+  _overageWasStopped: boolean = false;
+  // True when an overage stop or sever armed this session with no work of its own
+  // interrupted, so neither "continue where you left off" nor the queued-only line
+  // is true for it: it gets IDLE_PARKED_RESUME_TEXT (overageResumeKind,
+  // src/overageResume.ts). Reset on (re)spawn; persisted across a resume-restart.
   _overageWasIdleParked: boolean = false;
-  // Set for the duration of the auto-resume's OWN send: that prompt is the one turn
-  // allowed to start inside a still-active lockout, so it is exempted from
-  // _guardOverageTurnStart. The FLAG is the mechanism, deliberately — whether the
-  // lockout is still live at that turn_start depends on the interleaving (see
-  // OverageResumeController.run), so a check on the gate or the parked count would
-  // pass only sometimes.
+  // Set while the auto-resume's own send is in progress: that is the one turn
+  // allowed to start inside a still-active lockout (_guardOverageTurnStart). Test
+  // the FLAG: whether the lockout is still live at turn_start depends on the
+  // interleaving, so a check on the gate or the parked count would pass only
+  // sometimes (see OverageResumeController.run).
   _overageResumeFiring: boolean = false;
-  // Two INDEPENDENT facts a stopped conductor's resume prompt must carry, each
-  // gated on its own flag because either can hold without the other: a callback
-  // can be severed with no un-armed worker (it was waiting on a session it does
-  // not own), and a worker can be stopped un-armed with no callback pending. One
-  // flag for both would make the other clause assert something that did not
-  // happen. Read by buildConductorResumePreamble (src/overageResume.ts).
+  // Two facts a resume prompt may have to carry, each on its own flag because
+  // either can hold without the other: one flag for both would make the other
+  // clause assert something that did not happen. The clauses are in
+  // src/overageResume.ts.
   _overageDroppedCallbacks: boolean = false;
   _overageUnarmedWorkers: boolean = false;
   // Set on a WORKER the overage stop left un-armed: its conductor is the sole
   // driver, so this session must neither self-resume nor queue sends behind a
   // resume it will never get. prompt() refuses instead — see the overage intercept.
   _overageStoppedUnarmed: boolean = false;
-  // Messages typed while auto-stopped-and-armed for overage resume are
-  // QUEUED here (entries `{text, attachments, ts}`) instead of resuming the
-  // still-throttled session; the auto-resume delivers them as one combined
-  // prompt when the window-reset deadline fires. Reset on (re)spawn and
-  // cleared on cancel/flush. Persisted across a resume-restart.
+  // Non-internal prompts sent while the overage gate is active or a resume is
+  // armed, held for the auto-resume to deliver as one combined prompt. Reset on
+  // (re)spawn and cleared on cancel. Persisted across a resume-restart.
   _overageQueue: OverageQueueItem[] = [];
   // Queued messages a replaced process lost, until _announceOverageDrop reports them.
   _overageDropped: number = 0;
@@ -858,16 +779,13 @@ export class Instance extends EventEmitter implements InstanceLike {
   // model that cannot take a mid-turn injection. See queueSteerAfterStop.
   _pendingSteers: PendingSteer[] = [];
   // In-flight Agent-tool (subagent) tasks, task_id → tool_use_id. A backgrounded
-  // Agent call's tool_use resolves immediately (`isAsync:true`), so `turn_end`
-  // can legitimately fire while this is non-empty: `status` stays the true
-  // process lifecycle value, and `summary().displayStatus` overlays `running` on
-  // `idle` meanwhile. Cleared on (re)spawn and in _handleExit, so a dead CLI
-  // never reports a running agent.
+  // Agent call can outlive its turn, so this can be non-empty while `status` is
+  // `idle` (see summary().displayStatus). Cleared on (re)spawn and in _handleExit.
   _activeAgentTasks: Map<string, string | null> = new Map<string, string | null>();
   // Running background Bash jobs, keyed by task_id, from the CLI's
-  // `background_tasks_changed` snapshot (src/backgroundJobs.ts). Display-only:
-  // no wake hold reads it. Reset on (re)spawn and cleared in _handleExit — a
-  // CLI killed outright emits no final snapshot.
+  // `background_tasks_changed` snapshot (src/backgroundJobs.ts). No wake hold reads
+  // it. Cleared on (re)spawn and in _handleExit: a killed CLI emits no final
+  // snapshot.
   _backgroundJobs: Map<string, BackgroundJob> = new Map<string, BackgroundJob>();
   // True when a `task_notification` fired mid-turn (status === 'turn') and no
   // delivery edge has consumed it yet. Mirrors the CLI's internal message
@@ -940,15 +858,11 @@ export class Instance extends EventEmitter implements InstanceLike {
   // before the first. Bounds prompt()'s idle-gap read of _queuedPromptPending.
   _lastResultAt: number | null = null;
   _now: () => number;
-  // True when a NON-task-lifecycle event was processed while idle: the current
-  // idle window is not pure background-task bookkeeping. The load-bearing case
-  // is a re-invocation turn's opener (see _resultSinceTurnStart), which arrives
-  // under `idle` and dirties the window before it moves the status to `turn`; so
-  // does any idle-time line that opens no turn. A background task draining in
-  // such a window must NOT fire the idle task-drain wake (a turn the CLI is
-  // opening owns it), so the hub refuses to arm a settle while this is set.
-  // Replayed history (loadHistory) bypasses _handleStdoutLine, so replay can
-  // never corrupt it.
+  // True when anything but task-lifecycle bookkeeping arrived while idle.
+  // IdleSubscriptionHub then refuses to arm its idle task-drain settle: the event
+  // may be the opener of a re-invocation turn (see _resultSinceTurnStart), which
+  // arrives under `idle` and owns the wake. Set only by _handleStdoutLine, so
+  // replayed history never touches it.
   _idleWindowDirty: boolean = false;
   // Cache-miss detection — a CROSS-TURN rule, because a stateless
   // `creation>read` rule misses partial (minority) evictions. Each API request's
