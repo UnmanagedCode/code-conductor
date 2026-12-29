@@ -37,8 +37,9 @@
 //   5. the release of a hold whose wait ended without a turn (_releaseHeld).
 // Paths 1–3 and 5 each decide the hold first; the exit path never holds.
 // Alongside those runs a repeating HEARTBEAT (_arm's setInterval) that reports
-// "did NOT finish" without consuming anything: a hung worker keeps pinging its
-// owner, and the real turn_end wake is still there when the turn finally ends.
+// "did NOT finish" and, unless the target is gone for good (see _arm), consumes
+// nothing: a hung worker keeps pinging its owner, and the real turn_end wake is
+// still there when the turn finally ends.
 //
 // Everything sent to a conductor goes through deliver(): the wakes of the five
 // paths, the heartbeat's "did NOT finish", and a session's own message
@@ -583,7 +584,8 @@ export class IdleSubscriptionHub {
   // Instance.signalRotationTurnLost).
   //
   // Declared by the mechanism rather than read off `inst.status`, because status is
-  // still 'idle' at this moment for BOTH mechanisms.
+  // 'idle' at this moment both for a prune and for a renewal whose reseed turn is
+  // still to come.
   _onRotationComplete(targetInstanceId: string, ev: UiEventOf<'system'>): void {
     if (ev.data?.comesUpIdle !== true) return;
     const inst = this.manager.byId.get(targetInstanceId);
