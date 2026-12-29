@@ -359,6 +359,7 @@ const INSTANCE = {
   overageActive: false,
   overageResetsAt: null,
   awaitingWake: true,
+  backgroundRuns: [],
   playbook: 'solo',
   stage: 'implement',
   agentName: 'conduct-06',
@@ -442,6 +443,14 @@ describe('renderSessions — live rows', () => {
     assert.match(out, /^ {8}status idle {3}display running {3}agents 2 {3}jobs 1 {3}queued 0 {3}awaiting-wake yes$/m);
     // Whole seconds of a running clock: the render may land a second later.
     assert.match(out, /^ {8}job "npm test" — running 2m(5|6)s$/m);
+  });
+
+  test('each background program renders one `run` line saying how it stands', () => {
+    const run = { runId: 'run-1', title: 'Count files', startedAt: Date.now() - 125_000, timeoutMs: 7_200_000, state: 'running' };
+    const out = liveOnly([{ ...INSTANCE, backgroundRuns: [run, { ...run, runId: 'run-2', state: 'ended' }] }]);
+    assert.match(out, /^ {8}run run-1 "Count files" — running 2m(5|6)s, limit 2h/m);
+    assert.match(out, /^ {8}run run-2 "Count files" — ended/m);
+    assert.doesNotMatch(liveOnly([INSTANCE]), /^ *run /m);
   });
 
   test('a worker with no background job renders `jobs 0` and no `job` line', () => {
@@ -962,6 +971,7 @@ describe('list_sessions renders every allowlisted field', () => {
     awaitingWake: true,
     // A list of jobs, not a scalar: the sentinel rides in the one job's title.
     backgroundJobs: [{ title: sentinel('backgroundJobs'), startedAt: 0 }],
+    backgroundRuns: [{ runId: 'run-1', title: sentinel('backgroundRuns'), startedAt: 0, timeoutMs: 1000, state: 'running' }],
     ...over,
   });
 

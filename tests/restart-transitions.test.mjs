@@ -13,7 +13,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { bootServer, api, waitFor, seedSessionJsonl } from './helpers.mjs';
 import { ControllableLauncher } from './controllableLauncher.mjs';
-import { listen, say, textOf, endTurn } from './playedCli.mjs';
+import { listen, say, textOf, endTurn, rotate } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { WAKE_CALLBACK_MARKER } from '../shared/wakeCallback.ts';
 import { drainToIdle, finishDrain, captureResumeFacts, buildResumeEntries } from '../src/resumeRestart.ts';
@@ -60,15 +60,6 @@ const interrupts = (msgs) => msgs.filter((m) => m.type === 'control_request' && 
 // What the child was sent after the first user message holding `text`.
 const sentAfter = (child, text) => child.sent.slice(child.sent.findIndex((m) => textOf(m).includes(text)) + 1);
 const wasSent = (child, text) => waitFor(() => child.sent.some((m) => textOf(m).includes(text)));
-
-let rotations = 0;
-// What a `/clear` makes the CLI do: announce a new session id, then end the turn.
-function rotate(inst) {
-  const sid = `c0000000-0000-4000-8000-${String(++rotations).padStart(12, '0')}`;
-  say(inst.proc, { type: 'system', subtype: 'init', session_id: sid, cwd: inst.cwd, model: 'claude-sonnet-4-6', permissionMode: inst.mode });
-  endTurn(inst);
-  return sid;
-}
 
 async function turn(inst, text = 'go') {
   await inst.prompt(text);

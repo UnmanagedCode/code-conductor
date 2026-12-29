@@ -154,6 +154,7 @@ function ConductorBlock({ m, c, depth, open, nested = false, stage = null }: {
     status: c.instanceDisplayStatus ?? c.instanceStatus ?? 'offline',
     awaitingWake: c.instanceAwaitingWake,
     waitingOnJob: c.instanceWaitingOnJob,
+    onRun: c.instanceOnRun,
     awaitingUser: c.live ? c.awaitingUser : null,
     awaitingUserSource: c.awaitingUserSource,
   };

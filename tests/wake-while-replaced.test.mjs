@@ -3,183 +3,19 @@
 // registry; a wake that arrives when there is no process and none on its way is
 // dropped.
 //
-// Real server and real Instances; the test plays the CLI (a ControllableLauncher
-// child per launch). Every dispatch is MCP `send_prompt` as the conductor. An
-// operation is held on a gate the test opens.
+// Every dispatch is MCP `send_prompt` as the conductor. The rig:
+// tests/relaunchCase.mjs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { bootServer, api, waitFor, seedSessionJsonl } from './helpers.mjs';
-import { ControllableLauncher } from './controllableLauncher.mjs';
-import { listen, textOf, endTurn } from './playedCli.mjs';
+import { api, waitFor } from './helpers.mjs';
+import { boot, ollamaModels, ALPHA, TO_BETA } from './relaunchCase.mjs';
+import { endTurn } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
-import { localPlace } from '../src/projects.ts';
-import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
+import { heldRun } from './backgroundRunCase.mjs';
 import { addCustomModel } from '../src/appSettings.ts';
 import { DEFAULT_SUBSCRIBE_TIMEOUT_MS } from '../src/idleSubscriptions.ts';
 import { WAKE_CALLBACK_MARKER, parseWakeCallback } from '../shared/wakeCallback.ts';
-
-const userLine = (uuid, text) => ({ type: 'user', uuid, message: { role: 'user', content: text } });
-const reply = (uuid, text) => ({ type: 'assistant', uuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } });
-const TWO_TURNS = [userLine('u1', 'p1'), reply('a1', 'one'), userLine('u2', 'p2'), reply('a2', 'two')];
-
-let seeds = 0;
-
-async function boot(t) {
-  const launcher = new ControllableLauncher();
-  const launch = launcher.launch.bind(launcher);
-  launcher.launch = (spec) => { const child = launch(spec); listen(child); return child; };
-  const ctx = await bootServer({ claudeLauncher: launcher });
-  const { instances, baseUrl } = ctx;
-  const hub = instances._idleHub;
-  const gates = [];
-  const running = [];
-  t.after(async () => {
-    for (const open of gates) open();
-    for (const child of launcher.children) if (!child._exited) child.crash('test over');
-    await Promise.allSettled(running);
-    await ctx.close();
-  });
-  await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
-
-  // An operation the test starts and settles later.
-  const track = (p) => { running.push(p); p.catch(() => {}); return p; };
-
-  // A session resumed from a two-prompt transcript, idle.
-  async function session({ project = 'p', persistent = true, ...extra } = {}) {
-    if (project === CONDUCT_PROJECT_NAME) await ensureConductProject();
-    const sid = `ee11ee22-0000-4000-8000-${String(++seeds).padStart(12, '0')}`;
-    await seedSessionJsonl(localPlace(path.join(ctx.projectsRoot, project)), sid, TWO_TURNS);
-    const inst = await instances.create({ project, resume: sid, mode: 'bypassPermissions', persistent, ...extra });
-    await waitFor(() => inst.status === 'idle' && inst.proc);
-    inst._relaunchGraceMs = 30;
-    return inst;
-  }
-  const conductor = (extra = {}) => session({ project: CONDUCT_PROJECT_NAME, playbookEnforcement: 'warn', ...extra });
-
-  async function dispatch(caller, target) {
-    const res = await fetch(`${baseUrl}/mcp/${encodeURIComponent(caller.sessionId)}?format=text`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
-        params: { name: 'send_prompt', arguments: { sessionId: target.sessionId, text: 'go' } } }),
-    });
-    const { result } = await res.json();
-    assert.equal(result.isError ?? false, false, result.content?.[0]?.text);
-    await waitFor(() => target.status === 'turn');
-  }
-
-  // A conductor, and a worker it has dispatched to, mid-turn.
-  async function pair({ cond = {}, work = {} } = {}) {
-    const c = await conductor(cond);
-    const w = await session(work);
-    await dispatch(c, w);
-    return { c, w };
-  }
-
-  // Holds the next call of `target[method]` until `open()`, before the real call
-  // or, with `after`, once it has run; with `fail`, the held call then throws
-  // instead of running.
-  function holdNext(target, method, { fail = null, after = false } = {}) {
-    let open;
-    const opened = new Promise((r) => { open = r; });
-    let enter;
-    const entered = new Promise((r) => { enter = r; });
-    let called = false;
-    const orig = target[method];
-    target[method] = async function held(...args) {
-      target[method] = orig;
-      const result = after ? await orig.apply(target, args) : undefined;
-      called = true;
-      enter();
-      await opened;
-      if (fail) throw new Error(fail);
-      return after ? result : orig.apply(target, args);
-    };
-    gates.push(open);
-    return { open, entered: () => waitFor(() => called, { label: `${method} to be called` }).then(() => entered) };
-  }
-
-  // Every wake written to any CLI, with the child that got it.
-  const wakes = () => launcher.children.flatMap((child) => child.sent
-    .map((m) => ({ child, text: textOf(m) }))
-    .filter((w) => w.text.includes(WAKE_CALLBACK_MARKER)));
-
-  async function finish(worker) {
-    endTurn(worker);
-    await waitFor(() => worker.status === 'idle');
-    await quiesceHub(hub);
-  }
-
-  // Exactly one wake, written to the conductor's current process, and no second
-  // one at the end of the turn it opens.
-  async function deliveredOnce(cond) {
-    await waitFor(() => wakes().length >= 1, { label: 'the wake' });
-    assert.equal(wakes()[0].child, cond.proc, 'written to the current process');
-    endTurn(cond);
-    await waitFor(() => cond.status === 'idle');
-    await quiesceHub(hub);
-    assert.equal(wakes().length, 1, 'exactly one wake');
-    return wakes()[0].text;
-  }
-
-  async function kept(cond) {
-    await quiesceHub(hub);
-    assert.equal(wakes().length, 0, 'nothing sent');
-    assert.equal(hub._deferredWakes.get(cond.id)?.length, 1, 'the wake is kept');
-  }
-
-  async function nothingLeft(cond) {
-    await quiesceHub(hub);
-    assert.equal(wakes().length, 0, 'nothing sent');
-    assert.equal(hub._deferredWakes.has(cond.id), false, 'no held wake');
-    assert.equal(hub._inFlight.has(cond.id), false, 'no wake in flight');
-    assert.equal(instances.isIdleCaller(cond.id), false, 'the conductor waits on nothing');
-  }
-
-  const rest = (method, urlPath, body) => track(api(baseUrl, method, urlPath, body));
-  const rewind = (i) => rest('POST', `/api/instances/${i.id}/rewind`, { userMessageIndex: 1, text: 'p2' });
-  const prune = (i) => rest('POST', `/api/instances/${i.id}/prune`, { cutTurnIndex: 1 });
-  const respawn = (i) => rest('POST', `/api/instances/${i.id}/respawn`);
-  const remove = (i) => rest('DELETE', `/api/instances/${i.id}`);
-
-  // Starts `op` and holds it in its gap: the old process gone, the new one not
-  // yet launched.
-  async function gap(cond, op) {
-    const held = holdNext(cond, 'launch');
-    const running_ = op(cond);
-    await held.entered();
-    assert.equal(cond.proc, null, 'premise: the conductor has no process');
-    return { open: held.open, done: running_ };
-  }
-
-  async function ok(done) {
-    const res = await done;
-    assert.ok(res.status < 300, JSON.stringify(res.body));
-  }
-
-  async function die(cond) {
-    cond.proc.crash('fatal: conductor died');
-    await waitFor(() => !cond.proc);
-  }
-
-  async function respawned(cond) {
-    await ok(respawn(cond));
-    await waitFor(() => cond.proc && cond.status !== 'spawning');
-  }
-
-  return { ...ctx, launcher, hub, track, session, conductor, dispatch, pair, holdNext, wakes, finish,
-    deliveredOnce, kept, nothingLeft, rewind, prune, respawn, remove, gap, ok, die, respawned };
-}
-
-async function ollamaModels() {
-  for (const model of ['alpha:cloud', 'beta:cloud']) {
-    await addCustomModel({ label: model, model, backend: 'ollama', contextWindow: 100_000 });
-  }
-}
-const ALPHA = { model: 'alpha:cloud', backend: 'ollama' };
-const TO_BETA = { model: 'beta:cloud', backend: 'ollama', effort: null };
 
 // ── a wake arriving during a replacement ─────────────────────────────────────
 
@@ -709,4 +545,49 @@ test('13h: a dead section lead with a kept wake does not hold back its owner\'s 
   assert.equal(r.wakes().length, 1);
   assert.equal(r.wakes()[0].child, owner.proc);
   assert.doesNotMatch(r.wakes()[0].text, /did NOT finish/, 'not a heartbeat');
+});
+
+// An owner whose section lead ended its turn with a background program running:
+// the owner's wake is held.
+async function leadOnProgram(t) {
+  const r = await boot(t);
+  const owner = await r.conductor();
+  const lead = await r.conductor();
+  await r.dispatch(owner, lead);
+  const run = heldRun(r.instances, lead);
+  await r.finish(lead);
+  assert.equal(r.wakes().length, 0, 'premise: the owner\'s wake is held while the lead\'s program runs');
+  return { r, owner, lead, run };
+}
+
+test('13i: a dead section lead with a program\'s kept wake does not hold back its owner\'s wake', async (t) => {
+  const { r, owner, lead } = await leadOnProgram(t);
+  const g = await r.gap(lead, r.prune);
+  r.launcher.onLaunch = () => r.launcher.crashNext('fatal: relaunch');
+  g.open();
+  await g.done;
+  r.launcher.onLaunch = null;
+  assert.equal(lead.proc, null, 'premise: nothing was recovered');
+  await waitFor(() => r.hub._deferredWakes.get(lead.id)?.length === 1, { label: 'the stopped program\'s report to be kept' });
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 1, 'one wake');
+  assert.equal(r.wakes()[0].child, owner.proc, 'for the owner');
+  assert.doesNotMatch(r.wakes()[0].text, /did NOT finish/, 'not a heartbeat');
+  assert.equal(r.instances.isIdleCaller(lead.id), true, 'the lead itself is still owed its report');
+});
+
+test('13j: a section lead whose process is replaced goes on holding its owner\'s wake for its program', async (t) => {
+  const { r, owner, lead, run } = await leadOnProgram(t);
+  const g = await r.gap(lead, r.prune);
+  assert.equal(r.hub._waitsOnWork(lead.id, new Set([lead.id])), true, 'with the new process still to come');
+  g.open();
+  await r.ok(g.done);
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'the replacement\'s end does not wake the owner');
+  run.end();
+  await waitFor(() => r.wakes().length >= 1);
+  assert.equal(r.wakes()[0].child, lead.proc, 'the report goes to the lead');
+  await r.finish(lead);
+  const names = new Map([[lead.proc, 'lead'], [owner.proc, 'owner']]);
+  assert.deepEqual(r.wakes().map((w) => names.get(w.child)).sort(), ['lead', 'owner'], 'then the lead\'s turn end wakes the owner');
 });

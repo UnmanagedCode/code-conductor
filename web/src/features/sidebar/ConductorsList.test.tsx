@@ -123,14 +123,15 @@ describe('Conductors-lens conductor rows', () => {
     expect(barOf(el('[data-project="main"] [data-session-row="wa-main1"] > [data-row]'))).toEqual({ bar: true, color: COLOUR.A });
   });
 
-  it("a conductor row's dot keeps the running, waiting-on-a-worker, waiting-on-a-job and idle semantics", async () => {
-    // Invariant: the dot's state and tooltip follow status, awaitingWake and waitingOnJob, a worker or a job reading as waiting, and an idle wait reads differently from plain idle.
-    seed({ instances: [conductor('cw', { awaitingWake: true }), conductor('cr', { status: 'turn' }), conductor('cj', { waitingOnJob: true }), conductor('ci')] });
+  it("a conductor row's dot keeps the running, waiting-on-a-worker, waiting-on-a-program, waiting-on-a-job and idle semantics", async () => {
+    // Invariant: the dot's state and tooltip follow status, awaitingWake, backgroundRuns and waitingOnJob, a worker, a program or a job reading as waiting, and an idle wait reads differently from plain idle.
+    seed({ instances: [conductor('cw', { awaitingWake: true }), conductor('cr', { status: 'turn' }), conductor('cj', { waitingOnJob: true }), conductor('cp', { awaitingWake: true, backgroundRuns: [{ runId: 'run-1', title: 'Nightly digest', startedAt: 1, timeoutMs: 60_000, state: 'running' }] }), conductor('ci')] });
     renderSidebar();
     await settle();
     const d = conductorDotOf;
     expect(d('cw').getAttribute('data-dot')).toBe('idle');
     expect(d('cw').title).toBe('idle — waiting on a worker');
+    expect(d('cp').title).toBe('idle — waiting on a program');
     expect(d('cj').getAttribute('data-dot')).toBe('idle');
     expect(d('cj').title).toBe('idle — waiting on a background job');
     expect(d('cr').getAttribute('data-dot')).toBe('turn');

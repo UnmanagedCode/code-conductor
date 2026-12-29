@@ -8,8 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, waitFor, freshProjectsRoot, rmrf, api } from './helpers.mjs';
+import { pidProgram, startRun } from './backgroundRunCase.mjs';
+import { pidAlive } from './codeModeClient.mjs';
 import { orchStoreRoot } from '../src/projects.ts';
-import { createRunningRecorder, cliRows, START_TIME_ATTEMPTS } from '../src/runningRecord.ts';
+import { createRunningRecorder, cliRows, reapOrphanedClis, START_TIME_ATTEMPTS } from '../src/runningRecord.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { captureResumeFacts, buildResumeEntries, finishDrain } from '../src/resumeRestart.ts';
 import { readRunningRecord, readResumeManifest, runningRecordPath, clearResumeManifest, writeRunningRecord } from '../src/resumeManifest.ts';
@@ -117,6 +119,7 @@ function fakeManager() {
     conductedSubtreeOf: () => [],
     isIdleCaller: () => false,
     liveForSession: () => null,
+    backgroundRuns: { owes: () => false, cliRows: () => [] },
     on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); },
     off(ev, fn) { listeners.get(ev)?.delete(fn); },
     emit(ev) { for (const fn of listeners.get(ev) ?? []) fn(); },
@@ -308,4 +311,30 @@ test('clis rows: one per live pid, FUSE-wrapped and pid-less instances excluded'
     { sessionId: 'worker', pid: 102, start: 't102', group: false },
     { sessionId: 'pristine', pid: 103, start: 't103', group: false },
   ]);
+});
+
+// Invariant: a crash of cc leaves no background program behind. Its process is
+// in the record while it runs, and the next boot's reap ends the whole group.
+test('a running background program is in the record and the manifest rows, and the orphan reap ends its group', async () => {
+  await api(ctx.baseUrl, 'POST', '/api/projects', { name: 'rec' });
+  // Not plan mode, whose programs can neither write the pid file nor spawn.
+  const inst = await createWithScenario(BASIC, { project: 'rec', mode: 'bypassPermissions' });
+  const recorder = createRunningRecorder({ instances, platform: hostPlatform, log: QUIET, debounceMs: DEBOUNCE_MS });
+  recorder.start();
+  try {
+    const p = await pidProgram();
+    await startRun(ctx, inst.sessionId, p.code);
+    const [pid, child] = await p.pids();
+    const row = await waitFor(() => readRunningRecord({ log: QUIET })?.clis.find((c) => c.pid === pid && c.start !== null));
+    assert.equal(row.sessionId, inst.sessionId);
+    assert.deepEqual(recorder.clis().find((c) => c.pid === pid), row);
+    recorder.stop();
+    // Only the program's row: the session's own CLI, reaped too, would end the program itself.
+    writeRunningRecord({ instances: [], clis: [row] });
+    assert.ok(pidAlive(pid) && pidAlive(child), 'premise: both run');
+    assert.deepEqual((await reapOrphanedClis({ platform: hostPlatform, log: QUIET })).terminated, [pid]);
+    await waitFor(() => !pidAlive(pid) && !pidAlive(child));
+  } finally {
+    recorder.stop();
+  }
 });

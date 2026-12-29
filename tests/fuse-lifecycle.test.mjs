@@ -3100,6 +3100,7 @@ describe('reclaiming a prepared-but-unspawned session', () => {
       _cancelAutoResume() {}, _purgeIdleFor() {}, emit() {},
       _sessionRenew: { purge() {} },
       _idleRenewNudge: { purge() {} },
+      backgroundRuns: { drop() {} },
       pristine: { forget() {} },
       retired: { capture() {} },
       _removing: new Set(),

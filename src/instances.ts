@@ -87,6 +87,7 @@ import { reconstructTasks } from './taskReconstruct.ts';
 import { buildArchive, currentSegmentScope } from './eventArchive.ts';
 import { IdleSubscriptionHub, PARKED_BACKSTOP_MS, type NotifyResult } from './idleSubscriptions.ts';
 import { reconcileBackgroundJobs, jobWaiters, type BackgroundJob } from './backgroundJobs.ts';
+import { BackgroundRuns } from './codeMode/backgroundRuns.ts';
 import { OverageResumeController } from './overageResume.ts';
 import { UsageOverageMonitor } from './usageOverageMonitor.ts';
 import { usageDomainOfBackend } from './usageWindowDomains.ts';
@@ -113,7 +114,7 @@ import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../sh
 import { formatWidgetReplyBlock, promptTextBlock, type WidgetReply } from '../shared/widget.ts';
 import { authorMarkerBlock, outsidePromptFields, type HumanPromptQuote, type OutsidePromptFields } from './promptAuthor.ts';
 import type { WorktreeMeta } from './worktrees.ts';
-import type { WorktreeHookResult } from '../shared/wireRows.ts';
+import type { InstanceListRow, WorktreeHookResult } from '../shared/wireRows.ts';
 import type { Usage } from '../shared/usage.ts';
 import type { TaskRecord } from './taskReconstruct.ts';
 import type { Response } from 'express';
@@ -3085,7 +3086,10 @@ export class Instance extends EventEmitter implements InstanceLike {
       reseeding: () => renewal.reseeding(),
       end: () => {
         const current = renewal.end();
-        if (current) this._renewalNudgeChain = false;
+        if (current) {
+          this._renewalNudgeChain = false;
+          this.emit('prompts_unblocked');
+        }
         return current;
       },
     };
@@ -3306,9 +3310,12 @@ export class Instance extends EventEmitter implements InstanceLike {
   // resume deadline, and the queue is flushed only by a fired deadline (cancel()
   // discards it). THE ONE PLACE this is tested.
   get overageSendRefused(): boolean {
-    if (!this._overageStoppedUnarmed) return false;
-    return !!(this._overageGate ? this._overageGate().active : false);
+    return this._overageStoppedUnarmed && this.overageLocked;
   }
+
+  // Whether the overage lockout holds this session now: a turn started on it
+  // would be stopped (_guardOverageTurnStart).
+  get overageLocked(): boolean { return this._overageGate?.().active === true; }
 
   // True when a user message sent right now would be injected into a running turn
   // on a model that silently drops it. THE ONE PLACE the {status, flag} pair is
@@ -3594,6 +3601,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   _claudePluginDirsResolver: () => Promise<string[]>;
   _coreClaudePluginRoot: string;
   _idleHub: IdleSubscriptionHub;
+  backgroundRuns: BackgroundRuns;
   _overageResume: OverageResumeController;
   _sessionRenew: SessionRenewController;
   _idleRenewNudge: IdleRenewNudgeController;
@@ -3652,6 +3660,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // carrying a fixture skill, or at a broken root.
     this._coreClaudePluginRoot = CORE_CLAUDE_PLUGIN_ROOT;
     this._idleHub = new IdleSubscriptionHub(this);
+    this.backgroundRuns = new BackgroundRuns({
+      platform,
+      deliver: (callerInstanceId, runId, run) => { void this._idleHub.deliver(callerInstanceId, runId, { run }); },
+      onChange: (runId) => { this.emit('subscription_changed', { targetId: runId }); },
+    });
     this._overageResume = new OverageResumeController(this);
     // Managed session renewal (`renew_session`, src/sessionRenew.ts), keyed by
     // instanceId so it tracks the caller across `/clear`'s backing-id rotation.
@@ -3817,20 +3830,23 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   hasArmedWake(instanceId: string): boolean { return this._idleHub.hasArmedWake(instanceId); }
 
   // True while instanceId is the *caller* (conductor) of a wake it has yet to
-  // take in: armed, deferred or in flight (IdleSubscriptionHub.isCaller).
+  // take in: armed, deferred, in flight or owed by a background program
+  // (IdleSubscriptionHub.isCaller).
   isIdleCaller(instanceId: string): boolean { return this._idleHub.isCaller(instanceId); }
 
   // `awaitingWake` is the CALLER side (isIdleCaller: this instance is waiting on
   // someone), never the target side. `waitingOnJob` is display-only and UI-only: a
   // live session with a running background Bash job, or any live owner above one.
-  // It is not the held-wake predicate, which is `awaitingWake`.
-  list(): Array<InstanceSummary & { awaitingWake: boolean; waitingOnJob: boolean }> {
+  // It is not the held-wake predicate, which is `awaitingWake`. `backgroundRuns`
+  // lists the background programs that count into `awaitingWake`.
+  list(): InstanceListRow[] {
     const insts = [...this.byId.values()];
     const waiters = this._jobWaiters();
     return insts.map(i => ({
       ...i.summary(),
       awaitingWake: this.isIdleCaller(i.id),
       waitingOnJob: waiters.has(i.id),
+      backgroundRuns: this.backgroundRuns.listFor(i.id),
     }));
   }
 
@@ -3890,7 +3906,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // list() minus the hidden pristine conductors: what every list PAYLOAD serves
   // (GET /api/instances, list_sessions, describe_session). Lifecycle code keeps
   // list() or byId, so teardown and the restart drain still see them.
-  listVisible(): Array<InstanceSummary & { awaitingWake: boolean; waitingOnJob: boolean }> {
+  listVisible(): InstanceListRow[] {
     return this.list().filter((row) => {
       const inst = this.byId.get(row.id);
       return !inst || !isHiddenPristine(inst);
@@ -4818,6 +4834,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this.byId.delete(id);
     // Never taken back: no launch may start a CLI nothing can reach.
     inst.transition.leave();
+    this.backgroundRuns.drop(id);
     // After the delete, so neither purge can wake or announce on this session.
     this._purgeIdleFor(id, { removing: this._removing });
     // A backstop: every process exit already purges it, from the `exit_cause` listener.
@@ -4891,7 +4908,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     for (const i of all) i.transition.leave();
     this.byId.clear();
     for (const i of all) this.pristine.forget(i.id);
-    await Promise.all(all.map(i => i.kill({ graceMs: 200 }).catch(() => {})));
+    await Promise.all([
+      this.backgroundRuns.shutdown(),
+      ...all.map(i => i.kill({ graceMs: 200 }).catch(() => {})),
+    ]);
     // kill() resolves on the terminal latch, which runs _handleExit
     // synchronously, so every exit archive is already registered here — the
     // ones just killed and any from an instance removed earlier.
@@ -4928,7 +4948,12 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // This path CANNOT run the mount teardown — it is async and process.exit
     // follows immediately. sweepFuseSessions() at the next boot unmounts and
     // reaps the daemon.
+    //
+    // Nor can a background program's abort run, so each is signalled here, with
+    // the CLIs' wait as its grace.
+    this.backgroundRuns.signalAll('SIGTERM');
     this._stopAllSync(live, this._syncStop, stopSurvivors);
+    this.backgroundRuns.signalAll('SIGKILL');
   }
 
   // Bounded sync wait for every instance's process to exit (they were already

@@ -40,24 +40,25 @@ export function Hint({ label, side, children }: { label: React.ReactNode; side?:
 // ── Status dot ───────────────────────────────────────────────────────────
 
 type DotProps = {
-  status?: string | null; awaitingWake?: boolean; waitingOnJob?: boolean;
+  status?: string | null; awaitingWake?: boolean; waitingOnJob?: boolean; onRun?: boolean;
   awaitingUser?: string | null; awaitingUserSource?: string | null;
 };
 
 /** The status dot's words: its tooltip, and the status part of a row's accessible name. */
-export function dotTitle({ status, awaitingWake, waitingOnJob, awaitingUser = null, awaitingUserSource = null }: DotProps) {
-  const d = dotState({ status, awaitingWake, waitingOnJob, awaitingUser });
+export function dotTitle({ status, awaitingWake, waitingOnJob, onRun, awaitingUser = null, awaitingUserSource = null }: DotProps) {
+  const d = dotState({ status, awaitingWake, waitingOnJob, onRun, awaitingUser });
   return d.needsYou
-    ? needsYouTitle({ status: d.status, awaitingWake, waitingOnJob, awaitingUser, awaitingUserSource })
+    ? needsYouTitle({ status: d.status, awaitingWake, waitingOnJob, onRun, awaitingUser, awaitingUserSource })
+    : d.waiting === 'run' ? 'idle — waiting on a program'
     : d.waiting === 'worker' ? 'idle — waiting on a worker'
     : d.waiting === 'job' ? 'idle — waiting on a background job'
-    : runLabel(d.status, awaitingWake, waitingOnJob);
+    : runLabel(d.status, awaitingWake, waitingOnJob, onRun);
 }
 
-export function Dot({ status, awaitingWake, waitingOnJob, awaitingUser = null, awaitingUserSource = null, unreadRing = false, className }: DotProps & {
+export function Dot({ status, awaitingWake, waitingOnJob, onRun, awaitingUser = null, awaitingUserSource = null, unreadRing = false, className }: DotProps & {
   unreadRing?: boolean; className?: string;
 }) {
-  const d = dotState({ status, awaitingWake, waitingOnJob, awaitingUser });
+  const d = dotState({ status, awaitingWake, waitingOnJob, onRun, awaitingUser });
   const s = d.status;
   const running = isRunningDot(s);
   const fill = running ? 'bg-success'
@@ -68,7 +69,7 @@ export function Dot({ status, awaitingWake, waitingOnJob, awaitingUser = null, a
     : d.waiting ? 'bg-info'
     : d.needsYou ? 'bg-warning'
     : 'bg-muted-foreground/45';
-  const title = dotTitle({ status, awaitingWake, waitingOnJob, awaitingUser, awaitingUserSource });
+  const title = dotTitle({ status, awaitingWake, waitingOnJob, onRun, awaitingUser, awaitingUserSource });
   return (
     <span
       className={cn('relative inline-flex size-2 shrink-0 rounded-full', fill,
@@ -172,7 +173,7 @@ export function SessionRow({ session, projectName, worktreeName, depth, activeId
         active={active}
         onOpen={open}
         openTitle={tooltip}
-        openLabel={rowName(label, dotTitle({ status, awaitingWake: session.instanceAwaitingWake, waitingOnJob: session.instanceWaitingOnJob }), stage, unread)}
+        openLabel={rowName(label, dotTitle({ status, awaitingWake: session.instanceAwaitingWake, waitingOnJob: session.instanceWaitingOnJob, onRun: session.instanceOnRun }), stage, unread)}
         style={ownerStyle(owner)}
         className={cn(
           'text-sm text-muted-foreground hover:text-foreground',
@@ -181,7 +182,7 @@ export function SessionRow({ session, projectName, worktreeName, depth, activeId
           // Selection is the fill and ring; weight marks unread only (docs/features/sessions.md → Selected session).
           unread > 0 && 'font-semibold text-foreground',
         )}
-        lead={<Dot status={status} awaitingWake={session.instanceAwaitingWake} waitingOnJob={session.instanceWaitingOnJob} />}
+        lead={<Dot status={status} awaitingWake={session.instanceAwaitingWake} waitingOnJob={session.instanceWaitingOnJob} onRun={session.instanceOnRun} />}
         text={
           // Normal rows read warm, conducted rows cool; a normal conducted row stays warm.
           <span className={cn('min-w-[2em] truncate', !title && !preview && 'italic', !session.instancePersistent ? 'text-primary' : session.conducted && 'text-info')}>

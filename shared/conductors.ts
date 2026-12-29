@@ -15,7 +15,7 @@
 // ownership.
 
 import { sessionLabel } from './promptPreview.ts';
-import type { PlaybookBinding } from './wireRows.ts';
+import type { BackgroundRun, PlaybookBinding } from './wireRows.ts';
 
 export const CONDUCT_PROJECT = '.conduct';
 export const CONDUCTOR_LABEL = 'Conductor';
@@ -41,6 +41,7 @@ export type InstanceFields = {
   callerInstanceId?: string | null;
   awaitingWake?: boolean;
   waitingOnJob?: boolean;
+  backgroundRuns?: readonly BackgroundRun[];
   awaitingUser?: AskKind | null;
   awaitingUserSource?: AskSource | null;
   autoResumeAt?: number | null;
@@ -51,6 +52,11 @@ export type InstanceFields = {
   createdAt?: number;
   worktree?: { worktreeName: string } | null;
 } & Partial<PlaybookBinding>;
+
+/** Whether a background run_code program of this session has still to report. */
+export function ownsRun(inst: Pick<InstanceFields, 'backgroundRuns'>): boolean {
+  return !!inst.backgroundRuns?.length;
+}
 
 // A `.conduct` disk session row's fields read here.
 export type ConductRow = {
@@ -73,6 +79,7 @@ export type ConductorRow = {
   instanceDisplayStatus: string | null;
   instanceAwaitingWake: boolean;
   instanceWaitingOnJob: boolean;
+  instanceOnRun: boolean;
   awaitingUser: AskKind | null;
   awaitingUserSource: AskSource | null;
   instancePersistent: boolean;
@@ -104,6 +111,7 @@ export type InstanceSessionRow<S extends string | null = string | null> = {
   instancePersistent: boolean;
   instanceAwaitingWake: boolean;
   instanceWaitingOnJob: boolean;
+  instanceOnRun: boolean;
   conducted: boolean;
   rootSessionId: string | null;
   synthetic: true;
@@ -145,6 +153,7 @@ export function sessionFromInstance<I extends InstanceFields>(inst: I): Instance
     instancePersistent: !!inst.persistent,
     instanceAwaitingWake: !!inst.awaitingWake,
     instanceWaitingOnJob: !!inst.waitingOnJob,
+    instanceOnRun: ownsRun(inst),
     conducted: !!inst.conducted,
     rootSessionId: inst.rootSessionId ?? null,
     playbook: inst.playbook ?? null,
@@ -180,6 +189,7 @@ function conductorRowFromDisk(r: ConductRow & { sessionId: string }, onDisk: boo
     instanceDisplayStatus: null,
     instanceAwaitingWake: false,
     instanceWaitingOnJob: false,
+    instanceOnRun: false,
     // Instance-only: a dead conductor is never waiting on you, whatever
     // its disk row reports.
     awaitingUser: null,
@@ -204,6 +214,7 @@ function overlayInstance(row: ConductorRow, inst: InstanceFields): void {
   row.instanceDisplayStatus = inst.displayStatus ?? null;
   row.instanceAwaitingWake = !!inst.awaitingWake;
   row.instanceWaitingOnJob = !!inst.waitingOnJob;
+  row.instanceOnRun = ownsRun(inst);
   row.awaitingUser = inst.awaitingUser ?? null;
   row.awaitingUserSource = inst.awaitingUserSource ?? null;
   row.instancePersistent = !!inst.persistent;

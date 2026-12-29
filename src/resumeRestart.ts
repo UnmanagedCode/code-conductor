@@ -57,6 +57,11 @@ export const RESTART_ABORTED_TEXT =
   `${RESTART_ABORTED_LEAD} Your turn was wound down for it: pick up where you left off, ` +
   'and re-drive any worker you were waiting on — its turn was wound down too and no wake will arrive for it.';
 
+// Added to it for a session with a background run_code program: the drain stops
+// turns, not programs.
+export const RESTART_ABORTED_RUNS_TEXT =
+  ' Your background `run_code` programs were not stopped: each still wakes you with its result.';
+
 // A row of the resume list (from conductedSubtreeOf). `parentSessionId` is
 // absent on a row written by a build that listed direct workers only, so absent
 // reads as the root — which every such row was.
@@ -103,8 +108,11 @@ export function buildWorkersUncleanResumeText(rootSessionId: string, workers: Wo
 
 export function backgroundWorkLostNote(rootSessionId: string, sessionIds: string[], cause: RestoreKind = 'restart'): string {
   const who = sessionIds.map((s) => s === rootSessionId ? 'you' : `\`${s}\``).join(', ');
-  return `Background work — background Bash runs, Monitors or background subagents — was still running in ${who}. ` +
-    `${cause === 'unclean' ? 'The unexpected stop' : 'The restart'} killed it, and no completion notice or wake will come for it: re-check what it was doing and re-dispatch what is still needed.`;
+  const others = sessionIds.some((s) => s !== rootSessionId);
+  return 'Background work — background Bash runs, Monitors, background subagents or background `run_code` programs — ' +
+    `was still running or not yet reported in ${who}. ` +
+    `${cause === 'unclean' ? 'The unexpected stop' : 'The restart'} ended it, and no completion notice or wake will come for it: re-check what it was doing and re-dispatch what is still needed.` +
+    (others ? ' The other sessions named here have not been told: when you resume one, tell it that its background work was lost.' : '');
 }
 
 // The continue notice a busy top-level session gets after a stop of `kind`.
@@ -124,12 +132,13 @@ function groupOf(inst: InstanceLike): 'worker' | 'conductor' | 'other' {
   return 'other';
 }
 
-// Background work lives only in the CLI process: background Bash runs and
-// Monitors (`backgroundJobs` — the CLI reports a Monitor as `local_bash`) and
-// background subagents (`activeAgentTaskCount`). Shutdown kills it, and no
-// completion notice or wake follows.
-function holdsBackgroundWork(i: InstanceLike | null): boolean {
-  return !!i && (i.backgroundJobs.length > 0 || i.activeAgentTaskCount > 0);
+// Work a stop of cc ends with no completion notice or wake to follow. In the CLI
+// process: background Bash runs and Monitors (`backgroundJobs` — the CLI reports
+// a Monitor as `local_bash`) and background subagents (`activeAgentTaskCount`).
+// In this process: background run_code programs, one that ended with its wake
+// still unsent included.
+function holdsBackgroundWork(instances: InstanceManagerLike, i: InstanceLike | null): boolean {
+  return !!i && (i.backgroundJobs.length > 0 || i.activeAgentTaskCount > 0 || instances.backgroundRuns.owes(i.id));
 }
 
 // Whether a restart still has something to wait for on this session: a turn, or
@@ -306,8 +315,8 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
     // Background work a stop kills, held by a top-level session itself or
     // anywhere in its spawn subtree. Conducted sessions are left to their chain.
     const lost = group === 'worker' ? [] : [
-      ...(holdsBackgroundWork(inst) ? [inst.sessionId] : []),
-      ...workers.filter((w) => holdsBackgroundWork(instances.liveForSession(w.sessionId))).map((w) => w.sessionId),
+      ...(holdsBackgroundWork(instances, inst) ? [inst.sessionId] : []),
+      ...workers.filter((w) => holdsBackgroundWork(instances, instances.liveForSession(w.sessionId))).map((w) => w.sessionId),
     ];
     // summary() is the loosely-typed InstanceSummary (index signature), so each
     // field the manifest carries is narrowed here at point of use — the values
@@ -419,7 +428,7 @@ export function abortDrain({ instances, log = console }: { instances: InstanceMa
   for (const id of busy) {
     const inst = instances.byId.get(id);
     if (!inst?.proc || groupOf(inst) === 'worker') continue;
-    inst.prompt(RESTART_ABORTED_TEXT)
+    inst.prompt(instances.backgroundRuns.owes(id) ? RESTART_ABORTED_TEXT + RESTART_ABORTED_RUNS_TEXT : RESTART_ABORTED_TEXT)
       .catch((e: unknown) => log.warn?.('resume-restart: abort notice failed', errMsg(e)));
   }
 }

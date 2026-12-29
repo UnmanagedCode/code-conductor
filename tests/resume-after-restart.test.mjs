@@ -19,14 +19,19 @@ import {
   drainToIdle,
   finishDrain,
   drainToManifest,
+  abortDrain,
   restoreFromResumeManifest,
   buildWorkersResumeText,
   backgroundWorkLostNote,
   RESUME_TEXT,
+  RESTART_ABORTED_TEXT,
 } from '../src/resumeRestart.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { AUTO_RESUME_TEXT } from '../src/instances.ts';
 import { addBackend, addCustomModel, setOnOverageAction } from '../src/appSettings.ts';
+import { quiesceHub } from './hubQuiesce.mjs';
+import { pidAlive } from './codeModeClient.mjs';
+import { gate, heldRun, pidProgram, startRun, wakesOf } from './backgroundRunCase.mjs';
 import { getDefaultPlaybookEnforcement, setDefaultPlaybookEnforcement } from '../src/conductorConventions.ts';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -1141,6 +1146,9 @@ test('restoreFromResumeManifest tells a root its background work died with the r
     assert.ok(backgroundWorkLostNote(pSid, [pSid]).includes(' you'), 'the root\'s own work reads as "you"');
     assert.ok(!backgroundWorkLostNote(pSid, [pSid]).includes(pSid), 'not as its own id');
     assert.ok(backgroundWorkLostNote(cSid, [wSid]).includes(`\`${wSid}\``), 'a worker is named by its sessionId');
+    // A conducted session gets no notice of its own, so whoever resumes it is asked to pass it on.
+    assert.match(cText, /when you resume one, tell it/);
+    assert.doesNotMatch(pText, /when you resume one, tell it/);
   } finally {
     if (prevTranscript === undefined) delete process.env.FAKE_CLAUDE_TRANSCRIPT;
     else process.env.FAKE_CLAUDE_TRANSCRIPT = prevTranscript;
@@ -1348,7 +1356,7 @@ test('drainToManifest: a root holding its own background job and a worker holdin
       .filter(t => t.startsWith(RESUME_TEXT.slice(0, 40)));
     await waitFor(() => echoes().length === 1);
     const [text] = echoes();
-    assert.ok(text.includes(`was still running in you, \`${W.sessionId}\`.`), text);
+    assert.ok(text.includes(` in you, \`${W.sessionId}\`.`), text);
     assert.equal(text, `${buildWorkersResumeText(R.sessionId, entry.workers)}\n\n${backgroundWorkLostNote(R.sessionId, [R.sessionId, W.sessionId])}`);
   } finally {
     if (prevTranscript === undefined) delete process.env.FAKE_CLAUDE_TRANSCRIPT;
@@ -1382,6 +1390,83 @@ test('drainToManifest: a worker ending its turn with a live background subagent 
 
 // Invariant: a subtree row whose session is no longer live by the time
 // finishDrain runs is skipped, not dereferenced, and is not listed as lost.
+// Invariant: a restart neither waits for a background program nor leaves one
+// behind, and every session that lost one is named to the top-level session above it.
+test('a restart goes ahead past background programs, ends their process groups and lists who lost one', async () => {
+  await ensureConductProject();
+  await api(baseUrl, 'POST', '/api/projects', { name: 'runproj' });
+  // Not plan mode, whose programs can neither write the pid file nor spawn.
+  const C = await instances.create({ project: CONDUCT_PROJECT_NAME, mode: 'bypassPermissions' });
+  const W = await instances.create({ project: 'runproj', mode: 'bypassPermissions', callerInstanceId: C.id, conducted: true });
+  await waitFor(() => C.status === 'idle' && W.status === 'idle');
+  const programs = [await pidProgram({ ignoreTerm: true }), await pidProgram()];
+  await startRun(ctx, C.sessionId, programs[0].code);
+  await startRun(ctx, W.sessionId, programs[1].code);
+  const pids = (await Promise.all(programs.map(p => p.pids()))).flat();
+
+  try {
+    // The windows are far longer than the test: a drain that waited would time it out.
+    const facts = await drainToIdle({ instances, log: { warn() {}, log() {}, error() {} } });
+    assert.ok(pids.every(pidAlive), 'the drain ends with the programs still running');
+    const entries = finishDrain({ instances, log: { warn() {}, log() {}, error() {} } }, facts);
+    await waitFor(() => !pids.some(pidAlive), { label: 'every program and child to be gone' });
+    const root = entries.find(e => e.sessionId === C.sessionId);
+    assert.equal(root.wasBusy, true);
+    assert.deepEqual(root.backgroundWorkLost, [C.sessionId, W.sessionId]);
+  } finally {
+    clearResumeManifest();
+  }
+});
+
+// Invariant: a report the drain holds back is lost with the stop, so the restored
+// caller's notice names background programs, finished but unreported ones included.
+test('a background program that ends during the drain is reported lost, not delivered', async () => {
+  await api(baseUrl, 'POST', '/api/projects', { name: 'runproj' });
+  const inst = await instances.create({ project: 'runproj' });
+  await waitFor(() => inst.status === 'idle');
+  const run = heldRun(instances, inst);
+  const log = { warn() {}, log() {}, error() {} };
+  try {
+    const facts = await drainToIdle({ instances, log });
+    run.end();
+    await waitFor(() => instances.backgroundRuns.listFor(inst.id)[0]?.state === 'ended');
+    await quiesceHub(instances._idleHub);
+    const [entry] = finishDrain({ instances, log }, facts);
+    assert.equal(wakesOf(inst, run.runId).length, 0);
+    assert.deepEqual(entry.backgroundWorkLost, [inst.sessionId]);
+    assert.equal(entry.wasBusy, true);
+
+    await waitFor(() => inst.proc === null);
+    const dir = path.join(claudeProjectsRoot, encodeCwd(inst.cwd));
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, `${inst.backingSessionId}.jsonl`), '{"type":"user","uuid":"u1"}\n');
+    await restoreFromResumeManifest({ instances, log, staggerMs: 0 });
+    const notice = await waitFor(() => userEchoes(instances.liveForSession(inst.sessionId))
+      .map(e => String(e.text ?? '')).find(text => text.startsWith(RESUME_TEXT)));
+    assert.match(notice, /background `run_code` programs/);
+    assert.match(notice, /still running or not yet reported in you\./);
+  } finally {
+    clearResumeManifest();
+  }
+});
+
+// Invariant: an aborted restart costs a background program nothing: it runs on
+// and its one report arrives.
+test('after an aborted restart a background program still reports, once', async () => {
+  await api(baseUrl, 'POST', '/api/projects', { name: 'runproj' });
+  const inst = await instances.create({ project: 'runproj' });
+  await waitFor(() => inst.status === 'idle');
+  const g = await gate();
+  const { runId } = await startRun(ctx, inst.sessionId, `${g.block} return 'done';`);
+  const log = { warn() {}, log() {}, error() {} };
+  abortDrain({ instances, log }, await drainToIdle({ instances, log }));
+  await waitFor(() => userEchoes(inst).some(e => e.text.startsWith(RESTART_ABORTED_TEXT)));
+  await g.open();
+  await waitFor(() => wakesOf(inst, runId).length >= 1);
+  await quiesceHub(instances._idleHub);
+  assert.equal(wakesOf(inst, runId).length, 1);
+});
+
 test('finishDrain skips a subtree worker that is gone by the time it runs', async () => {
   await ensureConductProject();
   await api(baseUrl, 'POST', '/api/projects', { name: 'bggone' });

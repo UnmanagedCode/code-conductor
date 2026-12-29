@@ -9,7 +9,7 @@ import { peekTaskTracker, trackerSignal } from '@/app/trackers';
 import { openEndedSession, selectInstance, send } from '@/app/controller';
 import { Switch } from '@/components/ui/switch';
 import { endedWorkers, setShowEndedWorkers, showEndedWorkersStore, useSpawnedSessions, type EndedWorker } from './endedWorkers';
-import { stageText } from '@shared/conductors';
+import { ownsRun, stageText } from '@shared/conductors';
 import { runLabel, waitingOn } from '@shared/needsYou';
 import { readablePrompt } from '@shared/promptPreview';
 import { formatAgo } from '@/lib/time';
@@ -98,7 +98,7 @@ export function SubagentPanel({ inst }: { inst: Instance }) {
       <CollapsibleContent>
         <ul className="max-h-48 overflow-y-auto border-t py-1 text-sm">
           {workers.map((w) => {
-            const awaiting = waitingOn(w.displayStatus, w.awaitingWake, w.waitingOnJob) != null;
+            const awaiting = waitingOn(w.displayStatus, w.awaitingWake, w.waitingOnJob, ownsRun(w)) != null;
             const s = w.displayStatus;
             const Icon = awaiting || s === 'turn' || s === 'running' ? LoaderCircleIcon
               : s === 'idle' ? CircleDotIcon : s === 'exited' ? CircleCheckIcon : s === 'crashed' ? CircleXIcon : CircleIcon;
@@ -106,7 +106,7 @@ export function SubagentPanel({ inst }: { inst: Instance }) {
               <li key={w.id}>
                 <button
                   type="button"
-                  title={awaiting ? runLabel(w.displayStatus, w.awaitingWake, w.waitingOnJob) : undefined}
+                  title={awaiting ? runLabel(w.displayStatus, w.awaitingWake, w.waitingOnJob, ownsRun(w)) : undefined}
                   onClick={() => selectInstance(w.id, { push: true, userGesture: true })}
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted/60"
                 >

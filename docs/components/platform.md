@@ -48,7 +48,7 @@ The `capabilities` bag on `GET /api/health` is `Platform.capabilities` alone. Th
 ## `src/groupedCommand.ts`
 
 the local implementation of the System `exec` primitive (its option/result shapes ARE `ExecOptions`/`ExecResult` from `src/systems/system.ts`; its output accounting IS `ExecOutputCollector` from `src/systems/execCollector.ts`, shared with the wire implementation).
-`runGroupedCommand({argv}|{shell}, {cwd, env?, timeoutMs?, cap?, headCapBytes?, maxBufferBytes?, onChunk?, killGraceMs?, stdin?, envOverlay?, encoding?}, platform?)` → `{code, stdout, stderr, output, timedOut, truncated, outputMayBeIncomplete?, durationMs, spawnError, stdoutBytes?, stderrBytes?}`, plus `killProcessGroup(pid, {graceMs, fallback, platform?})` and `GROUP_OUTPUT_CAP`.
+`runGroupedCommand({argv}|{shell}, {cwd, env?, timeoutMs?, cap?, headCapBytes?, maxBufferBytes?, onChunk?, killGraceMs?, stdin?, envOverlay?, encoding?, onSpawn?}, platform?)` → `{code, stdout, stderr, output, timedOut, truncated, outputMayBeIncomplete?, durationMs, spawnError, stdoutBytes?, stderrBytes?}`, plus `killProcessGroup(pid, {graceMs, fallback, platform?})` and `GROUP_OUTPUT_CAP`.
 The one process-group runner.
 The platform's `group` spawn options make the child its own group leader so one `platform.killGroup` reaches every grandchild — a timed-out `npm ci` otherwise keeps running after the request that started it is gone — and a SIGTERM → unref'd SIGKILL backstop handles a script that traps SIGTERM.
 Never rejects: a spawn failure is `{code:1, spawnError}`, a timeout is `{code:124, timedOut:true}` (the `timeout(1)` convention callers already branch on).

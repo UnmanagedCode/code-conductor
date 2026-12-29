@@ -63,6 +63,7 @@ before(async () => {
     instances: {
       liveCallerForPublicId: (id) => (id in sessions ? id : null),
       liveForSession: (id) => sessions[id] ?? null,
+      anyForSession: () => null,
     },
     pluginHost: {
       init: async () => {},

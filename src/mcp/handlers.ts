@@ -80,6 +80,7 @@ import { buildForwardFrame } from '../../shared/forwardFrame.ts';
 import { contextReading } from '../sessionPrune.ts';
 import type { PlaybookGate } from './playbookGate.ts';
 import type { InstanceLike, InstanceManagerLike, InstanceSummary } from '../instanceTypes.ts';
+import type { InstanceListRow } from '../../shared/wireRows.ts';
 import type { UiEvent } from '../../shared/uiEvent.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
 export { projectDiff } from './handlers/projectDiff.ts';
@@ -190,7 +191,7 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
 // The fields conductorRowView adds to the shared projection. Exported so the
 // doc-drift gate (tests/mcp-conductor-view.test.mjs) and the rendering gate
 // (tests/mcp-text-render.test.mjs) read one definition.
-export const LIST_ONLY_KEYS = ['awaitingWake', 'playbook', 'stage', 'agentName'];
+export const LIST_ONLY_KEYS = ['awaitingWake', 'backgroundRuns', 'playbook', 'stage', 'agentName'];
 
 function toConductorView(summary: InstanceSummary): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -212,13 +213,14 @@ function toConductorView(summary: InstanceSummary): Record<string, unknown> {
 // be the way a field escapes the documented list (tests/mcp-conductor-view.test.mjs
 // pins both this and toConductorView to a single definition each).
 function conductorRowView(
-  row: InstanceSummary & { awaitingWake: boolean },
+  row: InstanceListRow,
   proj: Projection | null,
   agentNames: Map<string, string>,
 ): Record<string, unknown> {
   return {
     ...toConductorView(row),
     awaitingWake: row.awaitingWake,
+    backgroundRuns: row.backgroundRuns,
     ...playbookBinding(proj, row.sessionId),
     agentName: agentNames.get(row.id) ?? null,
   };

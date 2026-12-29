@@ -110,7 +110,7 @@ function oneIdleSession(calls) {
     summary: () => ({ project: 'p', sessionId: 's1', cwd: '/w', mode: 'default', status: 'idle' }),
   };
   return {
-    byId: new Map([['i1', inst]]), conductedSubtreeOf: () => [], isIdleCaller: () => false, liveForSession: () => null,
+    byId: new Map([['i1', inst]]), conductedSubtreeOf: () => [], isIdleCaller: () => false, liveForSession: () => null, backgroundRuns: { owes: () => false },
     suspendWakes() { calls.push('suspendWakes'); }, resumeWakes() {}, refuseCreates() {}, on() {}, off() {}, shutdownForResumeSync() { calls.push('shutdownForResumeSync'); },
   };
 }

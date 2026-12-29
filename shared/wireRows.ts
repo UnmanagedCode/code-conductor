@@ -15,6 +15,16 @@ export interface BackgroundJob {
   startedAt: number;
 }
 
+// A background run_code program of the row's session, until its wake is sent.
+// `ended`: the program is over and only its wake is pending.
+export interface BackgroundRun {
+  runId: string;
+  title: string;
+  startedAt: number;
+  timeoutMs: number;
+  state: 'running' | 'ended';
+}
+
 // A worktree hook's report: `postWorktreeCreate` / `postWorktreeMerge` /
 // `preWorktreeDelete`.
 export interface WorktreeHookResult {
@@ -142,7 +152,7 @@ export type InstanceSummary = {
 };
 
 // InstanceManager.list()'s row: the summary plus the two wake facts the manager joins on.
-export type InstanceListRow = InstanceSummary & { awaitingWake: boolean; waitingOnJob: boolean };
+export type InstanceListRow = InstanceSummary & { awaitingWake: boolean; waitingOnJob: boolean; backgroundRuns: BackgroundRun[] };
 
 // The playbook binding GET /instances joins onto each InstanceListRow (playbookBinding,
 // src/playbookState.ts): null/null for an untracked worker or a failed projection read.

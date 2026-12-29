@@ -84,7 +84,7 @@ async function scenario(fn, { timeoutMs = 10_000, manifest } = {}) {
 // as SESSION, a stub live session (run_code runs as its calling session).
 const SESSION = 'sess1';
 async function withRouter(host, fn, { cwd } = {}) {
-  const sessions = { [SESSION]: { project: PROJECT, conducted: false, mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' } } };
+  const sessions = { [SESSION]: { project: PROJECT, conducted: false, mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' }, transition: { comingBack: false } } };
   const instances = {
     liveCallerForPublicId: id => (id in sessions ? id : null),
     liveForSession: id => sessions[id] ?? null,

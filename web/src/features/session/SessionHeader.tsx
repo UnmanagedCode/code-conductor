@@ -18,7 +18,7 @@ import {
   getBackendModels, getEffortLevels, CLAUDE_BACKEND,
 } from '@shared/models';
 import { ApiError, apiFetch } from '@shared/http';
-import { CONDUCT_PROJECT, projectLabel } from '@shared/conductors';
+import { CONDUCT_PROJECT, ownsRun, projectLabel } from '@shared/conductors';
 import { autoResumeBadge, formatAutoResumeTime } from '@shared/usage';
 import { send, stickyPrompt } from '@/app/controller';
 import { trackSwipes } from '@/conversation/stickyPrompt';
@@ -268,7 +268,7 @@ export function SessionHeader({ inst, onMenu }: { inst: Instance; onMenu: () => 
       {!focus && <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Open sidebar" onClick={onMenu}><MenuIcon /></Button>}
 
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Dot status={inst.displayStatus ?? inst.status} awaitingWake={inst.awaitingWake} waitingOnJob={inst.waitingOnJob}
+        <Dot status={inst.displayStatus ?? inst.status} awaitingWake={inst.awaitingWake} waitingOnJob={inst.waitingOnJob} onRun={ownsRun(inst)}
           awaitingUser={inst.awaitingUser} awaitingUserSource={inst.awaitingUserSource} className="ring-offset-background" />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">

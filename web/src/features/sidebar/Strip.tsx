@@ -83,6 +83,7 @@ export function Strip({ m }: { m: SidebarModel }) {
                         status={e.status}
                         awaitingWake={e.awaitingWake}
                         waitingOnJob={e.waitingOnJob}
+                        onRun={e.onRun}
                         awaitingUser={e.awaitingUser}
                         awaitingUserSource={e.awaitingUserSource}
                         unreadRing={unread}

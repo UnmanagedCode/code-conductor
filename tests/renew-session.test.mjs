@@ -23,6 +23,7 @@ import { mkdtemp } from './tmpRegistry.mjs';
 import { WAKE_CALLBACK_MARKER, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import { RENEW_SUMMARY_TEMPLATE, LINEAGE_RETRY_ATTEMPTS } from '../src/sessionRenew.ts';
 import { MECHANICAL_STATE_HEADER } from '../shared/renewSeed.ts';
+import { heldRun } from './backgroundRunCase.mjs';
 import { isConducted, isPersistent, isArchived, getTitle, getSessionMode } from '../src/sessionStore.ts';
 import { rotate } from './segmentChain.mjs';
 import { encodeCwd } from '../src/projects.ts';
@@ -673,6 +674,7 @@ test('renew_session: the mechanical state block lists live spawned workers and i
     const workerSid = worker.sessionId;
     await waitFor(() => instForSession(srv.instances, workerSid)?.status === 'idle');
 
+    const run = heldRun(srv.instances, instForSession(srv.instances, conductorSid), 'Nightly digest');
 
     await callTool(srv.baseUrl, 'renew_session', { summary: 'HANDOFF-STATE-1' }, { caller: conductorSid });
     await callTool(srv.baseUrl, 'send_prompt', { sessionId: conductorSid, text: 'go1' });
@@ -692,6 +694,8 @@ test('renew_session: the mechanical state block lists live spawned workers and i
     // The worker sessionId also appears in the owned-wake-targets section.
     const subsSection = seedEcho.text.split('Workers you own')[1] ?? '';
     assert.ok(subsSection.includes(workerSid), 'state block lists the owned wake target');
+    const runLine = seedEcho.text.split('\n').find((l) => l.includes(run.runId)) ?? '';
+    assert.match(runLine, /"Nightly digest".*running \S+/, 'state block lists the background program with its title and age');
   } finally {
     await srv.close();
   }
@@ -734,7 +738,7 @@ test('renew_session: the state block is composed at reseed time, not arm time', 
   }
 });
 
-test('renew_session: the state block renders (none) when there are no owned workers or subscriptions', async () => {
+test('renew_session: the state block renders (none) when there are no owned workers, subscriptions or background programs', async () => {
   const srv = await bootServer({ scenarioPath: SCENARIO });
   try {
     await api(srv.baseUrl, 'POST', '/api/projects', { name: 'p' });
@@ -756,7 +760,7 @@ test('renew_session: the state block renders (none) when there are no owned work
       (ev) => ev.kind === 'user_echo' && typeof ev.text === 'string' && ev.text.includes('HANDOFF-EMPTY'));
     assert.ok(seedEcho, 'summary was injected');
     const noneCount = (seedEcho.text.match(/\(none\)/g) ?? []).length;
-    assert.equal(noneCount, 2, 'both the workers and subscriptions sections render (none)');
+    assert.equal(noneCount, 3, 'the workers, subscriptions and background programs sections render (none)');
   } finally {
     await srv.close();
   }

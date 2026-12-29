@@ -45,6 +45,8 @@ import {
   type DeviantSpec,
 } from '../textRender.ts';
 import { jobLine, type BackgroundJob } from '../backgroundJobs.ts';
+import { runLine } from '../codeMode/backgroundRuns.ts';
+import type { BackgroundRun } from '../../shared/wireRows.ts';
 // The one definition of "resuming this lands ungated" — shared with the resume
 // path itself so the flag and the behaviour cannot drift.
 import { resumesHot } from '../sessionModes.ts';
@@ -216,6 +218,7 @@ function instanceRows(rows: Row[]): Array<string | string[]> {
     const lines: string[] = [
       `status ${dash(r.status)}   display ${dash(r.displayStatus)}   agents ${dash(r.activeAgentTasks ?? 0)}   jobs ${jobs.length}   queued ${dash(r.queuedCount ?? 0)}   awaiting-wake ${r.awaitingWake ? 'yes' : 'no'}`,
       ...jobs.map(j => `job ${jobLine(j, now)}`),
+      ...((r.backgroundRuns ?? []) as BackgroundRun[]).map(run => `run ${runLine(run, now)}`),
       `project ${dash(r.project)}   worktree ${worktreeName(r.worktree)}`,
       `cwd ${dash(r.cwd)}`,
       `agentName ${dash(r.agentName)}`,

@@ -240,6 +240,105 @@ test('a steer that settles with no turn at all still flushes the held wake', asy
   cleanup(cond, work);
 });
 
+// ── recipient side: a background program's wake ──────────────────────────────
+
+const REPORT = { meta: { exitCode: 0 }, result: 'the answer', logs: 'a log line' };
+// A run of `inst` that has already ended, so its wake is decided on return.
+async function endedRun(inst) {
+  let finish;
+  const run = instances.backgroundRuns.start({
+    inst, title: 'job', timeoutMs: 1000, execute: () => new Promise((res) => { finish = res; }),
+  });
+  finish(REPORT);
+  await waitFor(() => instances.backgroundRuns.listFor(inst.id)[0]?.state !== 'running', { interval: 1 });
+  return run;
+}
+
+test('a program that ends during a steerable turn is reported into it, with its result', async () => {
+  const cond = makeFake({ id: 'r1', sessionId: 'rs1', status: 'turn' });
+  inject(cond);
+  await endedRun(cond);
+  await landed(instances._idleHub, () => cond._promptCalls.length >= 1, 'r1');
+  assert.equal(cond._promptCalls.length, 1);
+  assert.match(stubOf(cond._promptCalls[0]).body, /the answer[\s\S]*a log line/, 'nothing else keeps the result');
+  cleanup(cond);
+});
+
+// Each row is a caller that cannot take a program's wake now. `enter` puts it in
+// that state and returns what ends it, by the path production uses.
+const HELD_ROWS = [
+  ['mid-turn on a model that cannot be steered', (c) => {
+    c.status = 'turn'; c.acceptsMidTurnSteering = false;
+    return () => { c.status = 'idle'; emitTurnEnd(c.id); };
+  }],
+  ['wakes suspended by a restart drain', () => { instances.suspendWakes(); return () => instances.resumeWakes(); }],
+  ['a renewal under way', (c) => {
+    const renewal = c.transition.openRenewal();
+    return () => { renewal.end(); instances._idleHub.onPromptsUnblocked(c.id); };
+  }],
+  ['no process', (c) => {
+    const { proc } = c; c.proc = null;
+    return () => { c.proc = proc; instances._idleHub.onPromptsUnblocked(c.id); };
+  }],
+  ['the overage lockout', (c) => {
+    c.overageLocked = true;
+    return () => { c.overageLocked = false; instances._idleHub.onPromptsUnblocked(c.id); };
+  }],
+];
+for (const [i, [name, enter]] of HELD_ROWS.entries()) {
+  test(`a program's wake is held through: ${name}`, async () => {
+    const cond = makeFake({ id: `h${i}`, sessionId: `hs${i}` });
+    inject(cond);
+    const leave = enter(cond);
+    await endedRun(cond);
+    // A flush in the middle of the hold must not lose or send it.
+    instances._idleHub.onPromptsUnblocked(cond.id);
+    await quiesceHub(instances._idleHub);
+    assert.equal(cond._promptCalls.length, 0, 'held');
+    assert.equal(instances.isIdleCaller(cond.id), true, 'and still owed');
+    leave();
+    await landed(instances._idleHub, () => cond._promptCalls.length >= 1, cond.id);
+    assert.equal(cond._promptCalls.length, 1, 'sent once');
+    assert.equal(instances.isIdleCaller(cond.id), false);
+    cleanup(cond);
+  });
+}
+
+test('a program\'s wake decided just before the caller stops taking wakes is held, not lost', async () => {
+  const cond = makeFake({ id: 'r2', sessionId: 'rs2' });
+  inject(cond);
+  const sent = instances._idleHub.deliver('r2', 'run-x', { run: { ...REPORT, title: 'job', cancelReason: null } });
+  cond.proc = null;                  // before the send's microtask
+  assert.equal(await sent, 'held');
+  cleanup(cond);
+});
+
+test('a program whose caller left the registry wakes nobody', async () => {
+  const cond = makeFake({ id: 'r3', sessionId: 'rs3' });
+  inject(cond);
+  let finish;
+  instances.backgroundRuns.start({ inst: cond, title: 'job', timeoutMs: 1000, execute: () => new Promise((res) => { finish = res; }) });
+  instances.backgroundRuns.drop('r3');
+  finish(REPORT);
+  await waitFor(() => !instances.backgroundRuns.owes('r3'), { interval: 1 });
+  await quiesceHub(instances._idleHub);
+  assert.equal(cond._promptCalls.length, 0);
+  cleanup(cond);
+});
+
+test('an overage stop keeps the held wake of a program, and does not count it as a lost callback', async () => {
+  const cond = makeFake({ id: 'r4', sessionId: 'rs4', status: 'turn', acceptsMidTurnSteering: false });
+  inject(cond);
+  await endedRun(cond);
+  instances._directOverageStop(cond, { resume: false, resetsAt: null });
+  assert.equal(cond._overageDroppedCallbacks, false);
+  cond.status = 'idle';
+  emitTurnEnd('r4');
+  await landed(instances._idleHub, () => cond._promptCalls.length >= 1, 'r4');
+  assert.equal(cond._promptCalls.length, 1);
+  cleanup(cond);
+});
+
 // ── target side: the stop's own turn_end must not spend the subscription ─────
 
 test('a worker with a steer parked does NOT consume its subscription at that turn_end', async () => {

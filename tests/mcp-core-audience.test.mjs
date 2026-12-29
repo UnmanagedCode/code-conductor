@@ -28,7 +28,7 @@ let gateRefuse = false;
 
 before(async () => {
   const cwd = await mkdtemp('cc-core-aud-');
-  const live = (project, conducted) => ({ project, conducted, mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' } });
+  const live = (project, conducted) => ({ project, conducted, mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' }, transition: { comingBack: false } });
   const sessions = {
     cond1: live('.conduct', false),
     lead1: live('.conduct', true),

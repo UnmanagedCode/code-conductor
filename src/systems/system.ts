@@ -89,6 +89,10 @@ export interface ExecOptions {
   // re-checking `signal.aborted`.
   signal?: AbortSignal;
   killGraceMs?: number;
+  // Called once with the pid of a command that started, before `exec` returns
+  // its promise. Only the in-process runner calls it: a provider's command runs
+  // on another machine, and its pid means nothing here.
+  onSpawn?: (pid: number) => void;
   // 'ignore' hands the command a closed stdin, so an interactive command sees
   // EOF instead of hanging until the timeout.
   //

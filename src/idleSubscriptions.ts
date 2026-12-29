@@ -42,10 +42,17 @@
 // still there when the turn finally ends.
 //
 // Everything sent to a conductor goes through deliver(): the wakes of the five
-// paths, the heartbeat's "did NOT finish", and a session's own message
-// (notifyOwners, behind notify_conductor). A message shares the hold, steer and
-// drop rules and nothing else — it consumes no armed entry, note or human prompt,
-// so whatever wake the sender owed, it still owes.
+// paths, the heartbeat's "did NOT finish", a session's own message
+// (notifyOwners, behind notify_conductor), and the end of a background run_code
+// program. A message shares the hold, steer and drop rules and nothing else — it
+// consumes no armed entry, note or human prompt, so whatever wake the sender
+// owed, it still owes.
+//
+// A background program is no session: its run id stands as the target, it is
+// never armed and has no heartbeat (its time limit bounds it), and its registry
+// (BackgroundRuns.owes, src/codeMode/backgroundRuns.ts) is what says its caller
+// is waiting. Its wake carries the only copy of the result, so it is held in cases
+// where a worker's is not (_runWakeWaits).
 //
 // Cross-instance lookups and event emission go through the owning
 // InstanceManager passed in at construction.
@@ -54,12 +61,13 @@ import { buildRecentMessages } from './mcp/handlers.ts';
 import { flattenPayload } from './toolContent.ts';
 import { humanizeDuration } from './duration.ts';
 import { backgroundJobsNote } from './backgroundJobs.ts';
-import { buildWakeMessage, buildWakeStub, markPlainStub } from '../shared/wakeCallback.ts';
+import { buildRunWake, buildWakeMessage, buildWakeStub, markPlainStub, type RunOutcomeKind } from '../shared/wakeCallback.ts';
 import { askFactsOfEvent } from './awaitingUser.ts';
 import { outsidePromptsNote, type OutsidePrompt } from './promptAuthor.ts';
 import { pluginAuthor } from '../shared/promptOrigin.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';
+import type { RunWake } from './codeMode/backgroundRuns.ts';
 
 // The default heartbeat interval of every armed wake, and the ceiling that
 // `set_idle_timeout` / `idleTimeoutSeconds` accept (see
@@ -158,6 +166,15 @@ interface DeliverOpts {
   // The target's own words (notifyOwners). Set, this is a message and not a wake:
   // it is sent as buildWakeMessage renders it, never folded and never annotated.
   message?: string;
+  // The end of a background run_code program, whose run id is the target. Set,
+  // the wake is buildRunWake's, with the result whatever the caller is doing.
+  run?: RunWake;
+}
+
+function runOutcomeOf({ cancelReason, meta }: RunWake): RunOutcomeKind {
+  if (cancelReason) return cancelReason;
+  if (meta.timedOut) return 'timed-out';
+  return meta.error ? 'failed' : 'finished';
 }
 
 // What became of one deliver(): the recipient has it, it is queued on
@@ -213,8 +230,8 @@ export class IdleSubscriptionHub {
   _pendingDeclines: Map<string, Map<string, string>>;
   // Wakes held back because the RECIPIENT (a conductor) cannot take them now:
   // mid-turn on a model that cannot take an injected message, or waiting on its
-  // own transition (`SessionTransition.deliveryWaits`). Keyed by
-  // callerInstanceId.
+  // own transition (`SessionTransition.deliveryWaits`); a background program's
+  // wake also for the reasons of _runWakeWaits. Keyed by callerInstanceId.
   _deferredWakes: Map<string, Array<{ targetInstanceId: string; opts?: DeliverOpts; note: string | null }>>;
   // Wakes consumed but not yet taken in by the CLI, callerInstanceId → count.
   // deliver() sends on a microtask, after (for a folded stub) an async transcript
@@ -240,7 +257,8 @@ export class IdleSubscriptionHub {
   // armed wake survived into — and by purge.
   _asked: Set<string>;
   // Set by suspend() for the resume-restart drain: while set nothing is
-  // delivered, so no session in the draining process starts a turn. Cleared by
+  // delivered, so no session in the draining process starts a turn; a background
+  // program's wake is held, every other dropped. Cleared by
   // resume() when the restart is aborted.
   _suspended: boolean;
   // Targets whose owners' wakes a hold decision is holding (_holds returned
@@ -286,6 +304,7 @@ export class IdleSubscriptionHub {
   // dropped meanwhile stays dropped; abortDrain's notice carries those waits.
   resume(): void {
     this._suspended = false;
+    for (const callerInstanceId of [...this._deferredWakes.keys()]) this._flushDeferredWakes(callerInstanceId);
   }
 
   // The InstanceManager's `event` feed, without replayed events. Task-lifecycle
@@ -397,8 +416,9 @@ export class IdleSubscriptionHub {
 
   // Is `x` still waiting on work — will something still open a turn on it, or is
   // something it waits on still working? True when a wake is on its way to x
-  // (in flight, or deferred until x's own boundary while x has a process or
-  // `deliveryWaits` — one kept for a dead x opens no turn), or when x is armed
+  // (in flight, or, while x has a process or `deliveryWaits`, deferred until x's
+  // own boundary or owed by a background program — one kept for a dead x opens no
+  // turn), or when x is armed
   // on a live target that is busy, carries a target-side defer, still owes x a wake that is
   // NOT being held (a settle pending, or one that dropped or was refused on a
   // dirty idle window — which the target's next turn end, or, once the target is
@@ -411,7 +431,8 @@ export class IdleSubscriptionHub {
   _waitsOnWork(x: string, seen: Set<string>): boolean {
     if (this._inFlight.has(x)) return true;
     const xi = this.manager.byId.get(x);
-    if (this._deferredWakes.get(x)?.length && (xi?.proc || xi?.transition.deliveryWaits)) return true;
+    if ((this._deferredWakes.get(x)?.length || this.manager.backgroundRuns.owes(x))
+        && (xi?.proc || xi?.transition.deliveryWaits)) return true;
     for (const [t, callers] of this.subscribers) {
       if (seen.has(t) || !callers.has(x)) continue;
       const ti = this.manager.byId.get(t);
@@ -922,6 +943,9 @@ export class IdleSubscriptionHub {
   // REMOVED target still reports honestly through deliver()), but a
   // stopped-and-alive one must not be reported at all: _flushDeferredWakes would
   // deliver it at the recipient's next boundary and restart the burn.
+  //
+  // A background program's wake held for this session is neither cut nor reported
+  // as lost: it waits out the lockout and is then sent.
   severForOverageStop(instanceId: string): string[] {
     if (!instanceId) return [];
     // Every id read BEFORE purge() empties the maps.
@@ -932,8 +956,11 @@ export class IdleSubscriptionHub {
     // gone" line as one that merely lost a worker.
     const lostFrom = [...this.subscribers]
       .filter(([, subs]) => subs.has(instanceId)).map(([target]) => target);
-    if (lostFrom.length || this._deferredWakes.has(instanceId)) lost.add(instanceId);
+    const queued = this._deferredWakes.get(instanceId) ?? [];
+    const runWakes = queued.filter(q => q.opts?.run);
+    if (lostFrom.length || runWakes.length < queued.length) lost.add(instanceId);
     this.purge(instanceId, { release: false });
+    if (runWakes.length) this._deferredWakes.set(instanceId, runWakes);
     for (const [callerInstanceId, queue] of [...this._deferredWakes]) {
       const kept = queue.filter(q => q.targetInstanceId !== instanceId);
       if (kept.length === queue.length) continue;
@@ -974,21 +1001,36 @@ export class IdleSubscriptionHub {
     }
   }
 
+  // Must a background program's wake for this caller wait, where a worker's
+  // would be dropped (a restart drain, a caller with no process) or sent into a
+  // turn that loses it (one a renewal's `/clear` ends, one the overage lockout
+  // stops)? Each reason's end flushes the queue: resume(), a respawn's
+  // `prompts_unblocked`, Instance.openRenewal and flushHeldWakes
+  // (src/instances/overageRouting.ts). False once the caller has left the registry.
+  _runWakeWaits(caller: InstanceLike): boolean {
+    if (this.manager.byId.get(caller.id) !== caller) return false;
+    return this._suspended || !caller.proc || caller.transition.deliveryWaits
+      || caller.transition.renewing || caller.overageLocked;
+  }
+
   // Send one wake to a recipient, hold it (see `_deferredWakes`) or drop it. A
   // caller may ignore the outcome: every failed send is handled here, so the
   // promise does not reject.
   async deliver(callerInstanceId: string, targetInstanceId: string, opts?: DeliverOpts): Promise<DeliverOutcome> {
-    if (this._suspended) return 'dropped';
+    const run = opts?.run;
+    if (this._suspended && !run) return 'dropped';
     // A decline note belongs to the turn-end wake, so a message leaves it there.
     const takeNote = (): string | null => opts?.message === undefined
       ? this._takeDecline(targetInstanceId, callerInstanceId) : null;
     // Resolve the live caller instance directly by instanceId.
     const caller = this.manager.byId.get(callerInstanceId);
-    const waits = caller?.transition.deliveryWaits === true;
+    const mustWait = (c: InstanceLike): boolean => run ? this._runWakeWaits(c) : c.transition.deliveryWaits;
+    const waits = caller != null && mustWait(caller);
     if (!caller || (!caller.proc && !waits)) {
       // Caller gone — drop silently, but consume its note: this wake is the one
       // that note was for, and nothing else will ever read it.
       takeNote();
+      if (run) this.manager.backgroundRuns.close(targetInstanceId);
       return 'dropped';
     }
     // Boundary: the stub names the worker by sessionId and points at
@@ -1026,6 +1068,13 @@ export class IdleSubscriptionHub {
     const fold = opts?.message === undefined && !opts?.timedOut && !opts?.stale && !opts?.interrupted && !opts?.exited
       && caller.status !== 'turn';
     this._inFlight.set(callerInstanceId, (this._inFlight.get(callerInstanceId) ?? 0) + 1);
+    // The run's record goes once its wake is sent or never will be — before
+    // `finally` releases the in-flight count, so the caller counts as waiting
+    // until then and _releaseHeld decides on the final state.
+    const over = (outcome: 'sent' | 'dropped'): DeliverOutcome => {
+      if (run) this.manager.backgroundRuns.close(targetInstanceId);
+      return outcome;
+    };
     const send = async (): Promise<DeliverOutcome> => {
       // Read-and-delete BEFORE any await: the expiry that recorded this note ran
       // synchronously in the dispatch that queued this microtask, and the note
@@ -1034,14 +1083,22 @@ export class IdleSubscriptionHub {
       const note = opts?.note ?? takeNote();
       let parked = false;
       try {
-        if (!caller.proc) return 'dropped';
+        // Asked again, for a caller that changed since the check above.
+        if (run && mustWait(caller)) return hold(null);
+        if (!caller.proc) return over('dropped');
         // The jobs live NOW, at build time — a deferred wake lists what is still
         // running when it finally goes out. A heartbeat carries none: the wake it
         // stands in for will list them.
         const jobsNote = opts?.timedOut ? null : backgroundJobsNote(targetSessionId,
           this.manager.byId.get(targetInstanceId)?.backgroundJobs ?? [], Date.now());
         const outsideNote = outsidePromptsNote(opts?.outsidePrompts ?? []);
-        const stub = opts?.message !== undefined
+        const stub = run
+          ? buildRunWake({
+              runId: targetInstanceId, title: run.title, outcome: runOutcomeOf(run),
+              payloadText: flattenPayload({ runId: targetInstanceId, ...run.meta },
+                [`--- result ---\n${run.result ?? ''}`, `--- logs ---\n${run.logs}`]),
+            })
+          : opts?.message !== undefined
           ? buildWakeMessage({
               targetSessionId, message: opts.message,
               turnOver: this.manager.byId.get(targetInstanceId)?.status !== 'turn',
@@ -1082,19 +1139,19 @@ export class IdleSubscriptionHub {
             ...(opts?.message !== undefined ? { message: true as const } : {}),
           });
         }
-        return 'sent';
+        return over('sent');
       } catch (err) {
         // A caller that has a process, or one on its way, is owed this wake — it
         // is the only report the conductor will get of that worker's turn — so it
         // goes back on the deferred queue, redelivered at the caller's next
         // boundary. Queued BEFORE finally releases the in-flight count, so isCaller never dips.
-        const requeue = !!caller.proc || caller.transition.deliveryWaits;
+        const requeue = !!caller.proc || mustWait(caller);
         if (requeue) hold(note);
         caller._emitUi({
           kind: 'system', subtype: 'stderr',
           data: { line: `idle-callback delivery failed: ${(err as Error).message}${requeue ? ' — the wake will be redelivered' : ''}` },
         });
-        return requeue ? 'held' : 'dropped';
+        return requeue ? 'held' : over('dropped');
       } finally {
         if (!parked) this._endInFlight(callerInstanceId, targetInstanceId);
       }
@@ -1275,10 +1332,12 @@ export class IdleSubscriptionHub {
   // Whether instanceId, as a *caller* (conductor), is still owed a wake: one is
   // ARMED (a heartbeat reports without consuming it), or between its consume and
   // the CLI taking it in (`_inFlight`, `_parked`), or held for it
-  // (`_deferredWakes`). Surfaced as `awaitingWake`: a conductor must not read as
-  // finished while a wake is still to be delivered. A wake kept for a dead
-  // conductor counts too, until it is delivered or purged.
+  // (`_deferredWakes`), or owed by a background program. Surfaced as
+  // `awaitingWake`: a conductor must not read as finished while a wake is still to
+  // be delivered. A wake kept for a dead conductor counts too, until it is
+  // delivered or purged.
   isCaller(instanceId: string): boolean {
+    if (this.manager.backgroundRuns.owes(instanceId)) return true;
     if (this._inFlight.has(instanceId) || this._deferredWakes.get(instanceId)?.length) return true;
     for (const callers of this.subscribers.values()) {
       if (callers.has(instanceId)) return true;

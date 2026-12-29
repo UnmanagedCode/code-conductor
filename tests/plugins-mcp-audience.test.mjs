@@ -47,7 +47,7 @@ before(async () => {
   await new Promise(resolve => child.listen(0, '127.0.0.1', resolve));
 
   cwd = await mkdtemp('cc-aud-');
-  const live = (project, conducted) => ({ project, conducted, mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' } });
+  const live = (project, conducted) => ({ project, conducted, mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' }, transition: { comingBack: false } });
   const sessions = {
     cond1: live('.conduct', false),
     lead1: live('.conduct', true),

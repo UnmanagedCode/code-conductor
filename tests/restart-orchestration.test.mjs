@@ -14,6 +14,7 @@ import { ROOT_LOCK_HANDOVER_ENV } from '../src/rootLock.ts';
 import { EventEmitter } from 'node:events';
 import { resumeManifestPath, clearResumeManifest, readResumeManifest, runningRecordPath, writeRunningRecord } from '../src/resumeManifest.ts';
 import { RESTART_ABORTED_LEAD } from '../shared/injectedTurns.ts';
+import { RESTART_ABORTED_RUNS_TEXT } from '../src/resumeRestart.ts';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 
@@ -73,7 +74,7 @@ function liveInstance(order, { id, status, conducted = false, project = 'p' }) {
   return inst;
 }
 
-function resumeInstances(order, specs, { idleCallers = [] } = {}) {
+function resumeInstances(order, specs, { idleCallers = [], withRuns = [] } = {}) {
   const byId = new Map(specs.map((s) => [s.id, liveInstance(order, s)]));
   // The manager forwards its instances' status events.
   const listeners = new Set();
@@ -84,6 +85,7 @@ function resumeInstances(order, specs, { idleCallers = [] } = {}) {
     off(_ev, fn) { listeners.delete(fn); },
     conductedSubtreeOf: () => [],
     isIdleCaller: (id) => idleCallers.includes(id),
+    backgroundRuns: { owes: (id) => withRuns.includes(id) },
     suspendWakes() { order.push('suspendWakes'); },
     resumeWakes() { order.push('resumeWakes'); },
     refuseCreates() {},
@@ -131,7 +133,7 @@ test('restart', async (t) => {
         { id: 'parked', status: 'idle', project: CONDUCT_PROJECT_NAME },
         { id: 'idle', status: 'idle' },
         { id: 'worker', status: 'turn', conducted: true },
-      ], { idleCallers: ['parked'] });
+      ], { idleCallers: ['parked'], withRuns: ['parked'] });
       await assert.rejects(r.run('restart', { instances }));
       // Invariant: an aborted restart hands the sessions back and the recorder resumes after it.
       assert.deepEqual(r.order.slice(-2), ['resumeWakes', 'recorder.resume']);
@@ -142,6 +144,8 @@ test('restart', async (t) => {
       assert.ok(prompted('busy')[0].startsWith(RESTART_ABORTED_LEAD));
       assert.equal(prompted('parked').length, 1);
       assert.ok(prompted('parked')[0].startsWith(RESTART_ABORTED_LEAD));
+      // Only a session with a background program is told that it still runs.
+      assert.deepEqual(['busy', 'parked'].map((id) => prompted(id)[0].includes(RESTART_ABORTED_RUNS_TEXT)), [false, true]);
       assert.deepEqual(prompted('idle'), []);
       assert.deepEqual(prompted('worker'), []);
     });

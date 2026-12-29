@@ -208,6 +208,18 @@ describe('Projects tree', () => {
     expect(dotOf('sid-job').title).toBe('idle — waiting on a background job');
   });
 
+  it('a live instance waiting on a background program merges onto its disk row, which names the program', async () => {
+    // Invariant: the merge copies the program wait onto the disk row.
+    loadSessions.mockResolvedValue([{ sessionId: 'sid-run', firstPrompt: 'ran a turn', lastActivity: Date.now() - 60_000 }]);
+    seed({
+      projects: [proj('demo', { sessions: { count: 1, archivedCount: 0, handCount: 1, lastActivity: 1 } })],
+      instances: [inst({ sessionId: 'sid-run', project: 'demo', awaitingWake: true, backgroundRuns: [{ runId: 'run-1', title: 'Nightly digest', startedAt: 1, timeoutMs: 60_000, state: 'running' }] })],
+    });
+    renderSidebar();
+    await screen.findByText('ran a turn');
+    expect(dotOf('sid-run').title).toBe('idle — waiting on a program');
+  });
+
   it('a synthetic (new session) row takes the real first prompt once its turn ends; a turn starting refetches nothing', async () => {
     // Invariant: leaving a non-idle status for idle refetches the place's list; entering a turn does not.
     let calls = 0;

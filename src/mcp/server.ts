@@ -16,7 +16,8 @@ import { TEXT_LIMITS, JSON_ECHO_CAP, JSON_LIMITS, limitsFor, type FormatLimits }
 import { createCallStream } from './callStream.ts';
 import { createRunRegistry, type RunOutcome } from '../codeMode/runs.ts';
 import { RUN_TOKEN_HEADER } from '../codeMode/runtimeApi.ts';
-import { RUN_RESULT_BODY_LIMIT_BYTES } from '../codeMode/limits.ts';
+import { RUN_CALLER_RETURN_WAIT_MS, RUN_RESULT_BODY_LIMIT_BYTES } from '../codeMode/limits.ts';
+import { waitFor } from '../waitFor.ts';
 import { describeToolsTool, callSpellingOf } from '../codeMode/describeTools.ts';
 import type { CodeModeCtx, ProgressTiming, RunCodeMember } from '../codeMode/ctx.ts';
 import { toolUseIdOf } from '../toolResultNudges.ts';
@@ -882,23 +883,48 @@ export function buildMcpRouter(
   const restFault = (res: express.Response, status: number, code: string, reason: string) => {
     res.status(status).json({ ok: false, code, reason: capEcho(reason, JSON_ECHO_CAP) });
   };
-  // The alias preamble: format (absent or json only), then the caller.
-  // `run` is set when the request carries a valid run token (a run_code child);
-  // a token that is unknown, spent, or another caller's is refused.
-  function restPreamble(req: express.Request, res: express.Response, sid: string | undefined): { callerId: string | null; callerKind: CallerKind; token: string | null } | null {
+  // The alias serves JSON only (`?format=` absent or json); false once refused.
+  function restFormat(req: express.Request, res: express.Response): boolean {
     const format = resolveFormat(req.query as Record<string, unknown>);
-    if (isUrlFault(format)) { restFault(res, urlFaultStatus(format), format.code, format.reason); return null; }
+    if (isUrlFault(format)) { restFault(res, urlFaultStatus(format), format.code, format.reason); return false; }
     if (format !== 'json') {
       restFault(res, 400, 'FORMAT_INVALID', "the REST alias serves JSON only — drop ?format=text, or use JSON-RPC at /mcp?format=text");
-      return null;
+      return false;
     }
+    return true;
+  }
+  const tokenRefused = (res: express.Response) => {
+    restFault(res, 403, 'RUN_TOKEN_INVALID', 'the run token is unknown, spent, or belongs to another session');
+  };
+
+  // Resolves once no process of the program's session is on its way back, or
+  // after RUN_CALLER_RETURN_WAIT_MS.
+  function callerReturned(sid: string): Promise<void> {
+    const away = () => instances?.anyForSession(sid)?.transition.comingBack === true;
+    return waitFor<void>({
+      initial: () => (away() ? null : { value: undefined }),
+      subscribe: (settle) => {
+        const onSettled = () => { if (!away()) settle(); };
+        instances!.on('transition_settled', onSettled);
+        return () => { instances!.off('transition_settled', onSettled); };
+      },
+      timeoutMs: RUN_CALLER_RETURN_WAIT_MS,
+      onTimeout: () => undefined,
+    });
+  }
+
+  // The alias preamble: format, then the caller. `token` is set when the request
+  // carries a valid run token (a run_code child); a token that is unknown,
+  // spent, or another caller's is refused. A child's request waits out its
+  // session's relaunch, and its token is checked after the wait: the run may have
+  // been stopped meanwhile.
+  async function restPreamble(req: express.Request, res: express.Response, sid: string | undefined): Promise<{ callerId: string | null; callerKind: CallerKind; token: string | null } | null> {
+    if (!restFormat(req, res)) return null;
+    const token = req.get(RUN_TOKEN_HEADER) ?? null;
+    if (token !== null && sid !== undefined && runs.get(token)?.callerId === sid) await callerReturned(sid);
     const callerId = resolveCaller(instances, sid);
     if (isUrlFault(callerId)) { restFault(res, urlFaultStatus(callerId), callerId.code, callerId.reason); return null; }
-    const token = req.get(RUN_TOKEN_HEADER) ?? null;
-    if (token !== null && runs.get(token)?.callerId !== callerId) {
-      restFault(res, 403, 'RUN_TOKEN_INVALID', 'the run token is unknown, spent, or belongs to another session');
-      return null;
-    }
+    if (token !== null && runs.get(token)?.callerId !== callerId) { tokenRefused(res); return null; }
     return { callerId, callerKind: callerKindOf(instances, callerId), token };
   }
 
@@ -909,7 +935,7 @@ export function buildMcpRouter(
       restFault(res, 415, 'CONTENT_TYPE_UNSUPPORTED', 'the REST alias takes a JSON body — send content-type: application/json');
       return;
     }
-    const pre = restPreamble(req, res, sid);
+    const pre = await restPreamble(req, res, sid);
     if (!pre) return;
     if (!name) { restFault(res, 404, 'TOOL_UNKNOWN', 'no tool named — POST /mcp/tools/<name>'); return; }
     const args: unknown = req.body;
@@ -949,7 +975,7 @@ export function buildMcpRouter(
   // GET /mcp[/<sid>]/tools: the JSON registry plus the typed plugin tools this
   // caller sees — every listed tool has an outputSchema.
   async function restListing(req: express.Request, res: express.Response, sid: string | undefined) {
-    const pre = restPreamble(req, res, sid);
+    const pre = await restPreamble(req, res, sid);
     if (!pre) return;
     const { tools } = await composeTools('json', pre.callerKind);
     res.json(tools.map(t => ({
@@ -961,18 +987,20 @@ export function buildMcpRouter(
   }
 
   // The one place a run_code child delivers its outcome (the program's return
-  // value or what it threw). Token-gated; the first delivery wins.
+  // value or what it threw). The first delivery wins. The token and its session
+  // id are all it needs: a program can end while its session has no process.
   async function runResult(req: express.Request, res: express.Response, sid: string | undefined) {
     if (!req.is('application/json')) {
       restFault(res, 415, 'CONTENT_TYPE_UNSUPPORTED', 'the run result is a JSON body — send content-type: application/json');
       return;
     }
-    const pre = restPreamble(req, res, sid);
-    if (!pre) return;
-    if (pre.token === null) { restFault(res, 403, 'RUN_TOKEN_INVALID', `a run result needs the ${RUN_TOKEN_HEADER} header`); return; }
+    if (!restFormat(req, res)) return;
+    const token = req.get(RUN_TOKEN_HEADER);
+    if (!token) { restFault(res, 403, 'RUN_TOKEN_INVALID', `a run result needs the ${RUN_TOKEN_HEADER} header`); return; }
+    if (runs.get(token)?.callerId !== sid) { tokenRefused(res); return; }
     const outcome = parseRunOutcome(req.body);
     if (!outcome) { restFault(res, 400, 'ARGS_INVALID', 'the run result body is not {result, resultKind?, resultChars, truncated, error?}'); return; }
-    const status = runs.deliver(pre.token, outcome);
+    const status = runs.deliver(token, outcome);
     if (status === 'delivered') { restFault(res, 409, 'RUN_RESULT_DELIVERED', 'this run already delivered its result'); return; }
     if (status === 'unknown') { restFault(res, 403, 'RUN_TOKEN_INVALID', 'the run token is unknown or spent'); return; }
     res.status(204).end();
@@ -982,7 +1010,7 @@ export function buildMcpRouter(
   // is, the context its factory gets, and the members' input schemas. Token-gated
   // like /run-result.
   async function runModule(req: express.Request, res: express.Response, sid: string, id: string) {
-    const pre = restPreamble(req, res, sid);
+    const pre = await restPreamble(req, res, sid);
     if (!pre) return;
     if (pre.token === null) { restFault(res, 403, 'RUN_TOKEN_INVALID', `a member lookup needs the ${RUN_TOKEN_HEADER} header`); return; }
     const found = pluginHost?.runCodeModule ? await pluginHost.runCodeModule(id) : { kind: 'unknown' as const, reason: `no plugin '${id}' provides run_code members` };

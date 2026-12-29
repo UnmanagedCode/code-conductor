@@ -24,6 +24,7 @@ import path from 'node:path';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
+import { heldRun, isRunWake } from './backgroundRunCase.mjs';
 import { setOnOverageAction } from '../src/appSettings.ts';
 import { installUsageSeamTripwire, assertUsageSeamInjected, assertUsageSeamsInstalled } from './overageUsageSeam.mjs';
 
@@ -450,4 +451,53 @@ test('G-T8 the auto-resume\'s own fire is NOT guarded', async () => {
   assert.equal(armed.armed, false, 'nor even armed');
   assert.equal(sub(aEvs, 'soft_interrupted').length, 0, 'and no lockout notice was emitted for it');
   await waitFor(() => a.inst.status === 'idle', { timeout: 10000 });
+});
+
+// Invariant: a background program that ends during the lockout starts no turn,
+// and its report is sent once the lockout is over, once.
+test('a background program\'s report waits out the lockout, then arrives once', async () => {
+  await boot('stop-resume');
+  const { inst } = await createInst({}, 'g-run');
+  await warm(inst);
+  const evs = collect(inst);
+  const run = heldRun(instances, inst);
+  const wakes = () => evs.filter((e) => e.kind === 'user_echo' && isRunWake(e.text, run.runId)).length;
+  trip();
+  assert.equal(inst._overageGate().active, true, 'premise: the lockout is live');
+  run.end();
+  await waitFor(() => instances.backgroundRuns.listFor(inst.id)[0]?.state === 'ended');
+  await quiesceHub(instances._idleHub);
+  assert.equal(inst.status, 'idle');
+  assert.equal(evs.some((e) => e.kind === 'turn_start' || e.kind === 'user_echo'), false, 'nothing was sent');
+  assert.equal(instances.isIdleCaller(inst.id), true, 'and the session still reads as waiting');
+
+  instances._clearOverage();
+  await waitFor(() => wakes() >= 1);
+  await quiesceHub(instances._idleHub);
+  assert.equal(wakes(), 1);
+  assert.equal(instances.backgroundRuns.owes(inst.id), false);
+});
+
+// Invariant: a policy that no longer locks sessions releases a held report at
+// once, although the window's reset, which the clear timer waits for, is still ahead.
+test('changing the policy away from stop-resume sends a background program\'s held report at once, once', async () => {
+  await boot('stop-resume');
+  const { inst } = await createInst({}, 'g-run-policy');
+  await warm(inst);
+  const evs = collect(inst);
+  const run = heldRun(instances, inst);
+  const wakes = () => evs.filter((e) => e.kind === 'user_echo' && isRunWake(e.text, run.runId)).length;
+  trip();
+  run.end();
+  await waitFor(() => instances.backgroundRuns.listFor(inst.id)[0]?.state === 'ended');
+  await quiesceHub(instances._idleHub);
+  assert.equal(wakes(), 0, 'premise: the lockout holds the report');
+
+  await setOnOverageAction('stop');
+  instances.syncOveragePolicy();
+  await waitFor(() => wakes() >= 1);
+  await quiesceHub(instances._idleHub);
+  assert.equal(wakes(), 1);
+  assert.equal(instances._overageActive && instances._overageClearTimer != null, true, 'the clear timer is still waiting');
+  assert.equal(instances.backgroundRuns.owes(inst.id), false);
 });

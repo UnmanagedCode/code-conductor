@@ -11,6 +11,8 @@ Two shapes call for a `run_code` program:
 
 A few small, independent reads need no program: make them as parallel tool calls.
 
+A program that will run for minutes takes `background: true`: a foreground call holds your turn, and every message to you waits until it returns.
+
 ```js
 const out = [];
 for (const { name } of (await cc.list_projects()).projects) {

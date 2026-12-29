@@ -59,7 +59,12 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
   inst.on('prompts_unblocked', () => this._idleHub.onPromptsUnblocked(inst.id));
   inst.on('replay_ended', () => this._idleHub.onPromptsUnblocked(inst.id));
   // Read by the restart drain (src/resumeRestart.ts).
-  inst.on('transition_settled', () => this.emit('transition_settled'));
+  inst.on('transition_settled', () => {
+    // A relaunch that ended with no process is the caller's end; its exit was
+    // expected at the time. A renewal can end inside one still under way.
+    if (!inst.proc && !inst.transition.comingBack) this.backgroundRuns.callerEnded(inst.id);
+    this.emit('transition_settled');
+  });
   inst.on('turn_ended', ({ stopReason }: { stopReason?: string }) => {
     if (inst.sessionId) {
       this.emit('turn_ended', { sessionId: inst.sessionId, conducted: inst.conducted, project: inst.project, ...(stopReason !== undefined ? { stopReason } : {}) });
@@ -128,6 +133,8 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
   inst.on('exit_cause', (cause: ExitCause | null) => {
     if (inst.sessionId) this._noteExitCause(inst.sessionId, cause);
     if (cause && !inst.transition.deathExpected) wakeExited(cause);
+    // Commanded or not: a program must not outlive the session it acts for.
+    if (!inst.transition.deathExpected) this.backgroundRuns.callerEnded(inst.id);
     // After the EXITED wake: purging first would let the hub consume it as a finished turn.
     this._sessionRenew.purge(inst.id);
   });
