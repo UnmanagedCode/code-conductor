@@ -1,19 +1,13 @@
-// Normalize Claude Code stream-json events into compact UI events.
-//
-// Each call to handleLine(line) parses one JSON object emitted on stdout and
-// returns an array of UI events (possibly empty). The parser keeps minimal
-// per-instance state so streaming content blocks can be merged across many
-// stream_event chunks before the matching content_block_stop arrives.
-//
-// The emitted events are typed by the UiEvent union in shared/uiEvent.ts.
+// Normalize Claude Code stream-json events into compact UI events (the UiEvent
+// union in shared/uiEvent.ts). The parser keeps minimal per-instance state so a
+// streaming content block can be merged across its stream_event chunks.
 //
 // The CLI's stream-json wire shapes are an UNTYPED external boundary — the
 // envelope/block/delta interfaces below declare only the fields this file
 // reads, loosely (unknown), and each read narrows at the point of use. A
-// non-conforming value fails toward a safe default rather than propagating
-// (recorded as deliberate edge-tightening in the batch commit). The exception
-// is a wire value an event passes through unchecked: its construction asserts
-// the type the event declares.
+// non-conforming value fails toward a safe default rather than propagating. The
+// exception is a wire value an event passes through unchecked: its construction
+// asserts the type the event declares.
 
 import { randomUUID } from 'node:crypto';
 import { planPathFromInput } from './planFile.ts';
@@ -277,27 +271,16 @@ export class Parser {
         const rawId = ev.message?.id;
         this.currentMsgId = typeof rawId === 'string' ? rawId : `msg_${randomUUID()}`;
         this.blocks.clear();
-        // Surface the usage block. Each agent-loop step within a turn
-        // fires its own message_start with cumulative input-side counts
-        // (input_tokens + cache_read + cache_creation), so this is the
-        // signal that lets the context-usage chip update mid-turn rather
-        // than only when the final `result` lands. Skip emission when
-        // there's no usage payload (defensive — keeps DOM tests stable
-        // for fixtures that omit it).
-        //
-        // A zero prompt sum is not a measurement: some substitution
-        // backends' gateways report an all-zero usage block on EVERY
-        // message_start (real numbers only on the final `result`, in the
-        // jsonl, and — on some of them — on this message's
-        // `message_delta.usage`), which latched verbatim renders a false
-        // `ctx 0% · 0/200k` forever. So drop the BLOCK, not the event —
-        // message_start also carries the turn-boundary model reading and
-        // the idle→turn flip for a turn we didn't initiate (see
-        // Instance._emitUi), and suppressing it would strand such turns
-        // at `idle`. `usage: null` is the shape both latches already read
-        // as "no reading". The replay path applies the same floor over
-        // the same three fields (loadPersistedTranscript in
-        // src/transcript.ts).
+        // A zero prompt sum is not a measurement: some substitution backends'
+        // gateways report an all-zero usage block on EVERY message_start, which
+        // latched verbatim renders a false `ctx 0% · 0/200k` for good. So drop
+        // the BLOCK, not the event: message_start also carries the
+        // turn-boundary model reading and is the fallback idle→turn flip for an
+        // unprompted turn whose opener was not seen
+        // (Instance._handleStdoutLine). `usage: null` is what the context
+        // latches (Instance._emitUi, shared/usage.ts) read as "no reading". The
+        // replay path applies the same floor over the same three fields
+        // (loadPersistedTranscript in src/transcript.ts).
         const usage = ev.message?.usage ?? null;
         // An ABSENT usage suppresses the event and leaves the fallback flag
         // untouched: nothing armed it, so there is nothing to disarm, and the
@@ -470,14 +453,10 @@ export class Parser {
         // envelope) is this call's FINAL usage: the only exact source of its
         // output, since the assistant envelope repeats message_start's
         // placeholder. Two events can come off it, in this order:
-        //   - context_usage: only while armed — this message's message_start
-        //     reported an all-zero prompt and this backend puts the real prompt
-        //     size here instead. Its OWN kind rather than a second
-        //     `message_start`, which would feed the delta's cache numbers into
-        //     cross-turn cache-miss bookkeeping (Instance._handleMessageStart).
-        //   - call_usage: whenever `output_tokens` is a number. No blockIdx, so
-        //     it stays quiescence-neutral; Instance stamps the prompt + growth
-        //     and feeds the cache estimate from its input-side fields.
+        //   - context_usage: only while armed. Its OWN kind, because a second
+        //     `message_start` would feed the delta's cache numbers into
+        //     cross-turn cache-miss bookkeeping (Instance._handleStdoutLine).
+        //   - call_usage: no blockIdx, so it stays quiescence-neutral.
         const usage = ev.usage ?? null;
         const out: UiEvent[] = [];
         // Same floor as message_start, for the same reason: a zero renders
@@ -516,30 +495,17 @@ export class Parser {
     const msg = obj.message ?? {};
     const events: UiEvent[] = [];
     // THE single registration point for Skill invocations awaiting their
-    // content injection. Nothing arrives streaming-only: measured over the 11
-    // stdout captures on disk (12,226 lines, 6 model ids), 353 tool_use ids
-    // appeared on both the envelope and the streaming frames, 0 on the
-    // streaming frames alone, and the envelope arrived first in 353/353. So
-    // registering here loses nothing, and registering in the
-    // content_block_stop branch as well would only ever double-register: the
-    // envelope lands first, so the entry is still pending when the stop frame
-    // arrives. (A trimmed live capture of one such turn is committed as
-    // tests/fixtures/scenario-live-skill-load.json.)
+    // content injection. In measured stdout captures no tool_use arrived on the
+    // streaming frames alone, and the envelope always arrived first, so also
+    // registering in the content_block_stop branch would only double-register.
+    // (A trimmed capture: tests/fixtures/scenario-live-skill-load.json.)
     //
-    // Sub-agent tool_uses are deliberately NOT registered. The CLI forwards
-    // sub-agent turns as envelopes tagged with parent_tool_use_id, but no
-    // injection was ever observed to follow one: the ONE captured sub-agent
-    // Skill call — in a capture since deleted, so this rests on n=1 and is no
-    // longer re-derivable — went tool_use -> tool_result -> system with no
-    // injection. No surviving capture contains a sub-agent turn at all, so
-    // there is no corroborating evidence either way. An entry registered here could
-    // therefore never be consumed by its own injection: it would sit at the
-    // head of the queue and steal the next TOP-LEVEL injection instead. Not
-    // registering is the conservative reading — it forgoes folding we have no
-    // evidence is possible rather than risking a mislabel. A sub-agent Skill
-    // still folds on replay, where the persisted jsonl does record the
-    // injection (loadSubAgentTranscript, src/transcript.ts, pinned against a
-    // real fixture in tests/transcript-skill-load.test.mjs).
+    // Sub-agent tool_uses are deliberately NOT registered. No injection has been
+    // observed to follow a sub-agent Skill call (one observation, unconfirmed
+    // either way), so an entry registered here might never be consumed: it would
+    // sit at the head of the queue and steal the next TOP-LEVEL injection. A
+    // sub-agent Skill still folds on replay, where the persisted jsonl records
+    // the injection (tests/transcript-skill-load.test.mjs).
     if (!obj.parent_tool_use_id) {
       for (const raw of Array.isArray(msg.content) ? msg.content : []) {
         if (!raw || typeof raw !== 'object') continue;
@@ -696,16 +662,13 @@ function stampAgentTotals(events: UiEvent[], obj: WireEnvelope): void {
 const IMG_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const ATT_LINE_RE = /^Attached file:\s*`([^`]*?[\\/]\.code-conductor[\\/][^`]+?[\\/]attachments[\\/][^`]+)`\s*$/;
 
-// Sentinel on the orchestrator wind-down steers of every session recorded before
-// the drain and the overage stop became plain aborts. READ-ONLY now — nothing
-// writes it any more, but historical jsonls still carry it, so the VALUE must not
-// change and every recognition site below stays live. The
-// CLI persists the injected prompt to the session jsonl — as a `type:"user"`
-// line live, or a `type:"attachment"` queued_command line when received
-// mid-turn — so this marker lets the live parser, the transcript replay, and the
-// rewind/fork prompt-counter all recognise it. It renders as a
-// `system/soft_interrupted` annotation rather than a user bubble, and never
-// shifts the user-message index.
+// Sentinel on the orchestrator wind-down steers that historical session jsonls
+// carry. READ-ONLY — nothing writes it any more — so the VALUE must not change
+// and every recognition site stays live: the live parser, the transcript replay
+// and the rewind/fork prompt-counter. The CLI persisted such a prompt as a
+// `type:"user"` line, or as a `type:"attachment"` queued_command line when
+// received mid-turn. It renders as a `system/soft_interrupted` annotation rather
+// than a user bubble, and never shifts the user-message index.
 export const SOFT_INTERRUPT_MARKER = '[[cc:soft-interrupt]]';
 
 // True when a user-message `content` (string or block array) or a
@@ -855,32 +818,20 @@ export function consolidateUserContent(contentBlocks: unknown[]): UiEvent[] {
   return out;
 }
 
-// The CLI marks the Skill-content injection (the SKILL.md dumped back as a
-// plain user message right after a Skill tool_use/tool_result) as a
-// CLI-injected rather than user-typed message — but it reuses that same mark
-// for unrelated messages (compaction-continuation summaries, Stop-hook
-// feedback), so the mark alone isn't a reliable "this is skill content"
-// signal. `pendingSkillLoads` is a per-stream/per-file queue of
-// `{toolUseId, skill}` the caller pushes to when it sees a Skill tool_use;
-// this correlates an injection back to its invocation. Shared by the live
-// path (Parser._handleUser) and transcript.ts replay so live vs replay
-// rendering stays identical.
+// The CLI marks the Skill-content injection (the SKILL.md dumped back as a user
+// message after a Skill tool_use) as CLI-injected, but puts the same mark on
+// unrelated messages (compaction-continuation summaries, Stop-hook feedback),
+// so the mark alone does not say "this is skill content". `pendingSkillLoads`, a
+// per-stream/per-file queue of `{toolUseId, skill}` the caller pushes to on a
+// Skill tool_use, correlates an injection back to its invocation
+// (attachSkillLoad, for both the live parser and transcript.ts replay).
 //
-// The two surfaces name the mark differently AND support different
-// correlation strengths — see skillInjectionMarker. Where only FIFO order is
-// available (stdout), a pending entry left over from a Skill invocation whose
-// injection never arrived (the skill errored, or the turn was interrupted)
-// would otherwise sit in the queue indefinitely and could mislabel a later,
-// unrelated injected message. Two bounds close the realistic causes: (1) an
-// erroring tool_result for the pending entry's toolUseId drops it immediately
-// — no injection is coming; (2) a genuine (non-injected) user_echo — a real
-// prompt — clears the whole queue, since the synchronous-ordering guarantee is
-// broken for every still-pending entry once a new real turn begins. This can't
-// close a truly adjacent orphan (no tool_result at all, immediately followed
-// by an unrelated injected message with no intervening real turn) — there's no
-// signal to distinguish that from a real skill load — but that case is a
-// narrow race rather than the unbounded, anywhere-later-in-the-file risk this
-// closes. Replay, which has identity, is not exposed to any of it.
+// Stdout allows only FIFO order (see skillInjectionMarker), where an entry whose
+// injection never arrives could mislabel a later injected message. Two bounds:
+// an erroring tool_result for its toolUseId drops that entry, and a genuine
+// (non-injected) user_echo clears the whole queue. Still open: an orphan with no
+// tool_result, followed by an unrelated injected message with no real turn in
+// between.
 function expireSkillLoads(pendingSkillLoads: PendingSkillLoad[] | null | undefined): void {
   if (pendingSkillLoads) pendingSkillLoads.length = 0;
 }
@@ -892,13 +843,9 @@ function expireSkillLoads(pendingSkillLoads: PendingSkillLoad[] | null | undefin
 //     `isMeta || isVisibleInTranscriptOnly`) and never carries
 //     `sourceToolUseID`, so FIFO order is the only correlation available.
 //   persisted jsonl — `isMeta` / `isVisibleInTranscriptOnly`, and every skill
-//     injection carries `sourceToolUseID`: the id of the Skill tool_use it
-//     belongs to. Exact identity, so the meta lines that are NOT skill
-//     injections (compaction continuations, hook feedback) cannot steal a
-//     pending entry.
-// Deriving both facts here — rather than at each call site — is the point:
-// the replay path testing the stdout field name is what shipped the
-// skill-bubble-only-renders-live bug.
+//     injection carries `sourceToolUseID`: the id of its Skill tool_use. Exact
+//     identity, so other meta lines cannot steal a pending entry.
+// Derive both here: a call site testing one surface's field misses the other.
 function skillInjectionMarker(obj: WireEnvelope): { injected: boolean; sourceToolUseId: string | null; identityOnly: boolean } {
   const persisted = obj?.isMeta === true || obj?.isVisibleInTranscriptOnly === true;
   const streamed = obj?.isSynthetic === true;
@@ -1105,17 +1052,14 @@ export function hasHeadlessChildIn(arr: UiEvent[], start: number, end: number): 
   return groupBoundaryComponents(arr, end).some(c => c.headless && c.right >= start);
 }
 
-// Test-only export: no production caller.
-// Snap a window-start index so no sub-agent child event in [start, end) is
+// Test-only export of the group resolver: production resolves groups through
+// snapStartToQuiescent, which uses the same groupBoundaryComponents while also
+// honoring quiescence.
+// Snaps a window-start index so no sub-agent child event in [start, end) is
 // orphaned: a child whose head is available pulls the start back to that head,
 // a child with no head at or before it pushes the start past THAT CHILD (and
 // the component it merges into) — not past its whole group, whose later
 // children may still have a head above them and stay servable.
-// NOT on the production path — snapshotTail (instances.ts) and
-// pageInstanceEvents (eventArchive.ts) both call snapStartToQuiescent, which
-// resolves the same components itself while also honoring quiescence. This
-// export isolates the group resolver for direct unit testing; keep the two
-// in sync by construction (both go through groupBoundaryComponents).
 export function snapStartToGroupBoundary(arr: UiEvent[], start: number, end: number): number {
   end = Math.max(0, Math.min(end, arr.length));
   start = Math.max(0, Math.min(start, end));
@@ -1129,38 +1073,25 @@ export function snapStartToGroupBoundary(arr: UiEvent[], start: number, end: num
 // first text_delta — there is no text_start) and every outer tool_use seen
 // has received its tool_result. A page/tail sliced at a quiescent index
 // contains only whole outer blocks and complete tool round-trips, so the
-// client's isolated per-chunk renderer never shows a half block. Quiescent
-// points are dense — at least one after every resolved tool round-trip and
-// between blocks of one message — so a boundary snap normally moves a few
-// indices, never a whole turn.
+// client's isolated per-chunk renderer never shows a half block.
 //
 // SECOND CONSUMER: Instance feeds one QuiescenceScan live from _emitUi and
-// fires an armed deferred (⏸) interrupt the moment it reads empty — the same
-// "nothing half-streamed, no tool unreturned" invariant, applied to a cut in
-// time rather than in the array.
+// reads it to decide when an armed deferred (⏸) interrupt fires
+// (_atInterruptBoundary), so a change to the scan also moves that abort.
 //
-// Outer user_echo / turn_end / turn_boundary FORCE-RESET the state: they are always
-// boundaries. Without the reset, a hard-interrupted turn (a tool_use whose
-// tool_result never arrives) would poison every later index forever; the
-// dangling tool renders `· incomplete` via the client's finalize backstop.
-// A running foreground Task is an open tool span, so no quiescent point
-// exists anywhere inside it.
+// Outer user_echo / turn_end / turn_boundary FORCE-RESET the state. Without
+// the reset, a hard-interrupted turn (a tool_use whose tool_result never
+// arrives) would poison every later index forever.
 //
 // SUB-AGENT events (parentToolUseId != null) are deliberately IGNORED by this
 // scan. Async sub-agents interleave their block PARTS with the outer turn's
-// (and each other's), so nested-block wholeness CANNOT come from a linear
-// quiescence scan — it comes from the group-boundary resolver, which moves
-// the cut in EITHER direction. A child whose head is available pulls the
-// start back to that head, so the chunk holds the head plus every group event
-// up to its end and the next-older page ends strictly before the head. A
-// child with NO head at or before it in [0, end) — head evicted from the
-// ring, below the loaded archive, or simply not yet streamed — cannot be
-// rendered, so the cut is pushed PAST that child instead; those events are
-// unreachable by design rather than served orphaned. Either way one group's
-// events — hence every nested block — are never split across chunks. Do
-// NOT extend this state machine to nested blocks: it would destroy quiescent
-// density across every background-task region while adding nothing the group
-// snap already guarantees.
+// (and each other's), so nested-block wholeness cannot come from a linear
+// scan — it comes from the group-boundary resolver, which moves the cut in
+// either direction. A child with no head at or before it in [0, end) is
+// unreachable by design rather than served orphaned. Do NOT extend this state
+// machine to nested blocks: it would destroy quiescent density across every
+// background-task region while adding nothing the group snap already
+// guarantees.
 
 // The `${msgId}:${blockIdx}` half of a block key — the identity the client's
 // renderer also keys blocks by, and what the progression retire below compares.
@@ -1180,61 +1111,41 @@ function namedBlock(ev: UiEvent): string | null {
   return blockOwner(ev);
 }
 
-// TWO DISCHARGE PATHS, and the second one is why this class is not just a
-// close-event bookkeeper:
+// TWO DISCHARGE PATHS:
 //
 //   1. a block's own close event (text_end / thinking_end / tool_use), plus the
-//      outer user_echo / turn_end force-reset;
+//      turn-boundary force-reset;
 //   2. PROGRESSION — the appearance of a DIFFERENT `${msgId}:${blockIdx}` key
 //      retires every open block that is not that key.
 //
-// Path 2 exists because path 1 is withholdable. A substitution backend's
-// gateway can frame a stream so a close never arrives at all — a
-// `content_block_start` with no `content_block.type` (the block then opens on
-// its first text_delta), or a `type` of `"output_text"`: either way
-// content_block_stop falls through every branch above and emits nothing, so
-// the block stays open for the rest of the turn. With only path 1 that latches
-// the live consumer's armed interrupt forever and the turn runs to completion
-// silently. Path 2 retires such a block one block late, which is the renderer's
-// own keying — a new key means the previous block is no longer streaming.
+// Path 2 exists because a close can be withheld. A substitution backend's
+// gateway can send a `content_block_start` with no `content_block.type` (the
+// block then opens on its first text_delta) or with `"output_text"`, and
+// content_block_stop emits nothing for either. With only path 1 that latches
+// the live consumer's armed interrupt and the turn runs to completion silently.
+// Path 2 retires such a block one block late.
 //
-// PATH 2 MARKS, IT DOES NOT DELETE — and that is a statement about what a
-// never-closed block IS, not a compatibility shim. Such a block is UNFINISHED,
-// permanently: no close is coming, so it can never be rendered whole. A
-// consumer that must show whole blocks (paging) is therefore right to keep
-// counting it — a cut placed after it would end the preceding page ON a
-// dangling block, which is the exact thing the snap exists to prevent. So a
-// retired block stays in `openBlocks`, `empty` keeps its original meaning, and
-// paging's quiescent cut indices are identical BY CONSTRUCTION on every stream.
-// (Deleting instead is not a free simplification: it hands paging extra cuts
-// wherever a stale block is followed by one that closes normally — measured,
-// old [0,1,2] vs [0,1,2,6] on such an array. Do not "clean this up".)
-// What path 2 actually publishes is `boundarySeq`, which is all the abort needs.
+// PATH 2 MARKS, IT DOES NOT DELETE. A never-closed block is UNFINISHED, so a
+// paging cut after it would end the preceding page on a dangling block. It
+// therefore stays in `openBlocks`, `empty` keeps its meaning, and paging's
+// quiescent cut indices are identical by construction on every stream. Do not
+// "clean this up" into a delete: that hands paging extra cuts wherever a stale
+// block is followed by one that closes normally. What path 2 publishes is
+// `boundarySeq`, which only the live abort needs: paging asks "is state empty
+// AT index i", the abort "has a boundary been crossed SINCE I ARMED".
 //
 // THE GUARD IS LOAD-BEARING: the retire reads ONLY events that carry BOTH a
-// msgId and a numeric blockIdx. An event that names no block — `system`,
-// `tool_result`, a bare `assistant_message` — must retire nothing. A candidate
-// that read progression from any event fired at index 35 of
-// tests/fixtures/trace-quiescent-boundary.jsonl while Bash `3iXWNctP` ran until
-// index 47. Removing the guard is how this regresses.
+// msgId and a numeric blockIdx. An event that names no block (`system`,
+// `tool_result`) must retire nothing.
 //
 // TOOL SPANS ARE STRICT AND STAY STRICT: `pendingTools` is discharged only by a
-// matching `tool_result` or a turn boundary — never by progression. Measured on
-// 68,431 real outer tool spans across the identity backend and six substitution
-// backends: a msgId change with a span open occurs 85 times, and all 85 spans
-// are dangling (0 late-resolving), so progression would buy nothing while
-// risking the one failure that discards live work. The renamed-tool-id class it
-// would have covered is unattested — 0 orphan `tool_result` ids in that corpus —
-// and routes to the caller-side deadline backstop instead. If it is ever seen in
-// the wild, re-run the orphan-`tool_result` scan rather than re-deriving this.
-//
-// THE TWO CONSUMERS ASK DIFFERENT QUESTIONS, which is why only one of them
-// needs `boundarySeq`. Paging asks "is state empty AT index i", evaluated
-// BEFORE applying event i — and the retiring event is the same event that opens
-// the next block, so no new empty index appears and quiescent cut indices are
-// bit-identical with and without path 2 (measured on both a well-formed and a
-// never-closed-block array). The live abort asks "has a boundary been crossed
-// SINCE I ARMED", which no empty-state reading can answer — hence the counter.
+// matching `tool_result` or a turn boundary — never by progression. In the
+// outer tool spans measured, on the identity and substitution backends, every
+// msgId change with a span open was on a dangling span, so progression would
+// buy nothing while risking the one failure that discards live work. A renamed
+// tool id is unattested (no orphan `tool_result` ids in that measurement) and
+// is left to the caller-side deadline backstop; if one is ever seen, re-run the
+// orphan-`tool_result` scan.
 // One open block: which `${msgId}:${blockIdx}` owns it, and whether it has
 // already been counted as retired by path 2 (`stale`) — a stale block is still
 // unfinished for `empty`'s purposes, but must not be counted a second time.

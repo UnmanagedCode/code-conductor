@@ -1,14 +1,10 @@
 // Persistent app-level settings, stored at `<orchStoreRoot()>/settings.json`
-// (the workspace-wide central store). Currently holds the active transcribe
-// model; structured as a namespaced object so future settings groups slot in
-// without a schema migration.
+// (the workspace-wide central store) as a cached src/jsonDocument.ts document,
+// whose header says what a damaged or unreadable file does.
 //
-// The file is a cached src/jsonDocument.ts document: reads are synchronous from
-// memory, saves run one at a time, a damaged file is moved aside and reads as
-// defaults, and an unreadable one refuses every save. A setter reads whatever
-// it decides on inside its updateSettings() change, so it never decides on a
-// document another save is about to replace; anything slow (a system probe)
-// runs outside it.
+// A setter reads whatever it decides on inside its updateSettings() change, so
+// it never decides on a document another save is about to replace; anything
+// slow (a system probe) runs outside it.
 
 import path from 'node:path';
 import { orchStoreRoot, projectsBySystem } from './projects.ts';
@@ -316,15 +312,12 @@ export async function setDefaultSpawnTier(tier: unknown): Promise<TierName> {
 
 // ── Backend registry ─────────────────────────────────────────────────────
 // Models group: the user-manageable backend registry, persisted as
-// `models.backends: [{ id, label, template, env:[{key,value}] }]`. A backend is
-// a launch recipe — see MANAGED_BACKENDS in modelVersions.ts for the record
-// contract and `resolveBackendLaunch` in claudeLauncher.ts for the one place
-// `template` is consumed.
+// `models.backends: [{ id, label, template, env:[{key,value}] }]`. The record
+// contract is on MANAGED_BACKENDS in modelVersions.ts; `resolveBackendLaunch` in
+// claudeLauncher.ts is the one place `template` is consumed.
 //
-// Managed rows are fully CODE-authoritative: id/label/template/env/managed all
-// come from MANAGED_BACKENDS — nothing on a managed row is read from the store.
-// So the built-in `ollama` template can't drift, `claude` always exists, and a
-// fresh install (no settings.json) still has both rows.
+// Managed rows are fully CODE-authoritative: every field comes from
+// MANAGED_BACKENDS and nothing on a managed row is read from the store.
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function parseEnv(list: unknown): Array<{ key: string; value: string }> {
@@ -526,14 +519,9 @@ export async function removeBackend(id: string): Promise<boolean> {
 
 // ── System registry ──────────────────────────────────────────────────────
 // Systems group: the user-manageable registry of execution environments a
-// project's tree can live on, persisted as `systems.registry: [{id, label}]`.
-// A row is REGISTRATION ONLY — it declares that a system exists and what to
-// call it. Nothing here connects to one.
-//
-// Same managed-row contract as the backend registry above: `local` is fully
-// CODE-authoritative (id + label from MANAGED_SYSTEMS), never persisted to the
-// store, never editable and never removable — so a fresh install with no
-// settings.json still has the system every project resolves to.
+// project's tree can live on, persisted as `systems.registry`. The managed
+// `local` row comes from MANAGED_SYSTEMS (systems/registry.ts) and is never
+// persisted.
 
 // A stored `launch` is argv. A hand-edited row holding anything else has no
 // provider command at all — reading a malformed one as a command would spawn
@@ -1101,23 +1089,16 @@ export async function setRoleBinding(role: string, binding: BackendBinding | Tie
   });
 }
 
-// Resolve a role to a concrete {backend, model}. Takes the effective binding (a
-// valid user override wins, else manifest/stored/default — see
-// effectiveRoleBinding) and resolves it: a tier binding delegates to
-// getTierBackend (so a role→tier→dead-custom chain still reverts correctly); a
-// concrete binding is returned directly. Never throws — an unknown role or a
-// disabled plugin's role falls back through effectiveRoleBinding to the default
-// spawn tier.
+// Resolve a role to a concrete {backend, model} from effectiveRoleBinding. A tier
+// binding goes through getTierBackend, so a role→tier→dead-binding chain still
+// reverts. Never throws: an unknown role, or a disabled plugin's, falls back to
+// the default spawn tier.
 //
-// The dead-Claude re-guard below protects the plugin MANIFEST claude binding
-// path: a manifest binding is validated at plugin load, but the model catalog
-// can move on (a Claude version retired) before this resolve, and unlike stored
-// bindings (getRoleBinding reverts) or valid overrides (isValidRoleBinding
-// gates) the manifest binding is NOT re-validated by effectiveRoleBinding.
-// Guarding here keeps a retired plugin claude id from spawning — it reverts to
-// the default spawn tier's backend instead. (A plugin manifest can only bind
-// the `claude` backend; tier bindings and valid non-manifest bindings never trip
-// the guard.)
+// The Claude re-guard below is for a plugin MANIFEST binding: it is validated at
+// plugin load and, unlike stored bindings and user overrides, not again by
+// effectiveRoleBinding, so a Claude version retired since then would spawn a
+// dead id. It reverts to the default spawn tier's backend. (A manifest can bind
+// only the `claude` backend concretely.)
 export function resolveRoleBackend(role: string): BackendBinding {
   const b = effectiveRoleBinding(role);
   if ('kind' in b) return getTierBackend(b.tier);
@@ -1128,16 +1109,10 @@ export function resolveRoleBackend(role: string): BackendBinding {
 }
 
 // ── Default effort ───────────────────────────────────────────────────────
-// A SECOND axis on the same rows the bindings above live on: `models.tierEffort`
-// ({tier: level}) and `models.roleEffort` ({role: 'inherit'|level}). It answers
-// "how hard does a spawn on this tier/role think" — never "which model", which
-// stays entirely with the bindings. Same read-time contract as the bindings: an
-// invalid stored value reverts to the default on read, no migration-on-read.
-//
-// A ROLE stores `inherit` by default — follow the tier it is bound to — mirroring
-// resolveRoleBackend's delegation of a tier reference to getTierBackend, so a role
-// has one inheritance story for both axes. A tier has nothing to inherit from, so
-// `inherit` is never a valid tier value.
+// `models.tierEffort` and `models.roleEffort`: a SECOND axis on the rows the
+// bindings above live on, saying how hard a spawn thinks and never which model
+// (docs/models.md → Default effort). An invalid stored value reads as the
+// default, with no migration-on-read.
 
 export function getTierEffort(tier: TierName): EffortLevel {
   const s = loadSync();
@@ -1195,34 +1170,15 @@ export function resolveRoleEffort(role: string): EffortLevel {
   return isKnownEffort(stored) ? stored as EffortLevel : inheritedRoleEffort(role);
 }
 
-// THE resolution point for spawn effort — the whole precedence chain, in one
-// place (what resolveBackendLaunch is for backend templates). Every spawn path
-// routes through InstanceManager._doCreate, which calls exactly this.
+// THE resolution point for spawn effort (what resolveBackendLaunch is for
+// backend templates). Precedence: an explicit `effort`, else the `role`, else the
+// `tier` the spawn resolved its model through, else DEFAULT_EFFORT. An invalid
+// explicit value throws. Keep `role` above `tier`: spawnRequest.ts picks the
+// model's row in that order, and both axes must come from one row. An unknown
+// tier or role name falls THROUGH rather than refusing, since only the effort
+// level is at stake.
 //
-//   1. an explicit `effort` from the caller (MCP spawn_instance, the spawn
-//      dialog's Advanced options, the REST body) — validated HERE so an invalid
-//      explicit value throws rather than silently decaying into a default;
-//   2. the `role` the spawn resolved its model through, if any;
-//   3. the `tier` the spawn resolved its model through, if any;
-//   4. DEFAULT_EFFORT.
-//
-// Role before tier: the two are mutually exclusive in practice (a spawn resolves
-// its model through one or the other — see mcp/handlers.ts spawnInstance), but
-// the order is fixed so a caller that passes both gets the more specific one.
-//
-// An unknown tier/role name falls THROUGH to the next step rather than refusing.
-// Unlike a missing backend (which would bill a real `claude` run against a foreign
-// model id — see getTierBackend's callers) the only thing at stake here is which
-// effort level a spawn runs at, so a refusal would be the harsher error.
-//
-// Paths with no tier/role at hand land on step 4 and keep today's behaviour: a
-// resume recovers its model from the jsonl/session store, not from a binding, so there is
-// no row to inherit an effort from. That is the sidebar one-click resume
-// and spawn_instance({resume}). Two other relaunch paths never reach
-// step 4 at all: the restart manifest passes the recorded `effort` explicitly (step
-// 1, so a session returns at the level it was running at), and Instance.launch({resume})
-// — POST /instances/:id/respawn, crash-respawn, rewind, prune — reuses the live `this.effort`
-// without re-entering _doCreate. Table of all of them: docs/models.md#default-effort.
+// What each resume and relaunch path gets: docs/models.md → Default effort.
 export function resolveSpawnEffort(input: { effort?: unknown; tier?: unknown; role?: unknown } = {}): EffortLevel {
   const { effort, tier, role } = input;
   // Only `undefined`/`null` mean "the caller didn't ask" (an absent JSON field, an
@@ -1381,17 +1337,15 @@ export async function removeCustomRole(role: string): Promise<boolean> {
   });
 }
 
-// Models group: conductor compact window override. When enabled, sets
-// CLAUDE_CODE_AUTO_COMPACT_WINDOW on the child process env for conductor
-// (MCP-spawned) sessions so Claude compacts as if the window were this size.
-// Value is stored in k-tokens (e.g. 200 = 200k); the env var receives raw
-// tokens (value * 1000). Seeded from the orchestrator's own env if set.
-// Off by default — strictly opt-in.
-// COMPACT_K_MIN matches the Claude Code CLI's CLAUDE_CODE_AUTO_COMPACT_WINDOW floor (Math.max(100000, effective)) — a lower minimum here would be a silent no-op once it reaches the CLI.
-// Clamped on write only (setConductorCompactWindow), matching this file's other
-// clamped settings (e.g. setOverageThreshold) — a pre-existing persisted value
-// below the floor is normalized once via migrations/0023-clamp-compact-window-floor.mjs,
-// not re-clamped on every read.
+// Models group: conductor compact window override. When enabled, a conductor
+// session launches with CLAUDE_CODE_AUTO_COMPACT_WINDOW set, so Claude compacts
+// as if the window were this size. Stored in k-tokens (200 = 200k). With nothing
+// stored, the orchestrator's own CLAUDE_CODE_AUTO_COMPACT_WINDOW seeds the value
+// and turns the override on.
+// COMPACT_K_MIN matches the Claude Code CLI's floor for that variable (Math.max(100000, effective)) — a lower minimum here would be a silent no-op once it reaches the CLI.
+// Clamped on write only (setConductorCompactWindow): a persisted value below the
+// floor is normalized once by migrations/0023-clamp-compact-window-floor.mjs,
+// not on every read.
 const COMPACT_K_MIN  = 100;
 const COMPACT_K_MAX  = 1000;
 const COMPACT_K_STEP = 10;
@@ -1484,16 +1438,12 @@ export async function setLandingRenewNudge(on: boolean): Promise<boolean> {
   return on;
 }
 
-// Models group: optional UTILIZATION-based overage stop threshold — the single
-// unified knob shared by BOTH trigger sources. When enabled, the overage auto-stop
-// fires once a rate-limit window's live `utilization` crosses this percentage —
-// before paid overage credits are reached. It is read by the stream-event path
-// (instances.ts `_isOverageTrip`, where it only fires near Anthropic's own ~90%
-// reporting) AND by the server-side usage poller (usageOverageMonitor.ts), which is
-// what makes LOW thresholds actionable. Utilization-based, NOT tied to Anthropic's
-// paid-overage flag — that hard `isUsingOverage` trip is always-on and independent.
-// Value is an integer percent, clamped to [10,99] (floor lowered from 50 so
-// conserve-early targets like 25% are settable). Off by default — strictly opt-in.
+// Models group: the optional UTILIZATION-based overage stop threshold, one
+// setting shared by both trigger sources: the stream `rate_limit_event`
+// (`_isOverageTrip` in instances.ts) and the usage poller
+// (usageOverageMonitor.ts), which is what makes LOW thresholds actionable. The
+// hard `isUsingOverage` trip is independent of it. An integer percent; off by
+// default.
 const OVERAGE_PCT_MIN     = 10;
 const OVERAGE_PCT_MAX     = 99;
 const OVERAGE_PCT_DEFAULT = 85;
