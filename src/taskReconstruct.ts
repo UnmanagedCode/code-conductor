@@ -7,14 +7,8 @@
 // create), or the completion edge (`wasVisible && !isVisible()`) here, change it
 // there too, and vice-versa.
 //
-// Used by:
-//   - src/instances.ts  → Instance.reconstructActiveTasks() (snapshot seed)
-//   - src/wsHub.ts       → snapshot frame `tasksAtTailStart`
-//   - src/eventArchive.ts → inject synthetic `task_completion` into paged history
-//
 // task_completion is never a real wire event — it is derived here (and, for the
-// live/tail path, synthesized client-side in wsRouter.js). Callers assemble it
-// into the events they deliver.
+// live/tail path, synthesized client-side).
 
 import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';
 

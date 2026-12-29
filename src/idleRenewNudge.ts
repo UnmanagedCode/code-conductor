@@ -1,8 +1,7 @@
 // Idle-renewal nudge: once per idle stretch, shortly before a top-level
 // conductor's prompt cache expires, inject one turn asking it whether to
 // `renew_session` while the cache is still warm (the text and its marker:
-// shared/idleRenewNudge.ts). Opt-in, from Settings → Models
-// (getConductorIdleNudge in src/appSettings.ts).
+// shared/idleRenewNudge.ts).
 //
 // A STRETCH starts at a real turn's end. A nudge-chain turn (the nudge, and the
 // `/clear` + reseed of a renewal it caused — Instance `_turnNudgeChain`) never
@@ -10,11 +9,9 @@
 // the next real turn ends.
 //
 // Firing is a single shared WALL-CLOCK sweep, not a long setTimeout per
-// session, for the reason src/overageResume.ts gives: a monotonic timer does
-// not advance while the device sleeps. A stretch whose cache is already cold
-// when the sweep sees it (device sleep, a late enable, a lowered threshold) is
-// spent without a send. In-memory only: every session cc resumes after a
-// restart is a new Instance with no entry, so a restart never bursts nudges.
+// session: a monotonic timer does not advance while the device sleeps.
+// In-memory only: every session cc resumes after a restart is a new Instance
+// with no entry, so a restart never bursts nudges.
 
 import { isTopLevelConductor } from '../shared/conductors.ts';
 import { buildIdleRenewNudge, PROMPT_CACHE_TTL_MINUTES } from '../shared/idleRenewNudge.ts';

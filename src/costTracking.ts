@@ -88,11 +88,6 @@ function appendCostRow(inst: InstanceLike, ev: UiEventOf<'turn_end'>, parentSess
   // summing it would double-count.) Mirrors the client UsageTracker guard in
   // shared/usage.ts. The conditional spread keeps the fields in-position so
   // rows serialize in one key order.
-  //
-  // A non-Claude turn whose calls reported no cache read carries the cache
-  // estimate's re-split of its input (src/cacheEstimate.ts): input_tokens and
-  // cache_read_tokens take it, their sum still equals the reported input, and
-  // the row is flagged `cache_estimated`. Claude rows never read it.
   const rawEstimate = inst.backend !== CLAUDE_BACKEND_ID ? ev.cacheEstimate ?? null : null;
   const estInput = numOrNull(rawEstimate?.inputTokens);
   const estRead = numOrNull(rawEstimate?.cacheReadTokens);

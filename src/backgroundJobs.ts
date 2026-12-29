@@ -5,12 +5,11 @@
 // input to overage routing's in-control test (`_routeOverageStop`) — never a
 // hold on the wake itself.
 //
-// The single source is the CLI's `system/background_tasks_changed` frame: a
-// level-triggered snapshot of EVERY live background task, emitted whenever the
-// set changes (start, exit, TaskStop, stdin-EOF shutdown, a subagent's own
-// background Bash). The one gap is the CLI process dying without a frame, which
-// Instance closes by clearing on exit and on (re)spawn. Wire shapes and the
-// lifecycle table: docs/protocol/ws-events.md → "Background Bash jobs".
+// The single source is the CLI's `system/background_tasks_changed` frame, a
+// level-triggered snapshot of EVERY live background task. The CLI process can
+// die without sending one, so Instance clears the jobs on exit and on (re)spawn.
+// Wire shapes and the lifecycle table: docs/protocol/ws-events.md →
+// "Background Bash jobs".
 
 import { trunc } from './textRender.ts';
 import { humanizeDuration } from './duration.ts';

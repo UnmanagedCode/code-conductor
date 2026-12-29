@@ -1,17 +1,12 @@
 // Workspace conventions — the "applies to every project" sections, composed
 // alongside the always-on core into one text with no destination of its own.
 //
-// CORE (conventions/workspace/core.md) is always present. The built-in
-// conventions (SEED_CONVENTIONS; bodies in conventions/workspace/<slug>.md) and
-// any user-defined custom conventions are toggled via a single GLOBAL selection
-// — installation-wide by design, so it can never drift per project — persisted
-// at <orchStoreRoot>/conventions/workspace.json as { disabled: [...], rules: [...] }.
+// The core is always present; the other conventions, built-in and custom, are
+// toggled by a single GLOBAL selection — installation-wide by design, so it can
+// never drift per project.
 //
-// Delivery is per destination, and every destination is app-owned + fully
-// overwritten: src/projectClaudeMd.ts folds this text into each project's
-// in-tree CONVENTIONS.md (on boot and after every workspace-settings change),
-// and src/conduct.ts prepends it to the conductor role doc it materializes into
-// `.conduct/CONVENTIONS.md` before every conductor spawn.
+// Every destination of the text is app-owned and fully overwritten
+// (src/projectClaudeMd.ts, src/conduct.ts).
 
 import path from 'node:path';
 import { orchStoreRoot } from './projects.ts';
