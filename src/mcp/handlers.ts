@@ -260,16 +260,15 @@ export async function listProjects(_args: McpArgs, { instances }: McpCtx) {
   return dualResult({ projects: enriched }, () => textResult(renderProjects(enriched)));
 }
 
-// Live-row order within a list_sessions group. Map insertion order (what list() hands back) is
-// creation order of the in-process Instance objects — deterministic between two
-// calls, but incidental: it interleaves projects, and boot-restore reshuffles it.
-// This groups a project's workers together, and within a project puts a
-// worktree's workers together in spawn order — so an implementer and the
-// reviewer spawned after it on the same branch read as adjacent rows. createdAt
-// never mutates, so `[n]` numbering is stable across calls unless the fleet
-// actually changed; sessionId is the final tiebreak that makes the order total.
-// Workers with no worktree sort ahead of a project's worktree workers ('' < any
-// name), which also lands the conductor's own `.conduct` row at [1].
+// Live-row order within a list_sessions group. Map insertion order (what list()
+// hands back) is creation order of the in-process Instance objects —
+// deterministic but incidental: it interleaves projects, and boot-restore
+// reshuffles it. This keeps a project's workers together and, within it, a
+// worktree's in spawn order, so an implementer and the reviewer spawned after it
+// on the same branch read as adjacent rows. createdAt never mutates, so `[n]`
+// numbering is stable across calls unless the fleet changed; sessionId is the
+// final tiebreak that makes the order total. No-worktree workers sort ahead of a
+// project's worktree workers ('' < any name).
 export function compareInstanceRows(a: Record<string, unknown>, b: Record<string, unknown>): number {
   const s = (v: unknown) => (typeof v === 'string' ? v : '');
   const wt = (v: unknown) => (v && typeof v === 'object' ? s((v as Record<string, unknown>).worktreeName) : '');
@@ -309,15 +308,11 @@ async function sessionCwdsFor(p: { name: string; path: string; degraded?: string
 }
 
 // Branch + divergence for a group header, so a reader can judge whether
-// resuming a session lands somewhere useful without a second list_worktrees
-// call. Best-effort: a non-repo or a detached HEAD renders as — rather than
-// failing the listing.
-//
-// ahead/behind is a WORKTREE fact here — commits vs the base branch it will
-// merge back into, which is what decides whether resuming into it is useful. A
-// main checkout gets its branch only: its equivalent number would be vs the
-// remote upstream, a different question that renders `? ?` on every project
-// without one.
+// resuming a session there is useful without a second list_worktrees call.
+// Best-effort: a non-repo or a detached HEAD yields a null branch rather than
+// failing the listing. ahead/behind is a WORKTREE fact here (vs the base branch
+// it will merge back into); a main checkout gets its branch only (why:
+// groupDivergence, src/mcp/readRenderers.ts).
 async function groupGit(system: System, dir: string, meta: WorktreeMeta | null) {
   if (meta) return { branch: meta.branch ?? null, mergeStatus: await getWorktreeMergeStatus(system, meta).catch(() => null) };
   const headRef = await runGit(system, dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null);
@@ -445,14 +440,11 @@ export async function listSessions(args: McpArgs, { instances, playbookGate }: M
 
 // ---------- playbooks: the read / introspection surface ----------
 //
-// Playbook definitions are the authority on what the graph IS; the event log's
-// projection is the authority on where workers ARE. The read tools here and
-// list_playbooks (listPlaybooks, src/playbooks.ts) expose both without ever
-// restating the graph in prose somewhere else.
-//
-// Every one of them is read-only in the strong sense: a fresh install with no
-// event log answers with empty state and creates no file (see
-// PlaybookGate.readProjection).
+// Definitions are the authority on what the graph IS, the event log's projection
+// on where workers ARE. The read tools here and list_playbooks (listPlaybooks,
+// src/playbooks.ts) expose both; never restate the graph in prose elsewhere.
+// None of them creates a file: with no event log they answer with empty state
+// (see PlaybookGate.readProjection).
 
 export async function describePlaybook({ id }: { id: string }) {
   const { playbooks } = await loadPlaybooks();
@@ -594,26 +586,17 @@ export async function listWorktrees({ project }: { project: string }) {
 }
 
 // One session's row, keyed on the orchestrator handle, with the owning project
-// + worktree folded into it. Built from existing functions rather than a new
-// resolver — deliberately NOT getInstOrDisk,
-// which is tuned for a session's bytes and answers with a backing id this
-// surface must not emit.
+// + worktree folded into it. Deliberately NOT getInstOrDisk, which is tuned for
+// a session's bytes and answers with a backing id this surface must not emit.
 //
-// HANDLE-ONLY, AND ENFORCED. The conductor must never see or use a ~/.claude
+// HANDLE-ONLY, AND ENFORCED: the conductor must never see or use a ~/.claude
 // session UUID, so a backing/segment id is refused rather than resolved. The
-// test is `publicIdFor(input) !== input` and is NEVER a length or shape test: a
-// session with no lineage row has public id == backing id (docs/protocol/mcp.md →
-// Public vs backing id, the store's base case), so a full 36-char UUID may be
-// the only handle that session has. publicIdFor is exact for all three cases —
-// a known segment maps to its owner (refuse), a known public id maps to itself
-// (accept), an unknown id comes back unchanged (accept, the row-less base case).
-//
-// The refusal CANNOT fire for a session still in `byId`: the dispatch
-// chokepoint (src/mcp/server.ts) treats an exact match on any backing segment
-// of an in-memory instance as a hit and rewrites it to that session's public id
-// before this handler runs. That is expected — do not try to defeat the
-// chokepoint. It fires for a segment id whose session is not in memory, i.e.
-// the archived/retired rows that still surface raw backing ids.
+// test is `publicIdFor(input) !== input`, NEVER a length or shape test: a session
+// with no lineage row has public id == backing id, so a full UUID may be its only
+// handle. The refusal cannot fire for a session still in `byId`, because the
+// dispatch chokepoint (src/mcp/server.ts) first rewrites any of its backing ids
+// to the public id; do not try to defeat that. Full contract:
+// docs/protocol/mcp.md → Public vs backing id.
 export async function describeSession({ sessionId }: { sessionId?: string }, { instances, playbookGate }: McpCtx) {
   if (typeof sessionId !== 'string' || !sessionId) {
     throw new Error('sessionId required');
@@ -1026,10 +1009,7 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
 
 // Remap a getInst-style soft refusal about the FORWARD SOURCE session into its
 // FORWARD_-prefixed sibling, carrying `forwardSessionId` and deliberately no
-// `sessionId`: distinct codes + a distinct field make a
-// two-session send_prompt refusal self-documenting about which side to fix,
-// which reusing SESSION_NOT_LIVE/SESSION_UNKNOWN with an extra field could not
-// do if the target and source ids happen to share a prefix.
+// `sessionId` (why: SoftRefusal, src/mcp/sessionLookup.ts).
 //
 // FORWARD_SESSION_NOT_LIVE fires only when the source's transcript cannot be
 // reached — e.g. an orphaned transcript whose owning worktree is no longer
@@ -1171,23 +1151,19 @@ export async function notifyConductor({ message }: { message: string }, { instan
   return 'code' in r ? { ok: false, code: r.code, sessionId: callerId, reason: r.reason } : r;
 }
 
-// TWO FORMS, one tool.
+// TWO FORMS, one tool (docs/protocol/mcp.md → Session renewal).
 //
-// Bare (`{summary}`) — renew the CALLING session: capture a self-authored handoff
-// summary, then code-conductor drives a server-side `/clear`
-// on the caller — rotating its context in place (SAME process and SAME public
-// sessionId; only the CLI's internal backing id moves) — and seeds the cleared
-// session with the summary (plus a server-generated mechanical state block, built
-// at reseed time) as its first user turn. Caller identity comes from the MCP URL's
-// /mcp/<sessionId> path, so this only works for a code-conductor-managed session.
-// The `/clear` is not fired now, so this tool call's turn completes normally
-// first; src/sessionRenew.ts decides when it fires.
+// Bare (`{summary}`) renews the CALLING session: a server-driven `/clear` rotates
+// its context in place (SAME process and public sessionId; only the CLI's backing
+// id moves), and the summary plus a server-generated state block, built at reseed
+// time, becomes its first user turn. The `/clear` is not fired here, so this tool
+// call's turn completes normally first; src/sessionRenew.ts decides when.
 //
-// Targeted (`{sessionId, directive?, followUp?}`) — REQUEST that worker renew
-// itself; the request's turn wakes the caller like any other. The worker's own self-call (the
-// bare form above) is the ONLY channel a summary is ever authored on, and a worker
-// that ends its turn without calling it has declined — reported on the conductor's
-// wake, see SessionRenewController._expireRequest.
+// Targeted (`{sessionId, directive?, followUp?}`) REQUESTS that a worker renew
+// itself; the request's turn wakes the caller like any other. The worker's own
+// bare self-call is the ONLY channel a summary is ever authored on, and ending
+// that turn without it is a decline, reported on the conductor's wake
+// (SessionRenewController._expireRequest).
 export async function renewSession(
   { sessionId, summary, directive, followUp }:
   { sessionId?: string; summary?: string; directive?: string; followUp?: string },
@@ -1446,24 +1422,22 @@ interface AnswerEntry {
   note?: string;
 }
 
-// Answer a worker's AskUserQuestion with a STRUCTURED answer. Mirrors the UI
-// question card's submit (web/src/conversation/cards.tsx → formatUserQuestionAnswers):
-// the consolidated answer goes out as a normal user turn, byte-identical to a UI
-// answer because both call the same shared/userQuestionAnswers.ts formatter —
-// except, on a conducted worker, for the trailing author marker block
-// (src/promptAuthor.ts), which records which of the two sent it.
+// Answer a worker's AskUserQuestion with a STRUCTURED answer, sent as a normal
+// user turn through the same shared/userQuestionAnswers.ts formatter as the UI
+// question card (web/src/conversation/cards.tsx), so the bytes match, except on a
+// conducted worker for the trailing author marker block (src/promptAuthor.ts).
 // The worker is NOT necessarily idle here — the can_use_tool deny only ends the
 // turn if the CLI has nothing queued behind it (see Instance._handleStdoutLine),
-// so the send is unconditional and picks up MID_TURN_NOTE when it lands mid-turn,
-// or is routed behind a block-edge stop on a model that cannot take one
-// (promptOrQueueSteer). Which route ran is deliberately not reported.
+// so the send is unconditional: mid-turn it picks up MID_TURN_NOTE, or on a model
+// that cannot take one is routed behind a block-edge stop (promptOrQueueSteer).
+// Which route ran is deliberately not reported.
 //
-// `answers` is aligned BY INDEX (0-based) to the pending questions — the same
-// questions get_recent_messages renders 1-based in its "--- questions ---"
-// body section.
-// The pending questions are re-derived from the ring via reconstructMessages —
-// the SAME source get_recent_messages uses — so we format against exactly what
-// the conductor saw. Soft-refuses (never throws) on mismatch.
+// `answers` is aligned BY INDEX (0-based) to the pending questions, which
+// get_recent_messages renders 1-based in its "--- questions ---" body section.
+// They are re-derived from the ring via reconstructMessages. Soft-refuses (never
+// throws) on mismatch.
+// Ring only: a question that only the transcript still holds is refused
+// NO_PENDING_QUESTION, although get_recent_messages can show it.
 export async function answerQuestion(
   { sessionId, answers, idleTimeoutSeconds }: {
     sessionId: string; answers: AnswerEntry[]; idleTimeoutSeconds?: number;
@@ -1737,25 +1711,18 @@ export async function setProjectRemote(
 
 // ---------- create / introspect ----------
 
-// ONE line per create or adopt, outside every loop, on the single flag — a
-// per-entry line would be N lines per event.
-// Emitted AFTER the operation succeeds, because the marker clause names an
-// artifact only a success produces: a refused create or adopt (a duplicate
-// name, an unreachable placement) writes no marker, so a line naming "its
-// CONVENTIONS.md marker" would send an operator looking for a file that was
-// never written.
-// It names the PROJECT because that is the only identifier available: the
-// flag carries no cause, and the lost plugin slug is unreachable from here
-// (the catalog's extraProvider is opaque and never reports what failed).
-// A `may`, because the flag fans out to every convention scope and so fires
-// even when the project scope lost nothing (the no-loss arm). No remedy, because the two degrade sources clear differently — a
-// compose-sourced one by itself, a scan-sourced one only via Rescan or
-// disabling the plugin — and the flag cannot tell them apart.
-// Create and adopt only, on purpose: `ensureProjectConventionsMd`'s regeneration
-// sweep reaches the same composition once per project and would emit a line for
-// every project a degrade cannot possibly have touched.
-// Adopt calls it only when the selection names slugs: an omitted or `none`
-// selection composes no project convention, so neither clause can apply.
+// ONE line per create or adopt, on the single `degraded` flag, emitted only
+// AFTER the operation succeeds: the message names a marker that a refused create
+// or adopt never writes. It says `may` because the flag fans out to every
+// convention scope and fires even when the project scope lost nothing. It names
+// no cause, plugin or remedy: the flag carries no cause (the catalog's
+// extraProvider is opaque), and the two degrade sources clear differently — a
+// compose-sourced one by itself, a scan-sourced one only via Rescan or disabling
+// the plugin.
+// Create and adopt only: `ensureProjectConventionsMd`'s regeneration sweep
+// composes once per project and would warn for projects a degrade cannot have
+// touched. Adopt calls this only when the selection names slugs: `none` has no
+// slug to lose, and an omitted selection keeps the tree's own marker as it is.
 function warnDegradedComposition(op: 'createProject' | 'adoptProject', name: string): void {
   console.warn(`${op}: project '${name}' composed over a DEGRADED convention catalog — a plugin's project conventions may be missing from its CONVENTIONS.md marker, and no later regeneration adds them back; a one-time scaffold directive may not have been emitted at all, and nothing reissues one`);
 }
@@ -1806,29 +1773,18 @@ export async function adoptProject({ name, path: targetPath, system, remoteId, o
   return { ...result, ...(scaffold ? { scaffold } : {}) };
 }
 
-// Both listings return an OBJECT, not the bare array, so the catalog's
-// `degraded` flag can ride along: `Array.prototype.map` does not carry an
-// array's own property, and neither does `JSON.stringify` — which is exactly
-// what the tools/call dispatcher applies to a non-text result
-// (src/mcp/server.ts). Returned bare, the flag would be dropped twice over and a
+// Both listings return an OBJECT so the catalog's `degraded` flag can ride
+// along: neither `Array.prototype.map` nor `JSON.stringify` (applied to a
+// non-text result by src/mcp/server.ts) carries an array's own property, and a
 // conductor would read a short list during an outage as the complete one.
+// `incomplete` is PRESENT ONLY WHEN DEGRADED: its presence is the signal, so the
+// tool descriptions (system-prompt text, paid every session) need not mention it.
 //
-// `incomplete` is PRESENT ONLY WHEN DEGRADED — its presence is the signal, so a
-// healthy result carries just the array under its one key and the tool
-// descriptions (system-prompt text, paid every session) need not mention it. The
-// `{conventions, …}` shape follows `list_playbooks`' `{playbooks, errors}`.
-//
-// ONE SENTENCE PER SURFACE, deliberately not a shared constant: the two are
-// independent messages, each read alone, and only one of them is about
-// something committed. `degraded === true` rather than a truthiness test
-// because getCatalog() always sets the property (src/fragmentCatalog.ts).
-//
-// Neither sentence may assert that anything IS missing: the flag fans out to
-// every convention scope and carries no cause, so it fires on this surface for
-// an outage that cost this surface nothing. A leading "may" is not enough — it
-// governs only the clause it opens — so the consequence clause is phrased
-// CONDITIONALLY on the loss ("whatever is missing here…"), which is vacuous in
-// the no-loss arm instead of false in it.
+// ONE SENTENCE PER SURFACE, not a shared constant: only one of them is about
+// something committed. Neither may assert that anything IS missing, because the
+// flag fans out to every convention scope and carries no cause. A leading "may"
+// governs only the clause it opens, so the consequence clause must be
+// CONDITIONAL on the loss ("whatever is missing here…").
 export async function listProjectConventions() {
   const catalog = await getProjectConventionsCatalog();
   const conventions = catalog.map(({ slug, name, description, builtin, scaffold }) => ({ slug, name, description, builtin, hasScaffold: !!scaffold }));
@@ -1869,9 +1825,9 @@ function messageBoundaryHeader(index: number, total: number, msgId: string, text
 }
 
 // Render an AskUserQuestion payload into the get_recent_messages body, index-
-// numbered so a reader can answer_question by index against the SAME array
-// (answer_question re-derives it independently from the ring — see its
-// handler — this is just a readable rendering of that same shape).
+// numbered so a reader can answer_question by index. answer_question re-derives
+// the array from the ring alone (see its handler); this is a readable rendering
+// of that same shape.
 function renderQuestions(questions: Question[]): string {
   const lines = ['--- questions ---'];
   questions.forEach((q, i) => {
@@ -1939,35 +1895,15 @@ function renderForwardFrame(messages: ReconMessage[], guidingText: string): stri
   return buildForwardFrame({ messages: bodies, instruction: guidingText });
 }
 
-// Return the most recent N assistant messages as joined text + structured
-// blocks, so a coordinating agent can read what a worker said without parsing
-// the raw event stream.
+// get_recent_messages. Its payload, narration, default-call bonding and result
+// budget: docs/protocol/mcp-results.md.
 //
-// RING-FIRST, DISK-FALLBACK-ON-DEMAND: ring eviction never produces a
-// false-empty result. Output is the multi-block payload: a metadata block + one
-// raw text body per message (block k+1 ↔ messages[k]).
-//
-// NARRATION (src/narration.ts) is in every body by default as a
-// `--- narration ---` segment, counted by meta's narrationChars: never a
-// blocks[] entry, never gated by includeThinking, and enough on its own to make
-// a message text-bearing.
-//
-// DEFAULT-CALL BONDING: when `count` was omitted (not merely passed as 1), a
-// turn can split its prose and its ExitPlanMode/AskUserQuestion tool call
-// across separate assistant messages (the CLI starts a fresh message after the
-// tool_result denial), and the trailing prose can itself span 2+ messages. If
-// the last message is pure prose, the selection is bonded back to the nearest
-// preceding plan/question message and spans from it through the end of that
-// turn (see bondTrailingTurn). The walk-back is scoped to the current turn via
-// the ring's turn_end seqs, so a plan from a previous turn is never pulled in.
-// A message that already carries its own plan/questions is returned alone.
-// Explicit `count` (including `count:1`) is always literal.
-//
-// RESULT BUDGET (this MCP path only — send_prompt's forward and the idle-wake
-// fold are not MCP results and keep the plain selection + caps): a rendering
-// over MCP_RESULT_CHAR_BUDGET is fitted in stages, stopping at the first that
-// fits; each cut is flagged by its existing field, planTruncated/questionsTruncated,
-// omittedForBudget + hint, or blocksOmitted on that entry.
+// A turn can split its prose from its ExitPlanMode/AskUserQuestion call, because
+// the CLI starts a fresh message after the tool_result denial. So the selection
+// is bonded (bondTrailingTurn), but only when `count` was omitted, not merely
+// passed as 1. The result-budget fit below belongs to this path alone:
+// send_prompt's forward and the idle-wake fold are not MCP results and keep the
+// plain selection and caps.
 export async function getRecentMessages(args: McpArgs, ctx: McpCtx) {
   const a = args as { sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean };
   const sel = await selectRecentMessages(a, ctx);
@@ -2014,18 +1950,12 @@ export async function getRecentMessages(args: McpArgs, ctx: McpCtx) {
   return textPayload(r.meta, r.bodies);
 }
 
-// Resolve + reconstruct + bond the recent assistant messages for a session,
-// WITHOUT rendering them — the selection half of get_recent_messages, split out
-// so send_prompt's `forward` can reuse the exact same selection (it has no
-// count/range selector and always gets this default one) without re-deriving it.
-// Module-private: both callers live in this file.
-//
-// Both callers resolve through getInstOrDisk, so a retired session is served
-// from its transcript on the read AND on the forward. What keeps a forward
-// source governed is not liveness but the playbook gate, which checks it
-// against its own stage from the playbook projection (checkForwardSource,
-// ../playbooks.ts) — a projection that never asked whether a process is
-// running.
+// The selection half of get_recent_messages (resolve, reconstruct, bond; no
+// rendering), split out so send_prompt's `forward` reuses the exact same default
+// selection. It resolves through getInstOrDisk, so a retired session is served
+// from its transcript, on a forward too. What governs a forward source is not
+// liveness but the playbook gate, which checks it against its own stage from the
+// playbook projection (checkForwardSource, ../playbooks.ts).
 async function selectRecentMessages(
   { sessionId, count, includeToolCalls = false, includeThinking = false }: {
     sessionId: string; count?: number; includeToolCalls?: boolean; includeThinking?: boolean;
