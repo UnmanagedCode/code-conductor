@@ -38,7 +38,7 @@ approve_plan / sync_worktree / merge_worktree / kill_instance   // no extra get_
 - **Read each wake before proceeding.** The stub either folds the worker's output in (act on it) or points you to `get_recent_messages`. Check your agreed sentinel — a turn ending is not the work being done.
 - **Recon / review / land calls** (`list_*`, `project_status`, `project_read`, `project_diff`, `project_bash`, `get_recent_messages`, `sync_worktree`, `merge_worktree`, …) return immediately — run them synchronously within a wake-up turn. Only worker *turns* and background programs need you to end your turn.
 - **A `run_code` program that will run for minutes** goes in the background (`background: true`). A foreground one holds your turn, and the user's messages and your wakes wait behind it.
-- **Heartbeat, never timers.** While one of your sessions is mid-turn or holding your wake it pings you every `ORCH_SUBSCRIBE_TIMEOUT_MS` with a stub labelled "did NOT finish" — that means still running, not finished, and it repeats until your wake arrives. A heartbeat never consumes that wake; it still arrives. On one, `interrupt_turn` or escalate rather than landing. Never poll a worker with timers (`ScheduleWakeup`, `/loop`, sleep loops, a background program).
+- **Heartbeat, never timers.** While one of your sessions is mid-turn or holding your wake it pings you every `ORCH_SUBSCRIBE_TIMEOUT_MS` with a stub labelled "did NOT finish" — that means still running, not finished, and it repeats until your wake arrives. A heartbeat never consumes that wake; it still arrives. On one, `interrupt_turn` or escalate rather than landing. Never poll a worker with timers (`ScheduleWakeup`, `/loop`, sleep loops, a polling loop in a background program).
 
 ## Your own plan mode
 

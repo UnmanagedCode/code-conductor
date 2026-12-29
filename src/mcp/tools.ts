@@ -119,17 +119,23 @@ export function buildTools(format: McpFormat = 'text'): Tool[] {
   });
 }
 
+const RUN_CODE_WORKERS =
+  "In a foreground program you cannot wait for a worker: spawn_instance and send_prompt return at once, and the worker's turn end "
+  + 'wakes you as usual. In a background program `await cc.agent(prompt, opts)` runs a worker to its final message; `cc.parallel` '
+  + 'and `cc.pipeline` run many. `cc.describe_tools` has their signatures.';
+
 // The registry one host serves one kind of caller: buildTools minus the tools
 // whose platform capability is off or whose audience excludes `callerKind`. The
 // /mcp router reads it, so every surface agrees on the tool set.
 //
-// run_code's description ends with the core methods this caller is offered,
+// run_code's description ends with what depends on the caller: how to wait for
+// a worker, where it may start one, and the core methods it is offered,
 // generated here so the list cannot drift from the registry.
 export function capableTools(format: McpFormat, capabilities: PlatformCapabilities, callerKind: CallerKind): Tool[] {
   const tools = buildTools(format).filter(t => (!t.requires || capabilities[t.requires]) && audienceAdmits(t.audience, callerKind));
   const methods = tools.map(t => t.name).filter(n => n !== 'run_code');
   return tools.map(t => t.name === 'run_code'
-    ? { ...t, description: `${t.description} Core methods (cc.<name>): ${methods.join(', ')}.` }
+    ? { ...t, description: `${t.description}${methods.includes('spawn_instance') ? ` ${RUN_CODE_WORKERS}` : ''} Core methods (cc.<name>): ${methods.join(', ')}.` }
     : t);
 }
 
@@ -1402,8 +1408,7 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         `less; console output comes back separately as logs, capped at ${RUN_LOGS_CAP} bytes. An uncaught throw ` +
         'is reported in `error` (name, message, code), not as a failed call. Node built-ins load by dynamic ' +
         'import of a `node:` specifier; the working directory is your checkout, and in plan mode the program can ' +
-        'read but not write files or start processes. A program cannot wait for a worker: spawn_instance and ' +
-        'send_prompt return at once, and the worker\'s turn end wakes you as usual. ' +
+        'read but not write files or start processes. ' +
         'The call holds your turn until the program ends. For a long program pass `background: true`: the call ' +
         'returns a `runId` at once, and one message brings you the result and logs when the program ends, also ' +
         'when it failed, timed out or was cancelled. ' +

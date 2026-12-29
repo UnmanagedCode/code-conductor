@@ -32,7 +32,7 @@ A foreground call answers:
 
 - **JSON format:** all of the above are fields of `structuredContent`. **Text format:** content block 0 is the compact-JSON metadata (every field except `result` and `logs`), block 1 is `result` raw (empty when `null`), block 2 is `logs` raw.
 - An uncaught throw is **not** a failed call: the call answers normally and `error` carries the throw. `error.name` is `ConductorError` for a refused or faulted `cc` call, `SyntaxError` for a program that does not parse, `TypeError` for a non-string return value that is not JSON-serializable, `NoResult` when the process ended before the function returned (including a program whose event loop emptied while it awaited something that can never settle), `SpawnError` when the child could not start, `Cancelled` (`code: RUN_CANCELLED`) when the caller went away.
-- The schema is `OUTPUT_SCHEMAS.run_code` (`src/mcp/outputSchemas.ts`). Its description states the limits as built from `limits.ts`, and ends with the core method names the host serves (`capableTools`, `src/mcp/tools.ts`).
+- The schema is `OUTPUT_SCHEMAS.run_code` (`src/mcp/outputSchemas.ts`). Its description states the limits as built from `limits.ts`, and ends with what depends on the caller (`capableTools`, `src/mcp/tools.ts`): how to wait for a worker, where `spawn_instance` is offered, and the core method names the host serves it.
 - A run is not read-only: `run_code` carries no `readOnlyHint`.
 
 ## Background runs

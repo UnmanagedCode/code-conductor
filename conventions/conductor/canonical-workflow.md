@@ -15,6 +15,8 @@ Independent tasks — or one task that splits into independent sub-tasks (differ
 
 Batch by phase, not by task: one recon turn, then one spawn-and-brief turn. Wakes then arrive one at a time — **track which sessionIds are still outstanding**, tick each off as it wakes, and handle it exactly as the loop above from its wake onward. A worker that errors or stalls is handled on its own wake; the rest are unaffected.
 
+**One fan-out program or separate workers?** Many similar, self-contained tasks whose results you only need together fit one background program that starts its own workers: the `code-conductor:scripting` skill has the how. Spawn separate workers when you will steer, review or land each one, or when a playbook tracks them.
+
 ### Deviating from the preferred playbook
 
 Use the preferred playbook whenever it fits the task at hand. Name a different `playbook` on the run-root spawn only when the task's shape genuinely differs from that graph: a task with no plan to approve and no code to review, or a read-only fan-out, both want a lighter graph than a plan-implement-review pipeline. Choosing the preferred playbook is the user's Settings call; that narrower deviation is still yours.

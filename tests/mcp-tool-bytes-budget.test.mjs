@@ -9,12 +9,12 @@ import { capableTools } from '../src/mcp/tools.ts';
 import { measure } from '../scripts/mcp-tool-bytes.mjs';
 
 const BUDGET = {
-  'text/conductor': 62202,
-  'text/worker': 36606,
-  'text/anonymous': 62202,
-  'json/conductor': 59210,
-  'json/worker': 33433,
-  'json/anonymous': 59210,
+  'text/conductor': 62395,
+  'text/worker': 36477,
+  'text/anonymous': 62395,
+  'json/conductor': 59403,
+  'json/worker': 33304,
+  'json/anonymous': 59403,
 };
 
 const views = measure(capableTools);
