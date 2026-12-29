@@ -137,7 +137,7 @@ test('TL2 every reader of the store sees a tombstoned chain exactly as the entry
   const m0 = await measure();
   assert.deepEqual(m1, m0, 'every reader answers identically for S1 and S0');
 
-  // Only the walk's own reader sees the tombstone.
+  // `chainFor` reads the full chain, so it does see the tombstone.
   await writeLineageRow(P, s1[P].segments);
   const chainFor = await newExport('src/sessionLineage.ts', 'chainFor');
   assert.deepEqual((await chainFor(P)).map(s => [s.id, !!s.dropped]), [[A, false], [B, true], [C, false]]);
