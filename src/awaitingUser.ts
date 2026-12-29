@@ -1,22 +1,14 @@
 // `awaitingUser`: is this session waiting on the user? The pure core — no IO,
 // no import of src/instances.ts. Two feeds reduce into the same state through
-// this module: the live event stream (LiveAskFacts, driven by Instance._emitUi)
-// and the persisted transcript (src/awaitingUserTranscript.ts, which scans it
-// backward). Both classify user turns with ONE function, classifyUserTurn, so a
-// session's value is the same before and after a restart.
+// this module: the live event stream (LiveAskFacts) and the persisted
+// transcript (src/awaitingUserTranscript.ts). Both classify user turns with ONE
+// function, classifyUserTurn, so a session's value is the same before and after
+// a restart. The state is STICKY: the most recent ask with no REAL user message
+// after it, except that a text ask never replaces a pending ask (reduceAsk).
 //
-// The state is STICKY: the most recent ask with no REAL user message after it.
-//   - a tool ask (AskUserQuestion / ExitPlanMode) always overwrites;
-//   - a text ask (a turn ending in a question or an offer) sets it only when
-//     nothing is pending — it never downgrades a tool ask;
-//   - a real user message clears it; an injected one (a wake callback, a restart
-//     notice, a renew reseed, a CLI-injected line…) leaves it alone.
-//
-// Known limit: an MCP send into a non-worker (send_prompt, answer_question,
-// approve_plan, reject_plan) is byte-identical to the user's own and so reads as
-// real — only a conducted worker's echo carries an `author`
-// (src/promptAuthor.ts). Workers never carry the flag (Instance feeds nothing
-// when conducted).
+// Known limit: an MCP send into a non-worker that names no plugin is
+// byte-identical to the user's own and so reads as real. Workers never carry
+// the flag. See docs/architecture.md → "Ownership and awaitingUser".
 
 import { isInjectedUserTurn } from '../shared/promptOrigin.ts';
 import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';

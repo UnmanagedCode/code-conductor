@@ -1,13 +1,7 @@
-// Shared factory behind whisperInstall.ts (Settings → Transcribe) and
-// ttsInstall.ts (Settings → TTS). Both drive a bin/install-*.sh script from the
-// web UI as a single process-wide singleton: one install runs at a time,
-// stdout+stderr are captured into a bounded in-memory ring so the frontend can
-// poll progress, and on a clean exit (code 0) the freshly-installed item is
-// persisted as the active model/voice.
-//
-// makeInstallRunner returns the exact public surface both modules expose
-// today — { start, status, isRunning, _reset } — so callers and tests are
-// unchanged. The per-feature differences are injected as config.
+// Shared factory behind whisperInstall.ts and ttsInstall.ts, which drive a
+// bin/install-*.sh script from the web UI. Each runner runs one install at a
+// time; stdout+stderr go into a bounded in-memory ring the frontend polls, and
+// a clean exit persists the item as the active model/voice.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { orchStoreRoot } from './projects.ts';
@@ -17,17 +11,11 @@ import { errMsg } from '../shared/basics.ts';
 const LOG_CAP = 64 * 1024; // bytes of tail kept in memory
 
 // config:
-//   scriptDefault  default bin/install-*.sh path (resolved by the caller from
-//                  its own import.meta.url, not here)
-//   scriptEnvVar   env var that overrides the script path (read lazily at start
-//                  time so test injection works), e.g. WHISPER_INSTALL_SCRIPT
-//   childEnvVar    env var the script reads the item name from, e.g.
-//                  WHISPER_MODEL_NAME / PIPER_VOICE_NAME
-//   validate       allow-list predicate (isKnownModel / isKnownVoice)
-//   persist        async setter run on clean exit (setTranscribeModel/setTtsVoice)
-//   itemKey        'model' | 'voice' — names the state/status field + log noun
-//   unknownNoun    noun used in the unknown-item throw ('whisper model' / 'piper voice')
-//   startLabel     banner subject ('whisper.cpp + model' / 'Piper + voice')
+//   scriptDefault  resolved by the caller from its own import.meta.url
+//   scriptEnvVar   overrides the script path; read at start time, not earlier,
+//                  so test injection works
+//   childEnvVar    env var the script reads the item name from
+//   validate       allow-list a name must pass before it reaches the script
 interface InstallRunnerConfig {
   scriptDefault: string;
   scriptEnvVar: string;

@@ -1,25 +1,16 @@
 // `awaitingUser` derived from a session's persisted transcript — the disk feed
-// of src/awaitingUser.ts. Used to hydrate an Instance at launch and to fill
-// the inactive SessionRows.
-//
-// Each segment is scanned BACKWARD in fixed-size chunks and the scan stops at
-// the newest decisive fact (a tool ask or a real user turn), so the cost is the
-// distance to that fact, not the file size. Segments are walked newest→oldest,
-// composing summaries until one is decisive.
+// of src/awaitingUser.ts. How the scan and its memo work: docs/architecture.md
+// → "Ownership and awaitingUser".
 //
 // Every line goes through replayPersistedLine in isolation, so the disk feed
-// sees exactly the user_echo / user_question / plan_request events a replay
-// does (queued_command prompts, task-notification drops, the sidechain skip,
-// the cliInjected stamp). The one fact replay does not carry is the end of a
-// turn: the jsonl has no `result` line, so a run of assistant records sharing
-// message.id is one message, and only its FINAL record's stop_reason is read —
-// earlier per-block records carry an absent or null one on some backends.
+// sees the same events a replay does. The one fact replay does not carry is the
+// end of a turn: the jsonl has no `result` line, so a run of assistant records
+// sharing message.id is one message, and only its FINAL record's stop_reason is
+// read — earlier per-block records carry an absent or null one on some
+// backends.
 //
-// Memo: process-lifetime, keyed by absolute path, not persisted. An unchanged
-// stat is a hit; the same inode grown is scanned only from where the last scan
-// stopped (re-reading the trailing assistant message, which a later record may
-// still extend); anything else — shrunk, new inode — is a full rescan. So an
-// incremental read always equals a full scan of the same bytes.
+// The memo is process-lifetime, and an incremental read must always equal a
+// full scan of the same bytes.
 
 import { promises as fs } from 'node:fs';
 import { sessionFilePath, type TranscriptPlacement } from './projects.ts';
