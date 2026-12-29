@@ -6,22 +6,18 @@ import type { Terminal, TerminalHandlers, TerminalSpec } from './terminal.ts';
 // The System interface — the seam every PROJECT-SCOPED operation goes through.
 //
 // A System is a remote EXECUTION ENVIRONMENT, not a remote filesystem. cc's own
-// store, the Claude CLI and everything under `~/.claude/` are always local; what
-// a System owns is the project tree: its git repo, its files, and shell commands
-// run inside it.
+// store, the Claude CLI and everything under `~/.claude/` are always local;
+// what a System owns is the project tree: its git repo, its files, and shell
+// commands run inside it.
 //
 // The provider contract has exactly three MUST primitives — `exec`, `readFile`
-// and `writeFile` — and everything else here is DERIVED from `exec` on the far
-// side (`stat -c`, `find`, `mkdir -p`, `rm -rf`, `unlink`, `realpath`,
-// `chmod`, `ln -sfn`, `readlink`, `rm -d`). They are cc-side helpers rather
-// than provider surface, which
-// is why they live on this interface: a provider implements three operations,
-// this interface exposes the shapes cc actually calls. `lstat`, `readDir` and
-// `readDirs` alone also have a request of their own, `listEntries`, for a
-// provider that offers it. `LocalSystem` implements each one natively, so routing
-// through it is exactly today's behaviour.
+// and `writeFile`. The members under "Derived from exec" below are cc-side
+// helpers, not provider surface: a System over the wire derives them from
+// `exec` (`lstat`, `readDir` and `readDirs` can instead be asked as
+// `listEntries`, where the provider offers it). `LocalSystem` implements each
+// one natively.
 //
-// DELIBERATELY ABSENT, each for a reason that would otherwise be re-litigated:
+// DELIBERATELY ABSENT:
 //   `utimes` — setting a source file's mtime to the mirror's would misreport
 //     when the source changed, which build tools on the box depend on.
 //   `chown`  — the system's uid space is not the orchestrator's, and no
@@ -35,22 +31,18 @@ import type { Terminal, TerminalHandlers, TerminalSpec } from './terminal.ts';
 // Two implementations: the in-process LocalSystem, and ProviderSystem, which
 // reaches a system over the wire protocol (docs/systems-protocol.md).
 
-// THE PATH INVARIANT, and it belongs to the CONTRACT rather than to either
-// implementation: every path cc hands a System is absolute, on that system.
+// THE PATH INVARIANT belongs to the CONTRACT, so both implementations enforce
+// it: every path cc hands a System is absolute, on that system.
 //
-// It is a property of cc's CALLERS, so both implementations enforce it. A
-// relative path resolves against wherever the far side happens to be running —
-// the provider's process cwd, or cc's own for the in-process system — so a read
-// answers about a file nobody asked for and a WRITE lands in a directory nobody
-// chose while REPORTING SUCCESS. Both instances found so far came from a call
-// site that resolved only the SYSTEM and then composed a path from a project
-// that had none, so `path.join('', x)` produced a bare filename.
+// A relative path resolves against wherever the far side happens to be running
+// (the provider's process cwd, or cc's own for the in-process system), so a
+// read answers about a file nobody asked for and a WRITE lands in a directory
+// nobody chose while REPORTING SUCCESS.
 //
 // A relative path arriving here is cc's OWN bug, never a provider's, so it is a
-// hard throw and not a returned refusal: `exec` otherwise never rejects, and
-// swallowing this as a result the caller inspects is exactly how the class
-// stayed invisible. The operation is named in the message because the fault is
-// at the call site, not at the boundary that caught it.
+// hard throw and not a returned refusal: `exec` otherwise never rejects, and a
+// result the caller inspects would hide it. The message names the operation
+// because the fault is at the call site.
 export function requireAbsolute(op: string, what: string, p: string): void {
   if (!path.isAbsolute(p)) {
     throw new Error(
@@ -91,15 +83,9 @@ export interface ExecOptions {
   // this process.
   maxBufferBytes?: number;
   // Called with each decoded chunk AS IT ARRIVES, and with the stream it came
-  // from — the streaming hook every caller that shows live output uses. It
-  // fires AFTER the caps above have had their say, so a consumer sees exactly
-  // what is retained: nothing past `headCapBytes`, and nothing past the
-  // `maxBufferBytes` fence.
-  //
-  // `which` exists because a caller that must keep the two streams apart — the
-  // redirected Bash forwards each to the worker's own stdout/stderr — cannot
-  // recover the split from an interleaved callback. Every other caller ignores
-  // the second argument.
+  // from, for a caller that must keep the two apart. It fires AFTER the caps
+  // above have had their say, so a consumer sees exactly what is retained:
+  // nothing past `headCapBytes`, and nothing past the `maxBufferBytes` fence.
   onChunk?: (text: string, which: ExecStream) => void;
   // Cancel the command. Aborting KILLS it on the far side — the in-process
   // runner signals the process group, the wire one sends `close`, which is the
@@ -111,16 +97,12 @@ export interface ExecOptions {
   signal?: AbortSignal;
   killGraceMs?: number;
   // 'ignore' hands the command a closed stdin, so an interactive command sees
-  // EOF instead of hanging until the timeout. Load-bearing for project_bash and
-  // for the redirected Bash framing, which runs each command group under
-  // `< /dev/null` for the same reason.
+  // EOF instead of hanging until the timeout.
   //
-  // A Buffer hands the command exactly those bytes, then EOF. The two
-  // implementations deliver it differently and the command cannot tell:
-  // locally it is a pipe; on the wire, which has no frame carrying bytes INTO
-  // an exec, ProviderSystem stages them in an exclusive temp file on the
-  // target and a wrapper redirects from it (src/systems/execWrap.ts). An empty
-  // Buffer is the same as 'ignore'.
+  // A Buffer hands the command exactly those bytes, then EOF; an empty one is
+  // the same as 'ignore'. The wire has no frame carrying bytes INTO an exec, so
+  // ProviderSystem stages them in an exclusive temp file on the target and a
+  // wrapper redirects from it (src/systems/execWrap.ts).
   stdin?: 'ignore' | Buffer;
   // Variables ADDED to the command's environment — over the target's own
   // default, or over `env` when that is given — never a replacement. On the
@@ -161,34 +143,18 @@ export interface ExecResult {
   // else null. Distinguishes "failed to launch" from "ran and exited 1", which
   // callers surface differently.
   spawnError: string | null;
-  // WHOSE failure `spawnError` describes, and the reason it cannot be answered
-  // by reading the message.
-  //
-  // Two different things land in `spawnError`: the far side answering "I could
-  // not start that command" (an errno about a real path on a real machine), and
-  // the TRANSPORT dying (cc never got an answer at all). The second deliberately
-  // embeds the dying provider's stderr TAIL so a refusal can quote why it died —
-  // and a provider that dies OF an FS error, or merely logs one, then puts an
-  // errno in a message that is not about a command at all. A provider's own
-  // fatal() writes to stderr before exiting, and any uncaught Node exception
-  // prints `Error: ENOENT: …`, so this is the ordinary case rather than a freak.
-  //
-  // Classifying that text by substring read the corpse as the diagnosis. So the
-  // wire layer, which knows which of its own code paths produced the failure,
-  // says so here instead. Set ONLY by ProviderSystem's transport paths —
-  // LocalSystem never sets it, because a local spawn error is always about the
-  // command.
+  // WHOSE failure `spawnError` describes: the command's (the far side, or cc
+  // itself, saying it was not started), or the TRANSPORT's. The second embeds
+  // the dying provider's stderr TAIL, which may well carry an errno that is
+  // not about any command, so never classify it by its text: read this flag.
+  // Set ONLY by ProviderSystem's transport paths; a local spawn error is
+  // always about the command.
   transportFailure?: true;
-  // The far side's OWN code for a `spawnError` it answered about, when it sent
-  // one. Set only from an id-addressed `error` frame — the far side saying "I
-  // could not start that" — and therefore never together with
-  // `transportFailure`, which is the case where nobody answered at all.
-  //
-  // It exists because the message is prose and the code is not: a provider that
-  // refuses a command for a reason with no errno in its text (an unknown remote,
-  // say) would otherwise have that reason re-derived from the wording, or lost.
-  // A reader that has this prefers it; classifySpawnError stays the fallback for
-  // a provider that sent no usable code.
+  // The code for a `spawnError` that is not a transport failure, when one is
+  // known; never set together with `transportFailure`. Prefer it to the
+  // message: a refusal with no errno in its text (an unknown remote, say) would
+  // otherwise be re-derived from the wording, or lost. classifySpawnError is
+  // the fallback when it is absent.
   spawnErrorCode?: SystemErrorCode;
   // Set only when cc (or the far side, on a timeout) terminated the command on
   // a system whose provider does NOT advertise `processGroupSignal`: the direct
@@ -264,23 +230,13 @@ export function typeBitsFor(kind: SystemEntryKind): number {
   }
 }
 
-// WHOLE MILLISECONDS FROM INTEGER NANOSECONDS, and BOTH implementations reach
-// it — that is the point: rounding each side in its own arithmetic disagrees on
-// a half-millisecond boundary, because a float cannot hold
-// `seconds.nanoseconds` exactly.
+// WHOLE MILLISECONDS FROM INTEGER NANOSECONDS, and BOTH implementations must
+// reach it: a float cannot hold `seconds.nanoseconds` exactly, so rounding each
+// side in its own arithmetic disagrees on a half-millisecond boundary.
 //
-// The two sides start from different representations: a local `bigint` stat has
-// exact nanoseconds, and the wire has `find -printf '%T@'`'s
-// `seconds.nanoseconds` decimal string. Rounding each in its own arithmetic
-// disagrees on a half-millisecond boundary: `Number("1788783387.216499885")`
-// cannot hold that value, so `× 1000` lands just under `.5` where
-// `secs*1000 + ns/1e6` lands just over.
-//
-// Integer in, integer out. `nanos / 1e6` is exact for every integer `nanos`
-// below 1e9 (both operands are exactly representable and so is the quotient's
-// half-way point), so the rounding is deterministic rather than nearly so; a
-// `nanos` that rounds to 1000 needs no carry, because `secs * 1000 + 1000` IS
-// the next second.
+// Integer in, integer out. Rounding `nanos / 1e6` is deterministic for every
+// integer `nanos` below 1e9, and a `nanos` that rounds to 1000 needs no carry,
+// because `secs * 1000 + 1000` IS the next second.
 export function msFromNanos(secs: number, nanos: number): number {
   return secs * 1000 + Math.round(nanos / 1e6);
 }
@@ -451,15 +407,13 @@ export interface System {
   // ── A terminal ─────────────────────────────────────────────────────
   // A program under a pseudo-terminal on this system — the login shell when
   // `argv` is absent — streaming bytes both ways (src/systems/terminal.ts owns
-  // the types and the refusals). ON EVERY SYSTEM rather than a provider-only
-  // extra, so a terminal on a local project and one on a remote project take
-  // the same call; both run src/systems/ptyHost.ts.
+  // the types and the refusals). ON EVERY SYSTEM, so a local project and a
+  // remote one take the same call.
   //
   // NOT A FOURTH MUST: on the wire it is an `exec` carrying `pty`, behind the
   // optional `pty` capability (docs/systems-protocol.md §2, §5). It REJECTS —
-  // unlike `exec` — because there is no result to carry a refusal in: a named
-  // refusal (`PTY_UNAVAILABLE`, `SYSTEM_NO_PTY`, `TERMINAL_LIMIT`) or a
-  // SystemError about the target. An invalid `spec` throws.
+  // unlike `exec` — because there is no result to carry a refusal in. An
+  // invalid `spec` throws.
   openTerminal(spec: TerminalSpec, handlers: TerminalHandlers): Promise<Terminal>;
 }
 
