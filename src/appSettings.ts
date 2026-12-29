@@ -131,11 +131,12 @@ export async function setTtsRate(rate: unknown): Promise<number> {
 }
 
 // Models group: action on overage (overtime). Enum 'none' | 'stop' |
-// 'stop-resume'. When the server receives a rate_limit_event with
-// isUsingOverage === true it soft-interrupts the running turn for both 'stop'
-// and 'stop-resume'; 'stop-resume' additionally schedules an in-memory timer
-// that resumes the (still-alive) session at the rate-limit reset time. Off
-// ('none') by default — strictly opt-in.
+// 'stop-resume'. An overage trip — a rate_limit_event with isUsingOverage ===
+// true, or usage reaching the optional overage threshold — soft-interrupts the
+// running turn for both 'stop' and 'stop-resume'; 'stop-resume' additionally
+// arms a resume at the rate-limit reset time (docs/components/instances.md →
+// Overage trip detection + central routing). Off ('none') by default — strictly
+// opt-in.
 const VALID_ON_OVERAGE = ['none', 'stop', 'stop-resume'];
 type OnOverageAction = 'none' | 'stop' | 'stop-resume';
 

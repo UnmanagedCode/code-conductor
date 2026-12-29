@@ -552,9 +552,8 @@ test('drainToManifest winds a mid-turn instance down to idle and writes it to th
     assert.equal(entries[0].group, 'other');
     await fs.access(resumeManifestPath());
     assert.equal(readResumeManifest().instances[0].sessionId, sid);
-    // shutdownForResumeSync() SIGKILLs synchronously and busy-waits only for the
-    // OS to reap the pid; inst.proc is cleared by the async _handleExit ('exit'
-    // event), which can't run until the event loop turns after the sync call
+    // inst.proc is cleared by the async _handleExit ('exit' event), which can't
+    // run until the event loop turns after the sync shutdownForResumeSync()
     // returns. Wait on that real signal rather than asserting synchronously.
     await waitFor(() => inst.proc === null, { timeout: 20000 });
     clearResumeManifest();

@@ -1,16 +1,17 @@
 // Managed session renewal — the `renew_session` MCP tool. An agent calls
 // `renew_session` on its OWN session with a self-authored handoff summary;
-// code-conductor then drives a server-side `/clear` on that session at the
-// caller's next turn_end. `/clear` rotates the CLI's sessionId to a fresh UUID
+// code-conductor then drives a server-side `/clear` on that session once the
+// caller's turn has ended (see `armed` below). `/clear` rotates the CLI's
+// sessionId to a fresh UUID
 // IN PLACE (same OS process/pid, non-destructive to the old jsonl), clearing
 // the accumulated conversation (a compaction primitive under the hood). The
 // freshly-cleared session is then seeded with the summary — plus a
 // server-generated mechanical state block, see buildStateBlock() below — as
 // its first user turn, so work continues from a compact context.
 //
-// Keyed by instanceId (NOT sessionId): the whole point is that the sessionId
-// rotates mid-operation, so only the stable instanceId (the `byId` key, which
-// `/clear` leaves untouched) can track the caller across the rotation. The
+// Keyed by instanceId (NOT a sessionId): the CLI's sessionId
+// (`backingSessionId`) rotates mid-operation while the public sessionId stays
+// pinned, and `/clear` leaves the instanceId (the `byId` key) untouched. The
 // other internal side structures (idle-wake graph, overage timers) are
 // likewise instanceId-keyed, so the rotation needs no migration at all.
 //
@@ -22,8 +23,9 @@
 //              consumes it (arm() folds the followUp in), and the worker's
 //              turn_end expires it — which IS the decline signal, reported to
 //              the waiting conductor via noteRenewalDeclined.  → armed | gone
-//   armed    → the caller's turn_end (the turn the tool was called in): drive
-//              `/clear`, remember the pre-clear sessionId.            → clearing
+//   armed    → the caller's turn_end, or later while renewalDeferredBy() names
+//              queued or background work: drive `/clear`, remember the
+//              pre-clear backingSessionId.                            → clearing
 //   clearing → a turn_end where inst.backingSessionId has rotated off the pre-clear id
 //              (i.e. `/clear`'s own turn_end, after its system/init): inject the
 //              seed and finish. A turn_end that has NOT

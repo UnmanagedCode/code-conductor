@@ -298,9 +298,10 @@ export class ControlServer {
   //      (whether the source op succeeded or not), a mirror-holds-nothing
   //      refusal and a SUCCESSFUL push release it once the handle is gone,
   //      i.e. on any DIRTY that does not carry FOR_WRITE.
-  //   1a. **A PUSH THAT FAILED DOES NOT.** It KEEPS the claim, on purpose and
-  //      permanently for the session: cc must stop managing that path as a
-  //      cache, or the next `STAT` or parent `LIST` re-shapes the mirror entry
+  //   1a. **A PUSH THAT FAILED DOES NOT.** It KEEPS the claim, on purpose, until
+  //      a later push of the path succeeds or a DIRTY declares the path removed
+  //      (item 1): cc must stop managing that path as a cache, or the next
+  //      `STAT` or parent `LIST` re-shapes the mirror entry
   //      to the SOURCE's stale size and destroys the only copy of what the
   //      worker wrote. Reads keep serving those bytes — that is the recovery
   //      channel the diverged refusal points at — and writes are refused by
@@ -1194,8 +1195,9 @@ export class ControlServer {
       await this.#adoptWriteMtime(p, dest);
     }
     // RELEASED once the handle is gone — for every branch that REACHES here.
-    // A push that failed does NOT: it returned above, keeping the claim for the
-    // session (§5.2, and see `#claimed`'s item 1a). What is left is a declared
+    // A push that failed does NOT: it returned above, keeping the claim until a
+    // later push succeeds or the path is removed (§5.2, and see `#claimed`'s
+    // item 1a). What is left is a declared
     // removal, whose source op may have succeeded or failed, and a successful
     // push. For those the reconcile has been attempted and answered, so the
     // window the claim protects is over and keeping it would leave cc's cache

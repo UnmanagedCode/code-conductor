@@ -26,8 +26,8 @@
 //
 // Keyed internally by the stable `instanceId` (NOT a sessionId): the
 // event stream carries the instanceId, and an in-place `/clear` rotates a
-// session's sessionId while keeping its instanceId, so instanceId keying needs
-// no migration across a rotation. sessionId lives only at the boundary — the
+// session's backingSessionId while keeping its instanceId, so instanceId keying
+// needs no migration across a rotation. sessionId lives only at the boundary — the
 // MCP-supplied args to noteDispatch()/setIdleTimeout() (translated to
 // instanceId on entry), the sessionId woven into the wake stub in deliver(),
 // and the sessionId-shaped debug view from snapshot(). Nothing here is

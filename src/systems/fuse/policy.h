@@ -1692,8 +1692,9 @@ static inline void policy_event(enum ev_kind kind, const char *op,
  * the killed-process backstop — and cc would read an abandon as exactly that:
  * it would push the mirror's unmodified copy and, if the push failed, record a
  * `diverged` fault whose sentence asserts a write that never happened, keeping
- * the claim for the session and freezing cc's cache on a file the worker never
- * touched. cc cannot separate the two by inspection — same op, same flags, same
+ * the claim until a later push succeeds or the path is removed, and freezing
+ * cc's cache on a file the worker never touched. cc cannot separate the two by
+ * inspection — same op, same flags, same
  * `createdHere` — so the DAEMON DECLARES WHICH IT IS, which is what the
  * op-scoped flags byte exists for.
  *

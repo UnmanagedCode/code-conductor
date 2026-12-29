@@ -939,8 +939,8 @@ static void b16_abandon(void)
 	 * the wire from the releasing frame of a handle that WROTE and never
 	 * flushed, so cc would read an abandon as a reconcile: it would push the
 	 * mirror's unmodified cache copy and, if that push failed, record a
-	 * `diverged` fault and freeze its cache for the session on a file the
-	 * worker never wrote.
+	 * `diverged` fault and freeze its cache on a file the worker never wrote,
+	 * until a later push succeeds or the path is removed.
 	 *
 	 * RELEASE_ONLY says what an abandon means and nothing else — release the
 	 * claim, carry nothing — so no push is attempted and no fault can arise.

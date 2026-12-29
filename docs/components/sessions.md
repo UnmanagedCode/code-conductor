@@ -225,7 +225,7 @@ Unlike `renew_session` it never calls `prompt()` — a pruned session resumes **
   An Edit-seeded cache entry is out of reach either way: the CLI re-reads that path from DISK using only `input.file_path` and a non-error result.
   The reconstruction pass branches on exactly three tool names — **Read, Write, Edit** — so `SEEDING_TOOLS` is `{Read, Write}` (Edit's result content is irrelevant to it).
   `NotebookEdit` is a defined tool-name constant that the pass never references: a notebook result cannot seed the cache, and since nothing seeds it from a transcript, a notebook edit already needs a live Read after ANY resume — pruning neither causes nor worsens that.
-  The guard is only *enforced* for a fixed model set (haiku-4-5, sonnet-4-5/4-0, opus ≤4-6, 3-x) — which is why `tests/prune.real.test.mjs` pins `claude-haiku-4-5`; on Opus 5 / Sonnet 5 it would pass vacuously.
+  The guard is only *enforced* for a fixed model set (haiku-4-5, sonnet-4-5/4-0, opus ≤4-6, 3-x) — which is why `tests/prune.real.test.mjs` pins `claude-haiku-4-5`; on Opus 5 / Sonnet 5 it would fail.
   **(3a)** Truncate mode cuts with `sliceCodePoints`, which backs off one unit when the cut would land inside a surrogate pair — `slice` counts UTF-16 code units, and a lone high surrogate has no valid UTF-8 encoding, so a naive cut writes unencodable content into a jsonl whose whole contract is that it resumes cleanly.
   Minimal mode replaces whole values and is immune.
   **(4)** No entry and no block is ever removed, which is what keeps the `parentUuid` chain and the `tool_use`/`tool_result` pairing invariant safe with zero relinking.

@@ -1076,12 +1076,13 @@ export function dependentsRefusal(
   };
 }
 
-// Remove a worktree and its branch. It refuses if the working tree has
-// uncommitted changes, so the user can't silently throw away in-progress agent
-// work; if another worktree is based on this one — the branch delete would take
-// that child's base out from under it; or if the delete hook fails
-// (requirePreDeleteHook). Every refusal precedes every removal, and the hook
-// runs after the others, so a refused delete leaves the directory, the branch,
+// Remove a worktree and its branch. Without `force` it refuses if the working
+// tree has uncommitted changes, so the user can't silently throw away
+// in-progress agent work, or if another worktree is based on this one — the
+// branch delete would take that child's base out from under it. With or without
+// `force` it refuses if the delete hook fails (requirePreDeleteHook). Every
+// refusal precedes every removal, and the hook runs after the others, so a
+// refused delete leaves the directory, the branch,
 // and the store entry intact and a refused-for-another-reason delete never runs
 // the hook.
 export async function removeWorktree(

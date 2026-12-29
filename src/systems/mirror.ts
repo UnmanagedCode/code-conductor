@@ -9,13 +9,11 @@
 // root simply fails at the operation that touches it, carrying the far side's
 // own reason rather than one cc invented.
 //
-// ONE CONTAINMENT PREDICATE serves the map, the exclude list and the validation
-// (`withinPosix`), and it lives here rather than in the tier table because
-// those readers are about the mirror; it is plain POSIX containment, so a
-// reader that is not — system_transfer's store guard (src/mcp/handlers.ts) —
-// imports the same predicate rather than a second one. Containment is decided
-// with path.relative, never a string prefix: a prefix test claims a merely
-// prefix-SHARING sibling (`/app-backup` under `/app`) is inside.
+// ONE CONTAINMENT PREDICATE, `withinPosix`, is plain POSIX containment, so a
+// reader that needs it, about the mirror or not, imports it rather than write a
+// second one. Containment is decided with path.relative, never a string prefix:
+// a prefix test claims a merely prefix-SHARING sibling (`/app-backup` under
+// `/app`) is inside.
 
 import path from 'node:path';
 import { httpError } from '../httpError.ts';

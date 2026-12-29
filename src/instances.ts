@@ -2229,7 +2229,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       { code: 'FUSE_MOUNT_FAILED' });
   }
 
-  // Await every durable lineage write kicked so far, and RETHROW the first
+  // Await every durable lineage write kicked so far, and RETHROW the latest
   // failure since the last flush. A rejection means a rotation is live in memory
   // but absent from disk: after a crash the public id would resolve to the
   // PRE-rotation transcript and orphan the tail. The caller decides what to do
@@ -2837,8 +2837,8 @@ export class Instance extends EventEmitter implements InstanceLike {
         // cross-turn comparison. A turn with no requests leaves P unchanged.
         if (this._turnLastReqPrefix !== null) this._prevTurnPrefix = this._turnLastReqPrefix;
         this.lastResponseAt = Date.now();
-        // The turn whose end fires a renewal's `/clear`, and that `/clear`'s own
-        // turn, hand their origin to the next turn of the renewal.
+        // The last turn to end before a renewal's `/clear`, and that `/clear`'s
+        // own turn, hand their origin to the next turn of the renewal.
         if (this.transition.renewing) this._renewalNudgeChain = this._turnNudgeChain;
         this._lastTurnEndNudgeChain = this._turnNudgeChain;
         // A turn a commanded stop interrupted is not a turn finishing, and a
@@ -3145,7 +3145,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     void this._fuse?.teardown();
     this._closeDebugStreams();
     // `exitIgnored` covers the resume-restart path
-    // (shutdownForResumeSync): there we SIGKILL normal subprocesses but must
+    // (shutdownForResumeSync): there we stop normal subprocesses but must
     // PRESERVE their jsonl so the next boot can `--resume` them. Without the
     // guard, this exit handler would archive the transcript we're carrying,
     // which is fine for the data but still wrong — it would not be resumable.
@@ -4077,8 +4077,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // A second concurrent resume of the same sid returns this promise instead
     // of spawning a colliding `--resume` subprocess — covers a user's resume (a
     // sidebar click, a notification) racing the manifest restore, and manual stop+resume. Entries
-    // are deleted when the create settles (success OR failure), by which point
-    // .proc is set and the live-guard in create() takes over.
+    // are deleted when the create settles (success OR failure); on success
+    // .proc is set by then and the live-guard in create() takes over.
     this._resuming = new Map<string, Promise<Instance>>();
     this._resumingPublicIds = new Set<string>();
     this._exitCauses = new Map<string, ExitCause>();
@@ -4103,7 +4103,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this._idleHub = new IdleSubscriptionHub(this);
     this._overageResume = new OverageResumeController(this);
     // Managed session renewal (`renew_session` MCP tool): drives a server-side
-    // `/clear` at the caller's turn_end and reseeds the rotated session with a
+    // `/clear` on the caller and reseeds the rotated session with a
     // handoff summary. Keyed by instanceId so it tracks the caller across the
     // backing-id rotation `/clear` performs. See src/sessionRenew.ts.
     this._sessionRenew = new SessionRenewController(this);
@@ -4190,7 +4190,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   ownedWakeTargetsOf(instanceId: string): string[] { return this._idleHub.ownedWakeTargetsOf(instanceId); }
 
   // Managed session renewal — see src/sessionRenew.ts. Arm a `/clear`+reseed
-  // on the given instance; the controller fires at the instance's next turn_end.
+  // on the given instance; the controller decides when it fires.
   // No sessionId-rotation bookkeeping is needed: the idle-wake graph and
   // overage timers are keyed by the stable instanceId, which `/clear` preserves.
   armSessionRenew(instanceId: string, opts: RenewalOpts): { armed: true; rearmed: boolean } { return this._sessionRenew.arm(instanceId, opts); }
