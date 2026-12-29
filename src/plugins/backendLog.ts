@@ -9,12 +9,8 @@ import { rotateFile } from '../logRotation.ts';
 // the child as fds 1 and 2, so cc holds no pipe the child writes into: a backend
 // that outlives the cc that spawned it keeps a valid stdout/stderr, and a direct
 // process.stdout.write into it cannot die on EPIPE. Stateless — the supervisor
-// and the registry decide when to rotate, read and trim.
-//
-//   <orchStoreRoot()>/plugins/logs/<id>/backend.log       the current run
-//   <orchStoreRoot()>/plugins/logs/<id>/backend.prev.log  the run before it
-//
-// cc-owned, deliberately NOT under data/<id>/, which is plugin-owned.
+// and the registry decide when to rotate, read and trim. The files are cc-owned,
+// deliberately NOT under data/<id>/, which is plugin-owned.
 
 export const LOG_MAX_BYTES = 8 * 1024 * 1024;  // a running backend's log is trimmed past this
 export const LOG_KEEP_BYTES = 1024 * 1024;     // …down to its newest this-many bytes

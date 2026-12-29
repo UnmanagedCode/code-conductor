@@ -6,16 +6,13 @@ import type { PluginBackend } from './manifest.ts';
 import { hostPlatform, type Platform } from '../platform/index.ts';
 import { openBackendLog, readLogTail, rotateBackendLog, type BackendLogPaths } from './backendLog.ts';
 
-// Plugin child-process supervisor — a port of code-hub's src/runner.js.
-// Each child is the manifest's blocking `backend.start` command spawned in
-// its OWN process group (detached ⇒ pgid === pid) with $PORT injected, so
-// children survive the conductor's self-respawn (adopt-don't-drain) and a
-// stop can kill the whole tree via the group. The child's stdout and stderr are
-// ONE append-mode log file cc opens (src/plugins/backendLog.ts) and passes as
-// fds 1 and 2 — never a pipe cc holds, so an adopted child keeps writing the
-// same file after the spawning cc is gone. Readiness (`readyWhen`) and the crash
-// tail are read back from that file. NOT InstanceManager — plugin
-// children speak plain HTTP, not the claude stream-json protocol.
+// Plugin child-process supervisor. Each child is the manifest's blocking
+// `backend.start` command spawned in its OWN process group (detached ⇒
+// pgid === pid) with $PORT injected, so children survive the conductor's
+// self-respawn (adopt-don't-drain) and a stop can kill the whole tree via the
+// group. The child's stdout and stderr are ONE log file cc opens
+// (src/plugins/backendLog.ts), never a pipe cc holds. Readiness (`readyWhen`)
+// and the crash tail are read back from that file.
 
 const GRACE_MS = 3000;        // SIGTERM → SIGKILL grace period
 const READY_TIMEOUT_MS = 30000;

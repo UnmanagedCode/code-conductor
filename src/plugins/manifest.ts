@@ -709,23 +709,20 @@ function validateHandles(value: unknown, backend: PluginBackend | null, errors: 
   return out;
 }
 
-// A plugin role binding: {kind:'tier', tier} (a known capability tier) or
-// {backend:'claude', model} (a known Claude version id). Any OTHER backend is
-// user-local — its rows and models exist only in this user's settings — so a
-// plugin can't bind to one. Validated against the shared modelVersions catalog
-// at load — an unknown tier/model marks the plugin invalid. This is a load-TIME
-// check only: the catalog can move on afterwards (a Claude version retired), so
-// resolveRoleBackend (appSettings.ts) re-guards a claude model at resolve time
-// and falls back rather than spawn a dead id. Returns the normalized binding or
-// null.
+// A plugin role binding: {kind:'tier', tier} or {backend:'claude', model}. Any
+// OTHER backend is user-local — its rows and models exist only in this user's
+// settings — so a plugin can't bind to one. An unknown tier/model marks the
+// plugin invalid. This is a load-TIME check only: the catalog can move on
+// afterwards (a Claude version retired), so resolveRoleBackend (appSettings.ts)
+// re-guards a claude model at resolve time and falls back rather than spawn a
+// dead id. Returns the normalized binding or null.
 //
-// LEGACY SHAPE, TRANSLATED ON READ: before the backend registry a concrete binding
-// was `{kind:'claude', model}`. A manifest is an EXTERNAL format — it lives in a
-// third-party repo we can't migrate (the same carve-out the no-read-time-back-compat
-// rule makes for the Claude CLI's jsonls), and rejecting it would mark the whole
-// plugin invalid on upgrade. So `kind:'claude'` is accepted and normalized to
-// `backend:'claude'`. `kind:<anything else>` stays rejected: those backends are
-// user-local, exactly as before.
+// LEGACY SHAPE, TRANSLATED ON READ: `{kind:'claude', model}` is accepted and
+// normalized to `backend:'claude'`. A manifest is an EXTERNAL format — it lives
+// in a third-party repo we can't migrate (the same carve-out the
+// no-read-time-back-compat rule makes for the Claude CLI's jsonls), and
+// rejecting it would mark the whole plugin invalid. `kind:<anything else>` is
+// rejected: those backends are user-local.
 function validateRoleBinding(b: unknown, label: string, errors: string[]): PluginRole['binding'] {
   const bl = `${label}.binding`;
   if (typeof b !== 'object' || b === null || Array.isArray(b)) {

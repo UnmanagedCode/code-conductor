@@ -1,38 +1,12 @@
 // MCP tool forwarding — turns each enabled plugin's effective tools (the
-// manifest's static list, or the set its backend last reported —
-// docs/plugins/tools.md → "Dynamic tools (reported by the backend)") into entries shaped exactly like the core tools in src/mcp/tools.ts
-// (`{name, description, inputSchema, outputSchema?, handler}`), namespaced
+// manifest's static list, or the set its backend last reported) into entries
+// shaped like the core tools in src/mcp/tools.ts, namespaced
 // `<plugin-id>__<tool>`. The MCP server composes them per request via
-// pluginHost.toolsFor(), which returns every enabled plugin's tools each with
-// its `audience` (disabled plugins' tools are simply absent, so tools/call
-// refuses them as unknown with zero extra code). The server filters per caller
-// with `audienceAdmits` (src/toolAudience.ts); the handler re-checks
-// the active set. A tool
-// without an `outputSchema` is text-only: the server leaves it out of json
-// format (src/mcp/server.ts composeTools).
+// pluginHost.toolsFor(): a disabled plugin's tools are simply absent, so
+// tools/call refuses them as unknown with no extra code.
 //
-// Wire contract with the child (pinned; docs/plugins/tools.md): POST <endpoint> with
-// {tool, arguments, caller:{sessionId, project}, format:'text'|'json',
-// widgetVersion?} → HTTP
-// 200 for EVERY well-formed tool invocation — unknown tool, bad args and
-// tool-level failures are all 200+{error, code?, details?}. A non-200 from the child
-// means a transport-level failure only (malformed envelope, plugin bug) and
-// maps to an HTTP-coded error. The 200 body, checked in this order:
-//   1. {error, code?, details?}  (any format) — a tool error. A `code`
-//      matching PLUGIN_ERROR_CODE_RE and a `details` JSON object ride on the
-//      thrown error; a malformed code or a non-object details is
-//      PLUGIN_REPLY_INVALID. Any other key is dropped.
-//   2. format json     — {structured} only, an object valid against the tool's
-//      outputSchema; returned as is (the server's structuredContent).
-//   3. format text, typed tool   — {text, meta?, widget?} only.
-//   4. format text, untyped tool — the legacy body: `text` wins, else `result`;
-//      a `structured` key is the wrong shape for the format.
-// Any other body is PLUGIN_REPLY_INVALID (HTTP-500-coded, logged).
-//
-// Chat widgets (docs/plugins/widgets.md): `widgetVersion` is sent only where a
-// widget can be shown, a text-format call by a known session. A valid `widget`
-// beside `text` becomes one more block after the reply's own; a bad one is
-// logged and dropped, and never fails the call.
+// The wire contract with the child (request, reply shape per format, errors) is
+// pinned in docs/plugins/tools.md; chat widgets are in docs/plugins/widgets.md.
 import { httpError } from '../httpError.ts';
 import { humanizeDuration } from '../duration.ts';
 import { textPayload, textResult, type McpFormat } from '../toolContent.ts';
