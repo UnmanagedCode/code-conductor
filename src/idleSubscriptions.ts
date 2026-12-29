@@ -416,9 +416,9 @@ export class IdleSubscriptionHub {
 
   // Is `x` still waiting on work — will something still open a turn on it, or is
   // something it waits on still working? True when a wake is on its way to x
-  // (in flight, or deferred until x's own boundary while x has a process or
-  // `deliveryWaits` — one kept for a dead x opens no turn), when a background
-  // program of x still owes it one, or when x is armed
+  // (in flight, or, while x has a process or `deliveryWaits`, deferred until x's
+  // own boundary or owed by a background program — one kept for a dead x opens no
+  // turn), or when x is armed
   // on a live target that is busy, carries a target-side defer, still owes x a wake that is
   // NOT being held (a settle pending, or one that dropped or was refused on a
   // dirty idle window — which the target's next turn end, or, once the target is
@@ -429,9 +429,10 @@ export class IdleSubscriptionHub {
   // back on x must not count — each would otherwise hold the other's wake
   // forever. Callers seed `seen` with the session being decided.
   _waitsOnWork(x: string, seen: Set<string>): boolean {
-    if (this._inFlight.has(x) || this.manager.backgroundRuns.owes(x)) return true;
+    if (this._inFlight.has(x)) return true;
     const xi = this.manager.byId.get(x);
-    if (this._deferredWakes.get(x)?.length && (xi?.proc || xi?.transition.deliveryWaits)) return true;
+    if ((this._deferredWakes.get(x)?.length || this.manager.backgroundRuns.owes(x))
+        && (xi?.proc || xi?.transition.deliveryWaits)) return true;
     for (const [t, callers] of this.subscribers) {
       if (seen.has(t) || !callers.has(x)) continue;
       const ti = this.manager.byId.get(t);

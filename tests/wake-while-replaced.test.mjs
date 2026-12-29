@@ -12,6 +12,7 @@ import { api, waitFor } from './helpers.mjs';
 import { boot, ollamaModels, ALPHA, TO_BETA } from './relaunchCase.mjs';
 import { endTurn } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
+import { heldRun } from './backgroundRunCase.mjs';
 import { addCustomModel } from '../src/appSettings.ts';
 import { DEFAULT_SUBSCRIBE_TIMEOUT_MS } from '../src/idleSubscriptions.ts';
 import { WAKE_CALLBACK_MARKER, parseWakeCallback } from '../shared/wakeCallback.ts';
@@ -544,4 +545,49 @@ test('13h: a dead section lead with a kept wake does not hold back its owner\'s 
   assert.equal(r.wakes().length, 1);
   assert.equal(r.wakes()[0].child, owner.proc);
   assert.doesNotMatch(r.wakes()[0].text, /did NOT finish/, 'not a heartbeat');
+});
+
+// An owner whose section lead ended its turn with a background program running:
+// the owner's wake is held.
+async function leadOnProgram(t) {
+  const r = await boot(t);
+  const owner = await r.conductor();
+  const lead = await r.conductor();
+  await r.dispatch(owner, lead);
+  const run = heldRun(r.instances, lead);
+  await r.finish(lead);
+  assert.equal(r.wakes().length, 0, 'premise: the owner\'s wake is held while the lead\'s program runs');
+  return { r, owner, lead, run };
+}
+
+test('13i: a dead section lead with a program\'s kept wake does not hold back its owner\'s wake', async (t) => {
+  const { r, owner, lead } = await leadOnProgram(t);
+  const g = await r.gap(lead, r.prune);
+  r.launcher.onLaunch = () => r.launcher.crashNext('fatal: relaunch');
+  g.open();
+  await g.done;
+  r.launcher.onLaunch = null;
+  assert.equal(lead.proc, null, 'premise: nothing was recovered');
+  await waitFor(() => r.hub._deferredWakes.get(lead.id)?.length === 1, { label: 'the stopped program\'s report to be kept' });
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 1, 'one wake');
+  assert.equal(r.wakes()[0].child, owner.proc, 'for the owner');
+  assert.doesNotMatch(r.wakes()[0].text, /did NOT finish/, 'not a heartbeat');
+  assert.equal(r.instances.isIdleCaller(lead.id), true, 'the lead itself is still owed its report');
+});
+
+test('13j: a section lead whose process is replaced goes on holding its owner\'s wake for its program', async (t) => {
+  const { r, owner, lead, run } = await leadOnProgram(t);
+  const g = await r.gap(lead, r.prune);
+  assert.equal(r.hub._waitsOnWork(lead.id, new Set([lead.id])), true, 'with the new process still to come');
+  g.open();
+  await r.ok(g.done);
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'the replacement\'s end does not wake the owner');
+  run.end();
+  await waitFor(() => r.wakes().length >= 1);
+  assert.equal(r.wakes()[0].child, lead.proc, 'the report goes to the lead');
+  await r.finish(lead);
+  const names = new Map([[lead.proc, 'lead'], [owner.proc, 'owner']]);
+  assert.deepEqual(r.wakes().map((w) => names.get(w.child)).sort(), ['lead', 'owner'], 'then the lead\'s turn end wakes the owner');
 });
