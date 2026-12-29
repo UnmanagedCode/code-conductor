@@ -27,11 +27,10 @@ const SELF_PROJECT_DIR = path.resolve(
   '..',
 );
 
-// Workspace names must be safe as path segments: the project charset (no
-// spaces, no `/` or `\`), at most 40 chars (the UI and the error text depend on
-// a bounded label). Unlike NAME_RE, the first character excludes `.`, refusing
-// `..`, `.` and `.hidden`. NAME_RE admits `.hidden` only because `.conduct` is
-// a real project name; do NOT loosen this regex to match it.
+// Workspace names must be safe as path segments, and bounded (the UI and the
+// error text depend on it). Unlike NAME_RE, the first character excludes `.`:
+// NAME_RE admits `.hidden` only because `.conduct` is a real project name; do
+// NOT loosen this regex to match it.
 const WORKSPACE_RE = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,39}$/;
 
 
@@ -45,11 +44,9 @@ export function selfProjectDir(): string {
 }
 
 // validateName for an argument that ADDRESSES an existing project (the MCP
-// tools' `project`): same rule, but a regex failure names the valid form — the
-// NAME list_projects prints, not the path a caller most often passes instead.
-// validateName itself stays neutral, since it also guards names being created.
-// A dot-only name SATISFIES the regex, so its path-traversal refusal passes
-// through from validateName unchanged.
+// tools' `project`): a regex failure also names the valid form. validateName
+// stays neutral because it also guards names being created. Dot-only names pass
+// the regex, so the final call is what refuses them.
 export function validateProjectRef(name: string): string {
   if (typeof name !== 'string' || !NAME_RE.test(name)) {
     throw httpError(400, `invalid project name ${JSON.stringify(name)} — pass the project's NAME as list_projects prints it (^[a-zA-Z0-9._-]+$), not its path`);
@@ -90,15 +87,13 @@ export async function resolveProjectDir(name: string): Promise<ResolvedProjectDi
   };
 }
 
-// THE CHEAP LOCAL PREFIX OF resolveProjectDir, and a CACHE KEY rather than an
-// answer: a string that changes whenever a project's placement changes.
-//
-// IT NEVER REACHES A SYSTEM, and never throws. Its caller is the plugin
-// catalog's per-compose freshness check (src/plugins/contributions.ts), so a
+// A CACHE KEY, not an answer: a string that changes whenever a project's
+// placement changes. It must not reach a System or throw: the plugin catalog's
+// per-compose freshness check (src/plugins/contributions.ts) calls it, and a
 // version that resolved the system would throw on every compose while a box was
-// down and flip that catalog permanently degraded. Being lossy is safe here and
-// nowhere else: a wrong token only costs a recomputation, and the recomputation
-// is what runs the real, refusing resolution above.
+// down, leaving that catalog permanently degraded. Being lossy is safe here and
+// nowhere else: a wrong token only costs a recomputation, which runs the real,
+// refusing resolution.
 export async function placementToken(name: string): Promise<string> {
   let record: ProjectRecord | null;
   try { record = await readProjectRecord(name); }
@@ -108,10 +103,9 @@ export async function placementToken(name: string): Promise<string> {
   return `${p.system}\0${p.remoteId ?? ''}\0${p.path}`;
 }
 
-// resolveProjectDir for the LISTINGS, where a refusal is a VALUE rather than a
-// throw: one bad entry never takes the page down. It catches everything, not
-// just the refusals, because a listing owes the rest of the list the same duty
-// for an unexpected fault.
+// resolveProjectDir for the LISTINGS: a refusal is a value, so one bad entry
+// never takes the page down. It deliberately catches everything, not only the
+// refusals.
 export async function tryResolveProject(
   name: string,
 ): Promise<{ system: System | null; unreachable: string | null }> {
@@ -123,11 +117,8 @@ export async function tryResolveProject(
   }
 }
 
-// "Is this name usable?" — the shared existing-name test for the two creation
-// paths (createProject, adoptProject). Returns null when the name is free, else
-// a reason naming what holds it. A NAME WITH A RECORD IS HELD, whatever state
-// that record is in: the repair for an unreadable one is to delete the project,
-// not to pick a different explanation.
+// Why `name` is taken, or null when it is free. A name with a record is held
+// even when the record is unreadable: the repair is to delete the project.
 export async function heldNameReason(name: string): Promise<string | null> {
   let held: ProjectRecord | null;
   try { held = await readProjectRecord(name); }
@@ -138,10 +129,9 @@ export async function heldNameReason(name: string): Promise<string | null> {
   return held ? `project '${name}' already exists at ${held.location.path}.` : null;
 }
 
-// THE PROJECT LIST, derived from the STORE and nothing else. A directory under
-// the projects root is not a project unless a record says so, which is what
-// lets the root hold grouping directories, `.worktrees/` and `.plugins/`
-// without any of them surfacing as a project.
+// Derived from the STORE only: a directory under the projects root is no project
+// without a record, so the root can hold grouping directories, `.worktrees/` and
+// `.plugins/`.
 export async function listProjects(
   { includeConduct = false }: { includeConduct?: boolean } = {},
 ): Promise<ProjectInfo[]> {
@@ -180,20 +170,16 @@ export async function listProjects(
   return out;
 }
 
-// Finds the listProjects() entry that IS this running conductor install, by
-// comparing realpaths (handles symlinked checkouts). Returns null if this
-// install isn't a direct child of projectsRoot() — e.g. running from an
-// unmerged worktree, which listProjects() already excludes — callers must
-// treat null as "skip silently," never guess which project is self.
-// `selfDir` is only ever overridden by tests.
+// The listProjects() entry that IS this running conductor install, compared by
+// realpath so a symlinked checkout matches. Null when no listed project is it,
+// e.g. when running from an unmerged worktree: callers must then skip silently,
+// never guess which project is self.
 export async function findSelfProject(selfDir: string = SELF_PROJECT_DIR): Promise<ProjectInfo | null> {
   let selfReal: string;
   try { selfReal = await fs.realpath(selfDir); } catch { return null; }
   for (const p of await listProjects()) {
-    // A row the resolver refuses has no system to ask: its record cannot be read
-    // (its path is then empty too), or its system does not resolve. Skipped
-    // explicitly rather than left to the catch below, which exists for a vanished
-    // target, not for a row that did not resolve.
+    // A row the resolver refuses has no system to ask. The catch below is for a
+    // vanished target, not for this.
     const { system } = await tryResolveProject(p.name);
     if (!system || !p.path) continue;
     let real: string;
@@ -203,10 +189,9 @@ export async function findSelfProject(selfDir: string = SELF_PROJECT_DIR): Promi
   return null;
 }
 
-// One-time boot seed: place the conductor's own project into `workspaceName`
-// if it isn't assigned anywhere yet. No-op if self can't be identified or is
-// already assigned — never overrides a deliberate move. Returns the assigned
-// project name, or null if nothing was done.
+// Boot seed: put the conductor's own project into `workspaceName` while it is
+// assigned to none; an assigned one is never moved. Returns the project's name,
+// or null if nothing was done.
 export async function ensureSelfProjectWorkspace(workspaceName: string, selfDir: string = SELF_PROJECT_DIR): Promise<string | null> {
   const self = await findSelfProject(selfDir);
   if (!self || self.workspace != null) return null;
@@ -215,14 +200,11 @@ export async function ensureSelfProjectWorkspace(workspaceName: string, selfDir:
   return self.name;
 }
 
-// Note for maintainers: this validates the *existing* name as well as a new
-// one — removeWorkspace/renameWorkspace both run it on their `oldName` arg.
-// So a workspace stored under a name that predates a tightening of
-// WORKSPACE_RE becomes undeletable and unrenameable through the API;
-// recovery is hand-editing `<store>/workspaces.json` plus the `workspace`
-// field in each member's `<store>/projects/<name>/project.json`. No live
-// name is in that state — the constraint is recorded so a future tightening
-// doesn't strand one silently.
+// Also validates the EXISTING name in removeWorkspace and renameWorkspace. So
+// tightening WORKSPACE_RE would strand a workspace stored under a now-invalid
+// name: the API could neither delete nor rename it, and recovery is hand-editing
+// `<store>/workspaces.json` and the `workspace` field of each member's
+// `<store>/projects/<name>/project.json`.
 function validateWorkspace(workspace: unknown): string | null {
   if (workspace === null) return null;
   if (typeof workspace !== 'string') {
@@ -240,12 +222,9 @@ function validateWorkspace(workspace: unknown): string | null {
 
 
 
-// Which projects name a NON-LOCAL system, grouped by system id — the
-// still-referenced check behind Settings → Systems' delete refusal.
-//
-// Each entry carries its TARGET as well as its name: one system can serve ten
-// containers, and "shipping" alone does not tell the reader which of them holds
-// the row open.
+// Which projects name a NON-LOCAL system, grouped by system id. Each entry
+// carries its TARGET: one system can serve many targets, and the project name
+// alone does not say which.
 export async function projectsBySystem(): Promise<Record<string, Array<{ name: string; remoteId: string | null }>>> {
   const out: Record<string, Array<{ name: string; remoteId: string | null }>> = {};
   for (const { name, system, remoteId, degraded } of await listProjects()) {
@@ -291,13 +270,12 @@ export async function writeProjectRecord(
   return next;
 }
 
-// THE ONE GUARDED WRITER: every path that brings a project into existence comes
-// through here, so a guard enforced here is an INVARIANT. The reserved-name
-// refusal lives here because validateName admits dot-leading names (`.conduct`
-// is one): without it, `create_project({name:'.worktrees'})` mints a project at
-// localWorktreesRoot(), every later worktree is created inside its tree, and
-// deleting it with `deleteDirectory` removes every checkout. `.plugins` is the
-// same.
+// Every path that brings a project into existence comes through here, so a guard
+// here is an invariant. validateName admits dot-leading names (`.conduct` is
+// one), so without the refusal below `create_project({name:'.worktrees'})` mints
+// a project at localWorktreesRoot(): every later worktree is created inside it,
+// and deleting it with `deleteDirectory` removes every checkout. `.plugins` is
+// the same.
 export async function registerProject(name: string, location: ProjectLocation): Promise<ProjectRecord> {
   validateName(name);
   if (name.startsWith('.') && name !== CONDUCT_PROJECT_NAME) {
@@ -314,11 +292,9 @@ export async function registerProject(name: string, location: ProjectLocation): 
 }
 
 // ── Workspace registry ────────────────────────────────────────────────
-// Workspace existence is persisted independently of membership. A
-// workspace with zero member projects still exists if its name appears
-// in `<store>/workspaces.json`. Membership remains stored per-project on
-// `project.workspace`; the registry is the union source so empty
-// workspaces survive the last member leaving.
+// Membership is stored per project (`workspace` in its record). The names in
+// `<store>/workspaces.json` are stored separately, so an empty workspace
+// survives its last member leaving.
 
 const workspaceNames = (list: unknown[]): string[] =>
   [...new Set(list.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(Boolean))]
@@ -345,10 +321,6 @@ export interface WorkspaceSummary {
   projectCount: number;
 }
 
-// The sidebar workspace summary: the union of registered workspace names and
-// names derived from project membership, each with its member count, sorted by
-// name. Shared by the REST GET /workspaces route and the MCP list_workspaces
-// tool so the union/count logic lives in one place.
 export async function summarizeWorkspaces(): Promise<WorkspaceSummary[]> {
   const registered = await listWorkspaces();
   const projects = await listProjects();
@@ -384,10 +356,7 @@ export async function addWorkspace(name: string): Promise<{ added: boolean; name
   });
 }
 
-// Remove a workspace from the registry and clear the `workspace` field
-// on every project that currently points at it. The projects themselves
-// are untouched — they just fall back to unassigned. One `projects` signal
-// for the whole removal, however many members it clears.
+// One `projects` signal for the whole removal, however many members it clears.
 export function removeWorkspace(...args: Parameters<typeof removeWorkspaceSteps>) {
   return projectsOperation(() => removeWorkspaceSteps(...args));
 }
@@ -444,10 +413,9 @@ async function renameWorkspaceSteps(oldName: string, newName: string): Promise<{
   return { renamed: true, name: newV, movedProjects: members };
 }
 
-// Assign or clear a project's workspace, registering a newly named one: the one
-// implementation behind REST PUT /projects/:name/workspace and MCP
-// set_project_workspace, so the pair is one `projects` signal on both. "" and
-// undefined clear it; workspace names are validated in writeProjectMeta.
+// The one implementation behind REST PUT /projects/:name/workspace and MCP
+// set_project_workspace: its record write and registry add are one `projects`
+// signal. Workspace names are validated in writeProjectMeta.
 export function setProjectWorkspace(name: string, workspace: unknown): Promise<{ name: string; workspace: string | null }> {
   return projectsOperation(async () => {
     if (name === CONDUCT_PROJECT_NAME) {
@@ -464,11 +432,10 @@ export function setProjectWorkspace(name: string, workspace: unknown): Promise<{
   });
 }
 
-// Why registering PROJECT `name` would put two places in one CLI transcript
-// directory, or null when it would not. Both creation paths ask, because a name
-// can be free and its cwd still collide: a project named `p_worktree_w` lands
-// where worktree `w` of project `p` does. createWorktree asks the same
-// predicate directly for the other half of the pair.
+// Why registering project `name` would put two places in one CLI transcript
+// directory, or null when it would not. A free name can still collide, because
+// encodeCwd is lossy (`a.b` and `a_b` encode alike). createWorktree asks
+// transcriptCwdCollision itself for worktrees.
 //
 // Lazy import for the projectRegistry.ts ↔ systems/transcriptKey.ts circular edge:
 // that module enumerates places through listProjects, which lives here.
@@ -482,10 +449,8 @@ export async function projectKeyCollisionReason(
   return hit === null ? null : transcriptCollisionReason(`project '${name}'`, candidate, hit);
 }
 
-// Carries the System handle so a caller that has the project has everything it
-// needs to operate on the tree. NOT the serialised project shape — that is
-// ProjectInfo, which stays a plain record (both REST and MCP spread it into a
-// response body).
+// NOT the serialised project shape: REST and MCP spread ProjectInfo into
+// response bodies, so it stays a plain record and the System handle lives here.
 export interface ResolvedProject {
   name: string;
   path: string;

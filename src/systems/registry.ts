@@ -18,18 +18,14 @@ import type { System, SystemLstat } from './system.ts';
 
 export { LOCAL_SYSTEM_ID };
 
-// The hidden `.conduct` project — home of the conductor sessions that
-// orchestrate everything else (src/conduct.ts). Its name is defined HERE rather
-// than in conduct.ts because the pin below must hold without importing the
-// conductor bootstrap, which imports src/projects.ts and would close a cycle
-// with the resolver projects.ts itself calls. conduct.ts re-exports it, so
-// every existing importer is unaffected.
+// The hidden `.conduct` project, home of the conductor sessions. The name is
+// defined here, not in src/conduct.ts, because the pin in placementOf needs it,
+// and importing conduct.ts, which imports src/projects.ts, would close a cycle.
 export const CONDUCT_PROJECT_NAME = '.conduct';
 
 // A row in the system registry (Settings → Systems). `managed` marks a
-// CODE-authoritative row: it always exists, is never persisted to the store,
-// and cannot be edited or removed. Registration only — a row says a system
-// exists and what to call it; nothing here reaches it.
+// CODE-authoritative row: it always exists, is never persisted and cannot be
+// edited or removed.
 export interface SystemRecord {
   id: string;
   label: string;
@@ -40,11 +36,9 @@ export interface SystemRecord {
   // not been given one: such a row is a name with nothing behind it.
   launch?: string[];
   // Where cc creates worktree checkouts for projects on this system, as an
-  // ABSOLUTE POSIX path. Absent means the default, derived per project:
-  // `<dirname(project path)>/.worktrees/<project>/<key>`. It is a property of
-  // the SYSTEM rather than of a project because a remote TARGET is discovered
-  // from the provider at resolve time and is not registered state — the system
-  // row is.
+  // ABSOLUTE POSIX path; absent means the default in worktreePathFor
+  // (src/worktrees.ts). Per SYSTEM, not per project, because a remote target is
+  // discovered from the provider and is not registered state.
   worktreesDir?: string;
 }
 
@@ -58,18 +52,14 @@ export const MANAGED_SYSTEMS: readonly SystemRecord[] = [
 
 export const MANAGED_SYSTEM_IDS: readonly string[] = MANAGED_SYSTEMS.map(s => s.id);
 
-// THE PROVIDER SEAM: `CC_LOCAL_SYSTEM_PROVIDER` replaces the in-process `local`
-// system with a ProviderSystem over the named command, so that the whole test
-// suite runs over the wire protocol (`npm run gate:systems`,
-// docs/testing-systems.md). Like CLAUDE_BIN, its only job is to make a real
-// dependency swappable under test.
+// Test seam: this variable replaces the in-process `local` system with a
+// ProviderSystem over the named command, so the test suite runs over the wire
+// protocol (`npm run gate:systems`, docs/testing-systems.md).
 export const LOCAL_PROVIDER_ENV = 'CC_LOCAL_SYSTEM_PROVIDER';
 
-// GATE-ONLY: which target of that stand-in provider the `local` handle is bound
-// to, so the gate can run the application against NAMED targets, a shape
-// `placementOf` never produces for `local`. Inert without LOCAL_PROVIDER_ENV,
-// so it cannot bind cc's own machine (buildLocalSystem; pinned by
-// tests/systems-local.test.mjs).
+// GATE-ONLY: the target of that stand-in provider `local` is bound to, so the
+// gate covers NAMED targets, which `placementOf` never produces for `local`.
+// Inert without LOCAL_PROVIDER_ENV (buildLocalSystem).
 export const LOCAL_REMOTE_ENV = 'CC_LOCAL_SYSTEM_REMOTE_ID';
 
 // `varName` is the setting the value came FROM, so a typo is reported against
@@ -105,13 +95,8 @@ export function localSystem(): System {
   return LOCAL;
 }
 
-// Where a project's tree lives: the System, WHICH TARGET of it, and the path on
-// it. `path` is ALWAYS set — a project's location is one stored field, and it
-// carries a path for a local project exactly as it does for a remote one.
-//
-// One registered system can serve many targets (ten containers behind one
-// docker provider), so a path identifies a tree only together with BOTH: the
-// tuple is (system, remoteId, path).
+// Where a project's tree lives. One system can serve many targets, so `path`
+// identifies a tree only together with both `system` and `remoteId`.
 export interface ProjectPlacement {
   system: string;
   // Which target of that system, or null for the provider's own default.
@@ -119,18 +104,13 @@ export interface ProjectPlacement {
   path: string;
 }
 
-// THE PIN, and the one reader of a record's `location`.
-//
-// Pure, and takes an already-read location, so a caller holding a record
-// (listProjects reads it for `workspace`) does not read it twice.
+// THE PIN, and the one reader of a record's `location`. Takes an already-read
+// location, so a caller holding a record does not read it twice.
 export function placementOf(projectName: string, location: ProjectLocation): ProjectPlacement {
-  // `.conduct` IS the orchestrator, and cc runs it on its own host: its dir is
-  // cc-owned under projectsRoot(), its sessions drive every other project over
-  // MCP on 127.0.0.1, and the store it reads is local by invariant. So its
-  // MACHINE is pinned UNCONDITIONALLY — a record naming a system for it is
-  // IGNORED rather than honoured. Every reader of a project's system comes
-  // through here, so the pin holds for all of them: resolution, the listing,
-  // and the registry's still-referenced check.
+  // `.conduct` IS the orchestrator and runs on cc's own host: its dir is
+  // cc-owned, its sessions drive other projects over MCP on 127.0.0.1, and the
+  // store it reads is local by invariant. So a record naming a system for it is
+  // IGNORED. Every reader of a project's system comes through here.
   if (projectName === CONDUCT_PROJECT_NAME || location.kind === 'local') {
     // A local system forces `remoteId` null: cc's own machine is one machine,
     // and a record naming a target on it names nothing.
@@ -154,13 +134,9 @@ export async function resolveSystem(projectName: string): Promise<System> {
   return systemById(placement.system, placement.remoteId, `project '${projectName}'`);
 }
 
-// One live handle per registered system, keyed by id: a System handle is a
-// CONNECTION, so two handles for one id would be two provider processes claiming
-// to be one machine. The launch argv is checked too, so editing a row's provider
-// command replaces the handle.
-//
-// ONE OWNER PER ID, PLUS A BOUND VIEW PER REMOTE, all sharing the owner's
-// connection: ten containers on one docker provider are one process.
+// One owning handle per system id, since a handle is a CONNECTION (a provider
+// process), plus a bound view per remote sharing it. `key` is the launch argv,
+// so a changed provider command replaces the whole entry.
 const HANDLES = new Map<string, { key: string; sys: ProviderSystem; views: Map<string, ProviderSystem> }>();
 
 function handleFor(row: SystemRecord, argv: string[], remoteId: string | null): ProviderSystem {
@@ -185,12 +161,9 @@ function handleFor(row: SystemRecord, argv: string[], remoteId: string | null): 
   return view;
 }
 
-// Bumped every time a live handle is actually dropped — i.e. every time the
-// MACHINE behind a registered id may now be a different machine, because its
-// provider command changed or its row was removed. Read by the plugin catalog
-// (src/plugins/contributions.ts), whose fragment bodies are keyed by
-// (system, target, path): across an argv swap that key is byte-identical while
-// the bytes behind it are not, so nothing else can invalidate it.
+// Bumped whenever a live handle is dropped: the machine behind that id may now
+// be a different one. Why the plugin catalog needs this: placementFingerprint
+// (src/plugins/contributions.ts).
 let handleGeneration = 0;
 
 export function systemHandleGeneration(): number {
@@ -215,13 +188,10 @@ export function disposeSystemHandles(): void {
   for (const id of [...HANDLES.keys()]) disposeSystemHandle(id);
 }
 
-// A registered id onto a live handle. `subject` names what is being resolved
-// ("project 'x'", "system 'y'") so the refusal reads as an answer about the
-// caller's question.
-//
-// EVERY REFUSAL HERE IS NAMED AND DISTINCT, because each is a different repair.
-// Falling back to `local` for any of them would run the caller's operation on
-// the wrong machine and report success.
+// `subject` names what is being resolved ("project 'x'"), so a refusal answers
+// the caller's question. Every refusal is NAMED AND DISTINCT, one per repair:
+// falling back to `local` would run the operation on the wrong machine and
+// report success.
 export async function systemById(id: string, remoteId: string | null, subject: string): Promise<System> {
   if (id === LOCAL_SYSTEM_ID) return LOCAL;
   // Dynamic: src/appSettings.ts imports this module for MANAGED_SYSTEMS, and a
@@ -240,11 +210,9 @@ export async function systemById(id: string, remoteId: string | null, subject: s
       + `give it one in Settings → Systems`);
   }
   const sys = handleFor(row, argv, remoteId);
-  // Connecting HERE, not at first use, is what keeps the degraded listing
-  // honest: tryResolveProject (src/projectRegistry.ts) turns this refusal into the
-  // row's `systemUnreachable` reason, whereas a handle that connects lazily
-  // would hand the listing a System that fails every fact separately with
-  // nothing to say why.
+  // Connect HERE, not at first use: tryResolveProject (src/projectRegistry.ts)
+  // turns this refusal into the row's `systemUnreachable` reason, while a lazy
+  // handle would fail every fact separately with nothing to say why.
   try { await sys.connect(); }
   catch (e) {
     throw systemRefusal(502, 'SYSTEM_UNREACHABLE',
@@ -306,15 +274,9 @@ export async function probeMirrorRoot(sys: System, subject: string, mirrorRoot: 
   }
 }
 
-// The three ways cc can fail to reach a system, each with its OWN code because
-// each is a different repair: register the system, give it a provider command,
-// or fix the system that is down.
-//
-// They are also MARKED as a family, because a caller with a structured refusal
-// vocabulary of its own — mergeWorktreeIntoParent — has to convert them into a
-// returned refusal rather than let them throw through a contract that promised
-// a value, and it must do that without matching on message text. Everything
-// else keeps the throw: there the refusal IS the answer.
+// Marked as a family (isSystemRefusal), so a caller whose contract promises a
+// value, like mergeWorktreeIntoParent, can turn these into a returned refusal
+// without matching on message text.
 function systemRefusal(statusCode: number, code: string, message: string): Error {
   return httpError(statusCode, message, { code, systemRefusal: true });
 }
@@ -323,11 +285,9 @@ export function isSystemRefusal(e: unknown): e is Error & { code: string } {
   return !!e && typeof e === 'object' && (e as { systemRefusal?: unknown }).systemRefusal === true;
 }
 
-// Can cc reach a system launched this way? Used by the registry BEFORE it
-// persists a row, so a system that does not answer is refused at the one moment
-// the user is looking at the command they typed. The probe owns its own
-// throwaway handle — a row that is not saved must leave no live connection
-// behind, and the id it would be saved under has no handle yet.
+// The registry's check BEFORE it persists a row, while the user is still looking
+// at the command. It uses its own throwaway handle: a row that is not saved
+// must leave no live connection behind.
 export async function probeSystemLaunch(argv: string[]): Promise<Handshake> {
   const probe = new ProviderSystem({ id: '(probe)', launch: { argv } });
   try { return await probe.connect(); }
