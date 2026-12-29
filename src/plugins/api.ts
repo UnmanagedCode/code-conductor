@@ -90,10 +90,11 @@ export function buildPluginApi({ pluginHost, pluginLibrary }: { pluginHost?: Plu
     } catch (e) { next(e); }
   });
 
-  // refreshProjectConventions() runs after the host/library mutation succeeds in
-  // the routes that can change which project conventions the catalog offers (a
-  // plugin contributes them through setPluginConventionsProvider) or which
-  // fragment bodies are cached.
+  // A route that can change which project conventions the catalog offers (a
+  // plugin contributes them through setPluginConventionsProvider), or which
+  // fragment bodies are cached, calls refreshProjectConventions() after its
+  // host/library mutation succeeds. /start is the exception: doStart re-reads the
+  // manifest and drops the cached bodies, but the route does not refresh.
   r.post('/rescan', async (_req, res, next) => {
     try {
       const result = await host.rescan();

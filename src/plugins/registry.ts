@@ -120,8 +120,9 @@ interface PluginEntry {
 // own narrow entry shapes) stay assignable without importing PluginEntry.
 //
 // It carries NEITHER `dir` NOR `system`: both are stamped once per rescan, and a
-// placement read from that copy is the defect card 2026-0263 fixed. Where a
-// checkout actually is comes from resolvePlacement below.
+// project can move before the next one, so a placement read from that copy can
+// be the wrong tree. Where a checkout actually is comes from resolvePlacement
+// below.
 type VersionedEntry = { id: string | null; project: string };
 
 type PluginRuntimeStatus = 'stopped' | 'starting' | 'ready' | 'crashed' | 'failed';
@@ -679,8 +680,16 @@ export function createPluginHost(opts: {
   // stays healthy — a referencing project regenerates without the slug instead
   // of freezing until someone presses Rescan.
   //
-  // A THROW is not that answer: conventions() then degrades the catalog, which
-  // freezes writes rather than blanking them.
+  // Whatever cc could not establish is a THROW, never 'unregistered':
+  // conventions() then degrades the catalog, which freezes writes rather than
+  // blanking them.
+  //
+  // UNSETTLED: docs/plugins/manifest.md (the placement outcomes at compose time)
+  // says unreadable worktree metadata degrades too. It does not:
+  // registeredWorktrees (src/worktrees.ts) drops a record it cannot read, so
+  // reconcileActiveVersion takes the worktree for deleted, re-pins the plugin to
+  // main in registry.json, and main's fragments are served as healthy. Do not
+  // build on that fallback as if it were intended.
   async function resolvePlacement(entry: VersionedEntry): Promise<PluginPlacement> {
     const resolved = await resolveProjectDir(entry.project);
     if (!resolved) {
@@ -703,6 +712,9 @@ export function createPluginHost(opts: {
     // (as `prunable`, not pruned), so `reconcileActiveVersion` keeps a truthy
     // `worktreePath` and a probe of the main checkout alone passes on a
     // perfectly healthy directory nothing is being read from.
+    // `dir` is probed too: conventions() re-checks both paths before it serves
+    // its memo, so an 'ok' over a missing `dir` would read as healthy and miss
+    // the memo on every call.
     for (const probe of cwd === resolved.path ? [resolved.path] : [resolved.path, cwd]) {
       if ((await resolved.system.stat(probe))?.kind !== 'dir') {
         throw httpError(404, `the checkout of project '${entry.project}' is not at ${probe}, `
