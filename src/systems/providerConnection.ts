@@ -2,8 +2,9 @@
 // multiplexing, teardown, restart.
 //
 // One responsibility — keeping a usable NDJSON channel to a provider, or saying
-// honestly that there isn't one. It knows nothing about what the frames MEAN;
-// src/systems/providerSystem.ts owns that.
+// honestly that there isn't one. It interprets only the frames about the channel
+// itself, the hello and an id-less `error`; an operation's frames go
+// uninterpreted to whoever opened it (src/systems/providerSystem.ts).
 //
 // SUPERVISION IS RESTART-WITH-BACKOFF PLUS FAIL-FAST REFUSAL. When the provider
 // dies, every in-flight operation is rejected with ETRANSPORT immediately —

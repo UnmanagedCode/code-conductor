@@ -100,9 +100,9 @@ export interface ExecOptions {
   // EOF instead of hanging until the timeout.
   //
   // A Buffer hands the command exactly those bytes, then EOF; an empty one is
-  // the same as 'ignore'. The wire has no frame carrying bytes INTO an exec, so
-  // ProviderSystem stages them in an exclusive temp file on the target and a
-  // wrapper redirects from it (src/systems/execWrap.ts).
+  // the same as 'ignore'. The wire has no frame carrying bytes INTO an exec
+  // without a pty, so ProviderSystem stages them in an exclusive temp file on the
+  // target and a wrapper redirects from it (src/systems/execWrap.ts).
   stdin?: 'ignore' | Buffer;
   // Variables ADDED to the command's environment — over the target's own
   // default, or over `env` when that is given — never a replacement. On the

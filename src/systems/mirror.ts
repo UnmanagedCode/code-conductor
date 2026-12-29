@@ -7,9 +7,10 @@
 // geometry it implies. It never opens the mirror root, which is only a prefix
 // for path arithmetic (§2.1).
 //
-// `withinPosix` is the ONE CONTAINMENT PREDICATE, for the mirror or anything
-// else: import it rather than write a second one. It decides with path.relative,
-// never a string prefix, which would claim `/app-backup` is inside `/app`.
+// `withinPosix` is the ONE POSIX CONTAINMENT PREDICATE, for the mirror or any
+// other POSIX path: import it rather than write a second one. It decides with
+// path.relative, never a string prefix, which would claim `/app-backup` is
+// inside `/app`.
 
 import path from 'node:path';
 import { httpError } from '../httpError.ts';
@@ -187,9 +188,11 @@ export function resolveMirrorScope({ systemId, project, systemPath, advertisemen
 
 // THE WORDING IS A CONTRACT against one failure mode: a model that mistakes a
 // refusal for file-not-found concludes the file is absent instead of using the
-// channel that works. Before rewording a clause, read its reason in
-// docs/components/fuse.md → "What `fileBridge` carried". The sentence never
-// claims the file is absent: no "found", no "does not exist".
+// channel that works. No clause is redundant, and saying both that the file is
+// NOT absent and that cc has not looked is deliberate: before rewording or
+// dropping one, read its reason in docs/components/fuse.md → "What `fileBridge`
+// carried". The sentence never claims the file is absent: no "found", no "does
+// not exist".
 export function excludedRefusal(p: string, systemId: string, prefix: string): string {
   return `cc will not bridge '${p}' to this session: system '${systemId}' advertises '${prefix}' as `
     + `excluded from file mirroring, so Read, Write and Edit cannot reach any path under it. This is cc `
