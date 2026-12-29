@@ -1,6 +1,7 @@
 // The `--replay` process (parsed in src/headless/args.ts): cc boots as a headless
 // server over a finished run's root, focused on that run's session, and serves
-// until a signal. The entry order and what each `--ui` mode allows:
+// until a signal. It must run under the run's own HOME / CLAUDE_CONFIG_DIR, which
+// cc does not check. That, the entry order and what each `--ui` mode allows:
 // docs/components/headless-replay.md.
 // stdout carries one result object in the `json` format (src/headless/result.ts),
 // written on every outcome; logs go to stderr.

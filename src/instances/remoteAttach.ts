@@ -146,12 +146,14 @@ export function attachRemote(this: InstanceManager, { redirectPlacement, mirrorI
       sessionTmpDir: tmpRoot,
       ownToolResultDirs: () => segmentsOf(inst).map(b => toolResultsDirPath(inst.transcriptPlace, b)),
     }), redirectPlacement);
-    // The FUSE-union chroot. MANDATORY for a remote-backed worker: the CLI's cwd is
-    // the project's path ON ITS SYSTEM, which need not exist on this machine, so
-    // without a union under it the worker would run at the wrong place. A host that
+    // The FUSE-union chroot. A remote-backed worker needs BOTH this and the redirect
+    // above, never one alone: without the redirect its Bash runs on cc's machine, and
+    // without the union its file tools open cc's own disk. The CLI's cwd is also the
+    // project's path ON ITS SYSTEM, which need not exist on this machine. A host that
     // cannot mount refuses the spawn by name.
-    // The one exemption is an `inProcess` launcher, which runs the CLI inside cc's
-    // own process: there is no subprocess to put in a namespace. See LauncherLike.
+    // The one exemption is an `inProcess` launcher, which gets the redirect alone: it
+    // runs the CLI inside cc's own process, so there is no subprocess to put in a
+    // namespace. See LauncherLike.
     if (!inst._launcher.inProcess) {
       // THE SOURCE OVERRIDE IS THE LIFECYCLE GATE'S INSTRUMENT, NOT A
       // PRODUCTION KNOB: a session using it is not talking to its system at
