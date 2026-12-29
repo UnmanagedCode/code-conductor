@@ -54,7 +54,8 @@ export interface RunningRecorder {
   clis(): RunningCli[];
 }
 
-// The record's `clis` rows: every instance with a live CLI process the local
+// The `clis` rows of the sessions (a background run_code program's come from
+// BackgroundRuns.cliRows): every instance with a live CLI process the local
 // launcher spawned and a pid. A FUSE-wrapped instance is left out: its worker
 // and daemon pids are in the FUSE run record, which sweepFuseLeftovers verifies
 // and kills at boot.
@@ -126,7 +127,7 @@ export function createRunningRecorder({
     try {
       const payload = {
         instances: buildResumeEntries(instances, captureResumeFacts(instances)),
-        clis: cliRows(instances.byId.values(), { group, startOf: resolveStart }),
+        clis: [...cliRows(instances.byId.values(), { group, startOf: resolveStart }), ...instances.backgroundRuns.cliRows()],
       };
       const json = JSON.stringify(payload);
       if (json === lastJson) return;
@@ -186,7 +187,10 @@ export function createRunningRecorder({
       retries.clear();
     },
     clis() {
-      return cliRows(instances.byId.values(), { group, startOf: (inst) => starts.get(inst.proc as object) ?? null });
+      return [
+        ...cliRows(instances.byId.values(), { group, startOf: (inst) => starts.get(inst.proc as object) ?? null }),
+        ...instances.backgroundRuns.cliRows(),
+      ];
     },
   };
 }
@@ -203,7 +207,8 @@ export interface ReapResult {
 const isEsrch = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === 'ESRCH';
 
 /**
- * Terminate every CLI the running record or the resume manifest names that is
+ * Terminate every CLI and background run_code program the running record or the
+ * resume manifest names that is
  * still the process the file saw. Reads both without consuming either; a pid
  * in both is reaped once, from a row with a known start when either has one. The manifest's rows cover a CLI
  * that outlived a clean stop (finishDrain removes the record); the record's, a
@@ -245,7 +250,7 @@ export async function reapOrphanedClis({
     if (now === null) {
       if (pidIsAlive(c.pid)) {
         result.unverifiable.push(c.pid);
-        log.warn?.(`orphan-reap: session ${c.sessionId}'s CLI pid ${c.pid} is still running but its identity cannot be verified; leaving it running`);
+        log.warn?.(`orphan-reap: session ${c.sessionId}'s process, pid ${c.pid}, is still running but its identity cannot be verified; leaving it running`);
       }
       return;
     }
@@ -258,7 +263,7 @@ export async function reapOrphanedClis({
       signal(c, 'SIGTERM');
       signalled.push(c);
       result.terminated.push(c.pid);
-      log.log?.(`orphan-reap: terminated session ${c.sessionId}'s CLI pid ${c.pid}, left running by the previous process`);
+      log.log?.(`orphan-reap: terminated session ${c.sessionId}'s process, pid ${c.pid}, left running by the previous process`);
     } catch (e) {
       if (!isEsrch(e)) log.warn?.(`orphan-reap: signalling pid ${c.pid} failed`, e instanceof Error ? e.message : String(e));
     }

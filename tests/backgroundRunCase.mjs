@@ -1,5 +1,5 @@
 // Shared by the background run_code tests: starting a run whose program waits
-// for the test, and reading the wakes that report one.
+// for the test, one with no program behind it, and reading the wakes that report one.
 
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -18,13 +18,29 @@ export async function gate() {
   };
 }
 
-// A program that records pids for the test: its own, and one child in its group.
-export async function pidProgram() {
+// A run with no process, which ends when the test says so or when it is aborted.
+export function heldRun(instances, inst, title = 'A long job') {
+  let finish;
+  const report = (result) => ({ meta: { exitCode: 0 }, result, logs: '' });
+  const { runId } = instances.backgroundRuns.start({
+    inst, title, timeoutMs: 60_000,
+    execute: ({ signal }) => new Promise((resolve) => {
+      finish = resolve;
+      signal.addEventListener('abort', () => resolve(report(null)), { once: true });
+    }),
+  });
+  return { runId, end: (result = 'over') => finish(report(result)) };
+}
+
+// A program that records pids for the test: its own, and one child in its
+// group. With `ignoreTerm` only SIGKILL ends the program itself.
+export async function pidProgram({ ignoreTerm = false } = {}) {
   const file = path.join(await mkdtemp('cc-bgrun-pid-'), 'pids');
   return {
     code: `
       const { spawn } = await import('node:child_process');
       const { writeFileSync, renameSync } = await import('node:fs');
+      ${ignoreTerm ? "process.on('SIGTERM', () => {});" : ''}
       const c = spawn('sleep', ['120'], { stdio: 'ignore' });
       writeFileSync(${JSON.stringify(`${file}.tmp`)}, JSON.stringify([process.pid, c.pid]));
       renameSync(${JSON.stringify(`${file}.tmp`)}, ${JSON.stringify(file)});

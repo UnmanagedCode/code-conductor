@@ -4948,7 +4948,12 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // This path CANNOT run the mount teardown — it is async and process.exit
     // follows immediately. sweepFuseSessions() at the next boot unmounts and
     // reaps the daemon.
+    //
+    // Nor can a background program's abort run, so each is signalled here, with
+    // the CLIs' wait as its grace.
+    this.backgroundRuns.signalAll('SIGTERM');
     this._stopAllSync(live, this._syncStop, stopSurvivors);
+    this.backgroundRuns.signalAll('SIGKILL');
   }
 
   // Bounded sync wait for every instance's process to exit (they were already

@@ -17,6 +17,7 @@ import { posixPlatform } from '../src/platform/posix.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 import { sleep, waitFor } from './poll.mjs';
 import { hold } from './transitionHolds.mjs';
+import { heldRun } from './backgroundRunCase.mjs';
 
 const tick = () => sleep(15);
 
@@ -173,6 +174,31 @@ test('a running background Bash job anywhere in the tree blocks', async () => {
   W.backgroundJobs = [];
   assert.equal(r.instances.isTreeQuiescent('R'), true);
   await r.teardown();
+});
+
+// Invariant: the tree is unfinished from a background program's start until the
+// root has handled the report.
+test('a background program blocks, of the root or of a worker, until its report has been handled', async (t) => {
+  await t.test('of a worker', async () => {
+    const r = rig();
+    r.mk('R');
+    const W = r.mk('W', { callerInstanceId: 'R' });
+    heldRun(r.instances, W);
+    assert.equal(r.instances.isTreeQuiescent('R'), false);
+    await r.teardown();
+  });
+  await t.test('of the root', async () => {
+    const r = rig();
+    const R = r.mk('R');
+    const run = heldRun(r.instances, R);
+    assert.equal(r.instances.isTreeQuiescent('R'), false, 'while it runs');
+    run.end();
+    await r.landed(() => R.status === 'turn', 'R');
+    assert.equal(r.instances.isTreeQuiescent('R'), false, 'while the root handles the report');
+    r.end(R);
+    assert.equal(r.instances.isTreeQuiescent('R'), true);
+    await r.teardown();
+  });
 });
 
 test('an exited or crashed worker does not block; a live busy one does', async () => {

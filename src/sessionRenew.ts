@@ -30,6 +30,7 @@ import type { RenewalHold } from './sessionTransition.ts';
 import { buildRenewSeed, RENEW_SUMMARY_SECTIONS, MECHANICAL_STATE_HEADER } from '../shared/renewSeed.ts';
 import { RENEW_REQUEST_LEAD } from '../shared/injectedTurns.ts';
 import { errMsg } from '../shared/basics.ts';
+import { runLine } from './codeMode/backgroundRuns.ts';
 
 // The tool's MCP name (src/mcp/tools.ts registers it under this).
 export const RENEW_SESSION_TOOL = 'renew_session';
@@ -154,6 +155,9 @@ function buildStateBlock(manager: InstanceManagerLike, callerInstanceId: string)
     : '  (none)');
   lines.push('Workers you own (their next turn wakes you):');
   lines.push(subs.length ? subs.map((s) => `  - ${s}`).join('\n') : '  (none)');
+  const runs = manager.backgroundRuns.listFor(callerInstanceId);
+  lines.push('Background run_code programs you started (each wakes you once with its result):');
+  lines.push(runs.length ? runs.map((r) => `  - ${runLine(r, Date.now())}`).join('\n') : '  (none)');
   return lines.join('\n');
 }
 

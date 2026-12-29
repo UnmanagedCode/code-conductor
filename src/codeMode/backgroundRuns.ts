@@ -163,7 +163,7 @@ export class BackgroundRuns {
       if (rec.state !== 'running') return;
       rec.start = start;
       this.#deps.onChange(rec.runId);
-    }, () => { /* the row stays without a start time, which the reap skips */ });
+    }, () => { /* without a start time the boot's orphan reap leaves the process running */ });
   }
 
   #ended(rec: RunRecord, report: RunReport): void {
