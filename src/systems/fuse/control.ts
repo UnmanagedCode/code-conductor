@@ -1,22 +1,17 @@
 // THE CONTROL CHANNEL — cc's half. A unix stream socket, a fixed binary frame,
 // and NO PAYLOAD EVER: the daemon says which path a caller reached, cc
 // materialises it into the session's mirror, and no file content crosses the
-// wire. That is what makes a malformed length a refusal rather than a buffer of
-// attacker bytes.
+// wire, so a malformed length is a refusal rather than a buffer of attacker
+// bytes.
 //
 // THE ONE RULE THAT MAKES A DEADLOCK STRUCTURALLY IMPOSSIBLE: this handler
 // touches the MIRROR and the SOURCE ROOT, and never the mount. A FUSE thread is
 // blocked waiting for the reply to the frame being served here, so a handler
 // that stat'd anything under the union would be waiting on itself.
 //
-// The socket lives at `<rundir>/control.sock`. `rundir` is a SIBLING of the
-// mount root and is tiered `hide`, so nothing inside the chroot can name it
-// THROUGH THE UNION: `route()` answers -ENOENT for the path before any frame
-// is sent. That is the whole of the property — it is NOT structural
-// containment. The worker runs as cc's own uid and the architecture
-// bind-mounts the orchestrator's real /proc, so
-// `/proc/<ccpid>/root/<rundir>/control.sock` names and reaches this socket
-// from inside the chroot today (measured).
+// The socket is `<rundir>/control.sock`, and `rundir` is tiered `hide`. That is
+// NOT structural containment: a same-uid process inside the chroot can reach
+// the socket through the bind-mounted `/proc/<ccpid>/root/…` (measured).
 
 import net from 'node:net';
 import path from 'node:path';
@@ -144,19 +139,11 @@ export type Fault =
 // governs those two calls, not any path on disk.
 export const SUN_PATH_MAX = 107;
 
-// THE ADDRESS, NOT THE PATH. The socket FILE is unmoved — it is still created
-// at `<dirfd>/<name>`, i.e. `<rundir>/control.sock`, whose depth follows the
-// store root's. What is bounded by construction is the STRING handed to the
-// syscall: `/proc/self/fd/<dirfd>/<name>` resolves in the CALLING process's own
-// fd table, so no store root, however deep, can overflow `sun_path`.
-//
-// IT ADDS NO REACHABLE OBJECT. A process inside the chroot has its own
-// `/proc/self/fd`, holding its own fds, so the string is meaningless there;
-// `<rundir>` keeps its `hide` pin and `route()` still answers -ENOENT for the
-// socket's real path before any control frame is sent.
-//
-// The daemon forms the same address in `control_connect` (union.c) from an fd
-// it opens per connect.
+// THE ADDRESS, NOT THE PATH. The socket FILE stays at `<rundir>/control.sock`;
+// only the STRING handed to the syscall is `/proc/self/fd/<dirfd>/<name>`, so
+// no store root, however deep, can overflow `sun_path`. It adds no reachable
+// object, because it resolves in the CALLING process's own fd table.
+// `control_connect` (union.c) forms the same address.
 export function sunPathAddress(dirfd: number, name: string): string {
   const addr = `/proc/self/fd/${dirfd}/${name}`;
   const len = Buffer.byteLength(addr);
@@ -174,19 +161,16 @@ export function sunPathAddress(dirfd: number, name: string): string {
   return addr;
 }
 
-// TWO REJECTED MECHANISMS, both of which work and both of which are
-// disqualified on a PROPERTY rather than on taste. Anyone reaching for more
-// room inside the 108-byte budget will find one of them first.
+// TWO MECHANISMS THAT WORK AND ARE REJECTED:
 //
 //  - `chdir` + a relative bind. cwd is process-global in Node and cc is a
 //    concurrent multi-session server, so a second session preparing between the
 //    first's `chdir` and its `listen` binds in the WRONG directory.
 //  - The abstract namespace (and `/dev/shm`, which fails the same way through
 //    the mandatory `/dev` bind mount). An abstract socket is scoped by the
-//    NETWORK namespace, and the design unshares only `--mount` — so it would be
-//    reachable BY NAME from every process in the chroot with no privilege at
-//    all, which is strictly worse than a filesystem socket the tier table can
-//    keep out of the union.
+//    NETWORK namespace and only `--mount` is unshared, so every process in the
+//    chroot could reach it BY NAME with no privilege, and the tier table could
+//    not keep it out.
 
 // ── the handler ─────────────────────────────────────────────────────────────
 
@@ -260,91 +244,61 @@ export class ControlServer {
   // thread for the life of the mount, so an unclosed set means close() never
   // resolves and both the relaunch and the teardown that call it hang.
   #conns = new Set<net.Socket>();
-  // PATHS THIS SESSION CREATED AND HAS NOT PUSHED YET.
+  // THE CLAIM RECORD — what the worker did, as distinct from what cc's own
+  // cache management did. The mirror is BOTH a cache cc creates, truncates,
+  // re-shapes and removes at will AND the statement of what the worker did, and
+  // cc cannot tell the two apart from the mirror. A path is CLAIMED from the
+  // `FETCH` that says the caller will mutate it until the `DIRTY` that says
+  // what happened, and while claimed cc stops being a cache for it: no
+  // `#shape`, no truncate, no `#unmirror`, no re-copy, and no ghost-removal
+  // from a parent `LIST`.
   //
-  // A file created through the union exists in the MIRROR from the moment of
-  // `create` and on the SOURCE only once `release` pushes it. In between, a
-  // plain `source.stat` answers "nothing here" for a file the worker is holding
-  // open — and libfuse issues a `getattr` immediately after every `create` to
-  // build the entry. Without this set that getattr answers -ENOENT, the create
-  // fails with the parent reported missing, and #stat's stale-entry removal
-  // DELETES the file the worker just wrote. Measured at the real gate (R3).
+  // THE CLAIM KEEPS A CREATED FILE ALIVE: libfuse issues a `getattr`
+  // immediately after every `create`, while the source still has nothing there.
+  // Unclaimed, that getattr would answer -ENOENT, the create would fail, and
+  // `#stat`'s stale-entry removal would DELETE the file the worker is holding.
+  // `createdHere` marks a claim taken on a path the source did not have. It
+  // lets `#createdHereHolds` drop the claim once the mirror entry is gone, and
+  // makes `#dirty` push a new directory's mode.
   //
-  // It is a record of what cc itself materialised, which is the only thing that
-  // distinguishes "created here, not pushed yet" from "deleted on the source" —
-  // the mirror alone cannot tell them apart. Self-healing: an entry whose
-  // mirror file has since gone is dropped rather than trusted.
-  // THE CLAIM RECORD — the record of what the worker did, distinct from what
-  // cc's own cache management did.
-  //
-  // The mirror is BOTH a cache cc creates, truncates, re-shapes and removes at
-  // will AND the statement of what the worker did — two roles in direct
-  // conflict, because cc cannot tell its own cache management from the worker's
-  // intent. A path is CLAIMED from the `FETCH` that says the caller will mutate
-  // it until the `DIRTY` that says what happened, and while claimed cc stops
-  // being a cache for it: no `#shape`, no truncate, no `#unmirror`, no re-copy,
-  // and no ghost-removal from a parent `LIST`.
-  //
-  // `createdHere` is the older half (a file that exists in the mirror alone, so
-  // an absent source entry is not the source having deleted it) folded into the
-  // same record rather than kept as a second one — their lifetimes are
-  // identical.
-  //
-  // WHAT RELEASES A CLAIM, in full, because a claim that outlives its handle is
-  // a leak with cc's cache disabled underneath it:
-  //   1. the op's own DIRTY, with ONE EXCEPTION that is the whole of §5.2.
-  //      A `RELEASE_ONLY` frame releases it OUTRIGHT — that frame IS the
-  //      release, so there is no handle left to ask about. A declared removal
-  //      (whether the source op succeeded or not), a mirror-holds-nothing
-  //      refusal and a SUCCESSFUL push release it once the handle is gone,
-  //      i.e. on any DIRTY that does not carry FOR_WRITE.
-  //   1a. **A PUSH THAT FAILED DOES NOT.** It KEEPS the claim, on purpose, until
-  //      a later push of the path succeeds or a DIRTY declares the path removed
-  //      (item 1): cc must stop managing that path as a cache, or the next
-  //      `STAT` or parent `LIST` re-shapes the mirror entry
-  //      to the SOURCE's stale size and destroys the only copy of what the
-  //      worker wrote. Reads keep serving those bytes — that is the recovery
-  //      channel the diverged refusal points at — and writes are refused by
-  //      `#fetch`'s fault gate. `#dirty` returns before the release below, and
-  //      `tests/fuse-transport.test.mjs` T12 pins all four halves. Do not
-  //      "tidy" this into releasing on failure: that re-arms the byte
-  //      destruction the claim exists to prevent.
+  // WHAT RELEASES A CLAIM, besides `#fetch` (the claim its own frame took, when
+  // that fetch does not end READY; a FETCH refused by the fault gate releases
+  // nothing) and `#createdHereHolds` (the mirror file is gone):
+  //   1. the op's own DIRTY. A `RELEASE_ONLY` frame releases it OUTRIGHT: that
+  //      frame IS the release, so there is no handle left to ask about. A
+  //      declared removal (whether the source op succeeded or not), a
+  //      mirror-holds-nothing refusal and a SUCCESSFUL push release it once the
+  //      handle is gone, i.e. on any DIRTY that does not carry FOR_WRITE.
+  //   1a. **A PUSH THAT FAILED DOES NOT.** It KEEPS the claim until a later
+  //      push of the path succeeds or a DIRTY declares the path removed
+  //      (item 1): otherwise the next `STAT` or parent `LIST` re-shapes the
+  //      mirror entry to the SOURCE's stale size and destroys the only copy of
+  //      what the worker wrote. Reads keep serving those bytes, which is the
+  //      recovery channel the diverged refusal points at, and writes are
+  //      refused by `#fetch`'s fault gate. `tests/fuse-transport.test.mjs` T12
+  //      pins all four halves. Do not "tidy" this into releasing on failure.
   //   2. `abandon_claim` in the daemon, for an op that took a claim and then
-  //      failed before mutating — otherwise no DIRTY would ever arrive. It is
-  //      SUBORDINATE to item 1 rather than independent of it: the abandon
-  //      produces a DIRTY, and that DIRTY's own outcome decides. It carries
-  //      `CCU_FLAG_RELEASE_ONLY` precisely so it lands in item 1's
-  //      release-outright case and can never reach 1a — a bare zero is
-  //      wire-identical to a killed handle's release, so an abandon whose push
-  //      failed would keep the claim and poison a file the worker never wrote
-  //      (`policy_abandon_claim`, `policy.h`; T13c).
-  //   3. this server being dropped. `FuseSession.teardown()` closes it, sets
-  //      `#control = null`, and `runTeardown` then `rm -rf`s the run directory
-  //      including the mirror, so the map and the files it protects die
-  //      together. No claim survives a session — but the bytes of a DIVERGED
-  //      path do: they are listed in `diverged.json` and teardown copies them
-  //      to `recoveredDir` before that `rm -rf`.
+  //      failed before mutating, since no DIRTY would otherwise arrive. It
+  //      sends `CCU_FLAG_RELEASE_ONLY`, so it lands in item 1's
+  //      release-outright case and can never reach 1a (why the bit:
+  //      `policy_abandon_claim`, `policy.h`; T13c).
+  //   3. this server being dropped at teardown, with the mirror. No claim
+  //      survives a session, but the bytes of a DIVERGED path do
+  //      (`diverged.ts`).
   #claimed = new Map<string, { createdHere: boolean }>();
 
   // THE REVALIDATE FINGERPRINT: what the SOURCE held at `p` the last time cc
-  // materialised it, plus the identity of the MIRROR entry that is carrying it.
-  // `#fetchBody` copies only when this does not match.
+  // materialised it, plus the identity of the MIRROR entry carrying it.
+  // `#fetchBody` copies only when this does not match. THE MIRROR INODE IS WHAT
+  // MAKES IT SOUND: source size and mtime alone would let cc skip a copy for a
+  // mirror entry it is no longer the author of, such as one replaced by a
+  // rename, and serve whatever now sits at that path as fresh.
   //
-  // THE MIRROR INODE IS WHAT MAKES IT SOUND, not what makes it fast. Source
-  // size and mtime alone would let cc skip a copy for a mirror entry it is no
-  // longer the author of — one re-shaped under it, or replaced by a rename —
-  // and serve whatever now sits at that path as though it were fresh. The inode
-  // changes in every one of those cases and in none of the safe ones.
-  //
-  // WHAT IT RESTS ON, recorded rather than assumed: millisecond mtime. The
-  // wire's `find -printf '%T@'` is seconds.nanoseconds on GNU, so no precision
-  // is lost at the source. A SOURCE WHOSE `stat` COLLAPSES SUB-SECOND
-  // PRECISION MUST BE REFUSED before this check is trusted — nothing here
-  // enforces that. A source file rewritten within one mtime tick AT AN
-  // IDENTICAL SIZE is missed; the window is nanoseconds, and it is named here
-  // rather than defended against.
-  //
-  // Per-session, like the mirror it describes: both die with this server.
+  // IT RESTS ON sub-second mtime, compared in whole milliseconds
+  // (`msFromNanos`). A SOURCE WHOSE `stat` COLLAPSES SUB-SECOND PRECISION MUST
+  // BE REFUSED before this check is trusted, and nothing here enforces that. A
+  // source file rewritten AT AN IDENTICAL SIZE, with an mtime that rounds to
+  // the same millisecond, is missed.
   #fresh = new Map<string, { size: number; mtimeMs: number; ino: bigint }>();
 
   // p → the mode the SOURCE had when cc last looked, and the mirror inode that
@@ -358,20 +312,11 @@ export class ControlServer {
   // restore" breaks Edit. The inode separates them with no guessing.
   #mode = new Map<string, { mode: number; ino: bigint }>();
 
-  // A PATH THIS SESSION COULD NOT RECONCILE, OR CANNOT CARRY AT ALL. Sticky for
-  // the session's life, and per-session like the mirror it describes: both die
-  // with this server.
-  //
-  // CLEARED BY EXACTLY ONE THING — a SUCCESSFUL push of the same path, which is
-  // the moment the diverged sentence becomes false (see `#dirty`). Nothing else
-  // clears one, and an `over-cap` fault is cleared by nothing at all. The
-  // reason for "cleared by nothing" is that cc cannot resync without destroying
-  // the bytes the worker wrote — true of every path except that one, where the
-  // bytes are what LANDED.
-  //
-  // THE DIVERGED SET IS PERSISTED to `diverged.json` (`#persistDiverged`):
-  // written before the REFUSED reply, rewritten on a clear. `over-cap` faults
-  // are not listed — nothing was ever materialised for them.
+  // Sticky for the session's life. A SUCCESSFUL push of the same path is the
+  // only thing that clears a `diverged` fault (see `#dirty`); nothing clears an
+  // `over-cap` one. The diverged set is persisted to `diverged.json`
+  // (`#persistDiverged`), written before the REFUSED reply and rewritten on a
+  // clear. `over-cap` paths are not listed: nothing was materialised for them.
   #faults = new Map<string, Fault>();
 
   // The tail of the serialised writes of `diverged.json`. Each write snapshots
@@ -500,34 +445,26 @@ export class ControlServer {
   }
 
   // H — WHAT A FILE TOOL ABOUT TO TOUCH `p` IS SERVED IS RE-LEARNED FIRST, in
-  // ONE source call (`RemoteSource.readDirs`) over the WHOLE servable ancestor
-  // chain: every directory from the topmost `project`-tier ancestor down to
-  // `dirname(p)`. The whole chain, not only what K holds stale: a directory
-  // another writer created under a still-fresh ancestor is otherwise absent to
-  // this session for up to KNOWLEDGE_TTL_MS.
-  //
-  // A directory K marks unlistable is not listed; its child on the chain is
-  // answered by that child's own listing, which carries its own entry, and for
-  // `dirname(p)` itself `p` is asked for alone.
+  // ONE source call over the WHOLE servable ancestor chain, not only what K
+  // holds stale: a directory another writer created under a still-fresh
+  // ancestor is otherwise absent to this session for up to KNOWLEDGE_TTL_MS.
+  // A directory K marks unlistable is not listed: its child on the chain is
+  // answered by that child's own listing, and when it is `dirname(p)` itself
+  // `p` is asked for alone.
   //
   // The answers go into K under ONE ticket taken before the call, so anything
-  // invalidated while it was in flight discards them. Each listed directory is
-  // then applied to the mirror through the per-path queue (`#queued`), which is
-  // where every frame's own shaping runs and where a claimed child is left
-  // alone — and what is applied is K's view of it at that moment, never the raw
-  // answer, so a newer listing learned meanwhile is not rolled back. LAST, the
-  // daemon's epoch is bumped, so no cached answer of the daemon's contradicts
-  // what K now holds.
+  // invalidated while it was in flight discards them. The mirror then gets K's
+  // view of each listed directory, never the raw answer, so a newer listing
+  // learned meanwhile is not rolled back. LAST, the daemon's epoch is bumped,
+  // so no cached answer of the daemon's contradicts what K now holds.
   //
   // A CHAIN THAT IS NOT ALL DIRECTORIES IS NOT COVERED by its listings: the
   // kernel follows a symlinked ancestor to a target the lexical chain never
-  // names, and a non-directory has no children to record. Such an answer is
-  // neither recorded nor applied — the session takes the exact fallback,
-  // `invalidateAll`, and the walk asks again wherever it actually goes.
+  // names. Such an answer is neither recorded nor applied; the session takes
+  // the exact fallback, `invalidateAll`.
   //
-  // Rejects when the source could not be asked; the caller then stales
-  // everything (`invalidateAll`), which keeps file tools exact at the cost of
-  // the walk asking again.
+  // Rejects when the source could not be asked; the caller then calls
+  // `invalidateAll`, which keeps file tools exact.
   async revalidate(p: string): Promise<void> {
     if (this.#closing || !this.#servable(p)) return;
     const chain: string[] = [];
@@ -615,17 +552,6 @@ export class ControlServer {
     this.#k.invalidatePaths(ps);
   }
 
-  // Destroys every live connection FIRST. A daemon blocked on a reply then sees
-  // the stream end and turns the op into -EIO at once, which is what lets its
-  // threads leave FUSE instead of sitting out the receive timeout.
-  // CLOSING IS A DRAIN, NOT A SLAM. Destroying the sockets stops new frames but
-  // does NOT stop a handler that has already been dequeued — and teardown's
-  // next act is `rm -rf` of the run directory. A DIRTY still running across
-  // that would find the mirror gone and fail the op for a reason that has
-  // nothing to do with the worker; a LIST would unmirror paths under a
-  // directory being deleted anyway. So: refuse anything not yet started, then
-  // WAIT for what is in flight before returning to the caller that is about to
-  // delete the tree.
   async close(): Promise<void> {
     // ORDER MATTERS, and it is: refuse, DRAIN, then destroy.
     //
@@ -724,18 +650,15 @@ export class ControlServer {
   }
 
   // MIRROR THE METADATA WITHOUT MOVING THE BYTES: an empty file `truncate`d to
-  // the source's size is sparse, so a `stat` answers truthfully and a directory
-  // listing costs no transfer. The bytes arrive on FETCH.
+  // the source's size is sparse, so a `stat` answers truthfully. The bytes
+  // arrive on FETCH.
   //
   // A CLAIMED PATH WITH A MIRROR ENTRY IS ANSWERED FROM THE MIRROR, before any
   // source call: every non-error source answer for a claimed path ends in that
-  // same `exists(dest)` reply, so asking only adds a round trip — and a source
-  // outage would refuse a path the worker is holding. It is therefore READY
-  // through an outage, like a claimed FETCH. A claimed path with NO mirror entry
-  // is NOT short-circuited: it still asks the source, because an absent source
-  // entry is what lets `#createdHereHolds` drop a stale create claim, and that
-  // drop is safe only after the source has been asked. An unclaimed path always
-  // asks, and refuses EIO when the source cannot answer.
+  // same reply, and a source outage would refuse a path the worker is holding.
+  // A claimed path with NO mirror entry is NOT short-circuited: `#lookup` has to
+  // report the source entry absent (from K or the source) before
+  // `#createdHereHolds` may drop a stale create claim.
   async #stat(p: string, dest: string): Promise<Buffer> {
     if (this.#claimHeld(p) && await this.#exists(dest)) return encodeReply(CCU_STATUS.READY, 0);
     const st = await this.#lookup(p);
@@ -861,30 +784,16 @@ export class ControlServer {
     return encodeReply(CCU_STATUS.READY, 0);
   }
 
-  // COPIES WHEN THE SOURCE HAS MOVED, and not otherwise. Without the
-  // fingerprint every open transfers the whole file — `#shape` alone skips
-  // re-truncating a stub whose size and ms-floored mtime match, but the copy
-  // after it runs regardless; against a local directory that is a `copyFile`,
-  // across a wire it is the whole file, per open, for the life of the session.
-  //
-  // WHAT THAT DOES NOT COVER: it is freshness against the SOURCE, not isolation
-  // from this session.
-  // A CLAIMED path is skipped entirely — a second handle on a path a writer is
-  // mid-write on shares the mirror inode and sees the in-progress bytes, which
-  // is ordinary POSIX and a deliberate, narrow consequence of the claim.
-  //
-  // `forCreate` means the caller is about to create the path, so the PARENT is
-  // what has to exist. `forWrite` means the caller will mutate it, so cc stops
-  // being a cache for it until the matching DIRTY.
+  // A CLAIMED path is not revalidated at all, so a second handle on a path a
+  // writer is mid-write on shares the mirror inode and sees the in-progress
+  // bytes. That is ordinary POSIX and a deliberate consequence of the claim.
   //
   // A CLAIM SURVIVES ONLY A `READY`, AND THAT IS ENFORCED HERE RATHER THAN ON
-  // EVERY FAILURE PATH — recording the claim before the outcome is known would
-  // leave one behind on any op whose own FETCH failed, and a leaked claim is
-  // worse than a disabled cache: STAT answers ABSENT from it, LIST skips
-  // shaping the child, a read-only open short-circuits READY and then fails
-  // ENOENT, and a read sends no DIRTY, so nothing ever releases it and a file
-  // the source gains later stays invisible for the rest of the session. One
-  // wrapper, so a failure path added later cannot forget.
+  // EVERY FAILURE PATH, so a failure path added later cannot forget. A leaked
+  // claim is worse than a disabled cache: STAT answers ABSENT from it, LIST
+  // skips shaping the child, a read-only open short-circuits READY and then
+  // fails ENOENT, and a read sends no DIRTY, so nothing ever releases it and a
+  // file the source gains later stays invisible for the rest of the session.
   async #fetch(p: string, dest: string, forCreate: boolean, forWrite: boolean): Promise<Buffer> {
     // THE FAULT GATE, AHEAD OF THE CLAIM SHORT-CIRCUIT AND OF EVERY SOURCE
     // CALL. A diverged path refuses a WRITE open and lets a READ through — the
@@ -1005,27 +914,25 @@ export class ControlServer {
   }
 
   // WHOSE NAME IS `p`, when a stat finds an entry the session did not know of?
-  // A case-insensitive remote finds `case.txt` under `CASE.txt`; only the
-  // parent's LISTING carries the stored spelling. The remote decides — no OS
-  // detection — so any other way it aliases names is caught alike.
+  // A case-insensitive remote finds `case.txt` under `CASE.txt`, and only the
+  // parent's LISTING carries the stored spelling. The remote decides, with no
+  // OS detection. Every answer is tabled in `docs/components/fuse.md`.
   //
-  //   'own'   — listed under exactly this name, or the remote answered that
-  //             this directory is not one it can list (no permission, not a
-  //             directory, gone), so there is no evidence of a collision and
-  //             the create proceeds as an overwrite
+  //   'own'   — no evidence of a collision, so the create proceeds as an
+  //             overwrite: listed under exactly this name, or the directory is
+  //             not one the remote can list
   //   'gone'  — not listed, and no longer there: a new file
   //   'other' — not listed, yet still found: the name is another entry's
   //
   // ANY OTHER FAILURE IS AN ERROR, not 'own': a listing that failed in passing
   // says nothing about the name, and proceeding would overwrite on a guess.
   //
-  // `readDirs` AND NOT `list`: it carries every name exactly, it answers
-  // "cannot be listed" apart from "could not be asked", and it brings the second
-  // stat in the same call. On the command route a tab or newline in one name
-  // fails the whole of a `list`. ONLY AN OVER-FENCE PARENT is then asked through
-  // `list`, which has no fence; where that fails the create proceeds, since one
-  // odd name in the directory can fail it and must not fail a create on a remote
-  // that tells names apart.
+  // `readDirs` AND NOT `list`: it answers "cannot be listed" apart from "could
+  // not be asked", and it brings the second stat in the same call. On the
+  // command route a tab or newline in one name fails the whole of a `list`.
+  // ONLY AN OVER-FENCE PARENT is then asked through `list`, which has no fence;
+  // where that fails the create proceeds, since one odd name in the directory
+  // can fail it and must not fail a create on a remote that tells names apart.
   async #nameHolder(p: string): Promise<'own' | 'gone' | 'other' | SourceError> {
     const batch = this.#opts.source.readDirs;
     if (batch === undefined) return 'own';
@@ -1109,9 +1016,7 @@ export class ControlServer {
   // it was holding for a worker — which refuses rather than deleting.
   //
   // `stillOpen` (FOR_WRITE on a DIRTY) means the handle has not closed, so the
-  // claim is KEPT: `flush` fires per `close` of a duplicated descriptor while
-  // the original stays open, and releasing there left the next write batch on
-  // that handle unprotected. `release` sends it clear, and is the only releaser.
+  // claim is KEPT (why: `CCU_FLAG_FOR_WRITE` in `policy.h`).
   async #dirty(p: string, dest: string, removed: boolean, stillOpen = false,
                releaseOnly = false, modeSet = false): Promise<Buffer> {
     // RELEASE_ONLY, AND IT IS ANSWERED BEFORE ANY SOURCE CALL. The handle is
@@ -1153,19 +1058,13 @@ export class ControlServer {
       this.#k.invalidatePaths([p]);
       if (isDir) await fsp.chmod(dest, widenDirMode(mst.mode & 0o7777)).catch(() => {});
       if (r !== 'ok') {
-        // A FAILED PUSH IS LOUD AND STICKY, AND THE CLAIM IS KEPT — which is
-        // what makes the worker's unpushed bytes survive. Dropping the claim
-        // here would put cc back in charge of the path as a cache, and the
-        // next `STAT` or parent `LIST` would re-shape the mirror entry to the
-        // SOURCE's stale size, destroying the only copy of what the worker
-        // wrote. Reads keep working and serve those bytes; writes are refused
-        // by the fault gate in `#fetch`.
+        // A FAILED PUSH IS LOUD AND STICKY, AND THE CLAIM IS KEPT, which is
+        // what makes the worker's unpushed bytes survive (`#claimed`, item 1a).
         //
-        // RECORDED ON THE PUSH BRANCH ONLY, and that is not an oversight: the
-        // refusal's wording promises the local copy is intact and readable,
-        // which is true exactly here. A failed `remove`, and a claimed path
-        // whose mirror entry has vanished under cc, cannot honour that
-        // sentence and are released as before.
+        // THE FAULT IS RECORDED ON THE PUSH BRANCH ONLY: the refusal's wording
+        // promises the local copy is intact and readable, which is true exactly
+        // here. A failed `remove`, and a claimed path whose mirror entry has
+        // vanished under cc, cannot honour that sentence and record none.
         this.#faults.set(p, { kind: 'diverged', detail: r.error, keptUnder: this.#opts.recoveredDir, refuses: 'writes' });
         // ON DISK BEFORE THE WORKER SEES EIO: teardown copies the listed files'
         // bytes out of the mirror before it reclaims the run directory.
@@ -1173,24 +1072,16 @@ export class ControlServer {
         this.#opts.log?.(`cc-union control: DIRTY '${p}' failed: ${r.error}`);
         return encodeReply(CCU_STATUS.REFUSED, EIO);
       }
-      // AND A SUCCESSFUL PUSH OF THIS PATH CLEARS A DIVERGENCE OF THIS PATH,
-      // because at that moment the sentence the fault produces is FALSE: the
-      // system's copy now holds the mirror's bytes.
+      // A SUCCESSFUL PUSH CLEARS A DIVERGENCE OF THIS PATH, because the system's
+      // copy now holds the mirror's bytes. The daemon's own sequence reaches
+      // this: a refused `flush` leaves `fd_dirty` set, so `release` sends a
+      // FULL reconcile, which lands if whatever blocked the push has gone.
+      // Without the clear, every later write open of the repaired path is
+      // refused for the rest of the session.
       //
-      // IT IS REACHED BY THE DAEMON'S OWN SEQUENCE, not by a contrivance. A
-      // `flush` that refuses records the fault and returns non-zero, so
-      // `fd_dirty` stays set and the `release` sends a FULL reconcile — and if
-      // whatever blocked the push has gone in between, that one lands. Without
-      // this clear, every later write open of a repaired path is refused for
-      // the rest of the session by a sentence asserting a divergence that no
-      // longer exists.
-      //
-      // NARROW BY CONSTRUCTION, and deliberately: only a `diverged` fault, only
-      // on the branch that records one, only for the path that was pushed. A
-      // path whose pushes keep failing stays sticky, which is the whole of
-      // §5.2. An `over-cap` fault is never cleared here either: it is not a
-      // divergence but a statement that cc cannot carry the file at all, and
-      // landing a push says nothing about that.
+      // ONLY a `diverged` fault, only on the branch that records one, only for
+      // the path that was pushed. An `over-cap` fault is never cleared: it says
+      // cc cannot carry the file at all.
       if (this.#faults.get(p)?.kind === 'diverged') { this.#faults.delete(p); await this.#persistDiverged(); }
       await this.#adoptWriteMtime(p, dest);
     }
@@ -1213,15 +1104,11 @@ export class ControlServer {
   // 0644 — so pushing the mirror entry's own mode would silently strip a
   // 0755 script of its executable bit.
   //
-  // FOR A FILE, CHMOD THE MIRROR, DO NOT PASS A MODE THROUGH `push`: the
-  // invariant `#shape` maintains — a mirror FILE's mode is the source's — is
-  // RESTORED rather than bypassed, so a test can assert the mirror as well as
-  // the source. A DIRECTORY is the other case: its mirror mode always carries
-  // cc's owner rwx, so `#dirty` passes `push` an explicit `dirMode` on declared
-  // intent only.
-  //
-  // A path with no recorded source mode is a file the worker created, and it
-  // pushes the mirror's own mode. Correct.
+  // FOR A FILE, CHMOD THE MIRROR, DO NOT PASS A MODE THROUGH `push`: that
+  // restores the invariant `#shape` maintains (a mirror FILE's mode is the
+  // source's) rather than bypassing it. A directory's mode is handled in
+  // `#dirty`. A path with no recorded source mode is a file the worker created,
+  // and it pushes the mirror's own mode.
   async #restoreMode(p: string, dest: string): Promise<void> {
     const rec = this.#mode.get(p);
     if (rec === undefined) return;
@@ -1259,27 +1146,20 @@ export class ControlServer {
     if (!cur.isFile()) return;
     const st = await this.#sourceStat(p);
     if (isSourceError(st) || st === null || st.kind !== 'file') { this.#fresh.delete(p); return; }
-    // THE SOURCE MUST STILL HOLD WHAT CC PUSHED, and this is the ONE place in
-    // this file that needs saying so. Every other writer of a `#fresh`
-    // fingerprint stats the source BEFORE copying its bytes, so a source change
-    // during the copy leaves the fingerprint stale and the next FETCH
-    // conservatively re-copies. THIS ONE STATS AFTER, with no copy in between,
-    // which inverts that: a box-side writer landing between the push and this
-    // stat would have cc pair the MIRROR's bytes with the OTHER writer's
-    // `(size, mtime)`, and the next open would then match size, mtime AND the
-    // mirror inode — which the push never touched, so the inode half cannot
-    // help here — skip the copy, and serve the worker its own bytes as the
-    // file's content. Acceptance criterion 9 puts two workers on one remote
-    // project, so that population is real.
+    // THE SOURCE MUST STILL HOLD WHAT CC PUSHED. Every other writer of a
+    // `#fresh` fingerprint stats the source BEFORE copying its bytes, so a
+    // source change during the copy leaves the fingerprint stale and the next
+    // FETCH re-copies. THIS ONE STATS AFTER, which inverts that: a box-side
+    // writer landing between the push and this stat would have cc pair the
+    // MIRROR's bytes with the OTHER writer's `(size, mtime)`, and the next open
+    // would match those and the mirror inode, which the push never touched,
+    // skip the copy, and serve the worker its own bytes as the file's content.
     //
-    // NOT RECORDING IS ALWAYS SAFE: the next FETCH copies, which is the
-    // behaviour before any adoption existed.
+    // NOT RECORDING IS ALWAYS SAFE: the next FETCH copies.
     //
-    // WHAT THE SIZE TEST DOES NOT COVER, named beside the identical-size limit
-    // `#fresh` already carries: a racing write of the SAME LENGTH. cc has no
-    // cheaper evidence — `RemoteStat` carries no source inode, and the
-    // derivation `find -printf` cannot supply one — and a content read would be
-    // the whole download this saving exists to avoid.
+    // THE SIZE TEST DOES NOT COVER a racing write of the SAME LENGTH.
+    // `RemoteStat` carries no source inode, and a content read would be the
+    // whole download this saving exists to avoid.
     if (st.size !== cur.size) { this.#fresh.delete(p); return; }
     await fsp.utimes(dest, new Date(st.mtimeMs), new Date(st.mtimeMs)).catch(() => {});
     await this.#record(p, dest, st);
