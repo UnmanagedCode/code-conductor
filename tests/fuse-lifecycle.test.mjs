@@ -3217,8 +3217,8 @@ describe('the clean verdict comes from namespace membership, not the recorded se
   // PINS B2: the intent-only path — a bootstrap that died, or is still
   // mid-handshake — has processes behind it, so a teardown reading only the
   // record signals NOBODY and then deletes the directory. The handle when there
-  // is no record is the marker the bootstrap's own execve put in their
-  // environments.
+  // is no record is the marker in the environment of each process the bootstrap
+  // started; the bootstrap's own shell lacks it until step 10 execs.
   test('an intent-only run directory reclaims its processes by marker', async () => {
     const { rundir } = await seedRun({}, { intentOnly: true });
     const BOOTSTRAP = 6001, ANCHOR2 = 6002;
@@ -3845,7 +3845,7 @@ describe('two teardowns of the same run directory at once', () => {
 describe('round-2: the verdict observes rather than trusts', () => {
   // PINS: on the intent path, a marker process that SURVIVES its SIGKILL is a
   // namespace member and therefore a wedge. `killed:false` is the shape a
-  // bootstrap wedged in `D` inside a hung mount syscall has — SIGKILL cannot
+  // bootstrap child wedged in `D` inside a hung mount syscall has — SIGKILL cannot
   // touch `D` — and reporting clean there deletes the run directory over a live
   // process still holding the namespace.
   test('an intent-path process that survives its kill is a member, and a wedge', async () => {

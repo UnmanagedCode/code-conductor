@@ -134,7 +134,7 @@ The consequences of being a substitution backend:
     its catalog launch tag). The restart is kill → set
     `this.backend`/`this.model`/`this.effort` and re-resolve the window and
     mid-turn steering (`_refreshModelCapabilities`, nothing carried) →
-    `_wipeForResume` → `launch({resume})` (or `launch({})` under `--session-id` for
+    `_wipeForResume` → `launch({resume})` (or `launch` with no `resume`, under `--session-id`, for
     a session with no conversation yet) → confirm. `spawn()` reads `this.backend`
     and `this.model` for the launch template, argv, context env and session
     record, so the new pair is both what runs and what a cold resume comes back

@@ -169,9 +169,9 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
     }
   }
 
-  // The event, segment and reset_snapshot frames go through here, so none of
-  // them can overtake the snapshot a subscribe is building. A status frame is
-  // not held: the client's snapshot handler does not depend on its order.
+  // A frame sent through here cannot overtake the snapshot a subscribe is
+  // building. A status frame is not held: the client's snapshot handler does
+  // not depend on its order.
   function sendInstanceFrame(ws: WebSocket, id: string, msg: string): void {
     const held = pending.get(ws)?.get(id);
     if (held) held.push(msg);
@@ -245,8 +245,8 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
         // context_usage.usage on a backend whose message_start is
         // all-zero), so the client's UsageTracker seeds correctly when the
         // tail's quiescent snap left every message_start below the window —
-        // the case for a turn whose final text block is longer than the
-        // tail — and, for a context_usage reading, at any tail length,
+        // as when the last message fills more ring slots than the tail —
+        // and, for a context_usage reading, at any tail length,
         // since that kind is never retained. A FIELD, not
         // an appended event like the thinking counter above: a synthetic
         // message_start in events[] would also reach conversation.apply.

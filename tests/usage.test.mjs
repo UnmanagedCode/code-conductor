@@ -372,9 +372,10 @@ test('UsageTracker: a null-usage message_start does not clobber a seeded resume 
 test('UsageTracker: seeded snapshot replay renders the chip against the model window, not `ctx —`', async () => {
   const { UsageTracker, formatPct, formatTokens, fillClass } = await import(USAGE_URL);
   try {
-    // Replay a snapshot in the exact order wsRouter uses: reset → seed → tail.
-    // The tail is the production no-message_start shape: the trailing slice of a
-    // long text block plus the turn footer. The denominator comes from the
+    // Replay a snapshot in the exact order the client's snapshot handler
+    // (web/src/app/controller.ts) uses: reset → seed → tail.
+    // The tail holds no message_start, only the end of a text block and the turn
+    // footer. The denominator comes from the
     // instance summary's `contextWindowTokens`, mirroring renderCombinedChip.
     const chip = (tracker, windowTokens) => {
       const used = tracker.currentContextSize();
