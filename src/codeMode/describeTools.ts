@@ -5,6 +5,7 @@
 
 import type { CodeModeCtx, ToolView } from './ctx.ts';
 import { RESERVED_METHODS } from './runtimeApi.ts';
+import { RUNTIME_FUNCTIONS } from './runtimeFunctions.ts';
 import { SUMMARY_CAP } from './limits.ts';
 import { renderSignature } from './tsSignature.ts';
 import { pascal } from './typeModel.ts';
@@ -68,17 +69,19 @@ function signatureOf(t: ToolView, ns: string | null, tool: string): string {
   }
 }
 
-function entryOf(t: ToolView, scriptable: boolean, detail: Detail): ToolEntry {
+// One thing a program can call: its entry at `names` detail, and what the
+// other details add.
+interface Source { entry: ToolEntry; description: string; signature: () => string }
+
+function toolSource(t: ToolView, scriptable: boolean): Source {
   const sep = t.name.indexOf(PLUGIN_SEP);
   const ns = sep < 0 ? null : t.name.slice(0, sep).replaceAll('-', '_');
   const tool = sep < 0 ? t.name : t.name.slice(sep + PLUGIN_SEP.length);
-  const entry: ToolEntry = { method: methodOf(t.name, ns, tool), name: t.name, namespace: ns, scriptable };
-  if (detail === 'summary') entry.description = firstSentence(t.description);
-  if (detail === 'full') {
-    entry.description = t.description;
-    entry.signature = signatureOf(t, ns, tool);
-  }
-  return entry;
+  return {
+    entry: { method: methodOf(t.name, ns, tool), name: t.name, namespace: ns, scriptable },
+    description: t.description,
+    signature: () => signatureOf(t, ns, tool),
+  };
 }
 
 export async function describeTools(args: unknown, ctx: CodeModeCtx): Promise<{ tools: ToolEntry[] }> {
@@ -88,26 +91,28 @@ export async function describeTools(args: unknown, ctx: CodeModeCtx): Promise<{ 
   const namespace = typeof a.namespace === 'string' ? a.namespace.replaceAll('-', '_') : null;
   const words = typeof a.query === 'string' ? a.query.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
-  const sources: Array<{ tool: ToolView; scriptable: boolean }> = [
-    ...(ctx.tools ?? []).filter(t => !HIDDEN.has(t.name)).map(tool => ({ tool, scriptable: true })),
-    ...[...(ctx.textOnlyTools ?? new Map<string, ToolView>()).values()].map(tool => ({ tool, scriptable: false })),
+  const offered = ctx.tools ?? [];
+  const sources: Source[] = [
+    ...offered.filter(t => !HIDDEN.has(t.name)).map(t => toolSource(t, true)),
+    ...[...(ctx.textOnlyTools ?? new Map<string, ToolView>()).values()].map(t => toolSource(t, false)),
+    // Plugin members read as tools: the same view, under their wire name.
+    ...[...ctx.runCodeMembers ?? []].flatMap(([id, members]) => members.map(m =>
+      toolSource({ name: `${id}${PLUGIN_SEP}${m.name}`, description: m.description, inputSchema: m.inputSchema, outputSchema: m.outputSchema }, true))),
+    ...RUNTIME_FUNCTIONS.filter(f => !f.needs || offered.some(t => t.name === f.needs)).map((f): Source => ({
+      entry: { method: `cc.${f.name}`, name: f.name, namespace: null, scriptable: true },
+      description: f.description,
+      signature: () => f.signature,
+    })),
   ];
-  // Plugin members read as tools: the same view, under their wire name.
-  for (const [id, members] of ctx.runCodeMembers ?? []) {
-    for (const m of members) {
-      sources.push({ tool: { name: `${id}${PLUGIN_SEP}${m.name}`, description: m.description, inputSchema: m.inputSchema, outputSchema: m.outputSchema }, scriptable: true });
-    }
-  }
   const tools: ToolEntry[] = [];
-  for (const { tool, scriptable } of sources) {
-    const entry = entryOf(tool, scriptable, 'names');
+  for (const { entry, description, signature } of sources) {
     if (namespace !== null && entry.namespace !== namespace) continue;
     if (names && !names.has(entry.name) && !names.has(entry.method)) continue;
-    if (words.length > 0) {
-      const hay = `${tool.name} ${tool.description}`.toLowerCase();
-      if (!words.every(w => hay.includes(w))) continue;
-    }
-    tools.push(detail === 'names' ? entry : entryOf(tool, scriptable, detail));
+    const hay = `${entry.name} ${description}`.toLowerCase();
+    if (!words.every(w => hay.includes(w))) continue;
+    if (detail === 'names') tools.push(entry);
+    else if (detail === 'summary') tools.push({ ...entry, description: firstSentence(description) });
+    else tools.push({ ...entry, description, signature: signature() });
   }
   return { tools };
 }

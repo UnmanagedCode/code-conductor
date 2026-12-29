@@ -33,6 +33,7 @@ before(async () => {
   ];
   const sessions = {
     local1: { mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' } },
+    conductor1: { mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'local' }, project: '.conduct' },
     remote1: { mode: 'bypassPermissions', cwd, transcriptPlace: { system: 'box' } },
     broken1: { mode: 'bypassPermissions', cwd: path.join(cwd, 'no-such-dir'), transcriptPlace: { system: 'local' } },
   };
@@ -135,6 +136,23 @@ test('describe_tools: namespace accepts either spelling; query needs every word;
   assert.deepEqual(await describe({ query: 'zzzz-no-match' }), []);
   const core = (await describe({ names: ['list_projects'] }))[0];
   assert.deepEqual([core.method, core.namespace, core.scriptable], ['cc.list_projects', null, true]);
+});
+
+// Invariant: what a program can call beyond the tools is looked up the same way,
+// and `agent` only by a session that may start workers.
+test('describe_tools lists the runtime functions after the tools, agent only where spawn_instance is offered', async () => {
+  const as = async (sid) => JSON.parse((await runAs(sid, "return await cc.describe_tools({ detail: 'names' })")).result);
+  const all = await as('conductor1');
+  assert.deepEqual(all.slice(-3).map(e => [e.method, e.namespace]), [['cc.agent', null], ['cc.parallel', null], ['cc.pipeline', null]]);
+  const [full] = await describe({ names: ['cc.pipeline'], detail: 'full' });
+  assert.match(full.signature, /declare function pipeline</);
+  assert.deepEqual((await describe({ query: 'slot stage' })).map(e => e.name), ['pipeline']);
+  assert.deepEqual(await describe({ namespace: 'code-arc', names: ['pipeline'] }), []);
+
+  const worker = (await as('local1')).map(e => e.name);
+  assert.equal(worker.includes('spawn_instance'), false, 'premise');
+  assert.deepEqual(worker.slice(-2), ['parallel', 'pipeline']);
+  assert.equal(worker.includes('agent'), false);
 });
 
 test('describe_tools lists neither itself nor run_code', async () => {

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { renderSignature } from '../src/codeMode/tsSignature.ts';
 import { buildTools } from '../src/mcp/tools.ts';
 import { RESERVED_METHODS } from '../src/codeMode/runtimeApi.ts';
+import { RUNTIME_FUNCTIONS } from '../src/codeMode/runtimeFunctions.ts';
 import { FIXTURE_TOOLS } from './fixtures/code-mode/registry.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 
@@ -97,9 +98,9 @@ async function tsc(dir) {
   });
 }
 
-test('the declarations for every core tool plus the fixture typecheck with tsc', async () => {
+test('the declarations for every core tool, every runtime function and the fixture typecheck with tsc', async () => {
   const dir = await mkdtemp('cc-sigs-');
-  const decls = [...buildTools('json'), ...FIXTURE_TOOLS].map(t => sig(t));
+  const decls = [...[...buildTools('json'), ...FIXTURE_TOOLS].map(t => sig(t)), ...RUNTIME_FUNCTIONS.map(f => f.signature)];
   await fs.writeFile(path.join(dir, 'decls.ts'), decls.join('\n\n') + '\nexport {};\n');
   await fs.writeFile(path.join(dir, 'use.ts'), [
     "declare const r: Awaited<ReturnType<typeof make_thing>>;",
@@ -107,6 +108,13 @@ test('the declarations for every core tool plus the fixture typecheck with tsc',
     "// @ts-expect-error a required field is required",
     "make_thing({});",
     "make_thing({ name: 'a', count: 2 });",
+    "const one: Promise<string> = agent('go', { project: 'p', model: 'opus', label: 'x', timeoutMs: 1 });",
+    "// @ts-expect-error an agent is never a resumed session",
+    "agent('go', { project: 'p', resume: 'ab12' });",
+    "// @ts-expect-error a promise is not a function",
+    "parallel([agent('go', { project: 'p' })]);",
+    "parallel([() => one]).then(slots => slots.map(s => (s.ok ? s.value.length : s.error.message)));",
+    "pipeline(['a'], (prev, item, i) => item.length + i, n => n + 1);",
     "export {};",
   ].join('\n'));
   await fs.writeFile(path.join(dir, 'tsconfig.json'), JSON.stringify({

@@ -1,12 +1,13 @@
 // The half of code mode the child process loads: the `cc` object a run_code
 // program sees, and the serialization of its outcome. The child must pull in no
-// server module: only the leaf modules limits.ts, ../argValidation.ts and
-// ../../shared/basics.ts, and Node built-ins.
+// server module: only the leaf modules limits.ts, fanOut.ts, ../argValidation.ts
+// and ../../shared/basics.ts, and Node built-ins.
 
 import { pathToFileURL } from 'node:url';
 import { validateArgs } from '../argValidation.ts';
 import { RUN_RESULT_CAP, RUN_ERROR_MESSAGE_CAP, RUN_ERROR_FIELD_CAP, cutChars, cutResult } from './limits.ts';
 import { isRecord } from '../../shared/basics.ts';
+import { parallel, pipeline } from './fanOut.ts';
 
 // The run's token travels in this header on every call and on the result
 // delivery; the server revokes it when the run's process settles.
@@ -16,7 +17,7 @@ export const RUN_TOKEN_ENV = 'CC_RUN_TOKEN';
 
 // Names on `cc` that are not tools: a plugin namespace spelled one of these is
 // reached with `cc.call('<id>__<tool>', args)`.
-export const RESERVED_METHODS: readonly string[] = ['call', 'describe_tools', 'agent', 'then'];
+export const RESERVED_METHODS: readonly string[] = ['call', 'describe_tools', 'agent', 'parallel', 'pipeline', 'then'];
 
 // The run's plugin-provided names, `{id: [names]}` as JSON: sync routing in the
 // child needs them before any lookup (schemas and the module path come from the
@@ -92,8 +93,8 @@ export type CallFn = (name: string, args?: unknown) => Promise<unknown>;
 const PLUGIN_SEP = '__';
 
 // `cc.<tool>(args)`, `cc.<plugin_ns>.<tool>(args)`, `cc.call(name, args)`,
-// `cc.describe_tools(args)` and `cc.agent(prompt, opts)`. `call` is the one
-// dispatcher: a `<id>__<m>` the run snapshot lists as a plugin member runs the
+// `cc.describe_tools(args)`, `cc.agent(prompt, opts)`, `cc.parallel(fns)` and
+// `cc.pipeline(items, ...stages)`. `call` is the one dispatcher: a `<id>__<m>` the run snapshot lists as a plugin member runs the
 // member path (callMember); any other name is a REST-alias POST, which the
 // server's live registry resolves.
 export function createCc(opts: CcOptions): unknown {
@@ -221,6 +222,8 @@ export function createCc(opts: CcOptions): unknown {
       if (x === 'call') return call;
       if (x === 'describe_tools') return describe;
       if (x === 'agent') return agent;
+      if (x === 'parallel') return parallel;
+      if (x === 'pipeline') return pipeline;
       return member(x);
     },
   });

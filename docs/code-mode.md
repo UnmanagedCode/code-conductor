@@ -2,7 +2,7 @@
 
 Two core MCP tools. `run_code` runs an agent-written JavaScript function body in a Node child process; `cancel_run` stops one that runs in the background. The child's `cc` object calls back into cc **as the calling session**, so every call it makes into cc's tools goes through the same `runTool` gate (argument validation, prefix resolution, playbook policy, event log) as a direct call. The agent chains or batches calls, filters or aggregates the results, and returns only the digest.
 
-Code: `src/codeMode/` (`runCode.ts` the tools, `backgroundRuns.ts` the background runs, `runAgents.ts` their agents, `runtime.ts` + `runtimeApi.ts` the child, `describeTools.ts`, `tsSignature.ts` + `typeModel.ts`, `precheck.ts`, `runs.ts`, `progressPump.ts`, `limits.ts`), `src/mcp/callStream.ts` (the SSE writer) and the run channel in `src/mcp/server.ts`. The skill that teaches when to use it is `code-conductor:scripting` ([features/mcp.md → Core skills](features/mcp.md#core-skills)). Tests: `tests/run-code*.test.mjs` (plugin-provided names: `tests/run-code-modules.test.mjs`, `tests/plugins-run-code-module.test.mjs`), `tests/run-agents*.test.mjs`, `tests/code-mode-*.test.mjs`.
+Code: `src/codeMode/` (`runCode.ts` the tools, `backgroundRuns.ts` the background runs, `runAgents.ts` their agents, `runtime.ts` + `runtimeApi.ts` + `fanOut.ts` the child, `describeTools.ts`, `runtimeFunctions.ts`, `tsSignature.ts` + `typeModel.ts`, `precheck.ts`, `runs.ts`, `progressPump.ts`, `limits.ts`), `src/mcp/callStream.ts` (the SSE writer) and the run channel in `src/mcp/server.ts`. The skill that teaches when to use it is `code-conductor:scripting` ([features/mcp.md → Core skills](features/mcp.md#core-skills)). Tests: `tests/run-code*.test.mjs` (plugin-provided names: `tests/run-code-modules.test.mjs`, `tests/plugins-run-code-module.test.mjs`), `tests/run-agents*.test.mjs`, `tests/code-mode-*.test.mjs`.
 
 ## Tools
 
@@ -82,6 +82,19 @@ In a background program `cc.agent` starts a worker, waits until it has really fi
 - **No agent outlives its program.** However the program ends, its agents, queued and starting ones included, are stopped and archived before the report is sent. A worktree an agent was given stays.
 - `runId` on an agent's row in `list_sessions` and `describe_session` names its program.
 
+### Many at once
+
+`cc.parallel` and `cc.pipeline` run many calls and give every one a slot, so one failure does not end the program (`src/codeMode/fanOut.ts`). They take any function, not only `cc.agent`, and work in a foreground program too.
+
+| Call | Behaviour |
+|---|---|
+| `await cc.parallel(fns)` | calls every function at once; slots in input order |
+| `await cc.pipeline(items, ...stages)` | runs each item through all stages on its own, so no item waits for the slowest one. A stage is `(previousResult, item, index) => value`; the first one gets the item itself as `previousResult`. An item whose stage throws skips its remaining stages |
+
+- **A slot** is `{ok: true, value}` or `{ok: false, error}`. A failed slot is an object, not `null`: filter on `ok`.
+- `error` is a plain object with `name`, `message` and the error's own fields (an `AgentError`'s `code`, `output`, …). A field JSON cannot hold is its text, so slots can be returned as they are.
+- Wrong input rejects with a `TypeError` before anything runs: no array, no stage, or something that is not a function. For a promise the message says to wrap the call: `() => cc.agent(...)`.
+
 ### When an agent fails
 
 `cc.agent` throws an `AgentError`: `name`, `code`, `message` (opens with the label and the sessionId), `output` (the last text the agent wrote, or `null`), `sessionId`, `label`, and `schemaErrors` or `apiStatus` where the table says so. The transcript of a failed agent stays readable by its `sessionId`.
@@ -122,8 +135,9 @@ In a background program `cc.agent` starts a worker, waits until it has really fi
 | `await cc.call(name, args)` | any wire name, computed or not: `cc.call('code-kanban__list_cards', {})`. The only route to a plugin whose id is a reserved method name |
 | `await cc.describe_tools(args)` | [`describe_tools`](#describe_tools), unwrapped to its array |
 | `await cc.agent(prompt, opts)` | a worker, until it has finished ([Agents](#agents)); in a background program only |
+| `await cc.parallel(fns)`, `await cc.pipeline(items, ...stages)` | many calls at once, one slot each ([Many at once](#many-at-once)) |
 
-- **Reserved names** (`RESERVED_METHODS`, `src/codeMode/runtimeApi.ts`): `call`, `describe_tools`, `agent`, `then`. `then` and symbol keys read as `undefined`, so `await cc.x` is never a thenable.
+- **Reserved names** (`RESERVED_METHODS`, `src/codeMode/runtimeApi.ts`): `call`, `describe_tools`, `agent`, `parallel`, `pipeline`, `then`. `then` and symbol keys read as `undefined`, so `await cc.x` is never a thenable.
 - Every call into a tool is `POST <run url>/tools/<name>` on the REST alias, as the session. It returns the tool's JSON result.
 - **`ConductorError`** (`name`, `message` = `<code>: <reason>`, `code`, `reason`, `status`, `details?`) is thrown when the HTTP status is ≥ 400 or the body is `{ok:false}`, and is also raised inside the program itself for a plugin name only a program can call (`ARGS_INVALID`, `PLUGIN_LOAD_FAILED`, `TOOL_UNKNOWN`, `TOOL_UNAVAILABLE`). `status` 200 is the **tool's own refusal** (`PLAYBOOK_UNKNOWN`, `TOOL_DENIED_IN_STAGE`, `SESSION_UNKNOWN`, a plugin's code, …); 400 and up is a fault in the call (`TOOL_UNKNOWN` 404, `TOOL_UNAVAILABLE_IN_FORMAT` 404 for an untyped plugin tool, `TOOL_UNAVAILABLE_TO_CALLER` 403 for a tool outside the session's audience, `TOOL_UNAVAILABLE` 409, `PLUGIN_LOAD_FAILED` 500, `ARGS_INVALID` 400). Answers that read like failures but are results are returned: a non-zero `exitCode`, `sync_worktree`'s `action`.
 - Node built-ins load by dynamic import of a `node:` specifier. The working directory is the session's own checkout. A program's own `import()` resolves bare specifiers from cc's install (the location of `src/codeMode/runtime.ts`) and relative ones from `src/codeMode/`, never from the cwd: use `node:` specifiers or absolute paths. A plugin's own module imports resolve from the plugin's checkout instead.
@@ -135,7 +149,7 @@ In a background program `cc.agent` starts a worker, waits until it has really fi
 
 ## `describe_tools`
 
-An in-script tool only: it is composed into a request that carries a run token (`describeToolsTool`), so it is in neither `tools/list` nor `GET /mcp/<sid>/tools`, and a call without a token is `TOOL_UNKNOWN`. Its source is the request's own live composition (`ctx.tools`, `ctx.textOnlyTools`, and the plugin names only a program can call, `ctx.runCodeMembers`, appended after the tools), so a plugin tool that appears between two calls is in the second, and a tool outside the session's audience is absent; it hides itself and `run_code`.
+An in-script tool only: it is composed into a request that carries a run token (`describeToolsTool`), so it is in neither `tools/list` nor `GET /mcp/<sid>/tools`, and a call without a token is `TOOL_UNKNOWN`. Its source is the request's own live composition (`ctx.tools`, `ctx.textOnlyTools`, and the plugin names only a program can call, `ctx.runCodeMembers`, appended after the tools), followed by the functions on `cc` that are not tools (`RUNTIME_FUNCTIONS`, `src/codeMode/runtimeFunctions.ts`: `agent`, only where `spawn_instance` is offered, `parallel` and `pipeline`), so a plugin tool that appears between two calls is in the second, and a tool outside the session's audience is absent; it hides itself and `run_code`.
 
 | Input | Meaning |
 |---|---|
@@ -149,7 +163,7 @@ Output `{tools: Entry[]}` in registry order (the script's `cc.describe_tools()` 
 | Entry field | Detail | Meaning |
 |---|---|---|
 | `method` | all | the script path: `cc.<tool>`, `cc.<ns>.<tool>`, `cc['<id>']['<tool>']` when the tool part is not an identifier, or `cc.call('<wire>', args)` when the namespace is a reserved method name |
-| `name` | all | the wire name |
+| `name` | all | the wire name; for `agent`, `parallel` and `pipeline` the bare name, which `cc.call` does not take |
 | `namespace` | all | the underscore spelling, `null` for a core tool |
 | `scriptable` | all | `false` for a plugin tool with no `outputSchema`: listed, but a call throws `TOOL_UNAVAILABLE_IN_FORMAT` ([the fix](#the-script-api)) |
 | `description` | `summary`, `full` | the first sentence (cut at `SUMMARY_CAP`), or the whole description |
