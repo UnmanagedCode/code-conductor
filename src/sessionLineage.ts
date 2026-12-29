@@ -181,9 +181,9 @@ export const RENEWAL_MOVED = 'RENEWAL_MOVED';
 
 // Undo a renewal: SPLICE the post run (`post`, the chain entries after `pre`,
 // tombstones included) out of the record, un-archive `pre`, set its
-// `persistent` as given and point `current` at it. Not tombstoned: the lineage walk would
-// draw a seam and a gap for a segment no longer in this lineage. Refuses
-// RENEWAL_MOVED if the chain has moved; a no-op once applied.
+// `persistent` as given and point `current` at it. Not tombstoned: the lineage
+// walk would draw a seam and a gap for a segment no longer in this lineage.
+// Refuses RENEWAL_MOVED if the chain has moved; a no-op once applied.
 //
 // Only caller: Instance.rewindAcrossRenewal, which deletes the post run's files.
 export function undoRenewal(publicId: string, { pre, post, persistent }: { pre: string; post: string[]; persistent: boolean }): Promise<void> {

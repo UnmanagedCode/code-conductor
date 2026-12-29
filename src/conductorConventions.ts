@@ -102,9 +102,9 @@ export const validateSlug = catalog.validateSlug;
 // ── Global selection (the shared collaborator + this scope's derive hook) ──
 //
 // The only per-convention state persisted is the user's explicit OFF-switches,
-// the shared `disabled` deny-list (src/conventionSelection.ts). It holds seed,
-// custom and plugin slugs alike, so a plugin's conductor conventions are ON as
-// soon as it is enabled. getCatalog() surfaces ENABLED plugins' conventions
+// so a plugin's conductor conventions are ON by default once it is enabled. The
+// shared `disabled` deny-list (src/conventionSelection.ts) holds seed, custom
+// and plugin slugs alike. getCatalog() surfaces ENABLED plugins' conventions
 // only, so a disabled plugin needs no purge and leaves no stale slug for
 // compose() to refuse (400).
 

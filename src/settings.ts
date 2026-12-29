@@ -5,9 +5,11 @@
 // because launch cannot know whether, or to which stage, the session will be
 // bound.
 //
-// The interactive tools (AskUserQuestion / ExitPlanMode / EnterPlanMode) are
-// not gated by a hook here: Instance._handleStdoutLine denies their
-// `can_use_tool` request with AWAITING_INPUT_MESSAGE.
+// The interactive tools (AskUserQuestion / ExitPlanMode / EnterPlanMode) have no
+// deny hook of their own here: Instance._handleStdoutLine denies their
+// `can_use_tool` request with AWAITING_INPUT_MESSAGE. The worker-tools entry
+// still matches them, and never denies those in WORKER_TOOLS_EXEMPT
+// (src/playbooks.ts).
 
 import { READ_NUDGE_MATCHER } from './conductorReadNudge.ts';
 import { TOOL_RESULT_NUDGE_MATCHER } from './toolResultNudges.ts';
@@ -65,9 +67,12 @@ const REDIRECT_PRE_TOOL_MATCHER = `${MUTATING_TOOL_MATCHER}|Glob|Grep|Read`;
 // no reconcile to report.
 const REDIRECT_POST_TOOL_MATCHER = MUTATING_TOOL_MATCHER;
 
-// The tools that read the filesystem and CANNOT be redirected: a PreToolUse
-// hook rewrites input and has no channel to substitute a result, so a Glob or
-// a Grep would answer about the orchestrator's filesystem, not the system's.
+// The search tools, which CANNOT be redirected. A PreToolUse hook rewrites
+// input and has no channel to substitute a result, so cc cannot run the search
+// on the system and hand back the answer. Nor can `Grep` be left to the union:
+// a marked CLI's `Grep` spawns an unmarked `rg`, which the union routes as a
+// stranger, so it would search the wrong side (UNREDIRECTABLE_TOOLS,
+// src/systems/toolRedirect.ts).
 //
 // MEASURED (claude 2.1.250, cc's exact launch flags): a headless `-p` session
 // does not carry Glob or Grep at all, and `ToolSearch` cannot surface them, so
