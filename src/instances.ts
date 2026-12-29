@@ -4135,10 +4135,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return Object.assign(new Error(message), { statusCode: 409, code });
   }
 
-  // Serialises concurrent resumes of one session in front of _doCreate. The
-  // checks must stay in this synchronous prefix (no `await` before them), or two
-  // concurrent resumes both slip past during the await gap _doCreate opens before
-  // spawn() attaches `.proc`.
+  // Serialises concurrent resumes of one session in front of _doCreate: a user's
+  // resume racing the manifest restore, say, or a manual stop+resume. The checks
+  // must stay in this synchronous prefix (no `await` before them), or both
+  // resumes slip past during the await gap _doCreate opens before spawn()
+  // attaches `.proc`.
   create(opts: CreateInstanceInput = {}): Promise<Instance> {
     const refused = this._createRefusal();
     if (refused) return Promise.reject(refused);
@@ -4457,11 +4458,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       }
     }
 
-    // Refuse a resume id with no resumable conversation at `cwd` BEFORE
-    // constructing an Instance. When the caller gave `project`, nothing above
-    // refuses an id findSessionLocation cannot place, so a mistyped sessionId
-    // would spawn `claude --resume <bogus>`, crash, and leave a phantom crashed
-    // Instance.
+    // Resume pre-flight: refuse a resume id with no resumable conversation at
+    // `cwd` BEFORE constructing an Instance. When the caller gave `project`,
+    // nothing above refuses an id findSessionLocation cannot place, so a mistyped
+    // sessionId would spawn `claude --resume <bogus>` and crash, on every retry;
+    // a persistent session would also be left as a phantom crashed Instance.
     if (resume && !(await hasResumableConversation({ place: transcriptPlace, sessionId: resume }))) {
       {
         // `cwd` rides as a PROPERTY, not just interpolated into the message:
