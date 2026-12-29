@@ -1,8 +1,8 @@
 // Diff-pagination engine for project_diff. Pure functions (only the
-// `Buffer` global) lifted out of the handler shell in ./handlers.ts: a
-// one-pass line index, a byte-bounded line pager and a side-list capper. The
-// byte-cap / pagination / summary output shapes are a documented MCP contract
-// — keep them identical.
+// `Buffer` global) lifted out of the handler shell in
+// ./handlers/projectDiff.ts: a one-pass line index, a byte-bounded line pager
+// and a side-list capper. The byte-cap / pagination / summary output shapes are
+// a documented MCP contract — keep them identical.
 
 import { utf8Prefix } from '../toolContent.ts';
 

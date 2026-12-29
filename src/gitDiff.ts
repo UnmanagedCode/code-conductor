@@ -1,23 +1,19 @@
 // Owns the REST diff surface for all three git-history views (worktree
-// review, single-commit diff, uncommitted working tree). Each surface has a
-// summary endpoint (per-file numstat/name-status, no cap — safe for any
-// change size) and a per-file endpoint (full hunks for one path, fetched
-// lazily by web/src/features/views/ReviewView.tsx when a card is expanded).
+// review, single-commit diff, uncommitted working tree). Each has a summary
+// endpoint (per-file numstat/name-status, no cap — safe for any change size)
+// and a per-file endpoint (one path's hunks, fetched lazily).
 //
-// The MCP project_diff handler (src/mcp/handlers.ts) shares DIFF_BYTE_CAP,
-// assertValidBaseRef, parseNumstat and parseNameStatus with this module —
-// that sharing is import-path only; project_diff's own behavior is untouched.
 // src/mcp/diffPaging.ts parses the same `diff --git ` / `@@ ` headers
 // independently; the two stay separate deliberately — the overlap is two
-// header tests, and diffPaging.ts is dependency-free by design.
+// header tests, and diffPaging.ts must not import a module that runs git, as
+// this one does. Its one import, src/toolContent.ts, has no imports itself.
 
 import { runGit, resolveProjectCwd } from './worktrees.ts';
 import type { System } from './systems/system.ts';
 import { httpError } from './httpError.ts';
 
-// Maximum bytes of raw git diff output to keep for a single file's unified
-// diff. Shared by both diff surfaces (REST here + the MCP project_diff
-// handler) so they behave consistently.
+// Maximum length of the raw git diff output to keep for a single file's
+// unified diff.
 const DIFF_BYTE_CAP = 200 * 1024;
 
 // Per-file changed-line ceiling. Checked from --numstat BEFORE reading the
@@ -221,7 +217,7 @@ export interface DiffFileDetail extends DiffFileSummary {
 
 // Runs two `runGit` calls in parallel with identical flags so the two outputs
 // list files in the same order and zip by index — mirrors projectDiff()'s
-// summary mode (src/mcp/handlers.ts).
+// summary mode (src/mcp/handlers/projectDiff.ts).
 async function summarizeTarget(t: DiffTarget): Promise<{ files: DiffFileSummary[]; totalAdds: number; totalDels: number }> {
   const [rn, rns] = await Promise.all([
     runGit(t.system, t.cwd, t.argv(['--numstat', '-M'], [])),
@@ -340,7 +336,7 @@ export async function getWorktreeDiff(
   return { project: projectName, worktreeName: name, baseRef: ref, files, totalAdds, totalDels, totalFiles: files.length };
 }
 
-// Return the full hunks for one file in a worktree diff, fetched lazily when
+// Return the hunks for one file in a worktree diff, fetched lazily when
 // its card is expanded in the review UI.
 export async function getWorktreeFileDiff(
   projectName: string,
@@ -414,7 +410,7 @@ export async function getCommitDiff(
   return { project: projectName, sha, commitMessage, files, totalAdds, totalDels, totalFiles: files.length };
 }
 
-// Return the full hunks for one file in a single commit's diff.
+// Return the hunks for one file in a single commit's diff.
 export async function getCommitFileDiff(
   projectName: string,
   sha: string,
@@ -461,7 +457,7 @@ export async function getProjectUncommittedDiff(
   return { project: projectName, files, totalAdds, totalDels, totalFiles: files.length };
 }
 
-// Return the full hunks for one file in the uncommitted working-tree diff.
+// Return the hunks for one file in the uncommitted working-tree diff.
 // If HEAD doesn't exist (fresh repo with no commits), there is no diff at
 // all, so any path is "not part of this diff" — same 404 as an unknown path,
 // matching getProjectUncommittedDiff's empty-list-not-throw contract.

@@ -1,8 +1,4 @@
-// Image header sniffing and Anthropic's vision token cost.
-//
-// The cost rule is Anthropic's: an image is charged one visual token per
-// 28×28-px patch, after an aspect-preserving downscale that keeps both padded
-// edges within a pixel limit and the patch count within a token budget.
+// Image header sniffing and Anthropic's vision token cost, by the rule in:
 //   https://platform.claude.com/docs/en/build-with-claude/vision
 //   https://platform.claude.com/docs/en/build-with-claude/vision-coordinates
 //     ("How Claude resizes and pads images")

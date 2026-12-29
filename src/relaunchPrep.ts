@@ -1,16 +1,7 @@
 // The preparation every cc relaunch runs in the OLD process before anything is
 // torn down — one implementation for the restart route (src/restart.ts
-// runRestart) and self-update (src/selfUpdate.ts):
-//
-//   - ensureDependencies: `npm install` only when node_modules does not satisfy
-//     package.json (src/depsDrift.ts), never into a linked node_modules, and
-//     verified by a re-check afterwards;
-//   - the web build staged beside the served one (src/webBuild.ts stageWebBuild);
-//   - withMaintenanceLock: one restart, shutdown, self-update or Claude CLI
-//     update (src/claudeUpdate.ts) at a time.
-//
-// A failure throws, and the caller refuses the relaunch, so the running cc keeps
-// serving.
+// runRestart) and self-update (src/selfUpdate.ts). A failure throws, and the
+// caller refuses the relaunch, so the running cc keeps serving.
 
 import fs from 'node:fs';
 import path from 'node:path';

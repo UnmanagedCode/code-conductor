@@ -2,15 +2,12 @@
 // comparison of the boot commit (src/bootCommit.ts) with HEAD, read when
 // `GET /api/settings/self-update` is asked, never on a timer.
 //
-// Only a change that reaches code the server loads asks for a restart
-// (`needed`); the per-path test is serverMayLoad (src/serverImports.ts), the
-// post-merge hook's own, over the BOOT commit's import graph. A HEAD that moved
-// without touching it is `live`, and the server never restarts itself.
-// Uncommitted edits made after boot are not counted: the state is commit-based.
-//
-// Memoised per HEAD (one `git rev-parse` per call; the diff and its
-// classification only when HEAD changed) and the boot graph's walk once.
-// Never throws: a failed read is `unknown`.
+// A restart is asked for (`needed`) only when a change may reach code the
+// server loads, judged by serverMayLoad over the BOOT commit's import graph, or
+// when the changes since boot cannot be listed. A moved HEAD is otherwise
+// `live`, or `unknown` when a git call never answers, and the server never
+// restarts itself. Uncommitted edits made after boot are not counted. Never
+// throws.
 
 import { runGit } from './worktrees.ts';
 import { localSystem } from './systems/registry.ts';

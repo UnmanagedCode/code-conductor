@@ -3,14 +3,13 @@
 // A conductor started by New conductor stays pristine until its first prompt
 // (Instance._endPristine). While pristine and with no draft title it is listed
 // nowhere (`isHiddenPristine`), so its life hangs on the browser tabs showing
-// it. Each tab declares itself over the socket: `view` adds that socket to the
-// instance's presence set; `leave` or the socket's close removes it. When the
-// set empties the conductor is ABANDONED — at once on a leave, after the grace
-// window on a close (a reload re-announces itself only at the end of its first
-// connect) or when no tab ever shows it. Abandoned with a blank last draft it
-// is reaped; with text it is listed under that text. The rule reads only
-// "still pristine", so a conductor already listed under a draft is reaped the
-// same way when a later visit clears the draft.
+// it. When the last one leaves or loses its socket it is ABANDONED — at once on
+// a `leave`, after the grace window on a lost socket (a reload re-announces
+// itself only at the end of its first connect) or when no tab ever shows it.
+// Abandoned with a blank last draft it is reaped; with text it is listed under
+// that text. The rule reads only "still pristine", so a conductor already
+// listed under a draft is reaped the same way when a later visit clears the
+// draft.
 
 import { normalizeTitle } from './sessionTitleText.ts';
 

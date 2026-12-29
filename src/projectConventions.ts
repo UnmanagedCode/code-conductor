@@ -1,15 +1,8 @@
 // Project conventions — a catalog of named sections a project selects at
-// creation, composed into (and regenerated in) its own CONVENTIONS.md.
-//
-// Seeds are read-only (builtin: true); their bodies live in committed `.md`
-// fragments under conventions/project/<slug>.md. Custom conventions
-// (builtin: false) are persisted at <orchStoreRoot>/conventions/project.json
-// and, in this scope only, may carry a one-time scaffold directive beside (or
-// instead of) their body, as a plugin's convention may.
-// Both the catalog and the compose/CRUD logic are provided by the shared
-// fragment-catalog helper, which is also used by the conductor conventions
-// (src/conductorConventions.ts) and the workspace conventions
-// (src/workspaceConventions.ts).
+// creation, composed into (and regenerated in) its own CONVENTIONS.md, over the
+// shared src/fragmentCatalog.ts. Seeds are read-only; custom conventions, in
+// this scope only, may carry a one-time scaffold directive beside (or instead
+// of) their body, as a plugin's convention may.
 
 import path from 'node:path';
 import { orchStoreRoot } from './projects.ts';

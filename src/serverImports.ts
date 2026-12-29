@@ -6,11 +6,9 @@
 // Resolution is Node's for cc's sources: a relative specifier names the exact
 // file (cc imports `.ts` paths as written — allowImportingTsExtensions), with
 // no extension or index probing and no `.js` → `.ts` mapping; a bare package
-// name or a `node:` builtin is no edge. Anything else — a non-literal
-// `import(`, a `require(`, the `@shared/` alias, an absolute path, a URL, a `#`
-// subpath import, a specifier naming no file — makes the whole walk unknown,
-// which the caller reads as "may load anything". A dynamic import marked
-// `// server-imports: external` loads a file outside the tree and is exempt.
+// name or a `node:` builtin is no edge. Anything else the walk cannot resolve,
+// a `require` or the `@shared/` alias included, makes the whole walk unknown;
+// EXTERNAL_IMPORT is the one exemption.
 
 import path from 'node:path';
 import { runGit } from './worktrees.ts';
