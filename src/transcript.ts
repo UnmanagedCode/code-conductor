@@ -1,12 +1,8 @@
-// Persisted-session helpers: pure replay of a place's `<transcriptRoot>/<encoded-cwd>/<sid>.jsonl`
-// into the orchestrator's UI-event shape, and best-effort append of
-// the two metadata markers (`last-prompt`, `permission-mode`) that
-// claude --resume's interactive picker uses.
-//
-// These functions don't reach into an Instance — the caller passes
-// what it needs, the helpers return pure data. That keeps the
-// session-storage concern testable in isolation and keeps Instance
-// focused on subprocess lifecycle.
+// Persisted-session helpers: replay of a place's
+// `<transcriptRoot>/<encoded-cwd>/<sid>.jsonl` into the orchestrator's UI events,
+// and append of the `last-prompt` and `permission-mode` markers that
+// claude --resume's picker uses. Nothing here reaches into an Instance: callers
+// pass what is needed and get data back.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -27,12 +23,8 @@ import { taskNotificationFromEnqueue, turnBoundaryFromDelivery } from './taskNot
 import { getModelSwitchesForSegment, type ModelSwitchEntry } from './sessionStore.ts';
 import { errCode } from '../shared/basics.ts';
 
-// A persisted jsonl line is a WireEnvelope plus the fields the CLI writes to
-// disk that the live stream never carries (uuid, isSidechain, attachment,
-// toolUseResult). All wire fields stay `unknown` (or loosely typed) — the
-// on-disk format is owned by the CLI, so every value is narrowed at point of
-// use rather than trusted. Exported so the sibling editors (sessionEdit.ts's
-// rewind/fork and sessionPrune.ts's transform) share the one shape.
+// A WireEnvelope plus the jsonl fields replay and the session editors read. The
+// CLI owns the format, so every value is narrowed at point of use.
 export interface PersistedLine extends WireEnvelope {
   uuid?: unknown;
   sessionId?: unknown;
@@ -46,31 +38,26 @@ export interface PersistedLine extends WireEnvelope {
 }
 
 // The subset of a persisted assistant line's `message.usage` that the replay
-// reads as a context-size snapshot (see loadPersistedTranscript's header note).
+// reads as a context-size snapshot (see PersistedTranscript's header note).
 interface PersistedUsage {
   input_tokens?: number;
   cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
 }
 
-// Whether this jsonl line emits at least one `user_echo` when replayed. The
-// rewind/fork code counts prompts with it, so the count must match the Nth
-// user_echo in the orchestrator's event stream: keep it in step with
-// `replayPersistedLine` and the live `parser.ts:_handleUser`.
-// A prompt received mid-turn is persisted as a `type:"attachment"`
-// queued_command line, not a `type:"user"` line, and counts when its `prompt`
-// is the array `inst.prompt()` wrote to stdin. A string `prompt` is
-// CLI-internal (a `<task-notification>`) and never produced a user_echo.
+// Whether replaying this line emits a `user_echo`. Rewind/fork count prompts
+// with it, so it must match the event stream's Nth user_echo: keep it in step
+// with `replayPersistedLine` and the live `parser.ts:_handleUser`. A mid-turn
+// prompt is persisted as a queued_command attachment, counted when its `prompt`
+// is the array `inst.prompt()` wrote; a string `prompt` is CLI-internal.
 export function isPureUserPromptLine(obj: unknown): boolean {
   if (!obj || typeof obj !== 'object') return false;
   const line = obj as PersistedLine;
   if (line.isSidechain) return false;
   if (line.type === 'user') {
     const content = line.message?.content;
-    // A marked wind-down steer (historical jsonls only — nothing writes them now)
-    // never produces a user_echo bubble (it renders as
-    // a system/soft_interrupted annotation instead) — don't count it, or
-    // fork/rewind indices would drift past the user_echo count.
+    // A wind-down steer (SOFT_INTERRUPT_MARKER) is an annotation, not a prompt;
+    // counting it would shift fork/rewind indices.
     if (isSoftInterruptContent(content)) return false;
     // The CLI's post-abort marker line — a soft_interrupted annotation, not a
     // prompt. Every ⏸/⏹ stop leaves one, so counting it would shift indices.
@@ -95,15 +82,9 @@ export function isPureUserPromptLine(obj: unknown): boolean {
   return false;
 }
 
-// Convert one persisted jsonl object into the UI events that would
-// have been emitted live. Returns an array (possibly empty); the
-// caller pushes them through its normal emit path so the snapshot
-// ring and WS broadcast logic stay centralized.
-//
-// `seqHint` is used to manufacture a stable msgId for replay blocks
-// whose original message had no `id` and no `uuid` (rare but
-// possible) — passing the ring's current length keeps replays
-// reproducible across reruns.
+// The UI events one persisted jsonl object would have produced live.
+// `seqHint` makes a stable msgId for a message with neither `id` nor `uuid`:
+// passing the ring's next seq keeps replays reproducible across reruns.
 export function replayPersistedLine(
   obj: unknown,
   { seqHint = 0, parentToolUseId = null, allowSidechain = false, blockCursor = null, pendingSkillLoads = null, planFiles = null, failedToolUses = null }: {
@@ -128,20 +109,15 @@ export function replayPersistedLine(
     return events;
   };
   if (!obj || typeof obj !== 'object') return events;
-  // Input hygiene for the CLI-owned transcript format, not backwards compat:
-  // old parent jsonls contain inline isSidechain traces, but the CLI now
-  // writes those to a sibling `subagents/` directory instead. Skip by
-  // default — callers replaying a sub-agent file explicitly opt in via
-  // allowSidechain.
+  // Input hygiene for the CLI-owned format, not backwards compat: old parent
+  // jsonls hold sub-agent traces inline, which the CLI now writes to
+  // `subagents/`. A sub-agent file's replay opts in via allowSidechain.
   if (line.isSidechain && !allowSidechain) return events;
 
-  // A turn boundary for plan-file binding is a genuine USER PROMPT, which is
-  // exactly what isPureUserPromptLine decides — in every shape it takes
-  // (string content, text blocks, queued_command attachment). Branching on
-  // "content is an array" instead would fire on the mid-turn tool_result line
-  // the CLI writes right after a plan-file Write, unbinding the file from the
-  // ExitPlanMode two lines later, and would miss a string-content prompt
-  // entirely.
+  // A turn boundary for plan-file binding is a genuine user prompt, in every
+  // shape isPureUserPromptLine accepts. Testing for array content instead would
+  // fire on the tool_result line after a plan-file Write, unbinding the file from
+  // the ExitPlanMode that follows, and would miss a string-content prompt.
   if (planFiles && isPureUserPromptLine(line)) planFiles.noteTurnBoundary();
 
   if (line.type === 'user') {
@@ -170,10 +146,6 @@ export function replayPersistedLine(
       return tagAndReturn();
     }
     if (Array.isArray(content)) {
-      // Group text blocks of a single user message into one user_echo so
-      // the bubble renders text and attachments together — mirrors the
-      // live `parser.ts:_handleUser` consolidation. tool_result blocks
-      // remain their own events.
       const userEvents = consolidateUserContent(content);
       attachSkillLoad(userEvents, line, pendingSkillLoads);
       stampCliInjected(userEvents, line);
@@ -182,23 +154,18 @@ export function replayPersistedLine(
     return tagAndReturn();
   }
 
-  // The CLI's compaction boundary: the same `compaction` event the live stdout
-  // frame produces (a `system` event here would break the replayed-system-
-  // subtypes invariant the event archive relies on — see neverPersisted in
-  // src/eventArchive.ts).
+  // The same `compaction` event as live. A `system` event here would break the
+  // replayed-system-subtypes invariant the event archive relies on
+  // (neverPersisted, src/eventArchive.ts).
   if (line.type === 'system' && line.subtype === 'compact_boundary') {
     events.push(compactionEvent(line));
     return tagAndReturn();
   }
 
   if (line.type === 'attachment' && line.attachment?.type === 'queued_command') {
-    // Prompts received via stdin while the CLI is mid-turn get persisted
-    // as this attachment shape instead of a `type:"user"` line. Replay the
-    // same `user_echo` the live path emitted from `inst.prompt()` so the
-    // bubble count survives a reload / resume. CLI-internal queued
-    // commands (e.g. `<task-notification>...</task-notification>`) carry a
-    // string `prompt` — they never produced a user_echo live, so skip (a
-    // notification's event comes from its enqueue, below).
+    // A mid-turn prompt, replayed as the `user_echo` inst.prompt() emitted live.
+    // A string `prompt` is CLI-internal and never echoed; a notification's event
+    // comes from its enqueue, below.
     const prompt = line.attachment.prompt;
     if (!Array.isArray(prompt)) return tagAndReturn();
     if (isSoftInterruptContent(prompt)) {
@@ -208,20 +175,13 @@ export function replayPersistedLine(
     // queued_command prompts are orchestrator-authored text blocks (no
     // tool_result), so consolidateUserContent emits just the one user_echo.
     const queuedEvents = consolidateUserContent(prompt);
-    // A queued prompt is a genuine (non-injected) turn boundary — expires
-    // any Skill invocation still awaiting its content injection, same as
-    // the primary `type:"user"` branch above. queued_command lines carry no
-    // injection marker, so passing the line itself normalizes to exactly
-    // that.
+    // A queued prompt is a genuine turn boundary: its line carries no injection
+    // marker, so this expires any pending Skill load.
     attachSkillLoad(queuedEvents, line, pendingSkillLoads);
     for (const ev of queuedEvents) events.push(ev);
     return tagAndReturn();
   }
 
-  // A hook's `additionalContext`: a Pre/PostToolUse one persisted between the
-  // tool_use line and its tool_result line, a UserPromptSubmit one right after
-  // its prompt line. One `hook_context` per context string, the same event the
-  // live path builds (src/hookContext.ts).
   if (line.type === 'attachment' && line.attachment?.type === 'hook_additional_context') {
     events.push(...hookContextEventsFromAttachment(line.attachment));
     return tagAndReturn();
@@ -230,8 +190,7 @@ export function replayPersistedLine(
   // The CLI queues a background task's notification for the model the moment
   // the task ends, in the slot its live stdout frame took; the delivery lines
   // (the user line and queued_command above) land later, wherever the model
-  // next takes input. So the enqueue is the replay source. Every other
-  // queue-operation (dequeue, remove, a queued prompt) replays nothing.
+  // next takes input. So the enqueue is the replay source.
   if (line.type === 'queue-operation') {
     const ev = taskNotificationFromEnqueue(line);
     if (ev) events.push(ev);
@@ -278,10 +237,8 @@ export function replayPersistedLine(
         events.push({ kind: 'tool_use', msgId, blockIdx, toolUseId, name, input: b.input ?? {} });
         // A Write or Edit that failed never reached the plan file.
         if (toolUseId === null || !failedToolUses?.has(toolUseId)) planFiles?.noteToolUse(name, b.input, msgId);
-        // Mirror the parser's structured event emission for the live
-        // path — a replayed AskUserQuestion / ExitPlanMode should
-        // render as a question / plan card, not just a collapsed
-        // generic tool block.
+        // Mirrors the parser, so a replayed question or plan renders as its card
+        // and not a generic tool block.
         if (name === 'AskUserQuestion' && Array.isArray(b.input?.questions)) {
           events.push({
             kind: 'user_question',
@@ -290,11 +247,9 @@ export function replayPersistedLine(
           });
         }
         if (name === 'ExitPlanMode') {
-          // Same enrichment the live path applies (instances.ts), driven by
-          // the same tracker — the Write that created the plan file is an
-          // earlier line of this very jsonl. The CLI's `can_use_tool` request
-          // is not persisted, so a shell command in this message that changed
-          // the file leaves the text the CLI recorded in the input.
+          // Same enrichment as live (instances.ts). `can_use_tool` is not
+          // persisted, so a shell command in this message that changed the plan
+          // file leaves the text the CLI recorded in the input.
           const ev: UiEventOf<'plan_request'> = {
             kind: 'plan_request',
             toolUseId,
@@ -320,8 +275,8 @@ export function replayPersistedLine(
   return tagAndReturn();
 }
 
-// Per-msgId replay state threaded across one file's lines by the
-// load*Transcript loops (see replayPersistedLine).
+// Per-msgId replay state threaded across one file's lines by the replay loops
+// (see replayPersistedLine).
 export interface BlockCursor { next: number; prev: BlockProbe | null }
 
 // What the narration rule reads off a persisted content block.
@@ -333,12 +288,9 @@ function blockProbe(b: WireContentBlock | null | undefined): BlockProbe {
   return { type: typeof b.type === 'string' ? b.type : null, text };
 }
 
-// Read a single sub-agent transcript jsonl at
-// `<projects-root>/<encoded-cwd>/<sessionId>/subagents/agent-<agentId>.jsonl`
-// and return the UI events that should be injected under the matching outer
-// Agent tool block. Live runs receive these events over stdout tagged with
-// parent_tool_use_id; persistence drops them in this sibling file instead, so
-// replay has to load them explicitly.
+// Replays one sub-agent's sibling jsonl into events for the outer Agent tool
+// block. Live runs get them over stdout tagged with parent_tool_use_id;
+// persistence keeps them in this file instead.
 export async function loadSubAgentTranscript(options: {
   place: TranscriptPlacement;
   sessionId: string;
@@ -389,11 +341,9 @@ export async function loadSubAgentTranscript(options: {
   return out;
 }
 
-// `lastAssistantUsage` is the current context-size reading, a SNAPSHOT and not
-// a sum: each line's input+cache_read+cache_creation equals the previous call's
-// total (the per-call prompt ladder). The per-turn sum (`turn_end.usage`, see
-// shared/usage.ts) is a stream-only `result` frame the CLI never persists, so
-// it cannot be reached from here.
+// `lastAssistantUsage` is a context-size SNAPSHOT, not a sum: each line's
+// input+cache_read+cache_creation equals the previous call's total. The per-turn
+// sum (`turn_end.usage`) is a stream-only `result` frame the CLI never persists.
 export interface PersistedTranscript {
   lines: Array<{ events: UiEvent[] }>;
   replayedCount: number;
@@ -420,12 +370,11 @@ export async function loadPersistedTranscript(options: {
   return replayPersistedText({ place, sessionId, text, seqHint, modelSwitches });
 }
 
-// A restart model switch's transcript divider (Instance.switchModel): a
-// `model_changed` carrying `restart`/`switchId` on success, `model_switch_failed`
-// on failure (`cancelled` when a Terminate stopped it). `switchId` is what makes it durable — eventArchive treats an event
-// carrying one as persisted and correlates it by that id. The replay splice
-// marks its copy `replayed`, which shared/usage.ts reads to keep a replayed
-// divider from blanking the ctx reading a later turn seeded.
+// A restart model switch's transcript divider (Instance.switchModel);
+// `cancelled` means a Terminate stopped it. `switchId` makes it durable:
+// eventArchive treats an event carrying one as persisted and correlates it by
+// that id. shared/usage.ts reads `replayed` so a replayed divider does not blank
+// the ctx reading a later turn seeded.
 export function modelSwitchEvent(entry: ModelSwitchEntry, { replayed = false }: { replayed?: boolean } = {}): UiEvent {
   // A switch that crossed backends names both on either outcome.
   const backends = entry.fromBackend && entry.toBackend ? { fromBackend: entry.fromBackend, toBackend: entry.toBackend } : {};
@@ -528,12 +477,6 @@ export async function replayPersistedText(options: {
       lastAssistantUsage = null;
     }
 
-    // When the line is the parent's tool_result for an Agent invocation, the
-    // CLI persists the sub-agent's own assistant/user transcript in a sibling
-    // `subagents/agent-<agentId>.jsonl` rather than inlining it here. Live
-    // runs receive those events over stdout tagged with parent_tool_use_id;
-    // replay has to load + tag them explicitly so the conversation view can
-    // nest them under the Agent tool block.
     const events: UiEvent[] = [];
     if (line.type === 'user' && line.toolUseResult?.agentId) {
       const tuid = Array.isArray(line.message?.content)
@@ -600,14 +543,10 @@ export async function readLastSessionModel(options: { place: TranscriptPlacement
   return lastModel;
 }
 
-// True iff the session jsonl exists AND contains at least one real
-// conversation record (user/assistant) — i.e. `claude --resume <sid>` would
-// find a conversation rather than exit 1 with "No conversation found".
-// Marker-only stubs (last-prompt/permission-mode/ai-title) do NOT count: a
-// crash-during-resume can leave a jsonl holding only our best-effort markers,
-// and the CLI treats that as a non-existent session. Used as a resume
-// pre-flight so a mistyped/bogus resume id is refused before we spawn a
-// subprocess that would only crash-loop.
+// True when `claude --resume <sid>` would find a conversation rather than exit 1
+// with "No conversation found". Marker-only stubs do not count: a crash during
+// resume can leave a jsonl holding only our best-effort markers, which the CLI
+// treats as no session.
 export async function hasResumableConversation(options: { place: TranscriptPlacement; sessionId: string }): Promise<boolean> {
   const { place, sessionId } = options;
   if (!place?.cwd || !sessionId) return false;
@@ -625,11 +564,9 @@ export async function hasResumableConversation(options: { place: TranscriptPlace
   return false;
 }
 
-// The `uuid` of the session jsonl's last line carrying one, or null when the file
-// is missing or no line does — the anchor a model-switch divider is spliced after
-// (Instance.switchModel). Read off the file, not the live leaf marker: the live
-// stream also stamps uuids on frames the CLI never persists (`result`,
-// `stream_event`), and the splice can only match a persisted line.
+// The anchor a model-switch divider is spliced after (Instance.switchModel).
+// Read off the file, not the live leaf marker: the live stream also stamps uuids
+// on frames the CLI never persists, and the splice matches only persisted lines.
 export async function readLastLineUuid(options: { place: TranscriptPlacement; sessionId: string }): Promise<string | null> {
   const { place, sessionId } = options;
   if (!place?.cwd || !sessionId) return null;
@@ -655,13 +592,9 @@ export function isResumableLine(obj: unknown): boolean {
   return type === 'user' || type === 'assistant';
 }
 
-// Append metadata markers to the session jsonl so `claude --resume`'s
-// shell picker can discover and label the session. Best-effort — caller
-// swallows errors.
-//
-// The `permission-mode` marker records the session's mode. A value outside
-// MODES throws instead of writing a marker: the callers are all internal, so
-// an unknown mode here is a bug in this repo, and a marker that misstates or
+// Appends the markers `claude --resume`'s picker uses to find and label the
+// session. A mode outside MODES throws instead of writing a marker: the callers
+// are all internal, so it is a bug in this repo, and a marker that misstates or
 // omits its mode is silent at write time.
 export async function writeSessionMetadata(options: {
   place: TranscriptPlacement;
