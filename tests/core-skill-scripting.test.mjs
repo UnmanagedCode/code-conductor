@@ -14,7 +14,7 @@ import path from 'node:path';
 import { api, registerLocalProject, waitFor } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { bootWithSession, runCodeRest } from './codeModeClient.mjs';
-import { boot, answer, apiError } from './runAgentCase.mjs';
+import { boot, answer, apiError, write } from './runAgentCase.mjs';
 import * as projects from '../src/projects.ts';
 
 const SKILL = path.join(import.meta.dirname, '..', 'claude-plugin', 'skills', 'scripting', 'SKILL.md');
@@ -68,11 +68,12 @@ test("the skill's fan-out sample brings one report with every project's outcome"
   const [p, q, broken] = await Promise.all(['p', 'q', 'r'].map((name) => at(name, 'check')));
   answer(p, '{"problems": ["step 1 is gone", "step 2 is gone"]}');
   answer(q, '{"problems": []}');
+  write(broken, 'README.md names no setup steps');
   apiError(broken, 429, 'quota exhausted');
   answer(await at('p', 'verify'), '{"problems": ["step 2 is gone"]}');
   const { value, left } = await r.report();
   assert.deepEqual(value.done, [{ project: 'p', problems: ['step 2 is gone'] }, { project: 'q', problems: [] }]);
-  assert.deepEqual(value.failed.map(({ project, code }) => [project, code]), [['r', 'AGENT_TURN_ERROR']]);
+  assert.deepEqual(value.failed.map(({ project, code, output }) => [project, code, output]), [['r', 'AGENT_TURN_ERROR', 'README.md names no setup steps']]);
   assert.match(value.failed[0].message, /quota exhausted/);
   assert.deepEqual(left, []);
 });
