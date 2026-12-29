@@ -37,9 +37,6 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
         // The tree facts are the last known ones (src/projectsCache.ts);
         // everything else in the row is read per request.
         const { facts: gitFacts, notRefreshed } = await readProjectFacts(p, asOf);
-        // Attach a lightweight session count + last-active timestamp to
-        // each worktree too, so the sidebar can decide whether to show
-        // its "Sessions (N)" subnode without an extra fetch.
         const worktreesWithSessions = await Promise.all((await listedWorktrees(p, gitFacts)).map(async (w): Promise<WorktreeRow> => {
           const wtPlace = placeOf(p, w.worktreePath);
           const wtNormalSids = instances ? instances.normalSessionIdsForPlace(wtPlace) : null;

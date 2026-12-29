@@ -55,8 +55,7 @@ interface LibraryEntry {
 // strips it from the wire row.
 type CatalogEntry = LibraryEntry & { source: { dir: string; file: string } | null };
 
-// A rejected catalog input. `file` is null when a whole configured directory
-// could not be read.
+// `file` is null when a whole configured directory could not be read.
 export interface LibrarySkip {
   dir: string;
   file: string | null;
@@ -330,9 +329,10 @@ function libraryDir(): string {
   return path.join(orchStoreRoot(), 'plugins', 'library');
 }
 
-// `skipped` names the REJECTED drop-ins; a wrong-extension file is a deliberate
-// ignore, not a skip, and is never listed. What is rejected, and where it shows:
-// docs/plugins/rest.md → "Plugin Library — drop-in manifest".
+// `skipped` names the drop-ins REJECTED here: a malformed file, one missing a
+// required field, or a configured directory that could not be read. list() adds
+// the entries whose repo or derived name is refused. A wrong-extension file is a
+// deliberate ignore, not a skip, and is never listed.
 async function readLibraryEntries(): Promise<{ entries: CatalogEntry[]; skipped: LibrarySkip[] }> {
   const { libraryDirs, builtinLibrary } = getPluginLibrarySettings();
   const byId = new Map<string, CatalogEntry>(
@@ -407,8 +407,9 @@ type CloneUrl = string & { readonly __brand: 'CloneUrl' };
 
 // THE choke point: the only producer of a CloneUrl, and where every refusal
 // is raised — nothing derived from its output may fail once install/update
-// have started streaming. Forms and refusals: docs/plugins/rest.md →
-// "`repo` resolution".
+// have started streaming. A file: output is always built by pathToFileURL from a
+// NUL-free local path, so cloneSource's fileURLToPath cannot throw. Forms and
+// refusals: docs/plugins/rest.md → "`repo` resolution".
 export function resolveRepoUrl(repo: string, sourceDir: string | null): CloneUrl {
   let u: URL;
   try { u = new URL(repo); }

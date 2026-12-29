@@ -529,8 +529,8 @@ export function mutateSessions<R>(op: string, id: string, apply: Apply<R>, prech
 // in one write. Before anything else, the primary's raw bytes are written to
 // `snapshotFile` — every call, overwriting the last one, whether or not
 // anything is removed — and a failed snapshot throws before the store changes.
-// A corrupt primary is not quarantined here: the next ordinary mutation's
-// loadStrict does that.
+// An absent primary is skipped with no snapshot; a corrupt one is snapshotted
+// and skipped, left for the next ordinary mutation's loadStrict to quarantine.
 export function removeSessionRecords(
   pick: (doc: SessionsDoc) => string[], { snapshotFile }: { snapshotFile: string },
 ): Promise<{ removed: string[]; skipped?: string }> {
