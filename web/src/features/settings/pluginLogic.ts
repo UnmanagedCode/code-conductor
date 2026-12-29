@@ -7,15 +7,22 @@ export type ExitRecord = {
   code: number | null; signal: string | null; stopRequested: boolean; lastAliveAt: string | null;
 };
 
+/** A row's last setup run (src/plugins/store.ts PluginSetup): the project's postClone/postPull command. */
+export type PluginSetup = {
+  entryId: string; hook: 'postClone' | 'postPull'; command: string; state: 'running' | 'interrupted' | 'failed' | 'ok';
+  startedAt: string; finishedAt: string | null; code: number | null; tail: string | null;
+};
+
 export type PluginRow = {
   id: string; name: string; project: string; state: string; enabled?: boolean; autoStart?: boolean; version?: string;
   activeVersion?: { type: 'main' } | { type: 'worktree'; name: string }; gitHead?: string; stale?: boolean; port?: number;
   manifestSource?: { type: string; name?: string }; conventions?: { name: string; description: string; hasScaffold?: boolean }[];
   roles?: unknown[]; playbooks?: unknown[]; errors?: string[]; warnings?: string[]; crashTail?: string; hasBackend?: boolean; exits?: ExitRecord[];
-  localOnly?: string[]; system?: string;
+  localOnly?: string[]; system?: string; setup?: PluginSetup | null;
 };
 export type LibraryEntry = {
   id: string; name: string; description?: string; repo: string; installed: boolean; installedAs?: string | null; updateAvailable?: boolean;
+  postClone?: string; postPull?: string;
 };
 export type UpdateResult = {
   project: string;
@@ -67,16 +74,52 @@ export const backendLocalOnly = (row: PluginRow) => (Array.isArray(row.localOnly
 /** A plugin showing a per-row Restart: running, with code moved past its started-at sha. */
 export const canRestart = (row: PluginRow) =>
   isUsable(row) && !!row.enabled && !!row.hasBackend && !backendLocalOnly(row) && row.state === 'ready' && !!row.stale;
+export const setupFailed = (row: PluginRow) => row.setup?.state === 'failed' || row.setup?.state === 'interrupted';
+export const setupIncomplete = (row: PluginRow) => !!row.setup && row.setup.state !== 'ok';
+/** An installed entry with a command setup can run. */
+export const hasSetup = (entry: LibraryEntry) => entry.installed && !!(entry.postClone || entry.postPull);
+/** The library entry a row's setup runs from: the one that recorded it, else another installed as this project. */
+export function setupEntry(row: PluginRow, library: LibraryEntry[] | null): LibraryEntry | null {
+  const own = (library || []).filter((e) => e.installedAs === row.project && hasSetup(e));
+  return own.find((e) => e.id === row.setup?.entryId) ?? own[0] ?? null;
+}
+
 /** What Restart all would restart. */
-export const restartableRows = (rows: PluginRow[] | null) => (rows || []).filter(canRestart);
+export const restartableRows = (rows: PluginRow[] | null) => (rows || []).filter((r) => canRestart(r) && !setupIncomplete(r));
+/** What Restart all leaves out because its setup is not complete. */
+export const restartSkippedRows = (rows: PluginRow[] | null) => (rows || []).filter((r) => canRestart(r) && setupIncomplete(r));
+
+/** The line a row shows for a setup that is not complete. */
+export function setupLine(setup: PluginSetup): string | null {
+  const at = (iso: string) => new Date(iso).toLocaleString();
+  if (setup.state === 'failed') return `Setup failed: ${setup.command} exited with code ${setup.code} · ${at(setup.finishedAt!)}`;
+  if (setup.state === 'interrupted') return `Setup did not finish: cc stopped while ${setup.command} was running · started ${at(setup.startedAt)}`;
+  if (setup.state === 'running') return `Setup is running: ${setup.command} · started ${at(setup.startedAt)}`;
+  return null;
+}
+
+export type SetupResult = {
+  setup: { ran?: boolean; ok?: boolean; tail?: string };
+  restarted?: { ids?: string[]; ok?: boolean; error?: string } | null;
+};
+
+/** A setup re-run that still needs the user's attention. */
+export function setupWarning(name: string, result: SetupResult): { text: string; tail?: string } | null {
+  if (!result.setup.ok) return { text: `Setup of ${name} failed`, tail: result.setup.tail };
+  if (result.restarted && !result.restarted.ok) return { text: `Setup of ${name} finished, but restarting its backend failed: ${result.restarted.error}` };
+  return null;
+}
+
+/** Where a failed install or update sends the user. */
+const RUN_AGAIN = ' (run it again under Installed)';
 
 /** A succeeded update can still need the user's attention: a failed hook wins over a failed restart. */
 export function updateWarning(name: string, result: UpdateResult): { text: string; tail?: string } | null {
   const hookFailed = !!result.postPull?.ran && !result.postPull.ok;
   if (result.restarted?.skipped) {
-    return { text: `Updated ${name}, but its post-update command failed — its backend was left running the old code`, tail: hookFailed ? result.postPull?.tail : undefined };
+    return { text: `Updated ${name}, but its post-update command failed — its backend was left running the old code${RUN_AGAIN}`, tail: hookFailed ? result.postPull?.tail : undefined };
   }
-  if (hookFailed) return { text: `Updated ${name}, but its post-update command failed`, tail: result.postPull?.tail };
+  if (hookFailed) return { text: `Updated ${name}, but its post-update command failed${RUN_AGAIN}`, tail: result.postPull?.tail };
   if (result.restarted && !result.restarted.ok) return { text: `Updated ${name}, but restarting its backend failed: ${result.restarted.error}` };
   return null;
 }
@@ -90,7 +133,7 @@ export function updateChange(results: UpdateResult[], rows: PluginRow[]) {
 /** A failed postClone after a good clone is a warning, not an install failure. */
 export function hookWarning(name: string, verb: string, hookLabel: string, hook?: { ran?: boolean; ok?: boolean; tail?: string }) {
   if (!hook?.ran || hook.ok) return null;
-  return { text: `${verb} ${name}, but its ${hookLabel} command failed`, tail: hook.tail };
+  return { text: `${verb} ${name}, but its ${hookLabel} command failed${RUN_AGAIN}`, tail: hook.tail };
 }
 
 /** A list filter's text match over the fields it searches: case-insensitive substring of the trimmed query; an empty query matches everything. */

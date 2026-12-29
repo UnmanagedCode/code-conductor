@@ -67,6 +67,41 @@ export interface ExitRecord {
 
 export const EXIT_HISTORY = 10;
 
+export type SetupHook = 'postClone' | 'postPull';
+
+// The last run of an installed plugin's postClone/postPull command. `result`
+// null: started and not finished.
+export interface SetupRecord {
+  entryId: string;
+  hook: SetupHook;
+  command: string;
+  startedAt: string;
+  result: { at: string; code: number; tail: string } | null;
+}
+
+// A plugin row's view of a SetupRecord; `state` is derived, never stored.
+export interface PluginSetup {
+  entryId: string;
+  hook: SetupHook;
+  command: string;
+  state: 'running' | 'interrupted' | 'failed' | 'ok';
+  startedAt: string;
+  finishedAt: string | null;
+  code: number | null;
+  // null when 'ok': the row list need not carry a passing run's output.
+  tail: string | null;
+}
+
+function isSetupRecord(v: unknown): boolean {
+  if (!isRecord(v)) return false;
+  const r = v.result;
+  return typeof v.entryId === 'string' && (v.hook === 'postClone' || v.hook === 'postPull')
+    && typeof v.command === 'string' && typeof v.startedAt === 'string'
+    && (r === null || (isRecord(r) && typeof r.at === 'string' && typeof r.code === 'number' && typeof r.tail === 'string'));
+}
+
+const copySetup = (r: SetupRecord): SetupRecord => ({ ...r, result: r.result ? { ...r.result } : null });
+
 export interface PluginStoreDeps {
   // Fired by every registry.json write, BEFORE the write — a failed write still
   // leaves the signal sent. Signalling from the one save path rather than at
@@ -107,6 +142,14 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
   let exitsSaving: Promise<void> = Promise.resolve();
   // Keyed only by valid plugin ids, besides being null-prototype.
   let reported: ReportedTools = dict();
+  // Keyed by PROJECT name, the checkout setup ran in: two plugin ids can
+  // share a project and two projects can share an id.
+  let setups: Record<string, SetupRecord> = dict();
+  // Projects whose unfinished run THIS process started. Empty after a restart,
+  // so an unfinished record then reads 'interrupted'.
+  const runningSetups = new Set<string>();
+  // setup.json saves chain, for the same reason as exits.json's saves.
+  let setupSaving: Promise<void> = Promise.resolve();
   // tools.json commits chain, for the same reason as exits.json's saves.
   let toolsSaving: Promise<void> = Promise.resolve();
 
@@ -121,6 +164,7 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
   const runtimeFile = (): string => path.join(orchStoreRoot(), 'plugins', 'runtime.json');
   const exitsFile = (): string => path.join(orchStoreRoot(), 'plugins', 'exits.json');
   const toolsFile = (): string => path.join(orchStoreRoot(), 'plugins', 'tools.json');
+  const setupFile = (): string => path.join(orchStoreRoot(), 'plugins', 'setup.json');
 
   // Backs every file the store reads, deliberately: carving out a
   // registry-only variant would need an extra parameter for no benefit, and each
@@ -166,7 +210,7 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
     return next;
   }
 
-  // Registry first, then runtime, then exits, then tools — the adopt pass reads
+  // Registry first, then runtime, exits, tools, setup — the adopt pass reads
   // the first two, and a corrupt registry.json must produce its notice before
   // runtime.json's.
   async function load(): Promise<void> {
@@ -180,6 +224,21 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
     runtimeRecords = dict(isRecord(runtime) ? runtime : {});
     exitRecords = sanitizeExits(await loadJson(exitsFile(), {}));
     reported = sanitizeReportedTools(await loadJson(toolsFile(), {}));
+    setups = sanitizeSetups(await loadJson(setupFile(), {}));
+    runningSetups.clear();
+  }
+
+  function sanitizeSetups(raw: unknown): Record<string, SetupRecord> {
+    const out: Record<string, SetupRecord> = dict();
+    if (!isRecord(raw) || Array.isArray(raw)) {
+      loadNotices.push({ file: 'setup.json', reason: 'not an object keyed by project; ignored', backup: null });
+      return out;
+    }
+    for (const [project, v] of Object.entries(raw)) {
+      if (isSetupRecord(v)) out[project] = v as unknown as SetupRecord;
+      else loadNotices.push({ file: 'setup.json', reason: `${project}: malformed setup record; dropped`, backup: null });
+    }
+    return out;
   }
 
   // Every stored set is re-validated as a report: one that no longer passes
@@ -298,6 +357,37 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
     catch (e) { console.warn(`plugins: exits.json write failed: ${errMsg(e)}`); }
   }
 
+  // ── setup.json ──────────────────────────────────────────────────────
+  // null deletes. Never rejects, like recordExit: the run it records has its
+  // own outcome to report.
+  async function recordSetup(project: string, rec: SetupRecord | null): Promise<void> {
+    if (rec) setups[project] = copySetup(rec);
+    else delete setups[project];
+    if (rec && rec.result === null) runningSetups.add(project);
+    else runningSetups.delete(project);
+    const next = setupSaving.then(() => writeFileAtomic(setupFile(), JSON.stringify(setups, null, 2) + '\n'));
+    setupSaving = next.catch(e => { console.warn(`plugins: setup.json write failed: ${errMsg(e)}`); });
+    await setupSaving;
+  }
+
+  function setupRecord(project: string): SetupRecord | null {
+    const rec = own(setups, project);
+    return rec ? copySetup(rec) : null;
+  }
+
+  function setupStatus(project: string): PluginSetup | null {
+    const rec = own(setups, project);
+    if (!rec) return null;
+    const { entryId, hook, command, startedAt, result } = rec;
+    const state = !result ? (runningSetups.has(project) ? 'running' : 'interrupted')
+      : result.code === 0 ? 'ok' : 'failed';
+    return {
+      entryId, hook, command, state, startedAt,
+      finishedAt: result?.at ?? null, code: result?.code ?? null,
+      tail: result && state !== 'ok' ? result.tail : null,
+    };
+  }
+
   // ── tools.json ──────────────────────────────────────────────────────
   function reportedTools(id: string): PluginMcpTool[] | undefined {
     return own(reported, id)?.tools.map(t => ({ ...t }));
@@ -397,6 +487,7 @@ export function createPluginStore({ onRegistryChange, _afterToolsWrite, _writeTo
     get, has, isEnabled, autoStart, entries, upsert, setEnabled, setAutoStart, setActiveVersion,
     runtimeRecord, runtimeIds, recordStart, clearRuntime, clearRuntimeDetached, adopt,
     exits, recordExit,
+    recordSetup, setupRecord, setupStatus,
     reportedTools, commitReportedTools,
     notices,
   };

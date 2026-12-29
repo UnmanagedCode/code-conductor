@@ -232,7 +232,7 @@ describe('Plugins → hook warnings', () => {
     await finish(s, ok({ project: 'code-share', postPull: { ran: true, ok: false, code: 1, tail: 'npm ERR! boom' }, restarted: { skipped: 'postPull-failed' } }));
     await waitFor(() => {
       // The sentence is the contract here: it is the only text telling the user the backend still runs the old code.
-      expect(libLine()).toBe('Updated Code Share, but its post-update command failed — its backend was left running the old code');
+      expect(libLine()).toBe('Updated Code Share, but its post-update command failed — its backend was left running the old code (run it again under Installed)');
       expect(libTone()).toBe('error');
       expect(tail()).toBe('npm ERR! boom');
     });

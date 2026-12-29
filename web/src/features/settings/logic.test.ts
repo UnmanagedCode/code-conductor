@@ -3,7 +3,7 @@ import {
   describeBinding, defaultClaudeModel, envFromText, envToText, firstModelForBackend, fmtCtxTokens, launchFromText, modelsForBackend,
   parseCtxTokens, type ModelsPayload,
 } from './models/logic';
-import { availableCount, contributions, exitSummary, hookWarning, libraryEntryShown, libraryLine, matchesInstalledQuery, matchesLibraryQuery, metaBits, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow } from './pluginLogic';
+import { availableCount, contributions, exitSummary, restartSkippedRows, restartableRows, setupEntry, setupLine, setupWarning, hookWarning, libraryEntryShown, libraryLine, matchesInstalledQuery, matchesLibraryQuery, metaBits, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow, type PluginSetup } from './pluginLogic';
 import { playbookOptions, ENFORCEMENT_LABELS } from './ConventionsSection';
 import { describeAuth } from './ClaudeLogin';
 import { describeUpdate } from './AboutSection';
@@ -87,14 +87,53 @@ describe('plugin logic', () => {
   it('a failed post-update hook wins over a failed restart; a skipped restart says the old code still runs', () => {
     expect(updateWarning('X', { project: 'p' })).toBeNull();
     expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { ok: false, error: 'e' } }))
-      .toEqual({ text: 'Updated X, but its post-update command failed', tail: 't' });
-    expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { skipped: true } })!.text).toMatch(/left running the old code/);
+      .toEqual({ text: 'Updated X, but its post-update command failed (run it again under Installed)', tail: 't' });
+    expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { skipped: true } })!.text).toBe('Updated X, but its post-update command failed — its backend was left running the old code (run it again under Installed)');
     expect(updateWarning('X', { project: 'p', restarted: { ok: false, error: 'boom' } })!.text).toBe('Updated X, but restarting its backend failed: boom');
   });
 
   it('a failed postClone after a good clone is a warning', () => {
-    expect(hookWarning('X', 'Installed', 'post-install', { ran: true, ok: false, tail: 'oops' })).toEqual({ text: 'Installed X, but its post-install command failed', tail: 'oops' });
+    expect(hookWarning('X', 'Installed', 'post-install', { ran: true, ok: false, tail: 'oops' })).toEqual({ text: 'Installed X, but its post-install command failed (run it again under Installed)', tail: 'oops' });
     expect(hookWarning('X', 'Installed', 'post-install', { ran: false })).toBeNull();
+  });
+});
+
+describe('plugin setup', () => {
+  const setup = (over: Partial<PluginSetup>): PluginSetup => ({ entryId: 'b', hook: 'postPull', command: 'make', state: 'failed', startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z', code: 2, tail: 't', ...over });
+  const at = (iso: string) => new Date(iso).toLocaleString();
+
+  it('setupLine words each unfinished or failed state, and nothing for ok', () => {
+    expect(setupLine(setup({}))).toBe(`Setup failed: make exited with code 2 · ${at('2026-01-01T00:01:00.000Z')}`);
+    expect(setupLine(setup({ state: 'interrupted' }))).toBe(`Setup did not finish: cc stopped while make was running · started ${at('2026-01-01T00:00:00.000Z')}`);
+    expect(setupLine(setup({ state: 'running' }))).toBe(`Setup is running: make · started ${at('2026-01-01T00:00:00.000Z')}`);
+    expect(setupLine(setup({ state: 'ok' }))).toBeNull();
+  });
+
+  const entry = (id: string, over: Partial<LibraryEntry> = {}): LibraryEntry => ({ id, name: id, repo: 'r', installed: true, installedAs: 'p', postPull: 'make', ...over });
+  const row = (over: Partial<PluginRow>): PluginRow => ({ id: 'x', name: 'x', project: 'p', state: 'ready', ...over });
+
+  it('setupEntry prefers the recorded entry, falls back to another of the project, else none', () => {
+    const library = [entry('a'), entry('b'), entry('c', { installedAs: 'q' })];
+    expect(setupEntry(row({ setup: setup({}) }), library)!.id).toBe('b');
+    expect(setupEntry(row({ setup: setup({ entryId: 'gone' }) }), library)!.id).toBe('a');
+    expect(setupEntry(row({ project: 'z', setup: setup({}) }), library)).toBeNull();
+    expect(setupEntry(row({ setup: setup({}) }), [entry('b', { postPull: undefined })])).toBeNull();
+    expect(setupEntry(row({ setup: setup({}) }), null)).toBeNull();
+  });
+
+  it('a stale running row with incomplete setup is skipped by Restart all, not restartable', () => {
+    const stale = (id: string, s: PluginSetup | null) => row({ id, state: 'ready', stale: true, enabled: true, hasBackend: true, setup: s });
+    const rows = [stale('ok', setup({ state: 'ok' })), stale('none', null), stale('failed', setup({})), stale('interrupted', setup({ state: 'interrupted' })), stale('running', setup({ state: 'running' }))];
+    expect(restartableRows(rows).map((r) => r.id)).toEqual(['ok', 'none']);
+    expect(restartSkippedRows(rows).map((r) => r.id)).toEqual(['failed', 'interrupted', 'running']);
+  });
+
+  it('setupWarning: a failed command, a failed restart, and nothing when both passed', () => {
+    const result = (ok: boolean, restarted: { ok: boolean; error?: string } | null) => ({ project: 'p', setup: { ran: true, ok, tail: 't' }, restarted });
+    expect(setupWarning('X', result(false, null))).toEqual({ text: 'Setup of X failed', tail: 't' });
+    expect(setupWarning('X', result(true, { ok: false, error: 'e' }))).toEqual({ text: 'Setup of X finished, but restarting its backend failed: e' });
+    expect(setupWarning('X', result(true, { ok: true }))).toBeNull();
+    expect(setupWarning('X', result(true, null))).toBeNull();
   });
 });
 

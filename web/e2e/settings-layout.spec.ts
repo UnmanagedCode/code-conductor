@@ -62,7 +62,7 @@ const ARCHIVED = { groups: [
   { project: '.conduct', sessions: [{ sessionId: 'cccccccc-3333', title: 'A conductor session', lastActivity: 1 }] },
 ] };
 const LIBRARY = { entries: [
-  { id: 'lib-long', name: LONG, description: `${LONG} ${LONG}`, repo: `https://example.test/${LONG}/${LONG}`, installed: true, installedAs: LONG, updateAvailable: true },
+  { id: 'lib-long', name: LONG, description: `${LONG} ${LONG}`, repo: `https://example.test/${LONG}/${LONG}`, installed: true, installedAs: LONG, updateAvailable: true, postPull: LONG },
   { id: 'lib-plain', name: 'Plain entry', description: 'A short description.', repo: 'https://example.test/plain', installed: false },
 ], skipped: [] };
 
@@ -78,7 +78,7 @@ async function serveWorstCaseRows(page: Page): Promise<void> {
     const res = await r.fetch();
     const body = await res.json() as { rows: Record<string, unknown>[] };
     const base = body.rows[0] ?? {};
-    const long = { ...base, id: 'long-plugin', name: LONG, project: LONG, errors: [`${LONG} ${LONG}`], conventions: [{ name: LONG, description: `${LONG} ${LONG}` }] };
+    const long = { ...base, id: 'long-plugin', name: LONG, project: LONG, errors: [`${LONG} ${LONG}`], conventions: [{ name: LONG, description: `${LONG} ${LONG}` }], setup: { entryId: 'lib-long', hook: 'postPull', command: LONG, state: 'failed', startedAt: new Date(0).toISOString(), finishedAt: new Date(0).toISOString(), code: 1, tail: `${LONG} ${LONG}` } };
     return r.fulfill({ response: res, json: { ...body, rows: [...body.rows, long] } });
   });
 }

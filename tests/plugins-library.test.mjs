@@ -404,6 +404,7 @@ test('install(): happy path clones (fake impl), rescans, and enables the discove
     let rescanned = 0;
     const enabled = [];
     const stubHost = {
+      recordSetup: async () => {},
       rescan: async () => { rescanned++; },
       list: async () => [{ id: OWN_ID, project: OWN_PROJECT, state: 'discovered' }],
       enable: async (id) => { enabled.push(id); },
@@ -525,6 +526,7 @@ test('install(): does not enable a plugin whose manifest is invalid/undiscoverab
     await dropOwnEntry();
     const enabled = [];
     const stubHost = {
+      recordSetup: async () => {},
       rescan: async () => {},
       list: async () => [{ id: OWN_ID, project: OWN_PROJECT, state: 'invalid' }],
       enable: async (id) => { enabled.push(id); },
@@ -607,7 +609,7 @@ test('install(): runs postClone after a successful clone + rescan', async () => 
   try {
     await dropOwnEntry({ postClone: 'npm install', postPull: 'npm install' });
     let rescanned = 0;
-    const stubHost = { rescan: async () => { rescanned++; } };
+    const stubHost = { recordSetup: async () => {}, rescan: async () => { rescanned++; } };
     const hookCalls = [];
     const lib = createPluginLibrary({
       pluginHost: stubHost,
@@ -639,6 +641,7 @@ test('install(): order is rescan → postClone → list → enable', async () =>
     await dropOwnEntry({ postClone: 'npm install', postPull: 'npm install' });
     const log = [];
     const stubHost = {
+      recordSetup: async () => {},
       rescan: async () => { log.push('rescan'); },
       list: async () => { log.push('list'); return [{ id: OWN_ID, project: OWN_PROJECT, state: 'discovered' }]; },
       enable: async () => { log.push('enable'); },
@@ -662,6 +665,7 @@ test('install(): a failing postClone still enables the discovered plugin', async
     await dropOwnEntry({ postClone: 'npm install', postPull: 'npm install' });
     const enabled = [];
     const stubHost = {
+      recordSetup: async () => {},
       rescan: async () => {},
       list: async () => [{ id: OWN_ID, project: OWN_PROJECT, state: 'discovered' }],
       enable: async (id) => { enabled.push(id); },
@@ -818,7 +822,7 @@ test('update(): pulls new commits, runs postPull, and triggers a rescan', async 
     });
 
     let rescanned = 0;
-    const stubHost = { rescan: async () => { rescanned++; }, list: async () => [], restart: async () => {} };
+    const stubHost = { recordSetup: async () => {}, rescan: async () => { rescanned++; }, list: async () => [], restart: async () => {} };
     const hookCalls = [];
     const lib = createPluginLibrary({
       pluginHost: stubHost,
@@ -855,6 +859,7 @@ test('update(): a running plugin backend gets restarted; a restart failure is so
       id: 'code-x', name: 'Code X', repo: 'https://example.com/org/code-x', postPull: 'echo hi',
     });
     const stubHost = {
+      recordSetup: async () => {},
       rescan: async () => {},
       list: async () => [{ id: 'code-x-backend', project: 'code-x', state: 'ready' }],
       restart: async () => { throw new Error('boom restart'); },

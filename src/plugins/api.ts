@@ -31,11 +31,12 @@ export interface PluginLibraryApiLike {
   list(): Promise<unknown>;
   install(id: string, opts: { onChunk: (phase: string, text: string) => void; onValidated: () => void }): Promise<unknown>;
   update(id: string, opts: { onChunk: (phase: string, text: string) => void; onValidated: () => void }): Promise<unknown>;
+  setup(id: string, opts: { onChunk: (phase: string, text: string) => void; onValidated: () => void }): Promise<unknown>;
 }
 
 // Regenerating project CONVENTIONS.md is plumbing on top of a mutation that
 // already succeeded and is already persisted — it must never turn a successful
-// rescan/enable/disable/restart/version/install/update response into an error.
+// rescan/enable/disable/restart/version/install/update/setup response into an error.
 // A referencing project's other, resolvable conventions still refresh even
 // when this plugin's slug goes unresolvable; `{ log: console }` surfaces the
 // server log for every case where a write is declined instead (nothing
@@ -76,6 +77,12 @@ export function buildPluginApi({ pluginHost, pluginLibrary }: { pluginHost?: Plu
 
   r.post('/library/:id/update', (req, res, next) => streamNdjsonAction(res, next, async (onChunk, onValidated) => {
     const result = await lib.update(req.params.id, { onChunk, onValidated });
+    await refreshProjectConventions();
+    return result;
+  }));
+
+  r.post('/library/:id/setup', (req, res, next) => streamNdjsonAction(res, next, async (onChunk, onValidated) => {
+    const result = await lib.setup(req.params.id, { onChunk, onValidated });
     await refreshProjectConventions();
     return result;
   }));

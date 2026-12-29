@@ -18,7 +18,7 @@ import {
 } from './backendLog.ts';
 import { createMcpBridge } from './mcpBridge.ts';
 import { createContributions, type LookedUpEntry, type PluginPlacement } from './contributions.ts';
-import { createPluginStore, pluginDataDir, type PersistedPluginRecord, type RuntimeRecord } from './store.ts';
+import { createPluginStore, pluginDataDir, type PersistedPluginRecord, type RuntimeRecord, type SetupRecord } from './store.ts';
 import { buildPluginRow, type PluginRow } from './row.ts';
 import { pidAlive, waitForPort } from './ports.ts';
 import type { InstanceManagerLike } from '../instanceTypes.ts';
@@ -1011,6 +1011,8 @@ export function createPluginHost(opts: {
       cwd,
       platform,
       toolsPending,
+      // A store-only row can share a project name with a real one and must not show its state.
+      setup: entry.manifestSource ? store.setupStatus(entry.project) : null,
     });
   }
 
@@ -1215,8 +1217,19 @@ export function createPluginHost(opts: {
     }
   }
 
+  async function recordSetup(project: string, rec: SetupRecord | null): Promise<void> {
+    await ensureInit();
+    await store.recordSetup(project, rec);
+  }
+
+  async function setupRecord(project: string): Promise<SetupRecord | null> {
+    await ensureInit();
+    return store.setupRecord(project);
+  }
+
   return {
     init: ensureInit,
+    recordSetup, setupRecord,
     list, rescan, enable, disable, start, stop, restart, status,
     ensureStarted, setActiveVersion, setAutoStart, autoStartAll, toolsFor, runtimeInfo,
     conventions: contributions.conventions,

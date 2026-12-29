@@ -1058,3 +1058,59 @@ test('GET /api/plugins/:id/log serves only the newest 64 KiB of a larger log', a
     await waitFor(() => !pidAlive(st.body.pid));
   } finally { await boot.close(); }
 });
+
+// PINS: the setup route over a real shell command — it streams the hook's output, stores the failure on the
+// row, leaves a running backend alone on failure and replaces it on success, and starts no stopped one.
+test('POST /api/plugins/library/:id/setup runs setup again without pulling', async () => {
+  const boot = await bootServer();
+  let scaffold;
+  try {
+    scaffold = await seedLibraryGitProject({
+      projectsRoot: boot.projectsRoot, projectName: 'fake-setup', withFixtureBackend: true,
+      manifestExtra: { backend: { start: 'node server.mjs', healthPath: '/health' } },
+      libraryExtra: { postPull: 'echo setting-up; test -f ok-marker' },
+    });
+    const marker = path.join(boot.projectsRoot, 'fake-setup', 'ok-marker');
+    await api(boot.baseUrl, 'POST', '/api/plugins/fake-setup/enable');
+    const st = await api(boot.baseUrl, 'POST', '/api/plugins/fake-setup/start');
+    assert.equal(st.body.state, 'ready');
+    const pid1 = st.body.pid;
+
+    const runSetup = async () => {
+      const r = await api(boot.baseUrl, 'POST', '/api/plugins/library/fake-setup/setup');
+      assert.equal(r.status, 200);
+      const lines = parseNdjson(r.body);
+      assert.ok(lines.some(l => l.type === 'chunk' && l.phase === 'hook' && l.text.includes('setting-up')), JSON.stringify(lines));
+      const last = lines.at(-1);
+      assert.equal(last.type, 'result');
+      assert.equal(last.ok, true);
+      return last.result;
+    };
+    const rowOf = async () => (await api(boot.baseUrl, 'GET', '/api/plugins')).body.rows.find(p => p.id === 'fake-setup');
+
+    const failed = await runSetup();
+    assert.equal(failed.setup.ok, false);
+    assert.equal(failed.hook, 'postPull');
+    assert.equal(failed.restarted, null);
+    let row = await rowOf();
+    assert.equal(row.setup.state, 'failed');
+    assert.equal(row.setup.command, 'echo setting-up; test -f ok-marker');
+    assert.equal(row.pid, pid1);
+
+    await fs.writeFile(marker, '');
+    const passed = await runSetup();
+    assert.equal(passed.setup.ok, true);
+    assert.deepEqual(passed.restarted, { ids: ['fake-setup'], ok: true, error: null });
+    row = await rowOf();
+    assert.equal(row.setup.state, 'ok');
+    assert.notEqual(row.pid, pid1);
+    await waitFor(() => !pidAlive(pid1));
+
+    await api(boot.baseUrl, 'POST', '/api/plugins/fake-setup/stop');
+    assert.equal((await runSetup()).restarted, null);
+    assert.equal((await rowOf()).state, 'stopped');
+  } finally {
+    await boot.close();
+    if (scaffold) { await fs.rm(scaffold.remoteDir, { recursive: true, force: true }); await fs.rm(scaffold.seedDir, { recursive: true, force: true }); }
+  }
+});
