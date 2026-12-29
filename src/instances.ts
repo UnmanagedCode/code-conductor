@@ -3082,10 +3082,12 @@ export class Instance extends EventEmitter implements InstanceLike {
     // THIS turn. This is not redundant with the hub's survived-a-wake check, which
     // deliberately leaves the flag set while a deferred wake is still armed.
     this._turnForceAborted = false;
-    // Who started the turn (see the `_turnActor` field). An explicit `actor` (the
-    // sending conductor) wins; otherwise an `internal` prompt is the system's,
-    // whatever author it carries, and a conductor-authored one falls back to the
-    // root owner.
+    // Who started the turn, read by _setStatus's `turn_start`. Cleared right after
+    // the transition, not by that reader: a steer into a running turn makes no
+    // transition, and its actor would leak onto a later turn that prompt() did not
+    // open. An explicit `actor` (the sending conductor) wins; otherwise an
+    // `internal` prompt is the system's, whatever author it carries, and a
+    // conductor-authored one falls back to the root owner.
     this._turnActor = actor ?? (internal ? null
       : author === 'human' ? { type: 'human' }
       : author === 'conductor' ? { type: 'conductor', ...(this.rootSessionId ? { sessionId: this.rootSessionId } : {}) }
@@ -3866,10 +3868,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   }
 
   // The caller segment of `/mcp/<sessionId>`: the id itself when it is the EXACT
-  // public sessionId of a session with a live process, else null. The exact
-  // compare refuses a rotated-away CLI id, which liveForSession answers to. The
-  // public id is pinned across /clear, renewal, prune and a restart-resume, so a
-  // worker's baked URL keeps resolving.
+  // public sessionId of a session with a live process, else null. liveForSession
+  // also answers to a backing id, current or rotated away; the exact compare
+  // refuses every one that is not the public id itself. The public id is pinned
+  // across /clear, renewal, prune and a restart-resume, so a worker's baked URL
+  // keeps resolving.
   liveCallerForPublicId(id: string): string | null {
     const inst = this.liveForSession(id);
     return inst && inst.sessionId === id ? id : null;
