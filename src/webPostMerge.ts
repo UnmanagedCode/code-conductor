@@ -4,17 +4,14 @@
 // building.
 //
 // "Safe" is measured against the commit the serving server booted from, which
-// only that server can say: it passes `CC_SERVER_BOOT_SHA` to a hook merging
-// into its own checkout while none of its own web builds runs
-// (src/bootCommit.ts). A new UI is swapped in only when nothing changed since
-// boot is code the running server loads, so the backend serving it is the one
-// it was built against: web/, docs/ and tests/ paths, the root README.md, and shared/ modules, pass
-// unless the boot commit's server import graph (src/serverImports.ts) reaches
-// them; any other path stages, as does no boot commit. The swap itself is
-// guarded: the decision is about POST, the build reads the working tree, and a
-// later merge can land in between — so unless the tree is still exactly POST's
-// (src/swapGuard.ts) when the build is done, nothing is swapped and the later
-// merge's hook decides.
+// only that server can say (src/bootCommit.ts). A new UI is swapped in only
+// when nothing changed since boot is code the running server loads
+// (serverMayLoad, src/serverImports.ts), so the backend serving it is the one
+// it was built against; otherwise it is staged, as it is without a usable boot
+// commit. The decision is about POST but the build reads the working tree, and
+// a later merge can land in between — so unless the tree is still exactly
+// POST's (src/swapGuard.ts) when the build is done, nothing is swapped and the
+// later merge's hook decides.
 
 import path from 'node:path';
 import { runGit } from './worktrees.ts';
@@ -91,16 +88,12 @@ async function gitFacts(root: string, pre: string, post: string, boot: BootCommi
       const since = await changed(boot.sha);
       if (since.code === 0) {
         changedSinceBoot = lines(since.stdout);
-        // The boot commit's graph is the one the running server loaded, and it
-        // is the only one walked. Walking POST could not change a decision:
-        // resolution is exact, so an unchanged file has the same edges in both
-        // trees, and POST's graph can reach a new or changed file only through
-        // a changed file the boot graph reaches — which already stages (a new
-        // src/ import is itself a src/ change). That premise covers web/ too
-        // only because a changed web/ path the boot graph reaches stages like
-        // any reached path (serverMayLoad); without that check, a server
-        // import of web/ would let its changes swap. No server code imports
-        // web/ today.
+        // Only the boot commit's graph is walked: it is what the running server
+        // loaded. Walking POST could not change a decision, since resolution is
+        // exact: POST's graph can reach a new or changed file only through a
+        // changed file the boot graph reaches, which already stages (a new src/
+        // import is itself a src/ change). That holds for web/ only because
+        // serverMayLoad also stages a web/ path the boot graph reaches.
         serverImports = await serverImportsAt(root, boot.sha);
       }
     }

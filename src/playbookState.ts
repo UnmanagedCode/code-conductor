@@ -1,25 +1,13 @@
 // Playbook state — the in-memory projection of where every playbook-bound worker
-// stands, folded from the event log's rows (src/eventLog.ts). Only `call` rows
-// carrying `bind` or `move`, and `config` rows, fold to anything; every other row
-// is history for readers of the file.
+// stands, folded from the event log's rows (src/eventLog.ts).
 //
-// One known limitation lives next to this module — DEFINITION DRIFT (settled). A
-// playbook definition edited while workers are in flight is not pinned: no
-// definition snapshot, no definition hash on the binding, and a load is never
-// refused for invalidating a live run. Live workers pick up the reloaded graph,
-// and a worker whose stage or edge vanished under it gets a refusal instead.
-// That is accepted — which is why playbooks.ts makes STAGE_UNKNOWN/
-// PLAYBOOK_UNKNOWN on a LIVE worker say the definition changed, rather than
-// reading like a caller error.
+// Liveness is answered by InstanceManager.isSessionLive, never by this
+// projection, so a death no row records (a host reboot) leaves no stale live
+// worker. A binding is keyed by the PERMANENT public sessionId, so it survives
+// `renew_session` and a prune (src/sessionLineage.ts).
 //
-// A worker's BINDING survives a context rotation: this projection is keyed by
-// the PERMANENT public sessionId, which neither a `renew_session` nor a prune
-// moves (see src/sessionLineage.ts).
-//
-// Liveness is answered from InstanceManager.isSessionLive (src/instances.ts) —
-// THE single liveness authority — never from this projection: `session` rows
-// fold to nothing, so a host reboot (an unobserved death, no `exit` row) costs
-// nothing. See docs/protocol/playbooks.md → Playbooks for the wire contract.
+// Wire contract, and the known limits (definitions are not pinned to a run):
+// docs/protocol/playbooks.md → Playbooks.
 
 import type { EventRow } from './eventLog.ts';
 import type { PlaybookBinding } from '../shared/wireRows.ts';

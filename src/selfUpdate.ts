@@ -13,16 +13,11 @@ import { hostPlatform } from './platform/index.ts';
 import { findSelfProject } from './projects.ts';
 import { pullPastGeneratedConventions } from './conventionsCheckout.ts';
 
-// Conductor self-update — the app's own version of the Plugin Library update
-// path (src/plugins/library.ts). The conductor is distributed as a git clone
-// (README quick start), so "update" == `git pull --ff-only` in the repo root,
-// then `npm install` if node_modules does not satisfy the pulled package.json
-// (ensureDependencies, src/relaunchPrep.ts), then a restart so the running node
-// process loads the new files. This module owns the git/npm half; the restart
-// — which also stages the web build — is the caller's step (the client hands off to the
-// restart+resume engine after a successful apply — see performRestart in
-// web/src/features/sidebar/restart.ts), keeping this a pure git/npm action like
-// pluginLibrary.update().
+// Conductor self-update, the app's own version of the Plugin Library update
+// path (src/plugins/library.ts): cc is distributed as a git clone, so an update
+// is a pull into its own checkout (applySelfUpdate). This module owns the
+// git/npm half only; the restart that loads the new files, and stages the web
+// build, is the caller's step.
 
 // Repo root = one level up from src/ (this module's dir). Resolved from
 // import.meta.url, not process.cwd(), so it points at the checkout the running
@@ -89,14 +84,10 @@ type NpmStep = { ran: boolean; ok: boolean; code: number; tail: string; error?: 
 // Apply an update: `git pull --ff-only` in the repo root, then `npm install`
 // iff node_modules then does not satisfy package.json — drift that predates the
 // pull included. Holds the maintenance lock throughout, so it never overlaps a
-// restart; contention is refused 409 before onValidated. `--ff-only` never mutates on
-// failure (diverged/dirty/no-remote all refuse cleanly) — surface the tail;
-// the only pre-pull change is the discard of cc's own generated files, which
-// the regeneration after the pull restores either way.
-// onValidated flips the route into NDJSON streaming (nothing done before it);
-// onChunk(phase, text) streams live pull/npm output. Returns restartRequired
-// so the caller knows to bounce the process; the restart itself is NOT done
-// here (the client owns it via the existing restart+resume engine).
+// restart; contention is refused 409 before onValidated, which flips the route
+// into NDJSON streaming (nothing is done before it). `--ff-only` never mutates
+// on failure; the one change made before the pull is the discard of cc's own
+// generated files, which the regeneration after it restores either way.
 export async function applySelfUpdate({
   repoRoot = defaultRepoRoot(),
   npmCmd,

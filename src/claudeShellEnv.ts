@@ -1,22 +1,15 @@
-// Cached, per-(`claude`-version, shell) shell-env bundle. The MCP daemon runs
-// detached with no CLAUDE_* env vars, so a plain spawned shell never sees the
-// rg/find/grep shims claude's own Bash tool gets from its shell snapshot. We
-// recover them by forcing one Bash toolcall inside a throwaway `claude -p`
-// run that dumps `declare -f; alias -p; shopt -p` + the resolved PATH /
-// CLAUDE_CODE_EXECPATH to a file; sourcing that file into a fresh shell
-// restores the same environment. Which shell actually executes that Bash
-// toolcall depends on the host's $SHELL (bash or zsh) — we can't control it,
-// and a zsh-flavored dump can contain zsh-only syntax (e.g. oh-my-zsh
-// completion internals) that a bash parser can't source. So the directive
-// also probes $ZSH_VERSION/$BASH_VERSION to record which shell produced the
-// dump, and that shell is baked into the cache filename
-// (bundle-<version>-<bash|zsh>.sh, see bundleShellKind()) so project_bash
-// (mcp/handlers/systemTools.ts) can spawn a matching shell to source it.
-// Generated once per (claude version, shell) and cached on disk. The resolved
-// path is additionally memoized in-memory for the life of the process (see
-// `_singleton` below), skipping the `claude --version` spawn and disk scan on
-// every call after the first, so a `claude` upgraded under a running server
-// takes effect at the next restart.
+// The shell-env bundle behind project_bash. A shell cc spawns itself never sees
+// the rg/find/grep shims claude's own Bash tool gets from its shell snapshot,
+// so one Bash call inside a throwaway `claude -p` run dumps that environment to
+// a file, which a fresh shell then sources.
+//
+// Which shell runs that call follows the host's $SHELL (bash or zsh), and a zsh
+// dump can hold syntax bash cannot source. So the dump records its shell, the
+// cache filename carries it (bundle-<version>-<bash|zsh>.sh), and the sourcing
+// side spawns a matching one (bundleShellKind).
+//
+// The resolved path is memoized for the life of the process (`_singleton`), so
+// a `claude` upgraded under a running server takes effect at the next restart.
 
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';

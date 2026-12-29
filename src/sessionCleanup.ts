@@ -1,29 +1,22 @@
-// Boot-time cleanup of session records whose whole lineage is gone.
-//
-// A record none of whose segments (live or tombstoned) has a transcript on this
-// machine lists nowhere, cannot be resumed and cannot be located — so at boot,
-// before any instance exists, it is removed from `<store>/sessions.json` through
-// removeSessionRecords (src/sessionStore.ts), which first writes the store's
-// pre-image to `<store>/sessions.json.startup.bak`, overwritten every boot.
+// Boot-time cleanup of session records whose whole lineage is gone: a record
+// none of whose segments (live or tombstoned) has a transcript on this machine
+// lists nowhere and cannot be resumed or located, so it is removed before any
+// instance exists. Full rules: docs/components/store.md →
+// src/sessionCleanup.ts.
 //
 // Keeps a record whenever it cannot be sure:
-//   - named by the resume manifest or the running record (an entry's sessionId
-//     or a conductor's workers[]), or by a pending resume notice (its sessionId
-//     or workers[]), by public id or by any segment id — restore spawns it next,
-//     or Continue sends to it;
-//   - any segment id failing isSessionId (no filename it could be checked as);
-//   - its newest segment is younger than CLEANUP_GRACE_MS — mintPublicId writes
+//   - a restore or a Continue is about to reach it (protectedIds);
+//   - any segment id fails isSessionId, or the transcript scan throws;
+//   - its newest segment is younger than CLEANUP_GRACE_MS: mintPublicId writes
 //     the record before the CLI writes its jsonl, and during a hot restart the
 //     exiting server may still be spawning;
-//   - the transcript scan throws (transcriptIdsOnDisk): nothing is removed;
 //   - the scan found no transcript at all, or the pick would remove EVERY
-//     record of the store: nothing is removed. A root that exists but is the
-//     wrong one (a changed HOME or CLAUDE_CONFIG_DIR) scans as empty, not as an
-//     error; the empty-scan check catches it even when some record is kept for
-//     another reason, which would stand the every-record check down.
-// Nothing else is cascaded: the session-keyed append-only logs (costs, the
-// event log) hold history where a dead id is inert, as after the explicit
-// session delete.
+//     record. A root that exists but is the wrong one (a changed HOME or
+//     CLAUDE_CONFIG_DIR) scans as empty, not as an error. The empty-scan check
+//     is not redundant: a record kept for another reason would stand the
+//     every-record check down.
+// Nothing else is cascaded: the session-keyed append-only logs hold history
+// where a dead id is inert.
 
 import { readResumeManifest, readRunningRecord } from './resumeManifest.ts';
 import { readPendingNotices } from './pendingContinue.ts';

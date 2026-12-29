@@ -1,23 +1,16 @@
-// Curated catalog of Ollama *cloud* coding models, offered as selectable
-// presets alongside the user's own `customModels` — scoped to the BUILT-IN
-// `ollama` backend only (a user-defined backend gets no curated catalog; see
-// isKnownBackendModel in appSettings.ts). Unlike customModels these are
-// read-only and never persisted — this module is the single source of truth,
-// shipped to the client via `GET /api/settings/models` (see src/routes/models.ts
-// modelsSettingsState).
+// Curated catalog of Ollama *cloud* coding models: read-only presets for the
+// BUILT-IN `ollama` backend only, never persisted. See docs/models.md → The
+// curated Ollama cloud catalog.
 //
 // Tags are verbatim from ollama.com and deliberately not normalized: a row
 // carries whatever id that site serves, including a size-pinned
 // `<name>:<size>-cloud` form — do not rewrite it into a bare `:cloud` alias.
 //
 // `contextWindow` is the model's native window in raw tokens (round decimals).
-// This is the authoritative per-model size: resolveContextWindowTokens() in
-// src/appSettings.ts reads it (via contextWindowForModel) to produce the
-// session's `contextWindowTokens`, which drives the header context-usage bar and
-// both CLAUDE_CODE_AUTO_COMPACT_WINDOW and CLAUDE_CODE_MAX_CONTEXT_TOKENS at
-// spawn time. The client holds no capacity table of its own. A row whose window
-// has a lower guaranteed minimum and a higher billed ceiling advertises the
-// ceiling.
+// It sizes the session (resolveContextWindowTokens in src/appSettings.ts): the
+// context-usage bar and the CLI's compact-window and max-context env vars. A
+// row whose window has a lower guaranteed minimum and a higher billed ceiling
+// advertises the ceiling.
 
 // `midTurnSteering` is an OPT-OUT capability flag: absent/true means the model
 // accepts a user message written INTO a running turn, `false` means it does not

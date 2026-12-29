@@ -1,24 +1,19 @@
 // The event log — `<orchStoreRoot()>/events.jsonl`, one versioned JSON row per
-// line, appended and never rewritten. On-disk format (record kinds, fields,
-// reader rules — plugins read it directly): docs/event-log.md.
+// line. On-disk format (record kinds, fields, reader rules — plugins read it
+// directly): docs/event-log.md.
 //
-// APPEND-ONLY, NEVER writeFileAtomic or a rewritten JSON document: the
-// `archive-store-corruption` wiki page records the archived-session store wiping
-// itself when pre-commit tests leaked into the real store from a worktree. An
-// append-only file removes that class outright.
+// APPEND-ONLY, NEVER writeFileAtomic or a rewritten JSON document: there, one
+// bad write can wipe the whole history.
 //
-// The store path resolves through a LAZY per-call function (`eventLogFile`, and
-// the injectable `file` option), the discipline fragmentCatalog.ts documents for
-// `storeFile` — so a PROJECTS_ROOT override in a test is honoured per call.
-// Resolving it at module load would make the test suite append to the real log.
+// The store path is resolved per call (`eventLogFile`, and the injectable
+// `file` option), never at module load: a test's PROJECTS_ROOT override must be
+// honoured, or the suite appends to the real log.
 //
-// ONE WRITER PER PROJECTS ROOT. Order is line order — no row carries a sequence
-// number — so two processes appending to one file would interleave rows each
-// folded against a projection that never saw the other's. A write happens only
-// while `lease.check()` answers null, and the check and the append run in the
-// same synchronous step; in production the lease is the projects-root lock
-// (RootLock.writerCheck, src/rootLock.ts). A refused write is dropped and
-// reported, never queued: a row written later would land out of order.
+// ONE WRITER PER PROJECTS ROOT: order is line order, so a second process would
+// interleave rows each folded against a projection that never saw the other's.
+// A write happens only while `lease.check()` answers null, with the check and
+// the append in the same synchronous step. A refused write is dropped, never
+// queued: a row written later would land out of order.
 
 import fs from 'node:fs';
 import path from 'node:path';
