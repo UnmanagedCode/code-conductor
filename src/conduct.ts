@@ -42,17 +42,11 @@ export function sessionKindOf(inst: { project: string } | null | undefined): Ses
 
 // Idempotent: ensures the `.conduct` dir exists (it is the cwd of every
 // conductor session, so it must be present before spawn) and that its
-// `CLAUDE.md` imports the generated role doc.
+// `CLAUDE.md` imports the generated role doc. The doc itself is not written
+// here (see conductConventionsPath).
 //
-// The doc itself is NOT written here — the pre-spawn materializer is its sole
-// writer (see conductConventionsPath below). Edit paths for its content are the
-// `conventions/conductor/*.md` fragments (built-in text) and Settings →
-// Conductor conventions (toggles + custom conventions). Workspace conventions
-// reach the conductor because materializeCurrentConduct below prepends them to
-// the role doc it writes.
-//
-// Returns {path, created} so callers (and tests) can tell what happened;
-// `created` means the DIR was created, independent of the CLAUDE.md step.
+// Returns {path, created}; `created` means the DIR was created, independent of
+// the CLAUDE.md step.
 //
 // Concurrent callers share one run (the check-then-register below is not
 // atomic, and two first-ever creates race on a cold store); a registration lost
@@ -98,32 +92,14 @@ async function ensureConductProjectOnce(): Promise<{ path: string; created: bool
   return { path: dir, created };
 }
 
-// Where the composed conductor role doc is materialized for the CLI to read:
-// in the project, delivered over the MESSAGES stream as a CLAUDE.md `@`-import.
-//
-// Why the messages stream and not the CLI's appended-system-prompt flag: every
-// non-Anthropic backend here is the same `claude` CLI with ANTHROPIC_BASE_URL
-// pointed at a translation proxy, and a proxy that reads only `system[0]` — or
-// flattens `system` to a string — silently drops the appended block, leaving
-// the conductor with NO role doc. The CLAUDE.md channel is one the backend
-// already honours for every worker, so it cannot be dropped in translation.
-//
-// Why in the project rather than a store path `@`-imported from here: an import
-// resolving outside the project root is gated behind the external-includes
-// dialog, which never fires in headless `-p` mode — migration 0003's whole
-// problem.
-//
-// This is a partial revert of migrations/0022, whose two objections are
-// answered rather than reintroduced:
-//   - freshness: the pre-spawn materializer is the SOLE writer of this file, so
-//     there is no ensure-time copy that can drift from the live selection;
-//   - ownership: the file is app-owned and generated (it says so in its own
-//     footer), and the user's `.conduct/CLAUDE.md` — a separate file — only
-//     ever gains an import line, never loses a byte.
-//
-// One fixed path, overwritten in place. writeFileAtomic mkdir -p's the parent
-// and renames into place, so a concurrent reader sees one whole document,
-// never a torn one.
+// Where the composed conductor role doc is written for the CLI to read: an
+// app-owned file in `.conduct`, imported by that dir's `CLAUDE.md`. Keep it on
+// that channel and inside the project: a translation-proxy backend can drop an
+// appended system prompt, and an `@`-import resolving outside the project root
+// is gated behind a dialog that never fires in headless `-p` mode.
+// materializeCurrentConduct is its only writer, so no other copy can drift from
+// the live selection; the user's `CLAUDE.md` only ever gains the import line.
+// More: docs/components/store.md → src/conduct.ts.
 export function conductConventionsPath(): string {
   return path.join(conductProjectPath(), 'CONVENTIONS.md');
 }

@@ -1,19 +1,11 @@
 // WebSocket hub. One /ws endpoint multiplexes subscriptions to many instances.
 //
-// Client → server messages are dispatched in the `switch (msg.t)` below; see
-// the cases for the authoritative set.
+// Client → server messages are dispatched in the `switch (msg.t)` below.
 //
 // Server → client: every frame is a member of `ServerFrame` (shared/wsFrames.ts),
 // and each JSON.stringify below is checked against its member, except the ack
-// reply, whose echoed reqId is `unknown`.
-//   * After a subscribe, no event/segment/reset_snapshot frame for the instance
-//     precedes its snapshot; those emitted while it is built follow it, in order.
-//     A status frame is not held.
-//   * Older history (ring and earlier segments) is paged via
-//     GET /api/instances/:id/lineage-events.
-//   * A `projects` frame also follows every src/projectsChanged.ts signal and a
-//     background measurement that found something else than clients were
-//     answered (src/projectsCache.ts), and a `topics` frame every landed src/topics.ts mutation.
+// reply, whose echoed reqId is `unknown`. Ordering of instance frames against a
+// subscribe's snapshot: sendInstanceFrame and sendSnapshot.
 
 import { WebSocket } from 'ws';
 import type { WebSocketServer } from 'ws';
@@ -310,17 +302,12 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
                   typeof (a as { mediaType?: unknown }).mediaType === 'string',
                 )
               : [];
-            // One frame backs FOUR human surfaces — the composer, the plan
-            // Approve/Reject card, the AskUserQuestion card and a chat widget's
-            // reply — all the human's, so all are authored `human` — and a plugin
-            // page's `ccBridge.sendPrompt`, whose frame names the plugin and is
-            // authored `plugin-page:<id>`. Mid-turn is
-            // the normal case for all of them. On a model that
-            // silently drops a mid-turn injection the text is parked behind a
-            // block-edge stop instead. `reply(true)` stays in this tick either way:
-            // shared/ws.ts rejects a pending ack after 10s and sendCardAnswer's
-            // onFail re-opens the card, so waiting on the unbounded stop would make
-            // every deferred card answer falsely report failure.
+            // One frame backs the composer, the plan Approve/Reject card, the
+            // AskUserQuestion card, a chat widget's reply and a plugin page's
+            // `ccBridge.sendPrompt`. Mid-turn is the normal case for all of
+            // them. `reply(true)` must not wait on a block edge (see
+            // promptOrQueueSteer): the client's ack times out, and
+            // sendCardAnswer's onFail then re-opens the card.
             //
             // Only the composer's Send names a context chip (`chip: <rev>`), so
             // the cards, a widget and the plugin bridge never consume one. `take` and the

@@ -1,27 +1,11 @@
-// Carrying live sessions across a stop of cc.
-//
-// Three parts:
-//   The facts — captureResumeFacts + buildResumeEntries turn the live instance
-//   set into resume entries. finishDrain writes them as the resume manifest at
-//   a clean stop; the running recorder (src/runningRecord.ts) writes the same
-//   entries as the running record while cc runs, so a stop with no drain (a
-//   crash, a kill, a reboot) restores the same sessions.
-//   The drain — run in the OLD process by runRestart (src/restart.ts) for a
-//   Restart or a Shut down: drainToIdle winds every live turn down to idle
-//   (networking stays UP so in-flight hook round-trips finish and the UI shows
-//   progress); then either finishDrain writes the manifest (normal sessions are
-//   carried over too), closes subprocesses without deleting their jsonl and removes the
-//   running record, after runRestart has torn networking down, or, when the
-//   relaunch's preparation fails after the drain, abortDrain hands the sessions
-//   back.
-//   The restore (restoreFromResumeManifest) — run in the NEW process on boot:
-//   re-spawn (`--resume`) the carried-over sessions, staggered, splitting them
-//   into conductors / conducted workers / others, and give each busy one its
-//   continue notice — prompted at once when the source delivers `auto`, held for
-//   the resume banner (src/pendingContinue.ts) when it is `gated`. Conducted
-//   workers are NOT resumed here — the conductor they were spawned under is told
-//   about its whole subtree and re-spawns them (their jsonl was preserved for
-//   exactly that).
+// Carrying live sessions across a stop of cc: the resume facts and entries, the
+// drain (old process, run by runRestart, src/restart.ts) and the restore (new
+// process, on boot). Networking stays up during the drain, so in-flight hook
+// round-trips finish and the UI shows progress. The running recorder
+// (src/runningRecord.ts) writes the same entries while cc runs as finishDrain
+// writes at a clean stop, so a stop with no drain (a crash, a kill, a reboot)
+// restores the same sessions.
+// The whole flow: docs/components/restart.md → src/resumeRestart.ts.
 
 import { waitFor } from './waitFor.ts';
 import { CLAUDE_BACKEND_ID } from './modelVersions.ts';
@@ -225,18 +209,13 @@ export function captureResumeFacts(instances: InstanceManagerLike): ResumeFacts 
   for (const inst of live) {
     if (groupOf(inst) === 'conductor') subtreeOf.set(inst.id, instances.conductedSubtreeOf(inst.id));
   }
-  // "Resumable work" distinguishes sessions that need a continue notice from
-  // ones that were idle with nothing pending (resurrected silently): mid-turn OR
-  // idle-but-parked on an armed OUTGOING idle wake, i.e. a conductor
-  // that ended its turn and is waiting on a worker (isIdleCaller — the caller
-  // side — the same fact list()/the sidebar surface as `awaitingWake`: true while
-  // an armed wake is PENDING, which is wider than "its worker is mid-turn" and
-  // deliberately covers the held states, a deferred turn_end and a dropped
-  // idle-drain settle, where the target is already idle), and a wake already
-  // consumed but not yet taken in by the CLI, or held for a mid-turn recipient
-  // (`_inFlight` / `_parked` / `_deferredWakes` in the idle hub). Such a conductor has
-  // durable re-conduct work (re-spawn workers, re-drive them) even
-  // though it's idle, so it must still receive its notice. A stop widens this
+  // "Resumable work" separates sessions that need a continue notice from idle
+  // ones with nothing pending (resurrected silently): mid-turn, or idle but
+  // waiting on a wake, such as a conductor that ended its turn to wait on a
+  // worker and still has re-conduct work. isIdleCaller is wider than "its
+  // worker is mid-turn": it also counts a wake still armed on an idle target
+  // after a deferred turn_end or a dropped idle-drain settle, and the held and
+  // undelivered wakes IdleSubscriptionHub.isCaller lists. A stop widens this
   // for top-level sessions whose background work it kills — in
   // buildResumeEntries, since an aborted restart kills none.
   const busy = new Set(
@@ -573,21 +552,15 @@ export async function restoreFromResumeManifest({ instances, log = console, stag
         }
         // Re-arm a pending overage auto-resume. Done AFTER the session is live +
         // idle (well past create()→spawn()'s flag-clear, so the clear can't wipe
-        // it) and fire-and-forget like the resume notification below — no new
-        // await on the boot hot path. armRestored re-inserts the persisted
-        // deadline as-is; the wall-clock sweep fires it on the first tick if it
-        // already elapsed during the restart.
-        // `_inUsageWindowFlow(inst)` guards against re-arming an auto-resume onto a
-        // now-exempt (e.g. ollama-only) restored session — such a session never
-        // persisted overageStopped:true, so this is belt-and-braces. Its root scoping
-        // (card 2026-0212) cannot change the answer here: restored entries are created
-        // with `callerInstanceId: null` and worker-group entries are skipped above, so
-        // the root of a restored instance is always itself.
+        // it). `_inUsageWindowFlow(inst)` guards against re-arming onto a
+        // now-exempt (e.g. ollama-only) restored session; such a session never
+        // persisted overageStopped:true, so this is belt-and-braces. Its root
+        // scoping changes nothing for an instance this loop creates, which is its
+        // own root (`callerInstanceId: null`).
         //
-        // Policy beats a persisted mark: pending-resume.json records the MARK,
-        // settings.json records the POLICY. If the operator moved off stop-resume, the
-        // mark is dead — do not revive it (card 2026-0231). Under 'stop-resume'
-        // honourMark === e.overageStopped, so behaviour is byte-identical to before.
+        // Policy beats a persisted mark: the entry records the MARK,
+        // settings.json records the POLICY. If the operator moved off
+        // stop-resume, the mark is dead — do not revive it.
         const honourMark = !!e.overageStopped && getOnOverageAction() === 'stop-resume';
         if (honourMark && typeof e.overageResumeAt === 'number' && Number.isFinite(e.overageResumeAt) && instances._inUsageWindowFlow(inst)) {
           inst._overageResetsAt = e.overageResetsAt ?? null;

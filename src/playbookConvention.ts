@@ -1,43 +1,33 @@
 // Renders a playbook definition as the conductor role-doc section for the
 // PREFERRED playbook (Settings → Conventions → Conductor → Preferred playbook).
-// Composed into the role prompt by src/conductorConventions.ts.
+// Composed into the role prompt by src/conductorConventions.ts. It is generated
+// so the graph never has a hand-maintained copy in prose.
 //
-// GENERATED, NEVER HAND-AUTHORED. That is the whole point: the JSON owns the
-// structure, each stage's `description` owns the conductor's move at that stage,
-// and this file owns the one rendering. A hand-maintained copy of the graph in
-// prose is the duplication this surface exists to kill.
-//
-// WHAT BELONGS HERE — exactly the facts with NO CHANNEL THAT FIRES ON ITS OWN.
-// Every fact some refusal or pre-resolved field volunteers unasked stays in the
-// payload, where it arrives at point of use and cannot go stale:
+// WHAT BELONGS HERE — only facts with NO CHANNEL THAT FIRES ON ITS OWN. A fact
+// some refusal or pre-resolved field volunteers unasked stays in that payload.
 //   • `tools` allow/deny → TOOL_DENIED_IN_STAGE ships it with legalMoves. OUT.
 //   • `spawn_instance` `pin` → ARG_PIN_CONFLICT fires only after the conductor
 //                        has chosen the argument, and "Model choice" has it
-//                        choose `model` before any call. Rendered in the
-//                        refusal's `arg=<JSON>` form. Only
-//                        `spawn_instance`'s: it is the one tool the prompt
-//                        steers, and no built-in pins another.          IN.
+//                        choose `model` before any call. Only `spawn_instance`'s:
+//                        it is the one tool the prompt steers, and no built-in
+//                        pins another.                                    IN.
 //   • `needs`          → NEEDS_UNSATISFIED names what to pass.           OUT.
-//   • spawnability     → STAGE_NOT_SPAWNABLE, plus list_playbooks'
-//                        `spawnableStages` and the `spawnable` describe_playbook
-//                        renders per stage.                              OUT.
-//   • stage `description` → nothing volunteers it, and it is needed to compose a
-//                        brief BEFORE any call is made; a bad brief yields a
-//                        soft review, never a refusal.                   IN.
-//   • `workers: "many"`  → no refusal until STAGE_AT_CAPACITY has already
-//                        fired, and it shapes a fan-out decision made before any
-//                        call.                                           IN.
+//   • spawnability     → STAGE_NOT_SPAWNABLE, list_playbooks'
+//                        `spawnableStages`, describe_playbook's `spawnable`. OUT.
+//   • stage `description` → nothing volunteers it, and a brief is composed from
+//                        it before any call; a bad brief yields a soft review,
+//                        never a refusal.                                 IN.
+//   • `workers: "many"`  → shapes a fan-out decision made before any call, and
+//                        STAGE_AT_CAPACITY refuses only afterwards.       IN.
 //   • transitions      → a shape error is expensive and non-local, unlike a
-//                        refused call.                                   IN.
+//                        refused call.                                    IN.
 //
 // Authored text is passed through VERBATIM — never truncated, reflowed or
-// summarised. One home for that text is the definition; a renderer that edited
-// it would become a second.
+// summarised: its one home is the definition.
 //
-// The sibling renderer is renderPlaybook (src/mcp/readRenderers.ts), which
-// answers describe_playbook and renders the WHOLE graph. Do not merge the two:
-// the omissions above are the entire reason this one exists, so folding them
-// together would push every stage's tools policy into every conductor's prompt.
+// Do not merge with renderPlaybook (src/mcp/readRenderers.ts), which answers
+// describe_playbook with the WHOLE graph: that would push every omission above
+// into every conductor's prompt.
 
 import { type Playbook, type Stage } from './playbooks.ts';
 

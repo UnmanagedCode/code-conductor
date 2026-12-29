@@ -1,20 +1,6 @@
 // The relaunch behind POST /api/admin/restart and the stop behind
 // POST /api/admin/shutdown — the sidebar power menu's Restart and Shut down.
-//
-// runRestart drives both. Each drains every live turn to idle and writes the
-// resume manifest (src/resumeRestart.ts), so the next boot restores the same
-// sessions; then a restart spawns a replacement node process with the same
-// argv/env/cwd and exits (under a restart supervisor it exits with the
-// supervisor's relaunch code instead), and a shutdown exits with nothing to
-// replace it (under a supervisor, with the code that parks it).
-// Before a restart drains, the relaunch is prepared in THIS process
-// (src/relaunchPrep.ts): node_modules is installed when it does not satisfy
-// package.json and the web build is staged. A failed step refuses the
-// relaunch, so cc keeps serving.
-//
-// The replacement polls EADDRINUSE while binding (listenWithRetry in
-// server.ts), which handles the race where our listening socket hasn't fully
-// released yet.
+// runRestart drives both; docs/components/restart.md → src/restart.ts.
 import { spawn } from 'node:child_process';
 import { hostPlatform } from './platform/index.ts';
 import type { Server } from 'node:http';
@@ -67,22 +53,14 @@ export type ExitForShutdown = (opts: { log?: RestartLog; rootLock?: RootLock | n
  * is paused for the drain, so the closing CLIs' status events cannot rewrite
  * the record finishDrain removes after stopping them.
  *
- * A restart is prepared first. When node_modules needs no change every failure
- * is found before any session is touched:
+ * A restart is prepared first; a shutdown prepares nothing. When node_modules
+ * needs no change every preparation failure is found before any session is
+ * touched. On drift the install and the stage run after the drain, and a
+ * failure there hands the sessions back with networking still up.
  *
- * - in sync: stage the web build, then drain, close networking, finish the
- *   drain and relaunch;
- * - drift: drain to idle, install, stage, then close networking, finish the
- *   drain and relaunch — a failure there hands the sessions back (abortDrain)
- *   with networking still up, and the recorder resumes.
- *
- * A shutdown prepares nothing: it drains, closes networking, finishes the
- * drain and exits through `exitForShutdown`.
- *
- * A failure throws and nothing is relaunched. `onCommit` fires once the step
- * can no longer be refused, before networking goes down, so the caller can
- * still answer its client. `flags` turn steps off: `buildWeb` the stage,
- * `syncDeps` the dependency check.
+ * A failed preparation throws and nothing is relaunched. `onCommit` fires once
+ * the step can no longer be refused, before networking goes down, so the caller
+ * can still answer its client.
  */
 export async function runRestart({
   action, deliver = 'gated', ctx, flags, prep = relaunchPrep, onChunk = () => {}, onCommit,

@@ -1,28 +1,11 @@
-// When a session transcript was last *actually* active — the `timestamp` on the
-// LAST timestamped record in the jsonl, not the file's mtime.
-//
-// "Last in file order", not "newest by value": records are appended in real
-// time, so the two agree except where interleaved sidechain records land a few
-// ms out of order. Immaterial to ordering between sessions, and reading in file
-// order is what lets the scan stop at the first hit instead of parsing the
-// whole tail.
-//
-// Why mtime is wrong: the Claude CLI appends untimestamped bookkeeping records
-// (`last-prompt`, `mode`, `ai-title`) as its process exits, and
-// `writeSessionMetadata` appends its own marker pair. When a batch of live
-// subprocesses dies together — a server drain/restart — every one of those
-// files gets an mtime within milliseconds of the others, hours or days after
-// the sessions they describe actually stopped. Sorting on mtime then sorts on
-// noise and collapses distinct sessions into one indistinguishable minute.
-// Those three records carry no `timestamp`, so a reverse scan skips past them
-// and lands on real content. `queue-operation` is NOT one of them — it does
-// carry a `timestamp` and the scan does land on it (4% of a real transcript
-// population), which is correct: enqueueing a prompt is real activity, and it
-// sits a fraction of a second from the last content record anyway.
-//
-// The reader is a bounded tail read, and its result is memoized per file, so a
-// fan-out across every project costs readdir + stat + a Map lookup in the
-// steady state — the property the "no opens" walk was protecting.
+// When a session transcript was last *actually* active: the `timestamp` on the
+// LAST timestamped record in the jsonl, in file order, so the scan stops at its
+// first hit. Not the file's mtime: untimestamped bookkeeping records are
+// appended too (by the CLI as its process exits, and by
+// `writeSessionMetadata`), so a batch of subprocesses dying together, as in a
+// server drain, leaves their files with near-identical mtimes long after the
+// sessions stopped. `queue-operation` does carry a `timestamp` and counts on
+// purpose: enqueueing a prompt is real activity.
 
 import { promises as fs } from 'node:fs';
 import type { Stats } from 'node:fs';
@@ -40,23 +23,13 @@ export const TAIL_BYTES = 64 * 1024;
 const LAST_ACTIVITY_CACHE_MAX = 5000;
 
 // The identity + change-detection tuple, all read off the stat the caller
-// already has.
-//
-// `ctimeMs` is what makes the key sound. It cannot be rolled back from
-// userspace — there is no syscall to set it, and utimes bumps it — so it
-// invalidates even an in-place rewrite that restores mtime and preserves size,
-// which `mtimeMs`/`size` alone would miss. `mtimeMs`/`size` are what make the
-// common case (an append) invalidate without depending on ctime semantics.
-//
-// `dev`/`ino` are REDUNDANT against every writer in this repo: the two that
-// replace a transcript (sessionEdit's fork, sessionPrune) go tmp+rename, and a
-// rename-over sets a fresh ctime, so ctime already catches them. They are kept
-// as a cheap guard against a future writer that replaces a file without moving
-// ctime — not because any current path needs them. No test isolates them,
-// because with ctime in the key the case isn't constructible.
-//
-// Together these leave no reachable stale entry, which is why there is no TTL:
-// a TTL would only be a hedge against an unsound key.
+// already has. `ctimeMs` is what makes the key sound: userspace cannot roll it
+// back, so it catches even an in-place rewrite that restores mtime and
+// preserves size. `mtimeMs`/`size` catch the common case (an append) without
+// depending on ctime semantics. `dev`/`ino` are REDUNDANT against every writer
+// in this repo (a rename-over sets a fresh ctime) and guard only a future
+// writer that replaces a file without moving ctime; no test isolates them. No
+// stale entry is reachable, so there is no TTL.
 interface Entry {
   dev: number;
   ino: number;

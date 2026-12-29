@@ -1,20 +1,13 @@
 // The cache-read estimate for a non-Claude backend whose calls report no cache
-// read (docs/components/web.md → src/cacheEstimate.ts).
-//
-// Such a backend counts every call's whole context as input, so a turn's
-// `result.usage` reads cache_read 0 however much the provider actually served
-// from cache. Each call's cached share is estimated as
-//   min(P, B)   with P = this call's prompt, B = the previous call's prompt + output
-// — the cache holds the previous call's context including what it generated,
-// and this call's new input is P − cached. A first call (no B), a prompt that
-// shrank below the previous one, and the first call after a reset count as
-// uncached. The turn's sum then re-splits `result.usage.input_tokens` into
-// uncached input + cache read; the reported total is never changed.
-//
-// Instance._emitUi feeds it each top-level call's final message_delta figures
-// (the parser's `call_usage`) and the resume seed; Instance._handleStdoutLine
-// reads it at turn_end; Instance._wipeForResume abandons the open turn. Claude
-// sessions never consult it.
+// read: such a backend counts every call's whole context as input, so a turn's
+// `result.usage` reads cache_read 0 however much the provider served from
+// cache. Each call's cached share is estimated as min(this call's prompt, the
+// previous call's prompt + output), since the cache holds the previous call's
+// context including what it generated; a call with no previous figures to go by
+// (none yet, or dropped by a reset) and one whose prompt shrank count as
+// uncached. The turn's sum re-splits `usage.input_tokens`; the reported total is
+// never changed. Rules and callers:
+// docs/components/web.md → src/cacheEstimate.ts.
 
 import { promptTokenSum } from './parser.ts';
 import type { Usage } from '../shared/usage.ts';
