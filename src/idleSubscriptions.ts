@@ -61,14 +61,13 @@ import { pluginAuthor } from '../shared/promptOrigin.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';
 
-// The heartbeat interval for EVERY armed wake, AND the ceiling `set_idle_timeout`
-// / `idleTimeoutSeconds` will accept (DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS below is
-// the schemas' `maximum`), so those inputs can in practice only SHORTEN the
-// window. One number for both, on purpose: it is the longest a mid-turn session
-// may go without telling its owner it is still running. The heartbeat is what
-// reports a stuck subagent or grandchild while the real wake is deferred
-// (_onTurnEnd) or held (_holds). A held entry keeps its interval across the
-// worker's turns.
+// The default heartbeat interval of every armed wake, and the ceiling that
+// `set_idle_timeout` / `idleTimeoutSeconds` accept (see
+// DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS), so those inputs can only shorten it. One
+// number for both, on purpose: it is the longest a mid-turn session may go
+// without telling its owner it is still running. The heartbeat is what reports a
+// stuck subagent or grandchild while the real wake is deferred (_onTurnEnd) or
+// held (_holds).
 export const DEFAULT_SUBSCRIBE_TIMEOUT_MS = Number(process.env.ORCH_SUBSCRIBE_TIMEOUT_MS) || 1_800_000;
 
 // The same ceiling in the unit the MCP params take. FLOOR, not round: it is what
@@ -98,8 +97,7 @@ export const PARKED_BACKSTOP_MS = 30_000;
 // re-invocation turn announces itself with CLI-local `system/init` +
 // `system/status` writes within milliseconds of the task notification (only its
 // message_start waits on the API), so a stream frozen for the whole window means
-// no turn is coming. 5s is far above that gap even under heavy device throttle,
-// because the gap is process-local and never waits on the API.
+// no turn is coming. 5s is far above that gap even under heavy device throttle.
 export const IDLE_DRAIN_SETTLE_MS = Number(process.env.ORCH_IDLE_DRAIN_SETTLE_MS) || 5_000;
 
 // An ARMED wake for a single caller→target pair: the repeating heartbeat and the
@@ -117,11 +115,8 @@ interface OwnerEntry {
 }
 
 // A pending idle task-drain settle, keyed by target instanceId. `proc` pins the
-// arm to a specific subprocess run (respawn/rewind reuse the Instance AND its
-// instanceId but mint a new proc and reset the ring, so seq comparisons across
-// runs are meaningless); `armSeq` is the ring's nextSeq at arm time, so
-// `nextSeq === armSeq` at fire time means literally zero events of any kind
-// arrived since the arming task event.
+// arm to one subprocess run and `armSeq` is the ring's nextSeq at arm time;
+// _fireSettle checks both.
 interface PendingSettle {
   timerId: NodeJS.Timeout;
   proc: unknown;
@@ -196,57 +191,42 @@ function declineNote(targetSessionId: string): string {
 
 export class IdleSubscriptionHub {
   manager: InstanceManagerLike;
-  // ARMED wakes: when target hits turn_end, deliver a stub user prompt to every
-  // armed owner and clear the set. Armed by onTurnStart (a turn began) — so this
-  // map is empty for every target that is neither mid-turn nor deferring or
-  // holding its owners' wakes.
-  // Keyed by targetInstanceId → Map<callerInstanceId, SubscriptionEntry>.
+  // ARMED wakes, targetInstanceId → Map<callerInstanceId, SubscriptionEntry>.
+  // Armed by onTurnStart, or by noteDispatch on a running turn; the file header
+  // says what consumes them.
   subscribers: Map<string, Map<string, SubscriptionEntry>>;
   // OWNERSHIP edges established by dispatch, targetInstanceId →
-  // Map<callerInstanceId, OwnerEntry>. Durable across wakes (that is the point:
-  // ownership is what re-arms every subsequent turn) and dropped only by purge.
-  // Spawn-side ownership is NOT mirrored here — it already lives on
-  // `Instance.callerInstanceId`, and a second copy would be a second source.
+  // Map<callerInstanceId, OwnerEntry>. Durable across wakes, dropped only by
+  // purge. Spawn-side ownership is NOT mirrored here: it already lives on
+  // `Instance.callerInstanceId`.
   _owners: Map<string, Map<string, OwnerEntry>>;
-  // Short-lived map of targetInstanceId → the callerInstanceIds that were watching
-  // it, populated in _onTurnEnd() BEFORE subscribers is cleared, so a decline note
-  // can be attributed to a caller whose wake has already been consumed in this
-  // dispatch (see noteRenewalDeclined, via _isWaitingOn). A queueMicrotask cleanup
-  // runs after the synchronous dispatch completes. turn_end-ONLY by contract: the
-  // settle path never touches it (a settle fires while the worker is idle with a
-  // frozen stream, and a renewal expiry runs only in a turn_end dispatch).
+  // targetInstanceId → the callers armed on it when its turn_end fired, so that
+  // _isWaitingOn still sees a caller whose wake this dispatch has consumed. A
+  // microtask clears it. turn_end-ONLY by contract: the settle path never
+  // touches it (a renewal expiry runs only in a turn_end dispatch).
   _justConsumed: Map<string, Set<string>>;
   // Pending idle task-drain settles, keyed by targetInstanceId (see
   // PendingSettle).
   _pendingSettles: Map<string, PendingSettle>;
-  // Notes to prefix into the next wake stub, keyed targetInstanceId →
-  // callerInstanceId — currently only a declined renewal request. Keyed by BOTH
-  // ends because a note belongs to the conductor that asked, not to whoever this
-  // worker happens to wake next. Read-and-deleted by _takeDecline; see
-  // noteRenewalDeclined.
+  // Notes to prefix into a wake stub (a declined renewal request),
+  // targetInstanceId → callerInstanceId. See noteRenewalDeclined and _takeDecline.
   _pendingDeclines: Map<string, Map<string, string>>;
   // Wakes held back because the RECIPIENT (a conductor) cannot take them now:
   // mid-turn on a model that cannot take an injected message, or waiting on its
   // own transition (`SessionTransition.deliveryWaits`). Keyed by
   // callerInstanceId.
   _deferredWakes: Map<string, Array<{ targetInstanceId: string; opts?: DeliverOpts; note: string | null }>>;
-  // Wakes consumed but not yet taken in by the CLI, keyed by callerInstanceId →
-  // count. deliver() sends on a microtask after (for a folded stub) an async
-  // transcript read, so between the consume and the send the conductor is idle
-  // with no armed wake — a state indistinguishable from "finished". isCaller()
-  // counts these, so `awaitingWake` holds until prompt() has run and the CLI has
-  // the message: the status left idle, or (for a send the CLI may queue — into a
-  // running turn, or into the idle gap between the caller's `result` and the
-  // opener of a turn its CLI still holds) the caller's queuedPromptPending
-  // cleared — see _parked.
+  // Wakes consumed but not yet taken in by the CLI, callerInstanceId → count.
+  // deliver() sends on a microtask, after (for a folded stub) an async transcript
+  // read, so meanwhile the conductor is idle with no armed wake, which looks like
+  // "finished". isCaller() counts these, so `awaitingWake` holds until prompt()
+  // has run and the CLI has the message (for a send the CLI may queue, see
+  // _parked).
   _inFlight: Map<string, number>;
-  // In-flight wakes whose send the CLI may queue — into a RUNNING turn, past
-  // that turn's end, or into the idle gap between a `result` and the opener of a
-  // turn the CLI holds, behind that turn (the caller's queuedPromptPending set
-  // after prompt(); see Instance._queuedPromptPending): callerInstanceId →
-  // target ids. Each entry stays counted in `_inFlight` until _releaseParked sees
-  // the flag clear (a fold at a top-level tool_result, the queued turn's start,
-  // a drain severing the held turn, or exit) or the backstop fires.
+  // In-flight wakes whose send the CLI may queue (queuedPromptPending set after
+  // prompt(); see Instance._queuedPromptPending), callerInstanceId → target ids.
+  // Each stays counted in `_inFlight` until _releaseParked sees the flag clear or
+  // the backstop fires.
   _parked: Map<string, string[]>;
   // The per-caller PARKED_BACKSTOP_MS timers, armed at a parked caller's turn_end.
   // Cancelled on turn start, release, purge and exit. The scheduler is a field so
@@ -269,14 +249,12 @@ export class IdleSubscriptionHub {
   // _waitsOnWork a held target (recurse into its own waits) from an idle target
   // whose armed wake is still owed for any other reason (owed work).
   _holding: Set<string>;
-  // Every prompt into a target by the user or a plugin since its owners' last
-  // wake, oldest first (the user is recorded on a conducted worker only, a plugin
-  // on every session — src/promptAuthor.ts). Same lifetime as `_asked`: it belongs to the wake it
-  // travels with, so a wake held or deferred across turns reports all of them.
-  // TAKEN by every consuming path (_consume, onTargetExit); dropped by purge and
-  // by a turn_end with nobody armed. Never cleared at a turn start: prompt()
-  // emits its echo BEFORE the turn begins, so that clear would lose the prompt
-  // that started the turn. peekOutsidePrompts reads it for send-time reporting.
+  // The user's and plugins' prompts into a target since its owners' last wake,
+  // oldest first (the user is recorded on a conducted worker only, a plugin on
+  // every session — src/promptAuthor.ts). Taken by every consuming path
+  // (_consume, onTargetExit), dropped by purge and by a turn_end with nobody
+  // armed. Never cleared at a turn start: prompt() emits its echo BEFORE the turn
+  // begins, so that clear would lose the prompt that started the turn.
   _outsidePrompts: Map<string, OutsidePrompt[]>;
 
   constructor(manager: InstanceManagerLike) {
@@ -310,12 +288,10 @@ export class IdleSubscriptionHub {
     this._suspended = false;
   }
 
-  // Driven by InstanceManager's `event` listener — EVERY instance event lands
-  // here. turn_end takes the classic wake path (_onTurnEnd); the task-lifecycle
-  // completion subtypes take the idle task-drain settle path (_onTaskEvent),
-  // which exists because a background task can finish while the worker is
-  // ALREADY idle with no re-invocation turn ever following — waiting for the
-  // next turn_end would orphan the wake until the next heartbeat.
+  // The InstanceManager's `event` feed, without replayed events. Task-lifecycle
+  // completions get their own path (_onTaskEvent): a background task can finish
+  // while the worker is ALREADY idle with no re-invocation turn ever following, so
+  // waiting for the next turn_end would orphan the wake until the next heartbeat.
   onEvent({ id, ev }: { id: string; ev: UiEvent | null }): void {
     // A top-level tool_result (a fold) or the exit clears the caller's
     // queuedPromptPending before its event reaches here.
@@ -383,10 +359,8 @@ export class IdleSubscriptionHub {
       if (!this.subscribers.get(targetInstanceId)?.size) this._outsidePrompts.delete(targetInstanceId);
       return;
     }
-    // A turn_end supersedes any pending idle-drain settle: either it consumes
-    // the wake right here, or its defer keeps the turn_end path in
-    // charge (and the settle's fire-time freeze check would drop it anyway —
-    // this cancel is the eager form of that).
+    // A turn_end supersedes any pending idle-drain settle (the eager form: its
+    // fire-time freeze check would drop it anyway).
     this._cancelSettle(targetInstanceId);
     const subs = this.subscribers.get(targetInstanceId);
     if (!subs || subs.size === 0) {
@@ -399,15 +373,13 @@ export class IdleSubscriptionHub {
     // intermediate turn_end as well as the final one.
     this._justConsumed.set(targetInstanceId, new Set(subs.keys()));
     queueMicrotask(() => this._justConsumed.delete(targetInstanceId));
-    // Defer while a context ROTATION is in flight: this turn_end is the one the
-    // rotation was armed in, so firing here would wake the caller with the
-    // pre-rotation state, a turn early. Read the window off the Instance (set at
-    // arm time, before this can fire), not off controller state, so the defer
-    // holds in whatever order the two listeners are registered.
-    // Defer likewise while a steer is parked on this target waiting for a
-    // block-edge stop (a model that can't take a mid-turn injection — see
+    // Defer while a context ROTATION is in flight: this is the turn_end it was
+    // armed in, so firing would wake the caller a turn early with the
+    // pre-rotation state. The window is read off the Instance (set at arm time),
+    // not off controller state, so listener registration order does not matter.
+    // Defer likewise while a steer is parked for a block-edge stop (see
     // Instance.queueSteerAfterStop): this turn_end is the one the stop produced,
-    // so the worker was CUT OFF to deliver the steer and did not finish.
+    // so the worker was CUT OFF, not finished.
     if (this.targetDefers(target)) return;
     // Still waiting on its own workers, with nothing for the owner: hold. The
     // entries and their heartbeats stay armed for a later decision point.
@@ -484,11 +456,10 @@ export class IdleSubscriptionHub {
     }
   }
 
-  // A wait of `x` ended without x opening a turn (a worker removed, a wake to x
-  // refused or abandoned, a disarm). If x is idle with its owners' wakes held and
-  // nothing still holds them, this is their decision point: deliver now. A no-op
-  // for an x mid-turn — its own turn_end decides — and for an x whose wakes are
-  // armed but not held: those are owed by x's own pending turn or settle.
+  // A wait of `x` ended without x opening a turn. If x is idle with its owners'
+  // wakes held and nothing still holds them, this is their decision point:
+  // deliver now. A no-op for an x mid-turn — its own turn_end decides — and for
+  // wakes armed but not held: those are owed by x's own pending turn or settle.
   _releaseHeld(x: string): void {
     if (this._suspended || !this._holding.has(x)) return;
     const ti = this.manager.byId.get(x);
@@ -578,14 +549,10 @@ export class IdleSubscriptionHub {
     this._consume(targetInstanceId, { announce: true });
   }
 
-  // A rotation finished. Fire the wake immediately IFF the mechanism declared the
-  // session comes up IDLE with no turn: this event is then the only wake point
-  // that will ever arrive (who declares what: the comment on
-  // Instance._emitRotationComplete).
-  //
-  // Declared by the mechanism rather than read off `inst.status`, because status is
-  // 'idle' at this moment both for a prune and for a renewal whose reseed turn is
-  // still to come.
+  // A rotation finished. `comesUpIdle` means no turn follows, so this event is
+  // the only wake point (who declares it: Instance._emitRotationComplete). Do not
+  // read `inst.status` instead: it is 'idle' at this moment both for a prune and
+  // for a renewal whose reseed turn is still to come.
   _onRotationComplete(targetInstanceId: string, ev: UiEventOf<'system'>): void {
     if (ev.data?.comesUpIdle !== true) return;
     const inst = this.manager.byId.get(targetInstanceId);
@@ -593,11 +560,10 @@ export class IdleSubscriptionHub {
     this._consume(targetInstanceId, { announce: true });
   }
 
-  // The target's CLI exited ON ITS OWN, whatever the code (the manager's
-  // `exit_cause` listener) — no turn_end will ever arrive, so every armed owner is
-  // woken now with the EXITED stub, and each entry's heartbeat goes with it.
-  // Called BEFORE a normal target's purge, which would otherwise clear the entries
-  // and wake nobody.
+  // The target's CLI exited ON ITS OWN, whatever the code: no turn_end will ever
+  // arrive, so every armed owner is woken now with the EXITED stub. Must run
+  // BEFORE a normal target's purge, which would otherwise clear the entries and
+  // wake nobody.
   onTargetExit(targetInstanceId: string, exited: { sessionId: string | null; code: number | null; signal: string | null }): void {
     const subs = this.subscribers.get(targetInstanceId);
     // Taken either way: an exit with no wake armed has nobody to report to.
@@ -651,11 +617,8 @@ export class IdleSubscriptionHub {
     this._pendingSettles.clear();
   }
 
-  // Every LIVE owner of a target: the conductors that will be woken when this
-  // target's next turn ends. Ownership is spawn OR dispatch — the union of the
-  // dispatch edges in `_owners` and the spawner recorded on the Instance itself.
-  // Self is excluded (a session cannot wait on its own turn), and so is any
-  // owner that is no longer in byId (there is nobody left to wake).
+  // Every owner of a target that is still in byId (such an owner can have no
+  // process). Self is excluded: a session cannot wait on its own turn.
   ownersOf(targetInstanceId: string): string[] {
     const out = new Set<string>(this._owners.get(targetInstanceId)?.keys() ?? []);
     const spawner = this.manager.byId.get(targetInstanceId)?.callerInstanceId;
@@ -664,10 +627,8 @@ export class IdleSubscriptionHub {
     return [...out].filter(id => this.manager.byId.get(id) != null);
   }
 
-  // Every instance in byId that `rootId` owns transitively — its spawned and
-  // dispatched-to sessions, theirs, and so on — excluding the root. Ownership can
-  // be mutual, so the walk keeps a visited set. Read by the headless completion
-  // predicate (InstanceManager.isTreeQuiescent).
+  // Every instance in byId that `rootId` owns transitively, excluding the root.
+  // Ownership can be mutual, hence the visited set.
   ownedTreeOf(rootId: string): string[] {
     const seen = new Set<string>([rootId]);
     const out: string[] = [];
@@ -720,12 +681,9 @@ export class IdleSubscriptionHub {
     }
   }
 
-  // A target entered a turn (driven by InstanceManager's per-instance
-  // 'turn_start' wiring, which fires from _setStatus's into-`turn` branch — so
-  // it covers prompt-initiated AND unprompted re-invocation turns alike, the
-  // latter from the CLI's opener, before its hooks and API call). Arm
-  // one wake per live owner; owners already armed are left alone, which is what
-  // makes a mid-turn steer deliver ONE wake rather than two.
+  // A target entered a turn, prompted or opened by the CLI itself. Arm one wake
+  // per owner (ownersOf); owners already armed are left alone, which is what makes
+  // a mid-turn steer deliver ONE wake rather than two.
   onTurnStart(targetInstanceId: string): void {
     // As CALLER: a queued wake's turn has started, so the CLI took it in.
     this._cancelParkBackstop(targetInstanceId);
@@ -754,10 +712,9 @@ export class IdleSubscriptionHub {
     if (armed) this.manager.emit('subscription_changed', { targetId: targetInstanceId });
   }
 
-  // Adjust one owner's heartbeat window. Records the preference for every future
-  // turn AND re-arms a RUNNING heartbeat — mid-turn is the only case a conductor
-  // has any reason to call this, so a stored-but-inert preference would be the
-  // useless half of the behaviour. Returns whether a heartbeat was live to re-arm.
+  // Adjust one owner's heartbeat window: records the preference for every future
+  // turn AND re-arms a RUNNING heartbeat, so it applies to the wait under way.
+  // Returns whether a heartbeat was live to re-arm.
   setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean } {
     const caller = this.manager.liveForSession(callerSessionId);
     if (!caller) throw new Error(`caller session not live: ${callerSessionId}`);
@@ -858,10 +815,8 @@ export class IdleSubscriptionHub {
     return true;
   }
 
-  // Is this target past every possible wake point — no subprocess AND nothing in
-  // flight that will bring one back? An instance whose wake is still owed
-  // (`SessionTransition.wakeOwed`: a relaunch gap, a rewrite, a fork, a renewal
-  // not yet cleared) explicitly is NOT.
+  // Is this target past every possible wake point: no subprocess, and no wake
+  // still owed (`SessionTransition.wakeOwed`)?
   //
   // An absent instance reads as gone (retire), the only safe answer. It is not
   // expected: InstanceManager._forget, the one `byId.delete`, purges the target's
@@ -889,10 +844,7 @@ export class IdleSubscriptionHub {
     }
   }
 
-  // Snapshot of the currently ARMED wake graph, projected back to sessionIds.
-  // Test/debug-only — the honest "who is waiting on whose running turn" view
-  // (internal keys are instanceIds). Falls back to the raw key if the instance
-  // is already gone.
+  // The currently ARMED wake graph, projected to sessionIds. Test/debug-only.
   snapshot(): Record<string, string[]> {
     const sid = (id: string): string => this.manager.byId.get(id)?.sessionId ?? id;
     const out: Record<string, string[]> = {};
@@ -1022,10 +974,9 @@ export class IdleSubscriptionHub {
     }
   }
 
-  // Send one wake to a recipient, hold it, or drop it: held while the recipient
-  // cannot take it (see `_deferredWakes`), dropped when the recipient has left
-  // the registry, or has no process and none on its way. A caller may ignore the
-  // outcome: every failed send is handled here, so the promise does not reject.
+  // Send one wake to a recipient, hold it (see `_deferredWakes`) or drop it. A
+  // caller may ignore the outcome: every failed send is handled here, so the
+  // promise does not reject.
   async deliver(callerInstanceId: string, targetInstanceId: string, opts?: DeliverOpts): Promise<DeliverOutcome> {
     if (this._suspended) return 'dropped';
     // A decline note belongs to the turn-end wake, so a message leaves it there.
@@ -1046,13 +997,12 @@ export class IdleSubscriptionHub {
     const sessionId = opts?.exited?.sessionId
       ?? this.manager.byId.get(targetInstanceId)?.sessionId ?? opts?.heldSessionId ?? null;
     // A recipient that cannot take a message injected into a running turn gets
-    // the wake HELD until its own next turn_end — never a block-edge stop: an
+    // the wake HELD until its own next turn_end, never a block-edge stop: an
     // idle report is not urgent, and aborting a conductor mid-turn would sever
-    // whatever orchestration it has in flight. The decline note is taken NOW,
+    // the orchestration it has in flight. One whose transition makes it wait (a
+    // rewrite that makes prompt() refuse, or a respawn) is held the same way and
+    // released by onPromptsUnblocked. The decline note is taken NOW,
     // synchronously, because it belongs to this wake (see noteRenewalDeclined).
-    // …and a recipient whose transition makes it wait (a rewrite that makes
-    // prompt() refuse, or a respawn) is held the same way, released by
-    // onPromptsUnblocked.
     const hold = (note: string | null): 'held' => {
       const queue = this._deferredWakes.get(callerInstanceId) ?? [];
       queue.push({ targetInstanceId, opts: { ...opts, heldSessionId: sessionId }, note });
@@ -1068,13 +1018,11 @@ export class IdleSubscriptionHub {
     // sessionId is not known is not reported at all.
     const wakeTarget = sessionId;
     // Whether to fold the worker's recent output into the stub is decided here,
-    // synchronously, on the caller's status at delivery time.
-    // A STALE wake and an INTERRUPTED one keep the plain pointer stub: the
-    // presence of the body separator IS the client's "this is the finished
-    // result" signal, so a busy worker's mid-flight output, or partial aborted
-    // output, must not be folded in.
-    // …and so does an EXITED one: there is no finished result to fold.
-    // A message is not a report at all.
+    // synchronously, on the caller's status at delivery time. STALE, INTERRUPTED
+    // and EXITED wakes keep the plain pointer stub: the body separator IS the
+    // client's "this is the finished result" signal, so a busy worker's
+    // mid-flight output or partial aborted output must not be folded in, and an
+    // exit has no finished result. A message is not a report at all.
     const fold = opts?.message === undefined && !opts?.timedOut && !opts?.stale && !opts?.interrupted && !opts?.exited
       && caller.status !== 'turn';
     this._inFlight.set(callerInstanceId, (this._inFlight.get(callerInstanceId) ?? 0) + 1);
@@ -1197,14 +1145,12 @@ export class IdleSubscriptionHub {
     this._flushDeferredWakes(callerInstanceId);
   }
 
-  // One in-flight wake ended: sent and taken in (directly, or by _releaseParked /
-  // the park backstop), or abandoned because the caller has no process. When that
-  // leaves the caller with nothing armed, nothing deferred and nothing in flight,
-  // announce the change — an abandoned delivery leaves it idle and nothing else
-  // would say so. A refused send the caller is still owed is requeued on
-  // _deferredWakes before this runs, so the caller still counts and nothing is
-  // announced. An ended wait may release wakes the caller was holding; a sent
-  // one has already put the caller into a turn, which makes the release a no-op.
+  // One in-flight wake ended. If that leaves the caller with nothing armed,
+  // deferred or in flight, announce it: an abandoned delivery leaves the caller
+  // idle and nothing else would say so. A wake the caller is still owed is put on
+  // _deferredWakes before this runs, so the caller still counts. An ended wait
+  // may release wakes the caller was holding; a sent one has already put the
+  // caller into a turn, which makes the release a no-op.
   _endInFlight(callerInstanceId: string, targetInstanceId: string): void {
     const n = (this._inFlight.get(callerInstanceId) ?? 0) - 1;
     if (n > 0) this._inFlight.set(callerInstanceId, n);
@@ -1223,10 +1169,8 @@ export class IdleSubscriptionHub {
     if (!ti || !this._holds(ti)) this._holding.delete(x);
   }
 
-  // The plain pointer stub — text for the heartbeat path and the live
-  // mid-turn steering path. Tells the caller to go call get_recent_messages.
-  // Tagged with the wake marker (body-less, no WAKE_BODY_SEP) so the conductor
-  // UI renders it as a wake bubble too — just the summary line, no fold.
+  // The plain pointer stub. Tagged with the wake marker but no WAKE_BODY_SEP, so
+  // the conductor UI renders it as a wake bubble with no fold.
   _plainStub(targetSessionId: string, opts?: DeliverOpts): string {
     // EXITED must never say "did NOT finish": that phrase is the heartbeat's, which
     // a conductor reads as "still running".
@@ -1257,10 +1201,10 @@ export class IdleSubscriptionHub {
     return markPlainStub(opts?.jobsNote ? `${text}\n${opts.jobsNote}` : text);
   }
 
-  // The folded stub — reuses buildRecentMessages (the SAME selection/bonding a
-  // default get_recent_messages call runs) and flattens it inline so the caller
-  // doesn't need the follow-up MCP round-trip. Falls back to the plain stub on a
-  // soft-refusal (e.g. the worker went away between turn_end and delivery).
+  // The folded stub. It reuses buildRecentMessages, so its selection and bonding
+  // are those of a default get_recent_messages call, but not that call's
+  // result-budget fit (see getRecentMessages). Falls back to the plain stub on a
+  // soft refusal (e.g. the worker has gone).
   async _buildFoldedStub(
     targetSessionId: string, note: string | null = null, jobsNote: string | null = null,
     outsideNote: string | null = null,
@@ -1278,14 +1222,13 @@ export class IdleSubscriptionHub {
   }
 
   // Is `callerInstanceId` waiting on `targetInstanceId` right now — either still
-  // ARMED, or armed at the turn_end being dispatched (this hub's listener
-  // runs FIRST, so by the time the renew controller expires a request the delivered
+  // ARMED, or armed at the turn_end being dispatched (this hub's listener runs
+  // FIRST, so by the time the renew controller expires a request the delivered
   // wake is already out of `subscribers`; `_justConsumed` is that record).
   // Keep both: on most `turn_end`s the second covers the first, but only the
   // first is true for a turn a commanded stop interrupted, which _onTurnEnd does
   // not mark, and for a direct `noteRenewalDeclined` call outside a dispatch
-  // (only tests make one: tests/renew-session.test.mjs → "a decline note is
-  // recorded only for a conductor that is waiting, and dies with the wait").
+  // (only tests make one).
   _isWaitingOn(targetInstanceId: string, callerInstanceId: string): boolean {
     return (this.subscribers.get(targetInstanceId)?.has(callerInstanceId) ?? false)
       || (this._justConsumed.get(targetInstanceId)?.has(callerInstanceId) ?? false);
@@ -1316,10 +1259,10 @@ export class IdleSubscriptionHub {
     return [...held, ...this._outsidePrompts.get(targetInstanceId) ?? []];
   }
 
-  // Read AND delete the note for one caller/target pair — a note belongs to exactly
-  // ONE wake. Every path that ends a caller's wait calls this (delivery, a dead
-  // caller, disarmSilently, purge), so a recorded note can never linger and
-  // mis-report on a later, unrelated wake.
+  // Read AND delete the note for one caller/target pair: a note belongs to
+  // exactly ONE wake. Every path that ends a caller's wait calls this (purge of
+  // the target drops all its notes at once instead), so a recorded note can never
+  // linger and mis-report on a later, unrelated wake.
   _takeDecline(targetInstanceId: string, callerInstanceId: string): string | null {
     const notes = this._pendingDeclines.get(targetInstanceId);
     if (!notes) return null;
@@ -1329,15 +1272,12 @@ export class IdleSubscriptionHub {
     return note;
   }
 
-  // Returns true when instanceId is the *caller* (conductor) of any ARMED wake —
-  // i.e. one of its sessions is mid-turn right now, or ended a turn holding the
-  // wake (_holds), and it is due a report when that wait ends. This is what the sidebar's accent idle dot reads (surfaced as
-  // `awaitingWake`), and it stays true across a heartbeat, because a heartbeat
-  // reports without consuming. It also stays true from a wake's
-  // consume until the CLI has taken it in (`_inFlight`, `_parked`), and while a
-  // wake is held for the recipient (`_deferredWakes`): a conductor with nothing
-  // armed must not read as finished while one is still to be delivered. A wake
-  // kept for a dead conductor counts too, until it is delivered or purged.
+  // Whether instanceId, as a *caller* (conductor), is still owed a wake: one is
+  // ARMED (a heartbeat reports without consuming it), or between its consume and
+  // the CLI taking it in (`_inFlight`, `_parked`), or held for it
+  // (`_deferredWakes`). Surfaced as `awaitingWake`: a conductor must not read as
+  // finished while a wake is still to be delivered. A wake kept for a dead
+  // conductor counts too, until it is delivered or purged.
   isCaller(instanceId: string): boolean {
     if (this._inFlight.has(instanceId) || this._deferredWakes.get(instanceId)?.length) return true;
     for (const callers of this.subscribers.values()) {
@@ -1346,13 +1286,10 @@ export class IdleSubscriptionHub {
     return false;
   }
 
-  // The sessionIds of every target callerInstanceId OWNS — i.e. every session
-  // whose next turn will wake it. Reports OWNED rather than currently-armed
-  // deliberately: the armed set is empty whenever a target is idle, which would
-  // gut `renew_session`'s "never orphan a worker" safety net (src/sessionRenew.ts)
-  // precisely in the case it exists for. Owned is a strict superset of armed.
-  // instanceId-keyed throughout, since the caller's renewal already has direct
-  // instanceId access with no sessionId round-trip.
+  // The sessionIds of every target callerInstanceId OWNS. Owned rather than
+  // currently armed, deliberately: an idle target normally has nothing armed,
+  // which would gut `renew_session`'s "never orphan a worker" safety net
+  // (src/sessionRenew.ts) precisely in the case it exists for.
   ownedWakeTargetsOf(callerInstanceId: string): string[] {
     const out: string[] = [];
     for (const targetId of this.manager.byId.keys()) {
