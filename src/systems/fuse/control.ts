@@ -319,7 +319,7 @@ export class ControlServer {
   // Set once `close()` starts. A handler that has already been dequeued must
   // not act on a mirror that is about to be removed: teardown deletes the run
   // directory, and a DIRTY running across that would see an absent mirror
-  // entry.
+  // entry and refuse a claimed path for the wrong reason.
   #closing = false;
 
   // WHAT THIS SESSION KNOWS ABOUT THE REMOTE'S TREE (remoteKnowledge.ts): STAT
@@ -327,8 +327,6 @@ export class ControlServer {
   // the handlers receive is recorded into it.
   readonly #k: RemoteKnowledge;
 
-  // The source's change subscription (`RemoteSource.onChange`), dropped first
-  // thing in `close()`.
   #unsubscribe: (() => void) | null = null;
 
   // The epoch page's fd and the value last written to it; -1 without a page.
@@ -387,8 +385,9 @@ export class ControlServer {
 
   // ── what the hook reads ──────────────────────────────────────────────────
   //
-  // Nothing outside this class sets or clears a fault, so the hook cannot
-  // become a second author of the state it reports.
+  // Nothing outside this class sets or clears a fault, so the hook
+  // (`SessionRedirect`, which reads `faultAt`) cannot become a second author
+  // of the state it reports.
 
   // The fault standing against `p`, or null. A plain map lookup and no
   // filesystem probe — the mirror is cc's cache and says nothing about whether
@@ -956,9 +955,10 @@ export class ControlServer {
     try {
       const cur = await fsp.lstat(dest, { bigint: true });
       this.#fresh.set(p, { size: st.size, mtimeMs: st.mtimeMs, ino: cur.ino });
-      // `#mode` IS WRITTEN HERE, IN ONE CALL WITH `#fresh`, so the pair is never
-      // half-updated and the inode a mode is compared against is always the
-      // entry that was carrying that mode.
+      // `#mode` IS WRITTEN HERE, IN ONE CALL: the SOURCE's mode (`st.mode`)
+      // with the MIRROR entry's inode (`cur.ino`), so the inode a mode is
+      // compared against is always the entry that was carrying that mode.
+      // `#fresh` may be dropped without it (`#adoptWriteMtime`).
       this.#mode.set(p, { mode: st.mode, ino: cur.ino });
     } catch {
       // A mirror entry that has already gone is not a fingerprint worth
