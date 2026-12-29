@@ -1,28 +1,22 @@
-// Edits on a persisted session jsonl: truncate the tail before a chosen
-// user message, fork the prefix into a new session, or fork the whole
-// transcript into a new session.
+// Edits on a persisted session jsonl: truncate the tail before a chosen user
+// message, or fork a prefix or the whole transcript into a new session.
 //
-// The `userMessageIndex` is the 0-based position among "pure user prompt"
-// lines — the same lines that emit a `user_echo` UI event when replayed.
-// This keeps the index the UI hands back from a click on a user bubble
-// in sync with what we count in the jsonl. See `isPureUserPromptLine`
-// in transcript.ts for the predicate definition. The index is a FILE ordinal:
-// a caller holding a live bubble ordinal translates it first
-// (Instance._fileOrdinalFor). Every edit also takes the bubble's text and refuses,
-// changing nothing, when the prompt at that index replays to different text.
+// `userMessageIndex` is the 0-based position among "pure user prompt" lines
+// (isPureUserPromptLine, src/transcript.ts) — the lines that emit a `user_echo`
+// when replayed, so a click on a user bubble and a count over the jsonl agree.
+// It is a FILE ordinal: a caller holding a live bubble ordinal translates it
+// first (Instance._fileOrdinalFor). Every edit at an index also takes the
+// bubble's text and refuses, changing nothing, when the prompt there replays to
+// different text.
 //
 // Fork never reads the file itself: its caller hands it one complete-line
 // snapshot (`completeLinesOf` over a single read), and the anchor, the text
 // check and the copy all come from that snapshot — so lines the CLI appends
-// after the read can never reach the copy (Instance.forkAtUserMessage,
-// Instance.forkAtTip).
+// after the read can never reach the copy.
 //
-// File rewrites are atomic: write a sibling tmp file, rename over
-// the target. The companion sub-agent directory (sibling to the jsonl,
-// at `<encoded-cwd>/<sid>/`) is left in place — sub-agent runs are
-// uniquely-named per Agent tool_use_id, so stale entries are harmless
-// and can be cleaned up by other code paths (or by the user explicitly
-// deleting the session).
+// The companion sub-agent directory (`<encoded-cwd>/<sid>/`, beside the jsonl)
+// is left in place: sub-agent runs are uniquely named per Agent tool_use_id, so
+// stale entries are harmless.
 
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -124,18 +118,13 @@ interface Split {
   lastSurvivingUuid: string | null;
 }
 
-// Walk a jsonl text line-by-line, and return:
-//   - prefixLines: the raw lines (objects) that survive before the target
-//   - droppedLines: the lines from the target onward (including the user
-//     line itself)
-//   - droppedText: the prompt text of the target user message (a command
-//     wrapper in its command form, the command the composer can resend)
-//   - lastSurvivingUuid: uuid of the last prefix line, or null
-// Throws a PROMPT_OUT_OF_RANGE 400 if the target index isn't found, and a
-// PROMPT_MISMATCH 409 if the target's replayed text is not `expectedText`.
-// A split landing right after a local-command caveat moves the caveat to the
-// dropped side: it belongs to the command line being dropped, and left behind
-// its "do not respond" text would precede the next prompt.
+// Split a jsonl text at the target prompt: `dropped` starts with the target's
+// line, and `droppedText` is its prompt text (a command wrapper in its command
+// form, which the composer can resend). Throws a PROMPT_OUT_OF_RANGE 400 if the
+// index isn't found, and a PROMPT_MISMATCH 409 if the target's replayed text is
+// not `expectedText`. A split landing right after a local-command caveat moves
+// the caveat to the dropped side: it belongs to the command line being dropped,
+// and left behind its "do not respond" text would precede the next prompt.
 export function splitAtUserMessage(text: string, { userMessageIndex, expectedText }: {
   userMessageIndex: number; expectedText: string;
 }): Split {
@@ -231,16 +220,11 @@ export async function verifyUserPrompt({ place, sessionId, userMessageIndex, exp
   await readAndSplit({ place, sessionId, userMessageIndex, expectedText });
 }
 
-// Truncate <cwd>/<sessionId>.jsonl so that everything from the Nth pure
-// user-prompt line onward is dropped. Returns { droppedText, droppedLineCount,
-// resumable, lastSurvivingUuid, survivingUuids }. `resumable` is whether the
-// prefix still holds a conversation record (isResumableLine) — the CLI's
-// leading records (queue-operation, ai-title, mode) are none, and `--resume`
-// on a file without one exits at startup.
-//
-// After the rewrite, appends a fresh last-prompt / permission-mode metadata
-// pair pointing at lastSurvivingUuid (skipped when N==0 — the empty-history
-// case where no leaf exists to anchor the picker).
+// Truncate the session's jsonl so that everything from the Nth pure user-prompt
+// line onward is dropped. `resumable` is whether the prefix still holds a
+// conversation record (isResumableLine) — the CLI's leading records
+// (queue-operation, ai-title, mode) are none, and `--resume` on a file without
+// one exits at startup.
 export async function truncateSessionAtUserMessage({ place, sessionId, userMessageIndex, expectedText, mode }: {
   place: TranscriptPlacement; sessionId: string; userMessageIndex: number; expectedText: string; mode: string;
 }): Promise<{ droppedText: string; droppedLineCount: number; resumable: boolean; lastSurvivingUuid: string | null; survivingUuids: string[] }> {

@@ -41,30 +41,19 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
   if (playbookEnforcement !== undefined && !isPlaybookEnforcement(playbookEnforcement)) {
     throw httpError(400, `playbookEnforcement must be one of ${PLAYBOOK_ENFORCEMENT_MODES.join(' | ')}`);
   }
-  // `tier`/`role` name the Settings → Models row this spawn resolves both
-  // `model`+`backend` AND (when `effort` is omitted) the default effort from
-  // (resolveSpawnEffort) — one resolution point, server-side. The web UI
-  // sends `tier`/`role` and no `model`/`backend`, so it always takes this
-  // named-row branch; a raw API client that omits both is the one that falls
-  // through to the default-spawn-tier branch below.
-  // A fresh spawn that names no model runs on a Settings → Models ROW, never the
-  // account default. Policy + the same-row mechanism: docs/models.md → Capability
-  // tiers & roles.
+  // `tier`/`role` name the Settings → Models row this spawn resolves `model`,
+  // `backend` and (when `effort` is omitted) the default effort from. A fresh
+  // spawn that names no model runs on such a row, never the account default
+  // (docs/models.md → Capability tiers & roles).
   //
-  // "Names no model" is tested on the TRIMMED value — `_doCreate` trims `model`
-  // itself, so an untrimmed check would let `model:""` through to a bare `claude`
-  // on the account default. `backend` gets the same treatment because `_doCreate`
-  // reads it by truthiness, so `""` there already means "absent". This matches the
-  // MCP surface for `""`/null/undefined/omitted, the shapes a client actually
-  // sends. It deliberately does NOT match for a whitespace-only string: `"   "` is
-  // truthy and unresolvable to `resolveSpawnModel`, so MCP refuses BAD_MODEL 400,
-  // while here it trims to absent and resolves a row. Neither reaches the account
-  // default, so the rule holds on both surfaces; only the diagnostic differs.
+  // "Names no model" is tested on the TRIMMED value: `_doCreate` trims `model`
+  // itself, so an untrimmed check would let `model:""` through to a bare
+  // `claude` on the account default. `backend` is trimmed the same way. A
+  // whitespace-only `model` deliberately differs from MCP, which refuses it
+  // BAD_MODEL; here it reads as absent and resolves a row.
   //
-  // Which row: the one the caller NAMED (`role`, else `tier`) when it is
-  // resolvable, else the default spawn tier. `role` is checked first, the same
-  // precedence resolveSpawnEffort uses. Whichever row wins, the name forwarded to
-  // create() is the TRIMMED one that resolved the binding — a padded `role` would
+  // `role` ranks above `tier`, as in resolveSpawnEffort, and the name forwarded to
+  // create() is the TRIMMED one that resolved the binding: a padded `role` would
   // otherwise resolve the model here and then go unrecognised by
   // resolveSpawnEffort, splitting the two axes across different rows.
   const named = (v: unknown): string | null =>
@@ -95,18 +84,13 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
     spawnModel = binding.model;
     spawnBackend = binding.backend;
   } else if (!resume && spawnModel == null && spawnBackend === CLAUDE_BACKEND_ID) {
-    // A named backend with no model. Naming a backend is a choice this must not
-    // overwrite, so the row can only supply the MODEL, and only when the row is on
-    // that same backend — otherwise there is nothing to fill and the request is
-    // refused with the same BACKEND_MODEL_MISSING every other backend already
-    // gives for this input (minted here rather than in _doCreate, whose own guard
-    // is `backend !== claude`, i.e. deliberately blind to the identity backend).
-    //
-    // Scoped to the IDENTITY backend, which is the whole gap: `claude` with no
-    // model is the only combination that reaches the CLI's account default. A
-    // named SUBSTITUTION backend falls through untouched and keeps _doCreate's
-    // existing refusal — see the report note; filling one from a matching row
-    // would turn a refusal into a spawn, which is not what was approved.
+    // A named backend with no model. The row supplies only the MODEL, and only
+    // when it is bound to that backend; otherwise the request is refused
+    // BACKEND_MODEL_MISSING here, because _doCreate's own guard skips the
+    // identity backend. Scoped to the identity backend, the one that would reach
+    // the CLI's account default. A substitution backend falls through to
+    // _doCreate's refusal: do not fill it from a matching row, which would turn a
+    // refusal into a spawn.
     const binding = takeSpawnRow();
     if (binding.backend !== CLAUDE_BACKEND_ID) {
       throw Object.assign(
