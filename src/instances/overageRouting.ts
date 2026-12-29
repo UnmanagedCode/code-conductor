@@ -22,9 +22,9 @@ export function softInterruptDeadlineMs(): number {
 
 // Annotation on the `soft_interrupted` event the turn-start guard emits when a
 // turn begins during an overage lockout. Rendered by
-// web/src/conversation/format.ts as `Turn interrupted: <text>` — the observed defect was that such a turn was cut
-// SILENTLY, so naming the lockout as the cause is the point. Not sent to the CLI:
-// nothing may be written to a session during the window.
+// web/src/conversation/format.ts as `Turn interrupted: <text>`; it names the
+// lockout so the turn is not cut silently. Not sent to the CLI: nothing may be
+// written to a session during the window.
 const OVERAGE_TURN_BLOCKED_TEXT =
   'the overage lockout is still active — this turn was stopped rather than run ' +
   'against the throttled account.';
@@ -129,10 +129,10 @@ export function agentTreeBackends(this: InstanceManager, inst: Instance): Set<st
 
 // True iff the instance's ROOT agent tree touches a domain with an ACTIVE
 // usage-window monitor: the one predicate every STOP-SIDE decision consults.
-// The unit of stopping is the TREE. A tree with no Claude agent (e.g. only
-// ollama) is EXEMPT: never auto-stopped, queued or armed. A tree with any Claude
-// agent is in-flow, which covers a non-Claude conductor with Claude workers and,
-// through the root walk, a non-Claude WORKER under a Claude conductor.
+// A tree with no Claude agent (e.g. only ollama) is EXEMPT: never auto-stopped,
+// queued or armed. A tree with any Claude agent is in-flow, which covers a
+// non-Claude conductor with Claude workers and, through the root walk, a
+// non-Claude WORKER under a Claude conductor.
 // NOT the predicate for "did the monitored account emit this 429?": see
 // `_handleOverageTrip`.
 export function _inUsageWindowFlow(this: InstanceManager, inst: Instance): boolean {
@@ -144,10 +144,7 @@ export function _inUsageWindowFlow(this: InstanceManager, inst: Instance): boole
 
 // ---- Global overage auto-stop routing -----------------------------------
 // The central handler an Instance's `overage` signal lands in. One-shot per
-// rate-limit window via `_overageActive`. Honours getOnOverageAction():
-// 'none' does nothing at all (no flag flip, no routing). Otherwise it flips
-// the flag, routes the stop across every live instance, and arms the clear
-// timer so the flag releases when the window resets.
+// rate-limit window via `_overageActive`.
 export function _handleOverageTrip(this: InstanceManager, inst: Instance | null, info: { resetsAt: number | null } | null | undefined): void {
   const action = getOnOverageAction();
   if (action === 'none') return;          // no flag flip, no routing
@@ -181,17 +178,10 @@ export function _handleOverageTrip(this: InstanceManager, inst: Instance | null,
 }
 
 // Route a single overage stop across all live instances. EVERY session it
-// touches gets `_directOverageStop` — nothing is sent to anything: the account is
-// throttled, so a message into it is exactly the burn the stop exists to prevent
-// A mid-turn session is soft-interrupted; an idle one has no
-// turn to interrupt and is instead severed, marked, and armed for resume on the
-// spot.
+// touches gets `_directOverageStop` — nothing is sent to anything: the account
+// is throttled, so a message into it is exactly the burn the stop exists to
+// prevent.
 export function _routeOverageStop(this: InstanceManager, { resume, resetsAt }: { resume: boolean; resetsAt: number | null }): void {
-  // Exempt instances whose ROOT agent tree is purely in an unmonitored
-  // usage-window domain (e.g. ollama-only): they consume no monitored account
-  // window, so they are never stopped/marked. A Claude conductor's ollama-only
-  // worker is NOT such a case — its root tree contains the conductor's `claude`,
-  // so it is stopped along with the conductor.
   const live = [...this.byId.values()].filter(i => i.proc && this._inUsageWindowFlow(i));
   // Pass 1: resolve which conductors are in control and which workers they protect.
   // In control = mid-turn, holding a wake (`isIdleCaller`), or a JOB WAITER: an
@@ -228,16 +218,14 @@ export function _routeOverageStop(this: InstanceManager, { resume, resetsAt }: {
     // A worker owned by an in-control conductor is stopped but deliberately
     // left UN-ARMED: its conductor is the sole driver on resume (told so by
     // UNARMED_WORKERS_CLAUSE, src/overageResume.ts). Arming it too would have the
-    // conductor's re-drive land mid-turn on a worker that just self-resumed —
-    // the very mid-turn injection this whole path exists to avoid.
+    // conductor's re-drive land mid-turn on a worker that just self-resumed.
     const unarmed = protectedWorkers.has(inst.id);
     this._directOverageStop(inst, { resume, resetsAt, armResume: resume && !unarmed });
     // ASSIGNED, never latched: a later trip can find this worker un-protected
     // (its conductor gone, or idle with no wake armed), and a stale `true` then refuses
-    // every send to an ordinary session that `Stop & resume` says should queue —
-    // while the only thing that would clear it is the send it refuses. Worse, a
-    // later trip can ARM it, leaving the refusal contradicting a resume timer
-    // that demonstrably will fire.
+    // every send to an ordinary session that `Stop & resume` says should queue.
+    // Worse, a later trip can ARM it, leaving the refusal contradicting a resume
+    // timer that demonstrably will fire.
     inst._overageStoppedUnarmed = unarmed;
     if (!unarmed) continue;
     // Its conductor is marked too: severForOverageStop only reports a severed
@@ -281,13 +269,11 @@ export function _directOverageStop(this: InstanceManager, inst: Instance, { resu
   // Harmless no-op when the session is already idle: interrupt() returns
   // immediately on `status !== 'turn'`, so nothing reaches stdin and no status
   // frame is emitted. Pinned by tests/overage-action.test.mjs.
-  // BOUNDED (see softInterruptDeadlineMs): no human is behind this stop, so an
-  // arm that never reaches a boundary escalates instead of latching for the turn.
+  // BOUNDED (see softInterruptDeadlineMs).
   inst.interrupt({ deadlineMs: softInterruptDeadlineMs() }).catch(() => {});
   // An idle session makes no turn→idle transition for the status handler to arm
   // on, and it is never prompted either, so this is its arming at the stop (a
-  // later sever skips it as already armed). Armed through the same controller
-  // entry point a queued-only session uses.
+  // later sever skips it as already armed).
   if (armResume && !midTurn) this._armResumeNow(inst, resetsAt);
 }
 
@@ -368,10 +354,7 @@ export function _armSeveredCaller(this: InstanceManager, caller: Instance): void
 // lockout is stopped. Wired at the turn-START seam, not per send site, because a
 // session can be re-invoked by a path no send site covers.
 // Every scope condition is owned by `_overageGate().active`
-// (src/instances/managerWiring.ts): lockout active, resume mode (so plain `Stop`
-// is out), a FUTURE finite `resetsAt`, and the root-scoped `_inUsageWindowFlow`
-// (a non-Claude worker under a Claude conductor is in, and this guard is its
-// backstop).
+// (src/instances/managerWiring.ts).
 export function _guardOverageTurnStart(this: InstanceManager, inst: Instance): void {
   if (!(inst._overageGate ? inst._overageGate().active : false)) return;
   // The auto-resume's own fire is the one turn that MUST run. Tested by FLAG, not
@@ -385,9 +368,8 @@ export function _guardOverageTurnStart(this: InstanceManager, inst: Instance): v
 }
 
 // Arm the global clear: release `_overageActive` when the rate-limit window
-// resets, so a later overage can trip again. Covers the plain-`stop` case
-// (no resume timer) and is the backstop for stop-resume too. Skips when
-// resetsAt is missing/past (the flag then clears only on manual resume).
+// resets, so a later overage can trip again. Skips when resetsAt is
+// missing/past (the flag then clears only on manual resume).
 // ORCH_OVERAGE_RESUME_BUFFER_MS doubles as the test seam (shared with the
 // resume controller) so tests don't sleep out the wall clock.
 export function _armOverageClear(this: InstanceManager, resetsAt: number | null): void {
@@ -400,9 +382,7 @@ export function _armOverageClear(this: InstanceManager, resetsAt: number | null)
   // BACKSTOP only: fires _maybeReleaseOverageLock, which no-ops while any session
   // is still parked-and-rechecking (its resume verify drives the real release) and
   // clears only the "no session ever armed a deadline" case (e.g. plain `stop`, or
-  // a stop-resume trip whose sole live session died before arming). This is the fix
-  // for the old bug where the clock lifted the lockout at the ORIGINAL resetsAt while
-  // sessions were still throttled: parked sessions keep timers, so this now no-ops.
+  // a stop-resume trip whose sole live session died before arming).
   this._overageClearTimer = setTimeout(() => {
     this._overageClearTimer = null;
     this._maybeReleaseOverageLock();
@@ -413,8 +393,7 @@ export function _armOverageClear(this: InstanceManager, resetsAt: number | null)
 // per-session resume has resolved (usage-verified resumed, failed-open resumed, or
 // torn down because the process vanished). Ties the global release to the SAME
 // usage-verified sweep that resumes sessions, so the lockout and the resumes can't
-// disagree. Called by the resume controller after each deadline-removing outcome
-// and by the clock backstop.
+// disagree.
 export function _maybeReleaseOverageLock(this: InstanceManager): void {
   if (!this._overageActive) return;
   if (this._overageResume.timers.size > 0) return; // sessions still parked/rechecking
@@ -449,9 +428,7 @@ export function _clearOverage(this: InstanceManager): void {
     // worker that is idle at the next trip is never visited. Left set, the flag
     // outlives its meaning twice over — `summary()` reports it ungated, and this
     // loop's own emit re-renders the composer with Send disabled under "messages
-    // can't be queued here" while the server would accept that send; the human
-    // cannot clear it, because the only per-session clear needs a successful
-    // non-internal prompt and the button that would send one is the disabled one.
+    // can't be queued here" while the server would accept that send.
     inst._overageStoppedUnarmed = false;
     this.emit('status', inst.summary());
   }
