@@ -3,31 +3,23 @@
 // behaviour, reached over NDJSON instead of node:fs.
 //
 // THE THREE PRIMITIVES ARE ALL THE PROVIDER OWES: `exec`, `readFile`,
-// `writeFile`. Everything else on `System` is DERIVED here from `exec` —
-// `stat -c`, `find -printf`, `mkdir -p`, `rm -rf`, `unlink`, `realpath -e`,
-// `chmod` — which is what shrinks the contract a third party has to implement
-// from fifteen operations to three. The cost is that structured errors become
-// text: src/systems/protocol.ts's `classifyStderr` owns that translation, and
-// an unmatched failure surfaces raw rather than being guessed at.
+// `writeFile`. Everything else on `System` is DERIVED here from `exec`
+// (docs/systems-protocol.md §7). The cost is that structured errors become
+// text, and src/systems/protocol.ts's `classifyStderr` owns that translation.
 //
 // `lstat`, `readDir` and `readDirs` are the exception: a provider advertising
 // `listEntries` is asked with that request instead, and `#lookups` is the one
 // place the two routes part.
 //
 // NO `env` FIELD IS EVER PUT ON A FRAME unless a caller named one. Every
-// command — cc's own plumbing and a caller's alike — runs in THE PROVIDER'S
-// OWN ENVIRONMENT, which is the far side's: its PATH, its HOME, its toolchain. A
-// variable a command needs travels in argv through `env(1)`, which ADDS to that
-// environment; the derivations ship `LC_ALL=C` that way so the strerror() text
-// `classifyStderr` matches on stays untranslated. When a caller does name `env`
-// it REPLACES the environment, exactly as node's spawn does, because the local
-// and wire implementations of one primitive cannot differ on what an option
-// means.
-//
-// A caller's `envOverlay` IS THAT SAME MECHANISM, never a frame `env`: it rides
-// as `env(1)` assignments in front of an argv command or as `export` lines in
-// front of a shell string (src/systems/execWrap.ts), so it adds to the
-// target's environment exactly as the derivations' `LC_ALL=C` does.
+// command, cc's own included, runs in THE PROVIDER'S OWN ENVIRONMENT, which is
+// the far side's. A variable a command needs travels in argv through `env(1)`,
+// which ADDS to that environment; the derivations ship `LC_ALL=C` that way so
+// the strerror() text `classifyStderr` matches on stays untranslated. A
+// caller's `env` REPLACES the environment, exactly as node's spawn does,
+// because the local and wire implementations of one primitive cannot differ on
+// what an option means. A caller's `envOverlay` is never a frame `env`: it is
+// added to the command itself (src/systems/execWrap.ts).
 
 import { randomBytes } from 'node:crypto';
 import {
@@ -64,45 +56,24 @@ import type {
 // would pin the wrong thing the first time either half moved.
 export const EXEC_TIMEOUT_SLACK_MS = 5_000;
 
-// THE CEILING ON EVERY OPERATION THE CALLER DID NOT BOUND ITSELF.
-//
-// A provider that completes the handshake and then goes mute would otherwise
-// wedge a caller for ever — with no ETRANSPORT, no refusal, just a promise that
-// never settles. That is reachable from project listing and git status, which
-// run at boot, and it is not a bound the caller can supply: `runGit` and the
-// derived operations deliberately carry no timeout, because locally there is
-// nothing to time out against.
+// THE CEILING ON EVERY OPERATION THE CALLER DID NOT BOUND ITSELF. A provider
+// that completes the handshake and then goes mute would otherwise wedge a
+// caller for ever; `runGit` and the derived operations carry no timeout of
+// their own.
 //
 // A liveness fence, not a performance budget: it has to sit above the slowest
 // legitimate operation cc issues so it can never turn a slow answer into a
-// wrong one. MEASURED: the slowest unbounded operation is a
-// `git worktree add` checking out a 100k-file repo, ~3.7 s; `git worktree
-// remove --force` and an `rm -rf` of the same tree are ~1.2 s and ~0.9 s, and
-// every other unbounded operation measured under half a second. 60 s is 16x
-// the worst of them.
+// wrong one. MEASURED: the slowest unbounded operation is a `git worktree add`
+// checking out a 100k-file repo, ~3.7 s.
 //
-// SIZE FENCES COVER SOME OF THEM, NOT ALL — the distinction matters, because
-// for the uncovered ones this ceiling is the ONLY bound. `readFile`/`writeFile`
-// are capped by MAX_FILE_BYTES, `runGit` by GIT_OUTPUT_LIMIT_BYTES, and the
-// session-root listing by its own fence; but `#derive` passes no
-// `maxBufferBytes` (nor `cap`/`headCapBytes`), and ExecOutputCollector fences
-// only when one is given (src/systems/execCollector.ts), so no §7 derivation is
-// output-fenced. `readDir` is the one whose output scales with its target — a
-// `find -maxdepth 1` over a directory with very many entries accumulates in
-// cc's own process, and only time stops it.
+// Size fences do not cover every operation: `readDir` has none, so for it this
+// ceiling is the only bound on what accumulates in cc's own process.
 //
-// NOT a clone: nothing reaches `exec` by that route — cloning is cc-level and
-// local, through `runGitLive`'s own CLONE_TIMEOUT_MS.
+// Where a slow transport or a large tree needs longer, raise
+// ORCH_OP_TIMEOUT_MS rather than editing this number (docs/environment.md).
 //
-// ORCH_OP_TIMEOUT_MS is the knob for the case those measurements do not cover:
-// a real transport's per-frame latency, a cold cache, a network filesystem, or
-// a tree large enough to push a checkout or an `rm -rf` past the bound. Raise
-// it there rather than editing this number.
-//
-// EXPORTED so a test can pin the value. `bindRemote` passes the field on as a
-// constructor argument rather than exposing it, and ViewOptions is not
-// exported, so nothing outside this class can read what a handle was built
-// with. Injectable so a test can assert the fence without waiting for it.
+// EXPORTED so a test can pin the value. Injectable so a test can assert the
+// fence without waiting for it.
 export const DEFAULT_OP_TIMEOUT_MS = Number(process.env.ORCH_OP_TIMEOUT_MS) || 60_000;
 
 export interface ProviderSystemOptions extends ConnectionOptions {
@@ -216,16 +187,12 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     if (this.#owns) this.#conn.dispose();
   }
 
-  // Ask the provider ONE question — do you serve this remote? — and accept only
-  // one answer as no.
-  //
-  // ENOREMOTE is the sole failure. EACCES, ENOENT, a non-zero exit and a
-  // timeout are all PASSES, because each of them is the provider answering
-  // ABOUT that remote, which is itself proof it serves it. That is what lets
-  // the probe be a fixed `true` at `/`: cc has no generic notion of a remote's
-  // root — that is emulation detail, not protocol — so there is no path every
-  // provider would accept, and `/` is chosen precisely because cc has no
-  // expectation about it.
+  // Ask the provider ONE question — do you serve this remote? — and, of the
+  // command's outcomes, only ENOREMOTE is a no. EACCES, ENOENT, a non-zero exit
+  // and a timeout are all PASSES, because each is the provider answering ABOUT
+  // that remote, which proves it serves it. So the probe is a fixed `true` at
+  // `/`: a remote's root is not part of the protocol, so there is no path every
+  // provider would accept, and cc has no expectation about `/`.
   async assertRemoteKnown(): Promise<void> {
     if (this.remoteId === null) return;
     const hs = await this.#conn.ensureUp();
@@ -247,15 +214,10 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   // What this target says about how much of its filesystem cc mirrors.
   //
-  // MEMOISED ON THE HANDSHAKE OBJECT — the same mechanism assertRemoteKnown
-  // uses, and for the same reason: object identity IS the connection
-  // generation, so this costs one round trip per connection and re-asks after a
-  // provider restart, when the answer really can have changed.
-  //
-  // DELIBERATELY NOT FOLDED INTO assertRemoteKnown, whose ENOREMOTE means the
-  // same thing. Both memoise on the same key, so the cost is two round trips
-  // per connection generation rather than per operation, and the two probes
-  // have different absent-behaviours: one refuses, this one shrugs.
+  // MEMOISED ON THE HANDSHAKE OBJECT, the connection generation
+  // (#probedAgainst), so a provider restart re-asks. DELIBERATELY NOT FOLDED
+  // INTO assertRemoteKnown: their absent-behaviours differ, one refuses and
+  // this one shrugs, at the cost of a second round trip per generation.
   async mirror(): Promise<MirrorAdvertisement> {
     const hs = await this.#conn.ensureUp();
     // THE GATE. A provider that never heard of this frame gets `false` from
@@ -286,20 +248,16 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   // ── Remote enumeration ─────────────────────────────────────────────
 
-  // The remoteIds the provider is configured to route to (§2.2), or `null`
-  // when it does not advertise `remoteListing` — and then the frame is NEVER
-  // SENT. Asked of the provider, not of a target, so it is sent on whatever
-  // handle it is called on and carries no `remoteId`.
+  // The remoteIds the provider is configured to route to
+  // (docs/systems-protocol.md §2.2), or `null` when it does not advertise
+  // `remoteListing` — and then the frame is NEVER SENT. Asked of the provider,
+  // not of a target, so it carries no `remoteId`.
   //
-  // Every failure REJECTS; none of them reads as `[]`. Unlike `mirror()`, an
-  // advertiser's EUNSUPPORTED is not caught: an absent advertisement has a safe
-  // default and a list has none, so a provider that broke its own
-  // advertisement is a failed enumeration, not one configured for nothing. The
-  // same goes for the backstop's ETIMEDOUT, a dead transport, and a list
-  // `readRemoteList` refuses.
+  // Every failure REJECTS; none reads as `[]`. Unlike `mirror()`, an
+  // advertiser's EUNSUPPORTED is not caught: a list has no safe default, so it
+  // is a failed enumeration, not a provider configured for nothing.
   //
-  // NOT MEMOISED: each answer is a snapshot of the provider's configuration,
-  // which can change without a restart.
+  // NOT MEMOISED: the provider's configuration can change without a restart.
   async listRemotes(): Promise<string[] | null> {
     const hs = await this.#conn.ensureUp();
     // THE GATE.
@@ -319,20 +277,17 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   // ── exec: the primitive ────────────────────────────────────────────
   //
-  // NEVER REJECTS, matching runGroupedCommand: every failure mode — a missing
-  // binary, a timeout, a dead provider — resolves to a result. Callers branch on
-  // `spawnError` / `timedOut` / `code`, and one of them throwing instead would
-  // be a behaviour difference between the two implementations of one primitive.
+  // NEVER REJECTS, matching runGroupedCommand: every failure resolves to a
+  // result, and callers branch on `spawnError` / `timedOut` / `code`.
   //
-  // THE RULE IS IN THIS MODULE'S HEADER. What it buys: cc's environment names
-  // paths on cc's machine, so sending it makes the target's own PATH, HOME and
-  // toolchain unreachable from the far side, and hands everything cc holds —
-  // a live session token among it — to every process the target runs.
+  // cc's own environment is never sent (the module header): it names paths on
+  // cc's machine, so sending it makes the target's own PATH, HOME and toolchain
+  // unreachable, and hands everything cc holds — a live session token among it
+  // — to every process the target runs.
   //
   // A BUFFER `stdin` OR AN `envOverlay` WRAPS THE COMMAND (src/systems/execWrap.ts),
   // here and not in #exec, so cc's own derivations and the redirected shell —
-  // which reach #exec directly — are never touched by it. Absent both, this is
-  // the plain path, byte-identical on the wire to before the options existed.
+  // which reach #exec directly — are never touched by it.
   async exec(spec: ExecSpec, opts: ExecOptions): Promise<ExecResult> {
     requireAbsolute('exec', 'cwd', opts.cwd);
     const overlay = opts.envOverlay && Object.keys(opts.envOverlay).length > 0 ? opts.envOverlay : undefined;
@@ -467,19 +422,14 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
         resolve(collector.result(code, { ...extra, durationMs: Date.now() - started }));
       };
 
-      // THE COMMAND'S OUTPUT IS OVER, on both streams, and that is the whole of
-      // what cc needs — the `exit` frame may never come at all, because a
-      // backgrounded job holds the command's stdout pipe open and a provider
-      // that reports exit at stream-close therefore never reports it.
+      // THE COMMAND'S OUTPUT IS OVER on both streams, which is all cc needs:
+      // the `exit` frame may never come (docs/systems-shell-framing.md).
       //
-      // `detach` and NOT `close`: the operation is finished, the background job
+      // `detach` and NOT `close`: the operation is finished, a background job
       // is not, and killing it here would diverge from what a local Bash call
-      // leaves behind. Without the frame the provider keeps the exec open with
-      // its own timer armed, and when that fires it reaps the survivor WHERE IT
-      // HAS GROUP REACH — measured: gone under
-      // `processGroupSignal`, alive without it. So the frame also closes a
-      // divergence between the two shipped capability configurations, rather
-      // than only sparing a job the timer would otherwise always have killed.
+      // leaves behind. Without the `detach` the provider keeps the exec open
+      // with its timer armed, and reaps the survivor when that fires where it
+      // has group reach.
       //
       // `code: 0` is not the command's code and is never read as one: the
       // caller that passes a marker reads the code out of its own sentinel.
@@ -504,20 +454,16 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
       // ARMED UNCONDITIONALLY. When the caller named a deadline the provider
       // owns it and this is only slack; when the caller named none, this is the
-      // whole bound, and without it a mute provider is an unbounded wait.
-      // Abandoning sends `close`, which is the provider's instruction to kill
-      // the command — so cc does not need to have sent a `timeoutMs` for the
-      // command to actually stop.
+      // whole bound. Abandoning sends `close`, which tells the provider to kill
+      // the command, so no `timeoutMs` need have been sent.
       //
-      // IT STAYS even though a redirected command now settles on its own
-      // sentinel: a command that produces NO sentinel at all — the shell died,
-      // the provider wedged — is a different failure mode, not a redundant
-      // guard.
+      // IT STAYS even though a redirected command settles on its own sentinel:
+      // a command that produces NO sentinel at all — the shell died, the
+      // provider wedged — is a different failure mode.
       //
-      // The bound is REPORTED, not just enforced: it is longer than the
-      // deadline the provider was given, so a caller that named the provider's
-      // deadline in its own message told the worker it had waited a time it had
-      // not.
+      // The bound is REPORTED as `abandonedAfterMs`, not just enforced: it can
+      // be longer than the deadline the provider was given, and a message
+      // naming that deadline would misstate how long cc waited.
       const abandonAfterMs = opts.timeoutMs === undefined
         ? this.#defaultOpTimeoutMs
         : opts.timeoutMs + EXEC_TIMEOUT_SLACK_MS;
@@ -718,22 +664,13 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   // ── openTerminal: the pty exec (§5) ───────────────────────────────
   //
   // THE ONE OPERATION THE BACKSTOP DOES NOT BOUND FOR LIFE. Only the OPEN is
-  // bounded — `exec` to `ptyStarted`, at the op ceiling. After that a terminal
-  // lives until its owner closes it, its program exits, or the connection dies.
+  // bounded, at the op ceiling; after that a terminal's life is its owner's.
   //
-  // CREDIT FLOW CONTROL keeps one flooding terminal from starving git on the
-  // same pipe: the provider holds at most PTY_WINDOW_BYTES unacked, and cc acks
-  // each chunk only once it has been handed to `onData` — never while paused.
-  // cc ENFORCES the window too, since it is what bounds `held`: a provider past
-  // it has its terminal closed and ended `failed` EPROTO.
-  //
-  // INPUT CREDIT is the same in the other direction: cc has at most
-  // PTY_INPUT_WINDOW_BYTES of `input` uncredited, the provider grants
-  // `inputAck` as the bytes are written into the terminal, and the rest of a
-  // write waits in `pendingInput` — so a program that stops reading stops cc
-  // sending, and `write` reports it. A grant past what cc sent is EPROTO, the
-  // same way. A provider that never grants freezes the keyboard and nothing
-  // else: cc never fails a terminal for missing credit.
+  // Both directions run on credit (docs/systems-protocol.md §5, pty exec and
+  // Input credit). cc acks output only once `onData` has had it, never while
+  // paused, and closes a terminal whose provider overruns the window, which is
+  // what bounds `held`. Input past cc's window waits in `pendingInput`, and cc
+  // never fails a terminal for missing credit.
   async openTerminal(spec: TerminalSpec, handlers: TerminalHandlers): Promise<Terminal> {
     validateTerminalSpec(spec);
     let hs: Handshake;
@@ -938,16 +875,11 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     }
     if (r.spawnError) {
       // A derived command that never started names its errno in the spawn
-      // message rather than in strerror() text.
-      // TRANSPORT FIRST, and never classified by text. `spawnError` carries the
-      // dying provider's stderr TAIL, so a provider that dies of — or merely
-      // logs — an errno would be read as the far side answering about the
-      // operation: `realpath` would raise ENOENT and adoptProject would assert
-      // TARGET_NOT_FOUND about a tree that was there all along, `mkdir` would
-      // raise EEXIST and createProject would report a path as taken on a system
-      // that is dead. The flag is set on this very result by the wire paths that
-      // know which of them produced the failure; only the id-addressed `error`
-      // frame — the far side genuinely answering — reaches the classifier.
+      // message rather than in strerror() text. TRANSPORT FIRST, and never
+      // classified by text: `spawnError` then carries the dying provider's
+      // stderr TAIL, so an errno it merely logs would read as the far side
+      // answering about the operation (a dead system's `mkdir` reporting a path
+      // as taken).
       if (r.transportFailure) {
         throw new SystemError('ETRANSPORT', `${what}: ${r.spawnError}`, { exitCode: r.code, stderr: r.stderr });
       }
@@ -1145,13 +1077,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     // `-f` REPLACES an existing entry; `-n` stops an existing
     // symlink-to-directory at `p` swallowing the new link inside it.
     //
-    // `-T` IS WHAT STOPS A REAL DIRECTORY DOING THE SAME, and it is a
-    // correctness fix rather than a hardening one: measured, `ln -sfn -- t d`
-    // on a real directory `d` exits 0 having created `d/t`. That is a SUCCESS
-    // REPORTED HAVING LANDED SOMEWHERE ELSE — through `systemSource.push` it
-    // returned 'ok' with the link at a path nobody asked for, which is the
-    // exact failure class this epic exists to close. `-T` refuses instead, as
-    // `LocalSystem.symlink`'s `fs.unlink` already did.
+    // `-T` IS WHAT STOPS A REAL DIRECTORY DOING THE SAME: without it,
+    // `ln -sfn -- t d` on a real directory `d` exits 0 having created `d/t`, a
+    // success reported for a link that landed somewhere else.
     const what = `symlink '${p}'`;
     const r = await this.#derive(what, ['ln', '-sfnT', '--', target, p]);
     if (r.code === 0) return;
@@ -1250,39 +1178,22 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
 // Has a COMPLETE, VALID closing sentinel line arrived on this stream?
 //
-// THE RULES ARE THE PARSER'S OWN, and it applies all three rather than a prefix
-// of them, because A SETTLE THE PARSER THEN REJECTS IS WORSE THAN NO SETTLE AT
-// ALL: `#runOneShot` would throw `ESHELLGONE` on a command that succeeded, which
-// reintroduces the settle-then-reject defect class at the very seam that
-// removes it.
-//   * the marker only counts at the START of a line — a command that echoes it
-//     mid-line is output, not a boundary;
-//   * only once that line has ENDED, because the tail decides what it is;
-//   * and only if that TAIL matches — `closingTailMatches`, the shared rule
-//     `parseFramedStderr` and `FramedStreamFilter` also call, over the same
-//     pattern constant `parseFramedStdout` reads for its capture groups, so the
-//     four readers of the rule cannot drift apart
-//     (src/systems/shellFraming.ts).
-// A line that fails the tail is a forgery, so scanning CONTINUES past it exactly
-// as the parser's own loop does; stopping there would hide a real frame arriving
-// behind it.
+// THE RULES ARE THE PARSER'S OWN, all of them, because A SETTLE THE PARSER THEN
+// REJECTS IS WORSE THAN NO SETTLE AT ALL: `#runOneShot` would throw
+// `ESHELLGONE` on a command that succeeded. The marker counts only at the START
+// of a line, only once that line has ENDED, and only if its TAIL passes
+// `closingTailMatches` (src/systems/shellFraming.ts, which names every reader
+// of that rule). A line that fails the tail is a forgery, and scanning
+// CONTINUES past it.
 //
 // The needle carries the leading newline the framing always injects, so the
 // buffer never has to remember whether it sits at a line start.
 //
-// MEMORY: bounded, but no longer by the needle alone — it holds a candidate
-// sentinel LINE while that line is still arriving, so the bound is the longest
-// MARKER-OPENED line rather than one needle. Everything before the live
-// candidate, and everything already ruled out, is dropped on every push, and
-// each byte is scanned once, so total output size does not enter it.
-//
-// THAT LINE IS ITSELF UNBOUNDED IN THE ABSTRACT, and what bounds it is the
-// caller's `maxBufferBytes` fence, not this class: past the fence the collector
-// stops feeding `onChunk` at all. Every redirected command carries one
-// (src/systems/toolRedirect.ts), and ExecOutputCollector is retaining the same
-// bytes beside it regardless — so this adds no exposure a caller did not already
-// have. A caller that passes a marker and NO fence is unbounded here for the
-// same reason it is unbounded there.
+// MEMORY: it holds at most the MARKER-OPENED line still arriving, or else less
+// than a needle. That line has no bound of its own: the caller's
+// `maxBufferBytes` fence is what bounds it, because past the fence the
+// collector stops feeding `onChunk`. A caller that passes a marker and NO fence
+// is unbounded here, as it is in ExecOutputCollector.
 class ClosingLineScan {
   readonly #needle: string;
   readonly #kind: 'out' | 'err';
@@ -1319,25 +1230,18 @@ class ClosingLineScan {
       // A forgery. Resume AT its terminating newline, NOT past it: this needle
       // begins with the newline, so a real frame whose only opener is the
       // forgery's terminator starts exactly there. Stepping over it loses that
-      // frame outright and the command settles at the abandon timer instead.
+      // frame, leaving the command to wait for an `exit` frame or the abandon
+      // timer.
       //
-      // WHERE THAT SHAPE COMES FROM, since it is not the common one: between two
-      // sentinels the FRAMING emitted, the newline is always doubled
-      // (`frameCommand` prefixes one to each), and `nl + 1` would do there — a
-      // mutation prover measured exactly that. It is a command's OWN output that
-      // glues, by ending with an unterminated line-start forgery, which then
-      // shares the single newline the framing injects before the real sentinel.
-      // Nonce-gated, so this is defence in depth on the footing
-      // src/systems/shellFraming.ts's out-of-scope note describes — and it is a
-      // property of `frameCommand`, in another file, which is what
+      // The shape comes from a command's OWN output ending in an unterminated
+      // line-start forgery, which then shares the single newline `frameCommand`
+      // injects before the real sentinel (between two framed sentinels the
+      // newline is doubled). That is a property of another file, which
       // tests/systems-shell-framing.test.mjs pins on both sides.
       //
       // THE PARSERS RESUME AT `nl + 1` AND ARE RIGHT TO: they search for the bare
-      // marker and test the preceding byte separately, so a shared newline costs
-      // them nothing. The difference is this needle, not a disagreement about the
-      // rule. Either index terminates — `nl >= at + needle.length > at >= from`,
-      // so `from` strictly increases — and they cost the same, so the one that
-      // handles both shapes is free.
+      // marker and test the preceding byte separately, so a shared newline
+      // costs them nothing.
       from = nl;
     }
   }
@@ -1425,16 +1329,10 @@ function parseFindFields(f: string[], what: string): SystemLstat {
   };
 }
 
-// THE `readDirs` DERIVATION. Records are NUL-terminated, and the two fields
-// that can hold any byte but NUL — the symlink target and the name — are each
-// a record of their own, so a tab or a newline in either is carried exactly
-// (where `readDir`'s line format must refuse them).
-//
-//   per entry      `%y\t%m\t%s\t%T@` NUL `%l` NUL `%f` NUL
-//   per request    `#r` · the path's own entry, if `find` could stat it ·
-//                  `#s<exit>` NUL `<stderr>` NUL · then, for a listed real
-//                  directory only, either `#o` (over the entry fence) or its
-//                  entries followed by `#l<exit>` NUL `<stderr>` NUL
+// THE `readDirs` DERIVATION. Its output format is in docs/systems-protocol.md
+// §7, "`readDirs`'s output". The symlink target and the name, which can hold
+// any byte but NUL, are each a record of their own, so a tab or a newline in
+// either is carried exactly.
 //
 // A marker can only stand where an entry's first record would, and that record
 // always opens with `find`'s kind letter, never `#`. `$1` is the `-printf`
@@ -1518,22 +1416,13 @@ export function parseReadDirs(stdout: string, reqs: readonly ReadDirsRequest[], 
 }
 
 // `find -printf '<FIND_FIELDS>\t%f\n'` output. A name or a symlink target
-// containing a TAB produces too many fields and one containing a NEWLINE
-// produces too few; either is an ERROR, never a silent skip, because a listing
-// that quietly drops an entry is indistinguishable from one that does not have
-// it.
+// holding a TAB or a NEWLINE is an ERROR, never a silent skip: a listing that
+// quietly drops an entry is indistinguishable from one that does not have it.
 //
-// TWO GUARDS, BECAUSE THE FIELD COUNT ALONE HAS A HOLE — and it is the worst
-// kind, a SILENT MIS-NAMING rather than a dropped entry. A name whose LAST
-// character is a newline emits `…\tname\n` followed by the record's own `\n`,
-// so the split yields a well-formed six-field line for `name` plus an EMPTY
-// element. Skipping empties turned a file called `"name\n"` into one called
-// `"name"` — colliding with a real sibling of that name, in exactly the class
-// the rule exists for.
-//
-// `find` terminates every record, so a clean listing splits to exactly ONE
-// trailing empty element and no other. An empty anywhere else is a name that
-// ended in a newline, which is what the second guard says.
+// THE FIELD COUNT ALONE HAS A HOLE: a name ENDING in a newline yields a
+// well-formed line for the name without it, plus an EMPTY line. Skipping
+// empties would mis-name the entry, colliding with a real sibling. `find`
+// terminates every record, so the only empty element allowed is the last.
 export function parseFindLines(stdout: string, dir: string): SystemDirent[] {
   const what = `readDir '${dir}'`;
   const out: SystemDirent[] = [];
