@@ -2177,9 +2177,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   // The process starts synchronously. The returned promise settles once the
-  // spawn-time store facts are durable or have failed — it never rejects, a
-  // failed write being logged by the store and re-asserted at the next turn end.
-  // launch() awaits it.
+  // spawn-time store facts are durable or have failed. It never rejects: the
+  // store logs a failed write, and only the persistent and conducted flags are
+  // re-asserted at the next turn end (_writeSessionMetadata). launch() awaits it.
   spawn({ resume }: { resume?: string } = {}): Promise<void> {
     if (this.proc) throw new Error('already running');
     // This method is synchronous, so neither a removal nor a restart's stop can
