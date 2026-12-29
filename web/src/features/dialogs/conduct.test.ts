@@ -69,6 +69,15 @@ describe('Conduct', () => {
       expect(await bodyFor(T.id)).toEqual(newConductorSpawnBody('code', T.id));
     });
 
+    it('a topic passed by the caller wins over the active scope', async () => {
+      // Invariant: an explicit topic is the one the spawn names, whatever the scope is.
+      setTopicsDoc({ topics: [T], members: {} });
+      setScope(T.id);
+      const calls = routeFetch({ 'POST /api/instances': () => ({ json: { id: 'i9', sessionId: 's9' } }) });
+      await startConducting('t_bbbb');
+      expect(calls.find((c) => c.method === 'POST')!.body).toEqual(newConductorSpawnBody('code', 't_bbbb'));
+    });
+
     it('on All or Other the body carries no topic', async () => {
       // Invariant: only a topic scope adds `topic`; All and Other spawn into Other with the unchanged body.
       expect(await bodyFor('all')).toEqual(newConductorSpawnBody('code'));
