@@ -1,14 +1,9 @@
 import type { Platform } from './platform/index.ts';
 
-// THE BASE ENVIRONMENT EVERY `claude` SUBPROCESS cc STARTS FROM.
-//
-// cc spawns the CLI from three places — a session (src/instances.ts), the
-// one-shot summariser (src/summarize.ts) and the shell-env probe
-// (src/claudeShellEnv.ts) — and every one of them begins `{ ...process.env }`,
-// copying the host environment wholesale (card 2026-0384). A variable the
-// operator happens to have exported therefore reaches the CLI unless something
-// removes it, and the three sites had three different ideas of which ones to
-// remove.
+// The base environment for every `claude` process cc starts, except a bare
+// `--version` probe, which inherits the host's. Build a CLI's env from
+// `cliEnvBase`, never from `process.env` directly: a variable in `STRIPPED` that
+// the operator happens to have exported would otherwise reach the CLI.
 
 // Host variables that must never reach a cc-spawned CLI.
 //
