@@ -25,50 +25,40 @@ export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const BINARY_SNIFF_BYTES = 8 * 1024;
 
 // The most `exclude` entries cc will accept in one mirror advertisement
-// (docs/systems-protocol.md §2.1). A FENCE WITH HEADROOM, not a performance
-// budget: containment is one `path.posix.relative` per entry per file op,
-// measured at 0.34 microseconds, so even a full list is ~22 microseconds
-// against a cross-machine round trip. Spec-fixed so a provider knows the bound
-// rather than discovering it as a refusal.
+// (docs/systems-protocol.md §2.1). A fence with headroom, not a performance
+// budget. Spec-fixed so a provider knows the bound rather than discovering it
+// as a refusal.
 export const MIRROR_EXCLUDE_MAX = 64;
 
 // The longest path cc will accept in a mirror advertisement. A fence on what cc
-// will HOLD AND REPEAT — the root is carried into the session-root manifest,
-// into every path the map composes, and verbatim into refusal prose a model
-// reads — not a claim about any filesystem's PATH_MAX, which it sits far above.
+// will HOLD AND REPEAT, including verbatim into refusal prose a model reads, not
+// a claim about any filesystem's PATH_MAX, which it sits far above.
 export const MIRROR_PATH_MAX = 4096;
 
-// A single NDJSON line longer than this is EPROTO. It is a framing fence, not a
-// payload budget: MAX_FILE_BYTES caps content, and one chunk frame is
-// CHUNK_BYTES * 4/3 plus a small envelope, so this leaves an order of magnitude
-// of headroom while still catching a provider that never emits a newline.
+// A single NDJSON line longer than this is EPROTO. It is a framing fence that
+// catches a provider that never emits a newline, not a payload budget:
+// MAX_FILE_BYTES caps content, and this sits far above one chunk frame.
 export const MAX_LINE_BYTES = 4 * 1024 * 1024;
 
 // The most raw stdout bytes a provider may have sent for one pty exec that cc
-// has not yet `ack`ed (§5, "pty exec"). Spec-fixed, like CHUNK_BYTES, so a
-// provider never has to guess it. It bounds how far one flooding terminal can
-// get ahead of git and every other operation on the SAME provider pipe: at most
-// this much per open terminal is ever queued in front of them.
+// has not yet `ack`ed (§5, "pty exec"). Spec-fixed, like CHUNK_BYTES. It bounds
+// what each flooding terminal can queue on the shared provider pipe ahead of
+// git and every other operation on it.
 export const PTY_WINDOW_BYTES = 4 * CHUNK_BYTES;
 
 // The other direction (§5, "Input credit"): the most raw `input` bytes cc may
 // have sent for one pty exec that the provider has not credited back with
-// `inputAck` — and a provider grants credit only for bytes WRITTEN INTO the
-// terminal, so a program that stops reading stops cc sending. Spec-fixed for
-// the same reason; it is what bounds the input a provider buffers per terminal.
+// `inputAck`. Spec-fixed; it bounds the input a provider buffers per terminal.
 export const PTY_INPUT_WINDOW_BYTES = 4 * CHUNK_BYTES;
 
-// The largest `cols` or `rows` a terminal may be opened or resized to. A fence
-// against a nonsense size, not a claim about any display: it sits far above a
-// real screen and below the u16 the helper's TIOCSWINSZ packs each dimension
-// into (src/systems/ptyHelper.py).
+// The largest `cols` or `rows` a terminal may be opened or resized to: a fence
+// against a nonsense size. It must fit the u16 that the helper's TIOCSWINSZ
+// packs each dimension into (src/systems/ptyHelper.py).
 export const PTY_DIM_MAX = 4096;
 
-// The most a caller may name a target with. DELIBERATELY NOT `isSlug`: a remote
-// id is a container name, a hostname or a VM id, and those legitimately carry
-// `_` and `.`. What is refused is what cannot survive being a wire field or
-// cannot be told apart from a mistake — nothing, whitespace, a control
-// character, or a length no real identifier has.
+// The longest name a caller may give a target. The remoteId rule
+// (`remoteIdDefect`) is DELIBERATELY NOT `isSlug`: a remote id is a container
+// name, a hostname or a VM id, and those legitimately carry `_` and `.`.
 export const REMOTE_ID_MAX = 128;
 
 // THE ONE remoteId RULE, shared by the Remote field (`validateRemoteId`,
@@ -85,10 +75,9 @@ export function remoteIdDefect(id: string): 'empty' | 'too-long' | 'invalid-char
 
 // ── Error taxonomy ───────────────────────────────────────────────────
 //
-// Split by LAYER, which is the only split that survives contact with a shell:
-// the first group are properties of the CHANNEL and are emitted as `error`
-// frames; the second are cc's INTERPRETATION of an exit code plus stderr text
-// from a derived command, and never appear on the wire.
+// Two groups (docs/systems-protocol.md §8): properties of the CHANNEL, and
+// filesystem errnos. An `error` frame may carry either, and cc also reads an
+// errno out of the stderr of a derived command that failed.
 export const PROTOCOL_ERROR_CODES = [
   'EPROTO',        // malformed frame, or a frame that violates the state machine
   'ETRANSPORT',    // the connection is gone (provider exited, pipe broke)
@@ -144,11 +133,10 @@ export class SystemError extends Error {
   }
 }
 
-// stderr text → code, for a DERIVED command (§4.6) that ran and exited
-// non-zero. Substring matching, deliberately: the prefix varies by tool and
-// even by implementation (`stat: cannot statx 'p':`, `bfs: error: p:`) but the
-// strerror() tail does not, and the derived commands run under LC_ALL=C so it
-// is not localised.
+// stderr text → code, for a DERIVED command that ran and exited non-zero.
+// Substring matching, deliberately: the prefix varies by tool and even by
+// implementation, but the strerror() tail does not, and the derived commands
+// run under LC_ALL=C so it is not localised.
 const STDERR_TABLE: ReadonlyArray<readonly [string, FsErrorCode]> = [
   ['No such file or directory', 'ENOENT'],
   ['Permission denied', 'EACCES'],
@@ -161,10 +149,10 @@ const STDERR_TABLE: ReadonlyArray<readonly [string, FsErrorCode]> = [
   // directory whose source copy still holds children the worker never
   // enumerated must fail the op instead of taking them with it.
   ['Directory not empty', 'ENOTEMPTY'],
-  // `readlink` of a path that is not a symlink. Named because a caller acts on
-  // it: answered `EUNKNOWN`, it could not tell "that is not a symlink" from
-  // "the box hiccuped". The errnos deliberately left unnamed are listed in
-  // docs/systems-protocol.md §8, "Named, and the known remainder".
+  // `readlink` of a path that is not a symlink, named so a caller can tell that
+  // from an unexplained failure (`EUNKNOWN`). The errnos deliberately left
+  // unnamed are listed in docs/systems-protocol.md §8, "Named, and the known
+  // remainder".
   ['Invalid argument', 'EINVAL'],
   // The two path-resolution errnos (path_resolution(7)) the rows above do not
   // already name, so every path a caller passes gets its real code.
@@ -189,9 +177,7 @@ export function execFailure(what: string, exitCode: number, stderr: string): Sys
 }
 
 // A spawn failure's message ('spawn /bin/sh ENOENT') carries its errno as a
-// TOKEN rather than as strerror() text, so it needs its own reader. Used where
-// a command that never started has to be reported as a named failure rather
-// than as an opaque one.
+// TOKEN rather than as strerror() text, so it needs its own reader.
 export function classifySpawnError(message: string): FsErrorCode {
   for (const code of FS_ERROR_CODES) {
     if (code !== 'EUNKNOWN' && new RegExp(`\\b${code}\\b`).test(message)) return code;
@@ -201,10 +187,8 @@ export function classifySpawnError(message: string): FsErrorCode {
 
 // ── Capabilities ─────────────────────────────────────────────────────
 //
-// Every one of them optional, and every one carrying a fallback cc implements
-// plus a test that runs it. A missing key is `false`; an unknown key is
-// ignored, which is the extension point that lets this list grow without a
-// protocol bump.
+// Every one of them is optional and carries a fallback cc implements plus a
+// test that runs it. A missing key is `false`; an unknown key is ignored.
 export interface Capabilities {
   // A `signal` frame with `processGroup:true` reaches the child's whole process
   // GROUP. Absent → the direct child only, and any result cc terminated carries
@@ -214,20 +198,18 @@ export interface Capabilities {
   // Absent → it serves exactly one, and a project naming a remote on it is
   // refused SYSTEM_NO_REMOTES with the field never sent.
   //
-  // A CAPABILITY RATHER THAN AN OPTIMISTICALLY-SENT FIELD, and this is the one
-  // place the difference is safety-critical: unknown keys are ignored by
-  // contract, so a provider that predates this would take a `remoteId` and
-  // answer from its own default target — a misroute reported as success, which
-  // is the worst failure available here.
+  // A CAPABILITY RATHER THAN AN OPTIMISTICALLY-SENT FIELD: unknown fields are
+  // ignored by contract, so a provider that predates this would take a
+  // `remoteId` and answer from its own default target — a misroute reported as
+  // success.
   remotes: boolean;
   // The provider answers `describeRemote` with the MIRROR ADVERTISEMENT for a
   // target — how much of its filesystem the union's remote tier is the image
   // of, and which prefixes cc must not carry (§2.1). Absent → cc never sends
-  // the frame, the session root is the project root's image exactly as before,
-  // and no path is excluded.
+  // the frame, the mirror root is the project path and no path is excluded.
   //
-  // On the handshake rather than in it because the descriptor there describes
-  // ONE target and a `remotes` provider has many, whose layouts differ.
+  // A per-target frame rather than a handshake field, because the targets of a
+  // `remotes` provider can have different layouts.
   remoteDescriptors: boolean;
   // The provider answers `listRemotes` with the `remoteId`s it is configured to
   // route to, reachable or not (§2.2). Absent → cc never sends the frame.
@@ -275,10 +257,9 @@ export function readCapabilities(v: unknown): Capabilities {
 // ── Frames ───────────────────────────────────────────────────────────
 
 export interface HelloClientFrame { type: 'hello'; protocol: number; client: string }
-// NO `system` DESCRIPTOR, because nothing reads one today, which is not a
-// decision that cc never will (docs/systems-protocol.md §2). A provider that
-// still sends a `system` object MUST connect unchanged: an unknown FIELD on a
-// known frame is ignored by contract.
+// NO `system` DESCRIPTOR: nothing reads one today (docs/systems-protocol.md §2).
+// A provider that still sends a `system` object MUST connect unchanged: an
+// unknown FIELD on a known frame is ignored by contract.
 export interface HelloProviderFrame {
   type: 'hello';
   protocol: number;
@@ -314,10 +295,9 @@ export interface ExecFrame {
   pty?: PtySpec;
 }
 // `envOverlay` is ADDED to the provider's own environment, then `TERM=term`
-// over both. A different name from `exec.env`, which REPLACES: cc cannot wrap a
-// login shell it does not know in `env(1)`, so the overlay has to ride the
-// frame. It reaches the PROGRAM only — never an interpreter, a client, a pty
-// helper or a wrapper the provider runs to host the terminal.
+// over both, unlike `exec.env`, which REPLACES. It reaches the PROGRAM only —
+// never an interpreter, a client, a pty helper or a wrapper the provider runs
+// to host the terminal.
 export interface PtySpec { cols: number; rows: number; term: string; envOverlay?: Record<string, string> }
 // The three follow-on frames of a pty exec. No `remoteId`: the id is bound.
 // `input` is bytes for the terminal, chunked at CHUNK_BYTES and sent only
@@ -328,15 +308,13 @@ export interface ResizeFrame { type: 'resize'; id: string; cols: number; rows: n
 export interface AckFrame { type: 'ack'; id: string; bytes: number }
 export interface SignalFrame { type: 'signal'; id: string; signal: string; processGroup: boolean }
 export interface CloseFrame { type: 'close'; id: string }
-// THE OTHER WAY AN `exec` ENDS, and the difference from `close` is the whole
-// point: `close` is abandon-and-kill-hard, `detach` is "the command is over,
-// stop reporting, kill nothing". EXEC-ONLY.
+// The other way an `exec` ends: `close` abandons it and kills hard, `detach`
+// means "the command is over, stop reporting, kill nothing". EXEC-ONLY.
 //
 // cc sends it when a redirected shell command settles on cc's OWN framing
-// sentinel, which is the exact end of the command's output. The command's exit
-// may never be reported at all — a `cmd &` job inherits its stdout pipe and
-// holds it open, so the provider's stream-close never fires — and killing at
-// that point would reap a background job that a LOCAL Bash call leaves running.
+// sentinel. The command's exit may never be reported (a `cmd &` job holds its
+// stdout pipe open), and killing then would reap a background job that a LOCAL
+// Bash call leaves running.
 export interface DetachFrame { type: 'detach'; id: string }
 export interface ReadFileFrame {
   type: 'readFile'; id: string; remoteId?: string; path: string; offset?: number; length?: number;
@@ -425,11 +403,10 @@ export type ProviderFrame =
 
 // §2.2's validity table, executable: what cc will believe of a `remoteList`.
 //
-// ALL OR NOTHING. Every entry is checked before anything is returned, and one
-// bad entry refuses the whole answer — a silently shortened list cannot be told
-// apart from a true one. The refusal is not EPROTO: the line framed, so the
-// connection stays up. Unknown fields, on the frame and on each entry, are
-// ignored.
+// ALL OR NOTHING: one bad entry refuses the whole answer, as a silently
+// shortened list cannot be told apart from a true one. The refusal is not
+// EPROTO: the line framed, so the connection stays up. Unknown fields, on the
+// frame and on each entry, are ignored.
 export function readRemoteList(
   f: { remotes?: unknown },
 ): { ok: true; remoteIds: string[] } | { ok: false; reason: string } {
@@ -544,13 +521,10 @@ export function decodeFrame(text: string): AnyFrame {
   }
   // A PAYLOAD IS PART OF THE FRAME, so a bad payload is a bad frame.
   //
-  // `Buffer.from(s, 'base64')` is lenient: it stops at the first character it
-  // cannot read and returns what it got. Decoding without this check turns a
-  // corrupted chunk into a SILENT PARTIAL ANSWER — a writeFile that reports
-  // success having dropped its tail, or a command whose stdout is quietly
-  // truncated with exit 0. That is the wrong-answer-over-named-refusal the
-  // taxonomy exists to prevent, so it is checked here, once, for both ends and
-  // both directions.
+  // `Buffer.from(s, 'base64')` is lenient and returns whatever it could read, so
+  // without this check a corrupted chunk becomes a SILENT PARTIAL ANSWER: a
+  // writeFile that reports success having dropped its tail, or stdout truncated
+  // with exit 0. Checked here, once, for both ends and both directions.
   if (PAYLOAD_FRAMES.has(o.type)) {
     if (typeof o.dataB64 !== 'string') {
       throw new SystemError('EPROTO', `'${o.type}' frame has no dataB64: ${clip(text)}`);
