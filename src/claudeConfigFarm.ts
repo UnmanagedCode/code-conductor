@@ -9,15 +9,13 @@
 // still comes from one place, reached through a link.
 //
 // WHY LINKS AND NOT COPIES: a copy drifts from its source the moment either
-// side is written, and keeping N copies current is a synchronisation problem
-// with no natural point to run at. A link has no such state.
+// side is written.
 //
 // A CRASH BETWEEN `symlink(tmp)` AND `rename` LEAKS THE TEMP LINK, and that is
 // known and accepted rather than collected: the prune below skips the temp name
 // by construction (or it would race a live rename), so a leaked one survives
 // every later refresh. It is inert — it points at a real entry in the host's
-// config dir, the CLI never looks for that name, and the tier table denies a
-// file tool naming it exactly as it denies the final link. No cleanup pass.
+// config dir, and the CLI never looks for that name.
 //
 // SAFE BECAUSE THE CLI RESOLVES LINKS BEFORE WRITING, measured against 2.1.263:
 // its single atomic-write helper either follows the link and writes the real
@@ -39,26 +37,16 @@ import { errCode } from '../shared/basics.ts';
 //                        mechanism exists to fix, so it is a real, private
 //                        directory per remote.
 //   `.credentials.json`— reached through `CLAUDE_SECURESTORAGE_CONFIG_DIR`
-//                        instead (see Instance.spawn), which pins credentials to
-//                        the real config dir without a link.
-//   `backups`          — where the CLI drops `.claude.json` backups, and it
-//                        holds nothing else: every entry is a
-//                        `.claude.json.backup.<ms>` or a
-//                        `.claude.json.corrupted.<ms>`, verified against a live
-//                        host's backups directory. It is the class below one
-//                        level down, so the class's harm reaches it. Shared,
-//                        its entries are told apart only by epoch-ms with no
-//                        provenance, and one config's churn evicts another's
-//                        last backup. Sharper, and measured against 2.1.263 as
-//                        the resolve-before-writing claim above is: the CLI's
-//                        missing-config recovery reads `<configDir>/backups/`
-//                        and offers a FOREIGN config for restore — on a first
-//                        spawn, a `cp` hint naming a config that is not this
-//                        remote's. Following it imports the host's cwd-keyed
-//                        `projects` map, the leak the class exclusion exists to
-//                        prevent. Not filed with the class because it is not a
-//                        member of it but a directory of them. Left for the CLI
-//                        to create.
+//                        instead (see `buildSpawnEnvironment`,
+//                        src/instances/spawnCommand.ts), which pins credentials
+//                        to the real config dir without a link.
+//   `backups`          — holds only `.claude.json` backups, so the harm of the
+//                        class below reaches it: the CLI's missing-config
+//                        recovery reads `<configDir>/backups/` and offers a
+//                        FOREIGN config for restore, cwd-keyed `projects` map
+//                        and all (measured against 2.1.263). Left for the CLI to
+//                        create. docs/features/projects.md says what else
+//                        sharing it breaks.
 const NEVER_LINKED = new Set(['projects', '.credentials.json', 'backups']);
 
 // THE GLOBAL-CONFIG CLASS, matched as a PATTERN rather than by name.
@@ -66,18 +54,16 @@ const NEVER_LINKED = new Set(['projects', '.credentials.json', 'backups']);
 // The CLI's own bundle treats `^\.claude(-[a-z-]+)?\.json(\.backup)?$` as one
 // class — `.claude.json` is merely the spelling a release build uses, and
 // `.config.json` is the same file under its legacy name (the bundle's own
-// `legacyPath`, which its resolver prefers when present). `.claude.json.lock`
-// and `.claude.json.tmp.<pid>` are the write dance's transient siblings.
+// `legacyPath`, which its resolver prefers when present).
 //
 // GUARDED AS A CLASS BECAUSE THE HARM IS THE CLASS'S, not one filename's:
 // every member is the CLI's global config, whose `projects` map is keyed by
 // ABSOLUTE CWD and carries `allowedTools`, `mcpServers` and
-// `hasTrustDialogAccepted`. Linking any one of them would re-create this card's
-// own defect on a second surface, leaking permission state between remotes —
-// and it would do so INVISIBLY, because the farm links whatever new top-level
-// entry it finds at the next spawn. Its lock path is also NOT realpath-resolved,
-// so N config dirs over one real file take N distinct locks: measured 8 of 15
-// concurrent writes lost, against 5 of 5 kept under one shared lock.
+// `hasTrustDialogAccepted`. Linking any one of them would leak permission state
+// between remotes — and it would do so INVISIBLY, because the farm links
+// whatever new top-level entry it finds at the next spawn. Its lock path is also
+// NOT realpath-resolved, so N config dirs over one real file take N distinct
+// locks and concurrent writes are lost.
 //
 // Left for the CLI to create, and deliberately NOT seeded: seeding is what
 // would reintroduce drift. Nothing reachable writes a non-`.claude.json` member
@@ -86,12 +72,11 @@ const NEVER_LINKED = new Set(['projects', '.credentials.json', 'backups']);
 const GLOBAL_CONFIG_RE = /^\.claude(-[a-z-]+)?\.json(\.backup)?$/;
 const LEGACY_GLOBAL_CONFIG = '.config.json';
 
-// THE SAME NAMES AS PREFIXES, because the write dance's siblings are not one
-// suffix. `<name>.lock` is a DIRECTORY that outlives the write it guards, and
-// `<name>.tmp.<pid>.<rand>` is the file being renamed over it — an anchored
-// match catches neither. Sharing a lock directory across remotes is the
-// divergent-lock problem from the other side: they would serialise against each
-// other while writing different files.
+// THE SAME NAMES AS PREFIXES, because an anchored match catches neither
+// `<name>.lock`, a DIRECTORY that outlives the write it guards, nor
+// `<name>.tmp.<pid>.<rand>`, the file being renamed over it. Sharing a lock
+// directory across remotes would serialise them against each other while they
+// write different files.
 //
 // `.config.json` needs this as much as `.claude.json` does: on a host that has
 // one it is the ACTIVE global config, because the CLI's resolver prefers it.

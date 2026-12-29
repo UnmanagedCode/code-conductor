@@ -9,9 +9,7 @@
 //   fail    → served from neither, because the provider excluded it
 //
 // Each entry also carries `toolAccess`, which is what the HOOK does with a file
-// tool aimed at it (`classifyForTool` below): the daemon's pins file and the
-// hook's deny table are ONE artifact, rendered and read from the same array, so
-// they cannot drift.
+// tool aimed at it (`classifyForTool` below).
 //
 // THE LOAD-BEARING INVARIANT: a host-pinned path keeps its EXACT spelling
 // inside the chroot. That is what lets spawnEnv's HOME and CLAUDE_CODE_TMPDIR,
@@ -33,48 +31,31 @@
 // because the DEFAULT `mirrorRoot` (= the project's own path) makes an unpinned
 // path `fail`, which the host answers anyway.
 //
-// UNDER AN ADVERTISED `mirrorRoot: '/'` EVERY SURVIVING ENTRY IS LOAD-BEARING,
-// AND FOR THE MARKED CALLER. `add('project', '/')` covers everything unpinned,
-// so `tier_of` can never return `T_FAIL` and an unpinned `/usr/lib/.../libc.so.6`
-// would be `project` tier — i.e. the REMOTE's libc, not the orchestrator's one
-// the chroot is built around. The pin is a longer prefix than `project /`,
-// which is the only thing keeping it host-served FOR THE MARKED CLI. (What is
-// NOT the reason: it is not that an UNMARKED caller loses anything here. An
-// unmarked caller resolves in `VIEW_HOST`, where every `project` pin is
-// struck — so it is served
-// the orchestrator's own copy at a wide root with or without these pins,
-// and at every other geometry identically. The pins are for the CLI.) Measured
-// by building the real table both ways.
+// UNDER AN ADVERTISED `mirrorRoot: '/'` EVERY ENTRY IN THESE ARRAYS IS
+// LOAD-BEARING, AND FOR THE MARKED CALLER. `add('project', '/')` covers
+// everything unpinned, so `tier_of` can never return `T_FAIL` and an unpinned
+// `/usr/lib/.../libc.so.6` would be `project` tier — i.e. the REMOTE's libc, not
+// the orchestrator's one the chroot is built around. The pin is a longer prefix
+// than `project /`, which is the only thing keeping it host-served FOR THE
+// MARKED CLI. An unmarked caller resolves in `VIEW_HOST`, where every `project`
+// pin is struck, so it is served the orchestrator's own copy with or without
+// these pins, at every geometry. The pins are for the CLI.
 //
-// The split, from the measured pre-mark window plus `ldd`. `bootstrap.sh` fires
-// NO marking event, so the whole bootstrap chain runs unmarked and the window
-// is the chain in full:
-//   RETIRED  `sh`, `dash` AND `setpriv`, and `libcap-ng.so.0` — setpriv's
-//     alone. Each is read exclusively by an UNMARKED caller — the chroot'd
-//     shell, `setpriv`, and the backend launch command `setpriv` execs — and an
-//     unmarked caller resolves in VIEW_HOST at every geometry, so none of it is
-//     load-bearing under a wide `mirrorRoot` either.
-//   LOAD-BEARING  everything else, and each for a measured reason — `bash`
-//     (`shellPins`), because the MARKED CLI checks that a shell exists before it
-//     runs any Bash call and refuses every one when it finds none; `binaryPins`
-//     of the CLI launcher, INCLUDING its realpath and the ancestors of that
-//     realpath, because the mark fires at the launcher's own lookup and the
-//     symlink target's chain is walked marked (`R16`); `ld-linux` and `libc`;
-//     node's own NEEDED set and glibc's dlopen closure; `/etc/ld.so.cache` and
-//     `/etc/passwd`/`/etc/group` for the CLI's own identity lookups; `/etc/hosts`
-//     and the TLS trust for its DNS and TLS. `/etc/ld.so.preload` and
-//     `/etc/claude-code` are pinned on the HAZARD rather than on a measurement —
-//     a remote-supplied one would preload a remote object into a host binary, or
-//     inject settings into the CLI — and that stays an inference, said so here.
+// `bootstrap.sh` fires NO marking event, so the whole bootstrap chain runs
+// unmarked (`R13w`). That is why `sh`, `dash`, `setpriv` and `libcap-ng.so.0`
+// (setpriv's alone) are NOT pinned: only unmarked callers read them — the
+// chroot'd shell, `setpriv`, and the backend launch command `setpriv` execs.
+// Each array or helper below gives the reason for its pins; `/etc/passwd` and
+// `/etc/group` are there for the CLI's own identity lookups, not `setpriv`'s.
 //
-// A THIRD CLASS, OUTSIDE THESE ARRAYS AND LOAD-BEARING FOR THE RULING:
-// the whole-`$HOME` pin, the whole-`projectsRoot` pin and the `sessionTmpDir`
-// localRoot are JOINTLY what keep the cross-mark handoff class empty — the
-// CLI's shell snapshot (marked CLI writes, unmarked per-call shell reads at
-// exec), its cwd breadcrumb and its `<tmpdir>/<encoded-cwd>/<sid>/tasks/` all
-// sit inside them. Narrowing any of the three reopens one-path-two-answers for
-// a CLI-internal file. `$HOME` has two reasons not to narrow now: that, and the
-// EXDEV rename its own comment below records.
+// A THIRD CLASS, OUTSIDE THESE ARRAYS AND LOAD-BEARING: the whole-`$HOME` pin,
+// the whole-`projectsRoot` pin and the `sessionTmpDir` localRoot JOINTLY keep
+// the cross-mark handoff class empty — the CLI's shell snapshot (marked CLI
+// writes, unmarked per-call shell reads at exec), its cwd breadcrumb and its
+// `<tmpdir>/<encoded-cwd>/<sid>/tasks/` all sit inside them. Narrowing any of
+// the three reopens one-path-two-answers for a CLI-internal file. `$HOME` has a
+// second reason not to narrow: the EXDEV rename recorded where `buildTierTable`
+// pins it.
 
 import path from 'node:path';
 import { realpathSync, accessSync, constants as fsc } from 'node:fs';
@@ -104,11 +85,11 @@ export interface TierEntry {
 // listed: `access` is the whole reason this is not a bare string. Every one of
 // these is host-pinned for the daemon either way — a local root the daemon
 // served from the remote would answer about the wrong machine — so the bit says
-// only whether a file TOOL may name it. THE ALLOW SET IS THIS ARRAY AND NOTHING
-// ELSE, with ONE exception that cannot be declared here: `SessionRedirect` lets
-// `Read` (only) reach the session's own `tool-results/` dirs under its config
-// dir's deny. Those are keyed by backing id, which is minted at launch and
-// rotates on /clear, renew and prune, while this table is built once at create — see
+// only whether a file TOOL may name it. One allowed path cannot be declared
+// here: `SessionRedirect` lets `Read` (only) reach the session's own
+// `tool-results/` dirs under its config dir's deny. Those are keyed by backing
+// id, which is minted at launch and rotates on /clear, renew and prune, while
+// this table is built once at create — see
 // `SessionRedirectOptions.ownToolResultDirs`.
 export interface LocalRoot {
   prefix: string;
@@ -168,16 +149,9 @@ const LOADER_OBJECTS = [
   '/usr/lib/x86_64-linux-gnu/libnss_files.so.2',
   '/usr/lib/x86_64-linux-gnu/libnss_systemd.so.2',
   '/usr/lib/x86_64-linux-gnu/gconv',
-  // DERIVED FROM THE EVENT LOG, not from a brief. Under the instrument's host
-  // fallback these were served whether pinned or not, so nothing named them
-  // until the `fail` tier made an unpinned NEEDED object -ENOENT:
-  //
-  //     /usr/local/bin/node: error while loading shared libraries:
-  //     libstdc++.so.6: cannot open shared object file
-  //
-  // `libstdc++` and `libgcc_s` are node's own NEEDED set — a layer the CLI's
-  // own loader closure does not cover, because it is reached only when node
-  // itself is loaded inside the union. `libcap.so.2` is libsystemd's, reached through the
+  // `libstdc++` and `libgcc_s` are node's own NEEDED set, which the CLI's own
+  // loader closure does not cover: it is reached only when node itself is loaded
+  // inside the union. `libcap.so.2` is libsystemd's, reached through the
   // `libnss_systemd` dlopen closure already pinned above.
   '/usr/lib/x86_64-linux-gnu/libstdc++.so.6',
   '/usr/lib/x86_64-linux-gnu/libgcc_s.so.1',
@@ -188,27 +162,14 @@ const LOADER_OBJECTS = [
 // leaf rather than to the loader list alone. The tier table matches path
 // STRINGS, and the union's open follows a symlink to a path that has its own
 // tier — so pinning a link while its target stays unpinned is a `fail`-tier
-// -ENOENT at the second hop.
+// -ENOENT at the second hop. The measured case is `libcap-ng.so.0` pinned
+// without its target `libcap-ng.so.0.0.0`; neither is in these arrays, because
+// `setpriv` runs unmarked.
 //
-// The loader list is where it was measured, on a pin THIS FILE DOES NOT CARRY:
-// `setpriv`'s `libcap-ng.so.0`, which runs unmarked and is in neither array
-// here. Pinning that link while its target `libcap-ng.so.0.0.0` stayed unpinned
-// is what the refusal log named on the first fail-closed launch —
-//
-//     /usr/bin/setpriv: error while loading shared libraries: libcap-ng.so.0:
-//     cannot open shared object file: No such file or directory
-//
-// — and it was invisible under the instrument's host fallback, which served the
-// target whether it was pinned or not. THE MEASUREMENT IS WHAT THE DERIVATION
-// RESTS ON, not a live entry: the hazard belongs to every pinned leaf, which is
-// why `realpathsOf` runs over the arrays rather than over one of them.
-//
-// `ETC_PINS` carries the same hazard UNMEASURED HERE: nothing in it is a
-// symlink on this host, but `/etc/resolv.conf` is one to
-// `/run/systemd/resolve/stub-resolv.conf` on any systemd-resolved host, and
-// `/run` is pinned by nothing. Derived rather than waited for, because the
-// symptom is name resolution failing inside the chroot on a machine nobody has
-// run this on yet.
+// `ETC_PINS` carries the same hazard, not measured: `/etc/resolv.conf` is a
+// symlink to `/run/systemd/resolve/stub-resolv.conf` on any systemd-resolved
+// host, and `/run` is pinned by nothing, so without the derived target name
+// resolution would fail inside the chroot.
 function realpathsOf(paths: readonly string[]): string[] {
   return paths.flatMap((p) => {
     try { const r = realpathSync(p); return r === p ? [] : [r]; }
@@ -227,34 +188,28 @@ const LOADER_PINS = [...new Set([...LOADER_OBJECTS, ...realpathsOf(LOADER_OBJECT
 
 // THERE IS NO BOOTSTRAP-CHAIN ARRAY, AND NO `/usr/bin` ENTRY. The interpreter
 // chain `bootstrap.sh`'s last step execs inside the union — `/bin/sh` and
-// `setpriv` — resolves UNMARKED at every geometry, and `VIEW_HOST` serves the
-// orchestrator's own bytes there with or without a pin (`R13w`; the header
-// block's split). `bash` is pinned for another caller, the marked CLI, and as
-// files (`shellPins`).
+// `setpriv` — runs unmarked at every geometry and is served the orchestrator's
+// own bytes with or without a pin (the header block above). `bash` is pinned for
+// another caller, the marked CLI, and as files (`shellPins`).
 //
 // `/usr/bin` IS DERIVED, never an entry: `installPins(dir, dir)` returns the
 // directory itself whenever a pinned binary there is not a symlink, so on a
 // host where node is `/usr/bin/node` it still arrives through
-// `binaryPins(execPath)` below. Nothing names it, so nothing can delete it by
-// name.
+// `binaryPins(execPath)` below.
 
 export interface TierTableInput {
   // The host-local prefixes a redirected session may legitimately reach, each
-  // DECLARING whether a file tool may name it. One array, one construction site
-  // (src/instances.ts), two consumers — the daemon's host pins and the hook's
-  // ALLOW set — so the paths the daemon serves from the host and the paths a
-  // tool may name cannot disagree.
+  // DECLARING whether a file tool may name it. One array, one construction site,
+  // two consumers — the daemon's host pins and the hook's ALLOW set — so the
+  // paths the daemon serves from the host and the paths a tool may name cannot
+  // disagree.
   localRoots: readonly LocalRoot[];
   // The resolved `claude` command (RealClaudeLauncher's, i.e. resolveClaudeBin's
   // `command`) and node's own binary.
   //
   // `process.execPath` and the repo are host-pinned because the redirected Bash
   // tool is rewritten to `node <repo>/src/systems/bashForwarder.ts …` — a REAL
-  // subprocess, which must run host bytes. The pin is what makes them REACHABLE
-  // at all: under `mirrorRoot: "/"` both paths fall inside the remote tier's
-  // boundary, and `T_PROJECT` has no host fallback by design, so an unpinned
-  // caller there gets the remote's copy or -ENOENT (`policy_project_route`,
-  // policy.h).
+  // subprocess, which must run host bytes.
   claudeCommand: string;
   execPath: string;
   // cc's own bash, resolved — the shell the CLI starts the Bash forwarder with.
@@ -311,35 +266,21 @@ function ancestorsOf(dir: string): string[] {
 // clears the floor; otherwise the REALPATH's ancestor chain, floored the same
 // way — so `/usr` and `/` are still never emitted.
 //
-// WHY THE FALLBACK IS THE REALPATH'S SIDE ONLY, and this is the half a reader
-// would otherwise "fix" back to symmetry. The mark fires at the daemon's
-// resolution of the COMMAND spelling. To reach that spelling the VFS must first
-// walk the command's own ancestors, so they are resolved BEFORE the marking
-// event, by an unmarked caller — and `VIEW_HOST` serves those from the
-// orchestrator with or without a pin. Everything the VFS walks AFTER — the
-// readlink, the realpath, and that realpath's ancestor chain — is resolved by
-// an already-marked thread group, which has no host fallback. Real gate `R16`
-// measures both halves: its `firstMarked` index is > 0, the first `mark=1` row
-// names the link, and the realpath appears in the marked set strictly after it.
-// Pinning the command side would be pinning paths no marked caller ever names.
+// THE FALLBACK IS THE REALPATH'S SIDE ONLY. The mark fires at the daemon's
+// resolution of the COMMAND spelling, so the command's own ancestors are walked
+// BEFORE the marking event, by an unmarked caller, and `VIEW_HOST` serves those
+// from the orchestrator with or without a pin. Everything the VFS walks AFTER —
+// the readlink, the realpath, and that realpath's ancestor chain — is resolved
+// by an already-marked thread group, which has no host fallback. Real gate `R16`
+// measures both halves.
 //
-// WHY THE CHAIN IS DECLARED AT THE FLOOR rather than at the first
-// install-specific component, so the depth is not re-opened:
-//   1. Host pins are prefix-inheriting, so `/usr/lib` SUBSUMES
-//      `/usr/lib/node_modules` and everything under it. The floor is not a
-//      wider class of grant — it is the same grant, one level up.
-//   2. The remote's layout decides neither depth. Under a wide `mirrorRoot`
-//      the ancestors above a host pin are `project` tier, and where the remote
-//      lacks one the daemon serves the synthetic node instead
-//      (`policy_pin_ancestor`, policy.h) — so a minimal remote image missing
-//      the install-specific component (`/usr/lib` vs `/usr/lib64` vs
-//      `/usr/share` vs `/usr/lib/<triplet>` vary by distro) does not stop the
-//      marked walk at either depth.
-//   3. It adds one rule, not two: the floor, applied to the chain instead of to
-//      a single common ancestor.
-//   4. The cost is near-nil. A host pin refuses a worker's file tools on that
-//      subtree under `mirrorRoot: '/'` — but `/usr/lib` is never inside a
-//      project tree, so no worker legitimately edits through the union there.
+// THE CHAIN STARTS AT THE FLOOR, not at the first install-specific component.
+// Host pins are prefix-inheriting, so `/usr/lib` SUBSUMES
+// `/usr/lib/node_modules`: the same grant, one level up. The remote's layout
+// does not decide the depth, because where it lacks an ancestor of a host pin
+// the daemon serves a synthetic node (`policy_pin_ancestor`, policy.h). A host
+// pin does refuse a worker's file tools on that subtree under
+// `mirrorRoot: '/'`, but `/usr/lib` is never inside a project tree.
 export function installPins(cmdDir: string, realDir: string): string[] {
   const as = cmdDir.split('/'), bs = realDir.split('/');
   const common: string[] = [];
@@ -351,16 +292,14 @@ export function installPins(cmdDir: string, realDir: string): string[] {
   return ancestorsOf(realDir);
 }
 
-// A BARE COMMAND NAME RESOLVED AGAINST CC'S OWN PATH, the way the bootstrap's
-// final `setpriv` resolves it INSIDE the chroot — `wrap.ts` puts cc's PATH in
-// the worker environment file and the bootstrap sources it immediately before
-// that exec, so the two lookups see the same list.
+// A BARE COMMAND NAME RESOLVED AGAINST CC'S OWN PATH. For the CLI it must give
+// the path that is looked up INSIDE the chroot, by the bootstrap's final
+// `setpriv` or by a backend's launcher: it is also the mark path, so on a
+// mismatch the CLI runs unmarked and reads the orchestrator's files. The worker
+// environment's PATH is cc's unless a backend's env pairs set it.
 //
-// IT STOPPED BEING OPTIONAL WHEN `T_FAIL` REACHED ENUM INDEX 0. Under the
-// instrument's remote-first-with-host-fallback default an unpinned launcher
-// still ran, from the host, so a bare `claude` costing no pin was invisible.
-// Fail-closed, an unpinned launcher is `-ENOENT` and the CLI cannot exec at
-// all — and `resolveClaudeBin()` returns a bare `claude` by default.
+// An unpinned launcher is `-ENOENT` at the `fail` tier and the CLI cannot exec
+// at all, and `resolveClaudeBin()` returns a bare `claude` by default.
 //
 // '' when nothing on PATH matches: an unresolvable launcher is the caller's
 // refusal to make, not this module's.
@@ -417,26 +356,14 @@ function shellPins(bin: string): string[] {
 
 // ── FROM A LOGGED DENIAL TO A PIN ENTRY ─────────────────────────────────────
 //
-// THE OWNER'S MECHANISM, NOT A FALLBACK: "I want one method that works. I'm
-// fine with a list plus a logging system, allowing the user (or a Claude
-// session) to update the list." The daemon's event log names the path; this
-// says which of the two arrays in THIS file to put it in and in which
-// spelling. No runtime derivation, ever — the suggestion is text a human or a
-// session applies.
+// The pin list is maintained by hand: the daemon's event log names the path, and
+// `suggestPin` says which of the two arrays in THIS file to put it in and in
+// which spelling. No runtime derivation, ever — the suggestion is text a human
+// or a session applies. It lives here because this file owns the arrays, and a
+// copy anywhere else would be a second source of truth for that mapping.
 //
-// IT LIVES HERE BECAUSE THIS FILE OWNS THE ARRAYS. A copy anywhere else would
-// be a second source of truth for a mapping whose whole value is naming the
-// real one.
-//
-// THE FOUR-STEP UPDATE PATH, which the emitted line states so nobody has to
-// know it: (1) the arrays are `LOADER_OBJECTS` and `ETC_PINS` in this file, and
-// there is no second copy in cc; (2) add the `entry` to the `list`; (3)
-// `buildTierTable` runs per spawn and `renderPinsFile` writes
-// `<rundir>/pins.txt`, which the daemon parses at mount — so the change takes
-// effect on the NEXT SPAWN AFTER AN ORCHESTRATOR RESTART, because cc holds this
-// module in memory; (4) `npm test` re-runs the tier-table tests, which pin both
-// spellings, the realpath closure, the install-prefix derivation and the
-// realpath ancestor chain `installPins` falls back to.
+// The update steps: docs/components/fuse-daemon.md, "From a logged row to a pin
+// entry, in four steps".
 export interface PinSuggestion {
   list: 'LOADER_OBJECTS' | 'ETC_PINS' | null;
   // The exact string to add to `list`, which is NOT always the path the daemon
@@ -574,14 +501,13 @@ export function renderPinsFile(entries: readonly TierEntry[]): string {
 // ── THE HOOK'S HALF OF THE ONE ARTIFACT ─────────────────────────────────────
 //
 // `classifyForTool` is what a PreToolUse hook asks about a file tool's path,
-// and it reads THE SAME `TierEntry[]` the pins file was rendered from — that
-// identity is criterion 15's mechanism, and there is no second table to keep in
-// step.
+// and it reads THE SAME `TierEntry[]` the pins file was rendered from, so there
+// is no second table to keep in step.
 //
-// IT NEVER TOUCHES THE FILESYSTEM, and that is structural rather than a habit:
-// criterion 11 forbids deciding by probing the mirror. A project path the
-// mirror has not materialised yet is ALLOWED — the union materialises it when
-// the CLI opens it, so a probe would deny exactly the first read of every file.
+// IT NEVER TOUCHES THE FILESYSTEM: it must not decide by probing the mirror. A
+// project path the mirror has not materialised yet is ALLOWED — the union
+// materialises it when the CLI opens it, so a probe would deny exactly the first
+// read of every file.
 
 // The session facts a refusal has to name. `exclude` is the ADVERTISEMENT's
 // list, which is what the excluded refusal quotes: the table says a deny
@@ -645,16 +571,13 @@ export function classifyForTool(
   }
 }
 
-// ── the three refusals `excludedRefusal` (src/systems/mirror.ts) does not cover
+// ── the refusals `excludedRefusal` (src/systems/mirror.ts) does not cover
 //
-// All four keep ITS anti-ENOENT discipline — cc named as the actor, the act
+// All keep ITS anti-ENOENT discipline — cc named as the actor, the act
 // named as a refusal, the PREFIX named so the model generalises, and an explicit
 // "this is not the file being absent" — because the failure mode is the same one
 // in every class: a model that reads a refusal as file-not-found concludes the
 // file is absent instead of using the channel that works.
-//
-// WHERE THEY DIVERGE IS WHETHER THERE **IS** SUCH A CHANNEL, and that is the
-// whole reason there are four wordings rather than one.
 
 // OUTSIDE THE REMOTE TIER'S BOUNDARY. Bash execs on the system and reaches this
 // path, so the channel exists and is named.
@@ -684,23 +607,20 @@ function bindMountRefusal(p: string, entry: TierEntry, systemId: string): string
     + `the same question about the right kernel: read it with \`cat\` there instead.`;
 }
 
-// A HOST PIN, and the session's own hidden scaffolding with it. Like the other
-// three, it names Bash — and unlike them it has to say WHICH MACHINE Bash
-// answers from, because here the same path exists on both.
+// A HOST PIN, and the session's own hidden scaffolding with it.
 //
 // WHY IT NAMES BASH AT ALL. A dead-end wording buys no concealment: the worker
 // can `ls ~/` through Bash and reach the system's home directory whether this
-// sentence mentions it or not. What the dead end actually cost was the worker's
-// next move — it left the agent stuck without preventing anything.
+// sentence mentions it or not. A dead end only leaves the agent stuck.
 //
 // WHY THE REMOTE QUALIFIER IS LOAD-BEARING AND NOT DECORATION. A path pinned
-// here is pinned because the ORCHESTRATOR needs it: `~/.claude`, the cc
-// checkout, `/etc/nsswitch.conf`. Bash execs on the SYSTEM, so `cat` there
-// resolves the same string against the system's own filesystem and answers with
-// a different file. For an OS path that is exactly right — a question about the
-// system's name resolution wants the system's `/etc/hosts`. For a cc-shaped
-// path it is a real file that is not cc's, and an unqualified "use Bash" would
-// have the agent read it as authoritative. Saying which machine answers is what
+// here is pinned because the ORCHESTRATOR needs it: the cc checkout,
+// `/etc/nsswitch.conf`. Bash execs on the SYSTEM, so `cat` there resolves the
+// same string against the system's own filesystem and answers with a different
+// file. For an OS path that is exactly right — a question about the system's
+// name resolution wants the system's `/etc/hosts`. For a cc-shaped path it is a
+// real file that is not cc's, and an unqualified "use Bash" would have the agent
+// read it as authoritative. Saying which machine answers is what
 // keeps the same sentence true in both cases.
 function hostPinnedRefusal(p: string, entry: TierEntry, systemId: string): string {
   return `cc will not bridge '${p}' to this session: '${entry.prefix}' is pinned to the `
