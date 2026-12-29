@@ -187,12 +187,11 @@ export class OverageResumeController {
   }
 
   // Arm a per-session overage auto-resume DEADLINE. Called from the status
-  // handler on the idle transition after a `stop-resume` soft-interrupt. Fires a
-  // usage-VERIFIED resume once due (the sweep polls usage and only resumes when the
-  // account is confirmed under the overage bar). A missing/past resetsAt is NOT a
-  // dead-end anymore: it schedules the first usage-check at `now + recheck` instead
-  // of giving up — the verify decides whether to resume. `auto_resume_skipped`
-  // comes from run() only for the "process gone" case.
+  // handler on the idle transition after a `stop-resume` soft-interrupt. A
+  // missing/past resetsAt is NOT a dead-end anymore: it schedules the first
+  // usage-check at `now + recheck` instead of giving up — the verify decides
+  // whether to resume. `auto_resume_skipped` comes from run() only for the
+  // "process gone" case.
   arm(inst: InstanceLike): void {
     // Slack past the reported reset time before the FIRST check. Overridable via env
     // (a test seam — lets integration tests fire the resume promptly).
