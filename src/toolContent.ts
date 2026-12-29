@@ -1,14 +1,12 @@
 // MCP tool result shaping. In TEXT format (the agent view) the MCP server
-// wraps every handler return into the JSON-RPC tools/call `content[]` array as
-// below; the JSON format reads a handler's data instead (`dualResult`,
-// docs/mcp-applications.md). Most tools return a plain object that
-// becomes a single compact-JSON block. The read tools whose whole answer is a
-// rendering instead return a `textResult(text)` — one plain-text block, no JSON
-// at all (see its comment below). Tools that carry a large text body (file
-// contents, a unified diff, assistant prose) instead return a
-// `textPayload(meta, bodies)` so the server can emit a compact-JSON metadata
-// block PLUS one raw, UNESCAPED text block per body — far cheaper and more
-// legible for the consuming LLM than escaping the body into a JSON string.
+// wraps every handler return into the JSON-RPC tools/call `content[]` array;
+// the JSON format reads a handler's data instead (`dualResult`,
+// docs/mcp-applications.md). In TEXT format most tools return a plain object,
+// which becomes a single compact-JSON block. A read tool whose whole answer is
+// a rendering returns `textResult(text)`. A tool carrying a large text body
+// (file contents, a unified diff, assistant prose) returns
+// `textPayload(meta, bodies)`, so the LLM reads each body raw instead of
+// escaped into a JSON string.
 
 export type McpFormat = 'json' | 'text';
 

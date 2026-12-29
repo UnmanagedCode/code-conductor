@@ -137,17 +137,13 @@ Critical word-count rule: the word budget counts CONTENT words only — the actu
 Provide the summary only, no preamble:`;
 }
 
-// Names the session's CURRENT end goal, not a recap. Prefixed with the
-// project the session concerns, e.g. "code-conductor: Add cost readout to
-// the summary dialog". The project name comes from the CONVERSATION, not the
-// filesystem: a conductor session's own cwd is the orchestrator's hidden
-// `.conduct` project, but the session is almost always orchestrating some
-// OTHER project named in the transcript (paths it touches, workers it spawns
-// into, repos it discusses) — cwd-derived resolution would just be wrong for
-// exactly the sessions this feature matters most for. `projectHint`, when
-// given (see projectNameHint), is passed as a fallback the model may use
-// only when the conversation itself is ambiguous — it never overrides what
-// the conversation says.
+// The title's project name comes from the CONVERSATION, not the filesystem: a
+// conductor session's own cwd is the orchestrator's hidden `.conduct` project,
+// but the session is almost always orchestrating some OTHER project named in
+// the transcript, so a cwd-derived name would be wrong for exactly those
+// sessions.
+// `projectHint` (see projectNameHint) is only a fallback for an ambiguous
+// conversation and never overrides what the conversation says.
 function titleTask(projectHint: string | null): string {
   return `Name the CURRENT end goal of the Claude Code session in the conversation.
 

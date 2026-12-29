@@ -1,13 +1,6 @@
-// Identifier shapes shared across the tree.
-//
-// These were previously re-declared per module with three different enforcement
-// styles (throw a 400, push onto an `errors[]`, return null), and the rules had
-// to be kept in sync by hand. The RULE lives here; the REFUSAL stays at the call
-// site, because each surface refuses differently on purpose:
-//   - fragmentCatalog / appSettings throw a 400 (REST mutation endpoints)
-//   - plugins/manifest accumulates into `errors[]` (a manifest reports every
-//     problem at once, then the plugin is marked invalid)
-//   - routes throws a 400, projects returns null (a lookup, not a mutation)
+// Identifier shapes shared across the tree. The RULE lives here; the REFUSAL
+// stays at the call site, because each surface refuses differently on purpose
+// (docs/components/store.md → `src/identifiers.ts`).
 
 // Lowercase kebab identifier: a convention/rule slug, a plugin id, a plugin
 // convention/role slug, a backend registry id. Deliberately NOT the custom-role

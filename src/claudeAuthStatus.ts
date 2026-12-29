@@ -1,11 +1,9 @@
 // The orchestrator CLI's sign-in state, as `claude auth status --json` reports
-// it. The CLI is the only authority: its credential layout is private (a token
-// file plus an `oauthAccount` record in the global config on Linux, the Keychain
-// on macOS), so cc never reads those files to answer this.
+// it. The CLI's credential layout is private, so cc never reads its
+// credential files to answer this.
 //
-// The binary and environment are the ones a worker spawn uses —
-// `resolveClaudeBin()` + `cliEnvBase()`, no CLAUDE_CONFIG_DIR pin — so the store
-// reported is the store sessions sign in with.
+// It runs with a worker spawn's binary and environment (no CLAUDE_CONFIG_DIR
+// pin), so the store reported is the store sessions sign in with.
 //
 // `loggedIn` means credentials are PRESENT, not that they are valid: the command
 // is local-only and never checks a token with the server.

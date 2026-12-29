@@ -1,14 +1,10 @@
 // One promise shape for "settle when a listener-driven predicate fires, or on a
-// timeout". Its callers (see this module's importers) differed only in which
-// listeners they attach and whether a timeout resolves or rejects — and each
-// hand-rolled its own clearTimeout + off() teardown on BOTH paths. This owns the
-// teardown once: exactly one cleanup, on whichever of settle/fail/timeout fires
-// first, and never twice.
+// timeout". The teardown is owned here and runs exactly once, on whichever of
+// settle/fail/timeout fires first.
 //
-// Scoped deliberately to LISTENER-driven waits. The two polling loops in this
-// codebase (plugins/registry.ts `waitSettled`, plugins/supervisor.ts `poll`) have
-// no emitter and nothing to detach, so the whole value of this helper is nil for
-// them — they stay as they are.
+// For LISTENER-driven waits only: the polling loops (plugins/registry.ts
+// `waitSettled`, plugins/supervisor.ts `poll`) have no emitter and nothing to
+// detach, so they stay as they are.
 
 export interface WaitForSpec<T> {
   // Already-satisfied fast path, checked BEFORE any listener is attached. Return

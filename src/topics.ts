@@ -1,14 +1,12 @@
-// The conductor topics store, `<orchStoreRoot()>/topics.json`: the user-named
-// topics (in display order) and each top-level conductor's membership, keyed by
-// its public sessionId — `{ topic, parked }`, absent meaning Other, unparked.
-// One document shared by every browser; the active scope is per browser and
-// never stored here. Names and colours are validated with shared/topics.ts.
+// The conductor topics store, `topics.json` under `orchStoreRoot()`: the topics
+// in display order and each top-level conductor's membership, keyed by its
+// public sessionId; no entry means Other, unparked. One document shared by
+// every browser; the active scope is per browser and never stored here.
 //
-// The file is a cached src/jsonDocument.ts document, which owns reads, the
-// write queue and what happens to a damaged or unreadable file. A mutation that
-// lands fires every onTopicsChanged listener once (src/wsHub.ts turns that into
-// a `{t:'topics'}` frame); a refusal, or a mutation that changes nothing, writes
-// and fires nothing.
+// src/jsonDocument.ts owns reads, the write queue and what happens to a damaged
+// or unreadable file. A mutation that changes the document fires every
+// onTopicsChanged listener once; a refused or no-op one writes and fires
+// nothing.
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
