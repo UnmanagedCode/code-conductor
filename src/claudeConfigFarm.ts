@@ -15,8 +15,7 @@
 // known and accepted rather than collected: the prune below skips the temp name
 // by construction (or it would race a live rename), so a leaked one survives
 // every later refresh. It is inert — it points at a real entry in the host's
-// config dir, the CLI never looks for that name, and the tier table denies a
-// file tool naming it exactly as it denies the final link.
+// config dir, and the CLI never looks for that name.
 //
 // SAFE BECAUSE THE CLI RESOLVES LINKS BEFORE WRITING, measured against 2.1.263:
 // its single atomic-write helper either follows the link and writes the real

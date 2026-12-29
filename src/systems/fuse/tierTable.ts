@@ -45,8 +45,8 @@
 // unmarked (`R13w`). That is why `sh`, `dash`, `setpriv` and `libcap-ng.so.0`
 // (setpriv's alone) are NOT pinned: only unmarked callers read them — the
 // chroot'd shell, `setpriv`, and the backend launch command `setpriv` execs.
-// Everything else in these arrays is load-bearing, and each array or helper
-// below gives its own reason.
+// Each array or helper below gives the reason for its pins; `/etc/passwd` and
+// `/etc/group` are there for the CLI's own identity lookups, not `setpriv`'s.
 //
 // A THIRD CLASS, OUTSIDE THESE ARRAYS AND LOAD-BEARING: the whole-`$HOME` pin,
 // the whole-`projectsRoot` pin and the `sessionTmpDir` localRoot JOINTLY keep
@@ -85,11 +85,11 @@ export interface TierEntry {
 // listed: `access` is the whole reason this is not a bare string. Every one of
 // these is host-pinned for the daemon either way — a local root the daemon
 // served from the remote would answer about the wrong machine — so the bit says
-// only whether a file TOOL may name it. THE ALLOW SET IS THIS ARRAY AND NOTHING
-// ELSE, with ONE exception that cannot be declared here: `SessionRedirect` lets
-// `Read` (only) reach the session's own `tool-results/` dirs under its config
-// dir's deny. Those are keyed by backing id, which is minted at launch and
-// rotates on /clear, renew and prune, while this table is built once at create — see
+// only whether a file TOOL may name it. One allowed path cannot be declared
+// here: `SessionRedirect` lets `Read` (only) reach the session's own
+// `tool-results/` dirs under its config dir's deny. Those are keyed by backing
+// id, which is minted at launch and rotates on /clear, renew and prune, while
+// this table is built once at create — see
 // `SessionRedirectOptions.ownToolResultDirs`.
 export interface LocalRoot {
   prefix: string;
@@ -166,10 +166,10 @@ const LOADER_OBJECTS = [
 // without its target `libcap-ng.so.0.0.0`; neither is in these arrays, because
 // `setpriv` runs unmarked.
 //
-// `ETC_PINS` carries the same hazard: `/etc/resolv.conf` is a symlink to
-// `/run/systemd/resolve/stub-resolv.conf` on any systemd-resolved host, and
-// `/run` is pinned by nothing, so without the derived target name resolution
-// fails inside the chroot.
+// `ETC_PINS` carries the same hazard, not measured: `/etc/resolv.conf` is a
+// symlink to `/run/systemd/resolve/stub-resolv.conf` on any systemd-resolved
+// host, and `/run` is pinned by nothing, so without the derived target name
+// resolution would fail inside the chroot.
 function realpathsOf(paths: readonly string[]): string[] {
   return paths.flatMap((p) => {
     try { const r = realpathSync(p); return r === p ? [] : [r]; }
@@ -199,21 +199,17 @@ const LOADER_PINS = [...new Set([...LOADER_OBJECTS, ...realpathsOf(LOADER_OBJECT
 
 export interface TierTableInput {
   // The host-local prefixes a redirected session may legitimately reach, each
-  // DECLARING whether a file tool may name it. One array, one construction site
-  // (src/instances.ts), two consumers — the daemon's host pins and the hook's
-  // ALLOW set — so the paths the daemon serves from the host and the paths a
-  // tool may name cannot disagree.
+  // DECLARING whether a file tool may name it. One array, one construction site,
+  // two consumers — the daemon's host pins and the hook's ALLOW set — so the
+  // paths the daemon serves from the host and the paths a tool may name cannot
+  // disagree.
   localRoots: readonly LocalRoot[];
   // The resolved `claude` command (RealClaudeLauncher's, i.e. resolveClaudeBin's
   // `command`) and node's own binary.
   //
   // `process.execPath` and the repo are host-pinned because the redirected Bash
   // tool is rewritten to `node <repo>/src/systems/bashForwarder.ts …` — a REAL
-  // subprocess, which must run host bytes. The pin is what makes them REACHABLE
-  // at all: under `mirrorRoot: "/"` both paths fall inside the remote tier's
-  // boundary, and `T_PROJECT` has no host fallback by design, so an unpinned
-  // caller there gets the remote's copy or -ENOENT (`policy_project_route`,
-  // policy.h).
+  // subprocess, which must run host bytes.
   claudeCommand: string;
   execPath: string;
   // cc's own bash, resolved — the shell the CLI starts the Bash forwarder with.
@@ -296,10 +292,10 @@ export function installPins(cmdDir: string, realDir: string): string[] {
   return ancestorsOf(realDir);
 }
 
-// A BARE COMMAND NAME RESOLVED AGAINST CC'S OWN PATH, the way the bootstrap's
-// final `setpriv` resolves it INSIDE the chroot — `wrap.ts` puts cc's PATH in
-// the worker environment file and the bootstrap sources it immediately before
-// that exec, so the two lookups see the same list.
+// A BARE COMMAND NAME RESOLVED AGAINST CC'S OWN PATH. For the CLI it must find
+// the binary that runs INSIDE the chroot, where the lookup — by the bootstrap's
+// final `setpriv`, or by a backend's launcher — uses the worker environment's
+// PATH, which is cc's unless a backend's env pairs set it.
 //
 // An unpinned launcher is `-ENOENT` at the `fail` tier and the CLI cannot exec
 // at all, and `resolveClaudeBin()` returns a bare `claude` by default.
@@ -365,13 +361,8 @@ function shellPins(bin: string): string[] {
 // or a session applies. It lives here because this file owns the arrays, and a
 // copy anywhere else would be a second source of truth for that mapping.
 //
-// THE FOUR-STEP UPDATE PATH, which the emitted line states so nobody has to
-// know it: (1) the arrays are `LOADER_OBJECTS` and `ETC_PINS` in this file, and
-// there is no second copy in cc; (2) add the `entry` to the `list`; (3)
-// `buildTierTable` runs per spawn and `renderPinsFile` writes
-// `<rundir>/pins.txt`, which the daemon parses at mount — so the change takes
-// effect on the NEXT SPAWN AFTER AN ORCHESTRATOR RESTART, because cc holds this
-// module in memory; (4) `npm test` re-runs the tier-table tests.
+// The update steps: docs/components/fuse-daemon.md, "From a logged row to a pin
+// entry, in four steps".
 export interface PinSuggestion {
   list: 'LOADER_OBJECTS' | 'ETC_PINS' | null;
   // The exact string to add to `list`, which is NOT always the path the daemon
@@ -579,16 +570,13 @@ export function classifyForTool(
   }
 }
 
-// ── the three refusals `excludedRefusal` (src/systems/mirror.ts) does not cover
+// ── the refusals `excludedRefusal` (src/systems/mirror.ts) does not cover
 //
-// All four keep ITS anti-ENOENT discipline — cc named as the actor, the act
+// All keep ITS anti-ENOENT discipline — cc named as the actor, the act
 // named as a refusal, the PREFIX named so the model generalises, and an explicit
 // "this is not the file being absent" — because the failure mode is the same one
 // in every class: a model that reads a refusal as file-not-found concludes the
 // file is absent instead of using the channel that works.
-//
-// WHERE THEY DIVERGE IS WHETHER THERE **IS** SUCH A CHANNEL, and that is the
-// whole reason there are four wordings rather than one.
 
 // OUTSIDE THE REMOTE TIER'S BOUNDARY. Bash execs on the system and reaches this
 // path, so the channel exists and is named.
@@ -627,13 +615,13 @@ function bindMountRefusal(p: string, entry: TierEntry, systemId: string): string
 // sentence mentions it or not. A dead end only leaves the agent stuck.
 //
 // WHY THE REMOTE QUALIFIER IS LOAD-BEARING AND NOT DECORATION. A path pinned
-// here is pinned because the ORCHESTRATOR needs it: `~/.claude`, the cc
-// checkout, `/etc/nsswitch.conf`. Bash execs on the SYSTEM, so `cat` there
-// resolves the same string against the system's own filesystem and answers with
-// a different file. For an OS path that is exactly right — a question about the
-// system's name resolution wants the system's `/etc/hosts`. For a cc-shaped
-// path it is a real file that is not cc's, and an unqualified "use Bash" would
-// have the agent read it as authoritative. Saying which machine answers is what
+// here is pinned because the ORCHESTRATOR needs it: the cc checkout,
+// `/etc/nsswitch.conf`. Bash execs on the SYSTEM, so `cat` there resolves the
+// same string against the system's own filesystem and answers with a different
+// file. For an OS path that is exactly right — a question about the system's
+// name resolution wants the system's `/etc/hosts`. For a cc-shaped path it is a
+// real file that is not cc's, and an unqualified "use Bash" would have the agent
+// read it as authoritative. Saying which machine answers is what
 // keeps the same sentence true in both cases.
 function hostPinnedRefusal(p: string, entry: TierEntry, systemId: string): string {
   return `cc will not bridge '${p}' to this session: '${entry.prefix}' is pinned to the `
