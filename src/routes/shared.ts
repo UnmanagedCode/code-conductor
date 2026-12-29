@@ -26,18 +26,11 @@ export function intQueryParam(v: unknown, name: string): number | null {
   return n;
 }
 
-// THE shared read for every session-scoped route's `:sessionId` path param.
-//
-// A client only ever holds the PUBLIC id, while the transcript jsonl and its
-// segment's archived flag are keyed to a BACKING id. Session-level facts
-// (title, summaries) resolve any id form inside the session store, so only the
-// transcript reads and the segment flags need `backing`.
-//
-// `sid` stays the caller's id (that is what the response echoes and what the
-// client keeps using); `backing` is for the filesystem and the segment flags.
-// Naming a SEGMENT directly resolves to that segment, so an archived row stays
-// individually addressable, and an unknown id passes through unchanged (the
-// lineage base case).
+// The shared read of a route's session-id path param. `sid` is the caller's
+// id: the response echoes it, and session-level facts (title, summaries)
+// resolve any id form inside the session store. `backing`, from resolveBacking
+// (src/sessionLineage.ts, which says what each id form resolves to), is for
+// what is keyed to one segment: the transcript jsonl and its archived flag.
 export async function sidParam(raw: unknown): Promise<{ sid: string; backing: string }> {
   const sid = String(raw || '');
   assertValidSid(sid);

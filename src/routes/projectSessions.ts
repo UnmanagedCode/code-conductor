@@ -34,16 +34,12 @@ export function mountProjectSessions(r: express.Router, { instances }: { instanc
     } catch (e) { next(e); }
   });
 
-  // Shared by both DELETE-session endpoints below. Refuses 409 when a
-  // running instance has this sessionId — `claude --resume <sid>`
-  // would otherwise be looking at a deleted jsonl mid-turn. ?force=1
-  // kills attached instances first, then deletes.
-  // Detach every instance pointing at `sessionId` before its jsonl is
-  // deleted/archived: 409 if a running one is attached (unless force), else
-  // force-remove running ones and always drop the exited/crashed ones (leaving
-  // them in byId would surface as a ghost sidebar row / let Resume reattach a
-  // jsonl that's about to change). `verb` is the action phrase in the 409 (the
-  // only difference between the delete and archive paths).
+  // Detach every instance pointing at `sessionId` before its jsonl is deleted or
+  // archived. A running one refuses with 409 (on a delete, `claude --resume
+  // <sid>` would otherwise be looking at a deleted jsonl mid-turn); `force`
+  // removes it first. Past that refusal, exited and crashed ones are always dropped: left
+  // in byId they would surface as a ghost sidebar row, or let Resume reattach a
+  // jsonl that is about to change.
   async function detachInstancesForSession({ sessionId, force, verb }: { sessionId: string; force: boolean; verb: string }): Promise<void> {
     if (!instances) return;
     const attached = instances.idsForSession(sessionId)

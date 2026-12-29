@@ -70,23 +70,17 @@ export function mountWorkspaceConventions(r: express.Router): void {
 
 export function mountProjectConventions(r: express.Router): void {
   // Settings → Conventions → Project block — catalog read + custom CRUD.
-  // Selection is per-project (recorded in each project's in-tree CONVENTIONS.md
-  // marker at creation, and changed by PUT /projects/:name/conventions); there
-  // is no global selection. Each mutation to a custom
-  // convention's body fans out to regenerate every project that selected it —
-  // a since-deleted slug becomes unresolvable: the project's other, resolvable
-  // conventions still refresh, and the missing one is named in the file (see
-  // `src/projectClaudeMd.ts`); `{ log: console }` also surfaces every declined-
-  // write case in the server log (docs/components/web.md).
+  // Selection is per-project (the marker in each project's in-tree
+  // CONVENTIONS.md, changed by PUT /projects/:name/conventions); there is no
+  // global selection. A mutation regenerates the projects' files (see
+  // src/projectClaudeMd.ts), where `{ log: console }` puts a declined write in
+  // the server log.
   //
-  // This route deliberately does NOT carry the catalog's `degraded` flag — the
-  // MCP `list_project_conventions` / `list_conductor_conventions` tools do
-  // (card 2026-0282). `res.json` is a `JSON.stringify`, which drops a
-  // CatalogList's own `degraded` property just as `.map()` does, so the flag
-  // does not reach the new-project dialog and the dialog therefore renders a
+  // This route deliberately does NOT carry the catalog's `degraded` flag, though
+  // the MCP `list_project_conventions` tool does. `res.json` drops a
+  // CatalogList's own `degraded` property, so the new-project dialog renders a
   // short catalog exactly like a complete one. The fix on this surface is a
-  // dialog affordance for a human picker rather than a bare field, and is
-  // carded separately.
+  // dialog affordance for a human picker rather than a bare field.
   r.get('/settings/conventions/project', async (_req, res, next) => {
     try { res.json({ conventions: await getProjectConventionsCatalog() }); } catch (e) { next(e); }
   });
@@ -131,18 +125,11 @@ export function mountConductorConventions(r: express.Router): void {
   // `.conduct/CONVENTIONS.md` on the next conductor spawn/resume (see
   // Instance.launch in src/instances.ts), so there is nothing to regenerate here.
   //
-  // The response also carries the playbook catalog and the current selection,
-  // which the same page's Preferred-playbook picker consumes: the selected
-  // playbook is rendered into the conductor's prompt as a generated convention
-  // (src/playbookConvention.ts).
-  //
-  // Like its project-scope twin above, this route deliberately does NOT carry
-  // the catalog's `degraded` flag — the MCP `list_conductor_conventions` tool
-  // does (card 2026-0282). `res.json` is a `JSON.stringify`, which drops a
-  // CatalogList's own `degraded` property, so the Settings panel renders a
-  // catalog missing an unreachable plugin's conventions exactly like a complete
-  // one. Deferred by decision and carded separately: this is a read-only view
-  // and nothing is committed from it.
+  // Like the project route above, this one deliberately does not carry the
+  // catalog's `degraded` flag, though the MCP `list_conductor_conventions` tool
+  // does, so the Settings panel renders a catalog missing an unreachable
+  // plugin's conventions exactly like a complete one. Deferred by decision: this
+  // is a read-only view and nothing is committed from it.
   r.get('/settings/conventions/conductor', async (_req, res, next) => {
     try {
       const [conventions, enabled, catalog, defaultPlaybook, defaultPlaybookEnforcement, missing] = await Promise.all([

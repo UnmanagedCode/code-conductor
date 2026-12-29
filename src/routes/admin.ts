@@ -46,18 +46,10 @@ export function mountAdmin(r: express.Router, { instances, serverCtx, relaunch, 
     res.json({ ok: true, app: 'code-conductor', pid: process.pid, bootId: BOOT_ID, capabilities, uiMode, ...(focus ? { focus: { sessionId: focus.sessionId } } : {}) });
   });
 
-  // The power menu's Restart and Shut down (runRestart, src/restart.ts). Both
-  // drain every live turn to idle and write the resume manifest; a restart is
-  // prepared first and then spawns a detached replacement and exits — or, under
-  // a restart supervisor, releases the root lock and exits for the supervisor
-  // to relaunch — and a shutdown exits with nothing to replace it. The restart
-  // body's `autoContinue:true` (self-update) has the next boot prompt each busy
-  // session at once; otherwise its notices wait for the resume banner. Streams
-  // NDJSON like the self-update below: chunks per phase, then one result line —
-  // `ok:true` once the step is committed and before networking goes down,
-  // `ok:false` when a step refused it and cc keeps running. A restart, shutdown
-  // or update already in progress answers 409 as plain JSON, and so does every
-  // restart or shutdown of a headless run, before any step.
+  // The power menu's Restart and Shut down (runRestart, src/restart.ts). The
+  // body, the NDJSON stream, the refusals and the supervisor case are in
+  // docs/protocol/rest-instances.md under POST /api/admin/restart and
+  // /api/admin/shutdown.
   // No-op 202 if the server context wasn't wired (in-process test boot).
   const maintenanceRoute = (action: 'restart' | 'shutdown') => (req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (relaunch.headless) {
