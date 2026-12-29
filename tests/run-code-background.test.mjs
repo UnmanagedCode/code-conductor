@@ -147,6 +147,28 @@ test('cancel_run refuses a run that is not the caller\'s or has ended, naming wh
   assert.deepEqual(late.body.active.map(r => r.runId), [mine.runId]);
 });
 
+// Invariant: a program that has ended can no longer be cancelled, so a report
+// still held says how the program ended.
+test('cancel_run refuses an ended run whose report is still held, and the report still says it finished', async (t) => {
+  const inst = await caller();
+  srv.instances.suspendWakes();
+  t.after(() => srv.instances.resumeWakes());
+  const { runId } = await startRun(srv, inst.sessionId, "return 'done';");
+  await waitFor(() => srv.instances._idleHub._deferredWakes.get(inst.id)?.length === 1, { label: 'the held report' });
+  assert.deepEqual(rowOf(inst).backgroundRuns.map(r => [r.runId, r.state]), [[runId, 'ended']], 'premise: the record is still there');
+
+  const { body } = await callTool(srv, inst.sessionId, 'cancel_run', { runId });
+  assert.equal(body.code, 'RUN_UNKNOWN');
+  assert.deepEqual(body.active, []);
+  assert.equal(wakesOf(inst, runId).length, 0);
+
+  srv.instances.resumeWakes();
+  const { summary, meta, result } = await report(inst, runId);
+  assert.match(summary, /finished/);
+  assert.equal(meta.error, undefined);
+  assert.equal(result, 'done');
+});
+
 test('a program cannot start a background program', async () => {
   const inst = await caller();
   const { body } = await runCodeRest(srv, inst.sessionId,
