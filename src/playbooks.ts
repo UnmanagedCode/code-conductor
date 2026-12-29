@@ -68,10 +68,11 @@ export function isPlaybookEnforcement(v: unknown): v is PlaybookEnforcement {
   return typeof v === 'string' && (PLAYBOOK_ENFORCEMENT_MODES as readonly string[]).includes(v);
 }
 
-// Reads the retired 'off' level, which only a pending-resume.json written by an
-// older build carries: it is consumed once at the next boot, so no migration is
-// needed. 'off' lands on 'warn' whatever DEFAULT_PLAYBOOK_ENFORCEMENT is:
-// restoring an unenforced session as enforced would be a silent upgrade.
+// Reads the retired 'off' level, which older builds wrote: a pending-resume.json
+// can carry it, and so can event-log `config` rows, which migration 0041 copies
+// unchanged and PlaybookGate.checkWorkerTool reads. 'off' lands on 'warn'
+// whatever DEFAULT_PLAYBOOK_ENFORCEMENT is: restoring an unenforced session as
+// enforced would be a silent upgrade.
 export function normalizePlaybookEnforcement(v: unknown): PlaybookEnforcement {
   if (v === 'off') return 'warn';
   return isPlaybookEnforcement(v) ? v : DEFAULT_PLAYBOOK_ENFORCEMENT;
@@ -793,8 +794,8 @@ async function userPlaybookFiles(): Promise<ExtraEntry[]> {
 // own `id` must equal `slug`. server.ts wires the provider to the plugin host.
 //
 // THE `/` INVARIANT. Built-in and user-overlay ids are slugs, with no `/`, so a
-// plugin id never collides with one, and names its plugin even when that plugin
-// is no longer loaded (pluginIdOfPlaybook).
+// plugin playbook's id never collides with one, and it names its plugin even
+// when that plugin is no longer loaded (pluginIdOfPlaybook).
 export interface PluginPlaybookRecord { id: string; slug: string; plugin: string; body: string }
 let pluginPlaybooksProvider: () => Promise<PluginPlaybookRecord[]> = async () => [];
 export function setPluginPlaybooksProvider(fn: (() => Promise<PluginPlaybookRecord[]>) | null | undefined): void {
@@ -1019,8 +1020,8 @@ export async function listPlaybooks() {
 }
 
 // Why a playbook a binding names is not loaded, and what restores it: the one
-// wording for every such surface. For a plugin id the cause is NOT asserted,
-// since the loaded map cannot tell the possible causes apart.
+// wording for every surface that reports that. For a plugin id the cause is NOT
+// asserted, since the loaded map cannot tell the possible causes apart.
 export function missingPlaybookCause(id: string): string {
   const plugin = pluginIdOfPlaybook(id);
   if (plugin === null) return 'its definition was removed or renamed';
@@ -1054,9 +1055,9 @@ export interface Move {
   from?: string;
   to?: string;
   via?: string;
-  // The playbook a 'spawn' binds the new worker to ('resume' sets it too). A
-  // non-root spawn INHERITS it from the `provenance` ancestors; the gate writes
-  // the `bind` from this without re-deriving that.
+  // The playbook a 'spawn' binds the new worker to. A non-root spawn INHERITS it
+  // from the `provenance` ancestors; the gate writes the spawn's `bind` from this
+  // without re-deriving that. 'resume' sets it too, but writes no `bind`.
   playbook?: string;
 }
 
@@ -1211,8 +1212,9 @@ function decideSpawn(
   } else if (typeof args.playbook === 'string' && args.playbook) {
     playbookId = args.playbook;
   } else if (resumeId) {
-    // Its own reason, because resuming an untracked session (declare a binding) and
-    // mistyping the id (re-send a good one) need different remedies.
+    // `resume` names a session the projection holds nothing for, which a mistyped
+    // id does too. Say so, because the remedies differ: declare a binding for an
+    // untracked session, re-send a good id for a mistyped one.
     return refuse('PLAYBOOK_UNKNOWN',
       `session ${short(resumeId)} is not playbook-tracked — the event log holds no playbook/stage for it, ` +
       'so resuming it starts a new run and must name a `playbook` and a `stage`. ' +
@@ -1480,7 +1482,9 @@ function checkNeeds(
 
 // The run census appended to the "you did not pass it" refusal. Candidates are
 // judged by checkNeedEntry, so it never names a worker the gate would refuse.
-// Provenance is never filled in from it.
+// Provenance is never filled in from it. An anchor always has a run root here:
+// decideSpawn refuses an untracked provenance worker before checkNeeds, and a
+// transition's anchor is its tracked subject.
 function needCensus(
   { need, playbook, projection, anchor, isLive, moves }:
   { need: NeedsEntry; playbook: Playbook; projection: Projection; anchor: string | undefined;
