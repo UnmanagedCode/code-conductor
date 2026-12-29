@@ -152,7 +152,7 @@ export function BackgroundRunLines({ inst }: { inst: Instance }) {
   const runs = (inst.backgroundRuns ?? []).filter((r) => r.state === 'running');
   if (!runs.length) return null;
   return (
-    <ul aria-label="Background programs" className="space-y-1" data-background-runs>
+    <ul aria-label="Background programs" className="max-h-28 space-y-1 overflow-y-auto" data-background-runs>
       {runs.map((r) => <BackgroundRunLine key={r.runId} inst={inst} run={r} />)}
     </ul>
   );
@@ -168,8 +168,8 @@ function BackgroundRunLine({ inst, run }: { inst: Instance; run: BackgroundRun }
   }, []);
   async function stop() {
     setStopping(true);
-    await stopBackgroundRun(inst.id, run.runId);
-    setStopping(false);
+    // Accepted, it stays so until the line goes: cc refuses a second stop once the program has ended.
+    if (!await stopBackgroundRun(inst.id, run.runId)) setStopping(false);
   }
   return (
     <li className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
@@ -177,8 +177,8 @@ function BackgroundRunLine({ inst, run }: { inst: Instance; run: BackgroundRun }
       <span className="min-w-0 truncate" title={run.title}>{run.title}</span>
       <span className="shrink-0 text-xs tabular-nums">{formatDuration(Date.now() - run.startedAt)}</span>
       {!viewOnly && (
-        <Button variant="ghost" size="sm" className="ml-auto h-7 text-xs" disabled={stopping} onClick={() => void stop()} aria-label={`Stop ${run.title}`} title="Stop this program and the workers it started. The session is told that you stopped it.">
-          <SquareIcon /> Stop
+        <Button variant="ghost" size="sm" className="ml-auto h-7 text-xs" disabled={stopping} onClick={() => void stop()} aria-label={`${stopping ? 'Stopping' : 'Stop'} ${run.title}`} title="Stop this program and the workers it started. The session is told that you stopped it.">
+          <SquareIcon /> {stopping ? 'Stopping…' : 'Stop'}
         </Button>
       )}
     </li>

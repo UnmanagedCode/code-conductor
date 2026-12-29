@@ -85,6 +85,26 @@ async function expectControl(page: Page, id: string): Promise<void> {
 
 const sessionPane = (page: Page) => page.locator('main:not([data-view]):not([data-settings-view])');
 
+// More lines than any measured viewport is tall, each with a title that cannot wrap.
+const RUNS = Array.from({ length: 40 }, (_, i) => ({ runId: `run-${i}`, title: `${i}-${'unbreakable'.repeat(12)}`, startedAt: 0, timeoutMs: 60_000, state: 'running' }));
+
+/** Opens the live session with `RUNS` as its background programs, in the page's instance list only. */
+async function openWithRuns(page: Page, sessionId: string): Promise<void> {
+  await page.route('**/api/instances', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const list = (await response.json()) as { sessionId: string }[];
+    await route.fulfill({ response, json: list.map((i) => (i.sessionId === sessionId ? { ...i, backgroundRuns: RUNS } : i)) });
+  });
+  // The query makes it a page load: a hash change alone would keep the list already fetched.
+  await page.goto(`/?runs#session=${sessionId}`);
+  const stops = page.getByRole('list', { name: 'Background programs' }).getByRole('button', { name: /^Stop / });
+  await expect(stops).toHaveCount(RUNS.length);
+  await expect(stops.first(), 'Stop is on screen beside a long title').toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#composer-input'), 'the composer stays on screen').toBeInViewport({ ratio: 1 });
+  await stops.last().click({ trial: true });
+}
+
 async function views(page: Page, cc: Cc, s: { project: string; sessionId: string }): Promise<View[]> {
   await page.route('**/api/archived', (r) => r.fulfill({ json: ARCHIVED }));
   const sections = await settingsSections(page, cc);
@@ -104,6 +124,7 @@ async function views(page: Page, cc: Cc, s: { project: string; sessionId: string
     ...settings,
     { label: 'session (landing)', open: async (p) => { await next.open(p); await expect(sessionPane(p)).toBeVisible(); }, pane: null },
     { label: 'session (live)', open: async (p) => { await p.goto(`/#session=${s.sessionId}`); await expect(sessionPane(p)).toBeVisible(); }, pane: null },
+    { label: 'session (background programs)', open: async (p) => { await openWithRuns(p, s.sessionId); }, pane: null },
     { label: 'costs', open: async (p) => { await p.goto('/#costs'); await expect(p.locator('main[data-view="costs"]')).toBeVisible(); }, pane: shellView('costs') },
     { label: 'commits', open: async (p) => { await next.open(p); await openHistory(p, s.project, null); }, pane: shellView('commits') },
     {
