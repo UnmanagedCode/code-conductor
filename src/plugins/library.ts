@@ -39,8 +39,8 @@ const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'git:', 'file:', 'catalog:']
 const CLONE_TIMEOUT_MS = 120_000;
 const POST_HOOK_TIMEOUT_MS = 300_000; // longer than clone — installs pull deps (npm, browser binaries, ...)
 
-// A library catalog entry. `description`/`postClone`/`postPull` are optional
-// (a drop-in manifest may omit them).
+// `description`/`postClone`/`postPull` are optional (a drop-in manifest may
+// omit them).
 interface LibraryEntry {
   id: string;
   name: string;
@@ -288,8 +288,6 @@ interface PluginHostLike {
 type InstallOpts = { onChunk?: (phase: 'clone' | 'hook', text: string) => void; onValidated?: () => void };
 type InstallResult = { id: string; name: string; project: string; path: string; postClone: { ran: boolean; ok: boolean; code: number; tail: string } | null };
 
-// The git/hook command results, structurally matching gitLive.GitLiveResult
-// and runHookCommand's shape.
 interface GitCommandResult {
   code: number;
   stdout: string;
@@ -300,19 +298,14 @@ type CloneImpl = (url: CloneUrl, destDir: string, opts: { onChunk?: (s: string) 
 type PullImpl = (cwd: string, opts: { onChunk?: (s: string) => void; platform: Platform }) => Promise<GitCommandResult>;
 type RunHookImpl = (command: string, cwd: string, opts: { timeoutMs?: number; onChunk?: (s: string) => void; platform: Platform }) => Promise<{ code: number; output: string }>;
 
-// update()'s restart outcome: either an attempt (ids restarted, ok/error) or
-// a deliberate skip — 'postPull-failed' means a broken postPull left the
-// checkout in a half-built state, so restarting into it would trade a
-// healthy child serving old code for a crash-looping one serving no code at
-// all. A skip is never a failure and carries no ids/ok/error of its own.
+// update()'s restart outcome: an attempt, or a deliberate skip (the reason is
+// at the skip in update()). A skip is never a failure.
 type RestartOutcome = { ids: string[]; ok: boolean; error: string | null } | { skipped: 'postPull-failed' };
 
 // Only a RUNNING child holds stale code; a stopped backend starts lazily on
 // first use and picks the pull up by itself, so update never starts one.
-// Split from the restart loop below so update() can decide whether a failed
-// postPull should SKIP the restart (vs. report "nothing was running") from
-// the same eligible set the restart loop would use — the skip claim ("your
-// backend was left running the old code") is only true when this is non-empty.
+// Separate from restartIds so that update() can see the set before deciding
+// whether to restart it.
 async function resolveRunningIds(host: PluginHostLike, projectName: string): Promise<{ ids: string[] } | { error: string }> {
   try {
     const ids = (await host.list())
@@ -337,12 +330,9 @@ function libraryDir(): string {
   return path.join(orchStoreRoot(), 'plugins', 'library');
 }
 
-// `skipped` names the drop-ins that were REJECTED — a malformed file, one
-// missing a required field, or a configured directory that could not be read.
-// Reported on GET /api/plugins/library and shown in the Settings → Plugins
-// Library status line, because a drop-in that silently never appears is
-// indistinguishable from one that was never written. A wrong-extension file is
-// a deliberate ignore, NOT a skip, and is never listed.
+// `skipped` names the REJECTED drop-ins; a wrong-extension file is a deliberate
+// ignore, not a skip, and is never listed. What is rejected, and where it shows:
+// docs/plugins/rest.md → "Plugin Library — drop-in manifest".
 async function readLibraryEntries(): Promise<{ entries: CatalogEntry[]; skipped: LibrarySkip[] }> {
   const { libraryDirs, builtinLibrary } = getPluginLibrarySettings();
   const byId = new Map<string, CatalogEntry>(
@@ -404,9 +394,6 @@ async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreada
   }
 }
 
-// Last non-empty path segment of the repo URL, `.git`/`.bundle` suffix
-// stripped — e.g. https://github.com/org/foo(.git) -> "foo",
-// .../repos/foo.bundle -> "foo".
 function deriveProjectName(repoUrl: string): string | null {
   let u: URL;
   try { u = new URL(repoUrl); } catch { return null; }
@@ -420,17 +407,12 @@ type CloneUrl = string & { readonly __brand: 'CloneUrl' };
 
 // THE choke point: the only producer of a CloneUrl, and where every refusal
 // is raised — nothing derived from its output may fail once install/update
-// have started streaming. `repo` is always a URL, parsed with no base, never
-// guessed at. The output is an http(s)/git URL verbatim, or a file:/// URL
-// built by pathToFileURL from a NUL-free local path, so cloneRepo's
-// fileURLToPath cannot throw. `catalog:<relative path>` resolves against
-// `sourceDir`, the directory the entry was read from (`..` allowed, no `~`
-// expansion); a built-in has none.
+// have started streaming. Forms and refusals: docs/plugins/rest.md →
+// "`repo` resolution".
 export function resolveRepoUrl(repo: string, sourceDir: string | null): CloneUrl {
   let u: URL;
   try { u = new URL(repo); }
   catch {
-    // A bare path: suggest the URL that spells it.
     const hint = path.isAbsolute(repo) ? ` — write it as ${pathToFileURL(repo).href}`
       : repo.includes(':') ? ''
       : ` — write it as catalog:${repo} (relative to the catalog file) or as an absolute file:///<path>`;
@@ -515,12 +497,9 @@ function pullRepo(cwd: string, { onChunk, platform }: { onChunk?: (s: string) =>
   return runGitLive(['pull', '--ff-only'], cwd, { timeoutMs: CLONE_TIMEOUT_MS, onChunk, platform });
 }
 
-// Runs an arbitrary postClone/postPull command via `bash -lc` — the same
-// invocation style manifest `backend.start` and supervisor.ts's spawnChild()
-// already use for plugin-declared shell commands. Detached + process-group
-// kill on timeout rather than execFile's built-in timeout, since a command like
-// `npm install` or a browser-binary downloader can spawn grandchildren that a
-// plain kill of the direct child would orphan. Never rejects.
+// Runs a postClone/postPull command in the login shell, as manifest
+// `backend.start` runs. Never rejects; src/groupedCommand.ts has the timeout's
+// process-group kill.
 function runHookCommand(command: string, cwd: string, { timeoutMs = POST_HOOK_TIMEOUT_MS, onChunk, platform }: { timeoutMs?: number; onChunk?: (s: string) => void; platform: Platform }): Promise<{ code: number; output: string }> {
   return runGroupedCommand({ shell: command }, {
     cwd, env: process.env, timeoutMs, cap: GROUP_OUTPUT_CAP, onChunk,
@@ -528,10 +507,9 @@ function runHookCommand(command: string, cwd: string, { timeoutMs = POST_HOOK_TI
 }
 
 // Why the directory at the install target cannot be registered as a clone of
-// `url` (with what to do about it), or null when it can: a real directory, the
-// root of its own work tree, with a commit, whose own origin is that source.
-// Where it has a `.git` of its own, a git that fails to answer throws its own
-// error — "could not check" is never "not a clone".
+// `url` (with what to do about it), or null when it can. Where it has a `.git`
+// of its own, a git that fails to answer throws its own error — "could not
+// check" is never "not a clone".
 async function keptDirRefusal(url: CloneUrl, dir: string): Promise<{ why: string; advice: string } | null> {
   const source = cloneSource(url);
   const notAClone = {
@@ -643,10 +621,9 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     skipped: LibrarySkip[];
   }> {
     const { entries, skipped } = await readLibraryEntries();
-    // An entry whose repo or derived name is refused is not offered as
-    // installable: it joins the other rejected catalog inputs in `skipped`, so
-    // the reason shows before anyone clicks Install. It still owns its id —
-    // install/update answer the same 400. A built-in's refusal is a bug: thrown.
+    // A refused entry goes to `skipped` instead of being offered, and still owns
+    // its id (docs/plugins/rest.md → "Plugin Library — drop-in manifest"). A
+    // built-in's refusal is a bug: thrown.
     const installable: Array<{ entry: LibraryEntry; name: string }> = [];
     for (const catalogEntry of entries) {
       const { source, ...entry } = catalogEntry;
@@ -742,19 +719,16 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     if (pluginHost) await pluginHost.rescan();
 
     // The checkout is registered and already discoverable — a postClone failure
-    // is reported, not fatal, and the checkout is NOT rolled back. The
-    // documented retry path is Update, which reruns postPull (code-playwright
-    // sets both to the identical command).
+    // is reported, not fatal, and the checkout is NOT rolled back. Retry path:
+    // docs/plugins/rest.md → "`postClone`/`postPull` execution".
     const postClone = await runHook(entry.postClone, target, (text) => onChunk?.('hook', text));
 
-    // A freshly installed plugin defaults to enabled (its conventions become
-    // active immediately), whatever postClone's outcome. enable() is
-    // start-neutral — backends start lazily on first use — EXCEPT for a
-    // dynamic-tools plugin with no cached tool set, which it starts once to
-    // learn its tools; that start needs the dependencies postClone installs, so
-    // the enable comes after the hook. Only a cleanly-discovered plugin is
-    // auto-enabled; an invalid/conflicting manifest is left for the user to
-    // resolve. Best-effort: a failure here doesn't undo the install.
+    // A fresh install is enabled, so its conventions apply at once, whatever
+    // postClone's outcome. This must stay after the hook: enable() starts a
+    // dynamic-tools plugin with no cached tool set once, and that start needs the
+    // dependencies postClone installs. Only a cleanly-discovered plugin is enabled;
+    // an invalid or conflicting manifest is left for the user. Best-effort: a
+    // failure here doesn't undo the install.
     if (pluginHost) {
       try {
         const row = (await pluginHost.list()).find(r => r.project === name && r.state === 'discovered');
@@ -781,12 +755,10 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     // uses this as the signal to switch its response into streaming mode.
     onValidated?.();
 
-    // cc's own regenerated CONVENTIONS.md and import file (CLAUDE.md/CLAUDE.local.md) are discarded before the
-    // pull and regenerated after it, on failure too (src/conventionsCheckout.ts).
-    // ff-only itself never mutates on failure (diverged/dirty/no-remote/
-    // not-a-repo all refuse cleanly) — surface the tail rather than attempting
-    // a merge. The rescan runs before the regeneration so a plugin selecting
-    // its own fragments composes them from the pulled text.
+    // Pulls past cc's own regenerated convention files (src/conventionsCheckout.ts).
+    // A failed ff-only pull mutates nothing: surface the tail, don't attempt a
+    // merge. The rescan runs before the regeneration so a plugin selecting its own
+    // fragments composes them from the pulled text.
     await pullPastGeneratedConventions({
       system: resolved.system, dir: target, project: name,
       note: (text) => onChunk?.('pull', text),
@@ -817,8 +789,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
         // A postPull that ran and failed leaves the checkout half-built
         // (broken deps, an incomplete migration) — restarting into that
         // trades a healthy child serving old code for one that crash-loops
-        // serving no code at all. Skip the restart entirely rather than
-        // attempt-and-fail; the running backend is left exactly as it was.
+        // serving no code at all.
         restarted = { skipped: 'postPull-failed' };
         onChunk?.('restart', '\n[skipped restart: post-update command failed]\n');
       } else {

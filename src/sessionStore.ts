@@ -452,10 +452,9 @@ function archivedCount(doc: SessionsDoc): number {
   return n;
 }
 
-// Refresh `.bak` unless this write drops more than one record or more than one
-// archived segment relative to it, beyond `expectedDrop` — what a bulk removal
-// (removeSessionRecords) says it removed on purpose. Absent or corrupt `.bak` →
-// write it; an unreadable one is left alone.
+// Refresh `.bak`, unless the file header's drop rule, widened by
+// `expectedDrop`, skips it. Absent or corrupt `.bak` → write it; an unreadable
+// one is left alone.
 async function refreshBackup(
   doc: SessionsDoc, json: string, expectedDrop: { records: number; archived: number } = { records: 0, archived: 0 },
 ): Promise<void> {
@@ -527,12 +526,11 @@ export function mutateSessions<R>(op: string, id: string, apply: Apply<R>, prech
 }
 
 // THE SECOND DELETER (beside the explicit session delete): remove whole records
-// in one write. `pick` sees the parsed doc under the lock and names the public
-// ids to remove. Before anything else, the primary's raw bytes are written to
+// in one write. Before anything else, the primary's raw bytes are written to
 // `snapshotFile` — every call, overwriting the last one, whether or not
 // anything is removed — and a failed snapshot throws before the store changes.
-// An absent primary is skipped with no snapshot; a corrupt one is snapshotted
-// and skipped, left for the next ordinary mutation's loadStrict to quarantine.
+// A corrupt primary is not quarantined here: the next ordinary mutation's
+// loadStrict does that.
 export function removeSessionRecords(
   pick: (doc: SessionsDoc) => string[], { snapshotFile }: { snapshotFile: string },
 ): Promise<{ removed: string[]; skipped?: string }> {
@@ -666,11 +664,9 @@ export function markConducted(
     rec => { rec.conducted = true; if (parent !== undefined) rec.parent = parent; return true; }, () => true);
 }
 
-// Where the session runs: its project and, for a worktree session, the worktree
-// NAME. Written at every spawn, conducted or not — it is how a transcript stays
+// Written at every spawn, conducted or not — it is how a transcript stays
 // locatable after its worktree's registration is gone (findSessionLocation's
-// recorded-place fallback). A null worktree means the project root: the record
-// then carries no `worktree`.
+// recorded-place fallback).
 export function setSessionPlace(
   id: string | null | undefined,
   place: { project: string; worktree: string | null },
@@ -687,7 +683,6 @@ export function setSessionPlace(
     }, () => true);
 }
 
-// Append one model-switch ledger entry to the session's record.
 export function appendModelSwitch(id: string, entry: ModelSwitchEntry): Promise<boolean> {
   if (typeof id !== 'string' || !id) return Promise.resolve(false);
   return mutateSessions('appendModelSwitch', id, (doc) => {

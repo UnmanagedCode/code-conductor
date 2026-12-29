@@ -14,9 +14,8 @@ import {
   selectionInput, setProjectConventions, slugsOf,
 } from '../projectClaudeMd.ts';
 // `createProject` and `adoptProject` are the whole sequences `POST /projects` and
-// `POST /projects/external` delegate to (validate and compose the selection and
-// scaffold, write, warn on a degraded catalog — card 2026-0282). Both are the
-// HANDLERS, not `src/projects.ts`'s filesystem-level ones they wrap.
+// `POST /projects/external` delegate to. Both are the HANDLERS, not
+// `src/projects.ts`'s filesystem-level ones they wrap.
 import { createProject, adoptProject } from '../mcp/handlers.ts';
 import { remotePlacementRefused, capabilitySoftRefusal } from '../capabilities.ts';
 import { listDirectories } from '../dirListing.ts';
@@ -87,9 +86,7 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
       // Validate the regex first so callers that hit BOTH conditions
       // (e.g. "../escape" — starts with "." AND contains "/") get the
       // canonical "invalid project name" error rather than the dot-prefix
-      // one. Then refuse dot-prefixed names that *did* pass the regex —
-      // those are reserved for orchestrator-managed hidden projects
-      // (currently just `.conduct`).
+      // one.
       const validName = validateName(name as string);
       if (validName.startsWith('.')) {
         throw Object.assign(
@@ -97,13 +94,11 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
           { statusCode: 400 },
         );
       }
-      // The create sequence is createProject (src/mcp/handlers.ts), shared with
-      // the MCP tool. The two name refusals above stay HERE and stay FIRST: they
-      // are the web surface's own contract.
+      // The two name refusals above stay HERE and stay FIRST: they are the web
+      // surface's own contract.
       //
       // The scaffold directive is returned, not persisted. The web UI only shows
-      // it on its confirm pane — nothing delivers it to a session; an MCP caller's
-      // duty is in create_project's description.
+      // it on its confirm pane — nothing delivers it to a session.
       const created = await createProject({
         name: validName, conventions, noProjectConventions, system, remoteId, systemPath,
       }, { capabilities });
@@ -118,7 +113,7 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
   //
   // No query parameters and no soft-refusal envelope: there is nothing here to
   // refuse, and a missing or unreachable root is an empty list rather than an
-  // error. A genuine throw becomes the router's standard {error}.
+  // error.
   r.get('/projects/suggestions', async (_req, res, next) => {
     try { res.json(await suggestAdoptableDirs()); }
     catch (e) { next(e); }
@@ -136,9 +131,8 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
     } catch (e) { next(e); }
   });
 
-  // Adopt an existing directory as a project. The capability check, the
-  // selection check, the returned `scaffold` and the `projects` hint all come
-  // from adoptProject (src/mcp/handlers.ts).
+  // The capability check, the selection check, the returned `scaffold` and the
+  // `projects` hint all come from adoptProject (src/mcp/handlers.ts).
   // Mounted before the `/projects/:name` param routes so `external` can't be
   // read as a project name. Soft refusals return 200 with {ok:false, code,
   // reason}, so a caller can render the reason inline instead of parsing a 4xx
@@ -152,9 +146,7 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
   });
 
   // Lazy-create the hidden `.conduct` project that hosts Conduct sessions.
-  // Mounted at a literal path so the regular /projects/:name guards don't
-  // need to special-case the name and so curl-ing this never spawns a
-  // visible project. Idempotent — second call is a fast no-op.
+  // Idempotent — second call is a fast no-op.
   r.post('/projects/.conduct/ensure', async (_req, res, next) => {
     try {
       const result = await ensureConductProject();
@@ -197,11 +189,7 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
         );
       }
       // getProjectForDelete, NOT getProject: unregistering must never depend on
-      // reaching the system. getProject resolves it, which made deleteProject's
-      // remote branch — written so a project on a down system is never stranded
-      // — unreachable from this route, and deadlocked the pair (the project
-      // could not be deleted, and removeSystem then refused 409 because that
-      // project still named the system).
+      // reaching the system (see getProjectForDelete).
       const proj = await getProjectForDelete(req.params.name);
       const deleteDirectory = jsonBody(req).deleteDirectory === true;
       let killed = 0;
@@ -224,8 +212,7 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
 
   // Assign or clear the project's workspace. Body: {workspace: string|null}.
   // setProjectWorkspace (projects.ts) is the implementation, shared with MCP
-  // set_project_workspace: "" clears, a new name is auto-registered, `.conduct`
-  // is refused, and the change sends one `projects` hint.
+  // set_project_workspace; "" clears.
   r.put('/projects/:name/workspace', async (req, res, next) => {
     try {
       const result = await setProjectWorkspace(req.params.name, jsonBody(req).workspace);
@@ -236,18 +223,14 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
   // Change which TARGET of its system a project is on. Body: {remoteId:
   // string|null}; null (or "") clears it back to the provider's own default.
   //
-  // Modelled on PUT /projects/:name/workspace, and like it the work is in
-  // src/projects.ts rather than here — setProjectRemote owns the guard, so the
-  // MCP twin (set_project_remote) inherits it rather than reimplementing it.
-  // `liveInstanceIds` comes from the injected manager: this route is one of the
-  // two callers that owe that contract.
+  // setProjectRemote owns the guard. `liveInstanceIds` is this route's half of
+  // its caller contract (see setProjectRemote).
   r.put('/projects/:name/remote', async (req, res, next) => {
     try {
       const body = jsonBody(req);
       // OMISSION IS NOT CLEARING. A body with no `remoteId` at all is the shape
       // a caller reaches by accident, and reading it as "unbind this project"
       // is the most destructive reading available — so it is refused by name.
-      // Clearing stays explicit, which is what this tool's description promises.
       // The MCP twin gets the same rule structurally, from `required` in its
       // schema (src/mcp/tools.ts).
       if (!('remoteId' in body)) {
