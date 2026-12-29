@@ -50,10 +50,7 @@ import type {
 // timeout; this only stops a WEDGED provider from turning a bounded command
 // into an unbounded wait.
 //
-// EXPORTED so a test can COMPUTE the abandon bound rather than restate it: the
-// bound is `opts.timeoutMs + EXEC_TIMEOUT_SLACK_MS` and it is reported to the
-// caller as `ExecResult.abandonedAfterMs`, so a test that hardcoded the sum
-// would pin the wrong thing the first time either half moved.
+// EXPORTED so a test computes the abandon bound instead of restating it.
 export const EXEC_TIMEOUT_SLACK_MS = 5_000;
 
 // THE CEILING ON EVERY OPERATION THE CALLER DID NOT BOUND ITSELF. A provider
@@ -146,9 +143,7 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   }
 
   // A handle onto ANOTHER target of the same endpoint, sharing this one's
-  // connection. Multiplexing already carries it: every operation is addressed
-  // by a per-connection id, and the remote is a property of the OPERATION, not
-  // of the channel — so many targets need one process, not one each.
+  // connection: the remote is a property of each OPERATION, not of the channel.
   bindRemote(remoteId: string): ProviderSystem {
     return new ProviderSystem({
       id: this.id, remoteId, defaultOpTimeoutMs: this.#defaultOpTimeoutMs, conn: this.#conn,
@@ -187,12 +182,11 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     if (this.#owns) this.#conn.dispose();
   }
 
-  // Ask the provider ONE question — do you serve this remote? — and, of the
-  // command's outcomes, only ENOREMOTE is a no. EACCES, ENOENT, a non-zero exit
-  // and a timeout are all PASSES, because each is the provider answering ABOUT
-  // that remote, which proves it serves it. So the probe is a fixed `true` at
-  // `/`: a remote's root is not part of the protocol, so there is no path every
-  // provider would accept, and cc has no expectation about `/`.
+  // Ask the provider ONE question — do you serve this remote? Only ENOREMOTE is
+  // a no. EACCES, ENOENT, a non-zero exit and a timeout are all PASSES, because
+  // each is the provider answering ABOUT that remote. So the probe is a fixed
+  // `true` at `/`, and nothing is expected of `/`: a remote's root is not part of
+  // the protocol.
   async assertRemoteKnown(): Promise<void> {
     if (this.remoteId === null) return;
     const hs = await this.#conn.ensureUp();
@@ -212,12 +206,11 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   // ── The mirror advertisement ───────────────────────────────────────
 
-  // What this target says about how much of its filesystem cc mirrors.
-  //
-  // MEMOISED ON THE HANDSHAKE OBJECT, the connection generation
-  // (#probedAgainst), so a provider restart re-asks. DELIBERATELY NOT FOLDED
-  // INTO assertRemoteKnown: their absent-behaviours differ, one refuses and
-  // this one shrugs, at the cost of a second round trip per generation.
+  // What this target says about how much of its filesystem cc mirrors. MEMOISED
+  // per connection generation (see #probedAgainst), so a provider restart
+  // re-asks. DELIBERATELY NOT FOLDED INTO assertRemoteKnown, at the cost of a
+  // second round trip: without the capability that one refuses and this one
+  // shrugs.
   async mirror(): Promise<MirrorAdvertisement> {
     const hs = await this.#conn.ensureUp();
     // THE GATE. A provider that never heard of this frame gets `false` from
@@ -233,10 +226,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
         if (f.type === 'remoteDescriptor') resolve({ mirrorRoot: f.mirrorRoot, exclude: f.exclude });
       });
     } catch (e) {
-      // BELT AND BRACES: a provider that advertises the capability and then
-      // refuses the frame is a provider that advertises nothing, not a failed
-      // spawn. Any other failure — a dead transport, an unknown remote — is the
-      // caller's to see.
+      // A provider that advertises the capability and then refuses the frame
+      // advertises nothing; it is not a failed spawn. Any other failure — a dead
+      // transport, an unknown remote — is the caller's to see.
       if (e instanceof SystemError && e.code === 'EUNSUPPORTED') return NO_ADVERTISEMENT;
       throw e;
     }
@@ -367,11 +359,10 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
         timedOut: false, spawnError: msg, transportFailure: true, durationMs: Date.now() - started,
       });
     }
-    // THE WIRE-LEVEL BACKSTOP for row 3 of the capability matrix. The named
-    // HTTP refusal is raised at resolution (src/systems/registry.ts) and is
-    // what a user sees; this is what guarantees the FIELD NEVER GOES OUT even
-    // if a handle is bound some other way. Reported as a command that never
-    // started rather than thrown, because `exec` never rejects.
+    // THE WIRE-LEVEL BACKSTOP: the named HTTP refusal is raised at resolution
+    // (src/systems/registry.ts), and this guarantees the FIELD NEVER GOES OUT even
+    // if a handle is bound some other way. Not thrown, because `exec` never
+    // rejects.
     if (this.remoteId !== null && !hs.capabilities.remotes) {
       return new ExecOutputCollector({ encoding: opts.encoding }, () => {}).result(1, {
         timedOut: false,
@@ -383,11 +374,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     const id = this.#conn.nextId('e');
     return new Promise<ExecResult>((resolve) => {
       let settled = false;
-      // ONE SCAN PER STREAM, and the AND of the two is what settles the call —
-      // cc's framing writes a closing sentinel to stdout and to stderr, and
-      // ProviderShell's parse needs BOTH (measured:
-      // stdout at 87 ms, stderr at 88 ms). Absent unless the caller named a
-      // marker, which only the redirected shell does.
+      // ONE SCAN PER STREAM, and the call settles on the AND of the two: cc's framing
+      // writes a closing sentinel to each, and ProviderShell's parse needs BOTH.
       const scan = opts.completeMarker === undefined ? null : {
         out: new ClosingLineScan(opts.completeMarker, 'out'),
         err: new ClosingLineScan(opts.completeMarker, 'err'),
@@ -439,10 +427,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
         finish(0, { timedOut: false });
       };
 
-      // Cancellation: `close` is the provider's instruction to kill the command
-      // hard (docs/systems-protocol.md), which is the same lever the abandon
-      // timer below pulls. The result still resolves — `exec` never rejects —
-      // and the caller decides what an aborted command means.
+      // `close` is the provider's instruction to kill the command hard
+      // (docs/systems-protocol.md).
       const onAbort = () => {
         this.#conn.send({ type: 'close', id });
         finish(130, { timedOut: false, descendantsMaySurvive: !hs.capabilities.processGroupSignal });
@@ -486,10 +472,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
               descendantsMaySurvive: f.descendantsMaySurvive === true,
             });
           } else if (f.type === 'error') {
-            // An error frame on an exec id means the command NEVER STARTED. Its
-            // CODE is kept beside the message: the far side answered, so its own
-            // classification is the answer, and re-deriving one from the prose
-            // loses every reason that has no errno in its wording.
+            // An error frame on an exec id means the command NEVER STARTED. Its code is
+            // kept beside the message (`ExecResult.spawnErrorCode`).
             finish(1, {
               timedOut: false, spawnError: frameMessage(f),
               ...(isSystemErrorCode(f.code) ? { spawnErrorCode: f.code } : {}),
@@ -526,10 +510,6 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     return this.#published(filePath, this.#writeBytes('writeFile', filePath, Buffer.from(data, 'utf8'), opts));
   }
 
-  // THE BINARY-SAFE WRITE — the whole of it, and it needs nothing from a
-  // provider. The wire already carries base64 of raw bytes in `data` frames;
-  // the only thing that ever mangled a NUL or a 0xFF was cc's own
-  // `Buffer.from(data, 'utf8')` on the way in.
   async writeFileBytes(filePath: string, data: Buffer, opts: WriteFileOptions = {}): Promise<void> {
     return this.#published(filePath, this.#writeBytes('writeFileBytes', filePath, data, opts));
   }
@@ -566,12 +546,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   async #read(filePath: string, range: { length?: number }): Promise<{ data: Buffer; stat: { size: number; mode: number; isBinary: boolean } }> {
     const chunks: Buffer[] = [];
     let meta: { size: number; mode: number; isBinary: boolean } | null = null;
-    // THE FENCE ON WHAT CC KEEPS, which is a different question from the length
-    // cc ASKS for. `length` is validated up front, but the accumulation below
-    // happens in cc's own heap and a provider is not trusted to honour a bound
-    // it was merely told — nor can it, for a file that grew since the stat. A
-    // caller's own cap (the file bridge's 1 MB, say) protects the WORKER; this
-    // protects the orchestrator, and every other session on it.
+    // THE FENCE ON WHAT CC KEEPS, which is a different question from the length cc
+    // ASKS for: the accumulation below is in cc's own heap, which every session
+    // shares, and a provider is not trusted to honour a bound it was merely told.
     const fence = Math.min(range.length ?? MAX_FILE_BYTES, MAX_FILE_BYTES);
     let kept = 0;
     const data = await this.#request<Buffer>('r', (id) => ({
@@ -608,10 +585,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   async #request<T>(
     prefix: string,
     open: (id: string) => ClientFrame,
-    // `fail` is for an operation that must refuse on a frame the provider was
-    // entitled to send — a payload past the consumer's own fence — as opposed to
-    // an `error` frame, which #request answers itself. Both go through the same
-    // `done()`, so the id is closed exactly once either way.
+    // `fail` refuses on a frame other than an `error` frame, which #request answers
+    // itself (a payload past the consumer's own fence, say). Both go through
+    // `done()`, so the id is closed exactly once.
     onFrame: (id: string, f: AnyFrame, resolve: (v: T) => void, fail: (e: Error) => void) => void,
     afterOpen?: (id: string) => void,
   ): Promise<T> {
@@ -861,10 +837,7 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   // ── Derived from exec (§4.6) ───────────────────────────────────────
 
-  // `env LC_ALL=C` rather than a frame `env`: `env(1)` ADDS the variable to the
-  // far side's own environment, where a frame `env` would replace it — so the
-  // command keeps the target's PATH and toolchain and still produces the
-  // untranslated strerror() text classifyStderr matches on.
+  // `env LC_ALL=C` rather than a frame `env`: see the module header.
   async #derive(what: string, argv: string[], cwd = '/', maxBufferBytes?: number, fileOp = true): Promise<ExecResult> {
     // Absolute paths only — the cwd is a placeholder, since the far side's
     // notion of "here" is not cc's.
@@ -874,20 +847,13 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
       throw new SystemError('ETIMEDOUT', `${what}: no answer within ${this.#defaultOpTimeoutMs}ms`);
     }
     if (r.spawnError) {
-      // A derived command that never started names its errno in the spawn
-      // message rather than in strerror() text. TRANSPORT FIRST, and never
-      // classified by text: `spawnError` then carries the dying provider's
-      // stderr TAIL, so an errno it merely logs would read as the far side
-      // answering about the operation (a dead system's `mkdir` reporting a path
-      // as taken).
+      // TRANSPORT FIRST, and never classified by text
+      // (`ExecResult.transportFailure`): an errno the dying provider merely logged
+      // would read as the far side answering about the operation (a dead system's
+      // `mkdir` reporting a path as taken).
       if (r.transportFailure) {
         throw new SystemError('ETRANSPORT', `${what}: ${r.spawnError}`, { exitCode: r.code, stderr: r.stderr });
       }
-      // The far side's own code when it sent one; the message parse only when it
-      // did not. For every code that predates this field the two agree — the
-      // provider sends fsCode(e) and the classifier reads the same errno token
-      // back out of the message — so this preserves behaviour and stops a
-      // STRUCTURED code being re-derived from prose.
       throw new SystemError(
         r.spawnErrorCode ?? classifySpawnError(r.spawnError),
         `${what}: ${r.spawnError}`, { exitCode: r.code, stderr: r.stderr },
@@ -904,16 +870,11 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
 
   async stat(p: string): Promise<SystemStat | null> {
     requireAbsolute('stat', 'path', p);
-    // `-L` follows symlinks, matching fs.stat: a broken link is ENOENT on both.
-    // `%f` is the RAW mode including the file-type bits, so `kind` is derived
-    // from the same number fs.Stats.mode carries rather than from `%F`, whose
-    // words are a locale away from changing.
+    // `-L` follows symlinks, matching fs.stat. `%f` is the raw mode with its
+    // file-type bits, so `kind` comes from the same number `fs.Stats.mode` carries.
     const r = await this.#derive(`stat '${p}'`, ['stat', '-L', '-c', '%f %s %.3Y', '--', p]);
     if (r.code !== 0) {
-      // ABSENCE IS A VALUE, NOT AN ERROR — matching resolveProjectDir's
-      // ENOENT→null contract. Every other failure throws, because reading a
-      // broken installation as "no such file" turns one fixable fault into a
-      // fleet of misses.
+      // Absence is a value and every other failure throws (`SystemStat`).
       const err = execFailure(`stat '${p}'`, r.code, r.stderr);
       if (err.code === 'ENOENT') return null;
       throw err;
@@ -1005,19 +966,14 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     return toReadDirs(answers, reqs);
   }
 
-  // `stat` FOLLOWS symlinks and therefore cannot report one; this is the
-  // other question, and the union's remote tier asks it. `-P` is find's
-  // DEFAULT, so `%y` of a symlink is `l` and `%l` is its target — kind, perms,
-  // size, ms-precision mtime and the target in ONE round trip.
+  // `find`'s default `-P` does not follow, so `%y` of a symlink is `l` and `%l`
+  // is its target.
   async #lstatByCommand(p: string): Promise<SystemLstat | null> {
     const what = `lstat '${p}'`;
     const r = await this.#derive(what, ['find', p, '-maxdepth', '0', '-printf', `${FIND_FIELDS}\\n`]);
     if (r.code !== 0) {
       const err = execFailure(what, r.code, r.stderr);
-      // ABSENCE IS A VALUE, and ENOTDIR is absence here: a non-directory
-      // component means there is no entry at `p`. Every other failure throws,
-      // because reading a broken installation as "no such file" turns one
-      // fixable fault into a fleet of misses.
+      // ENOTDIR is absence here too (`System.lstat`); every other failure throws.
       if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
       throw err;
     }
@@ -1031,12 +987,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   }
 
   async #readDirByCommand(p: string): Promise<SystemDirent[]> {
-    // The trailing `/.` is what makes a FILE report ENOTDIR rather than an
-    // empty listing — `find <file> -mindepth 1` exits 0 with no output, which
-    // would read as "an empty directory".
-    //
-    // NAME LAST, so the fields before it are positionally fixed; a name is the
-    // one field that can contain anything.
+    // The trailing `/.` is what makes a FILE report ENOTDIR rather than an empty
+    // listing — `find <file> -mindepth 1` exits 0 with no output, which would read
+    // as "an empty directory".
     const r = await this.#derive(`readDir '${p}'`, ['find', `${listOperand(p)}/.`, '-mindepth', '1', '-maxdepth', '1', '-printf', `${FIND_FIELDS}\\t%f\\n`]);
     if (r.code !== 0) throw execFailure(`readDir '${p}'`, r.code, r.stderr);
     return parseFindLines(r.stdout, p);
@@ -1074,20 +1027,16 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   }
 
   async #symlink(target: string, p: string): Promise<void> {
-    // `-f` REPLACES an existing entry; `-n` stops an existing
-    // symlink-to-directory at `p` swallowing the new link inside it.
-    //
-    // `-T` IS WHAT STOPS A REAL DIRECTORY DOING THE SAME: without it,
-    // `ln -sfn -- t d` on a real directory `d` exits 0 having created `d/t`, a
-    // success reported for a link that landed somewhere else. With it, `ln`
-    // refuses.
+    // `-f` REPLACES an existing entry, and `-n` stops a symlink-to-directory at `p`
+    // swallowing the new link. `-T` is for a REAL directory: without it `ln` exits
+    // 0 having created the link inside it, a success reported for a link that
+    // landed somewhere else. With it, `ln` refuses.
     const what = `symlink '${p}'`;
     const r = await this.#derive(what, ['ln', '-sfnT', '--', target, p]);
     if (r.code === 0) return;
     // `ln`'s OWN wording for that refusal, translated HERE rather than in
-    // `classifyStderr`: the table matches `strerror()` tails, which are stable
-    // across tools, and this is a coreutils sentence with no errno in it. The
-    // derivation that ran `ln` is the only place that knows what it means.
+    // `classifyStderr`, whose table matches `strerror()` tails: this sentence has
+    // no errno in it.
     if (/cannot overwrite directory/.test(r.stderr)) {
       throw new SystemError('EISDIR', `${what}: ${r.stderr.trim()}`, { exitCode: r.code, stderr: r.stderr });
     }
@@ -1100,10 +1049,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
   }
 
   async #removeEntry(p: string): Promise<void> {
-    // `rm -d` IS THE ONE ROUND TRIP a stat-then-branch would make two: it
-    // unlinks a file or a symlink, `rmdir`s an EMPTY directory, and refuses a
-    // non-empty one — which is exactly the non-recursive contract, enforced by
-    // the tool rather than by cc choosing a call.
+    // `rm -d` is the non-recursive contract (`System.removeEntry`) in one round
+    // trip, enforced by the tool: it refuses a non-empty directory.
     const what = `removeEntry '${p}'`;
     const r = await this.#derive(what, ['rm', '-d', '--', p]);
     if (r.code === 0) return;
@@ -1147,10 +1094,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     await this.#published(p, this.#deriveOk(`chmod '${p}'`, ['chmod', octal, '--', p]));
   }
 
-  // The `remoteId` field for a request frame, or nothing when this handle is
-  // bound to the provider's default target. Spread rather than set so an
-  // unbound handle's frames stay byte-identical to what cc sent before remotes
-  // existed.
+  // The `remoteId` field for a request frame: absent, not null, on a handle bound
+  // to the provider's default target.
   #binding(): { remoteId?: string } {
     return this.remoteId === null ? {} : { remoteId: this.remoteId };
   }
@@ -1168,10 +1113,9 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     return this.#exec(spec, opts, opts.env ?? null);
   }
 
-  // A redirected shell on this system: one framed `exec` per command. A TEST
-  // SEAM — production builds its own in src/systems/toolRedirect.ts — and
-  // deliberately NOT memoised, since a ProviderShell is now config-only and a
-  // memo silently ignored a second call's `cwd`.
+  // A redirected shell on this system, for tests: production builds its own
+  // (src/systems/toolRedirect.ts). NOT memoised: a ProviderShell is only config,
+  // and a memo would ignore a second call's `cwd`.
   shell(opts: { cwd: string } & Partial<{ commandTimeoutMs: number; maxOutputBytes: number }>): ProviderShell {
     return new ProviderShell(this, opts);
   }
