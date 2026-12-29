@@ -704,9 +704,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // The current context-size reading behind the header's ctx chip: the last
   // message_start.usage, or context_usage.usage on a backend whose message_start
   // is all-zero. Held as O(1) state because the ring is NOT a reliable carrier:
-  // the snapshot tail is capped and its start snaps FORWARD past any open block
-  // (snapStartToQuiescent), so a final text block longer than the tail leaves no
-  // message_start in it. Unlike _liveThinkingTokens this deliberately SURVIVES
+  // the snapshot tail is capped and snapped to a quiescent cut
+  // (snapStartToQuiescent), so a final tool call with more input deltas than the
+  // tail leaves no message_start in it (text deltas fold into one slot, tool
+  // input deltas do not). Unlike _liveThinkingTokens this deliberately SURVIVES
   // turn_end. Cleared only through _dropContextReading; a fork or a
   // resume-after-restart needs no clear, since each builds a new Instance (a
   // fork must leave the parent's value alone).
