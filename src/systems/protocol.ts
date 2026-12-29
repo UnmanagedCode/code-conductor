@@ -32,7 +32,7 @@ export const MIRROR_EXCLUDE_MAX = 64;
 
 // The longest path cc will accept in a mirror advertisement. A fence on what cc
 // will HOLD AND REPEAT, including verbatim into refusal prose a model reads, not
-// a claim about any filesystem's PATH_MAX, which it sits far above.
+// a claim about any filesystem's PATH_MAX.
 export const MIRROR_PATH_MAX = 4096;
 
 // A single NDJSON line longer than this is EPROTO. It is a framing fence that

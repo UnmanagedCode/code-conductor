@@ -101,17 +101,22 @@ export const FILE_TOOLS: Record<string, string> = {
   Read: 'file_path', Write: 'file_path', Edit: 'file_path', NotebookEdit: 'notebook_path',
 };
 
-// REFUSED BY NAME as well as by `permissions.deny`; REDIRECT_DENIED_TOOLS
-// (src/settings.ts) says why, and why `Grep` cannot be left to the union.
-// Re-enabling them needs mark inheritance, which is measured CLOSED: cc's
-// plumbing IS the worker's process subtree, so no ancestry cut separates them.
+// REFUSED BY NAME as well as by `permissions.deny`, for the reason given at
+// REDIRECT_DENIED_TOOLS (src/settings.ts).
+//
+// A marked CLI's `Grep` spawns an UNMARKED `rg`, which the union routes as a
+// stranger, so it would search the wrong side and return silently wrong results
+// rather than failing. Re-enabling them needs mark inheritance, which is
+// measured CLOSED: cc's plumbing IS the worker's process subtree, so no
+// ancestry cut separates them.
 const UNREDIRECTABLE_TOOLS = new Set(['Glob', 'Grep']);
 
 // THE OUTPUT FENCE for one redirected command. cc accumulates a framed
-// command's bytes in its own heap while the command runs, so without a bound
-// one runaway command takes down the orchestrator and EVERY session on it. Far
-// above any output a model can usefully read, far below what threatens the
-// process.
+// command's bytes in its own heap while the command runs, at many times their
+// size, so without a bound one runaway command takes down the orchestrator and
+// EVERY session on it (measured: docs/components/systems.md → "Output fence").
+// The value is far above any output a model can usefully read and far below
+// what threatens the process.
 const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 // What ends a path token in a shell command, for #guardBash.
