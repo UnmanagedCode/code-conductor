@@ -1,16 +1,8 @@
-// THE REFERENCE PROVIDER: the local machine, spoken over the wire protocol.
-//
-// It is not a transport (there is none in this project — see docs/systems-
-// protocol.md). It is the machine cc already runs on, reached the long way
-// round, and it exists for one reason: it makes the protocol's sufficiency
-// TESTABLE. The entire cc test suite runs against it in each row of `CONFIGS`
-// (`tests/systems-gate.mjs`, which owns the list), so every claim in the spec —
-// the three primitives, the exec lifecycle, the derivations, the
-// optional-capability fallbacks — is exercised by real callers rather than
-// asserted in prose.
-//
-// It is also the worked example a third-party provider is written from: three
-// operations, no cc imports beyond the shared frame vocabulary.
+// THE REFERENCE PROVIDER: the local machine, spoken over the wire protocol
+// (docs/systems-protocol.md). It is not a transport. It makes the protocol's
+// sufficiency TESTABLE: the whole cc test suite runs against it in each row of
+// `CONFIGS` (tests/systems-gate.mjs). It is also the worked example a
+// third-party provider is written from.
 //
 //   node src/systems/referenceProvider.ts [--no-process-group-signal]
 //                                         [--no-pty] [--no-list-entries]
@@ -19,33 +11,15 @@
 //                                         [--exclude <[id=]absolute path>]…
 //                                         [--name <label>]
 //
-// `--remote` turns one process into an endpoint serving MANY named targets —
-// the docker-daemon shape, emulated. Given at least one, the provider
-// advertises `remotes`, requires every request to name a known target, and
-// scopes each target to its own root. It also advertises `remoteListing` and
-// answers `listRemotes` with exactly the `--remote` ids (§2.2). The root
-// scoping is what makes a wrong-target bug impossible to mistake for success on
-// a machine where every target is in fact the same filesystem: a cross-target
-// read is REFUSED rather than answered with plausible bytes.
+// `--remote` makes one process serve many named targets, each fenced to its own
+// root (the routing gate in `handle`).
 //
-// `--mirror` / `--exclude` are the MIRROR ADVERTISEMENT (§2.1), and they are
-// deliberately SEPARATE FLAGS from `--remote`'s root. That root is a FENCE —
-// paths outside it are refused EACCES — while an advertised mirror root is a
-// claim about geometry cc consumes. Keeping them apart is what lets a test
-// advertise a mirror WIDER than the fence and prove cc reads the advertisement
-// rather than the fence. Given neither, `remoteDescriptors` is absent, nothing
-// is injected, and the wire is byte-identical to a provider that never heard of
-// the frame.
+// `--mirror` / `--exclude` are the MIRROR ADVERTISEMENT (§2.1), SEPARATE from
+// `--remote`'s root on purpose: that root is a FENCE, while an advertised mirror
+// root is a claim about geometry cc consumes. Apart, a test can advertise a
+// mirror WIDER than the fence and prove cc reads the advertisement.
 //
-// `pty` (§5, "pty exec") is advertised when this host's python3 runs the pty
-// helper (src/systems/ptyHost.ts — the same code LocalSystem runs in-process),
-// probed once at launch, and never under `--no-pty`.
-//
-// `listEntries` (§6.1) is advertised unless `--no-list-entries`. The `fileOp`
-// mark on an `exec` is ignored: this provider keeps no shell open.
-//
-// Speaks NDJSON on stdin/stdout and EXITS WHEN STDIN CLOSES, which is how a
-// provider is reaped when cc goes away.
+// The `fileOp` mark on an `exec` is ignored: this provider keeps no shell open.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
@@ -67,16 +41,12 @@ const KILL_GRACE_MS = 100;
 // remote, so the routing gate below would refuse it ENOREMOTE.
 const REQUEST_FRAMES = new Set(['exec', 'readFile', 'writeFile', 'describeRemote', 'listEntries']);
 
-// THE ONE CWD A REMOTE'S ROOT DOES NOT FENCE, and it is cc's, not this
-// emulation's: every DERIVED operation (`stat`, `realpath`, `mkdir`, `readDir`,
-// `rm`, `unlink`, `chmod`) runs at `/` as a PLACEHOLDER and carries its real
-// target in argv — the far side's notion of "here" is not cc's. Fencing it
-// would refuse every derivation on any target not rooted at `/` while buying
-// nothing, because a provider cannot fence argv.
-//
-// What guards the derivations instead is the `remoteId` on their frames, and
-// that is asserted on the WIRE (tests/systems-remote-id.test.mjs) rather than
-// inferred from an operation succeeding.
+// THE ONE CWD A REMOTE'S ROOT DOES NOT FENCE: every DERIVED operation runs at
+// `/` as a PLACEHOLDER and carries its real target in argv
+// (docs/systems-protocol.md §7). Fencing it would refuse every derivation on a
+// target not rooted at `/` while buying nothing, because a provider cannot fence
+// argv. What guards the derivations is the `remoteId` on their frames, asserted
+// on the WIRE (tests/systems-remote-id.test.mjs).
 const PLACEHOLDER_CWD = '/';
 
 // Is `p` the remote's root, or inside it? path.relative rather than a string
@@ -423,19 +393,16 @@ export class ReferenceProvider {
     this.#ptyClose(id);
   }
 
-  // THE COMMAND IS OVER; KILL NOTHING. Everything `#close` does except the
-  // terminate — and the difference is the whole frame (card 2026-0318 §5.1).
+  // THE COMMAND IS OVER; KILL NOTHING.
   //
-  // THE 'data' LISTENERS STAY ATTACHED AND THE STREAMS STAY FLOWING, which is
-  // what makes this DRAIN AND DISCARD: `state.closed` stops the frames, not the
-  // reading. Measured (card 2026-0318 §3) against a survivor writing flat out —
-  // `pause()` blocks the writer and `destroy()` kills it with SIGPIPE, and both
-  // are divergences from what a LOCAL background job gets. The pipe fds go when
-  // the last holder exits, exactly as they do after a `close`.
+  // The 'data' listeners stay attached and the streams flowing, to DRAIN AND
+  // DISCARD: `state.closed` stops the frames, not the reading. Measured against a
+  // survivor writing flat out, `pause()` blocks the writer and `destroy()` kills
+  // it with SIGPIPE, and a LOCAL background job gets neither.
   //
-  // DELETING THE ENTRY is load-bearing beyond the timer: `shutdown()` group-kills
-  // every exec it still holds, so a detached command left in the map would be
-  // reaped when the provider's stdin closes.
+  // Deleting the entry matters beyond the timer: `shutdown()` group-kills every
+  // exec it still holds, so a detached command left in the map would be reaped
+  // when the provider's stdin closes.
   #detach(f: AnyFrame): void {
     const state = this.#execs.get(String(f.id));
     if (!state) return;

@@ -2,13 +2,9 @@
 // the one reader of a project record's `location`.
 //
 // `local` is in-process; every other system is reached by launching the
-// provider command its registry row carries and speaking the wire protocol to
-// it (docs/systems-protocol.md). cc ships no TRANSPORT — the provider command
-// is the user's, and what it connects to is its own business.
-//
-// A row with no provider command is registration only: it names a system
-// nothing can reach, and a project on it is REFUSED here BY NAME rather than
-// quietly resolved local (see resolveSystem).
+// provider command its registry row carries (docs/systems-protocol.md). A row
+// with no provider command, and an id with no row, are REFUSED BY NAME, never
+// resolved local (systemById).
 
 import { readProjectRecord } from '../projectRecord.ts';
 import type { ProjectLocation } from '../projectRecord.ts';
@@ -62,32 +58,18 @@ export const MANAGED_SYSTEMS: readonly SystemRecord[] = [
 
 export const MANAGED_SYSTEM_IDS: readonly string[] = MANAGED_SYSTEMS.map(s => s.id);
 
-// THE PROVIDER SEAM, and the reason the protocol can be proved sufficient.
-//
-// `CC_LOCAL_SYSTEM_PROVIDER` replaces the in-process `local` system with a
-// ProviderSystem speaking the wire protocol (docs/systems-protocol.md) to the
-// named command — normally the reference provider, which is this same machine
-// reached the long way round. Every project-scoped operation in the app then
-// runs over the protocol, which is what lets the WHOLE test suite serve as the
-// protocol's conformance gate in each capability configuration
-// (`npm run gate:systems`). Following CLAUDE_BIN's precedent: an env seam whose
-// only job is to make a real dependency swappable under test.
-//
-// The value is a JSON array of argv (`["node","…/referenceProvider.ts"]`); a
-// value that is not a JSON array is taken as a bare executable path.
+// THE PROVIDER SEAM: `CC_LOCAL_SYSTEM_PROVIDER` replaces the in-process `local`
+// system with a ProviderSystem over the named command, so that the whole test
+// suite runs over the wire protocol (`npm run gate:systems`,
+// docs/testing-systems.md). Like CLAUDE_BIN, its only job is to make a real
+// dependency swappable under test.
 export const LOCAL_PROVIDER_ENV = 'CC_LOCAL_SYSTEM_PROVIDER';
 
-// WHICH TARGET of that stand-in provider the `local` handle is bound to, and
-// GATE-ONLY. It exists so the acceptance gate can run the whole application
-// against a provider that serves NAMED targets — a shape `placementOf` will
-// never produce for `local` in production, and therefore a shape no whole-suite
-// pass could otherwise reach.
-//
-// A sibling of LOCAL_PROVIDER_ENV above, not a new category: it is inert without
-// it, and can only ever modify the already-test-only stand-in. The guard is
-// STRUCTURAL — buildLocalSystem returns the in-process LocalSystem before it
-// reads this variable, so setting it alone cannot bind cc's own machine. Pinned
-// by tests/systems-local.test.mjs.
+// GATE-ONLY: which target of that stand-in provider the `local` handle is bound
+// to, so the gate can run the application against NAMED targets, a shape
+// `placementOf` never produces for `local`. Inert without LOCAL_PROVIDER_ENV,
+// so it cannot bind cc's own machine (buildLocalSystem; pinned by
+// tests/systems-local.test.mjs).
 export const LOCAL_REMOTE_ENV = 'CC_LOCAL_SYSTEM_REMOTE_ID';
 
 // `varName` is the setting the value came FROM, so a typo is reported against
@@ -172,19 +154,13 @@ export async function resolveSystem(projectName: string): Promise<System> {
   return systemById(placement.system, placement.remoteId, `project '${projectName}'`);
 }
 
-// One live handle per registered system, keyed by id. A System handle is a
-// CONNECTION, not a value — the same reason `local` is a module singleton — so
-// two handles for one id would be two provider processes claiming to be one
-// machine, each with its own shell and its own view of what is running.
+// One live handle per registered system, keyed by id: a System handle is a
+// CONNECTION, so two handles for one id would be two provider processes claiming
+// to be one machine. The launch argv is checked too, so editing a row's provider
+// command replaces the handle.
 //
-// Keyed on the launch argv as well, so editing a row's provider command
-// replaces the handle instead of leaving the old process serving the new
-// configuration.
-//
-// ONE OWNER PER ID, PLUS A BOUND VIEW PER REMOTE. The views SHARE the owner's
-// connection: many targets behind one endpoint is the whole point, and
-// multiplexing already carries it, so ten containers on one docker provider are
-// one process rather than ten.
+// ONE OWNER PER ID, PLUS A BOUND VIEW PER REMOTE, all sharing the owner's
+// connection: ten containers on one docker provider are one process.
 const HANDLES = new Map<string, { key: string; sys: ProviderSystem; views: Map<string, ProviderSystem> }>();
 
 function handleFor(row: SystemRecord, argv: string[], remoteId: string | null): ProviderSystem {
@@ -241,14 +217,11 @@ export function disposeSystemHandles(): void {
 
 // A registered id onto a live handle. `subject` names what is being resolved
 // ("project 'x'", "system 'y'") so the refusal reads as an answer about the
-// caller's question rather than about an id it never mentioned.
+// caller's question.
 //
-// EVERY REFUSAL HERE IS NAMED AND DISTINCT, because each is a different repair:
-// register the system, give it a provider command, fix the system that is down,
-// or — when a `remoteId` is named — drop it / upgrade the provider, or correct
-// it. Falling back to `local` for any of them would run the caller's operation
-// against a path on the wrong machine and report success — the worst failure
-// this design has.
+// EVERY REFUSAL HERE IS NAMED AND DISTINCT, because each is a different repair.
+// Falling back to `local` for any of them would run the caller's operation on
+// the wrong machine and report success.
 export async function systemById(id: string, remoteId: string | null, subject: string): Promise<System> {
   if (id === LOCAL_SYSTEM_ID) return LOCAL;
   // Dynamic: src/appSettings.ts imports this module for MANAGED_SYSTEMS, and a
@@ -301,24 +274,14 @@ export async function systemById(id: string, remoteId: string | null, subject: s
   return sys;
 }
 
-// A LIVE, NON-MEMOISED ROUND TRIP TO THE FAR SIDE, and the whole of criterion
-// 4's remaining gap.
-//
-// `systemById` already refuses a provider that will not come up and a remote it
-// does not serve — but `connect()`, `assertRemoteKnown()` and `mirror()` all
-// memoise on the handshake OBJECT, which is the connection GENERATION. A
-// target that became unreachable AFTER that generation began is invisible to
-// all three until first use. For an ordinary operation that is fine: the next
-// call discovers it and reports. For a FUSE-union spawn it is not — the worker
-// is mounted onto a system that is not there and discovers it inside its own
-// chroot, with every project path answering -EIO and nothing to say why.
-//
-// So this is one `lstat` of the mirror root per spawn, live and unmemoised
-// (`lstat` is a derivation, so it has no `#probedAgainst === hs` short-circuit
-// to omit), and it is the transport's own first act — the mount is about to
-// make it anyway, so it is also the liveness check. A refusal keeps its three
-// sentences because they are three repairs: the far side does not serve the
-// target, it did not answer, or it answered something else.
+// A LIVE, NON-MEMOISED round trip to the far side, one per spawn. `connect()`,
+// `assertRemoteKnown()` and `mirror()` memoise on the handshake object, which is
+// the connection GENERATION, so a target that became unreachable after it began
+// is invisible to them until first use. For an ordinary operation that is fine;
+// a FUSE-union worker would be mounted onto a system that is not there and see
+// only -EIO on every project path. `lstat` is not memoised. The three refusals
+// below are three repairs: the far side does not serve the target, it did not
+// answer, or it answered something else.
 //
 // Returns `null` when the root is absent, which is a configuration fault the
 // caller names; a thrown refusal is a liveness fault.

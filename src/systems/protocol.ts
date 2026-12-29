@@ -230,18 +230,13 @@ export interface Capabilities {
   // ONE target and a `remotes` provider has many, whose layouts differ.
   remoteDescriptors: boolean;
   // The provider answers `listRemotes` with the `remoteId`s it is configured to
-  // route to, reachable or not (§2.2). Absent → cc never sends the frame, and a
-  // `remoteId` is learned out of band.
+  // route to, reachable or not (§2.2). Absent → cc never sends the frame.
   //
-  // ITS OWN KEY RATHER THAN PART OF `remotes`, for two reasons. Folding it in
-  // would oblige every `remotes` provider written before it to answer a frame
-  // it ignores as an unknown type, so a caller would wait out its deadline. And
-  // some `remotes` providers cannot list their configured set completely: one
-  // whose ids are themselves addresses it attempts learns whether a target
-  // exists only by trying.
+  // ITS OWN KEY RATHER THAN PART OF `remotes`: a `remotes` provider that ignores
+  // the frame would leave a caller waiting out its deadline, and some cannot
+  // list their configured set completely (§2.2).
   //
-  // READ ONLY ALONGSIDE `remotes`: a provider without it serves one unnamed
-  // target, so there are no `remoteId`s to list.
+  // Read only alongside `remotes` (readCapabilities).
   remoteListing: boolean;
   // The provider runs an `exec` carrying `pty` under a pseudo-terminal and
   // takes `input`, `resize` and `ack` for it (§5, "pty exec"). Absent → cc
@@ -280,17 +275,10 @@ export function readCapabilities(v: unknown): Capabilities {
 // ── Frames ───────────────────────────────────────────────────────────
 
 export interface HelloClientFrame { type: 'hello'; protocol: number; client: string }
-// NO `system` DESCRIPTOR. The hello carries none — no `os`, `pathSep`, `shell`,
-// `home` — and nothing reads any of them: the long-lived shell that would have
-// consumed `shell` does not exist, because cc runs one `exec` per command.
-//
-// THIS RECORDS "NOTHING READS IT TODAY", NOT "cc will never need `os`/`pathSep`/
-// `home`". There is no compatibility cost to a future consumer re-adding the
-// field it needs. AN UNKNOWN FIELD ON A KNOWN FRAME IS IGNORED BY CONTRACT
-// (§2) — a separate rule from the unknown-capability-key and unknown-frame-type
-// ones, and the one the descriptor's absence actually rests on: a provider that
-// still sends a `system` object must connect unchanged rather than be refused
-// for a field cc does not read.
+// NO `system` DESCRIPTOR, because nothing reads one today, which is not a
+// decision that cc never will (docs/systems-protocol.md §2). A provider that
+// still sends a `system` object MUST connect unchanged: an unknown FIELD on a
+// known frame is ignored by contract.
 export interface HelloProviderFrame {
   type: 'hello';
   protocol: number;
@@ -300,14 +288,11 @@ export interface HelloProviderFrame {
 
 // ── The REQUEST frames, and the one field they share ─────────────────
 //
-// `remoteId` names which of the provider's targets the operation is for. It is
-// carried by the REQUESTS only (`exec`, `readFile`, `writeFile`,
-// `describeRemote`, `listEntries`): every follow-on frame (`signal`, `close`, `detach`, `data`,
-// `end`, `input`, `resize`, `ack`) is addressed by `id`, and AN ID IS BOUND TO ONE REMOTE FOR ITS WHOLE LIFETIME. The FIELD goes out only to
-// a provider that advertises `remotes`; `describeRemote` and `listEntries` are
-// themselves sent only to one that advertises `remoteDescriptors` or
-// `listEntries`. `listRemotes` is a request frame OUTSIDE these: it asks about
-// the provider, not a target, so it names none.
+// `remoteId` names which of the provider's targets the operation is for. Only a
+// frame that opens an operation on a target carries it: every follow-on frame is
+// addressed by `id`, and AN ID IS BOUND TO ONE REMOTE FOR ITS WHOLE LIFETIME
+// (docs/systems-protocol.md §4). The field goes out only to a provider that
+// advertises `remotes`.
 export interface ExecFrame {
   type: 'exec';
   id: string;
