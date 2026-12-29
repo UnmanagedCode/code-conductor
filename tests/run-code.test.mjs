@@ -88,6 +88,32 @@ test('an uncaught rejection after the function returned still reports one result
   assert.equal(body.exitCode, 1, 'the exit code follows the delivered rejection');
 });
 
+// Invariant: a promise a program passes where a function belongs costs it the
+// TypeError and nothing more, however many there are and wherever they stand.
+test('a promise refused by cc.parallel or cc.pipeline does not end the program when it rejects later', async () => {
+  const { body } = await run(`
+    const rejects = [];
+    const late = () => new Promise((_, reject) => { rejects.push(() => reject(new Error('late ' + rejects.length))); });
+    const fn = () => 1;
+    const calls = [
+      () => cc.parallel([fn, late(), late()]),
+      () => cc.parallel(late()),
+      () => cc.pipeline([1], fn, late(), late()),
+      () => cc.pipeline([1], [late()]),
+      () => cc.pipeline([late(), late()]),
+    ];
+    const caught = [];
+    for (const call of calls) { try { await call(); } catch (e) { caught.push(e.name); } }
+    for (const reject of rejects) {
+      reject();
+      await new Promise((r) => setImmediate(r));
+    }
+    return [caught, rejects.length];
+  `);
+  assert.equal(body.error, undefined, JSON.stringify(body.error));
+  assert.deepEqual(JSON.parse(body.result), [Array(5).fill('TypeError'), 8]);
+});
+
 test('a rejection whose result is still being sent when the function returns is the one result', async () => {
   const { body } = await run(`
     const realFetch = globalThis.fetch;

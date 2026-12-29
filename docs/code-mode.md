@@ -94,11 +94,11 @@ In a background program `cc.agent` starts a worker, waits until it has really fi
 
 - **A slot** is `{ok: true, value}` or `{ok: false, error}`. A failed slot is an object, not `null`: filter on `ok`.
 - `error` is a plain object with `name`, `message` and the error's own fields (an `AgentError`'s `code`, `output`, …). A field JSON cannot hold is its text, so slots can be returned as they are.
-- Wrong input rejects with a `TypeError` before anything runs: no array, no stage, or something that is not a function. For a promise the message says to wrap the call: `() => cc.agent(...)`.
+- Wrong input rejects with a `TypeError` before anything runs: no array, no stage, or something that is not a function. For a promise the message says to wrap the call: `() => cc.agent(...)`. What that promise started keeps running, and a later rejection of it is dropped.
 
 ### When an agent fails
 
-`cc.agent` throws an `AgentError`: `name`, `code`, `message` (opens with the label and the sessionId), `output` (the last text the agent wrote, or `null`), `sessionId`, `label`, and `schemaErrors` or `apiStatus` where the table says so. The transcript of a failed agent stays readable by its `sessionId`.
+`cc.agent` throws an `AgentError`: `name`, `code`, `message`, `output` (the last text the agent wrote, or `null`), `sessionId`, `label`, and `schemaErrors` or `apiStatus` where the table says so. An agent cc took on names itself at the start of `message`: `agent`, its label if it has one, and its sessionId once its worker exists; so a refused spawn has no sessionId there. A call refused before that (`AGENT_NEEDS_BACKGROUND`, `TOOL_UNAVAILABLE_TO_CALLER`) carries only the reason. The transcript of a failed agent stays readable by its `sessionId`.
 
 | Cause | `code` |
 |---|---|

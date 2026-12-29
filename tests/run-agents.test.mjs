@@ -159,7 +159,8 @@ test('a refused spawn has the code a direct spawn_instance gets, with no fallbac
 // What a CLI writes for a turn that asks the user something.
 const QUESTION_TURN = JSON.parse(readFileSync(new URL('./fixtures/scenario-question.json', import.meta.url), 'utf8')).turns[0].emit;
 
-// Invariant: nobody answers an agent, so its question gets the no-person answer.
+// Invariant: nobody answers an agent, so its question gets the no-person answer,
+// and nothing sent to it reads as the user's.
 test("an agent's question is answered with the no-person text, once", async (t) => {
   const r = await boot(t);
   await r.run(`return await cc.agent('choose', { project: 'p' });`);
@@ -174,6 +175,8 @@ test("an agent's question is answered with the no-person text, once", async (t) 
   answer(a, 'A');
   assert.equal((await r.report()).value, 'A');
   assert.equal(answers(), 1);
+  const authors = a.ringSnapshot().filter((e) => e.kind === 'user_echo').map((e) => [e.text.includes(HEADLESS_QUESTION_ANSWER), e.author]);
+  assert.deepEqual(authors, [[false, 'conductor'], [true, 'conductor']]);
 });
 
 test('a call from a foreground program is refused, seen by the pre-check or not', async (t) => {
