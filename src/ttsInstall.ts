@@ -1,13 +1,6 @@
-// Drives bin/install-piper.sh from the web UI (Settings → TTS). One install
-// runs at a time, process-wide; stdout+stderr are captured into a bounded
-// in-memory ring so the frontend can poll progress. On a clean exit the
-// freshly-installed voice is persisted as the active TTS voice.
-//
-// The script path is overridable via PIPER_INSTALL_SCRIPT (test injection,
-// mirroring the CLAUDE_BIN fake-binary convention). The selected voice name is
-// gated against the ttsModels allow-list before it ever reaches the shell. All
-// the shared singleton mechanics live in installRunner.ts; this module is just
-// the piper-specific config + the public re-exports.
+// The Piper config for installRunner.ts, which drives bin/install-piper.sh
+// from the web UI. The selected voice name is gated against the ttsModels
+// allow-list before it ever reaches the shell.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

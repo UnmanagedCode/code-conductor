@@ -63,15 +63,12 @@ export async function sessionSpawner(publicId: string): Promise<SessionSpawner> 
 
 const memo = new WeakMap<SessionsDoc, SpawnedProjectsByRoot>();
 
-// root publicId → one entry per project a conducted worker under it carries,
-// newest `lastSpawnAt` first, then by name. `lastSpawnAt` is the newest segment
-// `at` across that root's workers in the project: a segment is minted at the
-// conducted spawn and at every renew/prune, so a conductor resuming an existing
-// worker does not bump it. `worktrees` is the distinct recorded `worktree`
-// names of those workers, sorted by name — a main-checkout worker adds none,
-// and nothing checks the worktree still exists (the client filters against
-// the project's worktree list). A root whose current segment is archived is
-// omitted.
+// root publicId → one entry per project a conducted worker under it carries.
+// `lastSpawnAt` is the newest segment `at` across those workers: a segment is
+// minted at the conducted spawn and at every renew/prune, so a conductor
+// resuming an existing worker does not bump it. Nothing checks that a listed
+// worktree still exists (the client filters against the project's worktree
+// list).
 // Memoised per doc object: `loadSessions()` hands back the same doc until the
 // file changes.
 export function spawnedProjectsByRoot(doc: SessionsDoc): SpawnedProjectsByRoot {

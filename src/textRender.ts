@@ -4,8 +4,9 @@
 // spell a missing value, and nothing about projects, workers or worktrees. The
 // per-tool renderers compose these (src/mcp/readRenderers.ts).
 //
-// Everything here is pure and synchronous — a renderer is a function of its
-// payload, which is what lets the tests pin exact output strings.
+// Everything here is pure and synchronous, which lets the tests pin exact output
+// strings. The per-tool renderers are functions of their payload too, except
+// that `instanceRows` reads the clock for a background job's running time.
 
 export const DASH = '—';
 
@@ -83,16 +84,12 @@ export function block(...parts: Array<string | string[] | null | undefined>): st
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
 }
 
-// ---------- the cold-when-non-default rule ----------
-//
-// The rendering is a tool's entire result, so a field left out of it is gone.
-// That is fine for a field the reader can derive or never acts on, but NOT for
-// one whose non-default value changes what a conductor should do next — a
-// worker in overage, an archived session, a directory that is not a git repo.
-//
-// deviations() is the one mechanism for those: declare the field's default once,
-// and it surfaces in the text exactly when it deviates. A data table rather than
-// per-renderer `if`s, so the defaults are auditable in one place.
+// The rendering is a tool's entire result, so a field left out of it is gone. A
+// field whose non-default value changes what a conductor should do next (a
+// worker in overage, an archived session, a directory that is not a git repo)
+// must not be left out. deviations() is the one mechanism for those: a data
+// table declares each field's default once, rather than per-renderer `if`s, and
+// the field surfaces in the text exactly when it deviates.
 
 export interface DeviantSpec {
   key: string;

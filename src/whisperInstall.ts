@@ -1,13 +1,6 @@
-// Drives bin/install-whisper.sh from the web UI (Settings → Transcribe).
-// One install runs at a time, process-wide; stdout+stderr are captured into a
-// bounded in-memory ring so the frontend can poll progress. On a clean exit
-// the freshly-installed model is persisted as the active transcribe model.
-//
-// The script path is overridable via WHISPER_INSTALL_SCRIPT (test injection,
-// mirroring the CLAUDE_BIN fake-binary convention). The selected model name
-// is gated against the whisperModels allow-list before it ever reaches the
-// shell. All the shared singleton mechanics live in installRunner.ts; this
-// module is just the whisper-specific config + the public re-exports.
+// The whisper config for installRunner.ts, which drives bin/install-whisper.sh
+// from the web UI. The selected model name is gated against the whisperModels
+// allow-list before it ever reaches the shell.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -1,8 +1,7 @@
-// The check every web swap that a decision was made for runs between the
-// finished build and the rename (SwapGuard, src/webBuild.ts). A build is made
-// from the mutable working tree, and a merge lands in it whenever it lands, so
-// what the build holds is only vouched for if the tree is still the one the
-// decision was about. Three checks, each catching what the others miss:
+// The check every web swap that a decision was made for runs before the rename
+// (a SwapGuard, src/webBuild.ts): what the build holds is only vouched for if
+// the tree is still the one the decision was about. Three checks, each catching
+// what the others miss:
 //   (a) HEAD is still the decided-at commit — a merge, or any commit, since;
 //   (b) the inputs hash now equals the build's stamp — the tree changed while
 //       the build ran (an untracked file included);
