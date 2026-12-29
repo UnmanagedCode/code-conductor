@@ -111,11 +111,9 @@ function eventIndex(ev: WireStreamEvent): number {
   return typeof idx === 'number' ? idx : 0;
 }
 
-// The prompt size of one API call: the three input-side fields the ctx readout
-// sums. One definition, because both context-reading sources (message_start
+// The prompt size of one API call. Both context-reading sources (message_start
 // and the message_delta fallback) apply the same "a zero sum is not a
-// measurement" floor and must not drift apart — and Prune's estimate reads the
-// same sum off persisted usage (sessionPrune.ts).
+// measurement" floor to it and must not drift apart.
 export function promptTokenSum(usage: unknown): number {
   const u = (usage ?? {}) as {
     input_tokens?: number;
@@ -143,11 +141,9 @@ export class Parser {
   _lastCost = 0; // tracks cumulative cost to compute per-turn delta
   _lastApiMs = 0; // tracks cumulative duration_api_ms to compute per-turn delta
   _pendingSkillLoads: PendingSkillLoad[] = []; // {toolUseId, skill} entries awaiting their content injection
-  // Armed by a present-but-all-zero message_start.usage — the shape a
-  // substitution backend's gateway reports on every frame — so this message's
-  // message_delta.usage can supply the ctx reading instead. Disarmed by a
-  // usage-bearing message_start, which makes the two sources mutually
-  // exclusive within one message (see the message_delta arm).
+  // Armed by a present-but-all-zero message_start.usage so this message's
+  // message_delta.usage can supply the ctx reading instead; a usage-bearing
+  // message_start disarms it (see the message_start arm).
   _ctxFallbackArmed = false;
   // Armed by a compact_boundary, disarmed by the next user frame or a result.
   // Stdout carries no `isCompactSummary`, so the first synthetic user frame
@@ -173,10 +169,9 @@ export class Parser {
     this._envelopeBlocks.clear();
   }
 
-  // Signal a genuine turn boundary (a real prompt or interrupt emitted
-  // directly by Instance, bypassing _handleUser/attachSkillLoad) so any
-  // Skill invocation still awaiting its content injection is dropped rather
-  // than surviving to mislabel a later, unrelated isSynthetic message.
+  // Signal a genuine turn boundary that bypasses _handleUser (a prompt or
+  // interrupt Instance emits itself), so a pending Skill load cannot mislabel a
+  // later, unrelated isSynthetic message.
   expirePendingSkillLoads() {
     expireSkillLoads(this._pendingSkillLoads);
   }
@@ -193,10 +188,9 @@ export class Parser {
   handleObject(obj: unknown): UiEvent[] {
     if (!obj || typeof obj !== 'object') return [];
     const events = this._dispatch(obj as WireEnvelope);
-    // Tag every emitted UI event with the parent_tool_use_id (or null) from
-    // the wrapping stream-json envelope. The conversation view uses this to
-    // route sub-agent events into a nested area under the matching outer
-    // Task tool_use block.
+    // Every emitted UI event carries parentToolUseId, null outside a sub-agent:
+    // the conversation view nests sub-agent events under the outer Task block
+    // by it.
     const parentToolUseId = obj as WireEnvelope;
     const rawParent = parentToolUseId.parent_tool_use_id;
     const tag = typeof rawParent === 'string' ? rawParent : null;
@@ -287,11 +281,9 @@ export class Parser {
         // absent-then-delta shape has no in-tree evidence to arm on.
         if (!usage) return [];
         const prompt = promptTokenSum(usage);
-        // Arm the message_delta fallback exactly when this message produced no
-        // reading, and disarm when it did. That gate is what makes the two
-        // sources mutually exclusive per message — a backend whose
-        // message_start carries real numbers never emits a context_usage, so
-        // there is nothing to interleave with its own readings.
+        // Disarming on a real reading keeps the two sources mutually exclusive
+        // per message, so a context_usage never interleaves with message_start
+        // readings.
         this._ctxFallbackArmed = prompt === 0;
         return [{
           kind: 'message_start',
@@ -342,11 +334,10 @@ export class Parser {
           case 'thinking_delta': {
             const raw = delta.thinking ?? delta.text;
             const text = typeof raw === 'string' ? raw : '';
-            // Opus 4.8 streams empty thinking_delta ("") for redacted thinking
-            // (where 4.7 sent only a signature_delta). Ignore empties so
-            // gotThinkingDelta stays false and content_block_stop takes the
-            // thinking_redacted path — otherwise the block finalizes empty and
-            // renders as "thinking (0 chars)" instead of "thinking (redacted)".
+            // Opus 4.8 streams empty thinking_delta ("") for redacted thinking.
+            // Ignore empties so gotThinkingDelta stays false and
+            // content_block_stop takes the thinking_redacted path, or the block
+            // renders as "thinking (0 chars)".
             if (!text) return [];
             if (!block.gotThinkingDelta) {
               // `blocks` is cleared per message, so idx - 1 is the block just
@@ -416,10 +407,9 @@ export class Parser {
             input,
             startedAt: Date.now(),
           }];
-          // AskUserQuestion gets a structured UI event so the conversation
-          // view can render the questions as buttons. The CLI in stream-json
-          // mode immediately errors out the actual tool execution, so the
-          // user_question event is what makes this tool usable here.
+          // cc denies AskUserQuestion's execution (can_use_tool), so this event
+          // is what makes the tool usable: the view renders the questions as
+          // buttons.
           if (block.name === 'AskUserQuestion' && Array.isArray(input.questions)) {
             out.push({
               kind: 'user_question',
@@ -427,12 +417,9 @@ export class Parser {
               questions: input.questions,
             });
           }
-          // ExitPlanMode is similar: the CLI auto-errors it in stream-json
-          // ("Exit plan mode?"). We surface a plan_request UI event so the
-          // user can approve / reject the plan inline. The streamed input
-          // usually carries no plan: the model wrote it to a file. Instance
-          // fills the text and path in and holds the event until the CLI
-          // submits the plan (src/planFile.ts).
+          // The streamed input usually carries no plan, since the model wrote it
+          // to a file: Instance fills in the text and path and holds this event
+          // until the CLI submits the plan (src/planFile.ts).
           if (block.name === 'ExitPlanMode') {
             out.push({
               kind: 'plan_request',
@@ -459,10 +446,9 @@ export class Parser {
         //   - call_usage: no blockIdx, so it stays quiescence-neutral.
         const usage = ev.usage ?? null;
         const out: UiEvent[] = [];
-        // Same floor as message_start, for the same reason: a zero renders
-        // `ctx 0% · 0/200k`, which is worse than `ctx —`.
-        // Deliberately stays armed — "last non-zero delta wins" is the latch's
-        // job, and the next message_start always re-decides the flag.
+        // Same zero floor as message_start. Deliberately stays armed: "last
+        // non-zero delta wins" is the latch's job, and the next message_start
+        // that carries `usage` re-decides the flag.
         if (this._ctxFallbackArmed && usage && promptTokenSum(usage) > 0) {
           out.push({ kind: 'context_usage', msgId: this.currentMsgId, usage });
         }
@@ -517,13 +503,10 @@ export class Parser {
         });
       }
     }
-    // Slash commands (registered or not) are handled locally by the CLI and
-    // come back as a single `assistant` envelope with `model:"<synthetic>"`
-    // and no preceding stream_event frames. The normal delta-driven render
-    // path never fires, so without unpacking the text blocks here the UI
-    // sees nothing between the user prompt and the turn footer. Emit
-    // synthetic text_delta + text_end events so the existing pipeline
-    // renders an assistant bubble.
+    // The CLI handles slash commands (registered or not) itself and answers with
+    // one `<synthetic>` envelope and no stream_event frames, so unless its text
+    // is unpacked here the UI shows nothing between the prompt and the turn
+    // footer.
     if (msg.model === '<synthetic>' && Array.isArray(msg.content)) {
       const rawMsgId = msg.id;
       const msgId = typeof rawMsgId === 'string' ? rawMsgId : `synthetic_${randomUUID()}`;
@@ -587,13 +570,10 @@ export class Parser {
     // deferred (⏸) interrupt now produces one on every stop, and a user bubble
     // would both render wrong and shift the rewind/fork prompt index.
     if (isInterruptMarkerContent(content)) return [{ kind: 'system', subtype: 'soft_interrupted' }];
-    // Background-task completion ping the CLI re-injects into a worker's own
-    // conversation as though it were a user turn. Drop silently — the
-    // streaming `system/task_notification` frame already became this
-    // notification's event (src/taskNotification.ts), so this would be a
-    // duplicate, and it never produced a user_echo live. Nor a turn mark: live,
-    // the turn before ended with its own turn_end (replay, which has none, marks
-    // the delivery with a turn_boundary — src/transcript.ts).
+    // Dropped: the `system/task_notification` frame already became this
+    // notification's event (src/taskNotification.ts). No turn mark either: live,
+    // the previous turn ended with its own turn_end (replay has none, so it
+    // marks the delivery with a turn_boundary, src/transcript.ts).
     if (isTaskNotificationContent(content)) return [];
     // The CLI's local-command caveat — never a bubble (isLocalCommandCaveatLine).
     if (isLocalCommandCaveatLine(obj)) return [];
@@ -610,10 +590,8 @@ export class Parser {
 
   _handleResult(obj: WireEnvelope): UiEvent[] {
     this._compactSummaryArmed = false;
-    // total_cost_usd and duration_api_ms are both cumulative session totals in
-    // the SDK result, not per-turn values. Convert each to a per-turn delta so
-    // callers can display / accumulate the actual turn cost and LLM time.
-    // (duration_ms — turn walltime — is genuinely per-turn and left as-is.)
+    // total_cost_usd and duration_api_ms are cumulative session totals, so each
+    // becomes a per-turn delta here; duration_ms is already per-turn.
     const cost = typeof obj.total_cost_usd === 'number' ? obj.total_cost_usd : null;
     const costDelta = cost != null ? cost - this._lastCost : null;
     if (cost != null) this._lastCost = cost;
@@ -635,14 +613,11 @@ export class Parser {
   }
 }
 
-// A foreground Agent's `tool_use_result` carries the subagent's totals:
-// `totalTokens` is its context when it finished (its last call's prompt +
-// output) — a separate window, not tokens it consumed or part of this session's
-// figures. Stamped only when the envelope produced exactly ONE tool_result, so
-// the totals cannot land on the wrong row. A backgrounded Agent
-// (`status:"async_launched"`) carries no totals and gets nothing. Live only by
-// construction: replay builds user events through consolidateUserContent
-// (src/transcript.ts), never through _handleUser.
+// `totalTokens` on a foreground Agent's `tool_use_result` is the subagent's
+// context when it finished (its last call's prompt + output): a separate window,
+// not tokens consumed or part of this session's figures. Stamped only when the
+// envelope produced exactly ONE tool_result, so the totals cannot land on the
+// wrong row. Live only: replay never goes through _handleUser.
 function stampAgentTotals(events: UiEvent[], obj: WireEnvelope): void {
   const tur = obj.tool_use_result;
   if (!tur || typeof tur !== 'object') return;
@@ -654,28 +629,21 @@ function stampAgentTotals(events: UiEvent[], obj: WireEnvelope): void {
   results[0].agentToolUses = typeof uses === 'number' && Number.isFinite(uses) ? uses : null;
 }
 
-// Detect "Attached file: `<path>`" marker lines in a text block (the
-// shape we write in instances.ts prompt()) and split them out as
-// attachment entries. Path must point inside the orchestrator's central
-// store (`.../<ORCH_STORE_DIRNAME>/.../attachments/<file>`) to be
-// recognized — anchors the match so unrelated prose mentioning
-// "Attached file:" isn't accidentally promoted.
+// The "Attached file: `<path>`" lines Instance.prompt() writes. The path must
+// lie in the central store's attachments/ dir, so prose mentioning "Attached
+// file:" is not promoted to an attachment.
 const IMG_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const ATT_LINE_RE = /^Attached file:\s*`([^`]*?[\\/]\.code-conductor[\\/][^`]+?[\\/]attachments[\\/][^`]+)`\s*$/;
 
-// Sentinel on the orchestrator wind-down steers that historical session jsonls
-// carry. READ-ONLY — nothing writes it any more — so the VALUE must not change
-// and every recognition site stays live: the live parser, the transcript replay
-// and the rewind/fork prompt-counter. The CLI persisted such a prompt as a
-// `type:"user"` line, or as a `type:"attachment"` queued_command line when
-// received mid-turn. It renders as a `system/soft_interrupted` annotation rather
-// than a user bubble, and never shifts the user-message index.
+// Marks the wind-down steers in historical session jsonls. Nothing writes it any
+// more, so the VALUE must not change and every recognition site stays: the live
+// parser, transcript replay and the rewind/fork prompt counter. A marked prompt
+// (a `user` line, or a queued_command attachment if received mid-turn) renders as
+// a system/soft_interrupted annotation and never shifts the user-message index.
 export const SOFT_INTERRUPT_MARKER = '[[cc:soft-interrupt]]';
 
-// True when a user-message `content` (string or block array) or a
-// queued_command `prompt` array is a marked orchestrator steer — detected by
-// the marker appearing anywhere in a text block (marker is appended at the end
-// of the text, not the beginning).
+// Takes a user message's `content` or a queued_command's `prompt`. The marker is
+// appended at the end of the text, so it is matched anywhere in a text block.
 export function isSoftInterruptContent(content: unknown): boolean {
   if (typeof content === 'string') return content.includes(SOFT_INTERRUPT_MARKER);
   if (!Array.isArray(content)) return false;
@@ -702,11 +670,8 @@ export function isInterruptMarkerContent(content: unknown): boolean {
     && isMarker((b as { text?: unknown }).text);
 }
 
-// True when a user-message `content` (string or block array) is the CLI's
-// own "background subagent finished" ping, re-injected into a worker's own
-// conversation as though it were a user turn. Detected by tag shape, not a
-// marker, since the CLI — not this codebase — produces the string, so
-// there's nothing to append a marker to.
+// The CLI's "background subagent finished" ping, re-injected as a user turn.
+// Matched on tag shape because the CLI writes the string, so cc cannot mark it.
 export function isTaskNotificationContent(content: unknown): boolean {
   const isTag = (text: unknown) => typeof text === 'string' && text.trimStart().startsWith('<task-notification>');
   if (typeof content === 'string') return isTag(content);
@@ -858,28 +823,25 @@ function skillInjectionMarker(obj: WireEnvelope): { injected: boolean; sourceToo
   };
 }
 
-// True for a user line the CLI itself injected — a skill's content, a command
-// caveat, a compaction continuation (its `isCompactSummary` lines also carry
-// `isVisibleInTranscriptOnly`, so that field adds nothing), hook feedback. The
-// same line-level mark skillInjectionMarker reads, on both surfaces.
+// A user line the CLI injected: a skill's content, a command caveat, a
+// compaction continuation, hook feedback. `isCompactSummary` needs no test here,
+// since those lines also carry `isVisibleInTranscriptOnly`.
 function isCliInjectedLine(obj: WireEnvelope): boolean {
   return skillInjectionMarker(obj).injected;
 }
 
-// Stamp `cliInjected: true` on the user_echo a CLI-injected line produced,
-// whether or not a pending skill load matched it. Shared by the live path
-// (Parser._handleUser) and transcript.ts replay, so the awaiting-user
-// classifier (src/awaitingUser.ts) reads the same flag on both.
+// Stamps a CLI-injected line's user_echo whether or not a pending skill load
+// matched it. Shared by live and replay, so src/awaitingUser.ts reads the same
+// flag on both.
 export function stampCliInjected(events: UiEvent[], source: WireEnvelope): UiEvent[] {
   if (!isCliInjectedLine(source)) return events;
   for (const ev of events) if (ev.kind === 'user_echo') ev.cliInjected = true;
   return events;
 }
 
-// Stamp `compactSummary: true` on the user_echo of the CLI's compaction
-// summary. The caller decides WHICH line is the summary — replay reads the
-// line's `isCompactSummary`, the live parser its boundary adjacency — so this
-// just marks the echoes. The echo stays a user_echo (counted, `userIndex`ed).
+// The caller decides WHICH line is the compaction summary (replay reads
+// `isCompactSummary`, the live parser its adjacency to the boundary). The echo
+// stays a counted, `userIndex`ed user_echo.
 export function stampCompactSummary(events: UiEvent[]): UiEvent[] {
   for (const ev of events) if (ev.kind === 'user_echo') ev.compactSummary = true;
   return events;
@@ -887,10 +849,9 @@ export function stampCompactSummary(events: UiEvent[]): UiEvent[] {
 
 const narrowCount = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-// The `compaction` UI event for a `compact_boundary` line. One builder for both
-// surfaces, because the CLI spells the metadata differently on each (stdout
-// `compact_metadata.pre_tokens`, jsonl `compactMetadata.preTokens`); reading
-// both here keeps live and replay events identical.
+// One builder for both surfaces: the CLI spells the metadata in snake_case on
+// stdout and camelCase in the jsonl, and reading both keeps live and replay
+// identical.
 export function compactionEvent(obj: WireEnvelope): UiEvent {
   const meta = (obj.compact_metadata ?? obj.compactMetadata ?? {}) as Record<string, unknown>;
   const trigger = meta.trigger === 'auto' || meta.trigger === 'manual' ? meta.trigger : null;
@@ -923,22 +884,16 @@ export function attachSkillLoad(events: UiEvent[], source: WireEnvelope, pending
       const [pending] = pendingSkillLoads.splice(idx, 1);
       echo.skillLoad = { skill: pending.skill };
     }
-    // Otherwise the id names nothing pending. Not "an injection for another
-    // tool" — every sourceToolUseID line in the persisted corpus names a
-    // Skill tool_use. It means the entry is gone or was never made: expired
-    // by an intervening real turn, dropped by an erroring tool_result, or its
-    // Skill tool_use sits outside the range being replayed. Either way there
-    // is nothing to correlate with, so leave the queue alone (no FIFO
-    // consumption) and don't expire: this isn't a real user turn.
+    // The id names nothing pending. Every sourceToolUseID line in the persisted
+    // corpus names a Skill tool_use, so its entry expired on a real turn, was
+    // dropped by an erroring tool_result, or its tool_use is outside the replayed
+    // range. Do not consume or expire the queue: this is not a real user turn.
     return events;
   }
   if (identityOnly) {
-    // Distinct from the branch above: a jsonl-shaped injected line with no id
-    // AT ALL — a compaction continuation or hook feedback, since every real
-    // skill injection in a jsonl carries sourceToolUseID. No FIFO fallback
-    // here; on this surface it could only ever mis-stamp. (An id-less skill
-    // injection from some older CLI would simply not fold — same as before
-    // this correlation existed, not a regression.)
+    // An injected jsonl line with no id is a compaction continuation or hook
+    // feedback, since every real skill injection there carries sourceToolUseID.
+    // A FIFO fallback could only mis-stamp it.
     return events;
   }
   if (!injected) {
@@ -1038,13 +993,11 @@ function resolveGroupBoundary(components: BoundaryInterval[], start: number): nu
   return component.headless ? component.right + 1 : component.left - 1;
 }
 
-// Does [start, end) hold a sub-agent child whose owning head is missing from
-// arr[0, end)? Such a child can never be served from `arr` alone — the snap
-// pushes the window start PAST it (see resolveGroupBoundary's headless branch)
-// — so backward paging uses this to decide whether more history has to be
-// loaded before the window is resolved (eventArchive.ts needArchive). Headless-
-// ness is judged over [0, end), exactly as groupBoundaryComponents does, so a
-// child whose head sits below `start` is servable and does NOT count.
+// Does [start, end) hold a sub-agent child whose head is missing from
+// arr[0, end)? The snap pushes the window start PAST such a child, so backward
+// paging loads more history before resolving the window (eventArchive.ts
+// needArchive). A child whose head sits below `start` is servable and does NOT
+// count.
 export function hasHeadlessChildIn(arr: UiEvent[], start: number, end: number): boolean {
   end = Math.max(0, Math.min(end, arr.length));
   start = Math.max(0, Math.min(start, end));
@@ -1159,10 +1112,9 @@ interface OpenBlock { owner: string; stale: boolean }
 export class QuiescenceScan {
   openBlocks = new Map<string, OpenBlock>(); // `${msgId}:${blockIdx}:${type}` mid-stream
   pendingTools = new Set<string>();          // toolUseId awaiting its tool_result
-  // Monotonic count of block retirements — its own close, a progression mark, or
-  // a turn-boundary clear over blocks not already marked. THE ONLY THING PATH 2
-  // PUBLISHES: read against an arm-time snapshot by
-  // Instance._maybeFireArmedInterrupt, and never reset except with the whole scan.
+  // Counts block retirements: a close, a path-2 mark, or a turn-boundary clear
+  // of unmarked blocks. Instance compares it to an arm-time snapshot, so only a
+  // new scan may reset it.
   boundarySeq = 0;
   get empty(): boolean { return this.openBlocks.size === 0 && this.pendingTools.size === 0; }
   _open(key: string, ev: BlockEvent): void {
@@ -1227,14 +1179,11 @@ function nearestResetOrigin(arr: UiEvent[], i: number, resetIdx: number): number
   return 0;
 }
 
-// Core quiescent search. Returns `start` when it is already quiescent, else
-// (allowForward) the first quiescent index inside (start, end) — keeps the
-// window small — else the nearest quiescent index below `start`. A backward
-// result always exists within the current turn (its reset origin is
-// reachable), so the reach is bounded by one turn / one giant block run,
-// never unbounded. Index 0, `resetIdx` and outer user_echo indices are
-// quiescent BY FIAT (cutting right before a turn boundary is the legacy
-// behavior; the seam and the array start are boundaries by construction).
+// Returns `start` when quiescent, else (allowForward) the first quiescent index
+// in (start, end), which keeps the window small, else the nearest one below. The
+// reach back is bounded by one turn, since its reset origin is reachable. Index
+// 0, `resetIdx` and outer user_echo indices are quiescent BY FIAT: the array
+// start and the seam are boundaries by construction.
 function quiesceStart(arr: UiEvent[], start: number, end: number, resetIdx: number, allowForward: boolean): number {
   if (start <= 0) return 0;
   if (start === resetIdx || isOuterUserEcho(arr[start])) return start;
@@ -1304,10 +1253,9 @@ function lastCombinedBoundary(cuts: number[], components: BoundaryInterval[], th
   return -1;
 }
 
-// Smallest quiescent index in [from, bound), or -1. Used by EventLog._trim
-// to keep the post-eviction ring head on whole blocks when no turn boundary
-// is in reach. Assumes arr[0] opens on a boundary (true by induction over
-// trims, except after a plain-cut last resort — a documented degradation).
+// Smallest quiescent index in [from, bound), or -1. Assumes arr[0] opens on a
+// boundary: true of the ring by induction over EventLog._trim, except after its
+// plain-cut last resort.
 export function firstQuiescentAtOrAfter(arr: UiEvent[], from: number, bound: number): number {
   if (from <= 0) return 0;
   const r = nearestResetOrigin(arr, from, -1);
@@ -1322,15 +1270,10 @@ export function firstQuiescentAtOrAfter(arr: UiEvent[], from: number, bound: num
   return -1;
 }
 
-// Largest quiescent index at or below `at` (bounded, like every backward
-// quiescent search here, by `at`'s own reset origin), or `at` itself when its
-// turn holds none — the same "raw start stands" degradation quiesceStart
-// documents. eventArchive.ts's pageCombined uses this as the backstop when
-// snapStartToQuiescent rejects a whole backward window (its only content was
-// headless sub-agent children): the pre-snap window start is under no
-// obligation to be quiescent, so back off to the last quiescent cut instead
-// of serving nothing. Instance.snapshotTail uses it the same way for a
-// would-be-empty tail.
+// Largest quiescent index at or below `at`, bounded by `at`'s own reset origin,
+// or `at` itself when none is reachable. The backstop when snapStartToQuiescent
+// rejects a whole window (only headless sub-agent children): the pre-snap start
+// need not be quiescent, and serving nothing is worse.
 export function lastQuiescentAtOrBefore(
   arr: UiEvent[], at: number, { resetIdx = -1 }: { resetIdx?: number } = {},
 ): number {
