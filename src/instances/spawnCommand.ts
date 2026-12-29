@@ -95,49 +95,33 @@ export function buildSpawnArgs(this: Instance, launchPrefix: string[]): string[]
 }
 
 export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<string, string>): NodeJS.ProcessEnv {
-  // Each family runs at one fixed context window, pinned via the model id
-  // itself (Sonnet carries the CLI-native `[1m]` suffix; Opus/Haiku are
-  // bare — see canonicalizeModel in modelVersions.ts). Strip any ambient
-  // CLAUDE_CODE_DISABLE_1M_CONTEXT so a user-level export can't silently
-  // downgrade our 1M Opus/Sonnet sessions to 200k. Also strip any ambient
-  // CLAUDE_CODE_AUTO_COMPACT_WINDOW / CLAUDE_CODE_MAX_CONTEXT_TOKENS
-  // inherited from the conductor's own process env — only the blocks below
-  // (the backend's own env, the substitution-backend native window, the
-  // .conduct override) are allowed to set them, and they must run after this
-  // strip so their values win.
+  // Host values of the context variables are stripped here (`STRIPPED`,
+  // src/cliEnv.ts).
   const spawnEnv = cliEnvBase(this._platform);
-  // A REMOTE-BACKED WORKER GETS ITS REMOTE'S OWN CLI CONFIG DIRECTORY, so the
-  // transcript directory the CLI derives from its cwd is scoped by a root
-  // that already differs per machine. Two projects at `/root/app3` on two
-  // boxes stop being one directory. A LOCAL session is given neither
-  // variable: pinning CLAUDE_CONFIG_DIR even to its own default is NOT a
-  // no-op — the CLI's global config resolver is
-  // `join(CLAUDE_CONFIG_DIR ?? homedir(), '.claude.json')`, so setting it
-  // moves `~/.claude.json` to `<configDir>/.claude.json` and the session
-  // loses its projects map, trust acceptances and onboarding state.
+  // A REMOTE-BACKED WORKER GETS ITS REMOTE'S OWN CLI CONFIG DIRECTORY, so two
+  // projects at one cwd on two machines do not share a transcript directory.
+  // A LOCAL session is given neither variable: pinning CLAUDE_CONFIG_DIR even to
+  // its own default is NOT a no-op. The CLI reads its global config from
+  // `join(CLAUDE_CONFIG_DIR ?? homedir(), '.claude.json')`, so the session would
+  // lose its projects map, trust acceptances and onboarding state.
   //
-  // CREDENTIALS COME THROUGH THE SECOND LEVER, not through the farm: the
-  // EMPTY-STRING form resolves to `join(homedir(), '.claude')` — not to the
-  // config dir — and, because the secure-storage service name is suffixed on
-  // the variable's PRESENCE rather than its value, the empty form also keeps
-  // the unsuffixed name an unpinned CLI uses. It is therefore correct only
-  // while the host's real config dir is the default; the explicit path is
-  // what the other branch needs, at the cost of a suffixed service name that
-  // matters only to a host using OS secure storage.
+  // CREDENTIALS come through CLAUDE_SECURESTORAGE_CONFIG_DIR. Its EMPTY-STRING
+  // form resolves to `join(homedir(), '.claude')`, not to the config dir, and
+  // keeps the unsuffixed secure-storage service name an unpinned CLI uses (the
+  // suffix follows the variable's PRESENCE, not its value). So it is correct only
+  // while the host's real config dir is the default. Otherwise the explicit path
+  // is needed, at the cost of a suffixed name, which matters only to a host using
+  // OS secure storage.
   if (this.transcriptPlace.system !== LOCAL_SYSTEM_ID) {
     spawnEnv.CLAUDE_CONFIG_DIR = remoteConfigDir(this.transcriptPlace);
     spawnEnv.CLAUDE_SECURESTORAGE_CONFIG_DIR =
       claudeConfigDir() === path.join(os.homedir(), '.claude') ? '' : claudeConfigDir();
-    // THE CLI'S GIT-STATE WATCHER, switched to stat-on-read. On Linux it
-    // otherwise arms a 1 s `fs.watchFile` on `.git/HEAD`, `config`,
-    // `refs/remotes/origin/HEAD` and the branch ref. The union mounts with
-    // zero attr/entry/negative timeouts (`MOUNT_OPTS`), so every tick of every
-    // live worker re-resolves each ancestor on the remote — idle or not — and
-    // the daemon's per-tgid STAT cache does not absorb a 1 s poll. Launch env
-    // only: a project `.claude/settings.json` `env` is applied after the
-    // watcher arms. The CLI parses the value as a boolean, so an operator's
-    // `0` or empty value is a real off switch and is kept (as is a backend
-    // pair, assigned below). It must stay out of `STRIPPED` (`cliEnv.ts`).
+    // THE CLI'S GIT-STATE WATCHER, switched from its 1 s `fs.watchFile` poll to
+    // stat-on-read: the poll is costly through the union's zero-timeout mount
+    // (docs/components/fuse.md → `MOUNT_OPTS`). Launch env only: a project
+    // `.claude/settings.json` `env` is applied after the watcher arms. Set only
+    // when undefined, because an operator's `0` or empty value is a real off
+    // switch. It must stay out of `STRIPPED` (`cliEnv.ts`).
     // Read against Claude Code 2.1.337.
     if (spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS === undefined) spawnEnv.CLAUDE_CODE_CONFIG_WATCH_EVENTS = '1';
   }
@@ -183,23 +167,12 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
     spawnEnv.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = String(autoBackground.thresholdMs);
   }
   // REDIRECTED SESSIONS ONLY: pin the CLI's per-uid tmp root to a cc-owned
-  // per-session directory.
-  //
-  // A backgrounded Bash's tool result tells the worker, verbatim, to `Read`
-  // the task file it names under that root — a path on THIS machine.
-  //
-  // WHY THE PIN: it gives that output ONE known host path, which the rest of
-  // the redirect is declared against. `sessionTmpDir(id)` is a `localRoots`
-  // `allow` in `_doCreateResolved`, so the union serves it from the
-  // orchestrator's own filesystem (host tier) and the file-tool hook lets
-  // `Read` name it — the worker's task output means the same thing to the CLI
-  // and to cc. It is also the `sessionTmpDir` the redirect refuses a forwarded
-  // Bash for naming, since Bash runs on the system where the path is not. The
-  // per-uid default the CLI would otherwise use is in neither, and what the
-  // union does with that unpinned path is not established here.
-  //
-  // Per session, and 0700, so one session's task output is not another's; the
-  // CLI validates the override's ownership and mode.
+  // per-session directory, 0700 because the CLI validates the override's
+  // ownership and mode. A backgrounded Bash's result tells the worker to `Read`
+  // a task file under that root, on THIS machine, so the redirect needs it at
+  // one known host path: `sessionTmpDir(id)` is a `localRoots` `allow`, and the
+  // redirect refuses a forwarded Bash that names it
+  // (docs/components/systems.md → `CLAUDE_CODE_TMPDIR`).
   if (this._redirect) {
     const tmpRoot = sessionTmpDir(this.id);
     // Sync, because spawn() is: the same reason the debug-capture directory
@@ -209,23 +182,15 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
     chmodSync(tmpRoot, 0o700);
     spawnEnv.CLAUDE_CODE_TMPDIR = tmpRoot;
   }
-  // SUBSTITUTION-backend sessions: honour the model's native context window so
-  // the CLI auto-compacts at the real limit instead of its ~200k default.
-  // AUTO_COMPACT_WINDOW alone is not enough: the CLI clamps it to
-  // Math.min(modelWindow, AUTO_COMPACT_WINDOW), and its internal per-model
-  // table defaults any unrecognized model (every non-Claude id) to a 200k
-  // assumed window — silently capping our value back down. MAX_CONTEXT_TOKENS
-  // overrides that assumed window directly for non-Claude models, so both
-  // vars are set to the same raw token count. An unknown window (null) leaves
-  // both unset (CLI default). These two are cc-MANAGED: implicit to every
-  // substitution backend, never applied to plain `claude`.
-  // Runs for both fresh spawns and every resume path (single spawn() method;
-  // backend + model are recovered before this block).
+  // SUBSTITUTION-backend sessions: give the CLI the model's native window so it
+  // auto-compacts at the real limit. BOTH variables are needed: the CLI clamps
+  // AUTO_COMPACT_WINDOW to its assumed window, 200k for any non-Claude id, and
+  // MAX_CONTEXT_TOKENS overrides that (docs/protocol/subprocess.md). An unknown
+  // window leaves both unset. Never applied to plain `claude`.
   //
-  // Reads the capacity resolved once at create() rather than re-resolving
-  // here, so the number in the child's env is the same one summary(), the MCP
-  // projection, and the ctx chip report. A mid-session registry deletion can
-  // therefore cannot silently drop the env var on the next respawn.
+  // Read `this.contextWindowTokens`, do not re-resolve here: it is the number
+  // summary() and the client report, and a registry row deleted mid-session must
+  // not drop the variables on the next respawn.
   if (this.backend !== CLAUDE_BACKEND_ID && this.model && this.contextWindowTokens) {
     spawnEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(this.contextWindowTokens);
     spawnEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(this.contextWindowTokens);
