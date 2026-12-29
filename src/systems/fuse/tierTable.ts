@@ -292,10 +292,11 @@ export function installPins(cmdDir: string, realDir: string): string[] {
   return ancestorsOf(realDir);
 }
 
-// A BARE COMMAND NAME RESOLVED AGAINST CC'S OWN PATH. For the CLI it must find
-// the binary that runs INSIDE the chroot, where the lookup — by the bootstrap's
-// final `setpriv`, or by a backend's launcher — uses the worker environment's
-// PATH, which is cc's unless a backend's env pairs set it.
+// A BARE COMMAND NAME RESOLVED AGAINST CC'S OWN PATH. For the CLI it must give
+// the path that is looked up INSIDE the chroot, by the bootstrap's final
+// `setpriv` or by a backend's launcher: it is also the mark path, so on a
+// mismatch the CLI runs unmarked and reads the orchestrator's files. The worker
+// environment's PATH is cc's unless a backend's env pairs set it.
 //
 // An unpinned launcher is `-ENOENT` at the `fail` tier and the CLI cannot exec
 // at all, and `resolveClaudeBin()` returns a bare `claude` by default.
@@ -606,9 +607,7 @@ function bindMountRefusal(p: string, entry: TierEntry, systemId: string): string
     + `the same question about the right kernel: read it with \`cat\` there instead.`;
 }
 
-// A HOST PIN, and the session's own hidden scaffolding with it. Like the other
-// three, it names Bash — and unlike them it has to say WHICH MACHINE Bash
-// answers from, because here the same path exists on both.
+// A HOST PIN, and the session's own hidden scaffolding with it.
 //
 // WHY IT NAMES BASH AT ALL. A dead-end wording buys no concealment: the worker
 // can `ls ~/` through Bash and reach the system's home directory whether this
