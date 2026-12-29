@@ -17,47 +17,23 @@ import { getPluginLibrarySettings } from '../appSettings.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
 
 // Plugin Library — a catalog of installable plugins (git repo URLs) offered
-// alongside the discovered-plugins list in Settings → Plugins. Installing
-// clones the repo into a temporary directory, renames it to
-// `<projectsRoot>/.plugins/<name>` and REGISTERS it as an ordinary project — a
-// plugin's row carries no kind flag and is shape-identical to any other. A
-// directory already there is registered as it stands when it is a clone of the
-// same repo and refused otherwise; install removes only its own temporary
-// clone. It then enables the freshly-discovered
-// plugin by default (its conventions go active immediately), after its
-// postClone hook ran. Enabling is start-neutral — a backend starts lazily on
-// first use — except for a plugin whose MCP tools are reported by its backend
-// and which has no cached set yet: enabling it starts the backend once to learn
-// them, which is why the enable waits for postClone's dependencies. An
-// invalid/conflicting manifest is left disabled.
+// alongside the discovered-plugins list in Settings → Plugins. An install is
+// REGISTERED as an ordinary project — a plugin's row carries no kind flag and
+// is shape-identical to any other. See cloneIntoPlace and installClaimed for
+// the install steps.
 //
-// Catalog layers, applied in order — the LAST entry applied for an id wins:
-//   1. DEFAULT_ENTRIES (omitted when settings `plugins.builtinLibrary` is false)
-//   2. drop-in manifests in `<orchStoreRoot()>/plugins/library/*.json`
-//   3. each settings `plugins.libraryDirs` directory, in array order
-// Within a directory, files apply in sorted filename order. One JSON object
-// per file:
-//   { "id": "...", "name": "...", "description": "...", "repo": "...",
-//     "postClone": "...", "postPull": "..." }
-// id/name/repo are required; description/postClone/postPull are optional.
-// `repo` is always a URL: http(s)/git, file:///<absolute path>, or
-// catalog:<relative path> — resolved against the directory holding that JSON
-// (an offline mirror shipped next to its catalog). A local repo may be a bare
-// repo directory or a git bundle. resolveRepoUrl is the one producer of a
-// clone URL.
-// Malformed/incomplete files are skipped with a warning — never crash the list.
+// docs/plugins/rest.md → "Plugin Library" and "Local / offline catalogs" give
+// the catalog layers, their precedence, the file format and how `repo`
+// resolves.
 //
-// postClone/postPull are shell commands run (cwd = the project directory)
-// after a successful clone / pull respectively — e.g. to install the
-// plugin's own dependencies. This is a code-execution surface: any catalog
-// file — in the store library dir or in any configured `libraryDirs`
-// directory, e.g. a mounted volume — can name an arbitrary shell command. It
-// is acceptable because built-in entries are trusted and every catalog
-// directory is one the operator put there or named in settings.json, so
-// whoever can write to one is trusted with the same power a plugin's own
-// manifest-declared `backend.start` already has. Execution stays simple
-// (`bash -lc`), bounded (timeout + output cap), and its full output is
-// always surfaced back to the caller, never silently swallowed.
+// postClone/postPull are shell commands run in the project directory after a
+// clone / pull. This is a code-execution surface: any catalog file — in the
+// store library dir or in any configured `libraryDirs` directory, e.g. a
+// mounted volume — can name an arbitrary shell command. It is acceptable
+// because built-in entries are trusted and every catalog directory is one the
+// operator put there or named in settings.json, so whoever can write to one is
+// trusted with the same power a plugin's own manifest-declared `backend.start`
+// already has.
 
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'git:', 'file:', 'catalog:']);
 const CLONE_TIMEOUT_MS = 120_000;

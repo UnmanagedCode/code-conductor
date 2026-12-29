@@ -11,12 +11,8 @@ export const TOOLS_PENDING_WARNING = 'mcp tools are reported by the backend and 
 // and web/src/features/settings/PluginsSection.tsx + the app switcher
 // (web/src/features/views/plugins.ts) read field by field.
 //
-// A pure projection — it writes nothing and closes over nothing, so every input
-// is passed in and no shared mutable state crosses the boundary. The registry
-// gathers those inputs (it owns discovery, the runtime state map and the
-// active-version resolution that self-heals a dead worktree pin) and calls this.
-//
-// The field set is pinned by tests/plugins-row-shape.test.mjs.
+// A pure projection — it writes nothing, and every input is passed in by the
+// registry. The field set is pinned by tests/plugins-row-shape.test.mjs.
 
 export interface PluginRow {
   id: string | null;

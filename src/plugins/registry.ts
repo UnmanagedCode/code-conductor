@@ -30,48 +30,36 @@ import { errCode, errMsg } from '../../shared/basics.ts';
 // Plugin registry — the single service layer behind the REST api
 // (src/plugins/api.ts), the reverse proxy (src/plugins/proxy.ts) and MCP
 // forwarding (src/plugins/mcpBridge.ts). Owns discovery, active-version
-// resolution, lifecycle state and lazy starts. Two more composed collaborators
-// own the rest:
-// src/plugins/contributions.ts (conventions/roles/playbooks/claudePlugin roots, and the
-// caches behind them) and src/plugins/store.ts (the persisted registry.json /
-// runtime.json / exits.json / tools.json, their load-notice policy, and the adopt pass) — the
-// matching public members point straight at them. A backend's stdout+stderr is a
-// per-plugin log file (src/plugins/backendLog.ts), and every exit cc can observe
-// is recorded durably in exits.json.
+// resolution, lifecycle state and lazy starts. Contributions and their caches
+// are src/plugins/contributions.ts, the persisted files src/plugins/store.ts;
+// the matching public members point straight at them. Every backend exit cc can
+// observe is recorded durably in exits.json.
 //
-// activeVersion = {type:'main'} | {type:'worktree', name} — drives the
-// supervisor cwd; the manifest is re-read from the active checkout on
-// every start (id must match).
-//
-// Dynamic MCP tools (a manifest with `mcp.toolsEndpoint`): every start asks
-// the backend for its tool set once it is ready, and counts as `ready` only
-// once that report is accepted and cached in tools.json (learnTools). The set
-// is fixed for the start's lifetime; the cached set is what lists while the
-// backend is stopped. docs/plugins/tools.md → "Dynamic tools (reported by the
+// Dynamic MCP tools (a manifest with `mcp.toolsEndpoint`): a start counts as
+// `ready` only once the backend's tool report is accepted and cached
+// (learnTools). docs/plugins/tools.md → "Dynamic tools (reported by the
 // backend)" is the contract.
 //
 // Stop ownership: a Stop, Disable or stopAll takes the plugin over from any
-// start in flight (`preempt`). Each start attempt captures the plugin's start
-// generation; preempt bumps it, fires the attempt's abort signal and retires
-// its promise from the dedupe slot. The signal stops a child the supervisor
-// has spawned but not yet returned, and ends every wait the attempt is in (the
-// settle window, `git rev-parse`, the report fetch, the exit grace), so a
-// superseded attempt settles promptly. `owns()` is checked after every await
-// and before any visible write: a superseded attempt never writes status, tail,
-// crash record, runtime record, the entry's manifest or tool cache again, and
-// the next start waits for it to settle before spawning. Restart and a version
-// switch do not preempt: they wait for the in-flight start, then stop and start.
+// start in flight (`preempt`). The attempt's abort signal stops a child the
+// supervisor has spawned but not yet returned, and ends every wait the attempt
+// is in (the settle window, `git rev-parse`, the report fetch, the exit grace),
+// so a superseded attempt settles promptly. `owns()` is checked after every
+// await and before any visible write: a superseded attempt never writes status,
+// tail, crash record, runtime record, the entry's manifest or tool cache again,
+// and the next start waits for it to settle before spawning. Restart and a
+// version switch do not preempt: they wait for the in-flight start, then stop
+// and start.
 //
-// Restart semantics: adopt, don't drain. Children are detached process
-// groups, so they survive the conductor's self-respawn; init() re-adopts
-// any recorded child whose pid is alive and answering, else clears the
-// record. Health monitoring is passive (child exit events, proxy upstream
-// errors, on-demand probes) — no periodic poller (battery). The passive touches
-// that see an ADOPTED child (one with no exit event) are: the boot adopt pass,
-// the status() probe, a proxy upstream failure, and the ensureStarted fast path
-// (every proxied request and MCP call). Each records a death it finds as a
-// 'gone' exit; adoption, status() and the fast path also bump `lastAliveAt`
-// when they find the pid alive, which bounds when a later-found death happened. The same touches trim an over-cap log.
+// Restart semantics: adopt, don't drain. Children are detached process groups,
+// so they survive the conductor's self-respawn, and init() re-adopts those whose
+// pid is alive and answering (adoptRunning). Health monitoring is passive — no
+// periodic poller (battery). The passive touches that see an ADOPTED child (one
+// with no exit event) are: the boot adopt pass, the status() probe, a proxy
+// upstream failure, and the ensureStarted fast path (every proxied request and
+// MCP call). Each records a death it finds as a 'gone' exit; adoption, status()
+// and the fast path also bump `lastAliveAt` when they find the pid alive, which
+// bounds when a later-found death happened.
 
 const CRASH_LIMIT = 3;
 const CRASH_WINDOW_MS = 60_000;
@@ -132,8 +120,9 @@ interface PluginEntry {
 // own narrow entry shapes) stay assignable without importing PluginEntry.
 //
 // It carries NEITHER `dir` NOR `system`: both are stamped once per rescan, and a
-// placement read from that copy is the defect card 2026-0263 fixed. Where a
-// checkout actually is comes from resolvePlacement below.
+// project can move before the next one, so a placement read from that copy can
+// be the wrong tree. Where a checkout actually is comes from resolvePlacement
+// below.
 type VersionedEntry = { id: string | null; project: string };
 
 type PluginRuntimeStatus = 'stopped' | 'starting' | 'ready' | 'crashed' | 'failed';
@@ -684,24 +673,23 @@ export function createPluginHost(opts: {
   // read, never captured. A plugin's project can move between two rescans
   // (a target change, a delete, a system re-pointed at another machine) and
   // NOTHING tells this host about it, so a placement stamped at the last rescan
-  // serves one tree's bytes as another's and reports the catalog healthy
-  // (card 2026-0263).
+  // serves one tree's bytes as another's and reports the catalog healthy.
   //
-  // TWO ANSWERS:
+  // 'unregistered' means no record names the project. That is authoritative and
+  // entirely LOCAL, so the plugin simply contributes nothing and the catalog
+  // stays healthy — a referencing project regenerates without the slug instead
+  // of freezing until someone presses Rescan.
   //
-  //   'ok'           — resolved: the System to read through, the project dir,
-  //                    and the active version's cwd.
-  //   'unregistered' — no record names the project. That is authoritative and
-  //                    entirely LOCAL, so the plugin simply contributes nothing
-  //                    and the catalog stays healthy — a referencing project
-  //                    regenerates without the slug instead of freezing until
-  //                    someone presses Rescan.
+  // Whatever cc could not establish is a THROW, never 'unregistered':
+  // conventions() then degrades the catalog, which freezes writes rather than
+  // blanking them.
   //
-  // A THROW is what an unreachable system, unreadable worktree metadata or an
-  // unreadable store root produces; the caller degrades the catalog, which
-  // freezes writes rather than blanking them. The store-root guard is not
-  // decoration: without it a vanished store root reads as "every project is
-  // unregistered" and silently drops every contribution at once.
+  // UNSETTLED: docs/plugins/manifest.md (the placement outcomes at compose time)
+  // says unreadable worktree metadata degrades too. It does not:
+  // registeredWorktrees (src/worktrees.ts) drops a record it cannot read, so
+  // reconcileActiveVersion takes the worktree for deleted, re-pins the plugin to
+  // main in registry.json, and main's fragments are served as healthy. Do not
+  // build on that fallback as if it were intended.
   async function resolvePlacement(entry: VersionedEntry): Promise<PluginPlacement> {
     const resolved = await resolveProjectDir(entry.project);
     if (!resolved) {
@@ -719,14 +707,14 @@ export function createPluginHost(opts: {
     //
     // BOTH PATHS, AND `cwd` IS THE LOAD-BEARING ONE: every fragment and
     // scaffold body is read from the ACTIVE VERSION's cwd, which is the
-    // worktree checkout whenever `activeVersion` is a worktree — the shape
-    // `worktreeManifestFallback` and `enable`'s `defaultVersion` routinely
-    // produce. A deleted worktree checkout is still reported by
-    // `git worktree list --porcelain` (as `prunable`, not pruned), so
-    // `reconcileActiveVersion` keeps a truthy `worktreePath` and a probe of the
-    // main checkout alone passes on a perfectly healthy directory nothing is
-    // being read from. `dir` is probed too: it is what `claudePluginDirs`
-    // resolves its `--plugin-dir` roots against.
+    // worktree checkout whenever `activeVersion` is a worktree. A deleted
+    // worktree checkout is still reported by `git worktree list --porcelain`
+    // (as `prunable`, not pruned), so `reconcileActiveVersion` keeps a truthy
+    // `worktreePath` and a probe of the main checkout alone passes on a
+    // perfectly healthy directory nothing is being read from.
+    // `dir` is probed too: conventions() re-checks both paths before it serves
+    // its memo, so an 'ok' over a missing `dir` would read as healthy and miss
+    // the memo on every call.
     for (const probe of cwd === resolved.path ? [resolved.path] : [resolved.path, cwd]) {
       if ((await resolved.system.stat(probe))?.kind !== 'dir') {
         throw httpError(404, `the checkout of project '${entry.project}' is not at ${probe}, `
@@ -1032,17 +1020,14 @@ export function createPluginHost(opts: {
   }
 
   // The row for a registry record with no discovery entry behind it — its
-  // project/manifest vanished, OR its project simply did not resolve at the
-  // last scan, which used to be reported as the former. ONE STRING covers both
-  // resolution failures the scan can see (an unreachable System, and a remote
-  // record with no systemPath): the resolver's own message is carried verbatim
-  // and already distinguishes them in its text, and a wrapper naming a cause
-  // would assert one cc has not established. Clause by clause it says only
+  // project/manifest vanished, OR its project did not resolve at the last scan.
+  // ONE STRING covers both resolution failures the scan can see (an unreachable
+  // System, and a remote record with no systemPath): the resolver's own message
+  // is carried verbatim and already distinguishes them in its text, and a
+  // wrapper naming a cause would assert one cc has not established. It says only
   // what the `!system` branch knows — the project did not RESOLVE, so its
   // manifest was not read, and Rescan is the retry. It does not say the project
   // is present, does not say a box is down, and promises no transience.
-  // `discoveryState` stays 'invalid': what the row's state should be is a
-  // separate question.
   function storeOnlyRow(id: string, reg: PersistedPluginRecord): Promise<PluginRow> {
     const reason = unreachableAtScan.get(reg.project);
     return describeRow({
@@ -1250,24 +1235,18 @@ export function createPluginHost(opts: {
   // COMPUTED ON EVERY CALL, NEVER LATCHED INTO A BOOLEAN. The scan records only
   // which projects it could not reach; whether that still matters is a question
   // about the store, asked fresh each time. A stored flag would outlive the
-  // reason for it — the same defect wearing the other hat.
+  // reason for it.
   //
   // THE NARROWING IS SOUND, NOT MERELY QUIET. A project the store holds no
   // ENABLED record for contributes nothing to conventions() at all
-  // (contributingEntries below filters on the same store.isEnabled), so its
-  // absence from a scan cannot drop a line from any committed CONVENTIONS.md —
-  // and flagging on it would freeze every referencing project over a project
-  // that contributes nothing. Deliberately store.isEnabled(id) rather than
-  // reg.enabled: identical data today, and calling the predicate the compose
-  // path calls is what stops the two diverging later.
-  //
-  // AND THE CONVERSE, WHICH IS THE HONEST LIMIT: an enabled record does NOT
-  // establish that the plugin would have contributed anything. The manifest is
-  // exactly the file the scan never got to read — the project did not RESOLVE,
-  // which is all cc has established, and which covers a box that is down and a
-  // remote record with no systemPath alike — so for a project that does not
-  // resolve, this flags a strict SUPERSET of what the compose path flags — see
-  // the policy block above conventions() in contributions.ts (card 2026-0272).
+  // (contributingEntries filters on the same store.isEnabled), so its absence
+  // from a scan cannot drop a line from any committed CONVENTIONS.md — and
+  // flagging on it would freeze every referencing project over a project that
+  // contributes nothing. Deliberately store.isEnabled(id) rather than
+  // reg.enabled: calling the predicate the compose path calls is what stops the
+  // two diverging. The converse does not hold: an enabled record does not
+  // establish that the plugin would have contributed anything (see the note
+  // above conventions() in contributions.ts).
   //
   // Both terms are read live, so neither can go stale into a MISSED degrade.
   // The one stale direction that exists — a deleted project's name reused by an

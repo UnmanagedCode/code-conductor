@@ -5,28 +5,19 @@ import { isSlug } from '../identifiers.ts';
 import { validateToolsReport, type ManifestSource, type PluginMcpTool } from './manifest.ts';
 import { errCode, errMsg, isRecord } from '../../shared/basics.ts';
 
-// The plugin host's persistence collaborator: the four JSON files under
-// `<orchStoreRoot()>/plugins/`, the corrupt-file preservation policy, the
-// load notices that policy produces, and the adopt pass that prunes stale
-// runtime records.
+// The plugin host's persistence collaborator: the JSON files under
+// `<orchStoreRoot()>/plugins/`, the corrupt-file preservation policy, the load
+// notices that policy produces, and the adopt pass that prunes stale runtime
+// records. docs/components/plugin-host.md → store.ts gives each file's shape.
 //
-//   registry.json  {plugins: {<id>: {project, enabled, activeVersion, autoStart}}}
-//   runtime.json   {<id>: {pid, pgid, port, startedAt, gitHead}}
-//   exits.json     {<id>: ExitRecord[]}  newest first, EXIT_HISTORY per id. Independent
-//                  of runtime.json, so the next start overwriting a runtime record
-//                  loses no exit.
-//   tools.json     {<id>: {tools: PluginMcpTool[], reportedAt}}  the last tool set a
-//                  dynamic-tools plugin's backend reported (src/plugins/toolsReport.ts),
-//                  listed while the backend is stopped. Its own file, not a registry.json
-//                  field: a report is not a registry change, and an absent file is the
-//                  fresh-install state.
-//   data/<id>/     plugin-owned; handed to that plugin's backend as
-//                  CONDUCTOR_PLUGIN_DATA_DIR (`pluginDataDir`), never read or
-//                  written by the store. It sits under its own `data/` subdir
-//                  because a plugin id may equal a host entry name such as `library`.
+// exits.json is independent of runtime.json, so the next start overwriting a
+// runtime record loses no exit. tools.json is its own file, not a registry.json
+// field: a report is not a registry change, and an absent file is the
+// fresh-install state. data/<id>/ is plugin-owned (`pluginDataDir`), never read
+// or written by the store; it sits under its own `data/` subdir because a plugin
+// id may equal a host entry name such as `library`.
 //
-// Reads hand out SHALLOW COPIES and every mutator writes. That is the point of
-// the boundary, not a convention on top of it: after the split no code outside
+// Reads hand out SHALLOW COPIES and every mutator writes, so no code outside
 // this module can change persisted state without going through a method that
 // persists it. `PersistedPluginRecord`'s only non-primitive is `activeVersion`,
 // which is always replaced wholesale, so a shallow copy is sufficient.

@@ -4,16 +4,13 @@ import type { Duplex } from 'node:stream';
 import { proxiedPluginHeaders } from '../securityHeaders.ts';
 
 // Same-origin reverse proxy for plugin backends — `/plugins/<id>/*` → the
-// child's `/*`. Hand-rolled on node:http/node:net (code-hub authproxy
-// pattern): bodies are never parsed, requests stream straight through
-// (SSE included), and WebSocket upgrades are piped as raw sockets with the
-// original header order/casing replayed.
+// child's `/*`. Hand-rolled on node:http/node:net: bodies are never parsed,
+// requests stream straight through (SSE included), and WebSocket upgrades are
+// piped as raw sockets.
 //
-// buildPluginProxy returns:
-//   handler(req, res)             — express-mounted at /plugins (prefix
-//                                   already stripped: req.url = '/<id>/…')
-//   handleUpgrade(req, socket, head) — raw dispatch from server.on('upgrade')
-//                                   (full URL: '/plugins/<id>/…')
+// buildPluginProxy's `handler` is express-mounted at /plugins, so its req.url
+// has the prefix already stripped ('/<id>/…'); `handleUpgrade` is dispatched
+// raw from server.on('upgrade') and sees the full URL ('/plugins/<id>/…').
 
 // The plugin-host subset this proxy consumes. Defined locally because proxy
 // converts before src/plugins/registry.ts (which returns the real host);
