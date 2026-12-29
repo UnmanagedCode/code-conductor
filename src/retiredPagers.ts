@@ -1,17 +1,13 @@
 // What an instance's event pager reads, kept after the instance has left the
-// manager — so a web pane that was watching it when it was killed (or exited as
-// a normal worker) keeps paging scroll-back by instance id, in the cursor space it
-// already holds. Ring `_seq`s include stream-only events and so do not match a
-// transcript's archive stamping (src/eventArchive.ts stampArchiveEvents): that
-// pane cannot switch to a disk-numbered source mid-scroll.
+// manager, so a web pane that was watching it keeps paging scroll-back by
+// instance id, in the cursor space it already holds. It cannot switch to a
+// disk-numbered source mid-scroll: ring `_seq`s include stream-only events and
+// so do not match a transcript's archive stamping (src/eventArchive.ts
+// stampArchiveEvents).
 //
-// A frozen copy, taken once at the drop: the ring, its floor and seams, the echo
-// counter, and where the transcript lives. Reading older history still reads the
-// session's jsonl at that place, which is outside the worktree, so it survives
-// delete_worktree. In memory only and bounded: a restart, or more than
-// RETIRED_PAGER_CAP later drops, forgets it — the pane's next page then 404s and
-// a reopened view reads the session from disk instead
-// (GET /api/sessions/:sessionId/lineage-events).
+// A frozen copy: older history is still read from the session's jsonl at the
+// copied place. In memory only, and bounded by RETIRED_PAGER_CAP
+// (docs/components/sessions.md → src/retiredPagers.ts).
 
 import type { LineageSource } from './lineagePager.ts';
 import type { InstanceLike } from './instanceTypes.ts';

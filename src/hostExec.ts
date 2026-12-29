@@ -1,16 +1,9 @@
 // `POST /api/exec` — run one command on a project's System, or on a System
 // addressed directly, for a plugin backend (docs/plugins/runtime.md → Host exec).
 //
-// All of it lives here so the route in src/routes/exec.ts stays a mount: request
-// validation and the mapping from an ExecResult to a status and a body. The
-// target forms, the capability gate and resolution are src/hostTarget.ts,
-// shared with GET /api/terminal.
-//
-// OUTPUT IS BUFFERED WHOLE BEHIND A FAILURE FENCE (`maxBufferBytes`). Paging
-// would mean re-running a command for page two, which is neither idempotent nor
-// free, and streaming would put framing on every one of a caller's many small
-// calls. Past the fence the command is killed and the answer is
-// EXEC_OUTPUT_TOO_LARGE — never a clipped success.
+// OUTPUT IS BUFFERED WHOLE BEHIND A FAILURE FENCE (`maxBufferBytes`), with no
+// paging and no streaming: past the fence the command is killed and the answer
+// is EXEC_OUTPUT_TOO_LARGE — never a clipped success.
 
 import type { PlatformCapabilities } from './platform/index.ts';
 import {

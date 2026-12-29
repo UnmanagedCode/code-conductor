@@ -3,14 +3,8 @@
 // sees is always the serving process's, never a record another process left.
 //
 // The capture is unknown, with a reason, whenever the server cannot vouch that
-// what it runs is HEAD: not a git checkout, an unborn or unreadable HEAD, or
-// tracked changes outside web/ at boot. Changes only under web/ still capture
-// HEAD — the backend matches it.
-//
-// What reaches a merge hook (bootCommitHookVars): for a merge into the
-// server's OWN checkout, `CC_SERVER_BOOT_SHA` when the boot commit is known and
-// no web build of the server's own is running, else `CC_SERVER_BOOT_UNKNOWN`
-// naming why. Any other target gets neither.
+// what it runs is HEAD. Changes only under web/ still capture HEAD, since the
+// backend matches it.
 
 import fs from 'node:fs';
 import path from 'node:path';

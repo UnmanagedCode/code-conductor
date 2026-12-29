@@ -7,12 +7,6 @@
 // `params._meta["claudecode/toolUseId"]` on `tools/call`, and the same value
 // as the PostToolUse envelope's `tool_use_id`); the hook takes it. The CLI
 // posts PostToolUse only after it has the result, so the queue always wins.
-//
-// The single source for the meta key, the nudge tools and their settings
-// matcher, and the per-instance pending store. Wired by src/mcp/server.ts (the
-// id onto the handler ctx), src/mcp/handlers.ts (the queue), src/settings.ts
-// (the hook entry), src/hookBroker.ts (the answer) and src/instances.ts (the
-// store + its clear at every exit from `turn`).
 
 import { TOOL_NAME_PREFIX } from './playbooks.ts';
 import { escapeRegex } from './conductorReadNudge.ts';
@@ -39,7 +33,8 @@ export function isToolResultNudgeTool(toolName: string): boolean {
   return TOOL_RESULT_NUDGE_TOOLS.includes(toolName);
 }
 
-// One per Instance, in memory only.
+// One per Instance, in memory only. Instance._setStatus clears it on every exit
+// from `turn`: nothing still pending then can be taken.
 export class PendingToolNudges {
   private readonly _pending = new Map<string, Set<string>>();
 

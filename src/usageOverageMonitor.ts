@@ -2,17 +2,11 @@
 // overage auto-stop, alongside the stream `rate_limit_event`. The stream event is
 // only emitted by Anthropic near its own high threshold (~90%, isUsingOverage), so
 // a LOW configured stop threshold (e.g. 25%, to conserve) is invisible to it — only
-// a live usage poll (`getAccountUsage()`) knows utilization at 25%. This monitor
-// polls on an interval, compares the FIVE-HOUR window's live utilization against the
-// configured `overageThresholdPct`, and on a crossing drives the EXACT same stop
-// machinery the stream trip uses: `manager._handleOverageTrip(null, { resetsAt })`.
+// a live usage poll (`getAccountUsage()`) knows utilization at 25%.
 //
 // It writes NO parallel stop logic and injects NO prompts directly — everything
-// routes through `_handleOverageTrip` → `_routeOverageStop`, so conductor/conducted/
-// plain routing, the `internal:true` steer prompts, dedup, and resume are all
-// inherited unchanged. Dedup across the two sources is the manager's `_overageActive`
-// one-shot: whichever source reaches `_handleOverageTrip` first wins; the other
-// no-ops until the window-reset clear timer releases the flag.
+// routes through `manager._handleOverageTrip`, the stream trip's own entry, whose
+// `_overageActive` one-shot dedups the two sources.
 
 import { getAccountUsage } from './accountUsage.ts';
 import { getOverageThreshold, getOnOverageAction, usageOverThreshold } from './appSettings.ts';

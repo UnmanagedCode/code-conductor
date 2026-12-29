@@ -7,14 +7,8 @@
 // create), or the completion edge (`wasVisible && !isVisible()`) here, change it
 // there too, and vice-versa.
 //
-// Used by:
-//   - src/instances.ts  → Instance.reconstructActiveTasks() (snapshot seed)
-//   - src/wsHub.ts       → snapshot frame `tasksAtTailStart`
-//   - src/eventArchive.ts → inject synthetic `task_completion` into paged history
-//
 // task_completion is never a real wire event — it is derived here (and, for the
-// live/tail path, synthesized client-side in wsRouter.js). Callers assemble it
-// into the events they deliver.
+// live/tail path, synthesized client-side).
 
 import type { UiEvent, UiEventOf } from '../shared/uiEvent.ts';
 
@@ -76,7 +70,7 @@ function resultText(ev: UiEventOf<'tool_result'>): string {
 // Walk `events` (chronological, each carrying `_seq`) and return:
 //   completions — [{ afterSeq, tasks }], one per batch that reached all-done;
 //                 afterSeq = _seq of the completing TaskUpdate, tasks = the
-//                 batch snapshot (same shape wsRouter passes to task_completion).
+//                 batch snapshot, used as a task_completion event's `tasks`.
 //   activeAtEnd — the current in-flight batch as a task list, or [] when there
 //                 is no batch / every task in it is already completed.
 export function reconstructTasks(events: SeqUiEvent[]): ReconstructResult {
