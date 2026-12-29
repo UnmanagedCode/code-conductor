@@ -63,13 +63,14 @@ export function markPlainStub(summary: string): string {
 }
 
 // How a background run_code program ended, as its wake's summary says it.
-export type RunOutcomeKind = 'finished' | 'failed' | 'timed-out' | 'cancelled' | 'session-ended';
+export type RunOutcomeKind = 'finished' | 'failed' | 'timed-out' | 'cancelled' | 'stopped-by-user' | 'session-ended';
 
 const RUN_ENDED: Record<RunOutcomeKind, string> = {
   finished: 'finished',
   failed: 'failed',
   'timed-out': 'hit its time limit and was stopped',
   cancelled: 'was cancelled',
+  'stopped-by-user': 'was stopped by the user',
   'session-ended': "was cancelled because your session's process ended",
 };
 

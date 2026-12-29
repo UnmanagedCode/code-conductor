@@ -111,7 +111,7 @@ function callerOf(ctx: RunCodeCtx, tool: string): { instances: InstanceManagerLi
 
 export async function cancelRun({ runId }: { runId: string }, ctx: RunCodeCtx) {
   const { instances, inst } = callerOf(ctx, 'cancel_run');
-  if (instances.backgroundRuns.cancel(runId, inst.id)) return { runId, cancelling: true };
+  if (instances.backgroundRuns.cancel(runId, inst.id, 'cancelled')) return { runId, cancelling: true };
   const active = instances.backgroundRuns.listFor(inst.id).filter(r => r.state === 'running').map(({ runId, title }) => ({ runId, title }));
   return refusal('RUN_UNKNOWN',
     `no running background program of this session has the id '${runId}'` +

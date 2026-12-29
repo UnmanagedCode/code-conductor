@@ -485,4 +485,13 @@ export async function respawnActive() {
   }
 }
 
+/** Stop on a background program of the session; its report reaches the session as usual. */
+export async function stopBackgroundRun(instanceId: string, runId: string): Promise<void> {
+  try {
+    await apiFetch(`/api/instances/${instanceId}/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
+  } catch (e: any) {
+    toast.error('Stop failed', e.message);
+  }
+}
+
 export type { Project };

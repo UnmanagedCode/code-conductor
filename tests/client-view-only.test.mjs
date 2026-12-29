@@ -217,7 +217,8 @@ test('interact: frames outside the exception stay refused for the root', async (
 
 // Invariant: under `interact` the REST exception admits only calls addressing
 // the interactive session — its restore (both URL shapes), its resume
-// (POST /api/instances with resume = that session) and its instance's respawn;
+// (POST /api/instances with resume = that session), its instance's respawn and
+// the Stop of its background programs;
 // a fresh spawn, another session's resume or restore, a non-JSON body, a
 // worker's respawn and a root DELETE are refused before fetch.
 test('interact: the REST exception addresses the interactive session only', async () => {
@@ -228,6 +229,7 @@ test('interact: the REST exception addresses the interactive session only', asyn
     [`/api/projects/.conduct/worktrees/w1/sessions/${ROOT_SID}/restore`, { method: 'POST' }],
     ['/api/instances', json({ project: '.conduct', resume: ROOT_SID })],
     [`/api/instances/${ROOT_INST}/respawn`, { method: 'POST' }],
+    [`/api/instances/${ROOT_INST}/runs/run-1/cancel`, { method: 'POST' }],
     ['/api/transcribe', { method: 'POST', body: new Uint8Array([1]) }],
   ];
   for (const [url, opts] of allowed) await apiFetch(url, opts);
@@ -240,6 +242,7 @@ test('interact: the REST exception addresses the interactive session only', asyn
     ['/api/instances', { method: 'POST', body: `resume=${ROOT_SID}` }],
     ['/api/instances', { method: 'POST' }],
     [`/api/instances/${WORKER_INST}/respawn`, { method: 'POST' }],
+    [`/api/instances/${WORKER_INST}/runs/run-1/cancel`, { method: 'POST' }],
     [`/api/instances/${ROOT_INST}`, { method: 'DELETE' }],
     [`/api/sessions/${ROOT_SID}/title`, { method: 'PUT' }],
   ];

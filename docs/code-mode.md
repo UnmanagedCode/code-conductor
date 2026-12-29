@@ -43,6 +43,7 @@ A foreground call answers:
 - **Waiting.** From the start until the report is sent the caller counts as waiting on a wake (`BackgroundRuns.owes` → `IdleSubscriptionHub.isCaller` → `awaitingWake`). While it also has a process, or one on its way, its owner's wake is held (`_waitsOnWork`) and a headless run does not end.
 - **What the caller sees of it:** `backgroundRuns` (`{runId, title, startedAt, timeoutMs, state}`) on its own row in `list_sessions` and `describe_session`, and a line per program in the state block of a renewal, which leaves the program's agents out. `title` is `description`, else the start of the program, cut at `JOB_TITLE_MAX`.
 - **`cancel_run({runId})`** kills the program's process group and answers `{runId, cancelling: true}` at once; the report follows with `error.code` `RUN_CANCELLED`. An id that is unknown, ended or another session's is refused `RUN_UNKNOWN` with `active: [{runId, title}]`, the caller's running programs.
+- **The user's Stop**: a line per running program above the session's turn indicator ([features/ui-elements.md](features/ui-elements.md)) with a **Stop** button, `POST /api/instances/:id/runs/:runId/cancel`. The same end as `cancel_run`, except that the report says the user stopped the program.
 
 | Event | Program | Report |
 |---|---|---|

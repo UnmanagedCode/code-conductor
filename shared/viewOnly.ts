@@ -73,6 +73,7 @@ function resumeOf(body: string | undefined): string | null {
 export const INTERACT_REST_ALLOW: readonly InteractRestEntry[] = [
   { method: 'POST', pattern: /^\/api\/instances$/, session: (_m, body) => resumeOf(body), why: 'resuming the session (a fresh spawn carries no resume)' },
   { method: 'POST', pattern: /^\/api\/instances\/([^/]+)\/respawn$/, session: (m) => { const id = decode(m[1]); return id === null ? null : lookupSession(id); }, why: "the header Resume of a crashed or exited session" },
+  { method: 'POST', pattern: /^\/api\/instances\/([^/]+)\/runs\/[^/]+\/cancel$/, session: (m) => { const id = decode(m[1]); return id === null ? null : lookupSession(id); }, why: "Stop on one of the session's background programs" },
   { method: 'POST', pattern: /^\/api\/projects\/[^/]+\/sessions\/([^/]+)\/restore$/, session: (m) => decode(m[1]), why: 'un-archiving the session before its resume' },
   { method: 'POST', pattern: /^\/api\/projects\/[^/]+\/worktrees\/[^/]+\/sessions\/([^/]+)\/restore$/, session: (m) => decode(m[1]), why: 'un-archiving the session before its resume' },
   { method: 'PUT', pattern: /^\/api\/sessions\/([^/]+)\/chip$/, session: (m) => decode(m[1]), why: "a plugin page, or the transcript's Refer to selection, setting the interactive session's context chip" },

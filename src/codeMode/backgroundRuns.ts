@@ -14,9 +14,9 @@ import type { KillSignal, Platform } from '../platform/platform.ts';
 import type { RunningCli } from '../resumeManifest.ts';
 import type { RunReport } from './runCode.ts';
 
-// Why a run was stopped before its program ended: `cancel_run`, or its caller's
-// process ending.
-export type RunCancelReason = 'cancelled' | 'session-ended';
+// Why a run was stopped before its program ended: `cancel_run`, the user, or its
+// caller's process ending.
+export type RunCancelReason = 'cancelled' | 'stopped-by-user' | 'session-ended';
 
 // What one wake reports about a run.
 export interface RunWake extends RunReport {
@@ -103,10 +103,10 @@ export class BackgroundRuns {
 
   // Stops a running program of this caller; its end is reported by the same
   // wake as any other. False for an ended, unknown or foreign run.
-  cancel(runId: string, instanceId: string): boolean {
+  cancel(runId: string, instanceId: string, reason: 'cancelled' | 'stopped-by-user'): boolean {
     const rec = this.#records.get(runId);
     if (!rec || rec.callerInstanceId !== instanceId || rec.state !== 'running') return false;
-    this.#abort(rec, 'cancelled');
+    this.#abort(rec, reason);
     return true;
   }
 
