@@ -1,32 +1,17 @@
-// Curated catalog of selectable Claude model *versions*, grouped by family
-// (Sonnet / Opus / Haiku), offered in the Settings → Models group. Single
-// source of truth: the API ships this list to the frontend (so the picker
-// isn't duplicated client-side) AND it doubles as the allow-list that gates
-// the per-family Settings endpoint — only a (family, id) pair present here
-// may be activated via Settings.
+// Curated catalog of selectable Claude model *versions*, grouped by family: the
+// `claude` BACKEND's model list (the backend registry is separate, see
+// MANAGED_BACKENDS below). Single source of truth: the API ships it to the
+// frontend, and it is the allow-list for a `claude` binding's model id.
 //
 // `id` is the bare CLI model identifier. Every entry declares exactly ONE
-// numeric `contextWindow` (raw tokens) — its native capacity — plus an optional
-// `launchTag`, the suffix the CLI needs to actually get that capacity
-// (Sonnet 4.x ships separate 200k/1M builds, so its 1M capacity is only
-// reachable as `…[1m]`; every other model's native window is the bare id's
-// default). There is no per-spawn window choice and no routing selector: one
-// model, one capacity.
+// `contextWindow` (raw tokens), its native capacity, plus an optional
+// `launchTag`, the suffix the CLI needs to get that capacity: one model, one
+// capacity, no per-spawn window choice. Resolve a {backend, model} pair's
+// capacity only through resolveContextWindowTokens() in appSettings.ts.
 //
-// `contextWindow` is the authoritative capacity for a `claude`-backend model —
-// read it via claudeContextWindowTokens(), and for a concrete {backend, model}
-// pair via resolveContextWindowTokens() in appSettings.ts, which is the single
-// place capacity is resolved. `canonicalizeModel()` below owns the launch-tag
-// half of the policy.
-//
-// This catalog is the `claude` BACKEND's model list (shipped as the
-// `claudeFamilies` payload key); the backend catalog proper is the user-managed
-// registry — see MANAGED_BACKENDS below and appSettings.getBackends(). A tier
-// binds to a {backend, model} pair via Settings
-// (`getTierBackend`/`setTierBackend` in appSettings.ts). A legacy caller
-// passing a family name directly (`opus`, `sonnet`, ...) still resolves here
-// unchanged, independent of any tier binding — see spawnInstance in
-// src/mcp/handlers.ts.
+// A family name passed as a model (`opus`, ...) resolves to that family's
+// `default`, independent of any tier binding (spawnInstance,
+// src/mcp/handlers.ts).
 
 export type FamilyName = 'fable' | 'opus' | 'sonnet' | 'haiku';
 export type TierName = 'fast' | 'balanced' | 'powerful' | 'frontier';
@@ -134,23 +119,10 @@ export function isKnownFamily(family: unknown): family is FamilyName {
   return MODEL_FAMILIES.some(f => f.family === family);
 }
 
-// --- Backends -----------------------------------------------------------
-// A BACKEND is a launch recipe: `template` is the command that replaces
-// `claude` on the argv, with `{model}` standing in for the model id. An empty
-// template means "run `claude` directly" (the identity backend). Backends are
-// user-manageable DATA (Settings → Backends, persisted as `models.backends` —
-// see appSettings.ts getBackends), so adding a provider is a settings row, not
-// a code change.
-//
-// These two are MANAGED: their id/label/template/managed come from here, not
-// from the store, so `ollama`'s template can't drift and `claude` can't be
-// removed. Only their `env` is user-editable. appSettings.getBackends() layers
-// the user's rows on top and re-asserts these.
-//
-// A tier/role binding is {backend, model}: for 'claude' the model is a
-// MODEL_FAMILIES version id; for any other backend it's whatever that backend's
-// models are identified by (an Ollama tag, say — see Settings → Models custom
-// models).
+// A BACKEND is a launch recipe (docs/models.md → Backends). User rows are DATA
+// (`models.backends`). These two are MANAGED: every field comes from here and
+// not from the store (getBackends, appSettings.ts), so `ollama`'s template
+// can't drift and `claude` can't be removed.
 export const MANAGED_BACKENDS: readonly BackendRecord[] = [
   { id: 'claude', label: 'Claude', template: '', env: [], managed: true },
   { id: 'ollama', label: 'Ollama', template: 'ollama launch claude --model {model} --yes --', env: [], managed: true },
@@ -281,21 +253,15 @@ export function claudeContextWindowTokens(modelId: unknown): number | null {
   return typeof n === 'number' && Number.isFinite(n) ? n : null;
 }
 
-// Apply the launch-tag half of context-window policy: return the exact model id
-// to put on the CLI's `--model`. A dated snapshot id the API reports for a
-// catalog version maps to that version's catalog id first, so the per-turn
-// init/message_start spellings of one model never read as a switch.
+// The exact model id to put on the CLI's `--model`: the catalog launch tag
+// applied, after a dated snapshot id is mapped to its catalog id so the
+// per-turn init/message_start spellings of one model never read as a switch.
 //
-// `backend` is a REQUIRED positional, and the gate below is the ONLY thing that
-// makes this a no-op for a substitution backend. Do not reintroduce a
-// family/prefix test in its place: a non-Claude model id is an OPAQUE,
-// byte-exact registry key that may legitimately end in `[1m]` or look
-// Claude-shaped, and stripping it desynchronises this.model from the key the
-// registry is stored under — which silently drops the context env vars, breaks
-// `{model}` substitution, and poisons the session's recorded backend.
-//
-// Omitting the argument yields `undefined !== CLAUDE_BACKEND_ID` → verbatim,
-// i.e. it fails toward preserving the caller's id rather than mangling it.
+// The `backend` gate is the ONLY thing that makes this a no-op for a
+// substitution backend: do not replace it with a family/prefix test. A
+// non-Claude model id is a byte-exact registry key that may end in `[1m]` or
+// look Claude-shaped (docs/models.md → Canonicalization is gated on `backend`).
+// An undefined `backend` leaves the id verbatim.
 export function canonicalizeModel(modelId: string | undefined, backend: string | undefined): string | undefined {
   if (typeof modelId !== 'string' || !modelId) return modelId;
   if (backend !== CLAUDE_BACKEND_ID) return modelId;

@@ -53,22 +53,14 @@ interface PersistedUsage {
   cache_creation_input_tokens?: number;
 }
 
-// Predicate: does this persisted jsonl object emit at least one `user_echo`
-// UI event when replayed? Mirrors the live-path emission in
-// `parser.ts:_handleUser` so the rewind/fork code can count "user prompt"
-// lines in the jsonl and have the count match the Nth user_echo in the
-// orchestrator's event stream. tool_result-only `type:"user"` lines are
-// excluded; sidechain lines are excluded too (consistent with replay).
-//
-// `type:"attachment"` queued_command lines also count when their `prompt`
-// is the array shape `inst.prompt()` writes to stdin — the CLI persists
-// prompts received mid-turn as this attachment shape instead of a
-// `type:"user"` line, so without recognising them here the fork/rewind
-// counter would drift below the live `user_echo` count (every queued
-// auto-approve / user-typed-during-busy prompt would shift indices by
-// one). CLI-internal `<task-notification>` lines/queued commands (either
-// a `type:"user"` line or an attachment with a string `prompt`) are
-// excluded in both shapes — they never produced a user_echo.
+// Whether this jsonl line emits at least one `user_echo` when replayed. The
+// rewind/fork code counts prompts with it, so the count must match the Nth
+// user_echo in the orchestrator's event stream: keep it in step with
+// `replayPersistedLine` and the live `parser.ts:_handleUser`.
+// A prompt received mid-turn is persisted as a `type:"attachment"`
+// queued_command line, not a `type:"user"` line, and counts when its `prompt`
+// is the array `inst.prompt()` wrote to stdin. A string `prompt` is
+// CLI-internal (a `<task-notification>`) and never produced a user_echo.
 export function isPureUserPromptLine(obj: unknown): boolean {
   if (!obj || typeof obj !== 'object') return false;
   const line = obj as PersistedLine;
@@ -253,17 +245,11 @@ export function replayPersistedLine(
       : `replay-${seqHint}`;
     const blocks = Array.isArray(msg.content) ? msg.content as WireContentBlock[] : [];
     // The async-worker CLI persists one logical message as N single-block
-    // assistant lines sharing message.id. The per-line array index alone
-    // would give every block of a fragmented message blockIdx 0, colliding
-    // same-type blocks on the UI's `${msgId}:${blockIdx}:${type}` dedup key
-    // (two thinking blocks merge into one on replay). `blockCursor` — a
-    // per-file Map(msgId → blocks seen so far, and the last of them) threaded
-    // in by the load*Transcript loops — continues the index across lines so
-    // replayed indices match the live stream's content_block_start indices,
-    // and carries the block before this line's first one so narration
-    // (src/narration.ts) is classified across lines as live classifies it.
-    // Callers replaying a single line in isolation omit it (per-line indexing
-    // and adjacency).
+    // assistant lines sharing message.id. `blockCursor` (per file, msgId →
+    // block count and last block so far) continues `blockIdx` across those lines
+    // so it matches the live content_block_start indices, on which the UI's
+    // `${msgId}:${blockIdx}:${type}` dedup key depends, and carries the previous
+    // block so narration (src/narration.ts) is classified across lines.
     const cursor = blockCursor?.get(msgId);
     const base = cursor?.next ?? 0;
     let prev = cursor?.prev ?? null;
@@ -403,22 +389,11 @@ export async function loadSubAgentTranscript(options: {
   return out;
 }
 
-// Reads the persisted jsonl at the conventional path. Yields each line's
-// already-replayed UI events plus the line's own `uuid` (so the caller
-// can track the latest leaf for `claude --resume`'s picker) and
-// `lastAssistantUsage` (the current context-size reading — see below).
-// Returns `null` if the file is missing — caller treats that as "no history".
-//
-// `lastAssistantUsage` is `{ msgId, usage } | null`: the newest assistant
-// line's `message.usage`, which the caller replays as a synthetic
-// `message_start` so a resumed session's ctx chip is populated before its
-// first live turn (replay emits no `message_start` of its own). Trustworthy
-// as a context-size SNAPSHOT, not a sum: each line's
-// input+cache_read+cache_creation equals the previous call's total (the
-// per-call prompt ladder), and the per-turn sum the `ctx 743%` bug came from
-// (`turn_end.usage`, see shared/usage.ts) is a stream-only `result` frame the
-// CLI never persists — there is no `type:"result"` line in a session jsonl,
-// so that value is structurally unreachable from here.
+// `lastAssistantUsage` is the current context-size reading, a SNAPSHOT and not
+// a sum: each line's input+cache_read+cache_creation equals the previous call's
+// total (the per-call prompt ladder). The per-turn sum (`turn_end.usage`, see
+// shared/usage.ts) is a stream-only `result` frame the CLI never persists, so
+// it cannot be reached from here.
 export interface PersistedTranscript {
   lines: Array<{ events: UiEvent[] }>;
   replayedCount: number;
@@ -482,15 +457,13 @@ function failedToolUseIds(rawLines: string[]): Set<string> {
 }
 
 // loadPersistedTranscript over a caller-supplied `text` of session
-// `sessionId`'s jsonl — for a caller that must derive several things from ONE
-// read (Instance.forkAtUserMessage). Sub-agent sibling files are still read
-// from disk: they feed only nested events, never the outer echo ordinals.
+// `sessionId`'s jsonl, for a caller that derives several things from ONE read.
+// Sub-agent sibling files are still read from disk: they feed only nested
+// events, never the outer echo ordinals.
 //
-// `modelSwitches` (this segment's ledger entries) are spliced in as their own
-// lines: a null anchor first, every other one right after the first line whose
-// `uuid` is its anchor, an anchor never seen at the end. Splice lines count
-// toward neither `replayedCount` nor `lastLeafUuid`. Callers that count echoes
-// or copy lines pass none.
+// `modelSwitches` are this segment's ledger entries, spliced in as their own
+// lines (docs/components/sessions.md → `src/transcript.ts`). Callers that count
+// echoes or copy lines pass none.
 export async function replayPersistedText(options: {
   place: TranscriptPlacement;
   sessionId: string;
@@ -526,22 +499,16 @@ export async function replayPersistedText(options: {
     try { obj = JSON.parse(trimmed); } catch { continue; }
     const line = obj as PersistedLine;
 
-    // Latch this session's context-size reading (see the header). Three
-    // independent guards, each load-bearing:
-    //   - `model: '<synthetic>'` — the CLI's API-error / interrupt placeholder
-    //     is not real model output, so its usage never counts WHATEVER it
-    //     holds. Read-time tolerance for a format we don't own (the CLI's
-    //     jsonl), and the same predicate readLastSessionModel applies to it.
-    //   - `isSidechain` — a sub-agent's prompt size is a DIFFERENT context
-    //     window, not this session's. (Sub-agent files go through
-    //     loadSubAgentTranscript, which deliberately has no equivalent latch.)
-    //   - the zero-prompt floor — every synthetic line observed in practice
-    //     carries an all-zero usage block, and such a line is frequently the
-    //     LAST assistant line of an interrupted session; seeding 0 would render
-    //     `ctx 0 · 0%`, strictly worse than `ctx —`.
-    // The async-worker CLI persists one logical message as N single-block
-    // lines sharing message.id (see replayPersistedLine) — every copy carries
-    // the IDENTICAL usage, so plain last-wins needs no dedup.
+    // Latch this session's context-size reading (see the header). Each guard is
+    // load-bearing:
+    //   - `model: '<synthetic>'`, the CLI's API-error / interrupt placeholder,
+    //     is not model output, so its usage never counts WHATEVER it holds.
+    //   - `isSidechain`: a sub-agent's prompt size is a different context
+    //     window.
+    //   - the zero-prompt floor: seeding 0 would render `ctx 0 · 0%`, worse
+    //     than `ctx —`.
+    // The lines of one message (see replayPersistedLine) carry IDENTICAL usage,
+    // so plain last-wins needs no dedup.
     if (line.type === 'assistant' && !line.isSidechain
         && line.message?.usage != null && line.message.model !== '<synthetic>') {
       const u = line.message.usage as PersistedUsage;
@@ -605,16 +572,12 @@ export async function replayPersistedText(options: {
   return { lines, replayedCount, lastLeafUuid, lastAssistantUsage, planFile: planFiles.latest };
 }
 
-// Scan the persisted jsonl and return the bare model id from the
-// most-recent `type:"assistant"` line, or null if none found / file
-// missing.
-//
-// The CLI records this id LOSSILY (any `[1m]` build tag and `:tag` variant
-// dropped), so it is a last-resort recovery source only: on a substitution
-// backend the session store's exact id wins, because that string is the
-// registry key. For a `claude` session the bare id is enough — canonicalizeModel
-// re-applies the catalog launch tag, and capacity comes from the catalog rather
-// than from anything persisted here.
+// The model id on the jsonl's most recent `type:"assistant"` line. The CLI
+// records it LOSSILY (any `[1m]` build tag and `:tag` variant dropped), so it
+// is a last-resort recovery source only: on a substitution backend the session
+// store's exact id wins, because that string is the registry key. For a
+// `claude` session the bare id is enough: canonicalizeModel re-applies the
+// launch tag.
 export async function readLastSessionModel(options: { place: TranscriptPlacement; sessionId: string }): Promise<string | null> {
   const { place, sessionId } = options;
   if (!place?.cwd || !sessionId) return null;

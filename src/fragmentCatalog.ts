@@ -1,18 +1,11 @@
-// Shared fragment-catalog helper.
+// Shared fragment-catalog factory: the load/CRUD/compose logic of a catalog of
+// built-in entries (committed fragment files) plus custom ones (body stored
+// inline in a JSON store), so no scope reimplements it.
 //
-// The convention scopes (a project's own conventions, the workspace ones
-// composed above them, and the conductor role prompt)
-// are each "a catalog of {slug, name, description} metadata whose body is a
-// chunk of markdown". Built-in bodies live in committed `.md` fragment files
-// (one per slug); custom entries are created at runtime via the UI, so their
-// body is stored inline in a JSON store under <orchStoreRoot>. This factory
-// owns the load/CRUD/compose logic so no scope reimplements it.
-//
-// The JSON store shape is { rules: [...], ...siblingKeys }. Sibling keys
-// (e.g. the conductor/workspace scopes' `disabled` selection) are preserved
-// across rule writes and exposed via readState/patchState. The store is an
-// uncached src/jsonDocument.ts document, so a hand edit is picked up and saves
-// run one at a time.
+// The JSON store shape is { rules: [...], ...siblingKeys }. Sibling keys (e.g.
+// a scope's `disabled` selection) are preserved across rule writes and exposed
+// via readState/patchState. The store is an uncached src/jsonDocument.ts
+// document, so a hand edit is picked up and saves run one at a time.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -171,36 +164,27 @@ export interface CatalogEntry {
 }
 
 // `degraded: true` means a plugin-contributed slug may be MISSING from this
-// list because cc could not establish what that plugin contributes — three
-// causes: the extraProvider threw outright, a plugin's own cwd resolution
-// failed, or the last discovery scan could not reach the project an enabled
-// plugin lives in (so its manifest was never read and the plugin is not in the
-// catalog at all; that one stands until a rescan rebuilds the catalog, or the
-// plugin it flags on is disabled). NOT a vanished
-// fragment/scaffold file, which is a different, already-accepted case that just
-// contributes nothing — and not because it is genuinely absent/disabled. A
-// caller that treats "not in the catalog" as "safe to drop" (e.g.
-// ensureProjectConventionsMd's never-blanks gate) must check this first: a
-// degraded catalog can't tell "gone" from "temporarily unreachable" for a slug
-// about to be dropped.
+// list because cc could not establish what that plugin contributes. So a caller
+// that treats "not in the catalog" as "safe to drop" (e.g.
+// ensureProjectConventionsMd's never-blanks gate) must check it first: a
+// degraded catalog cannot tell "gone" from "temporarily unreachable". A
+// vanished fragment/scaffold file does not degrade it; that file just
+// contributes nothing. The causes are at `getCatalog` and at `conventions()` in
+// src/plugins/contributions.ts, which also says when a degrade clears.
 export type CatalogList = CatalogEntry[] & { degraded?: boolean };
 
 interface FragmentCatalogConfig {
-  // seeds:    [{ slug, name, description }] — built-in metadata; body from <seedDir>/<slug><seedExt>
-  // seedDir:  absolute dir holding the built-in fragment files, or a function
-  //           returning it (read per call, like storeFile)
-  // skillParts: split each seed body with splitSkillPart (the convention
-  //           scopes); off for a catalog whose seeds are not markdown fragments
-  // seedExt:  seed filename extension, default '.md' (the playbook catalog passes
-  //           '.json' — its bodies are JSON definitions the caller parses itself)
-  // storeFile: () => absolute path of the custom/state JSON (lazy so PROJECTS_ROOT
-  //            overrides in tests are honoured per-call)
-  // noun:     label used in validation error messages (e.g. 'convention')
-  // extraProvider: optional async () => [{ slug, name, description, body, ...meta }]
-  //            — a third body source merged after seeds+custom (e.g. enabled
-  //            plugins' convention fragments). Entries are read-only (builtin:false)
-  //            and bypass the custom-store CRUD; their slugs are namespaced by the
-  //            provider so they never collide with seed/custom slugs.
+  // seedDir:  absolute; a function is read per call
+  // skillParts: split seed and custom bodies with splitSkillPart (the
+  //           convention scopes); off where seeds are not markdown fragments
+  // seedExt:  the playbook catalog passes '.json' and parses the bodies itself
+  // storeFile: the custom/state JSON; a function so PROJECTS_ROOT overrides in
+  //           tests are honoured per call
+  // noun:     label used in validation error messages
+  // extraProvider: a third body source merged after seeds+custom (e.g. enabled
+  //           plugins' convention fragments). Entries are read-only
+  //           (builtin:false) and bypass the custom-store CRUD; the provider
+  //           namespaces their slugs so they never collide with seed/custom ones.
   seeds: FragmentSeed[];
   seedDir: string | (() => string);
   seedExt?: string;
@@ -406,30 +390,15 @@ export function createFragmentCatalog({ seeds, seedDir, seedExt = '.md', skillPa
     return { slug };
   }
 
-  // Resolve slugs against the catalog and join their bodies. Unknown slug → 400.
-  // Entries without a fragment body (e.g. a plugin convention that carries only
-  // a scaffold facet) contribute nothing. Returns '\n' + bodies.join('\n\n') +
-  // '\n' (empty string when no slugs or no surviving bodies).
-  //
-  // Returned WITH the catalog's `degraded` flag, off the same getCatalog() call
-  // this already makes, because degradedness is a property OF THIS TEXT: a
-  // degrade only ever OMITS catalog entries, so a caller holding the text needs
-  // the flag to know whether an absence in it was established or merely
-  // unvouchable (card 2026-0277 — the conductor role doc consulted nothing and
-  // rendered the two identically). A separate accessor would invite reading one
-  // without the other, which is that same defect one layer down.
+  // Resolve slugs against the catalog and join their bodies. `degraded` and
+  // `skills` come off the same catalog read and slugs as `text`: a degrade only
+  // OMITS catalog entries, so a caller holding the text needs the flag to know
+  // whether an absence in it is established, and a selection never delivers one
+  // part without the other.
   //
   // The catalog is read BEFORE the empty-list guard, so an empty list reports
-  // the real flag instead of a hardcoded false. An empty list is itself
-  // something a degrade CAUSES: with every seed convention off, the only
-  // enabled slugs can all be contributed by one plugin, and an outage on that
-  // plugin's project collapses the list to nothing — the arm that loses 100% of
-  // the enabled bodies, and so the last one that can afford to be blind. Cost,
-  // counted: every non-empty call (which is every conductor launch) still makes
-  // exactly one getCatalog(); only the empty-list path gains one.
-  //
-  // `skills` (skillsOf) comes off the SAME catalog read and the same slugs as
-  // `text`, so a selection can never deliver one part without the other.
+  // the real flag: a degrade can itself empty the list, when every enabled slug
+  // comes from one unreachable plugin.
   async function composeWithMeta(slugs: string[]): Promise<{ text: string; degraded: boolean; skills: ConventionSkill[] }> {
     const catalog = await getCatalog();
     const degraded = catalog.degraded === true;

@@ -27,21 +27,11 @@ const SELF_PROJECT_DIR = path.resolve(
   '..',
 );
 
-// Workspace names are becoming path segments (a directory-per-workspace
-// layout), so they're restricted to the project charset: no spaces, no `/`
-// or `\`, and `a/../b` can't traverse. This deliberately reverses the earlier
-// "natural label" looseness ("Side projects", "client/Foo") — path-safety at
-// the source beats sanitising at every future call site. The 40-char bound
-// (1 + 39) is kept: the UI and the error text depend on a bounded label.
-//
-// The first character additionally excludes `.`, so `..`, `.` and `.hidden`
-// are refused — a dot-leading or dot-only name is exactly the path hazard
-// this regex exists to prevent. That's a deliberate deviation from NAME_RE
-// (src/projectRecord.ts), which still admits `.hidden` because `.conduct` is a real project
-// name; the dot-ONLY half of the hazard (`.` / `..`) is closed in
-// validateName instead, since NAME_RE has no positional rules to close it in.
-// Do NOT "restore parity" by loosening this regex — it reopens the hazard for
-// workspaces, which have no `.conduct` case to accommodate.
+// Workspace names must be safe as path segments: the project charset (no
+// spaces, no `/` or `\`), at most 40 chars (the UI and the error text depend on
+// a bounded label). Unlike NAME_RE, the first character excludes `.`, refusing
+// `..`, `.` and `.hidden`. NAME_RE admits `.hidden` only because `.conduct` is
+// a real project name; do NOT loosen this regex to match it.
 const WORKSPACE_RE = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,39}$/;
 
 
@@ -75,21 +65,19 @@ export interface ResolvedProjectDir {
 }
 
 // THE resolver every project path in the app comes from: ONE record read, no
-// filesystem probing. The record IS the registration, for every kind of
-// project, so resolution never depends on the tree still existing — which is
-// what lets a vanished or unreachable tree still be unregistered instead of
-// reading as a project that never existed.
+// filesystem probing, so a vanished or unreachable tree can still be
+// unregistered instead of reading as a project that never existed.
 //
-// A LOCAL record's `path` is stored as the target's REALPATH (adoptProject
-// resolves it before writing). That is load-bearing, not tidiness: the Claude
-// CLI encodes its `~/.claude/projects/<encoded-cwd>/` session dir from
-// `getcwd()`, which is always the realpath, so cc's own encodeCwd() must be fed
-// the same string or every resume of that project's sessions looks at the wrong
-// directory. Claude Code's `CLAUDE.md` upward walk follows the realpath for the
-// same reason, and neither has an env lever.
+// `adoptProject` stores a LOCAL record's `path` as the target's REALPATH, and
+// that is load-bearing: the Claude CLI encodes its session dir
+// (`~/.claude/projects/<encoded-cwd>/`) from `getcwd()`, always the realpath, so
+// encodeCwd() must be fed the same string or every resume looks in the wrong
+// directory. Claude Code's `CLAUDE.md` upward walk follows the realpath too, and
+// neither has an env lever. Not every LOCAL `path` is a realpath, though: the
+// other creation paths store one under projectsRoot(), in that function's
+// spelling, which POSIX does not resolve.
 //
-// A malformed record THROWS (500, never 404). With the record as the sole
-// registration, degrading to an empty one would silently UNREGISTER a project.
+// A malformed record THROWS (500, never 404): see readProjectRecord.
 export async function resolveProjectDir(name: string): Promise<ResolvedProjectDir | null> {
   const record = await readProjectRecord(name);
   if (!record) return null;
@@ -121,18 +109,9 @@ export async function placementToken(name: string): Promise<string> {
 }
 
 // resolveProjectDir for the LISTINGS, where a refusal is a VALUE rather than a
-// throw — the enrichment half of the promise listProjects already makes for its
-// own enumeration, that one bad entry never takes the page down.
-//
-// It resolves the whole PROJECT, not just its system, because "can these git
-// facts be measured?" is exactly "does this project resolve?": a record naming a
-// reachable system but carrying no path resolves its SYSTEM fine and still has
-// no tree to measure, and a row whose facts were quietly measured against an
-// empty path would be wrong rather than absent.
-//
-// It catches everything, not just the refusals: a listing that must render the
-// rest of the list has the same duty for an unexpected fault as for an expected
-// one.
+// throw: one bad entry never takes the page down. It catches everything, not
+// just the refusals, because a listing owes the rest of the list the same duty
+// for an unexpected fault.
 export async function tryResolveProject(
   name: string,
 ): Promise<{ system: System | null; unreachable: string | null }> {
@@ -211,11 +190,10 @@ export async function findSelfProject(selfDir: string = SELF_PROJECT_DIR): Promi
   let selfReal: string;
   try { selfReal = await fs.realpath(selfDir); } catch { return null; }
   for (const p of await listProjects()) {
-    // A row the resolver refuses carries no path (the listing keeps it visible
-    // with an empty one), so there is nothing to compare and nothing to ask a
-    // system about — probing it would send a relative path across the wire.
-    // Skipped explicitly rather than left to the catch below, which exists for a
-    // vanished target, not for a row that was never resolvable.
+    // A row the resolver refuses has no system to ask: its record cannot be read
+    // (its path is then empty too), or its system does not resolve. Skipped
+    // explicitly rather than left to the catch below, which exists for a vanished
+    // target, not for a row that did not resolve.
     const { system } = await tryResolveProject(p.name);
     if (!system || !p.path) continue;
     let real: string;
@@ -313,18 +291,13 @@ export async function writeProjectRecord(
   return next;
 }
 
-// THE ONE GUARDED WRITER the whole record model rests on: every path that
-// brings a project into existence — create, adopt, a Library install, the
-// `.conduct` bootstrap — comes through here, so a guard enforced here is an
-// INVARIANT rather than a per-surface habit.
-//
-// Reserved names are the guard that could not live at the surfaces: MCP
-// `create_project` reaches createProject through `validateName` alone, which
-// deliberately admits dot-leading names because `.conduct` is one. Without this
-// refusal, `create_project({name:'.worktrees'})` mints a project occupying
-// localWorktreesRoot(); every subsequent worktree of every project is then
-// created inside that project's tree, and deleting it with `deleteDirectory`
-// removes every checkout at once. `.plugins` is symmetric.
+// THE ONE GUARDED WRITER: every path that brings a project into existence comes
+// through here, so a guard enforced here is an INVARIANT. The reserved-name
+// refusal lives here because validateName admits dot-leading names (`.conduct`
+// is one): without it, `create_project({name:'.worktrees'})` mints a project at
+// localWorktreesRoot(), every later worktree is created inside its tree, and
+// deleting it with `deleteDirectory` removes every checkout. `.plugins` is the
+// same.
 export async function registerProject(name: string, location: ProjectLocation): Promise<ProjectRecord> {
   validateName(name);
   if (name.startsWith('.') && name !== CONDUCT_PROJECT_NAME) {
