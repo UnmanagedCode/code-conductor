@@ -143,12 +143,12 @@ export interface ExecResult {
   // else null. Distinguishes "failed to launch" from "ran and exited 1", which
   // callers surface differently.
   spawnError: string | null;
-  // WHOSE failure `spawnError` describes. It is either the far side answering
-  // "I could not start that command", or the TRANSPORT dying. The second embeds
-  // the dying provider's stderr TAIL, which may well carry an errno that is not
-  // about any command, so never classify it by its text: read this flag. Set
-  // ONLY by ProviderSystem's transport paths; a local spawn error is always
-  // about the command.
+  // WHOSE failure `spawnError` describes: the command's (the far side, or cc
+  // itself, saying it was not started), or the TRANSPORT's. The second embeds
+  // the dying provider's stderr TAIL, which may well carry an errno that is
+  // not about any command, so never classify it by its text: read this flag.
+  // Set ONLY by ProviderSystem's transport paths; a local spawn error is
+  // always about the command.
   transportFailure?: true;
   // The code for a `spawnError` that is not a transport failure, when one is
   // known; never set together with `transportFailure`. Prefer it to the

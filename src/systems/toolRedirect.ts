@@ -20,9 +20,9 @@
 //                   (classifyForTool, src/systems/fuse/tierTable.ts) and NEVER
 //                   by probing the filesystem. #classifyFile holds the one
 //                   exception, for the session's own `tool-results/` dirs.
-//   Glob/Grep     — removed from the tool registry by the injected settings
-//                   (src/settings.ts) AND refused here by name; see
-//                   UNREDIRECTABLE_TOOLS.
+//   Glob/Grep     — denied by the injected settings (src/settings.ts) AND
+//                   refused here by name; see UNREDIRECTABLE_TOOLS. The
+//                   measured CLI has neither, with or without that denial.
 //
 // THE SET OF TOOLS IS CLOSED AGAINST A MEASUREMENT of the CLI's tool registry,
 // not its documentation: tests/fixtures/cli-tool-registry.measured.json, pinned
