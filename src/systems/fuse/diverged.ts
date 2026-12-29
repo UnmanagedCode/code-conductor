@@ -1,20 +1,15 @@
 // THE DIVERGED RECORD AND THE RESCUE OF ITS BYTES.
 //
 // A push that fails leaves the worker's only copy of a file in
-// `<rundir>/mirror/<p>` (control.ts keeps the claim so cc never re-shapes it).
-// The control server lists every such path in `<rundir>/diverged.json`, and
-// teardown — whichever path reaches it: the session's own, the boot sweep or the
-// runtime sweep — copies those files to `<store>/systems/fuse/recovered/
-// <runDirName>/<remote path>` BEFORE it reclaims the run directory.
+// `<rundir>/mirror/<p>` (control.ts keeps the claim). The control server lists
+// every such path in `<rundir>/diverged.json`, and the bytes are copied under
+// `fuseRecoveredDir` (plan.ts) BEFORE the run directory is reclaimed.
 //
-// RECORD FORMAT: `{"schema":1,"paths":["/abs/remote/path", …]}`, sorted and
-// de-duplicated.
-//
-// WHAT IS COPIED: regular files only. A symlink is reported by its target and
-// never recreated, so no symlink can exist under `recovered/` for a later rescue
-// to be redirected through; a directory's files have entries of their own.
-// NOTHING IS OVERWRITTEN: an existing copy with the same bytes makes the copy
-// done (a retry is idempotent), different bytes go to `<dst>.1`, `.2`, …
+// ONLY REGULAR FILES ARE COPIED (a directory's files have entries of their own),
+// and a symlink is never recreated, so none can exist under `recovered/` to
+// redirect a later rescue. Nothing is overwritten: a retry finds its own copy and
+// counts it done, and different bytes get a numbered suffix. More:
+// docs/components/fuse.md → "Where rescued bytes land".
 
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';

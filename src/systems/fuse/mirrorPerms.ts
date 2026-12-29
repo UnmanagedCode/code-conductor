@@ -1,14 +1,11 @@
-// cc's PERMISSIONS ON ITS OWN MIRROR TREE, under read-only source modes.
+// cc's PERMISSIONS ON ITS OWN MIRROR TREE. The source may be read-only (`/` at
+// 0555, `.git` objects at 0444), and cc, not being root, must still write into
+// and over its mirror entries:
 //
-// A source `/`, `/root` or `.git` object at 0555/0444 would leave cc's own
-// (non-root) uid unable to write into or over its own mirror entries. The rule:
-//
-//  - MIRROR DIRECTORIES ALWAYS CARRY OWNER rwx (`widenDirMode`). The worker's
-//    local view of a directory's owner bits is therefore widened; that is
-//    accepted, because a worker's Bash runs on the remote and sees true modes.
+//  - MIRROR DIRECTORIES ALWAYS CARRY OWNER rwx (`widenDirMode`). The widened view
+//    is accepted: a worker's Bash runs on the remote and sees true modes.
 //  - MIRROR FILES KEEP THE SOURCE'S MODE. A read-only one is never opened for
-//    write: it is refreshed by `replaceViaScratch`, a temp file in a scratch
-//    directory renamed over it.
+//    write: `replaceViaScratch` renames a fresh file over it.
 
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';

@@ -1,15 +1,12 @@
-// THE SEAM the teardown state machine depends on: every observation of, and
-// every signal to, a process or a mount. Narrow on purpose — a fake driver
-// backed by in-memory tables is what lets the ordering, the pid-reuse arm and
-// the wedge branch be tested with no sudo, no FUSE and no real process.
+// THE SEAM for every observation of, and signal to, a process or a mount that
+// the teardown state machine makes. Kept narrow so a fake driver can test the
+// ordering, the pid-reuse arm and the wedge branch with no sudo, FUSE or process.
 //
-// PID DISCIPLINE, and it binds every implementation of this interface:
-// `signal` may only ever be handed a numeric pid the caller captured itself,
-// and the caller re-verifies it against /proc/<pid>/stat field 22 (starttime)
-// immediately before signalling. There is no kill-by-name anywhere behind this
-// interface — no pkill, no killall, no pattern of any kind. A forked subshell
-// inherits its parent's argv, so a `pgrep -f <pattern>` matches the very shell
-// running it, and in a container a broad kill reaches PID 1.
+// PID DISCIPLINE, binding every implementation: `signal` is handed only a numeric
+// pid the caller captured itself and re-verified against /proc/<pid>/stat field
+// 22 (starttime) immediately before. No kill by name or pattern behind this
+// interface: `pgrep -f` matches the shell running it, and in a container a broad
+// kill reaches PID 1.
 
 import { promises as fsp, readFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -137,19 +134,14 @@ export function procStatSync(pid: number): ProcStat | null {
   catch { return null; }
 }
 
-// IS THIS PID STILL RUNNING? `kill(pid, 0)` raises ESRCH when the process is
-// gone and
-// EPERM when it is alive but not ours to signal — and EPERM is REACHABLE here,
-// because a FUSE-wrapped worker is root until the bootstrap's setpriv runs and
-// the anchor and the daemon are root for their whole lives. A catch-all reads
-// EPERM as death and stops waiting for a process that is very much alive.
+// IS THIS PID STILL RUNNING? ONLY ESRCH IS DEATH. `kill(pid, 0)` also raises
+// EPERM for a live process that is not ours to signal, which is reachable here (a
+// FUSE-wrapped worker is root until the bootstrap's setpriv runs, the anchor and
+// the daemon for their whole lives). So EPERM, an unknown errno or an error with
+// no code all mean "not known to be gone".
 //
-// ONLY ESRCH IS DEATH. Anything else — EPERM, an unknown errno, an error with
-// no code at all — means "still there, or not known to be gone", which is the
-// same answer for a caller deciding whether it may stop waiting.
-//
-// Synchronous because its callers are: the two shutdown-before-exit paths in
-// instances.ts cannot await.
+// Synchronous because the shutdown-before-exit paths in instances.ts cannot
+// await.
 export function pidIsAlive(pid: number, kill: (p: number, sig: number) => void = process.kill): boolean {
   try { kill(pid, 0); return true; }
   catch (e) { return (e as NodeJS.ErrnoException)?.code !== 'ESRCH'; }

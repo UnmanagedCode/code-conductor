@@ -32,18 +32,13 @@ export function fuseRunRoot(): string {
   return path.join(orchStoreRoot(), 'systems', 'fuse', 'run');
 }
 
-// THE RUN DIRECTORY IS NAMED WITH THE WHOLE INSTANCE ID. Nothing here is
-// length-constrained: the control socket under it is addressed through a
-// directory fd rather than by its path (`sunPathAddress`, control.ts), so no
-// store root, however deep, can overflow `sun_path`.
+// THE RUN DIRECTORY IS NAMED WITH THE WHOLE INSTANCE ID, which is what licenses
+// the sweep (top of this file): a truncated name would make "dead at boot" only
+// probable. It needs no length limit, because the control socket under it is
+// addressed through a directory fd (`sunPathAddress`, control.ts).
 //
-// THE WHOLE ID IS WHAT LICENSES THE SWEEP. `instanceId` is a `randomUUID()`
-// (src/instances.ts), so a directory left under `run/` at boot is dead by
-// construction — an argument a truncated name only holds probabilistically.
-//
-// A FUNCTION, THOUGH IT IS THE IDENTITY: this is the ONE place the id→name
-// mapping is spelled, and `sweepFuseSessions` derives its readdir filter
-// through it, so the filter cannot drift out of step with the names on disk.
+// A FUNCTION THOUGH IT IS THE IDENTITY: the id→name mapping is spelled only
+// here, and the sweep derives its live-directory filter through it.
 export function fuseRunDirName(instanceId: string): string {
   return instanceId;
 }
@@ -225,16 +220,13 @@ export interface FusePlan {
   // own cache misses across the bump (policy.h's cache header). Created 0600
   // by `FuseSession.prepare()`; the daemon refuses to mount without it.
   epochPath: string;
-  // THE PATH WHOSE RESOLUTION MARKS A THREAD GROUP AS THE CLI — the launcher
-  // binary, absolute, in the spelling the kernel will ask the union about. The
-  // daemon refuses to mount without it: with no marking event no caller is ever
-  // marked and the project tier is unreachable, which would look exactly like a
-  // containment success.
+  // THE LAUNCHER BINARY'S ABSOLUTE PATH, whose resolution marks a thread group as
+  // the CLI. The daemon refuses to mount without it: with no marking event the
+  // project tier is unreachable, which looks exactly like a containment success.
   //
-  // THE COMMAND SPELLING, NEVER THE REALPATH, and that is what makes a symlinked
-  // launcher work: symlink resolution happens in the VFS, so the daemon is asked
-  // about the LINK first and marks there — after which the target's own ancestor
-  // chain is walked already marked. Real gate `R16`.
+  // THE COMMAND SPELLING, NEVER THE REALPATH. Symlinks are resolved in the VFS,
+  // so the daemon is asked about the LINK first and marks there, and the target's
+  // ancestor chain is then walked already marked. Real gate `R16`.
   markPath: string;
   tiers: TierEntry[];
   pinsText: string;
@@ -276,17 +268,11 @@ export interface FusePlanInput {
   // the one reader of the environment variable behind it.
   sourceOverrideRoot: string | null;
   markPath: string;
-  // THE TIER TABLE, BUILT BY THE CALLER AND CARRIED BY REFERENCE. It is not
-  // built here, and that is criterion 15's mechanism rather than a style
-  // choice: `src/instances.ts` builds ONE array and hands the SAME array to
-  // `SessionRedirect` and to this function, so the pins the daemon parses and
-  // the table the hook decides from are the same object. A second
-  // `buildTierTable` call here would produce an equal table that could later
-  // stop being equal.
-  //
-  // That is also why the plan takes none of the table's own inputs — no
-  // `localRoots`, `claudeCommand` or `mirrorRoot`: every one of those is an
-  // input to the table, and the table's one construction site owns them.
+  // THE TIER TABLE, BUILT BY THE CALLER AND CARRIED BY REFERENCE: `attachRemote`
+  // (src/instances/remoteAttach.ts) hands one array to `SessionRedirect` and to
+  // this function, so the daemon's pins and the hook's table come from the same
+  // object. Do not call `buildTierTable` here, nor take its inputs (`localRoots`,
+  // `claudeCommand`, `mirrorRoot`): an equal table could later stop being equal.
   tiers: TierEntry[];
 }
 
@@ -295,77 +281,23 @@ export function buildFusePlan(input: FusePlanInput): FusePlan {
   const root = path.join(rundir, 'root');
   const mirror = path.join(rundir, 'mirror');
 
-  // CONFIGURATION-TIME REFUSAL: THE SOURCE MUST NOT CONTAIN CC'S OWN STAGING
-  // MIRROR. cc materialises a remote path P at `<mirror>/P` and reads it from
-  // `<sourceOverrideRoot>/P`; where the mirror lies inside the source root,
-  // some P resolves back into the mirror and cc serves its own staging area as
-  // remote content — a listing of the source enumerates the mirror, and what
-  // the worker then reads is cc's copy of what it already had.
+  // CONFIGURATION-TIME REFUSAL: THE CWD MUST BE A NORMALISED ABSOLUTE PATH. cc
+  // owns this value (`plan.cwdInside`), so any other spelling is a cc defect and
+  // the repair belongs at the caller. That ground covers the whole refused class;
+  // no one consequence does, so the message names it per shape.
   //
-  // IT GUARDS THE OVERRIDE ROOT, WHICH IS WHAT IT ALWAYS GUARDED. In production
-  // there is no root at all — a path P from the daemon IS the path on the
-  // system — so there is no arithmetic for a containment to break, and the
-  // check has nothing to do.
+  // REFUSED HERE AND IN THE DAEMON, NORMALISED IN NEITHER: resolving `..` needs
+  // the filesystem, because a component may be a symlink. This is the layer where
+  // the failure is legible; the daemon's refusal arrives inside the bootstrap's
+  // mount-wait loop.
   //
-  // Whether such a P is REACHABLE depends on the tier table, which is a
-  // per-session artifact; this refuses on the containment itself, which is the
-  // conservative half of that question and the half decidable here.
-  //
-  // ROOT `/` IS EXEMPT, and on a MEASURED mechanism rather than on intent.
-  // There, `<sourceOverrideRoot>/P` is P, so cc reads the mirror only for a P at
-  // or inside the mirror — and the mirror is `<runDir>/mirror` while `runDir`
-  // carries a `hide` pin (tierTable.ts), which longest-prefix makes win over
-  // even a `project /`. `route()` answers `-ENOENT` for a `hide` path before
-  // any control frame is sent, so no such P reaches cc at all.
-  //
-  // The mirror's SHALLOW ancestors (`/`, and whatever contains the projects
-  // root) do stay remote-tier under an advertised root of `/`. That is not the
-  // hazard: a `LIST` materialises one level of directory entries and never
-  // descends, and the chain from the projects root down to `runDir` is `host`,
-  // so no frame ever names the mirror's parent. `tests/fuse-lifecycle.test.mjs`
-  // asserts both halves against the real table.
-  // CONFIGURATION-TIME REFUSAL: THE CWD MUST BE A NORMALISED ABSOLUTE PATH.
-  //
-  // THE GROUND OF REFUSAL IS THAT CC OWNS THE INPUT, AND IT COVERS THE WHOLE
-  // CLASS. `plan.cwdInside` is cc's own value, so any non-normalised spelling is
-  // a cc defect and the repair belongs at the caller.
-  //
-  // THE CONSEQUENCE IS PER SHAPE, AND THERE IS NO SINGLE TRUE UMBRELLA — which
-  // is why the message below branches. `policy_cwd_component` compares
-  // `CC_UNION_CWD` to each candidate byte for byte with a component-boundary
-  // check, so a DOUBLED SLASH or a `.`/`..` component bites at the LAST
-  // component: `/srv//app` matches `/` and `/srv` and then fails on the cwd
-  // itself. A TRAILING slash matches every component and breaks nothing at all.
-  // `tests/fuse-union-policy.test.mjs`'s cwd-chain cases pin both halves
-  // behaviourally.
-  //
-  // REFUSED HERE AND IN THE DAEMON, NOT NORMALISED IN EITHER. cc owns this
-  // input, so a non-normalised value is a cc defect; and resolving `..`
-  // correctly needs the filesystem, because a component may be a symlink. This
-  // is the layer where the failure is legible — the daemon's own refusal
-  // arrives inside the bootstrap's mount-wait loop.
-  //
-  // `FUSE_REMOTE_ROOT_CONTAINS_MIRROR` below is the precedent for both the
-  // placement and the wording.
-  // `endsWith('/')` IS LOAD-BEARING HERE, AND IS REDUNDANT IN THE DAEMON'S OWN
-  // `policy_cwd_normalised` — an asymmetry worth knowing before "simplifying"
-  // either side to match the other. This predicate enumerates components with
-  // `split('/')`, whose empty final component is neither `.` nor `..`, and
-  // `/srv/app/` contains no `//` — so without `endsWith` cc would ACCEPT a
-  // trailing slash. The C predicate walks components with `strchr` and refuses
-  // an empty one at `end == c`, which already covers it.
+  // `endsWith('/')` IS LOAD-BEARING HERE although the same clause is redundant in
+  // the daemon's `policy_cwd_normalised` (policy.h): `split('/')` gives
+  // `/srv/app/` an empty last component, neither `.` nor `..`, and it holds no
+  // `//`, so without the clause cc would accept it.
   const cwd = input.cwdInside;
   if (!cwd.startsWith('/') || (cwd !== '/' && (cwd.endsWith('/') || cwd.includes('//')
       || cwd.split('/').some(c => c === '.' || c === '..')))) {
-    // THE GROUND OF REFUSAL IS PRIMARY AND UNIVERSAL; THE CONSEQUENCE IS NAMED
-    // PER MECHANISM, AND THERE ARE THREE.
-    //
-    // There is no one consequence true of the whole refused class: it has three
-    // distinct mechanisms under `policy_cwd_component`'s byte-for-byte
-    // comparison — so an umbrella
-    // clause is false for at least one member whichever way it is phrased. The
-    // refusal therefore rests on cc owning the input, which covers every member,
-    // and a mechanism line is appended only for the shape at hand.
     const rel = !cwd.startsWith('/');
     const trailing = !rel && cwd !== '/' && cwd.endsWith('/');
     const why = rel
@@ -380,6 +312,23 @@ export function buildFusePlan(input: FusePlanInput): FusePlan {
     throw httpError(501, `FUSE_CWD_NOT_NORMALISED: this session's cwd inside the chroot is '${cwd}', which is not a normalised absolute path (no '//', no trailing '/', no '.' or '..' component). cc owns this value — it is plan.cwdInside, not anything the system or the operator supplied — so any other spelling is a cc DEFECT and the repair belongs at the caller that produced it. Do NOT normalise it in the daemon instead: '..' cannot be resolved correctly without touching the filesystem, because a component may be a symlink. ${why}`, { code: 'FUSE_CWD_NOT_NORMALISED' });
   }
 
+  // CONFIGURATION-TIME REFUSAL: THE SOURCE OVERRIDE'S ROOT MUST NOT CONTAIN CC'S
+  // OWN STAGING MIRROR. cc materialises a remote path P at `<mirror>/P` and reads
+  // it from `<sourceOverrideRoot>/P`, so a mirror inside that root lets some P
+  // resolve back into it, and cc serves its own staging area as remote content.
+  // In production there is no override: P is the path on the system, and there is
+  // nothing to check. Whether such a P is reachable depends on the tier table;
+  // refusing on containment alone is the conservative half, decidable here.
+  //
+  // ROOT `/` IS EXEMPT. There `<sourceOverrideRoot>/P` is P, so cc reads the
+  // mirror only for a P at or inside it, and the run directory's `hide` pin
+  // (tierTable.ts), which longest-prefix makes win even over a `project /`, has
+  // `route()` answer `-ENOENT` before any control frame is sent. Under an
+  // advertised root of `/` the mirror's shallow ancestors (`/`, and whatever
+  // contains the projects root) do stay remote-tier, which is harmless: a `LIST`
+  // materialises one level and never descends, and the chain from the projects
+  // root down to the run directory is `host`, so no frame names the mirror's
+  // parent. `tests/fuse-lifecycle.test.mjs` asserts both against the real table.
   const override = input.sourceOverrideRoot;
   const inside = override === null || override === '/' ? null : withinPosix(mirror, override);
   if (inside !== null) {

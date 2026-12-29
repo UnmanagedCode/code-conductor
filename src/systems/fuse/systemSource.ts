@@ -1,18 +1,12 @@
-// THE REMOTE SOURCE OVER A REAL `System` HANDLE — the substitution
-// `remoteSource.ts` was built as an interface for, and the first thing in this
-// epic that crosses a wire.
+// THE REMOTE SOURCE OVER A REAL `System` HANDLE.
 //
-// NO ROOT ARGUMENT, AND THAT IS THE WHOLE POINT. A path `P` from the
-// daemon is the path ON THE SYSTEM: one spelling, no `root + P` arithmetic, and
-// therefore no place for one to be wrong. `localDirSource` needs a root because
-// it is pretending; this does not because it is not.
+// NO ROOT ARGUMENT: a path `P` from the daemon is the path ON THE SYSTEM, so
+// there is no `root + P` arithmetic to get wrong.
 //
-// THE ABSENT-VS-UNREACHABLE DISTINCTION IS THE MOST IMPORTANT THING IN THIS
-// FILE. `remoteSource.ts`'s own header records why: swallowing an EMFILE into
-// `null` told the handler "absent", which removed a live mirror entry and then,
-// at the reconcile, a live SOURCE file. Only ENOENT and ENOTDIR may become
-// `null` here. ETRANSPORT, EACCES, ETIMEDOUT, EUNKNOWN — every one is
-// `{error}`, which the handler turns into a REFUSED reply and no mutation.
+// ABSENT IS NOT UNREACHABLE. Only ENOENT and ENOTDIR may become `null` here;
+// ETRANSPORT, EACCES, ETIMEDOUT, EUNKNOWN and every other failure is an error
+// the handler turns into a REFUSED reply and no mutation. `SourceError`
+// (remoteSource.ts) says what conflating the two destroys.
 
 import { promises as fsp } from 'node:fs';
 import { SystemError } from '../protocol.ts';
@@ -162,19 +156,12 @@ export function systemSource(system: System, opts: { log?: (line: string) => voi
       const land = async (): Promise<void> => {
         if (kind === 'symlink') return system.symlink(await fsp.readlink(src), p);
         if (kind === 'dir') {
-          // A SYMLINK AT `p` IS THE ONE KIND CHANGE THE RETRY BELOW CANNOT
-          // REACH, because nothing fails. Measured: `mkdir -p` over a
-          // symlink-to-directory exits 0 leaving the link, and `chmod` then
-          // FOLLOWS it — so the push returns 'ok' with the source holding a
-          // link where the mirror says directory, and with a mode change
-          // landed on a directory nobody named. A success reported having
-          // landed somewhere else, which is the class this epic exists to
-          // close, and a result comparison cannot catch it because both
-          // sources answer 'ok': only the landed KIND differs.
-          //
-          // Neither `mkdir` nor `chmod` has a no-follow form to reach for, so
-          // the kind is asked for. ONE extra round trip, on the DIR arm only —
-          // a file push, the hot path, still costs one.
+          // A SYMLINK AT `p` IS THE ONE KIND CHANGE THE RETRY BELOW CANNOT REACH,
+          // because nothing fails: `mkdir -p` over a symlink-to-directory exits
+          // 0 leaving the link, and `chmod` then FOLLOWS it, so the push answers
+          // 'ok' with a link where the mirror says directory, and any mode change
+          // landed on a directory nobody named. Neither command has a no-follow
+          // form, so the kind is asked for, one round trip on the DIR arm only.
           const at = await system.lstat(p);
           if (at !== null && at.kind !== 'dir') await system.removeEntry(p);
           await system.mkdir(p, { recursive: true });
@@ -187,35 +174,18 @@ export function systemSource(system: System, opts: { log?: (line: string) => voi
         await land();
         return 'ok';
       } catch (e) {
-        // A SOURCE ENTRY OF THE WRONG KIND IS REPLACED, NOT ADJUSTED — a file
-        // that became a directory cannot be renamed over, and a directory that
-        // became a file cannot be `mkdir`'d. `localDirSource` unlinks the
-        // wrong-kind entry first and this must too, or the two sources answer
-        // differently for the same mirror state and the deterministic suite
-        // stops standing in for the transport.
-        //
-        // A SECOND ROUND TRIP, ONLY ON THE KIND CHANGE. The first attempt is
-        // the probe: a stat-then-branch would pay for one on every push, and
-        // a kind change is rare. `removeEntry` is non-recursive, so a
-        // non-empty directory refuses ENOTEMPTY here exactly as
+        // A SOURCE ENTRY OF THE WRONG KIND IS REPLACED, NOT ADJUSTED, as
+        // `localDirSource` does; otherwise the two sources answer differently for
+        // one mirror state and the deterministic suite stops standing in for the
+        // transport. The first attempt is the probe, so only a kind change costs
+        // a second one (a stat-then-branch would cost every push). `removeEntry`
+        // is non-recursive, so a non-empty directory refuses ENOTEMPTY, as
         // `localDirSource`'s `rmdir` does.
         //
-        // WHAT ACTUALLY REACHES HERE, in the shape this file has today, is
-        // EISDIR ALONE: a file whose source copy is a directory, where the
-        // atomic write's rename cannot land.
-        //
-        // EEXIST AND ENOTDIR ARE UNPRODUCEABLE AS THIS STANDS, and that is
-        // written down rather than discovered again: `ln -sfnT`'s `-f`
-        // REPLACES whatever entry it finds (providerSystem.ts), and the dir
-        // arm above pre-cleans a wrong-kind entry before `mkdir`, so neither
-        // path can raise them. They are KEPT because each is one token in a
-        // condition and each becomes live again the moment either of those two
-        // shapes changes — dropping `-f`, or dropping the pre-clean — and a
-        // guard that has to be re-derived after such a change is a guard that
-        // will be missing. A mutant of the EEXIST arm is therefore EQUIVALENT,
-        // not surviving.
-        //
-        // Retried ONCE. A second failure is the answer.
+        // Today a wrong-kind entry at `p` raises EISDIR only (a file or symlink
+        // whose source copy is a directory): `ln -sfnT`'s `-f` replaces a
+        // non-directory, and the dir arm above pre-cleans. EEXIST and ENOTDIR are
+        // kept because they become live if the `-f` or the pre-clean goes.
         const code = e instanceof SystemError ? e.code : null;
         if (code === 'EISDIR' || code === 'EEXIST' || code === 'ENOTDIR') {
           try {
