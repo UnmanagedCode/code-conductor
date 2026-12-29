@@ -2,43 +2,21 @@
 // cwd, carried over `exec`.
 //
 // There is no shell OPERATION in the protocol. ONE `exec` PER COMMAND, of a
-// script cc frames itself (src/systems/shellFraming.ts) — which is the shape a
-// LOCAL Bash call already has, where nothing outlives the command either
-// (card 2026-0312 §1).
-//
-// FAILURE MODES, all reachable and all tested:
-//   ETIMEDOUT   — the per-command ceiling expired: a command that legitimately
-//                 ran that long. The provider is what kills it, through the
-//                 `exec` frame's own `timeoutMs`. It also covers the OTHER
-//                 timeout — cc abandoning a provider that never reported the
-//                 command's exit — and the message says which, because the two
-//                 fire at different bounds (card 2026-0318 §5.3).
-//   ESHELLGONE  — the command destroyed its own framing (an `exit`, a syntax
-//                 error that takes the shell with it), so no sentinel arrived.
-//   ECANCELLED  — the caller went away (an interrupt, a tool timeout). PER
-//                 CALL: an unrelated command is untouched, because each command
-//                 is its own `exec` with its own never-reused id to signal.
+// script cc frames itself (src/systems/shellFraming.ts), so no shell state
+// carries into the next command, as with a LOCAL Bash call.
 //
 // WHAT SETTLES A COMMAND is cc's OWN closing sentinel, not the provider's `exit`
-// frame. MEASURED (card 2026-0318 §1): a `cmd &` job inherits the command's
-// stdout pipe, so a provider that reports exit at stream-close — which the
-// reference one does, and which is the only way to report exit WITHOUT dropping
-// output — never reports it at all. Waiting for it turned a command that exited
-// 0 into a reported FAILURE with an EMPTY stdout, at cc's abandon timer. The
-// sentinel is where the output ends by construction, so cc settles there and
-// tells the provider to `detach`: the operation is over, the background job is
-// not, exactly as it is after a local Bash call.
+// frame, which a `cmd &` job holding the command's stdout pipe can keep from
+// ever arriving; cc then sends `detach`, so the background job survives
+// (docs/systems-shell-framing.md).
 //
-// NOTHING SERIALISES. N commands of one session are N independent processes,
-// which is exactly what a local fan-out produces and is bounded by the same
-// thing that bounds it locally — how many Bash calls the CLI runs at once
-// (card 2026-0312 §2 D-b).
+// NOTHING SERIALISES. N commands of one session are N independent processes, as
+// in a local fan-out.
 //
-// CAPTURE, NOT CARRY. `ShellResult.cwd` still reports where the command ENDED,
-// read back from the shell's own `$PWD` — but it is never fed into the next
-// command, which always starts at the cwd this shell was configured with.
-// src/systems/toolRedirect.ts turns the difference into the notice a worker
-// reads, which is where a discarded `cd` becomes visible instead of silent.
+// CAPTURE, NOT CARRY. `ShellResult.cwd` reports where the command ENDED, but it
+// is never fed into the next command, which always starts at the cwd this shell
+// was configured with. src/systems/toolRedirect.ts turns the difference into
+// the notice a worker reads, so a discarded `cd` is visible instead of silent.
 
 import { SystemError, classifySpawnError } from './protocol.ts';
 import {
@@ -60,11 +38,9 @@ export interface ShellStreamSink {
 //
 // `completeMarker` changes WHAT SETTLES THE CALL: with it, the exec resolves the
 // moment the marker has been seen on both streams, whether or not the far side
-// ever reports the command's exit. On `ExecOptions` that option would also be
-// accepted — and silently ignored — by `LocalSystem.exec` and by every other
-// `exec` caller, so nobody could tell which semantics they got. `ShellHost` has
-// exactly one implementor (ProviderSystem), which makes ignoring it impossible
-// rather than merely unlikely (card 2026-0318 §5.2).
+// ever reports the command's exit. On `ExecOptions` it would be accepted, and
+// silently ignored, by `LocalSystem.exec`. `ShellHost` has exactly one
+// implementor (ProviderSystem), so here it cannot be ignored.
 export interface ShellExecOptions extends ExecOptions {
   // A string whose appearance at the START of a COMPLETE line, on stdout AND on
   // stderr, means the command's output is over. cc's own framing sentinel is
@@ -100,51 +76,36 @@ export interface ShellResult {
 const BASH_TOOL_MAX_TIMEOUT_MS = 600_000;
 
 // Extra time cc keeps a command past the DOCUMENTED max above, so that for any
-// tool timeout up to it the caller's own timer expires first and cc's is never
-// what decides the outcome. SCOPED TO THE DOCUMENTED MAX ON PURPOSE: a tool
-// timeout ABOVE 600_000 is unmeasured (the rig could not make the model emit
-// one), and if the CLI honours such a value it outruns this ceiling — cc would
-// then reset at 605s a command the CLI is still waiting on, which is this
-// card's own dead-pointer divergence relocated. ORCH_SHELL_COMMAND_TIMEOUT_MS
-// restores the ordering, and that is the answer rather than a placeholder:
-// measuring the CLI's true maximum is not cheaply possible from here. Same
-// value and same reason as providerSystem.ts's EXEC_TIMEOUT_SLACK_MS, which is
+// tool timeout up to it the caller's own timer expires first. A tool timeout
+// ABOVE that max is unmeasured: if the CLI honours one, cc would kill a command
+// the CLI is still waiting on, and ORCH_SHELL_COMMAND_TIMEOUT_MS restores the
+// ordering. Same value and reason as providerSystem.ts's EXEC_TIMEOUT_SLACK_MS,
 // not shared because providerSystem.ts imports THIS module.
 const SHELL_TIMEOUT_SLACK_MS = 5_000;
 
-// THE PER-COMMAND CEILING, AND IT NOW DOES EXACTLY ONE JOB: the longest a
-// command may run. It used to do three (card 2026-0312 §2 D-d) — it also capped
-// how long a WEDGED shell stayed wedged and how long a queued command waited for
-// its turn — and both of those went with the long-lived shell and the queue. The
-// counter-pressure that made card 2026-0305 say "no value is simply correct" WAS
-// those two jobs; for the one that is left, this value simply is correct.
+// THE PER-COMMAND CEILING: the longest a command may run.
 //
-// ENFORCED BY THE PROVIDER, not by a cc-side timer: it leaves cc as the `exec`
-// frame's `timeoutMs`, which is where every other operation's ceiling already
-// lives. At this value cc never kills a command the CLI would still be waiting
-// for FOR ANY TOOL TIMEOUT UP TO ITS DOCUMENTED MAX (see SHELL_TIMEOUT_SLACK_MS
-// above for what is unmeasured past it). Raise it for legitimately longer
-// background work — a LOCAL background Bash has no deadline at all — or to
-// restore the ordering against a tool timeout above the documented max.
+// ENFORCED BY THE PROVIDER: it leaves cc as the `exec` frame's `timeoutMs`. If
+// the call is still unsettled EXEC_TIMEOUT_SLACK_MS after that, with no exit
+// reported, ProviderSystem's abandon timer ends it. Raise this ceiling for
+// legitimately longer background work — a LOCAL background Bash has no deadline
+// at all — or to restore the ordering against a tool timeout above the
+// documented max (SHELL_TIMEOUT_SLACK_MS).
 //
 // EXPORTED so a test can pin the value and the derivation without waiting either
-// out, the same shape as providerSystem.ts's DEFAULT_OP_TIMEOUT_MS. Read HERE
-// rather than threaded through src/instances.ts: `commandTimeoutMs` below is a
-// test seam beside three equally-unwired siblings in toolRedirect.ts, so this
-// env var is the only thing a deployment has.
+// out. `commandTimeoutMs` below is only a test seam, so this env var is all a
+// deployment has.
 export const DEFAULT_COMMAND_TIMEOUT_MS =
   Number(process.env.ORCH_SHELL_COMMAND_TIMEOUT_MS) || BASH_TOOL_MAX_TIMEOUT_MS + SHELL_TIMEOUT_SLACK_MS;
 
 // Everything a caller can say about one command. `signal` cancels THIS call.
 //
-// NO RUN BOUND HERE, DELIBERATELY. The ceiling is cc's and a caller cannot move
-// it: mirroring the tool's own `timeout` onto it killed the command at the same
-// instant the CLI DETACHED the forwarder and handed the agent a pointer to
-// output that kept arriving, so the pointer was dead (card 2026-0305 §3). The
-// CLI DETACHES a timed-out forwarder rather than killing it (measured, card
-// 2026-0305 §3), so the command keeps running and cc's ceiling is what bounds
-// it. The kill that does come — an interrupt, or a stopped background task —
-// closes the socket, which is the cancellation channel and needs no number.
+// NO RUN BOUND HERE, DELIBERATELY: the ceiling is cc's and a caller cannot move
+// it. At the tool's own `timeout` the CLI DETACHES the forwarder rather than
+// killing it (measured), so mirroring that number here killed the command just
+// as the agent was handed a pointer to its still-arriving output. The kill that
+// does come — an interrupt, or a stopped background task — closes the socket,
+// which is the cancellation channel and needs no number.
 export interface ShellRunOptions extends ShellStreamSink {
   signal?: AbortSignal;
 }
