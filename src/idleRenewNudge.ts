@@ -9,7 +9,9 @@
 // the next real turn ends.
 //
 // Firing is a single shared WALL-CLOCK sweep, not a long setTimeout per
-// session: a monotonic timer does not advance while the device sleeps.
+// session: a monotonic timer does not advance while the device sleeps. A
+// stretch whose cache is already cold when the sweep sees it (device sleep, a
+// late enable, a lowered threshold) is spent without a send.
 // In-memory only: every session cc resumes after a restart is a new Instance
 // with no entry, so a restart never bursts nudges.
 

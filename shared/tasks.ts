@@ -9,7 +9,7 @@
 // The tracker is pure state — DOM rendering lives in TaskPanel.
 //
 // The batch-rollover + completion-edge rules here are MIRRORED server-side in
-// src/taskReconstruct.js (used to reconstruct out-of-tail task state). Keep the
+// src/taskReconstruct.ts (used to reconstruct out-of-tail task state). Keep the
 // two in sync when changing create-id binding, rollover, or the completion edge.
 
 import type { UiEvent, UiEventOf } from './uiEvent.ts';
@@ -90,7 +90,7 @@ export class TaskTracker {
   }
 
   // Seed the current in-flight batch from the server's `tasksAtTailStart`
-  // (see src/taskReconstruct.js — the server sibling of this tracker). Called
+  // (see src/taskReconstruct.ts — the server sibling of this tracker). Called
   // by the snapshot handler after reset() and BEFORE replaying the tail, so a
   // batch whose TaskCreate is below the tail is present when the tail's
   // TaskUpdates arrive — the panel shows and, if the batch completes inside the

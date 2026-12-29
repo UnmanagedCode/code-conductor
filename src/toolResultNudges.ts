@@ -33,7 +33,8 @@ export function isToolResultNudgeTool(toolName: string): boolean {
   return TOOL_RESULT_NUDGE_TOOLS.includes(toolName);
 }
 
-// One per Instance, in memory only.
+// One per Instance, in memory only. Instance._setStatus clears it on every exit
+// from `turn`: nothing still pending then can be taken.
 export class PendingToolNudges {
   private readonly _pending = new Map<string, Set<string>>();
 

@@ -70,7 +70,7 @@ function resultText(ev: UiEventOf<'tool_result'>): string {
 // Walk `events` (chronological, each carrying `_seq`) and return:
 //   completions — [{ afterSeq, tasks }], one per batch that reached all-done;
 //                 afterSeq = _seq of the completing TaskUpdate, tasks = the
-//                 batch snapshot (same shape wsRouter passes to task_completion).
+//                 batch snapshot, used as a task_completion event's `tasks`.
 //   activeAtEnd — the current in-flight batch as a task list, or [] when there
 //                 is no batch / every task in it is already completed.
 export function reconstructTasks(events: SeqUiEvent[]): ReconstructResult {
