@@ -414,7 +414,8 @@ function validateFragmentPath(value: unknown, label: string, errors: string[], e
 
 // conventions: each entry needs a fragment (`file`), a one-time setup directive
 // (`scaffold`) or both. `scaffold` takes effect only in project scope: nothing
-// outside project creation consumes it. Returns the normalized array or null.
+// but creating or adopting a project consumes it. Returns the normalized array or
+// null.
 function validateConventions(g: unknown, errors: string[]): ConventionEntry[] | null {
   if (g === undefined) return null;
   if (!Array.isArray(g) || g.length === 0) {
