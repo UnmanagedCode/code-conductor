@@ -128,6 +128,35 @@ test('the owner is not woken while its child ends turns waiting on its own worke
   await r.teardown();
 });
 
+// Invariant: a child whose background program is running or unreported is waiting
+// on work, so its owner's wake is held until the child has had the result.
+test('the owner is held while its child waits on a background program, then woken once', async () => {
+  const r = rig();
+  const P = r.mk('P'), C = r.mk('C');
+  r.own(P, C);
+  r.start(C);
+  let finish;
+  const run = r.instances.backgroundRuns.start({
+    inst: C, title: 'job', timeoutMs: 1000, execute: () => new Promise((res) => { finish = res; }),
+  });
+  r.end(C);
+  await r.quiesce();
+  assert.equal(P.calls.length, 0, 'held while the program runs');
+  assert.equal(r.instances.isIdleCaller('C'), true);
+
+  finish({ meta: { exitCode: 0 }, result: 'the answer', logs: '' });
+  await r.landed(() => C.calls.length >= 1);
+  assert.equal(C.calls.length, 1);
+  assert.ok(C.calls[0].text.includes(run.runId) && C.calls[0].text.includes('the answer'));
+  assert.equal(P.calls.length, 0, 'C is in the turn that wake opened');
+  assert.equal(r.instances.isIdleCaller('C'), false, 'nothing more is owed');
+
+  r.end(C);
+  await r.landed(() => P.calls.length >= 1);
+  assert.equal(P.calls.length, 1, 'woken exactly once');
+  await r.teardown();
+});
+
 // Invariant: a turn that put a question or a plan to the user wakes the owner at
 // its end even though the child still waits on its worker; an auto-approved plan
 // is not an ask and stays held.

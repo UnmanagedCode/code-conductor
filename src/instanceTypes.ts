@@ -27,6 +27,7 @@ import type { HumanPromptQuote, OutsidePromptFields } from './promptAuthor.ts';
 import type { PristineTracker } from './pristine.ts';
 import type { Actor, ResumeCause } from './eventLog.ts';
 import type { NotifyResult } from './idleSubscriptions.ts';
+import type { BackgroundRuns } from './codeMode/backgroundRuns.ts';
 import type { InstanceSummary, InstanceListRow, ModelSwitchState } from '../shared/wireRows.ts';
 import type { ResetSnapshotPayload } from '../shared/wsFrames.ts';
 import type { Usage } from '../shared/usage.ts';
@@ -145,6 +146,8 @@ export interface InstanceLike {
   // throws on it, the MCP handlers soft-refuse OVERAGE_STOPPED_UNARMED.
   _overageStoppedUnarmed: boolean;
   readonly overageSendRefused: boolean;
+  // Whether the overage lockout holds this session now (Instance.overageLocked).
+  readonly overageLocked: boolean;
   _overageHandled: boolean;
   _overageResetsAt: number | null;
   _overageQueue: unknown[];
@@ -370,6 +373,8 @@ export interface InstanceManagerLike {
   _overageResumeMode: boolean;
   _overageResetsAt: number | null;
   _maybeReleaseOverageLock(): void;
+  // The background run_code programs of every session here.
+  backgroundRuns: BackgroundRuns;
   liveOwnedBy(conductorId: string): Array<{
     sessionId: string | null;
     project: string;

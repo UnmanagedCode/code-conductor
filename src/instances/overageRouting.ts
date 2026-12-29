@@ -84,6 +84,8 @@ export function syncOveragePolicy(this: InstanceManager): void {
         reason: `overage handling changed — ${queued} queued message(s) dropped` } });
     }
   }
+  // The gate is open from here, while the clear timer may still be hours away.
+  flushHeldWakes(this);
   if (!this._overageClearTimer) this._maybeReleaseOverageLock();
 }
 
@@ -430,4 +432,11 @@ export function _clearOverage(this: InstanceManager): void {
     inst._overageStoppedUnarmed = false;
     this.emit('status', inst.summary());
   }
+  flushHeldWakes(this);
+}
+
+// The lockout stopped holding sessions, so what it held back can go out: a
+// background program's wake (IdleSubscriptionHub._runWakeWaits).
+function flushHeldWakes(manager: InstanceManager): void {
+  for (const id of [...manager.byId.keys()]) manager._idleHub.onPromptsUnblocked(id);
 }

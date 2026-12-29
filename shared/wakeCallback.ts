@@ -1,6 +1,6 @@
 // Shared (server + client) marker format for the texts cc wakes a conductor
-// with: the idle-wake stubs, and a session's own message
-// (notify_conductor). Both open with WAKE_CALLBACK_MARKER, so every reader that
+// with: the idle-wake stubs, the report of a background run_code program, and a
+// session's own message (notify_conductor). All open with WAKE_CALLBACK_MARKER, so every reader that
 // asks only "did cc inject this" (shared/promptOrigin.ts) needs one check.
 //
 // When a worker finishes a turn while its conductor is idle, the
@@ -62,6 +62,32 @@ export function markPlainStub(summary: string): string {
   return `${WAKE_CALLBACK_MARKER}${summary}`;
 }
 
+// How a background run_code program ended, as its wake's summary says it.
+export type RunOutcomeKind = 'finished' | 'failed' | 'timed-out' | 'cancelled' | 'session-ended';
+
+const RUN_ENDED: Record<RunOutcomeKind, string> = {
+  finished: 'finished',
+  failed: 'failed',
+  'timed-out': 'hit its time limit and was stopped',
+  cancelled: 'was cancelled',
+  'session-ended': "was cancelled because your session's process ended",
+};
+
+// Build the wake that reports a background run_code program to its caller. The
+// body is always there: nothing else keeps the result, so no later call could
+// fetch it. The summary must not say "did NOT finish", the heartbeat's phrase
+// for a worker that is still running.
+export function buildRunWake({ runId, title, outcome, payloadText }: {
+  runId: string;
+  title: string;
+  outcome: RunOutcomeKind;
+  payloadText: string;
+}): string {
+  const summary = `Background program \`${runId}\` ("${title}") ${RUN_ENDED[outcome]}. `
+    + 'Its result and logs are folded in below, and are kept nowhere else.';
+  return `${WAKE_CALLBACK_MARKER}${summary}${WAKE_BODY_SEP}${payloadText}`;
+}
+
 // Ends a session message's one-paragraph summary; everything after it is the
 // message.
 const MESSAGE_BREAK = '\n\n';
@@ -85,7 +111,7 @@ export function buildWakeMessage({ targetSessionId, message, turnOver }: {
 }
 
 export interface ParsedWake {
-  // `report`: cc's own report about a session. `message`: the session's words.
+  // `report`: cc's own report about a session or a background program. `message`: the session's words.
   kind: 'report' | 'message';
   summary: string;
   body: string;

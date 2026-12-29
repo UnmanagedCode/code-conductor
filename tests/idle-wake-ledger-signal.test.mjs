@@ -23,7 +23,7 @@ function rig({ callerOver = {}, targets = { 't-inst': { sessionId: 'worker-sid' 
     ...callerOver,
   };
   const byId = new Map([['c-inst', caller], ...Object.entries(targets)]);
-  const manager = { byId, emit: (event, arg) => emitted.push({ event, arg, settledAtEmit: state.settled }), on() {} };
+  const manager = { byId, emit: (event, arg) => emitted.push({ event, arg, settledAtEmit: state.settled }), on() {}, backgroundRuns: { owes: () => false } };
   const hub = new IdleSubscriptionHub(manager);
   const wakes = () => emitted.filter(e => e.event === 'wake_delivered');
   const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
