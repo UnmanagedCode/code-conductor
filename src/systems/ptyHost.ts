@@ -1,15 +1,11 @@
-// THE ONE PTY IMPLEMENTATION, shared by both ends: `LocalSystem.openTerminal`
-// runs it in cc's process and the reference provider runs it on the far side
-// of the wire, so a terminal on a local project and one on a remote project
-// are the same code.
+// THE ONE PTY IMPLEMENTATION, for `LocalSystem.openTerminal` and for the
+// reference provider on the far side of the wire.
 //
-// A terminal is a python3 helper (src/systems/ptyHelper.py, stdlib only) that
-// owns the pseudo-terminal, spoken to over a length-prefixed byte protocol on
-// its stdin/stdout (docs/systems-protocol.md §5, "The pty helper"). That is
-// what keeps a native npm dependency out of cc: `node-pty` builds at install
-// time, which the Windows installer refuses (docs/windows.md, C3). The cost is
-// a python3 on the host — detected once per process by `probePtyHelper`, so
-// installing one later takes a restart.
+// A python3 helper (src/systems/ptyHelper.py, stdlib only) owns the
+// pseudo-terminal, spoken to over a length-prefixed byte protocol on its
+// stdin/stdout (docs/systems-protocol.md §5, "The pty helper"). That keeps a
+// native npm dependency out of cc: `node-pty` builds at install time, which the
+// Windows installer refuses (docs/windows.md, C3).
 //
 // Provider-side code imports this file, so it imports nothing of cc's: it is
 // copied beside the reference provider wherever that runs.

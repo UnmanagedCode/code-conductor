@@ -1,24 +1,19 @@
 // The local stand-in for a redirected `Bash`.
 //
 // `PreToolUse` rewrites the worker's command into an invocation of THIS script
-// (src/systems/toolRedirect.ts). The CLI runs it on cc's machine, as it runs
-// every Bash command; the script hands the original command to cc over
-// loopback, cc runs it in its own shell on the system and STREAMS the output
-// back, and the script replays it as its own — stdout on stdout, stderr on
-// stderr, exit code as its exit code. To the CLI and to the model it is an
-// ordinary Bash call whose output happens to describe the other machine.
+// (src/systems/toolRedirect.ts). The script hands the original command to cc
+// over loopback, cc runs it on the system and streams the output back, and the
+// script replays stdout, stderr and the exit code as its own.
 //
-// IT WRITES AS IT READS. A build or a test run has to reach the worker while it
-// is still running: `run_in_background` + `BashOutput` poll this process's
-// stdout, and a long foreground command should not be silent until it exits. So
-// the response is NDJSON — one frame per line — parsed a line at a time and
-// replayed immediately. Nothing here may accumulate the body.
+// IT WRITES AS IT READS: `run_in_background` + `BashOutput` poll this process's
+// stdout while the command is still running, and a long foreground command
+// should not be silent until it exits. Nothing here may accumulate the body.
 //
-// It is a SEPARATE PROCESS, not a shell one-liner, for two reasons: the
-// original command travels as one argv element, so no quoting of it survives
-// into a second shell; and the CLI's own kill of this process — on an interrupt,
-// or when the worker stops a background task — closes the HTTP socket, which is
-// how cc learns to kill the command on the far side.
+// It is a SEPARATE PROCESS, not a shell one-liner, so that the command travels
+// as one argv element with no quoting of it surviving into a second shell, and
+// so that the CLI's own kill of this process — on an interrupt, or when the
+// worker stops a background task — closes the HTTP socket, which is how cc
+// learns to kill the command on the far side.
 //
 // Node builtins only. It is spawned by whatever shell the CLI uses, with
 // process.execPath as argv[0], so it must not depend on cwd, PATH or the

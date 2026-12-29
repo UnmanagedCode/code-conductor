@@ -1,7 +1,6 @@
 // Copy or move ONE regular file between two System endpoints — the engine
 // behind the `system_transfer` MCP tool. Pure System logic: it knows nothing of
-// the registry, the store or MCP, so either endpoint may be `local` or any
-// registered system, and the same code runs whichever implementation backs it.
+// the registry, the store or MCP.
 //
 // THE ORDERING INVARIANT: nothing is written before the single atomic write, so
 // every refusal up to it leaves both sides untouched; and a move deletes its
@@ -9,9 +8,7 @@
 // the source re-checked. Any refusal after the write carries `written: true`
 // and has kept the source.
 //
-// Every member used is one docs/systems-protocol.md already defines: the
-// `readFile`/`writeFile` primitives plus the `stat`, `lstat`, `realpath` and
-// `unlink` derivations.
+// It uses only members docs/systems-protocol.md already defines.
 
 import path from 'node:path';
 import { MAX_FILE_BYTES } from './protocol.ts';

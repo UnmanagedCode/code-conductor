@@ -2,26 +2,23 @@
 // `ExecOptions.envOverlay` — pure string building, no I/O, shared by both
 // implementations of `exec`.
 //
-// WHY A WRAPPER AT ALL. The wire has no frame that carries bytes INTO an exec
-// and cc never sends a frame `env` (src/systems/providerSystem.ts's header), so
-// on a provider System both options have to ride inside the command itself:
-//   * stdin is staged as a file on the target and the wrapper opens it onto
-//     fd 0, then unlinks it BEFORE the real command starts — its bytes live on
-//     through the open descriptor, so a timeout or a kill cannot strand it;
-//   * an overlay is `env(1)` in argv, or `export` lines in a shell string, which
-//     ADD to the target's environment where a frame `env` would replace it.
+// On a provider System both options ride inside the command: the wire has no
+// frame that carries bytes into an exec without a pty, and an overlay is never a
+// frame `env`, which would replace the target's environment
+// (src/systems/providerSystem.ts's header). stdin is staged as a file on the
+// target; the wrapper opens it on fd 0 and unlinks it BEFORE the real command
+// starts, so a timeout or a kill cannot strand it.
 // Locally stdin is a native pipe and an argv overlay is a plain env merge; the
 // shell form takes the same `export` prelude on both sides so a login profile
 // cannot override the caller's values on either.
 //
-// THE ARGV WRAPPER REPLACES ITSELF (`exec "$@"`), so the process a timeout or a
-// kill signals is the caller's command, and its group is the command's group.
-// What the wrapper cannot replace is spawn's own "could not start" answer: run
-// under `sh`, a missing binary would be exit 127 from a shell that DID start.
-// So it pre-checks argv[0] the way spawn resolves it and reports a failure as
-// one `<nonce> <ERRNO>` line on stderr, which `unwrapResult` turns back into a
-// never-started result. The nonce is per call and random, so a command's own
-// output cannot be mistaken for that line.
+// The argv wrapper ends in `exec "$@"`, so a timeout or a kill signals the
+// caller's command and its process group. Run under `sh`, a missing binary would
+// be exit 127 from a shell that DID start, so the wrapper pre-checks argv[0] the
+// way spawn resolves it and reports a failure as one `<nonce> <ERRNO>` line on
+// stderr, which `unwrapResult` turns back into a never-started result. The nonce
+// is per call and random, so a command's own output cannot be mistaken for that
+// line.
 
 import type { ExecResult } from './system.ts';
 import { isSystemErrorCode } from './protocol.ts';
