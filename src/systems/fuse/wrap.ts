@@ -26,8 +26,9 @@ export interface LaunchSpec {
 export type LaunchWrap = (spec: LaunchSpec) => LaunchSpec;
 
 // One environment file's whole content, for the caller that owns the run
-// directory to write. `mode` is the caller's business and 0600 is the contract
-// bootstrap.sh checks; see `FuseSession.wrap`.
+// directory to write. The caller must write it 0600, because the worker file
+// is cc's whole environment: bootstrap.sh refuses one that is not cc's or that
+// group or others can write, but not one they can read. See `FuseSession.wrap`.
 export interface EnvFile { path: string; content: string }
 
 export interface WrappedLaunch { spec: LaunchSpec; files: EnvFile[] }

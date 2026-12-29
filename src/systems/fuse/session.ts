@@ -285,9 +285,9 @@ async function harvestEvents(rundir: string, instanceId: string): Promise<{ rows
   const store = fuseEventStore();
   const body = rows.map((r) => {
     const s = pinSuggestionFor(r);
-    // THE DAEMON'S OWN ESCAPED SPELLING, verbatim: the store is the session file
-    // plus two prefix columns and two suffix ones, so a path or an argv carrying
-    // a tab cannot split a store line either.
+    // THE DAEMON'S OWN ESCAPED SPELLING, verbatim: the store row is the session
+    // row WITHOUT its `reason` column, plus two prefix columns and two suffix
+    // ones, so a path or an argv carrying a tab cannot split a store line either.
     return [at, instanceId, r.kind, r.op, r.pathRaw, r.pid, r.tgid,
       r.comm.raw, r.cmdline.raw, s?.list ?? '', s?.entry ?? ''].join('\t');
   }).join('\n') + '\n';
@@ -500,11 +500,12 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   if (intent) report.instanceId = intent.instanceId ?? report.instanceId;
   report.minor = record?.minor ?? null;
 
-  // ── 0b. SCHEMA VALIDATION of the record fields that reach a root-executed
-  //        command line. A violating record is a reported wedge, never a throw
-  //        mid-machine. `fusectl` and `root` must EQUAL the paths cc itself
-  //        chose, not merely sit under them; a non-empty `minor` is digits only
-  //        (docs/components/fuse.md, "FUSE teardown").
+  // ── 0b. SCHEMA VALIDATION of `fusectl`, `root` and `minor`, which reach a
+  //        root-executed command line. (The recorded pids do too; `stillOurs`
+  //        is their check.) A violating record is a reported wedge, never a
+  //        throw mid-machine. `fusectl` and `root` must EQUAL the paths cc
+  //        itself chose, not merely sit under them; a non-empty `minor` is
+  //        digits only (docs/components/fuse.md, "FUSE teardown").
   const fusectlOk = record?.fusectl === path.join(rundir, 'fusectl');
   const rootOk = record?.root === path.join(rundir, 'root');
   const minorOk = typeof record?.minor === 'string' && /^\d+$/.test(record.minor);
@@ -550,12 +551,14 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   }
 
   // ── 1b. THE INTENT-ONLY PATH. No mount.json does not mean no processes: the
-  //        bootstrap died after starting some, or is still mid-handshake
-  //        (reachable whenever `_awaitFuseMount` times out). The scan finds them
-  //        by the environment marker (procScan.ts), the BOOTSTRAP ITSELF
-  //        included, which stops a mid-handshake write rather than racing it.
-  //        Without the scan this path would signal nobody and then delete the
-  //        run directory, the only handle on whatever is running.
+  //        bootstrap may have died after starting the anchor, or still be
+  //        mid-handshake. The scan finds what the bootstrap STARTED, by the
+  //        environment marker (procScan.ts). It does NOT find the bootstrap
+  //        itself before step 10 execs: that shell sources the marker from the
+  //        plan file, so its own /proc/<pid>/environ lacks it. Steps 7 and 8
+  //        re-read mount.json for a record written meanwhile. Without the scan
+  //        this path would signal nobody and then delete the run directory, the
+  //        only handle on whatever is running.
   if (!record) {
     const scanned = await scanProcesses(input.scan);
     report.enumerated = scanned.ok;
@@ -570,10 +573,10 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
       }
     }
     // KEPT for step 7, which re-scans only when there is a record. With no rows
-    // here, a process that survived the reclaim (a bootstrap wedged in `D`,
-    // say) would be missing from `members`. Each row is re-checked for
-    // liveness, so the verdict rests on an observation and not on the reclaim's
-    // return value.
+    // here, a process that survived the reclaim would be missing from
+    // `members`. Each row is re-checked for liveness, so `members` rests on an
+    // observation; the reclaim's own return value is a separate wedge test in
+    // step 7.
     for (const row of scanned.rows) {
       if (await stillOurs(driver, row.pid, row.starttime)) intentRows.push(row);
     }
@@ -667,9 +670,11 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   //       THE RECORD IS THE LAST THING DESTROYED, only once every pid it names
   //       is confirmed gone by a check, never by having issued a signal: cc's
   //       teardown and boot sweep iterate RECORDS. THE VERDICT COMES FROM
-  //       NAMESPACE MEMBERSHIP, NOT FROM THE RECORDED PID SET, and anything cc
-  //       cannot enumerate is a wedge, not a pass (docs/components/fuse.md,
-  //       "FUSE teardown").
+  //       NAMESPACE MEMBERSHIP, NOT FROM THE RECORDED PID SET: a worker's Bash
+  //       children hold mounts open and no record names them. Do not add a
+  //       process-group kill for them: the CLI is not spawned detached, so it
+  //       can share cc's own group. Anything cc cannot enumerate is a wedge,
+  //       not a pass (docs/components/fuse.md, "FUSE teardown").
   const scanned = record ? await scanProcesses(input.scan) : { ok: report.enumerated, rows: intentRows };
   if (record) report.enumerated = scanned.ok;
   const members = membersOf(scanned.rows, { nsMntId: record?.nsMntId, rundir });
@@ -708,11 +713,12 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     || report.terminalState.startsWith('WEDGED')
     || report.survivingPids.length > 0
     || members.length > 0
-    // A reclaim that reports no kill is a wedge whatever the enumeration says.
-    // This is redundant with `members` ONLY BECAUSE everything alive in the
-    // intent window (the anchor, the bootstrap) is root-owned, dumpable and so
-    // scan-visible. If bootstrap.sh forks anything credential-changed before its
-    // first record write, this disjunct becomes the only cover.
+    // A reclaim that reports no kill is a wedge whatever `members` says. It also
+    // reports no kill for a process that was gone, or whose pid was recycled,
+    // before the signal, and `members` lists neither. Both come from the one
+    // marker scan, so NEITHER covers a process that scan cannot see:
+    // bootstrap.sh must not fork anything credential-changed before its first
+    // record write.
     || report.markerReclaimed.some(r => !r.killed)
     || !report.enumerated
     || schemaViolation;
