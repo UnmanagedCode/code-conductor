@@ -167,7 +167,7 @@ The CLI's **local-command caveat** — the `type:"user"` line it writes directly
 | `stream_event` | live SSE deltas | primary feed |
 | `assistant` | reconciled message content | one multi-block envelope per message on older CLIs; the async-worker CLI finalizes **each content block as its own single-block envelope** (all sharing `message.id`) and persists that one-block-per-line shape to the session jsonl |
 | `user` | `tool_result` blocks | |
-| `result` | turn-end: `duration_ms`, `usage`, `total_cost_usd`, `stop_reason`, `is_error` | |
+| `result` | turn-end: `duration_ms`, `usage`, `total_cost_usd`, `stop_reason`, `is_error`; on an errored turn `result` (the failure text) and `api_error_status` | |
 | `hook_event` | | |
 | `control_response` | | |
 | `control_request` | `can_use_tool` — the CLI asking permission for an interactive tool | we `deny` the three gated tools (see above) |

@@ -12,6 +12,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/sessionTransition.ts`](components/instances.md#srcsessiontransitionts)
 - [`src/contextChip.ts`](components/instances.md#srccontextchipts)
 - [`src/idleSubscriptions.ts`](components/instances.md#srcidlesubscriptionsts)
+- [`src/sessionWatch.ts`](components/instances.md#srcsessionwatchts)
 - [`src/overageResume.ts`](components/instances.md#srcoverageresumets)
 - [`src/usageWindowDomains.ts`](components/instances.md#srcusagewindowdomainsts)
 - [`src/usageOverageMonitor.ts`](components/instances.md#srcusageoveragemonitorts)

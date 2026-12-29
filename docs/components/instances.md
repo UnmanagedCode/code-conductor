@@ -195,6 +195,16 @@ A caller whose model declares `midTurnSteering:false` (`acceptsMidTurnSteering`)
 See [protocol/mcp.md](../protocol/mcp.md) and [models.md](../models.md#mid-turn-steering-capability).
 No import cycle — nothing in `handlers.ts`'s import graph reaches back to `instances.ts`.
 
+## `src/sessionWatch.ts`
+`watchSession({instances, inst, send, structured?, failOnStop?, paused?})` → `{outcome, evaluate, stop}`: waits until one prompted session has really finished and judges its final message. Used by the headless runner for its root ([headless.md](headless.md) → The runner). It never ends the session.
+
+- **Finished**: on every manager `status` and `subscription_changed`, `instances.isTreeQuiescent(inst.id)`. True starts a timer of `IDLE_DRAIN_SETTLE_MS` (`src/idleSubscriptions.ts`, env `ORCH_IDLE_DRAIN_SETTLE_MS` — the hub's own "no turn is coming" window); false cancels it; when it fires and the predicate still holds, the session is judged. Start the watch before the first prompt and call `evaluate()` once the prompt is sent.
+- **Judged**, in order: a stop requested during the last turn (`Instance.stopRequestedThisTurn`) → `interrupted`, with `failOnStop` only; `summary().lastTurnError` → `turn_error`; without `structured` → `completed` with `lastText(inst)`; with it, `checkStructuredOutput` → `completed` with the parsed `value`, or a re-prompt (`schemaRetryPrompt`) up to `structured.retries`, then `schema_mismatch`. The stop comes first because the CLI reports an interrupted turn as `is_error: true`, like a provider error.
+- **Re-prompt**: `awaitingRetryTurn` holds from before the send until an event shows the tree busy, so a settle on the old text (a prompt that starts no turn at once) judges nothing and burns no retry. A failed send → `send_failed`.
+- **Exit**: the session's own `exited`/`crashed` → `exited`, with `exitCauseFor`'s code, signal and stderr tail in `detail`.
+- `paused()` true: nothing is judged until the caller calls `evaluate()` again.
+- `lastText(inst)`: the last message with text of `reconstructMessages(inst.ringSnapshot(), false)`.
+
 ## `src/overageResume.ts`
 
 `OverageResumeController`, the overage auto-resume timer machine extracted from `InstanceManager` as a composed collaborator.

@@ -216,6 +216,7 @@ export interface InstanceLike {
   readonly replayPending: boolean;
   readonly needsPostStopSteer: boolean;
   queueSteerAfterStop(text: string, opts?: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] }): Promise<void>;
+  readonly stopRequestedThisTurn: boolean;
   promptOrQueueSteer(text: string, attachments?: unknown[], opts?: { author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] }): Promise<void>;
   setMode(mode: string): Promise<unknown>;
   restoreMode(mode: string): Promise<void>;

@@ -1,7 +1,7 @@
-// The root conductor's no-person policy: what a headless boot does where a
-// person would act on the root. One copy, used by the live run
-// (src/headless/runner.ts) and by a replay that resumes the root
-// (src/headless/replayRoot.ts, src/headless/replay.ts).
+// The no-person policy: what cc does where a person would act on a session. One
+// copy, used for the root of a headless run (src/headless/runner.ts) and of a
+// replay that resumes it (src/headless/replayRoot.ts, src/headless/replay.ts),
+// and for the agents of a background program (src/codeMode/runAgents.ts).
 
 import { buildApprovePrompt } from '../../shared/planApproval.ts';
 import { HEADLESS_QUESTION_ANSWER } from './fragment.ts';
@@ -21,29 +21,37 @@ export async function forceInterrupt(root: InstanceLike, waitMs: number = INTERR
   clearTimeout(timer);
 }
 
+type Ask = 'question' | 'plan';
+
+// Answers one tool ask of `session` with no person present: a question gets
+// HEADLESS_QUESTION_ANSWER, a plan is approved as the UI's Approve does (out of
+// plan mode first). A failed send names itself through `onError`.
+function askAnswerer(session: InstanceLike, author: 'human' | 'conductor', onError: (message: string) => void): (ask: Ask) => void {
+  const send = (text: string): Promise<void> => session.promptOrQueueSteer(text, [], { author })
+    .catch((e: unknown) => { onError(`answering the session failed: ${errMsg(e)}`); });
+  return (ask) => {
+    if (ask === 'question') { void send(HEADLESS_QUESTION_ANSWER); return; }
+    // The plan the auto-approve rule did not take (code mode, or out of plan
+    // mode): approved as the UI's Approve does.
+    void (async () => {
+      try { if (session.mode === 'plan') await session.setMode('bypassPermissions'); }
+      catch (e) { onError(`approving the session's plan failed: ${errMsg(e)}`); return; }
+      await send(buildApprovePrompt(undefined));
+    })();
+  };
+}
+
 /**
- * The root's tool asks, answered once per ask with no person present: a
- * question gets HEADLESS_QUESTION_ANSWER, a plan is approved as the UI's
- * Approve does (out of plan mode first). Feed it the root's status summaries;
- * a failed send names itself through `onError`. One answerer per instance:
- * `liveAsks` counts from zero per instance.
+ * The root's tool asks, each answered once. Feed it the root's status
+ * summaries. One answerer per instance: `liveAsks` counts from zero per instance.
  */
 export function rootAskAnswerer(root: InstanceLike, onError: (message: string) => void): (s: InstanceSummary) => void {
+  const answer = askAnswerer(root, 'human', onError);
   let answeredAsks = 0;
-  const send = (text: string): Promise<void> => root.promptOrQueueSteer(text, [], { author: 'human' })
-    .catch((e: unknown) => { onError(`answering the root conductor failed: ${errMsg(e)}`); });
   return (s) => {
     const asks = s.liveAsks ?? 0;
     if (s.awaitingUserSource !== 'tool' || asks <= answeredAsks) return;
     answeredAsks = asks;
-    if (s.awaitingUser === 'question') { void send(HEADLESS_QUESTION_ANSWER); return; }
-    if (s.awaitingUser !== 'plan') return;
-    // The plan the auto-approve rule did not take (code mode, or out of plan
-    // mode): approved as the UI's Approve does.
-    void (async () => {
-      try { if (root.mode === 'plan') await root.setMode('bypassPermissions'); }
-      catch (e) { onError(`approving the root conductor's plan failed: ${errMsg(e)}`); return; }
-      await send(buildApprovePrompt(undefined));
-    })();
+    if (s.awaitingUser) answer(s.awaitingUser);
   };
 }

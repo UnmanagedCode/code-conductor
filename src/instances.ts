@@ -733,7 +733,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `_stopRequests` counts the stops requested so far (an interrupt of either
   // tier, or a kill); `_stopRequestsAtTurnStart` is its value when the current
   // turn began. If they differ, this turn was asked to stop, whatever has become
-  // of the request since. Read by plan auto-approve.
+  // of the request since: `stopRequestedThisTurn`. Read by plan auto-approve.
   _stopRequests: number = 0;
   _stopRequestsAtTurnStart: number = 0;
   // Auto-stop / auto-resume on overage. `autoStoppedForOverage` means an
@@ -2638,13 +2638,17 @@ export class Instance extends EventEmitter implements InstanceLike {
     return typeof u === 'number' && u >= t.value / 100;
   }
 
+  // Whether a stop was requested during the current turn, or the last one while idle.
+  get stopRequestedThisTurn(): boolean {
+    return this._stopRequests !== this._stopRequestsAtTurnStart;
+  }
+
   // Send a held plan card out, approving it when auto-approve applies. Approval
   // fires here, not in the client, so it works with no tab subscribed. A turn
   // asked to stop is not restarted by an approval: its plan waits for the user.
   _emitPlanRequest(plan: UiEventOf<'plan_request'>): void {
     const stopRequests = this._stopRequests;
-    const stopped = stopRequests !== this._stopRequestsAtTurnStart;
-    const approve = !stopped && this._planAutoApproves();
+    const approve = !this.stopRequestedThisTurn && this._planAutoApproves();
     if (approve) plan.autoApproved = true;
     this._emitUi(plan);
     if (approve) this._fireAutoApprovePlan(stopRequests);

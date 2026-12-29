@@ -43,7 +43,7 @@ Exit codes — `EXIT_CODES` and `signalExitCode` (`src/headless/result.ts`):
 `make headless` (docker) collapses every failure to make's own exit 2; `docker/headless.sh` passes the code through ([docker/README.md](../../docker/README.md) → Headless runs).
 
 ## Structured output
-`--json-schema <json|@file> [--json-schema-retries <n>]` ([features/conduct.md](../features/conduct.md) → Headless mode) makes the run's output machine-readable. The contract lives in `src/headless/structured.ts`; the runner applies it (`src/headless/runner.ts`).
+`--json-schema <json|@file> [--json-schema-retries <n>]` ([features/conduct.md](../features/conduct.md) → Headless mode) makes the run's output machine-readable. The contract lives in `src/headless/structured.ts`; `watchSession` applies it (`src/sessionWatch.ts`).
 
 - **Flags.** `--json-schema` takes inline JSON or `@<path>` (read relative to the cwd, as `--prompt-file`). `--json-schema-retries` defaults to `DEFAULT_JSON_SCHEMA_RETRIES` (`src/headless/args.ts`) and takes a non-negative integer.
 - **Usage errors** (exit 2, nothing booted): `--json-schema-retries` without `--json-schema`; a retries value that is not a non-negative integer; an unreadable `@file`; a schema that is not valid JSON; a schema outside the supported subset; either flag with `--replay`.

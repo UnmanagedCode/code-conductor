@@ -7,14 +7,14 @@
 
 import { newConductorSpawnBody } from '../../shared/newConductor.ts';
 import { spawnFromBody } from '../spawnRequest.ts';
-import { IDLE_DRAIN_SETTLE_MS } from '../idleSubscriptions.ts';
 import { flushCostWrites, getSessionStats } from '../costTracking.ts';
-import { reconstructMessages } from '../mcp/messageReconstruction.ts';
-import { HEADLESS_FRAGMENT, schemaRetryPrompt, structuredOutputFragment } from './fragment.ts';
-import { capSchemaErrors, checkStructuredOutput, type StructuredOutput } from './structured.ts';
+import { lastText, watchSession, type SessionOutcome, type SessionWatch } from '../sessionWatch.ts';
+import { HEADLESS_FRAGMENT, structuredOutputFragment } from './fragment.ts';
+import type { StructuredOutput } from './structured.ts';
 import { forceInterrupt, rootAskAnswerer } from './rootPolicy.ts';
 import { EXIT_CODES, signalExitCode, type HeadlessReason, type HeadlessResult } from './result.ts';
 import type { HeadlessMode } from './args.ts';
+import { isDeadStatus } from '../instanceStatus.ts';
 import type { InstanceLike, InstanceManagerLike, InstanceSummary } from '../instanceTypes.ts';
 import { errMsg } from '../../shared/basics.ts';
 
@@ -59,12 +59,6 @@ export interface RunHandle {
   fail(error: string): void;
 }
 
-// The root's last top-level assistant text, or null.
-function lastText(root: InstanceLike): string | null {
-  const msgs = reconstructMessages(root.ringSnapshot(), false).filter((m) => m.text.trim() !== '');
-  return msgs.at(-1)?.text ?? null;
-}
-
 export function runHeadless({ instances, prompt, mode, clock = Date, signals = process, expose, onRoot, structured }: RunHeadlessInput): Promise<HeadlessResult> {
   const t0 = clock.now();
   // The root plus its spawned tree, from costs.jsonl (claude-backend turns
@@ -86,12 +80,10 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
   let root: InstanceLike | null = null;
   let ending = false;
   let delivered = false;
-  let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  // Judges when the root is done (src/sessionWatch.ts); set when it spawns.
+  let watch: SessionWatch | null = null;
   // The root's asks, answered with no person present (src/headless/rootPolicy.ts); set when it spawns.
   let answerAsk: ((s: InstanceSummary) => void) | null = null;
-  // Schema re-prompts sent so far; `awaitingRetryTurn` holds from a re-prompt's send until the tree is next seen busy.
-  let retriesUsed = 0;
-  let awaitingRetryTurn = false;
   let structuredValue: unknown = null;
   let signalled: NodeJS.Signals | null = null;
   // The cost as read when the first signal arrived, once that read finished — what a second signal reports.
@@ -111,12 +103,9 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
     structured: reason === 'completed' ? structuredValue : null,
   });
 
-  const clearSettle = () => { if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; } };
-
   function detach(): void {
-    clearSettle();
+    watch?.stop();
     instances.off('status', onStatus);
-    instances.off('subscription_changed', evaluate);
     for (const s of SIGNALS) signals.off(s, onSignal);
   }
 
@@ -140,61 +129,32 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
   const end = async (reason: Exclude<HeadlessReason, 'signal'>, error: string | null) => {
     if (ending) return;
     ending = true;
-    clearSettle();
+    watch?.stop();
     deliver(snapshot(reason, EXIT_CODES[reason], error, await rolledCost(root)));
   };
 
-  function evaluate(): void {
-    if (!root || ending) return;
-    if (!instances.isTreeQuiescent(root.id)) { clearSettle(); awaitingRetryTurn = false; return; }
-    settleTimer ??= setTimeout(onSettle, IDLE_DRAIN_SETTLE_MS);
-  }
-
-  function onSettle(): void {
-    settleTimer = null;
-    if (!root || ending || !instances.isTreeQuiescent(root.id)) return;
-    // A re-prompt was sent but its turn has not begun: nothing new to judge.
-    if (awaitingRetryTurn) return;
-    if (root.summary().lastTurnError === true) {
-      end('conductor_error', "the root conductor's last turn ended in an error").catch(failRun);
-      return;
+  // The result each outcome of the root's watch is.
+  function onOutcome(o: SessionOutcome): Promise<void> {
+    switch (o.kind) {
+      case 'completed':
+        structuredValue = o.value;
+        return end('completed', null);
+      case 'schema_mismatch':
+        return end('schema_mismatch', `the root conductor's last message did not match --json-schema after ${o.retries} ${o.retries === 1 ? 'retry' : 'retries'}: ${o.errors.join('; ')}`);
+      case 'send_failed':
+        return end('conductor_error', `re-prompting the root conductor failed: ${o.message}`);
+      case 'exited':
+        return end('conductor_error', `the root conductor ${o.status} before the run completed${o.detail}`);
+      // `interrupted` needs `failOnStop`, which this watch does not set.
+      case 'interrupted':
+      case 'turn_error':
+        return end('conductor_error', "the root conductor's last turn ended in an error");
     }
-    if (structured) {
-      const check = checkStructuredOutput(structured.schema, lastText(root));
-      if (!check.ok) {
-        const errors = capSchemaErrors(check.errors);
-        if (retriesUsed < structured.retries) { retrySchema(root, structured, errors); return; }
-        end('schema_mismatch', `the root conductor's last message did not match --json-schema after ${structured.retries} ${structured.retries === 1 ? 'retry' : 'retries'}: ${errors.join('; ')}`).catch(failRun);
-        return;
-      }
-      structuredValue = check.value;
-    }
-    end('completed', null).catch(failRun);
-  }
-
-  // Sends the schema re-prompt. The flag is set before the send: the send's own
-  // status event may re-arm the settle timer.
-  function retrySchema(r: InstanceLike, s: StructuredOutput, errors: string[]): void {
-    retriesUsed += 1;
-    awaitingRetryTurn = true;
-    r.promptOrQueueSteer(schemaRetryPrompt(errors, retriesUsed, s.retries, s.schema), [], { author: 'human' })
-      .catch((e: unknown) => end('conductor_error', `re-prompting the root conductor failed: ${errMsg(e)}`))
-      .catch(failRun);
-  }
-
-  function rootDied(status: string): void {
-    const cause = root?.sessionId ? instances.exitCauseFor(root.sessionId) : null;
-    const detail = cause ? ` (code ${cause.code}, signal ${cause.signal}${cause.stderrTail ? `; stderr: ${cause.stderrTail.trim()}` : ''})` : '';
-    end('conductor_error', `the root conductor ${status} before the run completed${detail}`).catch(failRun);
   }
 
   function onStatus(s: InstanceSummary): void {
-    if (!root || ending) return;
-    if (s.id === root.id) {
-      if (s.status === 'exited' || s.status === 'crashed') { rootDied(s.status); return; }
-      answerAsk?.(s);
-    }
-    evaluate();
+    if (!root || ending || s.id !== root.id || isDeadStatus(s.status)) return;
+    answerAsk?.(s);
   }
 
   function onSignal(signal: NodeJS.Signals): void {
@@ -204,7 +164,7 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
     if (ending) { deliver(snapshot('signal', exitCode, error, firstSignalCost)); return; }
     ending = true;
     signalled = signal;
-    clearSettle();
+    watch?.stop();
     const r = root;
     firstSignalRead = rolledCost(r).then((c) => { firstSignalCost = c; return c; });
     void (async () => {
@@ -234,18 +194,20 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
     }
     if (ending) return;
     root = spawned;
+    const send = (text: string) => spawned.promptOrQueueSteer(text, [], { author: 'human' });
     answerAsk = rootAskAnswerer(spawned, (message) => { end('conductor_error', message).catch(failRun); });
     onRoot?.(spawned);
     instances.on('status', onStatus);
-    instances.on('subscription_changed', evaluate);
-    if (spawned.status === 'exited' || spawned.status === 'crashed') { rootDied(spawned.status); return; }
+    watch = watchSession({ instances, inst: spawned, send, structured });
+    watch.outcome.then(onOutcome).catch(failRun);
+    if (isDeadStatus(spawned.status)) return;
     try {
-      await spawned.promptOrQueueSteer(`${HEADLESS_FRAGMENT}\n\n${prompt}${structured ? `\n\n${structuredOutputFragment(structured.schema)}` : ''}`, [], { author: 'human' });
+      await send(`${HEADLESS_FRAGMENT}\n\n${prompt}${structured ? `\n\n${structuredOutputFragment(structured.schema)}` : ''}`);
     } catch (e) {
       await end('conductor_error', `prompting the root conductor failed: ${errMsg(e)}`);
       return;
     }
-    evaluate();
+    watch.evaluate();
   })().catch(failRun);
 
   return result;
