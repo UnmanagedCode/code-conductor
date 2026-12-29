@@ -1738,6 +1738,8 @@ export async function createProject({ name, conventions, noProjectConventions, s
   const selection = creationSelection({ conventions, noProjectConventions });
   if (remotePlacementRefused(capabilities, system)) throw capabilityRefusal('remoteSystems');
   const { text: conventionsDoc, degraded } = await composeProjectConventionsDocWithMeta(selection, {
+    // Pass the placement here: no spawn regenerates CONVENTIONS.md, so without it
+    // the project's first worker can run without the system note.
     system: placementDisclosure(system, systemPath),
   });
   const scaffold = await composeProjectScaffold(name, slugsOf(selection));

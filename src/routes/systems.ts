@@ -6,16 +6,8 @@ import { jsonBody } from './shared.ts';
 
 export function mountSystems(r: express.Router): void {
   // ── The system registry (Settings → Systems) ───────────────────────────
-  // A row declares that an execution environment exists, what to call it, and
-  // — when it carries a `launch` — the provider command cc runs to reach it.
-  // Saving one with a command CONNECTS to it first: an unreachable system is
-  // refused here (502, quoting the provider) rather than saved and discovered
-  // broken by the first project put on it.
-  //
-  // Each row carries the projects whose record NAMES it, so the still-referenced
-  // refusal below is visible before it is hit. `local` always carries none: a
-  // local project has no `system` field to name it with, which is the same
-  // absence-means-local rule the resolver reads.
+  // Each row carries the projects whose record NAMES it (projectsBySystem), so
+  // removeSystem's still-referenced refusal is visible before it is hit.
   async function systemsState() {
     const byId = await projectsBySystem();
     return { systems: getSystems().map(s => ({ ...s, projects: byId[s.id] ?? [] })) };

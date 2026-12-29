@@ -97,20 +97,13 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
           { statusCode: 400 },
         );
       }
-      // ONE implementation of the create sequence, shared with the MCP tool
-      // (card 2026-0282). It composes the conventions document — seeded with
-      // the placement disclosure when the project is being created ON a system,
-      // so its first worker's prompt carries it without waiting for a
-      // regeneration sweep — composes the scaffold directive, creates the
-      // project, and then, ON SUCCESS ONLY, warns the operator once when the
-      // convention catalog was degraded. The two name refusals above stay HERE and stay FIRST: they
-      // are the web surface's own contract, and `validateName` returns its
-      // argument unchanged so `validName === name`. The 201 body is the
-      // handler's return verbatim, as it was before the delegation.
+      // The create sequence is createProject (src/mcp/handlers.ts), shared with
+      // the MCP tool. The two name refusals above stay HERE and stay FIRST: they
+      // are the web surface's own contract.
       //
-      // Scaffold directive is returned (not persisted). The web UI only shows it on its
-      // confirm pane — nothing delivers it to a session; an MCP caller's duty is in
-      // create_project's description.
+      // The scaffold directive is returned, not persisted. The web UI only shows
+      // it on its confirm pane — nothing delivers it to a session; an MCP caller's
+      // duty is in create_project's description.
       const created = await createProject({
         name: validName, conventions, noProjectConventions, system, remoteId, systemPath,
       }, { capabilities });
@@ -143,16 +136,13 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
     } catch (e) { next(e); }
   });
 
-  // Adopt an existing directory as a project.
-  // Body: {name, path, system?, remoteId?, onStaleRecord?, conventions?,
-  // noProjectConventions?}. The handler (src/mcp/handlers.ts adoptProject) owns
-  // the capability check, the selection check and the returned `scaffold`, as
-  // createProject does for POST /api/projects.
+  // Adopt an existing directory as a project. The capability check, the
+  // selection check, the returned `scaffold` and the `projects` hint all come
+  // from adoptProject (src/mcp/handlers.ts).
   // Mounted before the `/projects/:name` param routes so `external` can't be
   // read as a project name. Soft refusals return 200 with {ok:false, code,
-  // reason} — same contract as POST /projects/:name/worktrees/:wt/merge — so a caller can
-  // render the reason inline instead of parsing a 4xx body. The `projects`
-  // hint comes from adoptProject itself (src/projectsChanged.ts).
+  // reason}, so a caller can render the reason inline instead of parsing a 4xx
+  // body.
   r.post('/projects/external', async (req, res, next) => {
     try {
       const { name, path: targetPath, system, remoteId, onStaleRecord, conventions, noProjectConventions } = jsonBody(req);
@@ -187,21 +177,17 @@ export function mountProjects(r: express.Router, { instances, capabilities }: { 
     } catch (e) { next(e); }
   });
 
-  // Delete a project + all attached state. Cascade:
-  //   1. validate the project exists,
-  //   2. kill every running instance attached to it (including any
-  //      inside worktrees of this project),
-  //   3. remove every worktree — and PROPAGATE its refusals: a dirty,
-  //      dirty-unknown or depended-on worktree 409s the whole delete rather
-  //      than being force-removed under the user,
-  //   4. deregister the project. The TREE stays unless `deleteDirectory` is
-  //      ticked, and for a project on a system there is no such tick.
-  // Step 3 must precede step 4: everything after getProjectForDelete uses
-  // proj.NAME, never a path, and unregistering first would turn listWorktrees
-  // into a 404 and orphan both the worktree dirs and the registrations.
-  // Sessions under ~/.claude/projects/<encoded>/ are intentionally
-  // left alone — they belong to the user's claude CLI history and
-  // may still be referenced outside the orchestrator.
+  // Delete a project and its attached state. A worktree removal's refusal
+  // propagates and aborts the whole delete; which guards run, and for which
+  // projects, is removeAllWorktreesForProject's (src/worktrees.ts). Whether the
+  // tree goes is deleteProject's rule (src/projectLifecycle.ts).
+  // The worktrees must be removed before the project is deregistered:
+  // deleteProject deletes their registrations and cc's local checkouts without
+  // checking them, and removeAllWorktreesForProject would then find nothing, so
+  // its guards, delete hooks and git cleanup would be skipped and uncommitted
+  // work in those checkouts lost.
+  // Everything after getProjectForDelete uses proj.NAME, never a path.
+  // Session transcripts are deliberately left in place (getProjectForDelete).
   r.delete('/projects/:name', async (req, res, next) => {
     try {
       if (req.params.name === CONDUCT_PROJECT_NAME) {

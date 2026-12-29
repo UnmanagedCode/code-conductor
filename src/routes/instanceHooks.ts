@@ -41,28 +41,21 @@ export function mountInstanceHooks(r: express.Router, { instances, playbookGate 
     inst.handleHookCallback(req.body ?? {}, res);
   });
 
-  // THE REDIRECTED BASH. A worker on a remote system has its Bash command
-  // rewritten into an invocation of src/systems/bashForwarder.ts, which posts
-  // the ORIGINAL command here; cc runs it on the system as its own `exec` and
-  // STREAMS the result back, which the forwarder replays as its own
-  // stdout/stderr/exit code.
+  // THE REDIRECTED BASH. A remote worker's Bash command is rewritten into an
+  // invocation of src/systems/bashForwarder.ts, which posts the ORIGINAL command
+  // here; cc runs it on the system and STREAMS the result back.
   //
-  // NDJSON, one frame per line, not a single JSON object: a build or a test
-  // run has to reach the worker while it is still running, and an object
-  // cannot be parsed until its last byte. `application/x-ndjson` +
-  // `flushHeaders()` is the same streaming shape the plugin-library routes use
-  // (src/plugins/api.ts). The frames are `{t:'notice'|'out'|'err', text}` and
-  // a terminal `{t:'exit', code}`; the two output streams are separate frames
-  // because the forwarder writes each to a different file descriptor.
+  // The response is NDJSON, one frame per line, with the headers flushed at
+  // once, so output reaches the worker while the command is still running. The
+  // frames are `{t:'notice'|'out'|'err', text}` and a terminal
+  // `{t:'exit', code}`; the two output streams are separate frames because the
+  // forwarder writes each to a different file descriptor.
   //
-  // The socket closing is load-bearing, not incidental: the CLI kills the
-  // forwarder when the worker interrupts or stops a background task, and that
-  // abort is cc's only signal to stop the command on the far side. At a plain
-  // tool TIMEOUT it detaches instead, and NO ABORT REACHES THIS ROUTE —
-  // measured at CLI 2.1.258, the socket stayed open and was still accepting
-  // frame writes long past the timeout while the command ran on. What DOES
-  // close it — an interrupt, or the worker stopping the background task —
-  // was measured reaching the `close` handler below (card 2026-0310 §1).
+  // The socket closing is load-bearing: the CLI kills the forwarder when the
+  // worker interrupts or stops a background task, and that abort is cc's only
+  // signal to stop the command on the far side. Both were measured reaching the
+  // `close` handler below. At a plain tool TIMEOUT the CLI detaches instead and
+  // NO ABORT REACHES THIS ROUTE (measured; docs/components/systems.md).
   r.post('/instances/:id/bash-forward', async (req, res) => {
     // A REFUSAL IS FRAMED TOO. The forwarder reads frames and ignores anything
     // else, so a refusal written in some other shape would reach the worker as

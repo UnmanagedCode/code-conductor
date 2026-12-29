@@ -65,16 +65,8 @@ export function mountSessions(r: express.Router, { instances, serverCtx }: { ins
     } catch (e) { next(e); }
   });
 
-  // Locate which project / worktree owns a given sessionId. Used by the
-  // frontend's `#session=` anchor restore and a notification click's resume: a refresh that lands on a
-  // page anchored to a session whose live instance is gone (server restart,
-  // killed instance, etc.) hits this endpoint to find the session's place.
-  // Set or clear a custom human-readable title for a session. Empty /
-  // whitespace-only / null title clears the entry. The new title is
-  // capped at MAX_TITLE_LEN. Broadcasts a `projects` hint so sidebars
-  // refetch, and pushes the updated summary to any live instance(s)
-  // currently attached to this sessionId so the active header chip
-  // re-renders without a page reload.
+  // Set or clear a session's custom title; the REST contract is in
+  // docs/protocol/rest.md.
   //
   // 404 for an id no session answers to — no in-memory instance answering to
   // it, no store record, no transcript on disk. The store would otherwise create
@@ -263,7 +255,7 @@ export function mountSessions(r: express.Router, { instances, serverCtx }: { ins
       // `cwd` it found the transcript at and the full `place` coordinate, both
       // internal — for a project on a system the cwd is a path on ANOTHER
       // machine, and the place names cc's own store. This body is the wire
-      // contract and must not grow a field (card 2026-0292).
+      // contract and must not grow a field.
       res.json({ project: hit.project, worktreeName: hit.worktreeName, archived: await isArchived(backing) });
     } catch (e) { next(e); }
   });

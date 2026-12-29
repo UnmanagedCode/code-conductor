@@ -20,16 +20,10 @@ interface RoleBackendPatch { role: string; backend?: unknown }
 interface TierEffortPatch { tier: TierName; effort?: unknown }
 interface RoleEffortPatch { role: string; effort?: unknown }
 
-// Settings → Models group. Reports the backend REGISTRY (`backends` — the
-// user-manageable launch recipes, see Settings → Backends), the Claude version
-// catalog (`claudeFamilies` = MODEL_FAMILIES — the `claude` backend's model
-// list), the user's custom models, the curated Ollama cloud preset catalog +
-// its per-tier defaults (scoped to the built-in `ollama` backend), the
-// capability-tier list + each tier's {backend, model} binding, and the role
-// list + each role's stored binding (a tier binding {kind:'tier',tier} or a
-// concrete {backend,model}). A binding is exactly {backend, model}: a model's
-// context window is catalog data for `claude` and registry data for any other
-// backend, resolved at spawn — never stored on the binding.
+// The Settings → Models group's payload. A concrete binding is exactly
+// {backend, model}: a model's context window is catalog data for `claude` and
+// registry data for any other backend, resolved at spawn — never stored on the
+// binding.
 function modelsSettingsState(): Record<string, unknown> {
   const tierBackend: Record<string, unknown> = {};
   const tierEffort: Record<string, unknown> = {};

@@ -58,19 +58,14 @@ export function mountInstances(r: express.Router, { instances, playbookGate }: {
     } catch (e) { next(e); }
   });
 
-  // Paged event history, including events evicted from the capped ring
-  // (reconstructed from the session jsonl — see src/eventArchive.ts).
-  // `before=<seq>` pages backward (up to `limit` events immediately
-  // preceding that seq, oldest-first — echo the
-  // response's `nextBefore` cursor back to continue). `after=<seq>` pages
-  // forward (first `limit` events with seq > after). Neither → trailing
-  // `limit` events. `limit` clamped by `clampLimit` (default `LIMIT_DEFAULT`, max `LIMIT_MAX`). Responds
-  // { id, events, hasMore, nextBefore, trimmedBefore, lastSeq }.
+  // Paged event history, ring-evicted events included. The query and response
+  // contract is in docs/protocol/rest-instances.md, the paging itself in
+  // pageInstanceEvents (src/eventArchive.ts).
   //
   // Both this and lineage-events serve an instance that has left the list
   // (killed, or an exited normal worker) from its frozen pager while the
-  // manager still holds one (src/retiredPagers.ts) — the pane that was
-  // watching it keeps its cursor space. 404 once that is forgotten.
+  // manager still holds one, so the pane that was watching it keeps its cursor
+  // space. 404 once that is forgotten (src/retiredPagers.ts).
   r.get('/instances/:id/events', async (req, res, next) => {
     try {
       const inst = instances.pagerFor(req.params.id);
@@ -114,16 +109,11 @@ export function mountInstances(r: express.Router, { instances, playbookGate }: {
     return body.boundary;
   };
 
-  // Rewind the active session to before the Nth user prompt (0-indexed
-  // among emitted user_echo events — the bubble's `userIndex`; `text` is the
-  // bubble's text, and a prompt that doesn't match it is refused before
-  // anything is killed or written). Kills the subprocess, truncates the
-  // persisted jsonl, broadcasts a snapshot_reset so subscribers clear
-  // their conversation, then respawns with --resume so the surviving
-  // prefix is replayed. Returns { ok:true, droppedText } so the
-  // frontend can prefill the composer with the removed prompt.
-  // `{ boundary }` instead undoes the latest renewal at that divider
-  // (Instance.rewindAcrossRenewal): `droppedText` is null.
+  // Rewind the active session to before the Nth user prompt (0-indexed among
+  // emitted user_echo events — the bubble's `userIndex`; `text` is the bubble's
+  // text): Instance.rewindToUserMessage. `{ boundary }` instead undoes the
+  // latest renewal at that divider (Instance.rewindAcrossRenewal):
+  // `droppedText` is null.
   r.post('/instances/:id/rewind', async (req, res, next) => {
     try {
       const inst = instances.get(req.params.id);
@@ -145,21 +135,22 @@ export function mountInstances(r: express.Router, { instances, playbookGate }: {
     } catch (e) { next(e); }
   });
 
-  // Fork the session of the named instance: copy the prefix of its
-  // jsonl up to (excluding) the Nth user prompt (the bubble's
-  // `userMessageIndex` + `text`, as /rewind takes them) into a new sessionId,
-  // leave the original session intact — running, if it is mid-turn — and
-  // spawn a fresh instance resuming the forked jsonl. The composer prefill rides the new
-  // instance's first `snapshot` frame as `droppedText` (stored via
-  // create({prefill}); consumed once in wsHub) — the inline analogue of
-  // rewind's `reset_snapshot`. Returns the new instance summary plus
-  // { newSessionId, droppedText } (informational; symmetric with /rewind).
-  // A body with NEITHER field forks the whole transcript instead (between
-  // turns only): nothing is dropped, so `droppedText` is null and no prefill
-  // is stored. One field without the other is the bubble form, refused 400.
+  // Fork the named instance's session into a new one, leaving the original
+  // untouched, and spawn an instance on it. `{ userMessageIndex, text }`, as
+  // /rewind takes them, forks from before that prompt
+  // (Instance.forkAtUserMessage), mid-turn too. The composer prefill reaches the
+  // client on the new instance's first `snapshot` (src/wsHub.ts); the
+  // response's `droppedText` is informational.
+  // A body with NEITHER field forks the whole transcript instead
+  // (Instance.forkAtTip, between turns only). One field without the other is the
+  // bubble form, refused 400.
   // `{ boundary }` forks from before the renewal at that divider
-  // (Instance.forkAtRenewal), mid-turn too; `droppedText` is null. Checked
-  // first, or that body would read as the anchorless whole-session fork.
+  // (Instance.forkAtRenewal), mid-turn too. It is checked first, or that body
+  // would read as the anchorless whole-session fork.
+  // `droppedText` is null for the whole-session and `{ boundary }` forms:
+  // neither prefills the composer. `{ boundary }` can still cut the pre-renewal
+  // segment before the turn that asked for the renewal (renewalCut,
+  // src/renewalBoundary.ts).
   r.post('/instances/:id/fork', async (req, res, next) => {
     try {
       const inst = instances.get(req.params.id);
