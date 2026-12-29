@@ -138,7 +138,7 @@ export function transcriptCollisionReason(
     ]
     : [
       `its working directory '${candidate.cwd}' differs from ${heldName}'s${where} ('${hit.cwd}') only in `
-        + "characters the Claude CLI collapses when it names a transcript directory ('_' and '.' both become '-')",
+        + "characters the Claude CLI collapses when it names a transcript directory (every character except an ASCII letter, a digit or '-' becomes '-')",
       'The two directories stay separate, but the sessions in them would land in one transcript '
         + "directory — each place listing the other's sessions as its own.",
     ];
