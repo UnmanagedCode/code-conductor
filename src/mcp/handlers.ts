@@ -635,12 +635,13 @@ export async function describeSession({ sessionId }: { sessionId?: string }, { i
 type OmittedEvent = { _seq?: number; kind: UiEvent['kind']; omitted: true; chars: number };
 
 // Disk-backed event paging, ring first: pageInstanceEvents reads the
-// transcript only when the requested window crosses trimmedBefore,
-// reconciling disk + ring by _seq, so ring eviction is invisible to the
-// caller.
+// transcript when the requested window reaches below trimmedBefore and
+// reconciles disk + ring by _seq, so eviction within the current segment is
+// invisible to the caller. Evicted events of an earlier segment (before a
+// renew or a `/clear`) are not served; a `history_gap` marks them.
 // NOTE: a single turn larger than the ring cap can leave a mid-turn gap (the
 // archive's dense _seq space can't overlap the live ring); get_transcript
-// covers dropped PRIOR turns — for prose mid-giant-turn use
+// covers dropped PRIOR turns of this segment — for prose mid-giant-turn use
 // get_recent_messages.
 export async function getTranscript({ sessionId, fromSeq, limit = 200 }: { sessionId: string; fromSeq?: number; limit?: number }, { instances, limits = TEXT_LIMITS }: McpCtx) {
   const r = await getInstOrDisk(instances, sessionId);
@@ -1044,11 +1045,12 @@ export async function setMode({ sessionId, mode }: { sessionId: string; mode: st
   return { sessionId: inst.sessionId, mode: inst.mode };
 }
 
-// Shorten the heartbeat window on one of the caller's sessions. There is
-// nothing to register — a target entering a turn arms the wake (see
-// src/idleSubscriptions.ts) — so this only adjusts how often a running turn
-// reports in. `armed` says whether a live heartbeat was re-armed, i.e.
-// whether the target is mid-turn right now.
+// Shorten the heartbeat window on one of the caller's sessions, for a
+// heartbeat that is already running and for the target's later turns. It arms
+// no wake (a target entering a turn does, see src/idleSubscriptions.ts), but
+// it does record the caller as an owner of the target. `armed` says whether a
+// live heartbeat was re-armed; an idle target whose wake is held for
+// background work still has one.
 export async function setIdleTimeout({ sessionId, timeoutSeconds }: { sessionId: string; timeoutSeconds: number }, { instances, callerId }: McpCtx) {
   if (!instances) throw new Error('orchestrator has no InstanceManager');
   if (!callerId) {
@@ -1491,10 +1493,10 @@ async function landingRenewNudge(
 
 export async function deleteWorktree({ project, worktree, force = false }: { project: string; worktree: string; force?: boolean }, ctx: McpCtx) {
   const { instances } = ctx;
-  // Resolve ONCE and pass the canonical name to every consumer below:
-  // idsForWorktree and listDependentWorktrees compare names exactly, so a
-  // bare slug would silently skip both guards, and under force pull the
-  // directory out from under live workers.
+  // One read serves the lock, the dirty check and the landing nudge. Names
+  // match exactly here and below, so an unknown spelling (a slug, a branch)
+  // finds no instances and no dependents, and removeWorktree's 404 refuses it
+  // before anything is removed, under force too.
   const wt = await getWorktree(project, worktree);
   // The user's lock refuses an agent's delete and force does not override it,
   // so this precedes the kill and the `!force` block. removeWorktree stays
@@ -1571,7 +1573,6 @@ export async function deleteWorktree({ project, worktree, force = false }: { pro
 
 export async function syncWorktree({ project, worktree }: { project: string; worktree: string }) {
   const wt = await requireWorktree(project, worktree);
-  // Resolve once and pass the canonical name down (same reason as deleteWorktree).
   return fsSyncWorktree(project, wt.worktreeName);
 }
 
@@ -1628,9 +1629,9 @@ export async function setProjectWorkspace({ project, workspace }: { project: str
 
 // Change which TARGET of its system a project is on; remoteId null or ""
 // clears it to the provider's own default.
-// The guard lives in the shared setProjectRemote (projects.ts), so neither
-// this nor the REST PUT can skip it; passing `liveInstanceIds` is this
-// caller's half of its contract.
+// The guard lives in the shared setProjectRemote (src/projectLifecycle.ts),
+// so neither this nor the REST PUT can skip it; passing `liveInstanceIds` is
+// this caller's half of its contract.
 export async function setProjectRemote(
   { project, remoteId }: { project: string; remoteId?: string | null },
   { instances }: McpCtx,
@@ -1965,10 +1966,11 @@ function renderRecentMessages(
   const textCap = stringCap ?? limits.msgTextCap ?? Infinity;
   const argCap = limits.toolArgValueCap ?? Infinity;
 
-  // One raw text block per message, in order: block k+1 ↔ messages[k]. meta
-  // always describes the raw prose, not the body with its boundary line.
-  // plan/questions CONTENT lives only in the body; meta carries presence
-  // markers (hasPlan/questionCount) so a caller can spot which index to read.
+  // One raw text block per message, in order, after the metadata block: block
+  // k+1 ↔ messages[k]. meta always describes the raw prose, not the body with
+  // its boundary line. plan/questions CONTENT lives only in the body; meta
+  // carries presence markers (hasPlan/questionCount) so a caller can spot
+  // which index to read.
   const bodies: string[] = [];
   const total = messages.length;
   const metaMessages = messages.map((m, index) => {
