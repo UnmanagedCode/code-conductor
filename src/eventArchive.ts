@@ -5,30 +5,24 @@
 // src/transcript.ts.
 //
 // Two seq spaces meet here. Live `_seq` values are stamped at emit time and
-// are denser than replay output — NOT per-token (the ring coalesces a block's
-// thinking/text deltas into one slot, the same granularity replay produces),
-// but per-turn: the live ring retains kinds the CLI never persists and replay
-// therefore never emits (listed at RING_ONLY_KINDS below) — so a from-scratch
-// replay cannot reproduce evicted events seq-for-seq. Instead the
-// replayed "archive" gets its own dense seqs 0..H-1 (its array indices) and is
-// CUT at a content anchor so it never overlaps the retained ring:
+// are denser than replay output: the ring coalesces a block's thinking/text
+// deltas into one slot, the same granularity replay produces, but it also
+// retains kinds replay never emits (RING_ONLY_KINDS below), so a from-scratch
+// replay cannot reproduce evicted events seq-for-seq. Instead the replayed
+// "archive" gets its own dense seqs 0..H-1 (its array indices) and is CUT at a
+// content anchor so it never overlaps the retained ring (buildArchive):
 //
-//   - The ring trims onto turn boundaries when it can (EventLog._trim snaps
-//     the head to an outer user_echo, falling back to a quiescent point),
-//     and every outer user_echo carries an absolute `userIndex` matching the
-//     Nth pure-user-prompt jsonl line (offset by calibrateEchoOffset across a
-//     live rotation, below). When the ring head is the echo for
-//     prompt N, the archive is cut strictly before its own echo #N — no
-//     overlap, no gap.
-//   - When the head is mid-turn (no echo in the trim's reach — e.g. one
-//     giant turn), the archive is cut at the ring head's OWN content,
-//     correlated by (kind, msgId, blockIdx) or a tool_result's toolUseId —
-//     an exact stitch, no gap, no duplication. The echo ordinal is a
-//     FALLBACK for when no correlator resolves (the head's own content was
-//     itself never persisted): the archive is then cut just AFTER the echo
-//     that started the turn containing the head, and the turn's partial
-//     content between that cut and the ring head is a real gap — marked
-//     with a `history_gap` event in the served page.
+//   - The ring trims onto turn boundaries when it can (EventLog._trim), and
+//     every outer user_echo carries an absolute `userIndex` matching the Nth
+//     pure-user-prompt jsonl line (offset by calibrateEchoOffset across a live
+//     rotation). When the ring head is the echo for prompt N, the archive is
+//     cut strictly before its own echo #N — no overlap, no gap.
+//   - When the head is mid-turn, the archive is cut at the ring head's OWN
+//     content (correlationKey) — an exact stitch, no gap, no duplication. Only
+//     when no correlator resolves is it cut just AFTER the echo that started
+//     the turn containing the head, and the turn's partial content between that
+//     cut and the ring head is a real gap — marked with a `history_gap` event
+//     in the served page.
 //
 // Served archive seqs are additionally clamped below ring.trimmedBefore so
 // the two spaces can never collide; both spaces are dense and the archive
@@ -36,24 +30,18 @@
 // sorted by `_seq` and backward paging can hand the client an opaque
 // `nextBefore` cursor that works across the boundary.
 //
-// The mid-turn head is not the only gap cause: `gap` must be true whenever
-// evicted history exists that this call could not reconstruct. That also
-// covers an unreadable/missing jsonl (buildArchive can't replay anything),
-// the trimmedBefore clamp above discarding archive events past its own
-// anchor-derived cut (denser replay than the live evicted span), and a
-// trimmed ring with no sessionId to replay from at all.
+// `gap` must be true whenever evicted history exists that this call could not
+// reconstruct.
 //
 // A live rotation (a managed renew or a typed `/clear`) keeps the instance, its
 // ring and its echo ordinals running while the backing jsonl changes, so the
 // archive is only ever the CURRENT segment's file (EventLog.seams names which
-// segment owns which ring seq range — see currentSegmentScope). A ring head that
-// predates the current segment loads no archive at all; a head inside it cuts
-// the file with a live→file ordinal offset measured from content
-// (calibrateEchoOffset). Evicted events of EARLIER segments are never servable
-// here and get one "floor" `history_gap` before the first servable event. The
-// served archive echoes are restamped into live space with that same offset, so
-// every current-segment bubble carries the live ordinal fork/rewind translate
-// back (Instance._fileOrdinalFor → measureSegmentEchoOffset).
+// segment owns which ring seq range — see currentSegmentScope). Evicted events
+// of EARLIER segments are never servable here and get one "floor" `history_gap`
+// before the first servable event.
+//
+// The gap cases and the rotation mechanics: docs/components/sessions.md →
+// `src/eventArchive.ts`.
 
 import type { TranscriptPlacement } from './projects.ts';
 import { loadPersistedTranscript, replayPersistedText } from './transcript.ts';
@@ -137,9 +125,7 @@ function normalizeWindow(before: number | null, after: number | null, lastSeq: n
 // a background Agent may notify more than once per tool use, and the pair is
 // unique within a session. A `turn_boundary` (replay-only, but a ring holding
 // replayed history carries it) correlates by the same pair, for the same reason:
-// it is built from that notification's delivery line. A model-switch divider correlates by its ledger
-// `switchId`. Anything else needs both `msgId` and a numeric `blockIdx`.
-// Returns null when none applies.
+// it is built from that notification's delivery line.
 function correlationKey(ev: UiEvent): string | null {
   if (ev.kind === 'tool_result' && typeof ev.toolUseId === 'string') return `tr ${ev.toolUseId}`;
   const switchId = modelSwitchIdOf(ev);
@@ -305,8 +291,6 @@ export async function measureSegmentEchoOffset({ place, sessionId, ring, text }:
 //              pager can never serve them. `startSeq > 0` names an earlier
 //              segment because the first seam always starts at 0
 //              (EventLog.markSeam).
-// With no live rotation (one seam at 0) this is `archivable = !!backingSessionId`
-// and `priorEvicted = false` — the pre-rotation behaviour exactly.
 export function currentSegmentScope(inst: Pick<InstanceLike, 'ring' | 'backingSessionId'>): {
   segmentId: string | null; startSeq: number; archivable: boolean; priorEvicted: boolean;
 } {
@@ -348,10 +332,9 @@ export function insertRingSeamDividers(events: UiEvent[], seams: readonly RingSe
   return out;
 }
 
-// Replay the persisted jsonl into a flat event list (dense `_seq` = array
-// index, absolute `userIndex` stamped on outer echoes — same ordinal
-// semantics as Instance._emitUi) and compute `cut`: the number of leading
-// archive events that are safe to serve without overlapping the ring.
+// Replay the persisted jsonl into a flat event list (stampArchiveEvents) and
+// compute `cut`: the number of leading archive events that are safe to serve
+// without overlapping the ring.
 // `gap` is true when the ring head is mid-turn and no correlator resolved
 // (the fallback echo anchor can't reach the exact cut): the turn's content
 // between the cut and the ring head was evicted and cannot be recovered —
@@ -360,11 +343,9 @@ export function insertRingSeamDividers(events: UiEvent[], seams: readonly RingSe
 // `segmentStartSeq` is the ring seq where `sessionId`'s segment starts
 // (currentSegmentScope). 0 means the ring was filled from this file alone, so
 // live and file ordinals align. Above 0 every ordinal is shifted by the
-// calibrated offset, and when none can be measured nothing is served from the
-// file (`cut: 0`, gap marked) — an unmeasured ordinal is never guessed. The
-// returned archive echoes are then restamped into live space (`userIndex` =
-// file ordinal − offset, dropped when that is negative), AFTER the cut: the
-// calibration reads the file ordinals. The
+// calibrated offset, and an unmeasured one is never guessed. The returned
+// archive echoes are then restamped into live space (restampToLive), AFTER the
+// cut: the calibration reads the file ordinals. The
 // precondition `ring[0]._seq >= segmentStartSeq` holds by construction: both
 // callers only get here when `archivable` (tb >= startSeq), tb IS ring[0]._seq
 // for a non-empty ring, and each reads the ring, tb and the scope in one
@@ -474,7 +455,6 @@ function restampToLive(flat: SeqEvent[], offset: number | null): SeqEvent[] {
 //            events (below). A caller that serves those earlier segments
 //            itself (the lineage scroll-back, src/lineagePager.ts) passes false;
 //            the seam marker for a current-segment loss is unaffected.
-// Returns { events, hasMore, nextBefore, trimmedBefore, lastSeq }.
 // `nextBefore` is an opaque cursor for the next backward page; `hasMore`
 // means older events than the first one served (may be optimistically true
 // exactly at the ring/archive boundary — the follow-up page resolves it).
@@ -488,10 +468,9 @@ export async function pageInstanceEvents(inst: PagerSource, { before = null, aft
 
   ({ before, after } = normalizeWindow(before, after, lastSeq));
 
-  // Load the archive whenever the tentative window itself dips below the
-  // ring. The quiescent snap can never reach below the ring head from inside
-  // the ring (the trim keeps the head on a boundary, which terminates the
-  // backward search), so quiescence needs no extra reach margin.
+  // Load the archive whenever the tentative window itself dips below the ring.
+  // Quiescence needs no extra reach margin: its search stops at the ring head
+  // (quiesceStart, src/parser.ts).
   //
   // Group integrity does, though: heads are resolved over the WHOLE loaded
   // array, not bounded by the ring head. A ring-side sub-agent child whose
@@ -572,16 +551,13 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
     const end = firstIndexAtOrAbove(combined, before);
     rawStart = Math.max(0, end - max);
     let start = rawStart;
-    // Quiescent page seams: open the window where reconstruction has no open
-    // block and no unresolved tool — the first quiescent index inside the
-    // window when present, else the nearest one below it. Every page then
-    // contains only whole blocks and complete tool round-trips, so the
-    // client's isolated per-page renderer never shows a half block. Since
-    // the client echoes `nextBefore` (= this page's first seq), the NEXT
-    // page ends exactly where this one starts — page ends are aligned for
-    // free once page starts are. The helper also enforces sub-agent group
-    // integrity (a child whose head is missing would be silently orphaned by
-    // the renderer — conversation.js:apply → toolBlocks lookup), which is
+    // Quiescent page seams (snapStartToQuiescent, parser.ts): every page then
+    // contains only whole blocks and complete tool round-trips, so the client's
+    // isolated per-page renderer never shows a half block. Since the client
+    // echoes `nextBefore` (= this page's first seq), the NEXT page ends exactly
+    // where this one starts — page ends are aligned for free once page starts
+    // are. The helper also enforces sub-agent group integrity (a child whose
+    // head is missing would be silently orphaned by the renderer), which is
     // what keeps NESTED blocks whole across seams. The archive→ring seam
     // (`resetIdx`) is a scan-opaque boundary: state is never computed across
     // the possibly-missing events.
@@ -614,14 +590,11 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
   // surviving whole blocks together.
   //
   // The marker is anchored to the seam's POSITION in `combined`, not to the
-  // ring-head event happening to be inside the served slice. The seam is a
-  // boundary between two pages, and the page that ends exactly on it carries
-  // the last archive event, not the ring head — anchoring on the head put the
-  // marker on whichever page happened to serve `_seq === trimmedBefore`, or,
-  // failing that, on the terminal page far below the real boundary
-  // (2026-0054). `seamAnchor` is the index of the first ring-side event:
-  // `archive.cut` when the archive was loaded, else 0 (combined IS the ring,
-  // so the whole of it is ring-side — that is the no-`sessionId` gap branch).
+  // ring-head event being inside the served slice: a page that ends exactly on
+  // the seam carries the last archive event, not the ring head. `seamAnchor` is
+  // the index of the first ring-side event: `archive.cut` when the archive was
+  // loaded, else 0 (combined IS the ring, so the whole of it is ring-side —
+  // that is the no-`sessionId` gap branch).
   // Deliberately NOT `seamIdx` itself: that doubles as `resetIdx` for both
   // `snapStartToQuiescent` and `lastQuiescentAtOrBefore`, and its -1 means
   // "no scan-opaque boundary", not "the seam is at 0".
@@ -633,9 +606,8 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
   // splice offset exists) and paging ends here, so no lower page will ever
   // carry it — the eviction would go unmarked. Only forward (`after`) pages
   // reach this: a backward page with `!hasMore` has `start === 0`, hence
-  // `at >= 0`. Do NOT widen it back to "any page that missed the seam" — in a
-  // mid-turn-head fixture the page above already carried the marker and this
-  // would emit a second one.
+  // `at >= 0`. Do NOT widen it to "any page that missed the seam": the page
+  // above can already carry the marker, and this would emit a second one.
   if (gap) {
     const seamAnchor = seamIdx >= 0 ? seamIdx : 0;
     const at = seamAnchor - servedStart;

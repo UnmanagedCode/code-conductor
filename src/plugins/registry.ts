@@ -1265,9 +1265,9 @@ export function createPluginHost(opts: {
   // establish that the plugin would have contributed anything. The manifest is
   // exactly the file the scan never got to read — the project did not RESOLVE,
   // which is all cc has established, and which covers a box that is down and a
-  // remote record with no systemPath alike — so this flags a strict SUPERSET
-  // of what the compose path flags — see the policy block above
-  // conventions() in contributions.ts (card 2026-0272).
+  // remote record with no systemPath alike — so for a project that does not
+  // resolve, this flags a strict SUPERSET of what the compose path flags — see
+  // the policy block above conventions() in contributions.ts (card 2026-0272).
   //
   // Both terms are read live, so neither can go stale into a MISSED degrade.
   // The one stale direction that exists — a deleted project's name reused by an
