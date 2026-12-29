@@ -121,11 +121,10 @@ export function encodeReply(status: number, err: number): Buffer {
 
 // ── the per-path fault record ───────────────────────────────────────────────
 //
-// A PATH THIS SESSION COULD NOT RECONCILE, OR CANNOT CARRY AT ALL. Two kinds,
-// and they differ in what stays reachable: a diverged path is still READABLE —
-// the mirror holds the worker's own unpushed bytes and that is the recovery
-// channel the refusal points at — while an over-cap path was never
-// materialised at all, so there is nothing to read.
+// A PATH THIS SESSION COULD NOT RECONCILE, OR CANNOT CARRY AT ALL. A diverged
+// path is still READABLE — the mirror holds the worker's own unpushed bytes,
+// the recovery channel the refusal points at — while an over-cap path was
+// never materialised, so there is nothing to read.
 export type Fault =
   | { kind: 'diverged'; detail: string; keptUnder: string; refuses: 'writes' }
   | { kind: 'over-cap'; size: number; cap: number; refuses: 'all' };
@@ -133,10 +132,8 @@ export type Fault =
 // ── the socket's ADDRESS, which is not its path ─────────────────────────────
 //
 // Linux's `sockaddr_un` is `char sun_path[108]` and bind(2)/connect(2) need the
-// terminating NUL, so 107 bytes is the whole budget for the address. The budget
-// binds BOTH ends: the mechanism makes one syscall per side, bind(2) here and
-// connect(2) in `union.c`. It lives here rather than in `plan.ts` because it
-// governs those two calls, not any path on disk.
+// terminating NUL, so 107 bytes is the whole budget for the address. It binds
+// BOTH ends: bind(2) here and connect(2) in `union.c`.
 export const SUN_PATH_MAX = 107;
 
 // THE ADDRESS, NOT THE PATH. The socket FILE stays at `<rundir>/control.sock`;
@@ -150,12 +147,6 @@ export function sunPathAddress(dirfd: number, name: string): string {
   if (len > SUN_PATH_MAX) {
     // A DIAGNOSTIC FOR A CASE THE MECHANISM MAKES UNREACHABLE, kept because a
     // bare EINVAL from bind(2) names neither a limit nor a measurement.
-    // `/proc/self/fd/` (14) + the fd's decimal digits + the basename: at any
-    // ordinary RLIMIT_NOFILE the fd is at most 7 digits, so this address tops
-    // out around 34 bytes. THE STORE ROOT'S DEPTH IS NOT A FACTOR — it is not
-    // in the address at all. Reaching the limit means cc chose a basename of
-    // ~80 characters or an 80-digit fd number, both cc DEFECTS, so the repair
-    // belongs at the caller that chose the basename, not at the operator.
     throw httpError(501, `FUSE_CONTROL_SOCK_PATH_TOO_LONG: the address this session would hand bind()/connect() is ${len} bytes and the limit is ${SUN_PATH_MAX} (Linux's sockaddr_un is char sun_path[108], one byte of it the terminating NUL). The address is ${addr}. It is formed from a directory fd, so the store root's depth is NOT a factor and moving the store somewhere shorter would change nothing; the length is cc's own socket basename plus the fd number. This is a cc DEFECT and the repair belongs at the caller that chose the basename.`, { code: 'FUSE_CONTROL_SOCK_PATH_TOO_LONG' });
   }
   return addr;
@@ -187,13 +178,11 @@ export interface ControlServerOptions {
   mirror: string;
   source: RemoteSource;
   // THE SAME ARRAY the daemon's pins were rendered from, so cc materialises
-  // only what the daemon would serve. It is not a second opinion: the daemon
-  // sends a frame ONLY from `route()`'s `T_PROJECT` arm, so a frame naming
-  // anything else is a defect, and a CHILD of a project directory that is not
-  // itself `project` — an `exclude` renders `fail` — must not be shaped into
-  // the mirror at all. Shaping it would put the excluded path's name, size,
-  // mode and mtime on this machine and into the parent's listing, which is the
-  // metadata the exclusion exists to withhold.
+  // only what the daemon would serve. The daemon sends a frame ONLY from
+  // `route()`'s `T_PROJECT` arm, so a frame naming anything else is a defect,
+  // and a CHILD of a project directory that is not itself `project` (an
+  // `exclude` renders `fail`) must not be shaped into the mirror
+  // (`#applyListing`).
   tiers: readonly TierEntry[];
   // Where the set of diverged paths is persisted (`diverged.ts`), so a teardown
   // that never saw this server can copy their bytes out of the mirror.
@@ -216,12 +205,10 @@ export class ControlServer {
   #server: net.Server;
   #opts: ControlServerOptions;
   // THE DIRECTORY FD THE SOCKET IS ADDRESSED THROUGH, held for the server's
-  // whole life and closed only AFTER `server.close()` resolves.
-  //
-  // THAT ORDER IS LOAD-BEARING, not tidiness: libuv unlinks the pipe by the
-  // NAME IT BOUND WITH, and a closed fd number is reused immediately (measured
-  // — the very next open takes it). Closing first would let that unlink land on
-  // a `control.sock` inside whatever directory now owns the number. The
+  // whole life and closed only AFTER `server.close()` resolves: libuv unlinks
+  // the pipe by the NAME IT BOUND WITH, and a closed fd number is reused
+  // immediately, so closing first would let that unlink land on a
+  // `control.sock` inside whatever directory now owns the number. The
   // authoritative unlink is `close()`'s `fsp.rm` on the REAL path.
   #dirfd = -1;
   // SERIALISED PER PATH — the PATH ALONE, and the op is deliberately not in the
@@ -302,14 +289,8 @@ export class ControlServer {
   #fresh = new Map<string, { size: number; mtimeMs: number; ino: bigint }>();
 
   // p → the mode the SOURCE had when cc last looked, and the mirror inode that
-  // was carrying it. `#fresh` already holds the inode; this holds the mode.
-  //
-  // THE DISCRIMINATOR IS THE INODE, and it has to be. A rename over the target
-  // REPLACES the mirror entry, so the mode cc is about to push is the tmp
-  // file's fresh 0644 and the pre-edit 0755 is gone. A deliberate `chmod` KEEPS
-  // the inode, so the mirror's mode is the one the worker asked for and
-  // restoring anything would discard it. "Always restore" breaks chmod; "never
-  // restore" breaks Edit. The inode separates them with no guessing.
+  // was carrying it. The inode is what lets `#restoreMode` tell a rename over
+  // the target from a deliberate `chmod`.
   #mode = new Map<string, { mode: number; ino: bigint }>();
 
   // Sticky for the session's life. A SUCCESSFUL push of the same path is the
@@ -338,9 +319,7 @@ export class ControlServer {
   // Set once `close()` starts. A handler that has already been dequeued must
   // not act on a mirror that is about to be removed: teardown deletes the run
   // directory, and a DIRTY running across that would see an absent mirror
-  // entry. It cannot mean a deletion — a removal is declared on the frame — but
-  // it would still fail the op for the wrong reason, and a LIST would unmirror
-  // paths under a directory that is being deleted anyway.
+  // entry and refuse a claimed path for the wrong reason.
   #closing = false;
 
   // WHAT THIS SESSION KNOWS ABOUT THE REMOTE'S TREE (remoteKnowledge.ts): STAT
@@ -348,8 +327,6 @@ export class ControlServer {
   // the handlers receive is recorded into it.
   readonly #k: RemoteKnowledge;
 
-  // The source's change subscription (`RemoteSource.onChange`), dropped first
-  // thing in `close()`.
   #unsubscribe: (() => void) | null = null;
 
   // The epoch page's fd and the value last written to it; -1 without a page.
@@ -408,9 +385,9 @@ export class ControlServer {
 
   // ── what the hook reads ──────────────────────────────────────────────────
   //
-  // The two accessors `SessionRedirect` is wired to. They are READ-ONLY on the
-  // record: nothing outside this class sets or clears a fault, so the hook
-  // cannot become a second author of the state it reports.
+  // Nothing outside this class sets or clears a fault, so the hook
+  // (`SessionRedirect`, which reads `faultAt`) cannot become a second author
+  // of the state it reports.
 
   // The fault standing against `p`, or null. A plain map lookup and no
   // filesystem probe — the mirror is cc's cache and says nothing about whether
@@ -427,9 +404,8 @@ export class ControlServer {
 
   // Await whatever frame is in flight for `p`, so a caller that reads
   // `faultAt` immediately afterwards reads a SETTLED state rather than a racing
-  // one. Never rejects: the frame's own reply carries its outcome, and a
-  // handler that threw has already been turned into a REFUSED reply for the
-  // daemon — this is the wait, not a second error channel.
+  // one. Never rejects: a handler that threw has already been turned into a
+  // REFUSED reply for the daemon.
   async settle(p: string): Promise<void> {
     await this.#inflight.get(p)?.then(() => {}, () => {});
   }
@@ -553,15 +529,14 @@ export class ControlServer {
   }
 
   async close(): Promise<void> {
-    // ORDER MATTERS, and it is: refuse, DRAIN, then destroy.
+    // ORDER MATTERS: refuse, DRAIN, then destroy.
     //
     // `#closing` makes every frame not yet started answer REFUSED/EIO at once,
-    // so a daemon thread blocked on a reply gets a real errno and leaves FUSE;
-    // destroying the sockets first would reset the connection under handlers
-    // that are mid-flight, so their replies would never reach the worker.
-    // Draining before the destroy means
-    // an op that was already running is ANSWERED, and the caller that is about
-    // to `rm -rf` the run directory waits for it.
+    // so a daemon thread blocked on a reply gets a real errno and leaves FUSE.
+    // Destroying the sockets first would reset the connection under handlers
+    // that are mid-flight, so their replies would never reach the worker. A
+    // caller that is about to `rm -rf` the run directory also waits for the
+    // drain.
     this.#closing = true;
     this.#unsubscribe?.();
     this.#unsubscribe = null;
@@ -718,7 +693,6 @@ export class ControlServer {
     return this.#sourceStat(p);
   }
 
-  // `source.stat`, recorded into K when it answers.
   async #sourceStat(p: string): Promise<RemoteStat | null | SourceError> {
     const t = this.#k.begin();
     const st = await this.#opts.source.stat(p);
@@ -735,10 +709,11 @@ export class ControlServer {
     if (kids === undefined) {
       const t = this.#k.begin();
       const got = await this.#opts.source.list(p);
-      // A FAILED readdir MUST NOT UNMIRROR THE WHOLE DIRECTORY: every pending
-      // writable release under it would then remove its own source file. Fail
-      // the LIST instead — and ask for its children one at a time until K
-      // ages, rather than re-sending a listing that just failed.
+      // A FAILED readdir MUST NOT UNMIRROR THE WHOLE DIRECTORY: the unpushed
+      // bytes of a claimed file under it would go with it, and its DIRTY would
+      // then be refused (`#dirty`). Fail the LIST instead — and ask for its
+      // children one at a time until K ages, rather than re-sending a listing
+      // that just failed.
       if (isSourceError(got)) {
         this.#k.markUnlistable(t, p);
         return this.#sourceFailed('LIST', p, got.error);
@@ -796,11 +771,8 @@ export class ControlServer {
   // file the source gains later stays invisible for the rest of the session.
   async #fetch(p: string, dest: string, forCreate: boolean, forWrite: boolean): Promise<Buffer> {
     // THE FAULT GATE, AHEAD OF THE CLAIM SHORT-CIRCUIT AND OF EVERY SOURCE
-    // CALL. A diverged path refuses a WRITE open and lets a READ through — the
-    // read is served from the claim below, out of the mirror, and those
-    // preserved bytes are the recovery channel the refusal names. An over-cap
-    // path refuses both, because cc never materialised it and has nothing to
-    // serve.
+    // CALL. A diverged path lets a READ through to the claim below, which
+    // serves the preserved bytes out of the mirror (`Fault`).
     const fault = this.#faults.get(p);
     if (fault !== undefined && (fault.refuses === 'all' || forWrite)) {
       this.#opts.log?.(`cc-union control: FETCH '${p}' refused: ${fault.kind}`);
@@ -822,9 +794,8 @@ export class ControlServer {
     // AN ALREADY-CLAIMED PATH IS NOT RE-MATERIALISED — that is the second
     // handle copying over the first's unpushed bytes. But the FETCH that TAKES
     // the claim must still materialise: a worker opening an existing file for
-    // write needs its current contents. So the check reads the state BEFORE
-    // this frame's own claim is recorded — which `#fetch` above has already
-    // checked, before taking one.
+    // write needs its current contents. So `#fetch` checks for a claim above,
+    // before this one is recorded.
     if (forWrite) this.#claimed.set(p, { createdHere: false });
     let st: Awaited<ReturnType<RemoteSource['stat']>>;
     if (forCreate) {
@@ -858,7 +829,7 @@ export class ControlServer {
       // A READ TAKES THE SOURCE'S STAT FROM K WHILE K IS FRESH. A file tool's
       // read is exact because H re-learned its chain just before it
       // (`revalidate`); anything else reads what this session knows, as its
-      // STATs do. The copy still happens only when the size or mtime moved.
+      // STATs do.
       const known = this.#k.lookup(p);
       st = known.hit ? known.stat : await this.#sourceStat(p);
     } else {
@@ -876,13 +847,9 @@ export class ControlServer {
     // that a kind change needs.
     await this.#shape(p, dest, st.kind, st.size, st.mode, st.mtimeMs, st.target);
     if (st.kind !== 'file') return encodeReply(CCU_STATUS.READY, 0);
-    // THE PROVIDER'S OWN CAP, CHECKED BEFORE THE TRANSFER IS ATTEMPTED — and
-    // that saving is real rather than cosmetic. `readFileBytes` also refuses
-    // EFBIG, but LATE: `#read`'s fence counts what cc KEEPS, so the provider
-    // streams `data` frames until cc's accumulation crosses the cap and only
-    // then does cc send `close`. Up to 32 MiB of base64 crosses the wire to be
-    // discarded. The size is already in hand from the stat above, so cc
-    // refuses having moved nothing.
+    // THE PROVIDER'S OWN CAP, CHECKED BEFORE THE TRANSFER IS ATTEMPTED:
+    // `readFileBytes` also refuses EFBIG, but LATE — `#read`'s fence counts what
+    // cc KEEPS, so up to the cap crosses the wire only to be discarded.
     if (st.size > MAX_FILE_BYTES) {
       this.#opts.log?.(`cc-union control: FETCH '${p}' refused: ${st.size} bytes exceeds the `
         + `${MAX_FILE_BYTES}-byte protocol cap, so cc cannot materialise it`);
@@ -988,13 +955,10 @@ export class ControlServer {
     try {
       const cur = await fsp.lstat(dest, { bigint: true });
       this.#fresh.set(p, { size: st.size, mtimeMs: st.mtimeMs, ino: cur.ino });
-      // THE MODE LEDGER IS WRITTEN HERE, IN ONE CALL WITH THE FINGERPRINT, and
-      // that is the invariant — not that the two values come from one
-      // observation, because they do not: the mode is the SOURCE's (`st.mode`)
-      // and the inode is the MIRROR entry's (`cur.ino`). What matters is that
-      // they are recorded TOGETHER, so the pair can never be half-updated and
-      // the inode a mode is compared against is always the entry that was
-      // carrying that mode.
+      // `#mode` IS WRITTEN HERE, IN ONE CALL: the SOURCE's mode (`st.mode`)
+      // with the MIRROR entry's inode (`cur.ino`), so the inode a mode is
+      // compared against is always the entry that was carrying that mode.
+      // `#fresh` may be dropped without it (`#adoptWriteMtime`).
       this.#mode.set(p, { mode: st.mode, ino: cur.ino });
     } catch {
       // A mirror entry that has already gone is not a fingerprint worth
@@ -1019,13 +983,10 @@ export class ControlServer {
   // claim is KEPT (why: `CCU_FLAG_FOR_WRITE` in `policy.h`).
   async #dirty(p: string, dest: string, removed: boolean, stillOpen = false,
                releaseOnly = false, modeSet = false): Promise<Buffer> {
-    // RELEASE_ONLY, AND IT IS ANSWERED BEFORE ANY SOURCE CALL. The handle is
-    // closing and its `flush` already landed the bytes, so the releasing frame
-    // has nothing left to carry — without this every written file uploaded
-    // twice. It DOES NOT CLEAR A FAULT, and the two directions are consistent:
-    // a diverged `flush` returned non-zero, so the daemon's `fd_dirty` is
-    // still set and `release` sends a FULL reconcile, which fails again and
-    // leaves the fault standing.
+    // RELEASE_ONLY IS ANSWERED BEFORE ANY SOURCE CALL: there is nothing to
+    // carry, and pushing again would upload every written file twice. It DOES
+    // NOT CLEAR A FAULT: after a diverged `flush` the daemon's `fd_dirty` is
+    // still set, so `release` sends a FULL reconcile instead of this frame.
     if (releaseOnly) {
       this.#claimed.delete(p);
       return encodeReply(CCU_STATUS.READY, 0);
@@ -1085,14 +1046,10 @@ export class ControlServer {
       if (this.#faults.get(p)?.kind === 'diverged') { this.#faults.delete(p); await this.#persistDiverged(); }
       await this.#adoptWriteMtime(p, dest);
     }
-    // RELEASED once the handle is gone — for every branch that REACHES here.
-    // A push that failed does NOT: it returned above, keeping the claim until a
-    // later push succeeds or the path is removed (§5.2, and see `#claimed`'s
-    // item 1a). What is left is a declared
-    // removal, whose source op may have succeeded or failed, and a successful
-    // push. For those the reconcile has been attempted and answered, so the
-    // window the claim protects is over and keeping it would leave cc's cache
-    // off for the rest of the session with nothing to protect.
+    // RELEASED once the handle is gone, on every branch that REACHES here
+    // (`#claimed`, item 1). A push that failed returned above and keeps the
+    // claim (item 1a). A claim kept past this would leave cc's cache off for
+    // the path with nothing to protect.
     if (!stillOpen) this.#claimed.delete(p);
     if (r === 'ok') return encodeReply(CCU_STATUS.READY, 0);
     this.#opts.log?.(`cc-union control: DIRTY '${p}' failed: ${r.error}`);
@@ -1114,12 +1071,9 @@ export class ControlServer {
     if (rec === undefined) return;
     let cur: import('node:fs').BigIntStats;
     try { cur = await fsp.lstat(dest, { bigint: true }); } catch { return; }
-    // A REGULAR FILE OR NOTHING, and the test is not defensive: `chmod` FOLLOWS
-    // a symlink, so a mirror entry that is now a LINK at a path cc recorded a
-    // file mode against would land that mode on the link's TARGET — another
-    // file in the mirror, whose own recorded mode then disagrees with its entry
-    // and whose next push carries the wrong one. A kind change is not a mode
-    // change and there is nothing here to preserve.
+    // A REGULAR FILE OR NOTHING: `chmod` FOLLOWS a symlink, so a mirror entry
+    // that is now a LINK would land the recorded mode on the link's TARGET —
+    // another file in the mirror, whose next push then carries the wrong mode.
     if (!cur.isFile()) return;
     // SAME INODE ⇒ THE WORKER'S OWN CHMOD, and restoring would discard it.
     if (cur.ino === rec.ino) return;
@@ -1200,14 +1154,9 @@ export class ControlServer {
     catch { this.#claimed.delete(p); return false; }
   }
 
-  // Make `<mirror>/P` be of `kind`, with the source's mode, size and mtime. A
-  // mirror entry of the WRONG kind is replaced, not adjusted: a directory that
-  // became a file on the source cannot be chmod'd into one.
-  //
-  // DIRECTORIES ARE WIDENED, FILES STAY TRUE: a mirror dir is `mode | 0o700`
-  // so cc can always write into it, a mirror file keeps the source's mode, and
-  // a read-only file is refreshed by rename (`mirrorPerms.ts`).
-  // `p` is the REMOTE path, for the claim check.
+  // Make `<mirror>/P` be of `kind`, with the source's mode, size and mtime;
+  // a directory's mode is widened (`mirrorPerms.ts`). `p` is the REMOTE path,
+  // for the claim check.
   async #shape(p: string, dest: string, kind: 'file' | 'dir' | 'symlink', size: number, mode: number, mtimeMs: number, target?: string): Promise<void> {
     await fsp.mkdir(path.posix.dirname(dest), { recursive: true });
     // `bigint: true`: an inode number can exceed 2^53 and the read-only branch below compares it.
