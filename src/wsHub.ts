@@ -245,8 +245,8 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
         // context_usage.usage on a backend whose message_start is
         // all-zero), so the client's UsageTracker seeds correctly when the
         // tail's quiescent snap left every message_start below the window —
-        // the case for a turn whose final text block is longer than the
-        // tail — and, for a context_usage reading, at any tail length,
+        // the case for a turn whose final tool call has more input deltas
+        // than the tail — and, for a context_usage reading, at any tail length,
         // since that kind is never retained. A FIELD, not
         // an appended event like the thinking counter above: a synthetic
         // message_start in events[] would also reach conversation.apply.
