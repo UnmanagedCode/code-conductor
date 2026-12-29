@@ -134,8 +134,9 @@ export function transcriptRoot(p: TranscriptPlacement): string {
 
 // THE chokepoint for a persisted transcript path: code that has a place and a
 // backing id resolves the jsonl here. The exception is code working from a
-// directory it has already built or read (the listings, `sessionRowForCwd`,
-// `findOrphanedTranscript`, `transcriptIdsOnDisk`).
+// directory it has already built or read, such as the listings,
+// `summarizeSessions`, `sessionRowForCwd`, `findOrphanedTranscript` and
+// `transcriptIdsOnDisk`.
 // tests/session-lineage-chokepoint.test.mjs fails on a `.jsonl` path literal in
 // src/ that its EXEMPT list does not name.
 export function sessionFilePath(place: TranscriptPlacement, backingId: string): string {
