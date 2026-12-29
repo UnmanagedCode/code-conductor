@@ -540,8 +540,9 @@ export class Parser {
     }
     // Sub-agent turns arrive as finals-only envelopes: no stream_event frames
     // ever carry a depth-2+ tool_use, so its head must be unpacked here or no
-    // event in the ring ever names it (see the module-level note on why the
-    // gate below is load-bearing).
+    // event in the ring ever names it. Keep the gate: a top-level tool_use
+    // already gets its event from the stream_event frames, so unpacking it here
+    // would emit a second one.
     if (obj.parent_tool_use_id) {
       const msgId = msg.id ?? this.currentMsgId;
       const content = Array.isArray(msg.content) ? msg.content : [];
@@ -1087,8 +1088,9 @@ export function snapStartToGroupBoundary(arr: UiEvent[], start: number, end: num
 // scan. Async sub-agents interleave their block PARTS with the outer turn's
 // (and each other's), so nested-block wholeness cannot come from a linear
 // scan — it comes from the group-boundary resolver, which moves the cut in
-// either direction. A child with no head at or before it in [0, end) is
-// unreachable by design rather than served orphaned. Do NOT extend this state
+// either direction. A child with no head at or before it in [0, end) has the
+// cut pushed past it rather than being served orphaned, except where that would
+// leave the window empty (lastQuiescentAtOrBefore). Do NOT extend this state
 // machine to nested blocks: it would destroy quiescent density across every
 // background-task region while adding nothing the group snap already
 // guarantees.
@@ -1136,7 +1138,10 @@ function namedBlock(ev: UiEvent): string | null {
 //
 // THE GUARD IS LOAD-BEARING: the retire reads ONLY events that carry BOTH a
 // msgId and a numeric blockIdx. An event that names no block (`system`,
-// `tool_result`) must retire nothing.
+// `tool_result`, a bare `assistant_message`) must retire nothing, or an armed
+// interrupt can cut a block that is still streaming. The guard alone does not
+// ensure this for the parser's `assistant_message`: it can carry both fields, so
+// one whose key differs from an open block's retires that block.
 //
 // TOOL SPANS ARE STRICT AND STAY STRICT: `pendingTools` is discharged only by a
 // matching `tool_result` or a turn boundary — never by progression. In the
