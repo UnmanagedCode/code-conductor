@@ -2107,11 +2107,12 @@ export class Instance extends EventEmitter implements InstanceLike {
     // it survives a SIGKILL that happens before the first turn_end (where
     // _writeSessionMetadata also sets it).
     if (this.persistent) writes.push(setSegmentPersistent(backingId, true, { owner: this.sessionId }));
-    // The backend id + exact model, which the jsonl can't carry (which backend
-    // ran, and the full model id the inner CLI reports lossily), so every resume
-    // path re-acquires them (see _recordBackend). The capacity rides along as a
-    // last-known fallback for a resume after the custom-model row is deleted. Runs
-    // on every spawn/resume, so a model-unknown record self-heals.
+    // Persist the backend id + exact model, which the jsonl can't carry (which
+    // backend ran, and the full model id the inner CLI reports lossily), so every
+    // resume path re-acquires them (see _recordBackend). The capacity rides along
+    // as a last-known fallback for a resume after the custom-model row is deleted.
+    // Runs on every spawn/resume, so a model-unknown record self-heals once
+    // this.model holds a real id.
     writes.push(this._recordBackend());
     // Where the session runs, for every session: what keeps its transcript
     // locatable once its worktree is deleted (findSessionLocation).
@@ -2295,9 +2296,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     if (leafUuidThisLine) this._lastLeafUuid = leafUuidThisLine;
 
     for (const ev of events) {
-      // While DRAINING, the CLI's interrupt marker is dropped whole: that turn
-      // already annotates as drain_abort, and a suppressed annotation must not
-      // dirty the idle window either.
+      // The CLI's interrupt marker for a turn we are DRAINING is dropped whole:
+      // that turn already annotates as drain_abort, and a suppressed annotation
+      // must not dirty the idle window either.
       if (ev.kind === 'system' && ev.subtype === 'soft_interrupted' && this._drainListener) continue;
       // Before the event's own state mutations, so it reads the status the event
       // ARRIVED under (see _idleWindowDirty).
@@ -2606,7 +2607,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       // Action on overage: only SIGNAL the trip here. The Instance has no reference
       // to the manager or idle-wake graph, so the conductor-aware stop decision and
       // the global one-shot flag belong to InstanceManager._handleOverageTrip.
-      // `_overageHandled` throttles re-emits within a run.
+      // `_overageHandled` throttles repeat emits, but is also reset on a running
+      // process, so the same process can signal again.
       if (ev.kind === 'system' && ev.subtype === 'rate_limit_event') {
         const info = (ev.data as { rate_limit_info?: unknown } | null | undefined)?.rate_limit_info;
         const resetSecs = parseResetEpochSecs(info) ?? parseResetEpochSecs(ev.data);
@@ -2770,9 +2772,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     // outlive the session.
     void this._fuse?.teardown();
     this._closeDebugStreams();
-    // `exitIgnored` covers the resume-restart path (shutdownForResumeSync): a
-    // normal session stopped there must not be archived, so that the next boot can
-    // `--resume` it.
+    // `exitIgnored` covers the resume-restart path (shutdownForResumeSync): the
+    // next boot resumes its live, prompted sessions, so their exit must not
+    // archive them. Archiving would not block a resume, but it deletes the
+    // sub-agent dir and sets the archived flag, which a resume does not clear.
     // Announced as `exit_archive` (never rejects) so the manager can await it in
     // shutdown() even after this instance has left byId.
     if (!this.persistent && !this.transition.exitIgnored) this.emit('exit_archive', this._retireOnExit());
