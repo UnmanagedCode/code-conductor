@@ -1,8 +1,10 @@
 // Carrying live sessions across a stop of cc: the resume facts and entries, the
 // drain (old process, run by runRestart, src/restart.ts) and the restore (new
-// process, on boot). The running recorder (src/runningRecord.ts) writes the
-// same entries while cc runs as finishDrain writes at a clean stop, so a stop
-// with no drain (a crash, a kill, a reboot) restores the same sessions.
+// process, on boot). Networking stays up during the drain, so in-flight hook
+// round-trips finish and the UI shows progress. The running recorder
+// (src/runningRecord.ts) writes the same entries while cc runs as finishDrain
+// writes at a clean stop, so a stop with no drain (a crash, a kill, a reboot)
+// restores the same sessions.
 // The whole flow: docs/components/restart.md → src/resumeRestart.ts.
 
 import { waitFor } from './waitFor.ts';
@@ -211,8 +213,10 @@ export function captureResumeFacts(instances: InstanceManagerLike): ResumeFacts 
   // ones with nothing pending (resurrected silently): mid-turn, or idle but
   // waiting on a wake, such as a conductor that ended its turn to wait on a
   // worker and still has re-conduct work. isIdleCaller is wider than "its
-  // worker is mid-turn" (IdleSubscriptionHub.isCaller says what counts). A stop
-  // widens this for top-level sessions whose background work it kills — in
+  // worker is mid-turn": it also counts a wake still armed on an idle target
+  // after a deferred turn_end or a dropped idle-drain settle, and the held and
+  // undelivered wakes IdleSubscriptionHub.isCaller lists. A stop widens this
+  // for top-level sessions whose background work it kills — in
   // buildResumeEntries, since an aborted restart kills none.
   const busy = new Set(
     live.filter((i) => i.status === 'turn' || instances.isIdleCaller(i.id)).map((i) => i.id),
@@ -550,7 +554,9 @@ export async function restoreFromResumeManifest({ instances, log = console, stag
         // idle (well past create()→spawn()'s flag-clear, so the clear can't wipe
         // it). `_inUsageWindowFlow(inst)` guards against re-arming onto a
         // now-exempt (e.g. ollama-only) restored session; such a session never
-        // persisted overageStopped:true, so this is belt-and-braces.
+        // persisted overageStopped:true, so this is belt-and-braces. Its root
+        // scoping changes nothing for an instance this loop creates, which is its
+        // own root (`callerInstanceId: null`).
         //
         // Policy beats a persisted mark: the entry records the MARK,
         // settings.json records the POLICY. If the operator moved off

@@ -118,13 +118,14 @@ interface Split {
   lastSurvivingUuid: string | null;
 }
 
-// Split a jsonl text at the target prompt: `dropped` starts with the target's
-// line, and `droppedText` is its prompt text (a command wrapper in its command
-// form, which the composer can resend). Throws a PROMPT_OUT_OF_RANGE 400 if the
-// index isn't found, and a PROMPT_MISMATCH 409 if the target's replayed text is
-// not `expectedText`. A split landing right after a local-command caveat moves
-// the caveat to the dropped side: it belongs to the command line being dropped,
-// and left behind its "do not respond" text would precede the next prompt.
+// Split a jsonl text at the target prompt: `dropped` holds the target's line and
+// everything after it, and `droppedText` is the target's prompt text (a command
+// wrapper in its command form, which the composer can resend). Throws a
+// PROMPT_OUT_OF_RANGE 400 if the index isn't found, and a PROMPT_MISMATCH 409 if
+// the target's replayed text is not `expectedText`. A split landing right after a
+// local-command caveat moves the caveat to the dropped side too: it belongs to
+// the command line being dropped, and left behind its "do not respond" text would
+// precede the next prompt.
 export function splitAtUserMessage(text: string, { userMessageIndex, expectedText }: {
   userMessageIndex: number; expectedText: string;
 }): Split {

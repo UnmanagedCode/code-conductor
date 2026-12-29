@@ -3,8 +3,10 @@
 // `result.usage` reads cache_read 0 however much the provider served from
 // cache. Each call's cached share is estimated as min(this call's prompt, the
 // previous call's prompt + output), since the cache holds the previous call's
-// context including what it generated. The turn's sum re-splits
-// `usage.input_tokens`; the reported total is never changed. Rules and callers:
+// context including what it generated; a call with no previous figures to go by
+// (none yet, or dropped by a reset) and one whose prompt shrank count as
+// uncached. The turn's sum re-splits `usage.input_tokens`; the reported total is
+// never changed. Rules and callers:
 // docs/components/web.md → src/cacheEstimate.ts.
 
 import { promptTokenSum } from './parser.ts';
