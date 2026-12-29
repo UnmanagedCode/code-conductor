@@ -1,24 +1,17 @@
 // The running record (`<store>/running-sessions.json`): what a boot restores
 // from when the previous process stopped without a drain.
 //
-// The recorder keeps the file current while cc runs. It holds the same resume
-// entries finishDrain writes into the manifest (captureResumeFacts +
-// buildResumeEntries, src/resumeRestart.ts), so an unclean stop restores the
-// same sessions a Restart would, plus one `clis` row per locally spawned CLI
-// process for the boot-time orphan reap below. It writes on change only:
-// every manager `status`, `list_changed`, `subscription_changed` and
-// `transition_settled` event schedules a trailing-debounced flush, and a flush
-// whose payload is byte-equal to the last write writes nothing. finishDrain
-// removes the file at a clean stop; the restart and shutdown paths pause the
-// recorder first, so the closing CLIs cannot write it back. Paused, it still
-// reads the start time of a CLI launched meanwhile.
+// The recorder keeps the file current while cc runs. It builds its resume
+// entries with the same functions as finishDrain's manifest
+// (src/resumeRestart.ts), so an unclean stop restores the same sessions a
+// Restart would, and adds the `clis` rows for the boot-time orphan reap.
+// finishDrain removes the file at a clean stop; the restart and shutdown paths
+// pause the recorder first, so the closing CLIs cannot write it back.
 //
-// The reap: a CLI is not tied to cc's lifetime (spawnOptions('child')), so one
-// that outlived a crash or a kill of cc alone can still be writing its
-// transcript when the next boot resumes the session. reapOrphanedClis runs at
-// boot before any instance exists and terminates every recorded CLI still
-// running — only after its start time (Platform.processStartTime) proves the
-// pid still names the same process.
+// The reap (reapOrphanedClis) exists because a CLI is not tied to cc's lifetime
+// (spawnOptions('child')): one that outlived a crash or a kill of cc alone can
+// still be writing its transcript when the next boot resumes the session, so the
+// reap runs before any instance exists.
 
 import type { Platform } from './platform/index.ts';
 import { pidIsAlive } from './systems/fuse/driver.ts';

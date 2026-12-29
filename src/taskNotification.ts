@@ -2,13 +2,9 @@
 // (a Bash, Agent or Monitor call) completes or fails, the transcript shows one
 // system line naming it, its status and its exit code.
 //
-// The single source for what that line is made of: the rendering rule, the
-// sentence parsers, the UI event shape, and the two adapters that build that
-// event — from the live stdout `system/task_notification` frame and from the
-// persisted `queue-operation` `enqueue` line — plus the replay-only
-// `turn_boundary` its delivery line marks. Wired by src/parser.ts (live),
-// src/transcript.ts (replay), src/eventArchive.ts (correlation) and
-// web/src/conversation/items.tsx (render).
+// The single source for the rendering rule, the sentence parsers, the UI event
+// shape, the live and replay adapters that build that event, and the
+// replay-only `turn_boundary`.
 //
 // A notification renders (`data.notified`) only when its task was started in
 // the background and ended `completed` or `failed`. A foreground task's

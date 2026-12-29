@@ -1,37 +1,27 @@
 // Build the web frontend (web/ → web/dist/) when its inputs changed since the
 // last build. "Changed" is a content hash of every input file, stored beside the
-// output, so a `git pull`, a self-update or a hand edit all rebuild while a plain
-// restart does not. Vite runs as a child process — still no shell and no npx,
-// the same code path on Linux, Windows and Termux — because a long-lived process
-// that has just run `npm install` holds the pre-install vite in its module cache.
+// output. Vite runs as a child process, with no shell and no npx, because a
+// long-lived process that has just run `npm install` holds the pre-install vite
+// in its module cache.
 //
 // Callers:
 //   - a relaunch (src/relaunchPrep.ts) stages the build into `web/dist.next` in
 //     the OLD process, before anything is torn down, and never touches what is
 //     served; a failure refuses the relaunch;
-//   - boot (ensureWebBuild) adopts a staged build whose stamp matches, and
-//     otherwise builds web/dist itself;
+//   - boot (ensureWebBuild) adopts a staged build or builds web/dist itself;
 //   - cc's own post-merge hook (src/webPostMerge.ts), in a separate process,
 //     either makes web/dist current while the server runs (refreshWebDist) or
 //     stages the build for the next start (stageWebBuild).
 //
-// Boot and the hook share refreshWebDist, so "make dist current" has one
-// implementation. A staged build is adopted only while its stamp matches the
-// current sources, so a stale stage can never override a newer build. Only a
-// stale stage is ever removed, and always renamed aside first: a stage
+// A staged build is adopted only while its stamp matches the current sources.
+// Only a stale stage is ever removed, and always renamed aside first: a stage
 // stamped with the current hash may be a relaunch's, prepared concurrently in
-// the server while the hook runs, and is redundant with a current dist at
-// worst. A whole-dir rename is atomic, so no removal can leave a partial stage
-// that still carries a matching stamp.
+// the server while the hook runs. A whole-dir rename is atomic, so no removal
+// can leave a partial stage that still carries a matching stamp.
 //
 // The boot build runs after the server is listening, so /api/health and the MCP
 // endpoint answer at once (the Termux widget and the Windows launcher poll
-// them). Output goes to a temp dir and is swapped in by rename-aside, so a
-// previous build keeps serving until the new one is in place, and a failed build
-// or a failed swap leaves it serving — unless the swap cannot put it back
-// either, which leaves no build. Until any build exists, the UI route answers a
-// self-refreshing "building" page; a failure with no build in place answers 503
-// naming the error. A failure never stops the server.
+// them). A failure never stops the server.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

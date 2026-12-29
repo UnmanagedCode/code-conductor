@@ -1,27 +1,19 @@
 // Getting a fast-forward pull past cc's own regenerated convention files.
 //
 // cc rewrites a registered project's CONVENTIONS.md and writes the
-// `@CONVENTIONS.md` import into its CLAUDE.local.md — or, when a CLAUDE.md
-// already carries the line, nowhere (src/projectClaudeMd.ts). A checkout cc
-// pulls into — a Plugin Library clone, cc's own checkout when it is registered —
-// can therefore carry that dirt, and `git pull --ff-only` refuses whenever
-// upstream touches one of those paths. A CLAUDE.md whose only change is a
-// prepended import (written by an older cc) is discardable too. The one rule:
-// discard only what is PROVEN to be cc's output, pull, then regenerate whether
-// the pull succeeded or not. Hand-made changes are never discarded; git alone
-// decides whether they block the pull.
+// `@CONVENTIONS.md` import into its CLAUDE.local.md unless a CLAUDE.md already
+// carries it (src/projectClaudeMd.ts). A checkout cc pulls into can therefore
+// carry that dirt, and `git pull --ff-only` refuses whenever upstream touches one
+// of those paths. A CLAUDE.md whose only change is a prepended import (written by
+// an older cc) is discardable too. The one rule: discard only what is PROVEN to
+// be cc's output, pull, then regenerate whether the pull succeeded or not.
+// Hand-made changes are never discarded; git alone decides whether they block the
+// pull.
 //
-// Proof is the generator's own functions applied to HEAD's blob:
-//   - CLAUDE.md and CLAUDE.local.md are cc's iff they equal
-//     withConventionsImport(HEAD's blob), modulo line endings (a CRLF checkout
-//     of an LF blob is still cc's write);
-//   - CONVENTIONS.md is cc's iff its line 1 (without its `\r`) equals the marker
-//     cc derives from HEAD's copy. The body is app-owned; line 1 is the project's selection,
-//     which only the user changes — by hand, or through the sidebar's Edit
-//     conventions…, which leaves it uncommitted — so a different line 1 is
-//     the user's change, never discarded.
-// Only ` M` / `??` at the checkout root are candidates. Staged, deleted,
-// renamed, unmerged and every other path are "other dirt".
+// Proof is the generator's own functions applied to HEAD's blob. For
+// CONVENTIONS.md only line 1 is compared: the body is app-owned, but line 1 is
+// the project's selection, which only the user changes — by hand, or through the
+// sidebar's Edit conventions…, which leaves it uncommitted.
 
 import path from 'node:path';
 import type { System } from './systems/system.ts';
