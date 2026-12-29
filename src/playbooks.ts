@@ -911,8 +911,9 @@ async function loadFrom(plugins: { records: PluginPlaybookRecord[] } | { error: 
 // The contract is in docs/protocol/playbooks.md → Worker tools, Definition
 // cache. The constraints behind it:
 //
-// EXACT, NOT TIMED. An edit that completed before a loadPlaybooks() call began
-// governs that call.
+// EXACT, NOT TIMED. Every loadPlaybooks() call revalidates the last result
+// against a stat fingerprint of every file it was read from, and compares the
+// plugin records, so an edit that completed before the call began governs it.
 //
 // ORDER. A full load stats the directory before listing it and every file
 // before the loader reads it, so a change racing the load moves a field the
@@ -1251,9 +1252,10 @@ function decideSpawn(
   // spawn_instance({resume}) that the SESSION_NOT_LIVE refusal names work. A
   // `resume` naming no tracked worker falls through to the logic below, so a
   // loose session is adopted by naming playbook + stage.
-  // Every id this function looks up for a resume is the public HANDLE, which
-  // `args.resume` need not be (see DecideInput.resumeHandle): a segment's first
-  // 8 chars would read like a public id and be none.
+  // Every id this function looks up or prints for a resume is the public HANDLE,
+  // which `args.resume` need not be (see DecideInput.resumeHandle): `bySession` is
+  // keyed by public id, and a segment's first 8 chars would read like a public id
+  // and be none.
   const resumeId = resumeHandle || (typeof args.resume === 'string' ? args.resume : '');
   const recorded = resumeId ? projection.bySession.get(resumeId) : undefined;
   if (recorded) return decideResume({ args, resumeId, recorded, playbooks });

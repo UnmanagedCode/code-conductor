@@ -556,7 +556,7 @@ export async function findSessionLocation(sessionId: string): Promise<SessionLoc
   // anything that's safe to interpolate into a filename. The point is to
   // reject path-traversal payloads before they touch the filesystem.
   if (!isSessionId(sessionId)) return null;
-  // Resolve ONCE, here, rather than at each of the four call sites — they pass
+  // Resolve ONCE, here, rather than at each call site — they pass
   // mixed provenance (a conductor's public id, a REST path param, a segment id
   // off an archived row, an already-backing id from _doCreate) and this is the
   // one home that can normalise all of them.
@@ -839,11 +839,10 @@ export interface ArchivedSessionRow {
 // enumerates known project and worktree paths. Only projects with at least one
 // listed row are returned.
 //
-// DELIBERATELY passes no `excludeSessionIds`: both exclusion sets name LIVE
-// sessions, and a live session's transcript is never archived (archiving refuses
-// or kills a live instance first). The row ids keep a SUPERSEDED segment's
-// filename, so each archived transcript stays addressable for restore/delete
-// (projectRowId).
+// Passes no `excludeSessionIds`, so a listed session can be LIVE: resuming an
+// archived session does not clear its flag (Restore does), and a removed
+// worktree lists every row. The row ids keep a SUPERSEDED segment's filename, so
+// each archived transcript stays addressable for restore/delete (projectRowId).
 export async function listArchivedGroupedByProject(): Promise<{ project: string; sessions: ArchivedSessionRow[] }[]> {
   // `.conduct` is included here so its archived normal sessions are visible in
   // Settings → Archived — the same opt-in findSessionLocation makes.
