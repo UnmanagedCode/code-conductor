@@ -4135,12 +4135,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return Object.assign(new Error(message), { statusCode: 409, code });
   }
 
-  // Thin wrapper over _doCreate that serialises concurrent resumes of the same
-  // session. The corruption-prevention checks live HERE, in the synchronous
-  // prefix (no `await` before they run), so two concurrent resume calls — the
-  // user's resume racing the manifest restore, or a manual
-  // stop+resume — can't both slip past during the await gap _doCreate opens
-  // before spawn() attaches `.proc`.
+  // Serialises concurrent resumes of one session in front of _doCreate: a user's
+  // resume racing the manifest restore, say, or a manual stop+resume. The checks
+  // must stay in this synchronous prefix (no `await` before them), or both
+  // resumes slip past during the await gap _doCreate opens before spawn()
+  // attaches `.proc`.
   create(opts: CreateInstanceInput = {}): Promise<Instance> {
     const refused = this._createRefusal();
     if (refused) return Promise.reject(refused);
@@ -4157,24 +4156,19 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
         { statusCode: 409 },
       );
     }
-    // In-flight: a concurrent create() is already resuming this session but hasn't
-    // spawned yet (so the live-guard above can't see it). Coalesce onto that
-    // promise — both callers get the same restored instance, one subprocess.
+    // A concurrent create() is already resuming this session but hasn't spawned
+    // yet, so the live-guard above can't see it: coalesce onto its promise.
     //
-    // The key is NORMALIZED to the session's public id when we know it, so two
-    // callers naming the same session by different forms (its public id and one of
-    // its segments) still coalesce instead of racing two subprocesses onto one
-    // transcript. anyForSession is synchronous and in-memory, so this stays inside
-    // the no-await prefix that makes the guards above sound.
+    // The key is the session's public id when we know it, so naming it by its
+    // public id and by a segment still coalesces. anyForSession is synchronous and
+    // in-memory, which keeps the no-await prefix that makes these guards sound.
     const key = this.anyForSession(resume)?.sessionId ?? resume;
     const inflight = this._resuming.get(key);
     if (inflight) return inflight;
     const p = this._doCreate(opts);
     this._resuming.set(key, p);
-    // Release when the create settles — success OR failure. On success `.proc`
-    // is set, so the live-guard above covers subsequent resumes; on failure
-    // (bad sid / spawn throw) we must clear the entry so it doesn't wedge
-    // future resumes of this session.
+    // Released on failure too, or a bad sid or spawn throw would wedge future
+    // resumes of this session. On success the live-guard above covers them.
     const release = () => { if (this._resuming.get(key) === p) this._resuming.delete(key); };
     p.then(release, release);
     return p;
@@ -4194,14 +4188,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (resume) {
       publicId = await publicIdFor(resume);
       resume = await resolveBacking(resume);
-      // Check-and-claim, with NO await between them. `isSessionLive` covers a
-      // session still inside its own resume (`_resumingPublicIds`, which create()'s
-      // synchronous prefix cannot see at all), a proc-attached instance (which that
-      // prefix sees only when the caller named a form already in memory) and the
-      // relaunch windows. Those windows are a real double-spawn hole,
-      // not a formality: a resume issued during a prune's kill→relaunch or a
-      // respawn/rewind's passes a `proc`-only guard and starts a second CLI on one
-      // transcript. It is also the guard the reclaim below runs behind.
+      // Check-and-claim, with NO await between them. Do not narrow the check to a
+      // `proc` test: a resume issued while another resume is in flight, or during
+      // a relaunch window (a prune's, rewind's or respawn's, say), would pass it
+      // and start a second CLI on one transcript. The resume reclaim also runs
+      // behind this guard (see isSessionLive).
       if (this.isSessionLive(publicId)) {
         // Read ONLY to build the message — never to decide.
         const live = this.liveForSession(publicId);
@@ -4216,10 +4207,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       this._resumingPublicIds.add(publicId);
     }
     try {
-      // The reclaim of superseded instances for this session lives at the END of
-      // _doCreateResolved, not here: it must run past every validation and refusal
-      // path, so a resume that is about to be REFUSED leaves the session's existing
-      // instance alone. The claim taken above is held across it either way.
       return await this._doCreateResolved({ ...opts, resume }, publicId);
     } finally {
       if (publicId) this._resumingPublicIds.delete(publicId);
@@ -4227,14 +4214,12 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   }
 
   async _doCreateResolved({ project, resume, mode, effort, tier, role, thinking, model, contextWindowTokens: carriedContextWindowTokens, backend: explicitBackend, worktree, baseWorktree, name, persistent, pristine, conducted, callerInstanceId, debug, autoApprovePlan, playbookEnforcement, prefill, actor, launchCause }: CreateInstanceInput = {}, publicId: string | null = null): Promise<Instance> {
-    // On resume, when the caller didn't pin an explicit worktree, recover the
-    // session's recorded project + worktree via findSessionLocation. This is
-    // what makes spawn_instance({resume}) "just work" for an MCP conductor
-    // that only knows the sessionId — and it's not cosmetic: spawn() below
-    // launches the subprocess with this cwd, and the CLI derives the
-    // transcript path from cwd, so a wrong cwd silently drops prior history
-    // even though --resume <id> is passed correctly. `resume` is ALREADY the
-    // backing id and `publicId` the session's public one — both from _doCreate.
+    // On a resume with no explicit worktree, recover the session's recorded
+    // project + worktree, so a caller that knows only the sessionId can resume.
+    // The cwd must be right: the CLI derives the transcript path from it, so a
+    // wrong cwd silently drops prior history even though `--resume <id>` is
+    // passed. `resume` is ALREADY the backing id and `publicId` the session's
+    // public one — both from _doCreate.
     if (resume && worktree === undefined) {
       const hit = await findSessionLocation(resume).catch(() => null);
       if (hit) {
@@ -4250,13 +4235,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // The hidden conductor project is created on demand, so a create never depends on a prior /ensure.
     if (project === CONDUCT_PROJECT_NAME) await ensureConductProject();
     const proj = await getProject(project);
-    // A worker on a NON-LOCAL system still runs the CLI here — the CLI is
-    // always local — but never in the project's own directory, which is a path
-    // on another machine. Its cwd is a cc-owned session root (resolved below,
-    // once the worktree is known), and its tools cross the boundary one call at
-    // a time. A system cc cannot run a command on cannot host a session at all:
-    // every non-local system is reached over the provider protocol, so this
-    // refuses rather than silently degrading to a session with no Bash.
     const remote = proj.system.id !== LOCAL_SYSTEM_ID;
     if (remote && !this._platform.capabilities.fuseUnion) throw capabilityRefusal('fuseUnion');
     if (remote && !isRedirectable(proj.system)) {
@@ -4268,11 +4246,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
     // create() is policy-light: mode never depends on persistent.
     //
-    // A resume inherits the mode the session was recorded in, so bringing a
-    // planning session back doesn't silently hand it full tool access. An
-    // unrecorded session (one that predates the store — there is no backfill)
-    // resolves to DEFAULT_RESUME_MODE, i.e. exactly the previous behaviour.
-    // An explicit `mode` still wins, via the `??` below.
+    // A resume inherits the session's recorded mode, so bringing a planning
+    // session back doesn't silently hand it full tool access.
     const defaultMode = resume
       ? effectiveResumeMode(await getSessionMode(publicId ?? resume).catch(() => null))
       : DEFAULT_MODE;
@@ -4280,11 +4255,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (!VALID_MODES.has(finalMode)) {
       throw httpError(400, 'invalid mode (must be plan or bypassPermissions)');
     }
-    // `tier`/`role` are carried ONLY to resolve the default effort — the model +
-    // backend are already resolved to concrete values by the caller. They are not
-    // stored on the Instance: `this.effort` holds the resolved level, which is what
-    // respawn/resume reuse. resolveSpawnEffort owns validation too (an explicit
-    // invalid effort throws 400 there).
+    // `tier`/`role` only pick the default effort: the caller has already resolved
+    // them to `model` and `backend`. Only the resolved level is stored
+    // (`this.effort`), and a relaunch reuses it. resolveSpawnEffort also validates
+    // an explicit `effort`.
     const finalEffort = resolveSpawnEffort({ effort, tier, role });
     const finalThinking = thinking ?? DEFAULT_THINKING;
     if (!VALID_THINKING.has(finalThinking)) {
@@ -4292,9 +4266,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
     let finalModel = (typeof model === 'string' && model.trim()) ? model.trim() : null;
 
-    // Backend (a registry id) is the sole discriminator. `model` is a plain id for
-    // EVERY backend and is NOT cleared for non-Claude ones. A resume with no
-    // explicit `backend` takes the one the session store recorded.
+    // Backend (a registry id) is the sole discriminator; `model` is a plain id for
+    // EVERY backend.
     //
     // An EXPLICIT backend that isn't in the registry must refuse, not fall back to
     // `claude`: `finalModel` keeps the caller's foreign model id, so the fallback
@@ -4312,11 +4285,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       try { rec = await getSessionBackend(publicId ?? resume); } catch { /* best-effort */ }
       if (rec) {
         // The recorded backend may have been REMOVED from the registry since this
-        // session last ran: refuse, for the reason given above. Deliberately
-        // BEFORE the session-existence checks further down, so a record whose
-        // transcript went missing reports this instead of a 404. That is
-        // accepted: this error is the more actionable, and a resume that would
-        // launch the real `claude` with a foreign model id must get no further.
+        // session last ran: refuse, as above. Deliberately here, BEFORE the resume
+        // pre-flight below, so a record whose transcript went missing reports this,
+        // the more actionable error, instead of a 404.
         if (!isKnownBackend(rec.backend)) {
           throw Object.assign(
             new Error(`session was last run on backend '${rec.backend}', which no longer exists — re-add it in Settings → Backends, or resume with an explicit model`),
@@ -4324,14 +4295,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
           );
         }
         backend = rec.backend;
-        // The record carries the FULL exact model id; the jsonl only holds the
-        // CLI's lossy (tag-stripped) report, and names the PREVIOUS model until
-        // a turn runs on a new one. Prefer the record's — this is what stops
-        // `deepseek-v4-flash:cloud` resuming as the unpullable tagless
-        // `deepseek-v4-flash`, `gpt-5.6-sol[1m]` resuming as an id the registry
-        // doesn't know, and a session just switched onto `claude` resuming with
-        // its old backend's id. A null (legacy) model falls through to the
-        // readLastSessionModel jsonl recovery below.
+        // Prefer the record's model: it is the FULL exact id, while the jsonl only
+        // holds the CLI's lossy (tag-stripped) report, which can turn
+        // `deepseek-v4-flash:cloud` into an unpullable tagless id, and which names
+        // the PREVIOUS model until a turn runs on a new one.
         if (!finalModel && rec.model) finalModel = rec.model;
         // Last known capacity, used only if the custom-model row is gone by now.
         if (!Number.isFinite(carriedContextWindowTokens) && Number.isFinite(rec.contextWindowTokens)) {
@@ -4411,27 +4378,19 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       cwd = worktreeMeta.worktreePath;
     }
 
-    // WHERE THIS SESSION'S TRANSCRIPT LIVES, resolved ONCE here and frozen onto
-    // the Instance. `cwd` is final by this point — project path or worktree path
-    // — and the record supplies the machine coordinate that tells two remotes at
-    // one absolute path apart. Every transcript read and write below, and every
-    // one the Instance makes later, goes through this rather than re-deriving:
-    // a second derivation is a second chance to disagree.
+    // Resolved ONCE, now that `cwd` is final, and frozen onto the Instance: every
+    // transcript read and write, here and in the Instance, goes through this
+    // rather than re-deriving a place that could disagree. The project record
+    // supplies the machine coordinate that tells two remotes at one absolute path
+    // apart.
     const transcriptPlace: TranscriptPlacement = await projectRootPlace(project, cwd);
 
-    // A REMOTE PROJECT'S `cwd` IS ITS PATH ON ITS OWN SYSTEM, and that is the
-    // whole of the rule: one spelling per path, whichever tool names it.
-    //
-    // Under the FUSE-union chroot the CLI runs INSIDE the project's real tree,
-    // so `cwd` and the shell's cwd are the same string and there is no second
-    // coordinate system to keep.
+    // A remote project's `cwd` IS its path on its own system: under the
+    // FUSE-union chroot the CLI runs inside the project's real tree, so there is
+    // one spelling per path and no second coordinate system.
     let redirectPlacement: RedirectPlacement | null = null;
     let mirrorScopeForSession: MirrorScope | null = null;
     let mirrorInert: string[] = [];
-    // RESOLVED ONCE, ABSOLUTE, and used twice below: as the CLI's host pin and
-    // as the daemon's marking event. Resolved up here rather than beside its
-    // uses because the refusal it can produce has to run ABOVE `new Instance(…)`
-    // — see the guard at the end of the `remote` block.
     let claudeCommand = '';
     if (remote) {
       redirectPlacement = {
@@ -4442,15 +4401,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
         worktree: worktreeMeta?.worktreeName ?? null,
         hostShell,
       };
-      // THE MIRROR ADVERTISEMENT, resolved here because its answer may be
-      // "there should not be a session here at all": `mirrorRoot` is the
-      // boundary of the union's REMOTE TIER, and `exclude` is what that tier
-      // must not serve.
-      //
-      // `mirror()` is memoised per connection generation (ProviderSystem), so
-      // this is NOT also the liveness check: a box that stopped since that
-      // generation began is invisible here. `_assertRemoteMountable` (launch())
-      // asks live, per spawn, and refuses by name.
+      // Resolved before the Instance exists, because the mirror advertisement may
+      // rule the session out. `mirror()` is memoised per connection generation,
+      // so this is NOT a liveness check: `_assertRemoteMountable` (launch()) asks
+      // live, per spawn.
       const { scope: mirrorScope, inert: mirrorNotes } = resolveMirrorScope({
         systemId: proj.system.id, project, systemPath: cwd,
         advertisement: await proj.system.mirror(),
@@ -4504,17 +4458,12 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       }
     }
 
-    // Resume pre-flight: refuse a resume id with no resumable conversation at the
-    // resolved cwd BEFORE constructing an Instance or spawning. When the caller
-    // gave `project`, nothing above refuses an id findSessionLocation cannot
-    // place, so a mistyped sessionId would otherwise spawn
-    // `claude --resume <bogus>` and crash, repeatably. Bailing here registers no
-    // phantom crashed Instance, so a retry soft-refuses identically.
+    // Resume pre-flight: refuse a resume id with no resumable conversation at
+    // `cwd` BEFORE constructing an Instance. When the caller gave `project`,
+    // nothing above refuses an id findSessionLocation cannot place, so a mistyped
+    // sessionId would spawn `claude --resume <bogus>` and crash, on every retry;
+    // a persistent session would also be left as a phantom crashed Instance.
     if (resume && !(await hasResumableConversation({ place: transcriptPlace, sessionId: resume }))) {
-      // NO GEOMETRY FOLLOW, and nothing to follow to. A remote session's cwd
-      // is the project's path on its system, fixed for the life of the
-      // registration — there is no geometry to follow, so a moved mirror
-      // advertisement is a refusal and nothing else.
       {
         // `cwd` rides as a PROPERTY, not just interpolated into the message:
         // spawnInstance (src/mcp/handlers.ts) rebuilds the conductor-facing
@@ -4530,12 +4479,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       }
     }
 
-    // On resume with neither an explicit nor a recorded model (a session
-    // never spawned since the record existed), recover the model the session
-    // was last run with by reading the most-recent assistant line in the
-    // jsonl. Otherwise `claude --resume <sid>` falls back to the account
-    // default (often Opus) and silently switches the model out from under
-    // a session that was spawned with Sonnet/Haiku.
+    // A resume with neither an explicit nor a recorded model takes the last one
+    // in the jsonl: otherwise `claude --resume <sid>` falls back to the account
+    // default and silently switches the model.
     if (resume && !finalModel) {
       try {
         const prev = await readLastSessionModel({ place: transcriptPlace, sessionId: resume });
@@ -4543,11 +4489,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       } catch { /* best-effort */ }
     }
 
-    // Apply the launch tag. GATED ON `backend`, not on what the id looks like:
-    // for any substitution backend this returns the id byte-exact, because that
-    // string is the registry key everything downstream matches on. A Claude id
-    // gets its catalog tag (re)applied, which is also what re-tags a bare id
-    // recovered from the jsonl on a cold resume.
+    // Apply the launch tag. canonicalizeModel gates on `backend`, not on the id's
+    // shape; for a Claude id this also re-tags a bare id recovered from the jsonl.
     if (finalModel) finalModel = canonicalizeModel(finalModel, backend) ?? null;
 
     // Null-model guard: a substitution-backend session with no resolvable model
@@ -4582,23 +4525,19 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       assertBackendLaunchResolvable({ backend, model: finalModel, platform: this._platform, project, systemId: proj.system.id });
     }
 
-    // Resolve context capacity ONCE, from the {backend, exact model} pair settled
-    // above. The live registry WINS over any carried value: a custom model's
-    // window is user-editable, so a resume must pick up a correction.
-    // `carriedContextWindowTokens` is the fallback for a custom-model row DELETED
-    // since the session last ran, so the ctx bar does not turn unknown.
+    // Resolved ONCE, from the settled {backend, exact model} pair. The live
+    // registry WINS over a carried value, because a custom model's window is
+    // user-editable; the carried one covers a custom-model row DELETED since the
+    // session last ran.
     const finalContextWindowTokens =
       resolveContextWindowTokens({ backend, model: finalModel })
       ?? (Number.isFinite(carriedContextWindowTokens) ? carriedContextWindowTokens : null);
 
-    // The conducted marker is set explicitly on the MCP spawn path. When
-    // resuming a historical session, recover it from the session store
-    // so a UI-resumed conducted session re-acquires the marker (survives
-    // --resume). Per-session and immutable, so OR-ing the two is safe.
-    // A resume with no caller (a UI/REST one) also recovers the session's stored
-    // lineage: the recorded parent and its chain's root, and the live spawn edge
-    // when that parent is running. A caller's resume makes the caller parent and
-    // root, as a spawn does.
+    // A resume recovers the conducted marker from the session store (immutable
+    // per session, so OR-ing it with `conducted` is safe). With no caller (a
+    // UI/REST resume) it also recovers the stored parent and root, and the live
+    // spawn edge when that parent is running; a caller's resume takes parent and
+    // root from the caller, as a spawn does.
     let conductedFlag = !!conducted;
     let effectiveCaller: string | null = callerInstanceId ?? null;
     let parentSessionId: string | null = null;
@@ -4635,22 +4574,19 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (!persistent && resume) {
       try { if (await isPersistent(resume)) persistent = true; } catch { /* best-effort */ }
     }
-    // Recover firstPrompt from the jsonl on resume: a resumed session gets a NEW
-    // Instance with firstPrompt null, so prompt()'s fallback-when-null would
-    // relabel the session with whatever is typed next. `--resume` appends to the
-    // same jsonl (verified across a real resume), so the original first prompt is
-    // still in it.
+    // A resumed session gets a NEW Instance with firstPrompt null, and prompt()
+    // would then label the session with whatever is typed next. `--resume`
+    // appends to the same jsonl, so the original first prompt is still there.
     let recoveredFirstPrompt: string | null = null;
     if (resume) {
       try { recoveredFirstPrompt = await readFirstPrompt(sessionFilePath(transcriptPlace, resume)); }
       catch { /* best-effort */ }
     }
 
-    // Resolve + validate the Claude Code plugin roots here (async launch-config,
-    // like mcpServerUrl) so the sync spawn() can just append the frozen list:
-    // cc's built-in root, then the enabled plugins'. Best-effort: a resolver
-    // failure must never block a spawn, and the built-in root is composed
-    // outside its try so a plugin-host failure cannot drop core skills.
+    // Resolved here (async) so the sync spawn() can append the frozen list: cc's
+    // built-in root, then the enabled plugins'. A resolver failure must never
+    // block a spawn, and the built-in root is composed outside the try so that
+    // such a failure cannot drop core skills.
     let pluginDirs: string[] = [];
     try { pluginDirs = await this._claudePluginDirsResolver(); }
     catch (e) { console.warn(`instances: claudePlugin resolve failed: ${(e as Error).message}`); }
@@ -4674,10 +4610,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       callerInstanceId: effectiveCaller,
       parentSessionId,
       rootSessionId,
-      // `debug` falls back to the persisted conductor-wide default only when
-      // the caller omitted it (undefined) — an explicit true/false always wins.
-      // `??` also treats an explicit `null` as "omitted" (falls through to the
-      // default) — there is no way to spell "off" other than `debug: false`.
       debug: !!(debug ?? getDebugByDefault()),
       claudePluginDirs,
       conventionSkillsDir: conventionSkillsDir(id),
@@ -4706,14 +4638,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       for (const staleId of this.idsForSession(publicId)) {
         try { await this.remove(staleId); }
         catch (e) {
-          // 404 = something else DELETED it from byId while we awaited (the
-          // exit-drop status listener, or a concurrent remove). That reaches the
-          // same post-condition, so a lost race is a success. Anything else is real.
-          // The other actor that can land in this gap — one REVIVING the husk — is
-          // not absorbed here and must not be: a revived husk is still present, so
-          // it never surfaces as 404. It is refused at its entry point instead
-          // (InstanceManager.respawn's claim check), with the residual case named
-          // in docs/architecture.md → Instance lifecycle.
+          // 404 = something else (the exit-drop status listener, a concurrent
+          // remove) DELETED it from byId while we awaited: the same
+          // post-condition, so success. A husk REVIVED in this gap never surfaces
+          // as 404 and must not be absorbed here: respawn refuses at its entry
+          // instead (docs/architecture.md → Instance lifecycle).
           if ((e as { statusCode?: number }).statusCode !== 404) throw e;
         }
       }
@@ -4723,13 +4652,11 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     if (refusedCreate) throw refusedCreate;
     this.byId.set(id, inst);
     if (autoApprovePlan) inst.autoApprovePlan = true;
-    // An explicit create-time value WINS over the persisted Settings default:
-    // src/resumeRestart.ts carries a restored session's own recorded level, and
-    // inheriting a since-changed default would silently up/downgrade it. With no
-    // explicit value, a fresh conductor starts at the Settings default — read
-    // live (the catalog does not cache), so it lands on the next spawn without a
-    // server restart. Set before launch() below, so the first status frame — the
-    // one the event log's `config` birth reads — already carries it.
+    // An explicit create-time value WINS over the Settings default:
+    // src/resumeRestart.ts carries a restored session's own level, which a
+    // since-changed default would silently up/downgrade. Otherwise a conductor
+    // takes the default, read live. Set BEFORE launch(), so the first status
+    // frame — the one the event log's `config` birth reads — carries it.
     if (playbookEnforcement) inst.playbookEnforcement = playbookEnforcement;
     else if (isConductorInstance(inst)) inst.playbookEnforcement = await getDefaultPlaybookEnforcement();
     // Fork prefill: the dropped prompt rides the new instance's first
@@ -4784,21 +4711,15 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
 
   syncOveragePolicy(...a: Parameters<typeof overageRouting.syncOveragePolicy>) { return overageRouting.syncOveragePolicy.apply(this, a); }
 
-  // Force the usage poller to tick NOW rather than at its next ~60s beat — the
-  // stop-direction half of a Settings → Models Apply, whose release-direction half
-  // is reevaluateOverageResumes above. Delegates into the composed
-  // UsageOverageMonitor so callers never reach through to it.
   forceUsageTick(): Promise<unknown> { return this._usageMonitor.forceTick(); }
 
   agentTreeRoot(...a: Parameters<typeof overageRouting.agentTreeRoot>) { return overageRouting.agentTreeRoot.apply(this, a); }
 
   agentTreeBackends(...a: Parameters<typeof overageRouting.agentTreeBackends>) { return overageRouting.agentTreeBackends.apply(this, a); }
 
-  // The usage-window domains the argument's OWN SUBTREE belongs to (it inherits
-  // `agentTreeBackends`' downward-only walk). Root resolution lives in
-  // `_inUsageWindowFlow`, not here — pushing it down would make
-  // `usageWindowDomainsOf(worker)` report its conductor's domains, a lie about the
-  // argument.
+  // The usage-window domains of the argument's OWN SUBTREE (`agentTreeBackends`
+  // walks downward only). Resolve the root in `_inUsageWindowFlow`, not here, or
+  // `usageWindowDomainsOf(worker)` would report its conductor's domains.
   usageWindowDomainsOf(inst: Instance): Set<string> {
     return new Set([...this.agentTreeBackends(inst)].map(usageDomainOfBackend));
   }
@@ -4873,10 +4794,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return inst;
   }
 
-  // After any FuseSession teardown: retry the run dirs an earlier teardown could
-  // not reclaim. `byId` is the liveness source — a dir is created only by
-  // `prepare()`, and every `launch()` acts on an instance that is already in it.
-  // The seams are the unit test's; production passes none.
+  // `byId` is the liveness source for the runtime sweep: a run dir is created
+  // only by `prepare()`, and every `launch()` acts on an instance already in
+  // `byId`. The seams are the unit test's; production passes none.
   _afterFuseTeardown(seams: { driver?: MountDriver; scan?: RawScan; log?: { warn: (...args: unknown[]) => void } } = {}) {
     return requestFuseSweep({ liveIds: () => this.byId.keys(), ...seams });
   }
@@ -4885,10 +4805,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     removeSessionDirs(inst);
   }
 
-  // The one way a session leaves the registry, and the only `byId.delete`.
-  // Synchronous, and safe to run twice: a normal session is forgotten when its
-  // process exits and again by the caller that stopped it. The caller stops the
-  // process, closes the remote shells and emits `list_changed`.
+  // The one way a session leaves the registry short of shutdown(), and the only
+  // `byId.delete`. Synchronous, and safe to run twice: a normal session is
+  // forgotten when its process exits and again by the caller that stopped it. The
+  // caller stops the process, closes the remote shells and emits `list_changed`.
   _forget(inst: Instance): void {
     const { id } = inst;
     // Its pager outlives it, for a pane still showing it.
@@ -4914,17 +4834,14 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
     // Before the first await: a launch under way must not spawn while this waits.
     const stay = inst.transition.leave();
-    // UNCONDITIONALLY, because `kill()` is the one place that reclaims a
-    // session's mount scaffolding and it handles the no-process case itself: an
-    // instance removed after a failed launch still owns a run directory and a
+    // UNCONDITIONALLY, because `kill()` handles the no-process case itself: an
+    // instance removed after a failed launch can still own a run directory and a
     // listening control socket, both created BEFORE spawn().
     try {
       await inst.kill({ graceMs: 500, ...(actor ? { actor } : {}) });
-      // Independently of the kill: an instance can be removed with no live
-      // process (it crashed, or it already exited), and a command it still has
-      // running on the remote system would then outlive every reference to the
-      // session that owns it — finishing on someone else's machine with nobody
-      // left to read the result.
+      // Independently of the kill: an instance with no live process can still have
+      // a command running on the remote system, which would then outlive every
+      // reference to the session.
       await inst._redirect?.close();
       // Inside the try: it can fail with the session still registered. Past the
       // delete it has left its own mark, which `stay` does not take back.
@@ -4936,10 +4853,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     this.emit('list_changed');
   }
 
-  // Cascade-kill every instance attached to a project (including any
-  // running inside worktrees of that project). Used by the
-  // project-delete endpoint. Failures are swallowed — we're tearing
-  // everything down anyway.
+  // Removes every instance of a project, those in its worktrees included.
   async removeAllForProject(projectName: string, { actor }: { actor?: Actor } = {}): Promise<number> {
     const victims = [...this.byId.values()].filter(i => i.project === projectName);
     const stays = new Map<Instance, () => void>();
@@ -4951,12 +4865,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       // Every session is waited for before the marks are cleared, so one that
       // fails cannot unmark others that are still stopping.
       const results = await Promise.allSettled(victims.map(async (i) => {
-        // UNCONDITIONALLY, for the same reason remove() does: `kill()` is the
-        // one place that reclaims a session's mount scaffolding and it handles
-        // the no-process case itself. An instance whose launch failed between
-        // prepare() and spawn() still owns a run directory and a LISTENING
-        // control socket, and gating on `proc` leaves both for the orchestrator's
-        // lifetime.
+        // UNCONDITIONALLY, as in remove(): gating on `proc` would leave a failed
+        // launch's run directory and LISTENING control socket behind for the
+        // orchestrator's lifetime.
         try { await i.kill({ graceMs: 200, ...(actor ? { actor } : {}) }); } catch { /* ignore */ }
         try { await i._redirect?.close(); } catch { /* ignore */ }
         try { this._forget(i); }
@@ -5014,15 +4925,14 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       // session JSONL flushed.
       try { inst.proc.stdin?.end(); } catch { /* gone */ }
     }
-    // The pid polled is the recorded inner one under the FUSE wrap (killablePid),
-    // and this path CANNOT run the mount teardown — it is async and process.exit
-    // follows immediately. sweepFuseSessions() at the next boot is what unmounts
-    // and reaps the daemon.
+    // This path CANNOT run the mount teardown — it is async and process.exit
+    // follows immediately. sweepFuseSessions() at the next boot unmounts and
+    // reaps the daemon.
     this._stopAllSync(live, this._syncStop, stopSurvivors);
   }
 
   // Bounded sync wait for every instance's process to exit (they were already
-  // sent EOF), polled together so the worst case is `graceMs` in total, then
+  // sent EOF), polled together so `graceMs` covers them all at once, then
   // optionally a SIGKILL — a tree kill where the platform has no soft signal —
   // for any pid still alive. `stopSurvivors` where SIGTERM is soft: SIGTERM
   // first, so a CLI can end its own tool processes, and SIGKILL after
@@ -5087,11 +4997,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return out;
   }
 
-  // Live (proc-attached) instances spawned by conductorId, for the renewal
-  // state block (src/sessionRenew.ts) — a safety net so a worker missing from
-  // a degraded self-authored summary is never orphaned. Distinct from
-  // conductedSubtreeOf: this filters to LIVE only and carries `status`, since
-  // the resume manifest's use case (any-with-sessionId, no status) differs.
+  // Live (proc-attached) instances spawned by conductorId, for the renewal state
+  // block (src/sessionRenew.ts): a safety net so a worker missing from a degraded
+  // self-authored summary is never orphaned.
   liveOwnedBy(conductorId: string): Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> {
     const out: Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> = [];
     for (const inst of this.byId.values()) {
