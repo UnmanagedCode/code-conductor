@@ -27,10 +27,9 @@ import {
 } from './systems/registry.ts';
 import { RUN_CODE_MAX_TIMEOUT_MS } from './codeMode/limits.ts';
 
-// The on-disk settings document, typed loosely: every leaf is `unknown` because
-// the file is app-owned but pre-dates this module's conversion and can hold
-// legacy/foreign values. Reads narrow at point of use (fail-safe defaults);
-// writes always write well-formed values back.
+// The on-disk settings document. Every leaf is `unknown` because the file can
+// hold legacy or foreign values: reads narrow at point of use, with fail-safe
+// defaults, and writes write well-formed values back.
 interface StoredSettings {
   transcribe?: { model?: unknown };
   tts?: { enabled?: unknown; voice?: unknown; rate?: unknown };
@@ -84,11 +83,10 @@ export async function setTranscribeModel(name: string): Promise<string> {
   return name;
 }
 
-// TTS group: the `tts` namespace holds { enabled, voice, rate }.
-// `enabled` gates auto-speak of finalized assistant messages; `voice` is the
-// active Piper voice name (null → built-in default, see ttsModels.ts); `rate`
-// is the playback speed multiplier (1.0 = natural). Each setter spreads the
-// existing namespace so it never clobbers `transcribe`/`models`.
+// TTS group: the `tts` namespace holds { enabled, voice, rate }: auto-speak of
+// finalized assistant messages, the active Piper voice (null → built-in default,
+// see ttsModels.ts) and the playback speed multiplier (1.0 = natural). Each
+// setter spreads the namespace so it keeps the other keys.
 const TTS_RATE_MIN = 0.5;
 const TTS_RATE_MAX = 2.0;
 
@@ -126,13 +124,11 @@ export async function setTtsRate(rate: unknown): Promise<number> {
   return clamped;
 }
 
-// Models group: action on overage (overtime). Enum 'none' | 'stop' |
-// 'stop-resume'. An overage trip — a rate_limit_event with isUsingOverage ===
-// true, or usage reaching the optional overage threshold — soft-interrupts the
-// running turn for both 'stop' and 'stop-resume'; 'stop-resume' additionally
-// arms a resume at the rate-limit reset time (docs/components/instances.md →
-// Overage trip detection + central routing). Off ('none') by default — strictly
-// opt-in.
+// Models group: action on overage. 'stop' and 'stop-resume' soft-interrupt the
+// running turn on an overage trip, and 'stop-resume' also arms a resume at the
+// rate-limit reset time; off ('none') by default. What trips it and which
+// sessions are stopped or armed: docs/components/instances.md → Overage trip
+// detection + central routing.
 const VALID_ON_OVERAGE = ['none', 'stop', 'stop-resume'];
 type OnOverageAction = 'none' | 'stop' | 'stop-resume';
 
@@ -224,11 +220,9 @@ export async function setAutoBackground(patch: unknown): Promise<AutoBackground>
 }
 
 // ── Plugin Library ───────────────────────────────────────────────────────
-// Local/offline catalogs (see docs/plugins/rest.md → "Local / offline catalogs").
-// Hand-edited only — no setter, no UI. `libraryDirs` are extra drop-in catalog
-// directories read after the store's own; `builtinLibrary: false` hides the
-// built-in entries. Never throws: a malformed value is dropped, and anything but
-// a literal `false` keeps the built-ins, so a typo degrades to the default.
+// Local/offline plugin catalogs, hand-edited only — no setter, no UI. Never
+// throws: a malformed value degrades to the default. What the keys mean:
+// docs/plugins/rest.md → "Local / offline catalogs".
 export function getPluginLibrarySettings(): { libraryDirs: string[]; builtinLibrary: boolean } {
   const s = loadSync();
   const raw: unknown = s.plugins;
@@ -245,11 +239,8 @@ export function getPluginLibrarySettings(): { libraryDirs: string[]; builtinLibr
   return { libraryDirs, builtinLibrary: p.builtinLibrary !== false };
 }
 
-// Models group: per-tier visibility toggle. When a tier is false it is
-// hidden from all spawn pickers. All tiers default to true (opt-out).
-//
-// Derived from CAPABILITY_TIERS so the tier enum has a single source of
-// truth; callers spread/index the result, so key order is irrelevant.
+// Models group: per-tier visibility toggle. A tier set to false is hidden from
+// all spawn pickers; every tier defaults to true (opt-out).
 const ENABLED_TIERS_DEFAULTS = Object.fromEntries(CAPABILITY_TIERS.map(t => [t.tier, true]));
 
 // Default spawn tier used as the fallback wherever no valid tier is set.
@@ -315,9 +306,6 @@ export async function setDefaultSpawnTier(tier: unknown): Promise<TierName> {
 // `models.backends: [{ id, label, template, env:[{key,value}] }]`. The record
 // contract is on MANAGED_BACKENDS in modelVersions.ts; `resolveBackendLaunch` in
 // claudeLauncher.ts is the one place `template` is consumed.
-//
-// Managed rows are fully CODE-authoritative: every field comes from
-// MANAGED_BACKENDS and nothing on a managed row is read from the store.
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function parseEnv(list: unknown): Array<{ key: string; value: string }> {
@@ -336,10 +324,8 @@ function parseEnv(list: unknown): Array<{ key: string; value: string }> {
 export function getBackends(): BackendRecord[] {
   const s = loadSync();
   const stored = Array.isArray(s.models?.backends) ? s.models.backends : [];
-  // Managed rows first, in catalog order, fully code-authoritative — their
-  // id/label/template/env all come from MANAGED_BACKENDS. Nothing on a managed
-  // row is read from the store; any stored managed {id, env} entry is dead data
-  // (stripped by migration 0024) and ignored here.
+  // Managed rows first, in catalog order, and code-authoritative: a stored entry
+  // under a managed id is ignored.
   const out: BackendRecord[] = MANAGED_BACKENDS.map(m => ({ ...m }));
   for (const b of stored) {
     if (!b || typeof b !== 'object') continue;
@@ -372,13 +358,10 @@ export function getSubstitutionBackends(): BackendRecord[] {
   return getBackends().filter(b => b.id !== CLAUDE_BACKEND_ID);
 }
 
-// `requireTemplate` is true for USER rows: a blank template would make the row a
-// bare-`claude` alias that runs on the real Anthropic account while being treated
-// as a substitution backend everywhere (unmonitored usage-window domain ⇒ no
-// overage protection, no cost_usd ⇒ `—` in #costs, plus a forced
-// CLAUDE_CODE_MAX_CONTEXT_TOKENS on a genuine Claude session). The managed `claude`
-// row already provides identity behaviour, so such an alias adds nothing but that
-// hazard. Managed rows are exempt — `claude`'s blank template comes from code.
+// `requireTemplate` is true for USER rows: with a blank template the row runs bare
+// `claude` on the real Anthropic account while cc treats it as a substitution
+// backend: no overage protection, no cost tracking, and a forced
+// CLAUDE_CODE_MAX_CONTEXT_TOKENS on a real Claude session.
 function validateBackendFields(
   { label, template, env }: { label: unknown; template: unknown; env: unknown },
   { requireTemplate = false }: { requireTemplate?: boolean } = {},
@@ -469,11 +452,10 @@ interface LiveBackendUsage {
   sessionId: string | null;
 }
 
-// LIVE instances using each backend, injected by server.ts
-// (`setLiveBackendsProvider(() => instances.liveBackendUsage())`) so this
-// low-level store never imports the instance registry — same seam shape as
-// pluginRolesProvider below. Each entry: {backend, sessionId}. Default []
-// keeps unit tests / headless runs (no manager) working.
+// The backend of each tracked instance on a substitution backend (exited ones
+// included), injected by server.ts so this low-level store never imports the
+// instance registry. The default [] keeps unit tests and runs with no manager
+// working.
 let liveBackendsProvider: () => LiveBackendUsage[] = () => [];
 export function setLiveBackendsProvider(fn: (() => LiveBackendUsage[]) | null | undefined): void {
   liveBackendsProvider = typeof fn === 'function' ? fn : (() => []);
@@ -485,15 +467,14 @@ function liveBackendUsage(): LiveBackendUsage[] {
   } catch { return []; }
 }
 
-// Removing a backend NEVER cascades: a backend still referenced by a custom
-// model — or still carried by a TRACKED instance — is refused (409, naming them)
-// so nothing is deleted behind the user's back and no session is left pointing at
-// a backend that no longer exists (which would otherwise launch the real `claude`
-// on its next respawn). liveBackendUsage() deliberately counts exited instances
-// too (still respawnable), so the remedy in the message is archiving/deleting the
-// session — killing it leaves it in the registry's byId and re-trips this 409.
-// Once nothing references it, any tier/role left pointing at one of its models
-// reverts through the normal dead-binding path (see getTierBackend).
+// Removing a backend NEVER cascades: one still referenced by a custom model, or
+// carried by a TRACKED instance, is refused (409, naming them), so no tracked
+// session is left on a missing backend, which Instance.spawn refuses as
+// BACKEND_GONE.
+// Exited instances count too (still respawnable), so the remedy is archiving or
+// deleting the session; killing it re-trips the 409.
+// A tier/role left pointing at one of the backend's models reverts through the
+// dead-binding path (see getTierBackend).
 export async function removeBackend(id: string): Promise<boolean> {
   return updateSettings(d => {
     const existing = getBackend(id);
@@ -532,11 +513,10 @@ function readLaunch(v: unknown): string[] | null {
   return argv.length === v.length ? argv : null;
 }
 
-// Where cc puts worktree checkouts on this system. Absent/null clears it (back
-// to the per-project default beside the tree); a non-empty ABSOLUTE POSIX path
-// sets it. Absolute because a relative one resolves against whatever working
-// directory the provider process happens to have — not a property of the
-// system, and not one the user can see.
+// Where cc puts worktree checkouts on this system; absent, null or blank means
+// the default beside each project's tree. The path must be absolute: a relative
+// one resolves against the provider process's working directory, which is not a
+// property of the system and not one the user can see.
 function validateWorktreesDir(v: unknown): string | null {
   if (v === undefined || v === null) return null;
   if (typeof v !== 'string') throw httpError(400, 'worktreesDir must be a string or null');
@@ -547,10 +527,9 @@ function validateWorktreesDir(v: unknown): string | null {
   return n.length > 1 && n.endsWith('/') ? n.slice(0, -1) : n;
 }
 
-// The provider command as the API accepts it: absent/null clears it, an array
-// of non-empty strings sets it. Anything else is a 400 — a row whose command
-// cc cannot spawn is worse than a row with none, because it names a system that
-// looks reachable.
+// Absent or null clears the provider command. A malformed one is refused: a row
+// whose command cc cannot spawn names a system that looks reachable, which is
+// worse than a row with none.
 function validateLaunch(v: unknown): string[] | null {
   if (v === undefined || v === null) return null;
   if (!Array.isArray(v) || v.length === 0 || v.some(x => typeof x !== 'string' || !x.trim())) {
@@ -560,14 +539,9 @@ function validateLaunch(v: unknown): string[] | null {
 }
 
 // Persist a row's provider command only after cc has PROVEN it reaches a
-// system: spawn the command, complete the handshake, throw it away. R9's
-// registration case — a system that cannot be reached is refused at save time
-// with the provider's own error text, rather than saved and discovered broken
-// by the first project put on it.
-//
-// There is no placement check beside it any more: it asserted that cc could
-// create this system's session-root directory under the store, and the
-// FUSE-union geometry has no session roots to place.
+// system: spawn it, complete the handshake, throw it away. An unreachable system
+// is refused at save time with the provider's own error text, rather than found
+// broken by the first project put on it.
 async function verifySystemLaunch(id: string, argv: string[]): Promise<void> {
   try {
     await probeSystemLaunch(argv);
@@ -583,10 +557,9 @@ export function getSystems(): SystemRecord[] {
   const s = loadSync();
   const stored = Array.isArray(s.systems?.registry) ? s.systems.registry : [];
   const out: SystemRecord[] = MANAGED_SYSTEMS.map(m => ({ ...m }));
-  // An id identifies exactly one row. addSystem's 409 keeps a duplicate out of
-  // the store, so this only fires on a hand-edited settings.json — where FIRST
-  // WINS, matching what the store's own writers do (updateSystem rewrites the
-  // list filtered by id, so the surviving row is the one a later edit lands on).
+  // addSystem's 409 keeps a duplicate id out of the store, so this fires only on
+  // a hand-edited settings.json. The FIRST row wins: updateSystem edits that one
+  // and drops the others.
   const seen = new Set<string>(MANAGED_SYSTEM_IDS);
   for (const e of stored) {
     if (!e || typeof e !== 'object') continue;
@@ -715,12 +688,9 @@ export async function updateSystem(
 }
 
 // Removal NEVER cascades: a system still named by a project record is refused
-// with 409 NAMING the projects, because the alternative is a project whose
-// record points at a system that no longer exists — which resolves to nothing
-// and cannot be repaired without knowing which projects were affected.
-// projectsBySystem() keys on the record's `system` field, so `local` is never
-// "referenced" (its projects carry no field) and `.conduct` is never counted
-// onto any system (it is pinned local ahead of its record).
+// with a 409 naming the projects, because a project whose record points at a
+// missing system resolves to nothing and cannot be repaired without knowing
+// which projects were affected.
 export async function removeSystem(id: string): Promise<boolean> {
   const existing = await updateSettings(() => getSystem(id));
   if (!existing) return false;
@@ -747,8 +717,7 @@ export async function removeSystem(id: string): Promise<boolean> {
 // `models.customModels: [{ label, model, backend, contextWindow, midTurnSteering }]`,
 // where `model` is the backend's own model id (an Ollama tag, say). The identity
 // is the (backend, model) pair — one model id may be registered on several
-// backends. This is the catalog the Settings model selector lists for a
-// non-Claude backend.
+// backends.
 interface CustomModelRecord {
   label?: unknown;
   model: string;
@@ -780,12 +749,10 @@ export function getCustomModels(): CustomModelRecord[] {
   return out;
 }
 
-// Every model registered on a substitution backend: the user's custom rows there
-// plus, for the built-in `ollama` backend only, the curated cloud presets
-// (bindable with no prior "Add" step). One entry per model id; a custom row
-// overrides a preset of the same id, the precedence contextWindowForModel uses.
-// Empty for the identity backend or an unknown id. The Change-model picker
-// offers every backend's list on every session (shipped by modelsSettingsState).
+// Every model registered on a substitution backend: its custom rows plus, for
+// `ollama` only, the curated cloud presets (bindable with no prior "Add" step).
+// One entry per model id; a custom row overrides a preset of the same id, the
+// precedence contextWindowForModel uses.
 export function backendModels(backend: unknown): { model: string; label: string }[] {
   if (typeof backend !== 'string' || !isKnownBackend(backend) || backend === CLAUDE_BACKEND_ID) return [];
   const out = new Map<string, string>();
@@ -802,24 +769,19 @@ export function isKnownBackendModel(backend: unknown, model: unknown): boolean {
 }
 
 // Every backend a non-Claude model id is bindable on, in registry order; empty
-// when nothing serves it. Built on isKnownBackendModel, so a user row on
-// `ollama` overriding a curated preset is one candidate, not two. Used by MCP
-// spawn_instance to resolve a bare model id — exactly one candidate lands there,
-// several need the caller's `backend` pick.
+// when nothing serves it.
 export function backendsForModel(model: unknown): string[] {
   if (typeof model !== 'string' || !model) return [];
   return getBackends().map(b => b.id).filter(id => isKnownBackendModel(id, model));
 }
 
 // Native context window (raw tokens) for a non-Claude (backend, model) pair, or
-// null when unknown. The pair's custom row wins over the curated catalog (a user
-// override of a preset); the catalog fallback is keyed on the id alone, since
-// the catalog belongs to `ollama` only.
+// null when unknown. The pair's custom row wins over the curated `ollama`
+// catalog, which is matched on the model id alone.
 //
-// The match is EXACT and load-bearing: a substitution model id is an opaque
-// registry key, so `gpt-5.6-sol[1m]` is a different model from `gpt-5.6-sol`.
-// Anything that strips a tag before reaching here turns a known window into a
-// silent null — see canonicalizeModel's backend gate in modelVersions.ts.
+// The match is EXACT: a substitution model id is an opaque registry key, so
+// stripping a tag before this call turns a known window into a silent null (see
+// canonicalizeModel in modelVersions.ts).
 export function contextWindowForModel(backend: unknown, model: unknown): number | null {
   if (typeof model !== 'string' || !model) return null;
   const custom = getCustomModels().find(m => m.backend === backend && m.model === model);
@@ -832,11 +794,10 @@ export function contextWindowForModel(backend: unknown, model: unknown): number 
 // THE single place a session's context capacity is resolved, from the concrete
 // {backend, exact model} pair. Returns raw tokens, or null when unknown — and
 // null must be rendered as unknown, never replaced by a default, because a
-// fabricated denominator reads as a real cap (a session with a fabricated 200k
-// was observed processing >256k input tokens).
+// fabricated denominator reads as a real cap.
 //
-// Both arms require the EXACT model id: the Claude catalog tolerates a launch
-// tag, the substitution registry does not tolerate its removal.
+// Pass the exact model id: the Claude catalog tolerates a launch tag, but the
+// substitution registry does not tolerate its removal.
 export function resolveContextWindowTokens(input: { backend?: unknown; model?: unknown } = {}): number | null {
   const { backend, model } = input;
   if (typeof model !== 'string' || !model) return null;
@@ -845,12 +806,10 @@ export function resolveContextWindowTokens(input: { backend?: unknown; model?: u
 }
 
 // THE single place "can this model take a message injected into a running turn?"
-// is resolved, from the concrete {backend, exact model} pair. Opt-OUT: a model
-// that hard-errors or silently drops an injected steer declares
-// `midTurnSteering: false`; everything else — including an unknown id — is
-// steerable, which is the pre-flag behaviour. Same precedence as
-// contextWindowForModel (the pair's user row overrides a curated preset) and the
-// same EXACT matching (a substitution model id is an opaque registry key).
+// is resolved, from the {backend, exact model} pair. Opt-OUT: only a model that
+// hard-errors or silently drops an injected steer declares
+// `midTurnSteering: false`; an unknown id is steerable. Precedence and exact
+// matching are as in contextWindowForModel.
 export function resolveMidTurnSteering(input: { backend?: unknown; model?: unknown } = {}): boolean {
   const { backend, model } = input;
   if (backend === CLAUDE_BACKEND_ID) return true;
@@ -874,12 +833,9 @@ function validateCustomModelFields(input: { label?: unknown; contextWindow?: unk
   return { label, contextWindow: Math.round(cw) };
 }
 
-// `contextWindow` is REQUIRED and must be a positive, finite number of raw tokens
-// (stored `Math.round`ed): it
-// drives the header ctx bar plus CLAUDE_CODE_AUTO_COMPACT_WINDOW and
-// CLAUDE_CODE_MAX_CONTEXT_TOKENS at spawn, and guessing it wrong silently
-// truncates or over-fills the window. `backend` must name a substitution
-// backend (never `claude`).
+// `contextWindow` is required because it drives the header ctx bar plus
+// CLAUDE_CODE_AUTO_COMPACT_WINDOW and CLAUDE_CODE_MAX_CONTEXT_TOKENS at spawn,
+// and a wrong guess silently truncates or over-fills the window.
 export async function addCustomModel(input: { label?: unknown; model?: unknown; backend?: unknown; contextWindow?: unknown; midTurnSteering?: unknown } = {}): Promise<{ label: string; model: string; backend: string; contextWindow: number; midTurnSteering: boolean }> {
   const { label, model, backend, contextWindow, midTurnSteering } = input;
   const cleanLabel = String(label || '').trim();
@@ -908,12 +864,11 @@ export async function addCustomModel(input: { label?: unknown; model?: unknown; 
 }
 
 // Edit a custom model's label / contextWindow / midTurnSteering in place (the row
-// keeps its list position). The (backend, model) pair is the identity that
-// tier/role bindings and session records name, so it is never editable. An
-// omitted field keeps its stored value. Edits reach a session at its next
-// spawn/resume: a running one keeps its spawn-time snapshot, and its CLI env is
-// fixed at spawn anyway. Returns null when no such custom row exists (built-in
-// presets and Claude ids are never rows).
+// keeps its list position). The (backend, model) pair is never editable, because
+// tier/role bindings and session records name it. An omitted field keeps its
+// stored value. A new or cold-resumed session reads the edit; a live instance
+// keeps what it resolved, respawns included, until its model changes. Returns
+// null when no such custom row exists (presets and Claude ids are never rows).
 export async function updateCustomModel(
   backend: string, model: string,
   input: { label?: unknown; contextWindow?: unknown; midTurnSteering?: unknown; backend?: unknown; model?: unknown } = {},
@@ -962,31 +917,26 @@ export function isKnownBinding(b: unknown): b is BackendBinding {
   return isKnownBackendModel(rec.backend, rec.model);
 }
 
-// Reconstruct the persisted shape of a concrete binding. A binding is exactly
-// {backend, model} — every model has one native context window, so there is
-// nothing else to choose. Any extra key a caller sends (e.g. a stale `window`
-// from an old client) is dropped here rather than persisted.
+// The persisted shape of a concrete binding is exactly {backend, model}; any
+// extra key a caller sends is dropped here.
 function persistBinding(b: BackendBinding): BackendBinding {
   return { backend: b.backend, model: b.model };
 }
 
 // Models group: tier → {backend, model} binding. `backend` is 'claude' (model =
 // a MODEL_FAMILIES version id) or any other registry id (model = one of that
-// backend's custom models / curated presets).
-//
-// IMPORTANT: a valid binding is returned verbatim (no silent revert); only an
-// invalid/dead binding (unknown version, or a since-removed model or backend)
-// falls back to the tier's default Claude backend.
+// backend's custom models / curated presets). A valid stored binding is returned
+// verbatim; only a dead one (unknown version, removed model or backend) falls
+// back to the tier's default Claude backend.
 export function getTierBackend(tier: TierName): BackendBinding {
   const s = loadSync();
   const stored = s.models?.tierBackend?.[tier];
   return isKnownBinding(stored) ? stored : DEFAULT_TIER_BACKEND[tier];
 }
 
-// The {backend, model} a spawn that names no tier/role/model runs on: the tier
-// selected as default in Settings → Models, resolved through its binding. Total
-// by construction — getDefaultSpawnTier falls back to DEFAULT_SPAWN_TIER and
-// getTierBackend to DEFAULT_TIER_BACKEND[tier] — so this never yields a null model.
+// The {backend, model} a spawn that names no tier/role/model runs on: the default
+// spawn tier's binding. Never null, since an unset tier or a dead binding each
+// falls back to a default.
 export function defaultSpawnBinding(): BackendBinding {
   return getTierBackend(getDefaultSpawnTier());
 }
@@ -1002,10 +952,8 @@ export async function setTierBackend(tier: TierName, backend: unknown): Promise<
   });
 }
 
-// Roles group: role → binding. A binding is EITHER a tier binding
-// ({kind:'tier', tier}) or a concrete {backend, model} pair (the same shape a
-// tier binds to). The two are told apart by `kind === 'tier'`; a tier binding
-// validates via isKnownTier, a concrete one via isKnownBinding.
+// Roles group: role → binding, EITHER a tier binding ({kind:'tier', tier}) or a
+// concrete {backend, model} pair; `kind === 'tier'` tells the two apart.
 function isValidRoleBinding(b: unknown): b is BackendBinding | TierBinding {
   if (b && typeof b === 'object' && (b as { kind?: unknown }).kind === 'tier') {
     return isKnownTier((b as { tier?: unknown }).tier);
@@ -1020,10 +968,9 @@ function defaultRoleBinding(role: string): BackendBinding | TierBinding {
   return DEFAULT_ROLE_BINDING[role as RoleName] ?? { kind: 'tier', tier: getDefaultSpawnTier() };
 }
 
-// Role NAME matching is case-insensitive (a spawn caller may type `MyRole` for a
-// role stored as `myrole`). Names are stored/displayed as the user typed them,
-// but matched and deduped by lowercase. These helpers return the canonical
-// STORED name (built-in or custom) for a case-insensitive lookup, or undefined.
+// Role names are stored and displayed as the user typed them but matched and
+// deduped case-insensitively. These helpers return the canonical STORED name, or
+// undefined.
 function canonicalBuiltinRole(role: string): string | undefined {
   const lc = String(role).toLowerCase();
   return ROLES.find(r => r.role.toLowerCase() === lc)?.role;
@@ -1032,33 +979,26 @@ function canonicalCustomRole(role: string): string | undefined {
   const lc = String(role).toLowerCase();
   return getCustomRoles().find(r => r.toLowerCase() === lc);
 }
-// The canonical STORED name for a plugin role (the exact '<plugin-id>/<slug>'
-// id from the live provider), matched case-insensitively, or undefined. Used
-// by setRoleBinding so a case-variant override targets the same roleBackend
-// key as a canonical one (parity with the built-in/custom canonicalization
-// above).
+// The canonical name of a plugin role is the exact '<plugin-id>/<slug>' id from
+// the live provider.
 function canonicalPluginRole(role: string): string | undefined {
   const lc = String(role).toLowerCase();
   return getPluginRoles().find(r => r.role.toLowerCase() === lc)?.role;
 }
 
-// Stored role binding for a built-in or custom role (revert dead/invalid binding
-// to the role default on read, like getTierBackend). A tier binding whose tier
-// vanished, or a custom binding whose backend was removed, falls back to
-// defaultRoleBinding(role). NOT for plugin roles — resolveRoleBackend handles
-// those from the live provider binding.
+// Stored role binding for a built-in or custom role; a dead or invalid one reads
+// as defaultRoleBinding(role). NOT for plugin roles: effectiveRoleBinding takes
+// those from the live provider.
 export function getRoleBinding(role: string): BackendBinding | TierBinding {
   const s = loadSync();
   const stored = s.models?.roleBackend?.[role];
   return isValidRoleBinding(stored) ? stored : defaultRoleBinding(role);
 }
 
-// Effective binding for ANY role (plugin/built-in/custom): the tier or
-// {backend,model} binding that governs the role today, NOT resolved to a concrete
-// backend. A valid user override wins; else the manifest binding (plugin) or
-// the stored/default binding (built-in/custom). Single source for both the
-// Settings payload (which shows the binding as-is) and resolveRoleBackend
-// (which then resolves it to a concrete backend).
+// The tier or {backend, model} binding that governs ANY role today, NOT resolved
+// to a concrete backend: a valid user override, else the manifest binding
+// (plugin) or the role default (built-in/custom). The Settings payload shows it
+// as is and resolveRoleBackend resolves it.
 export function effectiveRoleBinding(role: string): BackendBinding | TierBinding {
   const lc = String(role).toLowerCase();
   const pr = getPluginRoles().find(r => r.role.toLowerCase() === lc);
@@ -1072,10 +1012,8 @@ export function effectiveRoleBinding(role: string): BackendBinding | TierBinding
 
 export async function setRoleBinding(role: string, binding: BackendBinding | TierBinding): Promise<Record<string, unknown>> {
   return updateSettings(d => {
-    // Canonicalize to the stored name so a case-variant rebind updates the same
-    // roleBackend key rather than creating a duplicate. Plugin roles are included
-    // — a user override of a plugin role's manifest binding is persisted under
-    // its exact '<plugin-id>/<slug>' id and beats the manifest at resolve time.
+    // Canonicalize so a case-variant rebind updates the same roleBackend key. A
+    // plugin role's override is stored under its exact id too.
     const canonical = canonicalBuiltinRole(role) ?? canonicalCustomRole(role) ?? canonicalPluginRole(role);
     if (!canonical || !isValidRoleBinding(binding)) {
       throw httpError(400, 'roleBackend must name a built-in, custom, or plugin role and be a known tier binding {kind:"tier",tier} or a {backend,model} pair');
@@ -1109,10 +1047,9 @@ export function resolveRoleBackend(role: string): BackendBinding {
 }
 
 // ── Default effort ───────────────────────────────────────────────────────
-// `models.tierEffort` and `models.roleEffort`: a SECOND axis on the rows the
-// bindings above live on, saying how hard a spawn thinks and never which model
-// (docs/models.md → Default effort). An invalid stored value reads as the
-// default, with no migration-on-read.
+// `models.tierEffort` and `models.roleEffort` say how hard a spawn thinks, never
+// which model (docs/models.md → Default effort). An invalid stored value reads
+// as the default.
 
 export function getTierEffort(tier: TierName): EffortLevel {
   const s = loadSync();
@@ -1154,11 +1091,9 @@ export async function setRoleEffort(role: string, effort: unknown): Promise<Reco
   });
 }
 
-// What `inherit` resolves to for this role RIGHT NOW: the effort of the tier the
-// role is bound to, or the global default when the role binds to a concrete
-// backend+model (no tier to follow). Exported because the Settings payload ships
-// it as the label of the role row's `Inherit (…)` option — the client renders that
-// value, it never recomputes the chain.
+// What `inherit` resolves to for this role right now: its bound tier's effort, or
+// DEFAULT_EFFORT for a concrete {backend, model} binding. The Settings payload
+// ships it so the client never recomputes the chain.
 export function inheritedRoleEffort(role: string): EffortLevel {
   const b = effectiveRoleBinding(role);
   return 'kind' in b ? getTierEffort(b.tier) : DEFAULT_EFFORT;
@@ -1170,24 +1105,18 @@ export function resolveRoleEffort(role: string): EffortLevel {
   return isKnownEffort(stored) ? stored as EffortLevel : inheritedRoleEffort(role);
 }
 
-// THE resolution point for spawn effort (what resolveBackendLaunch is for
-// backend templates). Precedence: an explicit `effort`, else the `role`, else the
-// `tier` the spawn resolved its model through, else DEFAULT_EFFORT. An invalid
-// explicit value throws. Keep `role` above `tier`: spawnRequest.ts picks the
-// model's row in that order, and both axes must come from one row. An unknown
-// tier or role name falls THROUGH rather than refusing, since only the effort
-// level is at stake.
-//
-// What each resume and relaunch path gets: docs/models.md → Default effort.
+// THE resolution point for spawn effort. Precedence: an explicit `effort` (an
+// invalid one throws), else `role`, else `tier`, else DEFAULT_EFFORT. Keep `role`
+// above `tier`: spawnRequest.ts picks the model's row in that order, and both axes
+// must come from one row. An unknown tier or role name falls THROUGH, since only
+// the effort level is at stake. Resume and relaunch paths: docs/models.md →
+// Default effort.
 export function resolveSpawnEffort(input: { effort?: unknown; tier?: unknown; role?: unknown } = {}): EffortLevel {
   const { effort, tier, role } = input;
-  // Only `undefined`/`null` mean "the caller didn't ask" (an absent JSON field, an
-  // omitted MCP arg). Anything else present — including the empty string — is an
-  // ATTEMPT to name a level and must be validated, not absorbed: `''` was a 400
-  // before this feature and staying a 400 is what keeps "an invalid explicit value
-  // never silently becomes a default" true. (The spawn dialog's `Default` option
-  // is normalized to `undefined` before the POST — see
-  // web/src/features/dialogs/SpawnDialog.tsx.)
+  // Only `undefined`/`null` mean "the caller didn't ask". Anything else, the empty
+  // string included, is an attempt to name a level and is validated, never
+  // absorbed into a default. (SpawnDialog.tsx sends its `Default` option as
+  // `undefined`.)
   if (effort !== undefined && effort !== null) {
     if (!isKnownEffort(effort)) {
       throw httpError(400, 'invalid effort');
@@ -1200,13 +1129,10 @@ export function resolveSpawnEffort(input: { effort?: unknown; tier?: unknown; ro
 }
 
 // ── Custom + plugin roles ────────────────────────────────────────────────
-// Plugin-owned roles are LIVE-DERIVED from enabled plugins (never persisted),
-// mirroring plugin conventions: the provider is injected by server.ts
-// (`setPluginRolesProvider(() => pluginHost.roles())`) so this low-level store
-// never imports the plugin registry. Each entry: {role:'<plugin-id>/<slug>',
-// label, binding:{kind:'tier',tier}|{backend,model}, plugin:id}. Default [] keeps
-// tests / headless runs (no plugin host) working, and disabling a plugin drops
-// its roles automatically (the provider derives from enabled plugins).
+// Plugin-owned roles are LIVE-DERIVED from enabled plugins and never persisted,
+// so disabling a plugin drops its roles. server.ts injects the provider so this
+// low-level store never imports the plugin registry; the default [] keeps tests
+// and runs without a plugin host working.
 interface PluginRoleRecord {
   role: string;
   label: string;
@@ -1224,15 +1150,12 @@ function getPluginRoles(): PluginRoleRecord[] {
   } catch { return []; }
 }
 
-// User custom roles: persisted as `models.customRoles: [name]` — a name-only
-// string list (no separate label; the name IS the display). The binding lives in
-// `models.roleBackend[name]` exactly like a built-in role, so binding edits reuse
-// setRoleBinding/getRoleBinding unchanged. A name is case-preserved but matched
-// case-insensitively; it must be disjoint (case-insensitively) from tiers /
-// built-in roles / family aliases / other custom + plugin roles. '/' is reserved
-// for plugin namespacing (the regex forbids it). This name rule is DELIBERATELY
-// distinct from the lowercase plugin-slug rule (manifest.ts) — a custom role name
-// is a user-facing, case-preserving label, not a lowercase identifier slug.
+// User custom roles: persisted as `models.customRoles: [name]`, with no separate
+// label. The binding lives in `models.roleBackend[name]`, like a built-in role's.
+// A name is case-preserved but matched case-insensitively, and must not collide
+// with a tier, built-in role, family alias or other custom role. '/' is reserved
+// for plugin namespacing. This rule is DELIBERATELY not the lowercase plugin-slug
+// one (manifest.ts): the name is a user-facing label.
 const CUSTOM_ROLE_RE = /^[A-Za-z][A-Za-z0-9-]*$/;
 const CUSTOM_ROLE_MAX = 40;
 
@@ -1265,10 +1188,9 @@ export function getAllRoles(): RoleSummary[] {
   ];
 }
 
-// True if a role name resolves to a backend today (built-in, custom, or a
-// currently-enabled plugin's role), matched case-insensitively. Used by
-// spawnInstance in place of the static isKnownRole so custom/plugin roles are
-// spawnable everywhere built-ins are.
+// True if a role name is a built-in, custom, or currently-enabled plugin role,
+// matched case-insensitively. Spawn paths use this, not the static isKnownRole,
+// so custom and plugin roles are spawnable wherever built-ins are.
 export function isResolvableRole(role: unknown): boolean {
   if (typeof role !== 'string' || !role) return false;
   const lc = role.toLowerCase();
@@ -1277,12 +1199,8 @@ export function isResolvableRole(role: unknown): boolean {
   return getPluginRoles().some(r => r.role.toLowerCase() === lc);
 }
 
-// Create a custom role (name-only). Binding defaults to the built-in `powerful`
-// tier; callers rebind afterwards via setRoleBinding. Rejects a name that
-// case-insensitively collides with a tier, built-in role, family alias, or an
-// existing custom role. (Plugin roles are always '<id>/<slug>' and CUSTOM_ROLE_RE
-// forbids '/', so a custom name can never equal a plugin role name — no guard
-// needed for that.)
+// Create a custom role (name-only). A plugin role's name always has a '/', which
+// CUSTOM_ROLE_RE forbids, so no collision check against plugin roles is needed.
 export async function addCustomRole(input: { role?: unknown; binding?: unknown } = {}): Promise<{ role: string }> {
   const { role, binding } = input;
   const name = String(role || '').trim();
@@ -1311,11 +1229,9 @@ export async function addCustomRole(input: { role?: unknown; binding?: unknown }
   });
 }
 
-// Remove a custom role and BOTH of its axes — binding and default effort
-// (case-insensitive). Returns false if no matching custom role. Leaving either
-// behind would silently re-apply to a later role of the same name: recreating
-// `Tester` starts on the default tier at `inherit`, so a stranded roleEffort
-// entry would spawn it at an effort nothing in the UI attributes to it.
+// Remove a custom role and BOTH of its axes, binding and default effort
+// (case-insensitive). Returns false if there is no such role. A stranded
+// roleEffort entry would silently apply to a later role of the same name.
 export async function removeCustomRole(role: string): Promise<boolean> {
   return updateSettings(d => {
     const canonical = canonicalCustomRole(role);
@@ -1338,14 +1254,12 @@ export async function removeCustomRole(role: string): Promise<boolean> {
 }
 
 // Models group: conductor compact window override. When enabled, a conductor
-// session launches with CLAUDE_CODE_AUTO_COMPACT_WINDOW set, so Claude compacts
-// as if the window were this size. Stored in k-tokens (200 = 200k). With nothing
-// stored, the orchestrator's own CLAUDE_CODE_AUTO_COMPACT_WINDOW seeds the value
-// and turns the override on.
-// COMPACT_K_MIN matches the Claude Code CLI's floor for that variable (Math.max(100000, effective)) — a lower minimum here would be a silent no-op once it reaches the CLI.
-// Clamped on write only (setConductorCompactWindow): a persisted value below the
-// floor is normalized once by migrations/0023-clamp-compact-window-floor.mjs,
-// not on every read.
+// session launches with CLAUDE_CODE_AUTO_COMPACT_WINDOW set. Stored in k-tokens
+// (200 = 200k). With nothing stored, the orchestrator's own
+// CLAUDE_CODE_AUTO_COMPACT_WINDOW seeds the value and turns the override on.
+// COMPACT_K_MIN is the Claude Code CLI's floor for that variable, so a lower one
+// would silently do nothing. Clamped on write only: do not add a read-time clamp
+// (migrations/0023-clamp-compact-window-floor.mjs handles stored values).
 const COMPACT_K_MIN  = 100;
 const COMPACT_K_MAX  = 1000;
 const COMPACT_K_STEP = 10;
@@ -1385,13 +1299,11 @@ export async function setConductorCompactWindow(input: { enabled: unknown; value
   return { enabled: !!enabled, value: snapped };
 }
 
-// Models group: the idle-renewal nudge (src/idleRenewNudge.ts) — when enabled,
-// an idle top-level conductor is asked once per idle stretch, this many minutes
-// in, whether to renew its context before the prompt cache expires. Off by
-// default — strictly opt-in. Clamped on write only, like the settings beside it.
-// The floor keeps ordinary pauses from being nudged into renewal decisions; the
-// ceiling stays under PROMPT_CACHE_TTL_MINUTES by more than one sweep cadence
-// (IDLE_NUDGE_SWEEP_MS), so the nudge's first request reads a still-warm cache.
+// Models group: the idle-renewal nudge (src/idleRenewNudge.ts); `value` is the
+// idle minutes before it fires. Clamped on write only. The floor keeps ordinary
+// pauses from being nudged into renewal decisions; the ceiling stays under
+// PROMPT_CACHE_TTL_MINUTES by more than one sweep cadence (IDLE_NUDGE_SWEEP_MS),
+// so the nudge's first request reads a still-warm cache.
 export const IDLE_NUDGE_MIN_MINUTES     = 10;
 export const IDLE_NUDGE_MAX_MINUTES     = 59;
 const IDLE_NUDGE_DEFAULT_MINUTES = 55;
@@ -1424,10 +1336,9 @@ export async function setConductorIdleNudge(input: { enabled: unknown; value: un
   return { enabled: !!enabled, value: snapped };
 }
 
-// Models group: the landing renewal nudge — when on, an MCP delete_worktree
-// by a conductor of a worktree whose work landed queues LANDING_RENEW_NUDGE
-// for that call's PostToolUse hook (src/mcp/handlers.ts). On unless saved off. Read at each delete, so no sync
-// hook is needed.
+// Models group: the landing renewal nudge (landingRenewNudge in
+// src/mcp/handlers.ts). On unless saved off, and read at each MCP
+// delete_worktree, so a save needs no sync.
 export function getLandingRenewNudge(): boolean {
   const stored = loadSync().models?.landingRenewNudgeEnabled;
   return typeof stored === 'boolean' ? stored : true;
@@ -1438,12 +1349,10 @@ export async function setLandingRenewNudge(on: boolean): Promise<boolean> {
   return on;
 }
 
-// Models group: the optional UTILIZATION-based overage stop threshold, one
-// setting shared by both trigger sources: the stream `rate_limit_event`
-// (`_isOverageTrip` in instances.ts) and the usage poller
-// (usageOverageMonitor.ts), which is what makes LOW thresholds actionable. The
-// hard `isUsingOverage` trip is independent of it. An integer percent; off by
-// default.
+// Models group: the optional UTILIZATION-based overage stop threshold, an integer
+// percent shared by the stream trip (`_isOverageTrip` in instances.ts) and the
+// usage poller (usageOverageMonitor.ts), which is what makes LOW thresholds
+// actionable. The hard `isUsingOverage` trip is independent of it.
 const OVERAGE_PCT_MIN     = 10;
 const OVERAGE_PCT_MAX     = 99;
 const OVERAGE_PCT_DEFAULT = 85;
