@@ -1,23 +1,14 @@
-// The argv/env/cwd transform, and nothing else. A PURE function — it returns
-// the spec AND the bytes of the two environment files, and writes neither — so
-// the shape of the launch is unit-testable with no sudo, no mount and no FUSE.
+// The argv/env/cwd transform, and nothing else. A PURE function: it returns the
+// spec AND the bytes of the two environment files, and writes neither.
 //
-// NOTHING RIDES THROUGH SUDO. `sudo -E`, and equally a `VAR=value` argv prefix,
-// needs the sudoers `SETENV:` tag; requiring that tag of every host running cc
-// is the cost this module's file channel exists to avoid. So the environment cc
-// means the bootstrap and the CLI to have travels in two 0600 files under the
-// run directory, and the only thing handed to sudo is the `PATH` node's
-// `spawn` needs to resolve the bare `sudo` — `env_reset`, sudo's default and
-// now the only configuration cc requires, discards the rest anyway.
+// NOTHING RIDES THROUGH SUDO: `sudo -E`, and a `VAR=value` argv prefix, need the
+// sudoers `SETENV:` tag, which cc does not require of a host. The environment
+// travels in two 0600 files under the run directory instead.
 //
-// EVERY STEP OF THE CHAIN MUST `exec`. cc's spawn() builds readline over
-// proc.stdout/stderr and _sendRaw needs proc.stdin.writable, so the fds have to
-// pass straight through; and the final pid must be the CLI's, which is what
-// makes `bootstrapPid` in the mount record the pid teardown signals.
-//
-// `sudo` itself is the ONE link that does not exec through — it forks and
-// waits, and cannot forward SIGKILL — which is exactly why cc records the inner
-// pid from the bootstrap rather than signalling `proc.pid`.
+// EVERY STEP OF THE CHAIN MUST `exec`, so that cc's three pipes pass straight
+// through and the final pid is the CLI's, the `bootstrapPid` teardown signals.
+// `sudo` is the ONE link that forks and waits, and it cannot forward SIGKILL,
+// which is why cc records the inner pid from the bootstrap.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,19 +43,15 @@ export interface WrapContext {
   bootstrap?: string;
 }
 
-// EVERY NAME THE PLAN FILE MAY CARRY, AND THE FILTER THE WORKER FILE IS BUILT
-// WITH. The two files are sourced at opposite ends of bootstrap.sh, so the
-// worker's set — cc's own process environment — is sourced LAST and would win
-// every collision. Stripping these names from it is what keeps the plan
-// authoritative, and that is not cosmetic: `procScan.ts` and `sweep.ts`
-// attribute a process by reading `CC_FUSE_INSTANCE_ID` and `CC_FUSE_RUNDIR` out of
-// `/proc/<pid>/environ`, so an inherited stale value overwriting the plan's
-// would blind the orphan backstop and the boot sweep while every mount test
-// stayed green.
+// EVERY NAME THE PLAN FILE MAY CARRY, AND THE FILTER FOR THE WORKER FILE. The
+// worker set (cc's own environment) is sourced LAST and would win every
+// collision, so these names are stripped from it. An inherited stale
+// `CC_FUSE_INSTANCE_ID` or `CC_FUSE_RUNDIR` would otherwise blind the orphan
+// backstop and the boot sweep, which read them from `/proc/<pid>/environ`,
+// while every mount test stayed green.
 //
-// `CC_FUSE_TRACE` is deliberately NOT here: it is cc's own operator switch,
-// read only in cc's process (`resolveTraceEnabled`), and it rides through to
-// the worker inert like any other inherited variable.
+// `CC_FUSE_TRACE` is deliberately NOT here: it is cc's own switch
+// (`resolveTraceEnabled`) and rides through to the worker inert.
 export const PLAN_KEYS = [
   'CC_FUSE_INSTANCE_ID',
   'CC_FUSE_BOOT_ID',
@@ -154,33 +141,15 @@ export function wrapLaunch(spec: LaunchSpec, ctx: WrapContext): WrappedLaunch {
     // path rides in argv; bootstrap.sh reads this one out of it, checks it at
     // step 0 and sources it at step 10.
     CC_FUSE_WORKER_ENV: plan.workerEnvPath,
-    // THE TRACE PATH, AND ITS NAME IS NOT THE OPERATOR'S SWITCH.
+    // THE TRACE PATH. `CC_FUSE_TRACE` is the operator's on/off switch, on only
+    // at `'1'`; this is a PATH, which the bootstrap tests for NON-EMPTINESS.
+    // Compose it from `plan` alone, never from `spec.env`: an operator's
+    // `CC_FUSE_TRACE=0` fed into this slot would read as ON, and the root
+    // daemon would trace every op into a file named `0`. The worker file cannot
+    // override it, this name being in PLAN_KEYS (docs/components/fuse.md).
     //
-    // `CC_FUSE_TRACE` is cc's own on/off flag, read by `resolveTraceEnabled`
-    // and keyed exactly on `'1'`; this is the worker-side PATH the bootstrap
-    // hands the daemon, and the bootstrap tests it for NON-EMPTINESS.
-    //
-    // TWO GUARDS KEEP AN OPERATOR'S VALUE OUT OF THIS SLOT, AND NEITHER IS THE
-    // NAMES BEING DIFFERENT. `planVars` is composed from `plan` and `ctx`
-    // alone, so nothing in `spec.env` is an input to it; and
-    // `CC_FUSE_TRACE_LOG` is a PLAN_KEY, so the worker file — sourced last, and
-    // otherwise the winner — is stripped of it (and step 4 runs before that
-    // source in any case). THE PRECONDITION THAT WOULD HAVE TO COME BACK is a
-    // producer feeding this object from `spec.env`: `instances.ts` builds the
-    // worker env as `{...process.env}`, so an operator's `CC_FUSE_TRACE=0` — the
-    // most natural way to turn a thing off — is in `spec.env` at every launch,
-    // and under one name it lands in this slot, where the non-emptiness test
-    // reads it as ON and the daemon `fopen("0","a")`s as root, writing a junk
-    // file named `0` and paying the full per-op tracing cost on every spawn.
-    //
-    // The two names differ for a different reason: cc's own reader contract, so
-    // that `resolveTraceEnabled`'s switch and this path can never be read for
-    // each other.
-    //
-    // THE CONTRACT: when cc chose no tracing, the plan file does not NAME this
-    // key. Set below rather than here so that stays true — an
-    // `export CC_FUSE_TRACE_LOG=''` is inert under the bootstrap's test, but it
-    // is a value where the plan means an absence.
+    // When cc chose no tracing the plan file does not NAME this key, hence the
+    // assignment below rather than here.
   };
   if (plan.tracePath) planVars.CC_FUSE_TRACE_LOG = plan.tracePath;
   // cc's own environment, MINUS every name the plan owns — see PLAN_KEYS.
