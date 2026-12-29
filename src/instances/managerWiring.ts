@@ -95,17 +95,14 @@ export function wireInstance(this: InstanceManager, inst: Instance, id: string):
         inst.autoStoppedForOverage && inst.autoResumeAt === null) {
       this._cancelAutoResume(inst.id);
     }
-    // Normal sessions are disposable: once the subprocess is gone the
-    // session is archived by _archiveSession() (the jsonl is retained
-    // and stays resumable, just moved into the — archived — section), so
-    // there's nothing live left to track here. Drop them from byId on
-    // exit/crash so the sidebar doesn't pile up dim ghost rows the user
-    // would have to delete by hand. `inst.persistent` is read at event
-    // time, so a session made persistent via /persist survives this path.
-    // `dropWaits` is also checked here (not just in _handleExit's archive call) — a rewind's
-    // kill-then-respawn passes through this same exited/crashed transition, and
-    // without the guard the instance would vanish from byId before the respawn
-    // lands, even though it was never archived on disk.
+    // A normal session is disposable: its exit archives it (the jsonl is retained
+    // and stays resumable), so drop it from byId, or the sidebar piles up dim ghost
+    // rows the user would have to delete by hand. `inst.persistent` is read at
+    // event time, so a session made persistent via /persist survives this path.
+    // A rewind's kill-then-respawn passes through this same transition: without
+    // the `dropWaits` guard the instance would vanish from byId before the respawn
+    // lands. See SessionTransition's `dropWaits` for how it differs from the
+    // `exitIgnored` that gates the archive.
     if (!inst.persistent && !inst.proc && !inst.transition.dropWaits &&
         (summary.status === 'exited' || summary.status === 'crashed') &&
         this.byId.has(id)) {

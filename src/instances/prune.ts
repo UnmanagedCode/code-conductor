@@ -11,10 +11,7 @@ import { httpError } from '../httpError.ts';
 import { rewriteRefusedError } from '../sessionTransition.ts';
 
 // Prune this session's context: write a stubbed COPY of the jsonl under a
-// fresh BACKING id, then respawn this SAME instance against it. Mechanically a
-// cousin of rewindToUserMessage (kill → rewrite → wipe → relaunch), but it
-// rotates the backing id like renew_session does, so it borrows that path's
-// marker carry + auto-archive of the abandoned id.
+// fresh BACKING id, then respawn this SAME instance against it.
 //
 // Two divergences from renew_session, both deliberate:
 //   - renewal's `/clear` rotates IN PLACE inside the live process; a prune has
@@ -104,18 +101,13 @@ export async function pruneSession(this: Instance, { cutTurnIndex, keepLatestTur
     rotationOk = true;
     return { oldSessionId: oldSid, newSessionId: newSid, turnCount, cutTurnIndex: cut, saved };
   } catch (e) {
-    // The subprocess is already dead by the time most of this can throw, and
-    // the transform has real failure surface (writeAtomic, copySubAgentDir, a
-    // launch that can't spawn). Without this the instance is left wedged: no
-    // proc, no respawn, and the user's only recovery is a manual resume.
-    //
-    // Failing safe back to the UNPRUNED session is always possible: Prune only
-    // ever writes a new file, so the original jsonl is intact by construction.
-    // Best-effort — a failure here is already the error path, and `e` (the real
-    // cause) must be what surfaces.
-    // Undo the recorded segment BEFORE relaunching from the original, so a
-    // failure anywhere after recordRotation cannot leave the chain pointing at
-    // a file this process never ran. Best-effort: `e` is what must surface.
+    // Fail safe back to the UNPRUNED session: the process is usually dead by now,
+    // and without a relaunch the instance is wedged. It is always possible, since
+    // a prune only ever writes a new file and leaves the original jsonl intact.
+    // Best-effort throughout: `e`, the real cause, is what must surface.
+    // Revert the recorded segment BEFORE relaunching from the original, so a
+    // failure anywhere after recordRotation cannot leave the chain pointing at a
+    // file this process never ran.
     if (this.sessionId) await revertRotation(this.sessionId, newSid).catch(() => {});
     const at = this._segments.lastIndexOf(newSid);
     if (at !== -1) this._segments.splice(at, 1);

@@ -50,36 +50,26 @@ export function attachRemote(this: InstanceManager, { redirectPlacement, mirrorI
     // tier silently changed shape mid-life is a worse outcome than a named
     // refusal.
     inst._mirrorScope = mirrorScopeForSession;
-    // THE HOST-LOCAL PREFIXES THIS SESSION MAY REACH, each declaring whether a
-    // FILE TOOL may name it. Every one is host-pinned for the daemon whatever
-    // the bit says — a local root served from the remote would answer about
-    // the wrong machine — so `access` decides the hook and nothing else, and
-    // THE ALLOW SET IS THIS ARRAY AND NOWHERE ELSE, with ONE Read-only
-    // exception that cannot be declared here: the session's own
-    // `tool-results/` dirs (`ownToolResultDirs` below). They are keyed by
-    // backing id, which is minted at launch and rotates on /clear, renew and
-    // prune, while this array is fixed at create.
-    //
-    // Each `deny` is a path that holds OTHER sessions' data, and each `allow`
-    // is a path a real named tool call has to reach and that Bash — which
-    // execs on the system — cannot see, so a deny would make it unreachable
-    // through every channel at once.
+    // The host-local prefixes this session may reach. This array is the only place
+    // to allow one to a file tool, bar one `Read`-only exception that cannot be
+    // declared here (see LocalRoot).
+    // Each `deny` is a path that holds OTHER sessions' data, and each `allow` is a
+    // path a real named tool call has to reach and that Bash — which execs on the
+    // system — cannot see, so a deny would make it unreachable through every
+    // channel at once.
     const tmpRoot = sessionTmpDir(id);
     const localRoots: LocalRoot[] = [
       { prefix: attachmentsDir(project, worktreeMeta?.worktreeName ?? null), access: 'allow',
         why: "this project's upload channel — Bash execs on the system and cannot see it" },
       { prefix: tmpRoot, access: 'allow',
         why: "this session's own tmp dir (CLAUDE_CODE_TMPDIR), per-session by construction" },
-      // Plan mode's `Write` lands under here (src/planFile.ts), so a deny
-      // breaks plan mode outright for every remote-backed worker. RESIDUAL,
-      // ACCEPTED AND RECORDED (docs/features/projects.md): the directory accumulates
-      // other sessions' plan files and cannot be narrowed to "its own" ahead
-      // of the write, because the CLI chooses the filename. Longer than the
-      // `~/.claude` deny below, so longest-prefix lets it through.
-      // THIS SESSION'S OWN CLI CONFIG DIRECTORY — the one it was launched
-      // against, which is NOT `~/.claude` for a remote-backed worker. The
-      // CLI resolves its plans directory as `<configDir>/plans`, so without
-      // the allow below plan mode is denied outright for every remote worker.
+      // THIS SESSION'S OWN CLI CONFIG DIRECTORY — the one it was launched against,
+      // which is NOT `~/.claude` for a remote-backed worker. The CLI writes plan
+      // mode's file under `<configDir>/plans`, so a deny breaks plan mode outright
+      // for every remote-backed worker. Longer than the deny below, so longest-prefix
+      // lets it through. RESIDUAL, ACCEPTED (docs/features/projects.md): the
+      // directory accumulates other sessions' plan files and cannot be narrowed to
+      // "its own" ahead of the write, because the CLI chooses the filename.
       { prefix: path.join(remoteConfigDir(transcriptPlace), 'plans'), access: 'allow',
         why: "plan mode writes its plan file here — this remote's own config dir" },
       { prefix: remoteConfigDir(transcriptPlace), access: 'deny',
@@ -109,16 +99,12 @@ export function attachRemote(this: InstanceManager, { redirectPlacement, mirrorI
       ...claudePluginDirs.map((prefix): LocalRoot => ({ prefix, access: 'allow',
         why: 'a Claude Code plugin root cc loads (built-in or an enabled plugin\'s) — its skills instruct the model to read files under it' })),
     ];
-    // ONE TIER TABLE, ONE CONSTRUCTION SITE, TWO CONSUMERS — the hook's deny
-    // surface and the daemon's pins file. The SAME array goes to
-    // both, so they cannot drift into two artifacts.
-    //
-    // Built unconditionally, including where `inProcess` means no chroot
-    // exists: the hook still has to answer, and a session with a redirect but
-    // no table would allow everything.
-    // Resolved ONCE. The narrowest mirror root is the project's own path (the
-    // no-advertisement case, `noMirror`), and spelling that fallback twice is
-    // how the table and the refusals that quote it would come to disagree.
+    // ONE tier table, built here and handed to both its consumers (see the header
+    // of src/systems/fuse/tierTable.ts). Built unconditionally, including where
+    // `inProcess` means no chroot exists: the hook still has to answer, and a
+    // session with a redirect but no table would allow everything.
+    // `mirrorRoot` is resolved ONCE (with no advertisement it is the project's own
+    // path), so the table and the refusals that quote it cannot disagree.
     const mirrorRoot = mirrorScopeForSession?.mirrorRoot ?? redirectPlacement.systemPath;
     const exclude = mirrorScopeForSession?.exclude ?? [];
     // `claudeCommand` was resolved — and, off the in-process launcher,
@@ -160,19 +146,12 @@ export function attachRemote(this: InstanceManager, { redirectPlacement, mirrorI
       sessionTmpDir: tmpRoot,
       ownToolResultDirs: () => segmentsOf(inst).map(b => toolResultsDirPath(inst.transcriptPlace, b)),
     }), redirectPlacement);
-    // The FUSE-union chroot, attached in the same block and gated on the same
-    // `remote` boolean, so a session cannot end up with one and not the other.
-    //
-    // MANDATORY FOR A REMOTE-BACKED WORKER, with one structural exemption.
-    // The CLI's cwd is the project's path ON ITS SYSTEM, so without a
-    // union under it the worker would be working at a path that need not
-    // exist on this machine — correct only where the system shares cc's
-    // filesystem, which is not the case a remote project is for. A host that
-    // cannot mount refuses the spawn by name rather than
-    // running somewhere wrong.
-    //
-    // The exemption is `inProcess`: a launcher that runs the CLI inside cc's
-    // own process has no subprocess to put in a namespace. See LauncherLike.
+    // The FUSE-union chroot. MANDATORY for a remote-backed worker: the CLI's cwd is
+    // the project's path ON ITS SYSTEM, which need not exist on this machine, so
+    // without a union under it the worker would run at the wrong place. A host that
+    // cannot mount refuses the spawn by name.
+    // The one exemption is an `inProcess` launcher, which runs the CLI inside cc's
+    // own process: there is no subprocess to put in a namespace. See LauncherLike.
     if (!inst._launcher.inProcess) {
       // THE SOURCE OVERRIDE IS THE LIFECYCLE GATE'S INSTRUMENT, NOT A
       // PRODUCTION KNOB: a session using it is not talking to its system at

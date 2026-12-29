@@ -23,14 +23,10 @@ export function removeSessionDirs(inst: Instance): void {
   }
 }
 
-// Reclaim every session-tmp directory no live session owns.
-//
-// THE TEARDOWN PATHS ARE NOT ENOUGH ON THEIR OWN. A session leaving the registry
-// (InstanceManager._forget) and shutdown() reclaim what they tear down, but a
-// KILLED orchestrator runs neither and the directories hold command output — so
-// without a boot sweep they accumulate real data for the life of the install. An instance id is a
-// fresh uuid per process, so anything under session-tmp that no live session
-// claims is by construction dead.
+// Reclaim every session-tmp directory no live session owns. The boot sweep is
+// needed because a KILLED orchestrator runs no teardown, and these directories
+// hold command output. An instance id is a fresh uuid per process, so a
+// directory no live session claims is dead.
 //
 // Best-effort: a directory cc cannot remove must never stop a boot.
 export async function sweepSessionTmpDirs(liveIds: Iterable<string>): Promise<void> {

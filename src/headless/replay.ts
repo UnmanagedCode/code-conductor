@@ -1,18 +1,9 @@
-// The `--replay` process: what `node server.ts --replay [--session <id>]
-// [--ui <mode>]` does (src/headless/args.ts). cc boots as a headless server —
-// no web build, no resume restore — over a finished run's root, focused on that
-// run's session, and serves until a signal.
-//   - `--ui view` (the default) is launchless: its InstanceManager refuses
-//     every create() (REPLAY_NO_LAUNCH), and its boot starts no plugin backend
-//     and forks no CLI.
-//   - `--ui interact` / `--ui full` boot a working conductor: the root can be
-//     resumed, and spawn, merge and land. The resumed root's tool asks get the
-//     headless answers (src/headless/replayRoot.ts), and a signal while it is
-//     mid-turn forces its interrupt first (src/headless/rootPolicy.ts).
-// The ended session reads from its transcript on disk, so the replay needs the
-// run's HOME / CLAUDE_CONFIG_DIR. stdout carries one result object in the
-// `json` format (src/headless/result.ts), written on every outcome; logs go
-// to stderr.
+// The `--replay` process (parsed in src/headless/args.ts): cc boots as a headless
+// server over a finished run's root, focused on that run's session, and serves
+// until a signal. The entry order and what each `--ui` mode allows:
+// docs/components/headless-replay.md.
+// stdout carries one result object in the `json` format (src/headless/result.ts),
+// written on every outcome; logs go to stderr.
 
 import { EXIT_CODES, bareResult, renderResult, type HeadlessResult } from './result.ts';
 import { headlessUiLines, type HeadlessBoot } from './entry.ts';
