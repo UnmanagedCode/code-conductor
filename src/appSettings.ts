@@ -452,9 +452,10 @@ interface LiveBackendUsage {
   sessionId: string | null;
 }
 
-// The backend of each tracked instance (exited ones included), injected by
-// server.ts so this low-level store never imports the instance registry. The
-// default [] keeps unit tests and runs with no manager working.
+// The backend of each tracked instance on a substitution backend (exited ones
+// included), injected by server.ts so this low-level store never imports the
+// instance registry. The default [] keeps unit tests and runs with no manager
+// working.
 let liveBackendsProvider: () => LiveBackendUsage[] = () => [];
 export function setLiveBackendsProvider(fn: (() => LiveBackendUsage[]) | null | undefined): void {
   liveBackendsProvider = typeof fn === 'function' ? fn : (() => []);
@@ -467,8 +468,9 @@ function liveBackendUsage(): LiveBackendUsage[] {
 }
 
 // Removing a backend NEVER cascades: one still referenced by a custom model, or
-// carried by a TRACKED instance, is refused (409, naming them), so no session is
-// left on a missing backend, which Instance.spawn refuses as BACKEND_GONE.
+// carried by a TRACKED instance, is refused (409, naming them), so no tracked
+// session is left on a missing backend, which Instance.spawn refuses as
+// BACKEND_GONE.
 // Exited instances count too (still respawnable), so the remedy is archiving or
 // deleting the session; killing it re-trips the 409.
 // A tier/role left pointing at one of the backend's models reverts through the
@@ -915,8 +917,8 @@ export function isKnownBinding(b: unknown): b is BackendBinding {
   return isKnownBackendModel(rec.backend, rec.model);
 }
 
-// The persisted shape of a binding is exactly {backend, model}; any extra key a
-// caller sends is dropped here.
+// The persisted shape of a concrete binding is exactly {backend, model}; any
+// extra key a caller sends is dropped here.
 function persistBinding(b: BackendBinding): BackendBinding {
   return { backend: b.backend, model: b.model };
 }
@@ -1335,8 +1337,8 @@ export async function setConductorIdleNudge(input: { enabled: unknown; value: un
 }
 
 // Models group: the landing renewal nudge (landingRenewNudge in
-// src/mcp/handlers.ts). On unless saved off, and read at each delete, so a save
-// needs no sync.
+// src/mcp/handlers.ts). On unless saved off, and read at each MCP
+// delete_worktree, so a save needs no sync.
 export function getLandingRenewNudge(): boolean {
   const stored = loadSync().models?.landingRenewNudgeEnabled;
   return typeof stored === 'boolean' ? stored : true;
