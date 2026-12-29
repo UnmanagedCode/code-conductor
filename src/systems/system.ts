@@ -68,54 +68,45 @@ export interface ExecOptions {
   // is already small and callers parse it whole).
   cap?: number;
   // Total HEAD cap in bytes across both streams: retain the first N bytes and
-  // keep draining. The opposite end from `cap` — project_bash truncates what is
-  // *shown* while letting the command run (src/mcp/handlers.ts), which a tail
-  // cap cannot express. One caller wants one end; setting both is meaningless.
+  // keep draining. The opposite end from `cap`; setting both is meaningless.
   headCapBytes?: number;
   // Hard ceiling on output bytes. Unlike the two caps, this is a FAILURE, not a
   // truncation: past it the command is killed and the result is `{code: 1}`
   // carrying whatever output arrived first. It exists for callers that parse
   // output WHOLE — a clipped-but-successful parse would be read as the truth,
-  // which is worse than a reported failure. It rides on `runGit`
-  // (src/worktrees.ts), on the session-root config-surface walk
-  // (src/systems/bashRules.ts) and on every redirected shell command
-  // (src/systems/providerShell.ts); omitting it means unbounded retention in
-  // this process.
+  // which is worse than a reported failure. With neither it nor a cap, this
+  // process retains output without bound.
   maxBufferBytes?: number;
   // Called with each decoded chunk AS IT ARRIVES, and with the stream it came
-  // from, for a caller that must keep the two apart. It fires AFTER the caps
-  // above have had their say, so a consumer sees exactly what is retained:
-  // nothing past `headCapBytes`, and nothing past the `maxBufferBytes` fence.
+  // from, for a caller that must keep the two apart. It fires AFTER
+  // `headCapBytes` and `maxBufferBytes` have had their say, so a consumer sees
+  // nothing either one discarded.
   onChunk?: (text: string, which: ExecStream) => void;
-  // Cancel the command. Aborting KILLS it on the far side — the in-process
-  // runner signals the process group, the wire one sends `close`, which is the
-  // provider's instruction to kill it hard — rather than merely abandoning the
-  // promise. Without that, a caller who has gone away leaves a command running
-  // on someone else's machine until its own deadline, with nobody to read the
-  // result. The result still resolves (exec never rejects), so the caller
-  // decides what an aborted command MEANS by re-checking `signal.aborted`.
+  // Cancel the command. Aborting KILLS it on the far side rather than merely
+  // abandoning the promise, which would leave a command running on someone
+  // else's machine with nobody to read the result. The result still resolves
+  // (exec never rejects), so the caller decides what an aborted command MEANS by
+  // re-checking `signal.aborted`.
   signal?: AbortSignal;
   killGraceMs?: number;
   // 'ignore' hands the command a closed stdin, so an interactive command sees
   // EOF instead of hanging until the timeout.
   //
   // A Buffer hands the command exactly those bytes, then EOF; an empty one is
-  // the same as 'ignore'. The wire has no frame carrying bytes INTO an exec
-  // without a pty, so ProviderSystem stages them in an exclusive temp file on the
-  // target and a wrapper redirects from it (src/systems/execWrap.ts).
+  // the same as 'ignore' (how a provider System carries them:
+  // src/systems/execWrap.ts).
   stdin?: 'ignore' | Buffer;
   // Variables ADDED to the command's environment — over the target's own
-  // default, or over `env` when that is given — never a replacement. On the
-  // wire it travels as `env(1)` in argv or `export` lines in a shell string,
-  // so no frame `env` is sent (providerSystem.ts's header). Shell-form
-  // commands get the `export` lines locally too, after the login profile, so a
-  // profile cannot override them on either side. Names must match
-  // ENV_NAME_RE and values carry no NUL; a violation is cc's bug and throws.
+  // default, or over `env` when that is given — never a replacement (how they
+  // travel on the wire: src/systems/execWrap.ts). Shell-form commands get
+  // `export` lines on both sides, after the login profile, so a profile cannot
+  // override them. Names must match ENV_NAME_RE and values carry no NUL; a
+  // violation is cc's bug and throws.
   envOverlay?: Record<string, string>;
   // 'buffer' retains raw bytes in `ExecResult.stdoutBytes`/`stderrBytes`
-  // instead of decoding UTF-8; `stdout`/`stderr`/`output` are then ''. Opt-in
-  // per call: absent is 'utf8', today's behaviour. Incompatible with `cap`
-  // and `onChunk`, which are character-level — combining them throws.
+  // instead of decoding UTF-8; `stdout`/`stderr`/`output` then carry none of the
+  // command's output. Absent is 'utf8'. Incompatible with `cap` and `onChunk`,
+  // which are character-level — combining them throws.
   encoding?: 'utf8' | 'buffer';
 }
 
@@ -158,41 +149,34 @@ export interface ExecResult {
   spawnErrorCode?: SystemErrorCode;
   // Set only when cc (or the far side, on a timeout) terminated the command on
   // a system whose provider does NOT advertise `processGroupSignal`: the direct
-  // child was signalled and its grandchildren may still be running — the
-  // orphaned-`npm ci` failure src/groupedCommand.ts's header records. ABSENT is
+  // child was signalled and its grandchildren may still be running. ABSENT is
   // the normal answer, including for every local command, because the local
   // runner always leads its own process group.
   descendantsMaySurvive?: true;
-  // The `maxBufferBytes` fence fired: the command was killed for producing too
-  // much output. A FLAG rather than something a caller sniffs out of `stderr`,
-  // because the redirected shell has to turn it into its own named failure and
-  // classifying it by message text is how that drifts.
+  // The `maxBufferBytes` fence fired and the command was killed. Read this flag,
+  // never the message in `stderr`.
   outputOverflowed?: true;
-  // HOW LONG cc WAITED before giving up on a provider that never reported the
-  // command's exit, in ms — and its PRESENCE is that fact. A RESULT field,
-  // produced and never consumed as an input: only ProviderSystem's abandon timer
-  // sets it, carrying its OWN computed bound (`timeoutMs + EXEC_TIMEOUT_SLACK_MS`),
-  // and LocalSystem never does because there is no provider to be silent.
-  //
-  // It exists because the number a worker is told has to be the wait it actually
-  // served. `timedOut` alone cannot say it: the same flag also carries a timeout
-  // the PROVIDER reported, which fired at the caller's own deadline instead.
+  // How long cc waited, in ms, before giving up on a provider that never
+  // reported the command's exit; its presence is that fact. Only
+  // ProviderSystem's abandon timer sets it. When it is set, the number a worker
+  // is told must be this one, not the deadline: `timedOut` alone also covers a
+  // timeout the provider reported, at the caller's own deadline.
   abandonedAfterMs?: number;
   // The retained output as raw bytes — present exactly when the caller asked
   // for `encoding: 'buffer'` (empty Buffers on a command that never started),
-  // absent otherwise. The same caps and fence apply as to the strings. A
-  // spawn-error message still lands in `stderr`, never in these.
+  // absent otherwise. `headCapBytes` and the fence apply as to the strings
+  // (`cap` is refused in this mode). A spawn-error message still lands in
+  // `stderr`, never in these.
   stdoutBytes?: Buffer;
   stderrBytes?: Buffer;
 }
 
 export type SystemEntryKind = 'file' | 'dir' | 'symlink' | 'other';
 
-// What `stat -c '%F %s %f %Y'` carries back, minus the parsing. ABSENCE IS A
-// VALUE, NOT AN ERROR: `stat()` resolves to null for a path that does not
-// exist, matching resolveProjectDir's ENOENT→null contract. Every other
-// failure — EACCES, ENOTDIR — throws, because reading a broken installation as
-// "no such file" turns one fixable fault into a fleet of misses.
+// ABSENCE IS A VALUE, NOT AN ERROR: `stat()` resolves to null for a path that
+// does not exist. Every other failure — EACCES, ENOTDIR — throws, because
+// reading a broken installation as "no such file" turns one fixable fault into
+// a fleet of misses.
 export interface SystemStat {
   kind: SystemEntryKind;
   size: number;
@@ -212,15 +196,13 @@ export function kindFromMode(mode: number): SystemEntryKind {
   }
 }
 
-// THE POSIX FILE-TYPE BITS FOR A KIND — the inverse of `kindFromMode`, and
-// what lets `lstat` and `readDir` report a FULL mode from a derivation that
-// carries permission bits alone (`find -printf '%m'`). A caller reading
-// `SystemStat.mode` must not have to know which derivation produced it.
+// The POSIX file-type bits for a kind, so `lstat` and `readDir` report a full
+// mode although `find -printf '%m'` carries permission bits alone.
 //
 // `other` HAS NO BITS HERE, and both implementations report permission bits
-// alone for it rather than one of them guessing: `%y` distinguishes b, c, p and
-// s, cc's own `SystemEntryKind` does not, and a local `fs.lstat` that passed
-// the real bits through would diverge from the wire for every fifo and socket.
+// alone for it: `%y` tells b, c, p and s apart, `SystemEntryKind` does not, and
+// a local `fs.lstat` that passed the real bits through would diverge from the
+// wire for every fifo and socket.
 export function typeBitsFor(kind: SystemEntryKind): number {
   switch (kind) {
     case 'dir': return 0o040000;
@@ -232,11 +214,8 @@ export function typeBitsFor(kind: SystemEntryKind): number {
 
 // WHOLE MILLISECONDS FROM INTEGER NANOSECONDS, and BOTH implementations must
 // reach it: a float cannot hold `seconds.nanoseconds` exactly, so rounding each
-// side in its own arithmetic disagrees on a half-millisecond boundary.
-//
-// Integer in, integer out. Rounding `nanos / 1e6` is deterministic for every
-// integer `nanos` below 1e9, and a `nanos` that rounds to 1000 needs no carry,
-// because `secs * 1000 + 1000` IS the next second.
+// side in its own arithmetic disagrees on a half-millisecond boundary. A
+// `nanos` that rounds to 1000 needs no carry.
 export function msFromNanos(secs: number, nanos: number): number {
   return secs * 1000 + Math.round(nanos / 1e6);
 }
@@ -250,20 +229,16 @@ export function msFromFindStamp(stamp: string): number | null {
   return msFromNanos(Number(m[1]), Number((m[2] ?? '').padEnd(9, '0').slice(0, 9)));
 }
 
-// `stat` FOLLOWS symlinks (matching fs.stat) and therefore cannot report a
-// symlink at all — it answers about the target, or `null` for a broken link.
-// The union's remote tier must: `RemoteStat`'s domain is file, dir, symlink and
-// absent (src/systems/fuse/remoteSource.ts), and a symlink shaped into the
-// mirror as a file answers wrongly about what it is.
+// `stat` follows symlinks, so it cannot report one. The union's remote tier
+// needs this one (`RemoteStat`, src/systems/fuse/remoteSource.ts): a symlink
+// shaped into the mirror as a file answers wrongly about what it is.
 export interface SystemLstat extends SystemStat {
   // The link's target for `kind === 'symlink'`, null for every other kind.
   target: string | null;
 }
 
-// ONE ROUND TRIP CARRIES ALL OF IT. Every field below comes out of the same
-// `find -printf`, so a listing of N children costs one `exec` rather than
-// 1 + N — which is the difference between a directory listing and N latencies
-// once the system is across a wire.
+// A listing carries all of these in one round trip, so that N children do not
+// cost 1 + N once the system is across a wire.
 export interface SystemDirent {
   name: string;
   kind: SystemEntryKind;
@@ -275,10 +250,9 @@ export interface SystemDirent {
   target: string | null;
 }
 
-// ONE ROUND TRIP FOR A WHOLE CHAIN OF DIRECTORIES — `readDirs`, what the
-// union's per-tool revalidation asks (src/systems/fuse/control.ts →
-// `ControlServer.revalidate`). Each request is answered on its own, in order,
-// and a failure at one path is that path's status rather than the call's.
+// One `readDirs` call carries a whole chain of directories in one round trip:
+// what the union's per-tool revalidation asks (src/systems/fuse/control.ts →
+// `ControlServer.revalidate`).
 export interface ReadDirsRequest {
   path: string;
   // Report `path`'s own entry (`lstat`) and list nothing — asked for the next
@@ -313,11 +287,8 @@ export const READ_DIRS_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface WriteFileOptions {
   // Write to a temp file and rename over the target, so a reader never sees a
-  // torn write. Mirrors writeFileAtomic (src/projects.ts).
-  //
-  // It is also the SYMLINK-SAFE write: a rename replaces the link itself, where
-  // a plain write follows it to whatever it points at. The write-back path
-  // the provider conformance suite depends on that.
+  // torn write. It is also the SYMLINK-SAFE write: a rename replaces the link
+  // itself, where a plain write follows it to whatever it points at.
   atomic?: boolean;
   // POSIX permission bits for the written file, as fs.Stats.mode reports them
   // (the file-type bits are ignored). Set it to KEEP a mode: an atomic write
@@ -334,40 +305,31 @@ export interface System {
   // system is `local`.
   readonly id: string;
 
-  // WHICH TARGET of that system this handle is bound to, or null for the
-  // provider's own default (and always null for `local`).
-  //
-  // It lives on the HANDLE rather than being threaded through every call
-  // because the target is a property of the project, not of the operation:
-  // ~40 call sites already take a System and none of them should have to learn
-  // that one endpoint can serve many machines. A handle knows where it points.
+  // Which target of that system this handle is bound to; null for the provider's
+  // own default, and always for `local`. It lives on the handle because the
+  // target is a property of the project, not of the operation.
   readonly remoteId: string | null;
 
   // ── The three MUST primitives ──────────────────────────────────────
   exec(spec: ExecSpec, opts: ExecOptions): Promise<ExecResult>;
   // Whole-file UTF-8 read.
   readFile(filePath: string): Promise<string>;
-  // The same primitive's RANGED form: at most `length` bytes from the start,
-  // as bytes. The bounded read behind project_read, which must classify a file
-  // (text or binary?) without pulling all of it. Omitting `length` reads the
-  // whole file. Separate from readFile rather than an option on it because the
-  // return type differs, and every caller knows which one it wants.
+  // `readFile`'s ranged form, as bytes: at most `length` bytes from the start,
+  // so a file can be classified (text or binary?) without pulling all of it.
+  // Omitting `length` reads the whole file.
   readFileBytes(filePath: string, opts?: { length?: number }): Promise<Buffer>;
   writeFile(filePath: string, data: string, opts?: WriteFileOptions): Promise<void>;
-  // THE BINARY-SAFE WRITE. `writeFile` takes a string and therefore cannot
-  // carry a byte a UTF-8 round trip does not survive; the wire already carries
-  // base64 of raw bytes, so this needs no new frame and no new capability —
-  // only cc not converting on the way in. `writeFile` delegates here.
+  // The binary-safe write: `writeFile` takes a string, so it cannot carry a byte
+  // a UTF-8 round trip does not survive.
   writeFileBytes(filePath: string, data: Buffer, opts?: WriteFileOptions): Promise<void>;
 
   // ── Derived from exec on the far side ──────────────────────────────
   // null when the path does not exist. Follows symlinks, like fs.stat.
   stat(p: string): Promise<SystemStat | null>;
-  // null when there is no entry at `p`, which INCLUDES a non-directory
-  // component on the way to it: ENOTDIR is the answer "there is nothing here",
-  // not a failure to get one. (`stat` above nulls on ENOENT alone and is left
-  // as it is — its callers ask about a target, not about an entry.) Every other
-  // failure throws.
+  // null when there is no entry at `p`, which INCLUDES a non-directory component
+  // on the way to it: ENOTDIR is the answer "there is nothing here", not a
+  // failure to get one (`stat` above nulls on ENOENT alone). Every other failure
+  // throws.
   lstat(p: string): Promise<SystemLstat | null>;
   readDir(p: string): Promise<SystemDirent[]>;
   // Answers every request in order, each with its own status (`ReadDirsResult`);
@@ -400,8 +362,7 @@ export interface System {
   // How much of THIS TARGET's filesystem the union's remote tier is the image
   // of, and which prefixes cc must not carry (src/systems/mirror.ts,
   // docs/systems-protocol.md §2.1). `{mirrorRoot: null, exclude: []}` means the
-  // target advertises nothing, which is every provider that predates the frame
-  // and cc's own machine.
+  // target advertises nothing, as cc's own machine does.
   mirror(): Promise<MirrorAdvertisement>;
 
   // ── A terminal ─────────────────────────────────────────────────────
@@ -419,12 +380,11 @@ export interface System {
 
 // ── Path-known change publication ────────────────────────────────────
 //
-// A write through a handle that names its path — `writeFile(Bytes)`,
-// `removeEntry`, `mkdir`, `chmod`, `symlink`, `unlink`, `removeTree` — told to
-// whoever shares the handle. Every session on one `(system, remoteId)` binding
-// holds the SAME handle (src/systems/registry.ts), so this is the one channel
-// on which one session learns, by path, that another changed the tree; the FUSE
-// union's remote knowledge subscribes to it (src/systems/fuse/remoteKnowledge.ts).
+// A write through a handle that names its path is told to whoever shares the
+// handle. Every session on one `(system, remoteId)` binding holds the SAME
+// handle (src/systems/registry.ts), so this is the one channel on which one
+// session learns, by path, that another changed the tree; the FUSE union's
+// remote knowledge subscribes to it (src/systems/fuse/remoteKnowledge.ts).
 // Commands publish nothing: their paths are not known.
 export interface RemoteChange { readonly paths: readonly string[] }
 
