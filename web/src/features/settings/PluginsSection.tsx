@@ -312,19 +312,24 @@ function BackendLog({ id }: { id: string }) {
 // The setup labels are wider than a card in the narrowest layout, so these buttons wrap.
 const WRAPPING = 'h-auto min-h-8 max-w-full whitespace-normal';
 
-/** A setup that is not complete, with its output and the way to run it again. `entry` is null when the library has no command for the row. */
+/**
+ * A setup that is not complete, with its output and the way to run it again. `entry` is null when the library has no command for the row.
+ * `running`: this page's own re-run of the project is in progress, so the loaded `setup` may be the previous run's.
+ */
 function SetupNotice({ setup, entry, running, liveText, locked }: { setup: PluginSetup; entry: LibraryEntry | null; running: boolean; liveText: string; locked: boolean }) {
-  const text = setupLine(setup)!;
+  const inProgress = running || setup.state === 'running';
+  // Only a loaded 'running' record carries the command and start time of the run under way.
+  const text = running && setup.state !== 'running' ? 'Setup is running' : setupLine(setup)!;
   return (
-    <div className="mt-2 space-y-2 break-words [overflow-wrap:anywhere]" data-setup={setup.state}>
-      {setup.state === 'running'
+    <div className="mt-2 space-y-2 break-words [overflow-wrap:anywhere]" data-setup={inProgress ? 'running' : setup.state}>
+      {inProgress
         ? <div className="text-xs text-muted-foreground">{text}</div>
         : <Status text={text} tone="error" />}
-      {setup.tail && (
+      {!inProgress && setup.tail && (
         <details><summary className="cursor-pointer text-xs text-destructive">Setup output</summary><LogBox text={setup.tail} className="mt-1" /></details>
       )}
       {running && <LogBox text={liveText} className="max-h-40" />}
-      {setup.state !== 'running' && (entry
+      {(running || setup.state !== 'running') && (entry
         ? (
           <Button size="sm" className={WRAPPING} disabled={locked} onClick={() => void runSetup(entry)}>
             {running ? <><LoaderCircleIcon className="animate-spin" /> Running setup…</> : <><RotateCwIcon /> Run setup again</>}
@@ -409,8 +414,8 @@ export function PluginsSection() {
             const localOnly = Array.isArray(row.localOnly) ? row.localOnly : [];
             const contribs = contributions(row);
             const entry = setupEntry(row, library);
-            // Matched through the entry, so of two rows sharing an id only the one being set up shows progress.
-            const settingUp = !!busyEntry?.setup && busyEntry.id === entry?.id;
+            // Matched by the running entry's project, not the row id (two rows can share one) nor `entry` (the run may be another entry's).
+            const settingUp = !!busyEntry?.setup && !!library?.some((e) => e.id === busyEntry.id && e.installedAs === row.project);
             return (
               <div key={`${row.project}/${row.id}`} data-plugin={row.id} className="min-w-0 rounded-xl border px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -439,7 +444,7 @@ export function PluginsSection() {
                 )}
                 {row.hasBackend && !backendLocalOnly(row) && isUsable(row) && <BackendLog id={row.id} />}
                 {row.setup && (setupFailed(row) || row.setup.state === 'running') && (
-                  <SetupNotice setup={row.setup} entry={entry} running={settingUp} liveText={entry ? live[entry.id] ?? '' : ''} locked={locked} />
+                  <SetupNotice setup={row.setup} entry={entry} running={settingUp} liveText={settingUp ? live[busyEntry!.id] ?? '' : ''} locked={locked} />
                 )}
                 {isUsable(row) && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">

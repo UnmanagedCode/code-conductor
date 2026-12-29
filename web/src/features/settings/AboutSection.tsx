@@ -7,7 +7,9 @@ import { createStore, useStore } from '@/state/createStore';
 import { SettingsCard, Status, LogBox, type StatusLine } from './ui';
 import { ClaudeUpdateCard } from './ClaudeUpdateCard';
 import { ApiError } from '@shared/http';
-import { loadPlugins, useUpdateAllPlugins } from './PluginsSection';
+import { loadPlugins, pluginsStore, useUpdateAllPlugins } from './PluginsSection';
+import { setupFailed } from './pluginLogic';
+import { openSettings } from '@/features/views/api';
 import { json, errText, streamAction, capLog } from './api';
 import type { ServerRestartState } from '@shared/wireRows';
 
@@ -38,6 +40,7 @@ export function AboutSection() {
   const { line, canUpdate, updating, label, log, restart: restartState } = useStore(selfUpdateStore, (s) => s);
   const plugins = useUpdateAllPlugins();
   const showPlugins = plugins.updatable > 0 || plugins.progress !== null;
+  const incompleteSetups = useStore(pluginsStore, (s) => (s.rows || []).filter(setupFailed).length);
 
   React.useEffect(() => { void loadPlugins(false); }, []);
 
@@ -106,6 +109,12 @@ export function AboutSection() {
         {restartState?.state === 'needed' && (
           <p role="note" className="text-sm text-muted-foreground">
             Restart to run <code>{restartState.head.slice(0, 7)}</code> — the server is still running the code it started with. Restart from the sidebar's power menu.
+          </p>
+        )}
+        {incompleteSetups > 0 && (
+          <p role="note" className="text-sm text-destructive">
+            Setup is not complete for {incompleteSetups} plugin{incompleteSetups === 1 ? '' : 's'}. Run {incompleteSetups === 1 ? 'it' : 'them'} again in{' '}
+            <a className="font-medium underline" href="#settings/plugins" onClick={(e) => { e.preventDefault(); openSettings('plugins'); }}>Settings → Plugins</a>.
           </p>
         )}
         <LogBox text={log} />

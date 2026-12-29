@@ -15,7 +15,7 @@ import { LogoMark, Wordmark } from '@/components/logo/Logo';
 import { PluginsSection, pluginsStore } from './PluginsSection';
 import { showTab } from './test/pluginsHarness';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import type { LibraryEntry } from './pluginLogic';
+import type { LibraryEntry, PluginRow, PluginSetup } from './pluginLogic';
 import { settle } from '@/test/settle';
 import type { ServerRestartState } from '@shared/wireRows';
 
@@ -27,8 +27,9 @@ const PLUGINS0 = pluginsStore.get();
 
 // What About's mount load fetches for its Update plugins button.
 let library: LibraryEntry[] = [];
+let rows: PluginRow[] = [];
 const PLUGIN_ROUTES = {
-  'GET /api/plugins': () => ({ rows: [], notices: [] }),
+  'GET /api/plugins': () => ({ rows, notices: [] }),
   'GET /api/projects': () => [],
   'GET /api/plugins/library': () => ({ entries: library, skipped: [] }),
 };
@@ -45,6 +46,7 @@ beforeEach(() => {
   selfUpdateStore.set(INITIAL);
   pluginsStore.set(PLUGINS0);
   library = [];
+  rows = [];
   vi.mocked(performRestart).mockClear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -406,5 +408,56 @@ describe('About: Update plugins', () => {
     act(() => { held.push(OK); held.end(); });
     library = upToDate();
     await waitFor(() => expect(pluginsStore.get().busy).toBe(false));
+  });
+});
+
+describe('About: incomplete plugin setup', () => {
+  const setup = (state: PluginSetup['state']): PluginSetup => ({ entryId: 'a', hook: 'postPull', command: 'make', state, startedAt: '2026-01-01T00:00:00.000Z', finishedAt: null, code: null, tail: null });
+  const row = (id: string, state: PluginSetup['state'] | null): PluginRow => ({ id, name: id, project: id, state: 'stopped', setup: state ? setup(state) : null });
+  const note = () => within(versionCard()).queryByRole('note')?.textContent ?? null;
+  const SELF = { 'GET /api/settings/self-update': () => ({ version: '1.0', restart: CURRENT, canCheck: true }) };
+  const open = async () => {
+    mockFetch({ ...PLUGIN_ROUTES, ...SELF });
+    render(<AboutSection />);
+    await waitFor(() => expect(pluginsStore.get().rows).toEqual(rows));
+  };
+
+  it('says how many for one, with a link that opens Settings → Plugins', async () => {
+    rows = [row('a', 'failed'), row('b', 'ok')];
+    await open();
+    expect(note()).toBe('Setup is not complete for 1 plugin. Run it again in Settings → Plugins.');
+    history.replaceState(null, '', '/#settings/about');
+    fireEvent.click(within(versionCard()).getByRole('link', { name: 'Settings → Plugins' }));
+    expect(location.hash).toBe('#settings/plugins');
+  });
+
+  it('counts failed and interrupted rows together', async () => {
+    rows = [row('a', 'failed'), row('b', 'interrupted'), row('c', 'running'), row('d', null)];
+    await open();
+    expect(note()).toBe('Setup is not complete for 2 plugins. Run them again in Settings → Plugins.');
+  });
+
+  it.each([
+    ['nothing failed', [row('a', 'ok'), row('b', null)]],
+    ['a setup is only running', [row('a', 'running')]],
+  ])('shows nothing when %s', async (_name, given) => {
+    rows = given;
+    await open();
+    expect(note()).toBeNull();
+  });
+
+  it('appears when a run started on About leaves a setup failed, with nothing behind any more', async () => {
+    const s = ndjsonStream();
+    library = [entry('a')];
+    rows = [row('a', null)];
+    mockFetch({ ...PLUGIN_ROUTES, ...SELF, 'POST /api/plugins/library/a/update': () => s.response });
+    render(<AboutSection />);
+    fireEvent.click(await within(versionCard()).findByRole('button', { name: 'Update plugins (1)' }));
+    expect(note()).toBeNull();
+    library = [entry('a', { updateAvailable: false })];
+    rows = [row('a', 'failed')];
+    act(() => { s.push({ type: 'result', ok: true, result: { project: 'a', postPull: { ran: true, ok: false, tail: '' } } }); s.end(); });
+    await waitFor(() => expect(buttons()).toEqual([]));
+    expect(note()).toBe('Setup is not complete for 1 plugin. Run it again in Settings → Plugins.');
   });
 });

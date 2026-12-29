@@ -239,6 +239,71 @@ describe('Plugins → Run setup again', () => {
   });
 });
 
+describe('Plugins → the notice during this page\'s own re-run', () => {
+  const OLD = /Setup failed|npm ci|did not finish/;
+  const expectRunning = (el: HTMLElement) => {
+    expect(notice(el)!.textContent).toContain('Setup is running');
+    expect(notice(el)!.textContent).not.toMatch(OLD);
+    expect(within(el).queryByText('Setup output')).toBeNull();
+    expect((within(el).getByRole('button', { name: 'Running setup…' }) as HTMLButtonElement).disabled).toBe(true);
+  };
+  const expectStored = (el: HTMLElement, tail: string) => {
+    expect(notice(el)!.textContent).toMatch(/Setup failed: npm ci exited with code 7/);
+    expect(notice(el)!.textContent).not.toContain('Setup is running');
+    expect(output(el)).toBe(tail);
+    expect(rerun(el)!.disabled).toBe(false);
+  };
+
+  it('shows running and the live output instead of the old failure, then the new failure', async () => {
+    serveSetup();
+    await ready();
+    fireEvent.click(rerun(card('share'))!);
+    const s = await streamAt(0);
+    await act(async () => { s.push({ type: 'chunk', text: 'fetching', phase: 'hook' }); });
+    expectRunning(card('share'));
+    expect(notice(card('share'))!.textContent).toContain('fetching');
+
+    rows = [{ ...ROW, setup: { ...FAILED, tail: 'npm ERR! second' } }];
+    await finish(s, done({ ok: false, code: 7, tail: 'npm ERR! second' }));
+    await waitFor(() => expectStored(card('share'), 'npm ERR! second'));
+  });
+
+  it('shows the stored failure again after a refusal', async () => {
+    serve({ [`POST ${URL_SETUP}`]: () => ({ status: 409, json: { error: 'busy' } }) });
+    await ready();
+    fireEvent.click(rerun(card('share'))!);
+    await waitFor(() => expect(line()).toContain('busy'));
+    expectStored(card('share'), 'npm ERR! first');
+  });
+
+  it('shows the stored failure again after a dropped stream', async () => {
+    serveSetup();
+    await ready();
+    fireEvent.click(rerun(card('share'))!);
+    const s = await streamAt(0);
+    expectRunning(card('share'));
+    await finish(s, null);
+    await waitFor(() => expectStored(card('share'), 'npm ERR! first'));
+  });
+
+  it('covers a run started from another entry of the same project, and leaves a row sharing the id alone', async () => {
+    rows = [ROW, { ...ROW, project: 'twin', state: 'conflict', setup: { ...FAILED, entryId: 'twin' } }];
+    library = [ENTRY, { ...ENTRY, id: 'second' }, { ...ENTRY, id: 'twin', installedAs: 'twin' }];
+    serve({ 'POST /api/plugins/library/second/setup': newStream });
+    wrap();
+    await waitFor(() => expect(document.querySelectorAll('[data-plugin="share"]').length).toBe(2));
+    showTab('library');
+    fireEvent.click(rerun(entryCard('second'))!);
+    await streamAt(0);
+    showTab('installed');
+    const [mine, twin] = Array.from(document.querySelectorAll('[data-plugin="share"]')) as HTMLElement[];
+    expectRunning(mine);
+    expect(notice(twin)!.textContent).toMatch(/Setup failed: npm ci/);
+    expect(output(twin)).toBe('npm ERR! first');
+    expect(within(twin).queryByRole('button', { name: 'Running setup…' })).toBeNull();
+  });
+});
+
 describe('Plugins → Restart all with incomplete setup', () => {
   const stale = (id: string, setup: PluginSetup | null): PluginRow => ({ ...ROW, id, name: id, project: id, stale: true, setup });
   const restartAll = () => screen.queryByRole('button', { name: /^Restart all/ }) as HTMLButtonElement | null;
