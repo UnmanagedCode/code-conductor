@@ -1,6 +1,6 @@
 // Persisted-session helpers: replay of a place's
 // `<transcriptRoot>/<encoded-cwd>/<sid>.jsonl` into the orchestrator's UI events,
-// and best-effort append of the `last-prompt` and `permission-mode` markers that
+// and append of the `last-prompt` and `permission-mode` markers that
 // claude --resume's picker uses. Nothing here reaches into an Instance: callers
 // pass what is needed and get data back.
 
@@ -23,8 +23,8 @@ import { taskNotificationFromEnqueue, turnBoundaryFromDelivery } from './taskNot
 import { getModelSwitchesForSegment, type ModelSwitchEntry } from './sessionStore.ts';
 import { errCode } from '../shared/basics.ts';
 
-// A WireEnvelope plus the fields the CLI writes only to disk. The CLI owns the
-// format, so every value is narrowed at point of use.
+// A WireEnvelope plus the jsonl fields replay and the session editors read. The
+// CLI owns the format, so every value is narrowed at point of use.
 export interface PersistedLine extends WireEnvelope {
   uuid?: unknown;
   sessionId?: unknown;
@@ -114,10 +114,10 @@ export function replayPersistedLine(
   // `subagents/`. A sub-agent file's replay opts in via allowSidechain.
   if (line.isSidechain && !allowSidechain) return events;
 
-  // Plan-file binding ends at a genuine user prompt, in every shape
-  // isPureUserPromptLine accepts. Testing for array content instead would fire
-  // on the tool_result line after a plan-file Write, unbinding the file from the
-  // ExitPlanMode that follows, and would miss a string-content prompt.
+  // A turn boundary for plan-file binding is a genuine user prompt, in every
+  // shape isPureUserPromptLine accepts. Testing for array content instead would
+  // fire on the tool_result line after a plan-file Write, unbinding the file from
+  // the ExitPlanMode that follows, and would miss a string-content prompt.
   if (planFiles && isPureUserPromptLine(line)) planFiles.noteTurnBoundary();
 
   if (line.type === 'user') {
@@ -182,10 +182,6 @@ export function replayPersistedLine(
     return tagAndReturn();
   }
 
-  // A hook's `additionalContext`: a Pre/PostToolUse one persisted between the
-  // tool_use line and its tool_result line, a UserPromptSubmit one right after
-  // its prompt line. One `hook_context` per context string, the same event the
-  // live path builds (src/hookContext.ts).
   if (line.type === 'attachment' && line.attachment?.type === 'hook_additional_context') {
     events.push(...hookContextEventsFromAttachment(line.attachment));
     return tagAndReturn();

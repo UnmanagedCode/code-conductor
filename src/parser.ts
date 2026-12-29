@@ -169,8 +169,8 @@ export class Parser {
     this._envelopeBlocks.clear();
   }
 
-  // Signal a genuine turn boundary that bypasses _handleUser (a prompt or
-  // interrupt Instance emits itself), so a pending Skill load cannot mislabel a
+  // Signal a genuine turn boundary that bypasses _handleUser (a prompt, whose
+  // echo Instance emits itself), so a pending Skill load cannot mislabel a
   // later, unrelated isSynthetic message.
   expirePendingSkillLoads() {
     expireSkillLoads(this._pendingSkillLoads);
@@ -631,7 +631,8 @@ function stampAgentTotals(events: UiEvent[], obj: WireEnvelope): void {
 
 // The "Attached file: `<path>`" lines Instance.prompt() writes. The path must
 // lie in the central store's attachments/ dir, so prose mentioning "Attached
-// file:" is not promoted to an attachment.
+// file:" is not promoted to an attachment. The regex repeats
+// ORCH_STORE_DIRNAME (src/storeRoot.ts).
 const IMG_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const ATT_LINE_RE = /^Attached file:\s*`([^`]*?[\\/]\.code-conductor[\\/][^`]+?[\\/]attachments[\\/][^`]+)`\s*$/;
 
@@ -884,10 +885,11 @@ export function attachSkillLoad(events: UiEvent[], source: WireEnvelope, pending
       const [pending] = pendingSkillLoads.splice(idx, 1);
       echo.skillLoad = { skill: pending.skill };
     }
-    // The id names nothing pending. Every sourceToolUseID line in the persisted
-    // corpus names a Skill tool_use, so its entry expired on a real turn, was
-    // dropped by an erroring tool_result, or its tool_use is outside the replayed
-    // range. Do not consume or expire the queue: this is not a real user turn.
+    // Otherwise the id names nothing pending. Every sourceToolUseID line in the
+    // persisted corpus names a Skill tool_use, so its entry expired on a real
+    // turn, was dropped by an erroring tool_result, or its tool_use is outside
+    // the replayed range. Do not consume or expire the queue: this is not a real
+    // user turn.
     return events;
   }
   if (identityOnly) {
