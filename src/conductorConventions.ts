@@ -8,13 +8,11 @@
 // (conventions/conductor/footer.md) are always present. The built-in
 // conventions (conventions/conductor/<slug>.md) and any user-defined custom
 // conventions are toggled via a single GLOBAL selection (the conductor is a
-// singleton), persisted at
-// <orchStoreRoot>/conventions/conductor.json (keys: `rules`, `disabled`).
+// singleton), persisted at <orchStoreRoot>/conventions/conductor.json.
 //
 // Every enabled convention costs tokens in every conductor session's system
 // prompt — keep the built-in set lean; project-specific detail belongs in the
-// conductor's own task plans and wiki, not here. (Those are plan DOCUMENTS; a
-// "playbook", by contrast, is the enforced stage graph of src/playbooks.ts.)
+// conductor's own task plans and wiki, not here.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -103,17 +101,12 @@ export const validateSlug = catalog.validateSlug;
 
 // ── Global selection (the shared collaborator + this scope's derive hook) ──
 //
-// A plugin's conductor conventions are ON by default the moment the plugin is
-// enabled, so the only per-convention state worth persisting is the user's
-// explicit OFF-switches — which is exactly what the shared `disabled` deny-list
-// holds. It records seed, custom and plugin off-switches alike, so this scope
-// needs no second list and no `persist` override.
-//
-// Effective selection = base ∪ (conventions of currently-enabled plugins −
-// `disabled`). getCatalog() surfaces plugin conventions from ENABLED plugins
-// only, so a disabled plugin's conventions vanish automatically — no purge
-// needed, and a stale slug can never reach compose() (no 400). Plugin UPDATES
-// that add a convention get it on automatically; a removed one drops out.
+// The only per-convention state persisted is the user's explicit OFF-switches,
+// so a plugin's conductor conventions are ON by default once it is enabled. The
+// shared `disabled` deny-list (src/conventionSelection.ts) holds seed, custom
+// and plugin slugs alike. getCatalog() surfaces ENABLED plugins' conventions
+// only, so a disabled plugin needs no purge and leaves no stale slug for
+// compose() to refuse (400).
 
 const selection = createSelectionStore({
   catalog,
@@ -168,17 +161,14 @@ export async function playbookListing(): Promise<string> {
 
 // ── Preferred playbook (Settings → Conventions → Conductor) ─────────────────
 //
-// GLOBAL, like the convention selection above and for the same reason: the
-// conductor is a singleton, and this value is consumed by composeCurrentConduct()
-// — which takes no instance argument and runs BEFORE the instance exists (see
-// materializeCurrentConduct in conduct.ts, which writes `.conduct/CONVENTIONS.md`).
-// It rides the same store as a sibling key, so there is no second state file
-// and no second Settings surface.
+// GLOBAL, like the convention selection above: the conductor is a singleton,
+// and composeCurrentConduct(), which consumes this value, takes no instance
+// argument.
 //
 // THREE states, and they are not interchangeable: never having chosen is not the
-// same as having chosen nothing. Unset resolves to DEFAULT_PLAYBOOK_ID so a fresh
-// install ships with a baseline graph; `none` is the explicit opt-out that keeps
-// injecting nothing.
+// same as having chosen nothing. Unset resolves to DEFAULT_PLAYBOOK_ID so a
+// fresh install ships with a baseline graph; `none` is the explicit opt-out that
+// keeps injecting nothing.
 export type DefaultPlaybookSelection =
   | { mode: 'unset' }                     // never persisted — the KEY'S ABSENCE is this state
   | { mode: 'none' }
@@ -295,45 +285,27 @@ export async function defaultPlaybookConvention(): Promise<string> {
   }
 }
 
-// core + enabled convention bodies (catalog order) + footer.
+// A DEGRADED CATALOG COMPOSES ANYWAY, AND SAYS SO IN THE SERVER LOG. A
+// plugin's conductor conventions are derived live from the catalog, so while
+// that plugin's project is unreachable its slug is absent from the selection
+// too: compose()'s unknown-slug 400 never fires, and the document is (measured)
+// BYTE-IDENTICAL to one composed with the plugin deliberately disabled.
 //
-// A DEGRADED CATALOG COMPOSES ANYWAY, AND SAYS SO IN THE SERVER LOG.
-// A plugin's conductor conventions are derived live from the
-// catalog, so while that plugin's project is unreachable its slug is absent
-// from the selection as well as from the catalog: compose() is never handed a
-// slug it cannot resolve, its unknown-slug 400 never fires, and the section is
-// silently gone. Measured, the resulting document is BYTE-IDENTICAL to the one
-// composed after the plugin is deliberately DISABLED — an unvouchable absence
-// rendered exactly as a confirmed one — and in the latched scan-sourced arm not
-// one line in the tree said so. Hence the read below, and the warn.
-//
-// THE DOCUMENT ITSELF IS NEVER MARKED. Three heavier shapes were weighed and
-// rejected, each on a measurement rather than on taste:
-//   • FREEZE (the ensureProjectConventionsMd policy — decline to write, leaving
-//     what is on disk). Mechanically it transfers: `.conduct/CONVENTIONS.md`
-//     persists between spawns, and the freeze never depended on the file being
-//     committed. What is missing is a `missing` ANALOGUE. That freeze is keyed
-//     on a project's line-1 `<!-- cc:conventions … -->` marker — a persisted
-//     record of the INTENDED selection that survives the outage — and the
-//     conductor scope has none: <store>/conventions/conductor.json holds no
-//     plugin slug for an ENABLED convention even after an explicit Save
-//     (`disabled` records off-switches only). So a freeze here could only key on
-//     `degraded` alone, which flags outages that cost this document nothing, and
-//     would silently make a live settings Save ineffective mid-outage.
-//   • BANNER injected into the doc. The flag names no slug and no cause, and
-//     the conductor's toolbelt carries no rescan/plugin tool, so it would name a
-//     condition its reader can neither identify nor remediate — for the cost of
-//     moving the system prompt.
-//   • REFUSE the spawn. The scan-sourced degrade persists until the next
-//     completed scan (it is recomputed per call, but from a scan result that the
-//     end of the outage does not update), so a refusal outlives the outage —
-//     box reachable again, no rescan ⇒ still degraded — and locks out the
-//     surface that would fix it.
-// So: compose, write, and hand the operator one line. The warn is a `may`
-// because the flag cannot see whether the conductor scope had anything to lose,
-// and carries no remedy because the two degrade sources clear differently (a
-// compose-sourced one clears itself; a scan-sourced one needs Rescan or
-// disabling the plugin — docs/plugins/manifest.md), and the flag carries no cause.
+// THE DOCUMENT ITSELF IS NEVER MARKED, and the alternatives fail:
+//   • FREEZE (leaving what is on disk, as ensureProjectConventionsMd does) has
+//     no `missing` set to key on here (docs/components/store.md →
+//     src/conductorConventions.ts), and keyed on `degraded` alone it would
+//     freeze outages that cost this document nothing and silently make a live
+//     settings Save ineffective mid-outage.
+//   • a BANNER in the doc could name no slug or cause, and the conductor has no
+//     rescan or plugin tool to act on it.
+//   • REFUSING the spawn outlives the outage, since a scan-sourced degrade
+//     stands until the next completed scan, and locks out the surface that
+//     would fix it.
+// The warn says `may` because the flag cannot tell whether this scope had
+// anything to lose, and names no remedy because it carries no cause and the two
+// kinds of degrade clear differently: a compose-sourced one by itself, a
+// scan-sourced one by Rescan or disabling the plugin (docs/plugins/manifest.md).
 //
 // The skills come off the same compose as the text (the core's first), so the
 // role doc and the skills can never come from two different selections.

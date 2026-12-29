@@ -1,37 +1,29 @@
-// Managed session renewal — the `renew_session` MCP tool. An agent calls
-// `renew_session` on its OWN session with a self-authored handoff summary;
-// code-conductor then drives a server-side `/clear` on that session once the
-// caller's turn has ended (see `armed` below). `/clear` rotates the CLI's
-// sessionId to a fresh UUID
-// IN PLACE (same OS process/pid, non-destructive to the old jsonl), clearing
-// the accumulated conversation (a compaction primitive under the hood). The
-// freshly-cleared session is then seeded with the summary — plus a
-// server-generated mechanical state block, see buildStateBlock() below — as
-// its first user turn, so work continues from a compact context.
+// Managed session renewal — the `renew_session` MCP tool. An agent calls it on
+// its OWN session with a handoff summary it wrote; once that turn has ended (see
+// `armed` below) the server drives `/clear`, which rotates the CLI's sessionId
+// IN PLACE (same process, old jsonl kept), and seeds the cleared session with
+// the summary plus a mechanical state block (buildStateBlock below) as its
+// first user turn.
 //
-// Keyed by instanceId (NOT a sessionId): the CLI's sessionId
-// (`backingSessionId`) rotates mid-operation while the public sessionId stays
-// pinned, and `/clear` leaves the instanceId (the `byId` key) untouched. The
-// other internal side structures (idle-wake graph, overage timers) are
-// likewise instanceId-keyed, so the rotation needs no migration at all.
+// One pending renewal per instance, keyed by instanceId and NOT a sessionId:
+// `backingSessionId` rotates mid-operation (the public sessionId stays pinned),
+// while `/clear` leaves the instanceId untouched.
 //
-// One pending renewal per instance. State machine, driven by the manager's
-// `event` stream:
+// State machine, driven by the manager's `event` stream:
 //   requested → a CONDUCTOR asked this worker to renew itself (the targeted
 //              `renew_session` form). Holds the conductor's `followUp` for
-//              exactly one turn: the worker's own renew_session self-call
-//              consumes it (arm() folds the followUp in), and the worker's
-//              turn_end expires it — which IS the decline signal, reported to
-//              the waiting conductor via noteRenewalDeclined.  → armed | gone
-//   armed    → the caller's turn_end, or later while renewalDeferredBy() names
-//              queued or background work: drive `/clear`, remember the
-//              pre-clear backingSessionId.                            → clearing
-//   clearing → a turn_end where inst.backingSessionId has rotated off the pre-clear id
-//              (i.e. `/clear`'s own turn_end, after its system/init): inject the
-//              seed and finish. A turn_end that has NOT
-//              rotated (e.g. a user turn the CLI had queued mid-turn and ran
-//              before `/clear` took effect) is ignored, so an intervening turn
-//              can never make us reseed into the wrong session.
+//              exactly one turn: the worker's self-call consumes it (arm()
+//              folds it in), and the worker's turn_end expires it — which IS
+//              the decline, reported to the conductor by noteRenewalDeclined.
+//                                                            → armed | gone
+//   armed    → at the caller's turn_end, or later while renewalDeferredBy()
+//              names queued or background work: drive `/clear` and remember
+//              the pre-clear backingSessionId.               → clearing
+//   clearing → on a turn_end where backingSessionId has rotated off that id
+//              (`/clear`'s own, after its system/init): inject the seed and
+//              finish. A turn_end that has NOT rotated (say a queued user turn
+//              the CLI ran first) is ignored, so we never reseed into the
+//              wrong session.
 
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
 import type { RenewalHold } from './sessionTransition.ts';
@@ -121,26 +113,19 @@ export function buildRenewRequest({ directive }: { directive?: string | null } =
   return parts.join('\n\n');
 }
 
-// The states in which work is in flight that a rotation would strand, or `null`
-// when the instance is genuinely free. Named so the caller can say WHICH:
-//   • 'overage-queue'    — a user turn parked waiting for the rate-limit window to
-//     reset (server-visible `_overageQueue`, surfaced as queuedCount). Clearing now
-//     would lose it and reseed against a still-throttled account; and `prompt()`
-//     takes the queue branch, so nothing opens a turn at all.
-//   • 'subagents'        — background subagents still running.
+// Why a rotation must wait: the work in flight that it would strand, or `null`
+// when the instance is free. The `/clear` is deferred on it, and a conductor's
+// renewal request is refused on it because a request needs a turn of its own.
+//   • 'overage-queue'    — a user turn parked until the rate-limit window
+//     resets. Clearing now would lose it and reseed against a still-throttled
+//     account, and `prompt()` queues, so nothing opens a turn at all.
+//   • 'subagents'        — background subagents still running. Refusing a
+//     request here is policy, not a hazard: a renewal armed behind them fires
+//     fine (_onArmedDrain), but the conductor's trigger is its idle wake, which
+//     the same work gates, so it asked without waiting for the wake.
 //   • 'task-notification'— a re-invocation turn is already OWED (see
-//     Instance._taskNotificationPending): the CLI will open it to deliver a
-//     notification, and it ends before any turn a new prompt would get.
-// TWO consumers, one predicate: the controller defers the `/clear` on it, and the
-// MCP request path refuses a target on it — a conductor's request needs a turn of
-// its OWN, and none of these states gives it one promptly. An owed re-invocation
-// turn ends before it and expires the request; an overage-parked send opens no turn
-// at all. With live subagents it is a POLICY, not a hazard: an armed renewal behind
-// them fires fine (that is what _onArmedDrain exists for), but the conductor's
-// prescribed trigger is its own idle wake, which is gated on that same
-// background work — so reaching this refusal means it asked without waiting for the
-// wake, and the honest answer is to wait for it. A subset copy of this predicate in
-// either place is the drift the extraction prevents.
+//     Instance._taskNotificationPending): it ends before any turn a new prompt
+//     would get, and its end would expire a request.
 export function renewalDeferredBy(inst: Pick<InstanceLike, '_overageQueue' | 'activeAgentTaskCount' | 'taskNotificationPending'>): 'overage-queue' | 'subagents' | 'task-notification' | null {
   if ((inst._overageQueue?.length ?? 0) > 0) return 'overage-queue';
   if (inst.activeAgentTaskCount > 0) return 'subagents';
@@ -244,21 +229,19 @@ export class SessionRenewController {
   }
 
   onEvent({ id, ev }: ManagerEvent): void {
-    // The SECOND fire trigger for an armed renewal, mirroring the idle hub's
-    // task-drain path exactly (IdleSubscriptionHub._onTaskEvent): the defer gate
-    // below only re-fires on a turn_end, so a background task finishing while the
-    // worker is ALREADY idle — with no re-invocation turn ever coming — would
-    // strand the armed renewal until the rotate watchdog, and a conductor waiting
-    // on it would be told a healthy worker "did NOT finish".
+    // The SECOND fire trigger for an armed renewal, mirroring
+    // IdleSubscriptionHub._onTaskEvent: the defer gate below only re-fires on a
+    // turn_end, so a background task finishing while the worker is ALREADY idle,
+    // with no re-invocation turn ever coming, would strand the armed renewal, and
+    // a conductor waiting on it would be told a healthy worker "did NOT finish".
     //
-    // Exactly these two subtypes, NOT "any event while idle": arming happens
-    // mid-turn in production, but tests arm out-of-band while the worker is idle
-    // and then drive the turn_end with send_prompt — a broader trigger would
-    // `/clear` before that prompt and break the go1 < /clear < seed ordering.
-    // No settle window either: the hub's exists to avoid waking one turn EARLY,
-    // while the only risk here is a re-invocation turn opening concurrently, in
-    // which case the CLI processes the queued `/clear` after it and `clearing`
-    // still reseeds correctly — later than ideal, never wrong.
+    // Exactly these two subtypes, NOT "any event while idle": production arms
+    // mid-turn, but tests arm while the worker is idle and then drive the turn_end
+    // with send_prompt, and a broader trigger would `/clear` before that prompt,
+    // breaking the go1 < /clear < seed order. No settle window either: the hub's
+    // avoids waking one turn EARLY, while here a re-invocation turn that opens
+    // concurrently only means the CLI processes the queued `/clear` after it and
+    // `clearing` still reseeds correctly: later, never wrong.
     if (ev?.kind === 'system' && (ev.subtype === 'task_updated' || ev.subtype === 'task_notification')) {
       const p = this.pending.get(id);
       if (p?.state === 'armed') this._onArmedDrain(id, p);
@@ -349,35 +332,19 @@ export class SessionRenewController {
     this._take(id);
     p.hold?.reseeding();
     inst.renewalSettled(true, false);
-    // Nothing to carry: session facts are keyed by the public id, and the
-    // rotation write kicked in system/init already archived the pre-clear
-    // segment and passed persistent to the new one.
     // Wait for the rotation to be DURABLE before the reseed opens a turn against
-    // the new backing id. The write was kicked in the system/init handler (the
-    // earliest possible moment), so this normally resolves instantly. On failure
-    // the rotation is live in memory but absent from disk — recovery would resolve
-    // the public id to the pre-clear transcript and orphan everything the renewed
-    // session goes on to write — so RETRY it a bounded number of times, then say
-    // so loudly if it still failed, and RESEED ANYWAY either way: the clear
-    // already happened irreversibly and the summary is the only thing that can
-    // save the session. Failure-visible, not abort.
+    // the new backing id. On failure the rotation is in memory but not on disk:
+    // recovery would resolve the public id to the pre-clear transcript and orphan
+    // everything the renewed session goes on to write. So retry a bounded number
+    // of times, say so loudly if it still failed, and RESEED EITHER WAY: the clear
+    // is irreversible and the summary is the only thing that can save the session.
     //
-    // The retry is a re-kick, not a re-implementation: `recordRotation` is
-    // idempotent, so `retryRotationWrite()` either lands the missing segment or
-    // no-ops on one already written. `renew_error` fires ONCE, carrying the LAST
-    // error, and only after every attempt failed.
-    //
-    // WHAT THIS CAN ACTUALLY RECOVER, and it is exactly one thing: a CROSS-PROCESS
-    // LOCK-CONTENTION throw. A failed attempt has already spent its whole ~10s
-    // `withLock` backoff window (src/storeLock.ts) waiting out the contender, so a
-    // fresh attempt is a genuine second chance if that contender released late.
-    // Everything else is NOT recoverable here and will exhaust every attempt and
-    // reach the terminal `renew_error` below: `retryRotationWrite()` is
-    // synchronous and the re-kicked `recordRotation` reaches `loadStrict` on the
-    // next microtask, so a deterministic store error (EISDIR, EPERM, ENOSPC,
-    // corrupt JSON) re-throws the same error milliseconds later — there is no
-    // interval in which it could clear. That is the bound; the no-sleep choice is
-    // what sets it, and adding a sleep would be a different design, not a tweak.
+    // The retry can recover ONE kind of failure, cross-process lock contention:
+    // the failed attempt has spent its whole `withLock` backoff window
+    // (src/storeLock.ts), so a fresh one gets a second chance if the contender
+    // released late. A deterministic store error (EISDIR, EPERM, ENOSPC, corrupt
+    // JSON) recurs at once, as nothing sleeps between attempts; adding a sleep
+    // would be a different design, not a tweak.
     let lineageErr: unknown = null;
     for (let attempt = 0; attempt <= LINEAGE_RETRY_ATTEMPTS; attempt++) {
       if (attempt > 0) inst.retryRotationWrite();
@@ -449,13 +416,10 @@ export class SessionRenewController {
     return p;
   }
 
-  // Abandon the pending renewal: a dead proc at either turn_end, the
-  // clearContext throw, the rotate timeout, and purge().
-  //
-  // No reseed turn is coming, so while the process stays up the completion event
-  // is the only wake point there will ever be (`comesUpIdle`); skipping it would
-  // leave a waiting conductor deferred and the heartbeat told it the worker "did
-  // NOT finish" instead. A process gone or being stopped announces none.
+  // Abandon the pending renewal. No reseed turn is coming, so while the process
+  // stays up the completion event is the only wake point there will ever be
+  // (`comesUpIdle`); skipping it would leave a waiting conductor deferred and
+  // told by the heartbeat that the worker "did NOT finish".
   //
   // Only arm() opens a hold, so a `requested` entry (or none) closes nothing: a
   // hold open then is someone else's.

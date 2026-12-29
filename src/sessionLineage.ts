@@ -1,45 +1,28 @@
 // A session's IDENTITY: its PERMANENT public id and the chain of rotating
 // CLI-side *backing* ids it has run under. The chain is the `current` +
-// `segments` of the session's record in the unified store (src/sessionStore.ts);
-// this module owns the rules for it and runs over that store's `mutateSessions`
-// and `loadSessions`.
+// `segments` of the session's record in the unified store (src/sessionStore.ts,
+// whose header states the record invariant); this module owns the rules for it.
 //
-// A session's public id is minted once (mintPublicId) from the first 8 hex chars
-// of its first backing id and never changes again. Every later rotation — a
+// The public id is minted once (mintPublicId) and never changes. A rotation — a
 // `/clear` (`renew`, managed or typed) or a context prune (`prune`) — appends a
-// segment and advances `current`. That is what lets a conductor hold one id for
-// the life of a worker while the CLI rotates its own `session_id` underneath.
+// segment and advances `current` (recordRotation), and retireSegment then
+// archives the old segment, so a conductor holds one id for the life of a
+// worker. Session facts are keyed by the public id, so a rotation never touches
+// them.
 //
 // BASE CASE, not a legacy branch: a session with no record, or whose record is a
 // single `initial` segment named by its own key, has public id == backing id.
-// Every resolver below returns its input unchanged for an unknown id, so a
-// session that has never rotated and was never minted needs nothing recorded.
+// Every resolver below returns its input unchanged for an unknown id.
 //
-// `reason` is load-bearing, not polish. Every segment's file survives on disk in
-// both mechanisms — except an undone renewal's post run, which undoRenewal
-// splices out and its caller removes with its files — so segments are uniform for IDENTITY — but not for CONTENT: a
-// `renew` segment is DISJOINT from its predecessor (full history is their
-// concatenation), while a `prune` segment is a filtered COPY that OVERLAPS it
-// (src/sessionPrune.ts writes a new file and leaves the original untouched) and
-// must never be concatenated. `reason` alone carries this — do NOT add a second
-// boolean that can disagree with it.
-//
-// ROTATION, one path for all three mechanisms: recordRotation appends the new
-// segment — which inherits its predecessor's `persistent` in the same write —
-// and retireSegment then archives the old segment (`persistent` untouched). Session
-// facts are keyed by the public id, so a rotation never touches them. Two
-// writers take segments back off the end: revertRotation (a prune's rollback)
-// and undoRenewal (a rewind across the latest renewal).
+// `reason` is load-bearing. Segments are uniform for IDENTITY but not for
+// CONTENT: a `renew` segment is DISJOINT from its predecessor (full history is
+// their concatenation), while a `prune` segment is a filtered COPY that
+// OVERLAPS it (src/sessionPrune.ts) and must never be concatenated. `reason`
+// alone carries this — do NOT add a second boolean that can disagree with it.
 //
 // TOMBSTONES. A segment whose transcript is gone for good is not removed but
-// marked `dropped: true` in place (dropSegment), so the one reader that walks the
-// chain's SHAPE — the lineage scroll-back (src/lineagePager.ts, via chainFor) —
-// still sees where it was. Every other reader sees live segments only. The
-// record invariant (src/sessionStore.ts) holds across every mutation here: a
-// mutation that would leave no live segment deletes the record, and with it
-// every session fact — so only the explicit session delete is allowed to (and,
-// for a whole record with no transcript left, the boot cleanup's
-// removeSessionRecords in src/sessionStore.ts).
+// marked `dropped: true` in place (dropSegment), so a reader of the full chain
+// (chainFor) still sees where it was.
 
 import {
   mutateSessions, loadSessions, liveSegments, ensureSegment, trackLineageWrite, VALID_REASONS,
@@ -77,18 +60,15 @@ const unchanged = { changed: false, value: undefined } as const;
 const wrote = { changed: true, value: undefined } as const;
 
 // Derive-check-extend AND PERSIST the `initial` segment, atomically under the
-// lock. The write is part of the mint on purpose: derive-check without a write
-// lets two concurrent spawns reserve the same id.
+// lock: derive-check without a write lets two concurrent spawns reserve the
+// same id.
 //
-// Collision universe = every PUBLIC id the store knows about, and only those.
-// A candidate is a `slice(0, 8)` or `slice(0, 13)` of a UUID, so it can never
-// equal a full 36-char backing id. The case it looks like it should cover — a
-// minted public id that is a PREFIX of another session's segment — is resolved
-// one layer up, where an exact match always beats a prefix match
+// Collision universe = the PUBLIC ids the store knows, and only those: a
+// candidate is a slice of a UUID, so it can never equal a full backing id. A
+// minted id that is a PREFIX of another session's segment is resolved one layer
+// up, where an exact match beats a prefix match
 // (InstanceManager.resolveSessionRef; pinned by tests/session-prefix.test.mjs →
 // "an exact public-id match beats a longer session's segment prefix").
-//
-// Only caller: Instance.launch() on a fresh spawn.
 export function mintPublicId(firstBackingId: string): Promise<string> {
   return mutateSessions('mintPublicId', firstBackingId, (doc) => {
     let publicId = firstBackingId.slice(0, PUBLIC_ID_LEN);
@@ -113,14 +93,13 @@ export function mintPublicId(firstBackingId: string): Promise<string> {
 
 // Append `backingId` as the newest segment and advance `current`. The new
 // segment inherits its predecessor's `persistent` flag in the same write, so a
-// persistent session never has a window where its live transcript reads as normal.
+// persistent session never has a window where its live transcript reads as
+// normal.
 //
-// Creates the record LAZILY for a previously record-less session: for such a
-// session the public id IS its first backing id (the base case), so promoting it
-// to an `initial` segment costs nothing and is exact. Never mints.
+// A record-less session's record is created LAZILY, its public id (which is its
+// first backing id) becoming the `initial` segment. Never mints.
 //
-// Idempotent: a no-op when `current` already is `backingId` and the newest LIVE
-// segment already carries it, so a retried write cannot double-append.
+// Idempotent, so a retried write cannot double-append.
 export function recordRotation(publicId: string, backingId: string, reason: RotationReason): Promise<void> {
   if (!publicId || !backingId) return Promise.resolve();
   if (!VALID_REASONS.has(reason)) return Promise.reject(new Error(`sessionLineage: invalid reason '${reason}'`));
@@ -201,13 +180,10 @@ export function revertRotation(publicId: string, backingId: string): Promise<voi
 export const RENEWAL_MOVED = 'RENEWAL_MOVED';
 
 // Undo a renewal: SPLICE the post run (`post`, the chain entries after `pre`,
-// tombstones included) out of the record — not tombstoned, since a tombstone
-// would make the lineage walk draw a seam and a gap for a segment that is no
-// longer in this lineage — un-archive `pre`, set its `persistent` to `persistent`,
-// and point `current` at it. Refuses RENEWAL_MOVED (409) unless the chain ends
-// exactly in `pre` (live) followed by `post`, with `current` the post run's last
-// entry and the newest live segment. A no-op once applied: `current` is `pre`
-// and no `post` id is present.
+// tombstones included) out of the record, un-archive `pre`, set its
+// `persistent` as given and point `current` at it. Not tombstoned: the lineage
+// walk would draw a seam and a gap for a segment no longer in this lineage.
+// Refuses RENEWAL_MOVED if the chain has moved; a no-op once applied.
 //
 // Only caller: Instance.rewindAcrossRenewal, which deletes the post run's files.
 export function undoRenewal(publicId: string, { pre, post, persistent }: { pre: string; post: string[]; persistent: boolean }): Promise<void> {
@@ -262,7 +238,7 @@ export async function segmentsFor(publicId: string): Promise<LineageSegment[]> {
 }
 
 // The FULL chain, tombstones included, oldest first. `[]` when there is no record.
-// Only the lineage scroll-back reads this; every other reader wants segmentsFor.
+// A reader with no use for tombstones wants segmentsFor.
 export async function chainFor(publicId: string): Promise<LineageSegment[]> {
   if (!publicId) return [];
   return (await loadLineage()).byPublic.get(publicId)?.segments ?? [];
