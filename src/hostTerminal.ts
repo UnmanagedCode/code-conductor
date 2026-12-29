@@ -1,11 +1,7 @@
 // `GET /api/terminal` — a terminal on a project's System, or on a System
 // addressed directly, for a plugin backend, as a WebSocket
-// (docs/plugins/runtime.md → Host terminal).
-//
-// All of it lives here so server.ts's upgrade dispatch stays one branch: the
-// Origin refusal, the spec, target resolution (src/hostTarget.ts, shared with
-// `POST /api/exec`), the open, and the pump between the socket and the
-// Terminal.
+// (docs/plugins/runtime.md → Host terminal). It all lives here so server.ts's
+// upgrade dispatch stays one branch.
 //
 // THE TERMINAL OPENS BEFORE THE HANDSHAKE COMPLETES, so every refusal — a bad
 // spec, an unknown target, a target that cannot start the program — is an HTTP

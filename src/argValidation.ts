@@ -1,19 +1,12 @@
 import { isRecord, asRecord } from '../shared/basics.ts';
 // MCP tools/call argument validation — and the keyword vocabulary it enforces.
 //
-// The vocabulary lives WITH its enforcer, so the one module that has to agree
-// with it can import the list rather than re-encoding it by hand:
-//   - `checkConstraints` below ENFORCES these keywords at tools/call.
-//   - `checkSchemaSubset` (plugins/manifest.ts) REJECTS a plugin tool schema
-//     using anything outside them, at manifest load.
-//
-// Teaching the enforcer a keyword without widening the allow-list makes a legal
-// schema get rejected; widening the allow-list without teaching the enforcer
-// ships a constraint that is silently never checked — the worse direction, since
-// the plugin author is told it works. Deriving ALLOWED_PROP_KEYS from
-// VALIDATED_CONSTRAINT_KEYS makes either half impossible to change alone;
-// tests/schema-keyword-sync.test.mjs proves each listed keyword really is
-// enforced.
+// `checkConstraints` below enforces VALIDATED_CONSTRAINT_KEYS at tools/call, and
+// `checkSchemaSubset` (plugins/manifest.ts) rejects, at manifest load, a plugin
+// tool schema with a property keyword outside ALLOWED_PROP_KEYS. A keyword in
+// VALIDATED_CONSTRAINT_KEYS that checkConstraints does not check tells the
+// plugin author a constraint works when nothing checks it;
+// tests/schema-keyword-sync.test.mjs proves each one is enforced.
 //
 // No imports from ./plugins: plugins/manifest.ts imports this module, so that
 // edge would close a cycle.

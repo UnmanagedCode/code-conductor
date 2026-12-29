@@ -1,20 +1,11 @@
-// Per-API-call context figures for the `call_usage` event (docs/protocol/ws-events.md).
+// Per-API-call context figures for the `call_usage` event, and the turn's growth
+// for `turn_end`. What each figure means, when it is null and what never reads
+// it: docs/protocol/ws-events.md (`call_usage`, `contextGrowthTokens`).
 //
 // Instance._emitUi drives this from its context latch: each top-level call's
-// message_start hands in the latch's reading from BEFORE that call updates it,
-// so the baseline is null exactly when the latch is (a fresh session, and the
-// first call after any _dropContextReading). Growth is therefore this call's
-// prompt minus the previous measured call's: that call's output plus whatever
-// was appended since (tool results, a user message, injected context, hook
-// output). It is not attribution to any one of those.
+// message_start hands in the latch's reading from BEFORE that call updates it.
 //
-// The tracker also derives the turn's growth for `turn_end`: the turn-end
-// reading minus the first opened call's baseline, published only when it
-// equals the sum of the turn's stamped growths (a call cut off before its
-// message_delta moves the baseline without a line, and so voids the turn).
-//
-// Live only. Replay emits no call_usage, and neither UsageTracker, the latch
-// nor the cache-miss bookkeeping reads it.
+// Live only: replay emits no call_usage.
 
 import { contextReading } from './sessionPrune.ts';
 import type { UiEventOf } from '../shared/uiEvent.ts';

@@ -1,33 +1,26 @@
 import type { Platform } from './platform/index.ts';
 
-// THE BASE ENVIRONMENT EVERY `claude` SUBPROCESS cc STARTS FROM.
-//
-// cc spawns the CLI from three places — a session (src/instances.ts), the
-// one-shot summariser (src/summarize.ts) and the shell-env probe
-// (src/claudeShellEnv.ts) — and every one of them begins `{ ...process.env }`,
-// copying the host environment wholesale (card 2026-0384). A variable the
-// operator happens to have exported therefore reaches the CLI unless something
-// removes it, and the three sites had three different ideas of which ones to
-// remove.
+// The base environment for every `claude` process cc starts, except a bare
+// `--version` probe, which inherits the host's. Build a CLI's env from
+// `cliEnvBase`, never from `process.env` directly: a variable in `STRIPPED` that
+// the operator happens to have exported would otherwise reach the CLI.
 
 // Host variables that must never reach a cc-spawned CLI.
 //
 // The three context ones: cc resolves a session's context window from its
-// {backend, model} and sets these itself where they apply, so an ambient value
-// would silently downgrade a 1M session to 200k. They are deleted BEFORE the
-// per-session blocks so those always win.
+// {backend, model}, so an ambient value would silently downgrade a 1M session
+// to 200k. They are deleted BEFORE the per-session blocks, so what those set
+// wins.
 //
-// `CLAUDE_CODE_PROJECT_DIR_NAME` is the one that matters outside sessions too,
-// and the delete is UNCONDITIONAL for that reason: it renames the CLI's
-// transcript directory outright, so a host-set value would land every session
-// on this orchestrator — local and remote, plus the summariser's scratch run,
-// which spawns in its own dir precisely so its jsonl never surfaces as a
-// project — in ONE directory. That is strictly worse than the collision this
-// module's callers exist to fix, and cc never sets the variable itself.
+// `CLAUDE_CODE_PROJECT_DIR_NAME` matters outside sessions too, so its delete is
+// UNCONDITIONAL: it renames the CLI's transcript directory outright, so a
+// host-set value would land every session on this orchestrator — local and
+// remote, plus the summariser's scratch run, which spawns in its own dir so its
+// jsonl never surfaces as a project — in ONE directory. cc never sets it.
 //
-// The session identity trio (docs/protocol/subprocess.md → Session identity env): an
-// outer cc session's identity (this cc running inside one) never reaches a CLI
-// this cc spawns; Instance.spawn sets a session's own after this strip.
+// The session identity trio: an outer cc session's identity (this cc running
+// inside one) never reaches a CLI this cc spawns (docs/protocol/subprocess.md →
+// Session identity env).
 const STRIPPED = [
   'CLAUDE_CODE_DISABLE_1M_CONTEXT',
   'CLAUDE_CODE_AUTO_COMPACT_WINDOW',

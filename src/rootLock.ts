@@ -4,19 +4,15 @@
 // projects-root lock".
 //
 // A holder is judged ONLY by whether the socket its record names accepts a
-// connection — never by its pid. A pid means nothing to a reader in another pid
-// namespace (two containers sharing one bind-mounted store, or a host and a
-// container): it reads as absent, or as the reader's own pid, and either would
-// steal a live lock. The kernel closes a dead holder's listener whatever killed
-// it, and completes a connect into the backlog of a live holder whose event
-// loop is starved, so the probe needs no exit handler and no age rule.
+// connection — never by its pid or its age (why: the same doc section).
 //
 // Records are generation-numbered (`<gen>.json`, the highest is the lock) and
 // every holder — a restart's replacement included — takes the lock the same
 // way: publish the next generation exclusively, confirm it is the highest,
-// then collect the dead ones below. A record is never rewritten into a lock
-// and never deleted while its socket answers, so a contender that judged a
-// generation dead can never make a second holder out of it.
+// then collect the dead ones below. A record is never rewritten into a lock,
+// and no server deletes another's while the socket it names answers, so a
+// contender that judged a generation dead can never make a second holder out
+// of it.
 
 import net from 'node:net';
 import fs from 'node:fs';

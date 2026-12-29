@@ -1,22 +1,15 @@
 // The continue notices a gated restore holds back for the resume banner.
 //
 // A restore whose source is gated (a Restart or Shut down from the power menu,
-// or an unclean stop) respawns the same sessions as an automatic one but does
-// not prompt them: each busy session's notice is stored here, in
-// `<store>/pending-continue.json`, until the user clicks Continue (each notice
-// is sent to its session) or Dismiss (none is). The file is independent of the
-// resume manifest and the running record, so a notice outlives any number of
-// further restarts or crashes until it is clicked away or its session moves on:
-// a turn starting on a session drops that session's notice (src/resumeBoot.ts
+// or an unclean stop) does not prompt the sessions it respawns: each busy
+// session's notice is stored here until the user clicks Continue (each notice is
+// sent to its session) or Dismiss (none is). The file is independent of the
+// resume manifest and the running record, so a notice outlives further restarts
+// and crashes; a turn starting on a session drops its notice (src/resumeBoot.ts
 // wires it), since the session no longer stands where the notice found it.
 //
 // Every operation is a synchronous read-modify-write with an atomic write, so
 // two tabs clicking Continue at once cannot both take the same notices.
-//
-// A boot restore brings its sessions up one by one (staggered), while the banner
-// already lists the notices that survived the previous stop. `restoring` holds
-// the sessions that restore has yet to settle; Continue keeps their notices
-// (the banner stays) instead of reading "not live" as "stopped by the user".
 
 import path from 'node:path';
 import { writeFileSync, readFileSync, rmSync, existsSync, mkdirSync, renameSync } from 'node:fs';

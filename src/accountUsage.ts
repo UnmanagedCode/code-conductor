@@ -1,21 +1,17 @@
-// Fetches account-level usage from the Anthropic OAuth endpoint and caches
-// the result for 180 s so the chip/popup don't hammer the API on every render
-// (the endpoint itself only replenishes ~once per 120 s and exposes no useful
-// ratelimit headers, so polling less often is the only lever that works).
-// Credentials are read from `<claudeConfigDir()>/.credentials.json`
-// (claudeAiOauth.accessToken).
+// Fetches account-level usage from the Anthropic OAuth endpoint and caches it,
+// so the chip/popup don't hammer the API on every render. The endpoint only
+// replenishes ~once per 120 s and exposes no useful ratelimit headers, so
+// polling less often is the only lever that works.
 // Returns null on any error (missing file, 401, network) — never throws.
 //
-// Callers get strict fresh-or-null by default. Passing `allowStale: true`
-// (used only by the GET /api/usage route, for the UI chip) additionally serves
-// the last retained payload — wrapped as { data, stale, fetchedAt } — when a
-// fresh fetch isn't available, capped at `maxStaleMs` so the chip never shows
-// arbitrarily old data. The overage-trip monitor and auto-resume controller
-// must never see stale data (it could mis-trip a threshold or resume a session
-// still under a limit), so they call getAccountUsage() with no options.
+// Callers get strict fresh-or-null by default. `allowStale: true`, for the UI
+// chip, additionally serves the last retained payload when a fresh fetch isn't
+// available. The overage-trip monitor and auto-resume controller must never see
+// stale data (it could mis-trip a threshold or resume a session still under a
+// limit), so they call getAccountUsage() with no options.
 //
-// No anthropic-beta header is sent: the OAuth usage endpoint graduated from
-// beta (originally oauth-2025-04-20) and now rejects the stale header.
+// No anthropic-beta header is sent: the OAuth usage endpoint is out of beta and
+// rejects the `oauth-2025-04-20` header.
 
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
