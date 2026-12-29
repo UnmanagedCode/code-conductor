@@ -2,8 +2,9 @@
 // multiplexing, teardown, restart.
 //
 // One responsibility — keeping a usable NDJSON channel to a provider, or saying
-// honestly that there isn't one. It knows nothing about what the frames MEAN;
-// src/systems/providerSystem.ts owns that.
+// honestly that there isn't one. It interprets only the frames about the channel
+// itself, the hello and an id-less `error`; an operation's frames go
+// uninterpreted to whoever opened it (src/systems/providerSystem.ts).
 //
 // SUPERVISION IS RESTART-WITH-BACKOFF PLUS FAIL-FAST REFUSAL. When the provider
 // dies, every in-flight operation is rejected with ETRANSPORT immediately —
@@ -97,20 +98,14 @@ export class ProviderConnection {
   // the real cause rather than a generic one.
   #lastTeardown: SystemError | null = null;
   #failures = 0;
-  // TERMINAL, and the reason it exists: `disposeSystemHandle`
-  // (src/systems/registry.ts) drops the registry's entry, but a live worker
-  // session RETAINS the handle it was created with (SessionRedirect's
-  // `#system`, src/systems/toolRedirect.ts) and that retention is out of the
-  // registry's reach. Without this flag `#teardown` leaves a deliberately-closed
-  // connection indistinguishable from one whose provider merely died —
-  // `#failures` was reset by the last successful connect, so there is no backoff
-  // window either — and the next `ensureUp()` SILENTLY RESPAWNS THE OLD ARGV,
-  // running a session's commands on the pre-swap machine and reporting exit 0
-  // (card 2026-0347).
-  //
-  // SET IN `dispose()`, NEVER IN `#teardown`: a crash must still reconnect,
-  // which is this class's whole supervision contract. Only cc closing the
-  // channel is terminal.
+  // TERMINAL: set in `dispose()`, NEVER in `#teardown`, because a crashed
+  // provider must still reconnect. `disposeSystemHandle`
+  // (src/systems/registry.ts) disposes and drops the registry's handle, but a
+  // live worker session keeps the one it was created with (`SessionRedirect`'s
+  // `#system`, src/systems/toolRedirect.ts). Without this flag a closed
+  // connection looks like one whose provider died, with no backoff window, and
+  // the next `ensureUp()` silently respawns the OLD argv: the session's commands
+  // run on the pre-swap machine and report exit 0.
   #disposed = false;
   #nextAttemptAt = 0;
   #idSeq = 0;

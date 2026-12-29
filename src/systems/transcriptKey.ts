@@ -3,16 +3,13 @@
 //
 // The CLI names that directory `<configDir>/projects/<encodeCwd(getcwd())>`.
 // Two places that resolve to the same one share it: their sessions interleave,
-// and `findSessionLocation` cannot tell them apart. `encodeCwd` collapses `_`
-// and `.` to `-`, so "the same" is wider than "the same path" and a byte
-// comparison of cwds misses the interesting half.
+// and `findSessionLocation` cannot tell them apart. `encodeCwd` is lossy, so
+// "the same" is wider than "the same path" and a byte comparison of cwds misses
+// the interesting half.
 //
-// IT COMPARES THE WHOLE DIRECTORY, not the encoded cwd. Each remote is given a
-// CLI config directory of its own (`remoteConfigDir`), so the root differs per
-// machine and two boxes at `/root/app3` are two directories — which is the
-// configuration this guard used to refuse and now admits. What still collides
-// is what genuinely IS one directory: two places on ONE target at one path, and
-// two LOCAL places whose cwds encode alike.
+// IT COMPARES THE WHOLE DIRECTORY, not the encoded cwd: each remote has a CLI
+// config directory of its own (`remoteConfigDir`), so two boxes at `/root/app3`
+// are two directories and must stay registrable.
 //
 // DERIVED THROUGH `transcriptRoot`, never re-spelled here: a guard that
 // composed the directory itself could disagree with the thing it guards.
@@ -122,16 +119,11 @@ export function transcriptCollisionReason(
   // explanation for why two paths that look unrelated are not.
   //
   // UNREACHABLE FOR ANY HIT `transcriptCwdCollision` RETURNS, under the current
-  // root model. A hit means one transcript DIRECTORY, so one `transcriptRoot`,
-  // and `transcriptRoot` is injective on `(system, remoteId)`: local resolves to
-  // `claudeProjectsRoot()` and a remote to a config-farm path carrying a
-  // sha256 of `system\0remoteId`. The two placements are therefore always
-  // equal here and this evaluates to ''. It is kept, not deleted, because the
-  // injectivity is a property of the root model rather than of this function:
-  // a root that several placements could share — a flat farm, a digest dropped
-  // for legibility, `CLAUDE_PROJECTS_ROOT` pointed into the farm — makes it
-  // live again, and a refusal that then named no machine would be the whole
-  // missing explanation. Callers passing a hand-built hit exercise it today.
+  // root model: a hit means one transcript directory, and `transcriptRoot` gives
+  // each `(system, remoteId)` its own, so this evaluates to ''. It is kept
+  // because a root that several placements could share
+  // (`CLAUDE_PROJECTS_ROOT` pointed into the config farm, say) makes it live
+  // again. Callers passing a hand-built hit exercise it today.
   const where = hit.system === candidate.system && hit.remoteId === candidate.remoteId
     ? ''
     : ` on ${hit.remoteId === null ? `system '${hit.system}'` : `remote '${hit.remoteId}' of system '${hit.system}'`}`;

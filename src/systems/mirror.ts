@@ -2,18 +2,15 @@
 // local image of, and which parts of it cc will not carry.
 //
 // A provider ADVERTISES `{mirrorRoot, exclude}` per target (`describeRemote`,
-// docs/systems-protocol.md §2.1). cc does not derive either one: the far side
-// knows its own layout and cc does not, so this module's whole job is to decide
-// whether a claim is usable and what geometry it implies. It never opens the
-// mirror root — the root is a PREFIX FOR PATH ARITHMETIC, so a non-directory
-// root simply fails at the operation that touches it, carrying the far side's
-// own reason rather than one cc invented.
+// docs/systems-protocol.md §2.1). cc derives neither, because only the far side
+// knows its own layout: this module decides whether a claim is usable and what
+// geometry it implies. It never opens the mirror root, which is only a prefix
+// for path arithmetic (§2.1).
 //
-// ONE CONTAINMENT PREDICATE, `withinPosix`, is plain POSIX containment, so a
-// reader that needs it, about the mirror or not, imports it rather than write a
-// second one. Containment is decided with path.relative, never a string prefix:
-// a prefix test claims a merely prefix-SHARING sibling (`/app-backup` under
-// `/app`) is inside.
+// `withinPosix` is the ONE POSIX CONTAINMENT PREDICATE, for the mirror or any
+// other POSIX path: import it rather than write a second one. It decides with
+// path.relative, never a string prefix, which would claim `/app-backup` is
+// inside `/app`.
 
 import path from 'node:path';
 import { httpError } from '../httpError.ts';
@@ -189,22 +186,13 @@ export function resolveMirrorScope({ systemId, project, systemPath, advertisemen
 
 // ── The refusal a worker reads mid-task ──────────────────────────────
 
-// THE HIGHEST-VALUE SENTENCE IN THIS FEATURE, and every clause earns its place
-// against one failure mode: a model that mistakes a refusal for file-not-found
-// concludes the file is absent instead of using the channel that works.
-//
-//   `cc will not bridge`   — names cc as the actor and the act as a refusal.
-//                            Not "cannot", which reads as inability.
-//   the PREFIX, not just the path — so the model generalises instead of
-//                            retrying sibling by sibling.
-//   `NOT the file being absent — cc has not looked` — the anti-ENOENT clause,
-//                            twice: a denial AND a positive statement of
-//                            ignorance.
-//   `Bash runs on … under no such restriction`, with `cat` / `sed -i` / `>`
-//                          — the channel that works, with concrete verbs for
-//                            both directions, delivered at the point of use.
-//
-// The word "found" and the phrase "does not exist" appear nowhere.
+// THE WORDING IS A CONTRACT against one failure mode: a model that mistakes a
+// refusal for file-not-found concludes the file is absent instead of using the
+// channel that works. No clause is redundant, and saying both that the file is
+// NOT absent and that cc has not looked is deliberate: before rewording or
+// dropping one, read its reason in docs/components/fuse.md → "What `fileBridge`
+// carried". The sentence never claims the file is absent: no "found", no "does
+// not exist".
 export function excludedRefusal(p: string, systemId: string, prefix: string): string {
   return `cc will not bridge '${p}' to this session: system '${systemId}' advertises '${prefix}' as `
     + `excluded from file mirroring, so Read, Write and Edit cannot reach any path under it. This is cc `

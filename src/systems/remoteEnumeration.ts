@@ -3,23 +3,20 @@
 // both front-ends — `GET /api/systems/:id/remotes` (src/routes/systems.ts) and the MCP
 // tool `enumerate_remotes` (src/mcp/handlers.ts).
 //
-// THREE STATES, NEVER COLLAPSED. `listed` carries the ids, possibly none.
-// `not-enumerable` and `failed` carry a reason and NEVER a list: a System that
-// was never asked, or whose answer cc could not get or would not believe, read
-// as `[]` would tell the user its provider is configured for nothing.
+// THREE STATES, NEVER COLLAPSED. Only `listed` carries ids, possibly none. A
+// System that was never asked, or whose answer cc could not get or would not
+// believe, read as `[]` would tell the user its provider is configured for
+// nothing.
 //
-// NEVER REJECTS. Every per-System problem — no registry row, no provider
-// command, an unreachable provider, an `error` answer, the backstop, a list
-// `readRemoteList` refuses — is that System's `failed` entry, which is what
-// lets `enumerateAllRemotes` report every System even when one is broken.
+// NEVER REJECTS: every per-System problem is that System's `failed` entry.
 //
-// NO CACHE, here or below: each call asks the provider afresh. The capability
-// gate lives in `ProviderSystem.listRemotes`, the only sender.
+// NO CACHE, here or below. The capability gate lives in
+// `ProviderSystem.listRemotes`, the only sender.
 //
-// `local` IS DECIDED BY ID, before any handle is touched. cc's own machine is
-// one machine with no named remotes (`placementOf` forces `remoteId: null` for
-// it), whatever class backs the handle — and under the systems gate the handle
-// is a ProviderSystem whose provider may well advertise remoteListing.
+// `local` IS DECIDED BY ID, before any handle is touched: cc's own machine has no
+// named remotes (`placementOf` forces `remoteId: null` for it), but under the
+// systems gate the handle backing it is a ProviderSystem whose provider may well
+// advertise remoteListing.
 
 import { getSystem, getSystems } from '../appSettings.ts';
 import { LOCAL_SYSTEM_ID, systemById } from './registry.ts';
