@@ -43,15 +43,12 @@ function baseFor(kind: ResumeKind): string {
   return kind === 'idle-parked' ? IDLE_PARKED_RESUME_TEXT : AUTO_RESUME_TEXT;
 }
 
-// The two facts a resumed session must ACT on, appended to the resume preamble.
-// They are a stopped conductor's, and the dropped-callbacks one is also that of
-// any session the overage sever arms idle-parked, a plain session with no
-// workers included.
-// Each is gated on its OWN flag because either can hold without the other (a
-// callback severed while the conductor waited on a session it does not own; a
-// worker stopped un-armed while the conductor held no subscription). Neither
-// describes HOW anything was stopped: the conductor does nothing differently for
-// that, and it cannot be stated truthfully for a mixed set.
+// The two clauses appended to the resume preamble. They are a stopped
+// conductor's, and the dropped-callbacks one is also that of any session the
+// overage sever arms idle-parked, a plain session with no workers included.
+// Each is gated on its OWN flag because either can hold without the other.
+// Neither describes HOW anything was stopped: the conductor does nothing
+// differently for that, and it cannot be stated truthfully for a mixed set.
 const DROPPED_CALLBACKS_CLAUSE =
   'Pending idle callbacks in your tree were dropped — re-check the sessions you or your ' +
   'workers were waiting on directly with `mcp__code-conductor__list_sessions` and ' +
@@ -73,10 +70,8 @@ function appendConductorClauses(
   return clauses.length ? `${base}\n\n${clauses.join(' ')}` : base;
 }
 
-// The kind's base line plus whichever conductor clauses actually apply; the plain
-// base when neither does. Both clauses ride ALL THREE kinds — they are the facts
-// the conductor must act on, and gating either on a kind would have it go back to
-// waiting for a wake nothing will send. `kind` defaults to 'stopped'.
+// Both clauses ride ALL THREE kinds: gating either on a kind would have the
+// conductor go back to waiting for a wake nothing will send.
 export function buildConductorResumePreamble(
   flags: { droppedCallbacks?: boolean; unarmedWorkers?: boolean; kind?: ResumeKind } = {},
 ): string {
@@ -94,26 +89,18 @@ interface OverageQueueItem {
   widgetReplies?: WidgetReply[];
 }
 
-// Build the single prompt the resume delivers. With no queued messages it is just
-// the kind's base preamble (the unchanged single-resume behavior). With queued
-// messages it prepends the reset preamble, then lists each queued message as a
-// short numbered, clock-stamped item so the model sees what the user typed
-// while the session was paused, a plugin's under the plugin's name. `kind` picks the preamble (see overageResumeKind);
-// `conductor` adds whichever conductor clauses apply.
+// Build the single prompt the resume delivers: the preamble for `kind`, then
+// any queued messages, so the model sees what was typed while the session was
+// paused.
 export function buildCombinedResumeText(
   queue: OverageQueueItem[], kind: ResumeKind = 'stopped',
   conductor: { droppedCallbacks?: boolean; unarmedWorkers?: boolean } = {},
 ): string {
-  // The empty-queue short-circuit selects between the stopped and idle-parked bases
-  // only: a 'queued-only' kind with an empty queue is unreachable (the kind is only
-  // ever reached via `overage_queued`, emitted after the push), and the stopped text
-  // is the safer of the two if it ever happened — today's behaviour, unchanged.
+  // A 'queued-only' kind with an empty queue is unreachable (that kind is only
+  // reached via `overage_queued`, emitted after the push). If it happened,
+  // `base` is the stopped text, the safer of the two.
   const base = buildConductorResumePreamble({ ...conductor, kind });
   if (!queue.length) return base;
-  // The conductor clauses ride EVERY branch. A queued-only session is one the
-  // human typed into while it was paused — including a stopped conductor, which
-  // would otherwise lose the notice that its callbacks are gone and its workers are
-  // un-armed and go back to waiting for a wake nothing will send.
   const preamble = kind === 'queued-only'
     ? appendConductorClauses(QUEUED_ONLY_RESUME_TEXT, conductor)
     : base;
@@ -131,10 +118,10 @@ export function buildCombinedResumeText(
   return `${preamble}\n\n${QUEUED_SECTION_LEAD} ${queue.length} message${queue.length === 1 ? '' : 's'}:\n${lines.join('\n')}`;
 }
 
-// After this many CONSECUTIVE "can't confirm" usage fetches (null / backoff /
-// malformed payload), a due session fails OPEN and resumes anyway rather than
-// parking forever behind a persistently-unavailable usage API. At the default recheck
-// cadence that's `FAIL_OPEN_AFTER` rechecks — aligned with accountUsage.ts's MAX_RETRY_MS ceiling.
+// After this many CONSECUTIVE "can't confirm" usage fetches, a due session
+// fails OPEN and resumes rather than parking forever behind an unavailable
+// usage API. At the default recheck cadence this spans about accountUsage.ts's
+// MAX_RETRY_MS ceiling.
 const FAIL_OPEN_AFTER = 5;
 
 export class OverageResumeController {
@@ -143,13 +130,11 @@ export class OverageResumeController {
   constructor(manager: InstanceManagerLike, { fetchUsage = getAccountUsage }: { fetchUsage?: () => Promise<unknown> } = {}) {
     this.manager = manager;
     this.fetchUsage = fetchUsage;
-    // Pending overage auto-resume DEADLINES, keyed by the stable instanceId,
-    // valued by the wall-clock epoch-MS instant the resume should fire. Armed on
-    // the idle transition after an `onOverage: 'stop-resume'` soft-interrupt. The
-    // Map is in memory only. A deadline crosses a restart in the session's resume
-    // entry (`overageResumeAt`), and restoreFromResumeManifest
-    // (src/resumeRestart.ts) decides whether to re-arm it under the new Instance's
-    // id. A session it does not re-arm stays manually resumable.
+    // Pending overage auto-resume DEADLINES. In memory only: a deadline crosses
+    // a restart as the resume entry's `overageResumeAt`, and
+    // restoreFromResumeManifest (src/resumeRestart.ts) decides whether to
+    // re-arm it under the new Instance's id. A session it does not re-arm stays
+    // manually resumable.
     this.timers = new Map(); // instanceId → fireAtMs (epoch ms)
     // Instances with an in-flight usage-verify (a deadline that came due and is
     // awaiting the fetch result). Guards the sweep from re-firing them on the next
@@ -175,23 +160,17 @@ export class OverageResumeController {
   _ticking: boolean;
   _sweep: NodeJS.Timeout | null;
 
-  // Recheck cadence for a parked (still-over / can't-confirm) session. Overridable
-  // via ORCH_OVERAGE_RECHECK_MS (a test seam, like the sweep/buffer envs). Default
-  // recheck is independent of accountUsage.ts's success-cache cadence — most recheck ticks
-  // just re-read the cached value (cheap no-op), so a shorter cadence here doesn't
-  // add real network pressure; it just keeps FAIL_OPEN_AFTER's ~5-minute bound
-  // aligned with accountUsage.ts's MAX_RETRY_MS ceiling (see FAIL_OPEN_AFTER above).
+  // Recheck cadence for a parked (still-over / can't-confirm) session; the env
+  // override is a test seam. A default shorter than accountUsage.ts's
+  // success-cache TTL adds no network load while fetches succeed, since
+  // rechecks inside the TTL re-read the cache; while they fail, it can add
+  // calls, as far as accountUsage.ts's backoff allows. With FAIL_OPEN_AFTER it
+  // sets the fail-open bound (see there).
   _recheckMs(): number {
     const env = Number(process.env.ORCH_OVERAGE_RECHECK_MS);
     return Number.isFinite(env) && env > 0 ? env : 60_000;
   }
 
-  // Arm a per-session overage auto-resume DEADLINE. Called from the status
-  // handler on the idle transition after a `stop-resume` soft-interrupt. A
-  // missing/past resetsAt is NOT a dead-end anymore: it schedules the first
-  // usage-check at `now + recheck` instead of giving up — the verify decides
-  // whether to resume. `auto_resume_skipped` comes from run() only for the
-  // "process gone" case.
   arm(inst: InstanceLike): void {
     // Slack past the reported reset time before the FIRST check. Overridable via env
     // (a test seam — lets integration tests fire the resume promptly).
@@ -210,13 +189,11 @@ export class OverageResumeController {
     this.manager.emit('status', inst.summary()); // push autoResumeAt → client (badge)
   }
 
-  // Re-arm a deadline restored from the resume manifest on boot. Unlike arm(),
-  // does NOT recompute from resetsAt and does NOT skip a past deadline — a
-  // deadline that elapsed while the orchestrator was down is re-inserted as-is
-  // and the wall-clock sweep fires it on the first tick (the suspension-survival
-  // property, applied across a full restart). Caller guarantees the session is
-  // live + idle (re-armed AFTER spawn()'s flag-clear, so the clear can't wipe
-  // it). No-op on a non-finite deadline.
+  // Re-arm a deadline restored from the resume manifest. Unlike arm(), it keeps
+  // `fireAtMs` as it is, so a deadline that elapsed while the orchestrator was
+  // down fires on the first sweep tick. The caller guarantees the session is
+  // live and idle, and calls this AFTER spawn()'s flag-clear, which would
+  // otherwise wipe it. No-op on a non-finite deadline.
   armRestored(inst: InstanceLike, fireAtMs: number): void {
     if (!Number.isFinite(fireAtMs)) return;
     inst.autoStoppedForOverage = true;
@@ -226,10 +203,6 @@ export class OverageResumeController {
     this.manager.emit('status', inst.summary()); // push autoResumeAt → client (badge)
   }
 
-  // Ensure the single shared wall-clock sweep is running. Idempotent. Cadence
-  // overridable via ORCH_OVERAGE_RESUME_SWEEP_MS (ms) — a test seam so the sweep
-  // can be driven fast. Mirrors the unref()'d-interval idiom in
-  // src/usageOverageMonitor.ts: it never holds the event loop open by itself.
   _ensureSweep(): void {
     if (this._sweep) return;
     const env = Number(process.env.ORCH_OVERAGE_RESUME_SWEEP_MS);
@@ -247,13 +220,11 @@ export class OverageResumeController {
     }
   }
 
-  // One sweep cycle. Collects every deadline now due by the WALL clock, then does a
-  // SINGLE usage fetch shared across all of them (coalesced: many parked sessions
-  // must not each hit the API — accountUsage.ts has no in-flight dedup, only a 60s
-  // cache) and resolves each. A deadline whose instant passed while the process was
-  // suspended is due here on the first tick after wake — the suspension-survival
-  // property. `_ticking` prevents an overlapping tick from opening a second fetch;
-  // `_checking` prevents re-collecting a session already mid-verify.
+  // One sweep cycle: a SINGLE usage fetch shared by every due deadline, because
+  // many parked sessions must not each hit the API (accountUsage.ts has no
+  // in-flight dedup, only a cache). `_ticking` stops an overlapping tick
+  // opening a second fetch; `_checking` stops a session already mid-verify
+  // being collected again.
   async _tick(): Promise<void> {
     if (this._ticking) return;
     const now = Date.now();
@@ -286,10 +257,10 @@ export class OverageResumeController {
   // under the bar, or failed-open), or reschedule (still over / can't-confirm). The
   // process-gone case routes to run(), which reports auto_resume_skipped.
   _resolveDue(inst: InstanceLike, id: string, usage: unknown): void {
-    // Cancelled while this verify was awaiting usage (policy switched off stop-resume
-    // — card 2026-0231 — user takeover, kill). The only way to arrive here unmarked: a
-    // cancel deletes the timers entry, so no later tick can re-collect the session.
-    // Running on would send a resume prompt into a session no longer marked for one.
+    // Cancelled while this verify was awaiting usage (policy change, user
+    // takeover, kill). A cancel deletes the timers entry, so no later tick
+    // re-collects the session; running on here would send a resume prompt into
+    // a session no longer marked for one.
     if (!inst.autoStoppedForOverage && inst.autoResumeAt === null) { this._failCount.delete(id); return; }
     // Mid-rewrite or mid-relaunch: prompt() would refuse the resume, or the gap would read as a dead process.
     if (inst.transition.comingBack) { this._reschedule(inst, id); return; }
@@ -303,20 +274,17 @@ export class OverageResumeController {
         // n >= FAIL_OPEN_AFTER → fail open: resume rather than park behind a dead API.
       }
     }
-    // Alive + verified under the bar (or failed-open), OR process gone: run() flushes
-    // + tears down the deadline (gone → emits auto_resume_skipped).
-    // Either way a deadline was removed, so ask the manager to lift the global lockout
-    // iff no sessions remain parked.
+    // Either branch of run() removes this deadline, so ask the manager to lift
+    // the global lockout (it does so only if no session remains parked).
     this._failCount.delete(id);
     this.run(inst, id);
     this.manager._maybeReleaseOverageLock();
   }
 
-  // Park a still-over / can't-confirm session on a fresh recheck deadline instead of
-  // resuming. `max(resetsAt, now + recheck)`: keep resetsAt if it's still further out,
-  // else recheck one `_recheckMs()` window out. Also pushes the manager's global _overageResetsAt forward
-  // so the frontend/queue lockout gate (which requires a FUTURE resetsAt) stays engaged
-  // while sessions are parked — the lockout must not lift out from under an active park.
+  // Park a still-over / can't-confirm session on a fresh deadline. In resume
+  // mode the manager's global _overageResetsAt is pushed forward too: the
+  // lockout gate requires a FUTURE resetsAt, and must not lift out from under a
+  // parked session.
   _reschedule(inst: InstanceLike, id: string): void {
     const now = Date.now();
     const atMs = Number(inst._overageResetsAt) * 1000; // epoch secs → ms
@@ -333,14 +301,13 @@ export class OverageResumeController {
   // if the process vanished. No respawn, ever.
   run(inst: InstanceLike, id: string): void {
     if (inst.proc) {
-      // Deliver the messages queued during the wait as ONE combined prompt with
-      // the resume text. Snapshot and empty the queue and build the text FIRST,
-      // then cancel(): the single teardown, which drops whatever is still queued
-      // and clears the flags the text is built from. The send is `internal:true`
-      // so it BYPASSES the prompt() queue intercept: the window may still be
-      // active with a future resetsAt when this fires (the _fireAutoResumeNow
-      // path, or a per-session deadline that beats the global clear), and the
-      // GLOBAL gate would otherwise re-queue the resume prompt forever.
+      // Snapshot and empty the queue and build the text BEFORE cancel(), which
+      // drops whatever is still queued and clears the flags the text is built
+      // from. The send is `internal:true` so it BYPASSES the prompt() queue
+      // intercept: the window may still be active with a future resetsAt when
+      // this fires (the _fireAutoResumeNow path, or a per-session deadline that
+      // beats the global clear), and the GLOBAL gate would otherwise re-queue
+      // the resume prompt forever.
       const queue = inst._overageQueue.slice() as OverageQueueItem[];
       inst._overageQueue = [];
       const attachments: unknown[] = queue.flatMap(e => Array.isArray(e.attachments) ? e.attachments as unknown[] : []);
@@ -382,14 +349,11 @@ export class OverageResumeController {
     }
   }
 
-  // Test/control seam: bring a pending overage auto-resume due immediately rather
-  // than waiting out the wall-clock sweep (lets tests exercise the full arm→verify→
-  // fire path without a real multi-second sleep). Marks the session checking so the
-  // sweep can't double-fire (the deadline stays in `timers` until the verify
-  // resolves it, as in _tick), then runs the SAME usage-verified
-  // resolve as the sweep (fire-and-forget the async fetch; the resume/reschedule lands
-  // asynchronously — tests waitFor the outcome). Returns false if nothing was armed
-  // (or the session vanished); true if a due deadline was picked up.
+  // Test/control seam: bring a pending overage auto-resume due now. Same
+  // usage-verified resolve as the sweep, but the fetch is fire-and-forget, so
+  // the resume or reschedule lands after this returns. Until then the deadline
+  // stays in `timers`, as in _tick, which keeps the global lockout held.
+  // Returns false if nothing was armed or the session is gone.
   fireNow(instanceId: string): boolean {
     if (!this.timers.has(instanceId)) return false;
     const inst = this.manager.byId.get(instanceId);
@@ -407,11 +371,9 @@ export class OverageResumeController {
   }
 
   // Cancel a pending overage auto-resume deadline and clear the instance flags.
-  // Idempotent. Called on user takeover, when spawn() replaces the process, when
-  // the session leaves the registry (InstanceManager._forget), on a persistent
-  // session's exit with no deadline armed, on a policy change, and once the
-  // deadline itself fires. Returns whether a pause ended. The flag-clear needs the instance in byId, so a caller dropping
-  // it cancels first; the deadline delete by instanceId runs either way.
+  // Idempotent. Returns whether a pause ended. The flag-clear needs the
+  // instance in byId, so a caller dropping it cancels first; the deadline
+  // delete by instanceId runs either way.
   cancel(instanceId: string): boolean {
     this._failCount.delete(instanceId);
     let ended = this.timers.has(instanceId);
