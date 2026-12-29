@@ -147,9 +147,9 @@ export interface PluginManifest {
   handles?: PluginHandle[];
 }
 
-// Which checkout of a plugin's project a manifest is read from. Lives here, the
-// dependency leaf of src/plugins/, because the registry, its persistence store and
-// its row view-model all need it and none of them may import each other's types.
+// Which checkout of a plugin's project a manifest is read from. Lives here, in a
+// module that imports no other plugin module, because the registry, its
+// persistence store and its row view-model all need it.
 export type ManifestSource = { type: 'main' } | { type: 'worktree'; name: string };
 
 export type ReadManifestResult =
@@ -209,10 +209,10 @@ async function readPlaybookBodies(
   return { manifest: { ...manifest, playbooks } };
 }
 
-// A missing `file` ref, or a fragment skill marker that does not parse, makes the
-// plugin `invalid` rather than shipping half a convention. A fragment that exists
-// but cannot be read right now (EACCES, a transient System error) is no error: it
-// loads, and composing skips it with a warning.
+// A fragment, scaffold or runCode module path that does not exist, or a fragment
+// skill marker that does not parse, makes the plugin `invalid`. A fragment that
+// exists but cannot be read right now (EACCES, a transient System error) is no
+// error: it loads, and composing skips it with a warning.
 async function checkFragmentFiles(system: System, dir: string, manifest: PluginManifest): Promise<string[]> {
   const refs: Array<[string, string, boolean]> = [];
   for (const g of manifest.conventions ?? []) {

@@ -303,8 +303,8 @@ export function createPluginHost(opts: {
     unreachableAtScan = unreachable;
   }
 
-  // First valid manifest among the project's worktrees, by sorted name. Reads the
-  // worktree store metadata only, with no git spawns: this runs for every
+  // First valid manifest among the project's worktrees, by sorted name. Finds the
+  // worktrees from the store metadata, with no git spawns: this runs for every
   // manifest-less project on every rescan.
   async function worktreeManifestFallback(system: System, projectName: string): Promise<{ result: Exclude<ReadManifestResult, null>; manifestSource: ManifestSource } | null> {
     const wtDir = path.join(projectStoreDir(projectName), 'worktrees');
@@ -594,9 +594,11 @@ export function createPluginHost(opts: {
     return entry;
   }
 
-  // A persisted worktree activeVersion can outlive the worktree itself. Healing
-  // it back to main here means no caller special-cases staleness, and a plugin
-  // stuck on a dead worktree recovers without hand-editing registry.json.
+  // A persisted worktree activeVersion can outlive its worktree. Healing it back
+  // to main here, once getWorktree no longer returns it, means describeRow and
+  // resolveCwd need no special case, and a plugin stuck on a dead worktree
+  // recovers without hand-editing registry.json. A deleted checkout that git still
+  // lists is not healed: see resolvePlacement.
   async function reconcileActiveVersion(entry: VersionedEntry): Promise<{ activeVersion: ManifestSource; worktreeMeta: WorktreeMeta | null }> {
     const id = entry.id;
     const reg = id ? store.get(id) : undefined;
@@ -971,10 +973,10 @@ export function createPluginHost(opts: {
   }
 
   // The row for a registry record with no discovery entry: its project/manifest
-  // vanished, or its project did not resolve at the last scan. The error claims
-  // only what that scan knows (not resolved, so manifest unread, Rescan retries):
-  // no cause, no "still present", no promise that it is transient. The resolver's
-  // reason, carried verbatim, is what tells the failures apart.
+  // vanished, or its project did not resolve at the last scan. For the second, cc's
+  // own wording claims only what that scan knows (not resolved, so manifest unread,
+  // Rescan retries): no cause, no "still present", no promise that it is transient.
+  // The cause is left to the resolver's reason, carried verbatim.
   function storeOnlyRow(id: string, reg: PersistedPluginRecord): Promise<PluginRow> {
     const reason = unreachableAtScan.get(reg.project);
     return describeRow({
@@ -1148,8 +1150,8 @@ export function createPluginHost(opts: {
 
   // ── convention contributions ────────────────────────────────────────
   // Which plugins get to contribute at all. Only enabled + `ok` plugins do — a
-  // crashed/disabled/invalid plugin never surfaces its conventions, roles,
-  // playbooks or claudePlugin roots.
+  // disabled or invalid plugin never surfaces its conventions, roles, playbooks or
+  // claudePlugin roots. A crashed backend does not stop a plugin contributing.
   function contributingEntries(): Array<PluginEntry & { id: string; manifest: PluginManifest }> {
     return [...byId.values()].filter((e): e is PluginEntry & { id: string; manifest: PluginManifest } =>
       e.discoveryState === 'ok' && typeof e.id === 'string' && e.manifest !== null && store.isEnabled(e.id));
