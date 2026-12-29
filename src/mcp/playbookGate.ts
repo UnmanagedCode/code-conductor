@@ -1,54 +1,31 @@
 // The playbook enforcement gate — the ONE policy checkpoint on the MCP
-// tools/call path, and the ONE write path into the event log
-// (src/eventLog.ts, format: docs/event-log.md). Rows reach the log from two
-// places, both through this module's `append`: a tools/call (`call` rows,
-// written by check/commit/fail below) and the manager's session stream
-// (`session`/`turn`/`wake`/`config` rows, src/mcp/sessionRecorder.ts).
-//
-// src/mcp/server.ts stays transport (JSON-RPC, arg validation, prefix
-// resolution); this module owns the policy question and the audit trail. It sits
-// between them as a composed collaborator, the same shape handlers.ts uses for
-// diffPaging / messageReconstruction.
+// tools/call path, and the ONE write path into the event log (src/eventLog.ts,
+// format: docs/event-log.md).
 //
 // CHECK BEFORE, COMMIT AFTER — one checkpoint, two moments. A spawn's binding
 // needs the NEW worker's sessionId, which does not exist until spawn_instance's
-// handler has run, so check() decides and commit()/fail() record:
-//
-//   const gate = await playbookGate.check({toolName, args, callerId});
-//   if ('refusal' in gate) -> return it verbatim as a soft result
-//   try { const result = await tool.handler(gate.args, ctx); await gate.commit?.(result); }
-//   catch (e) { await gate.fail?.(e); ... }
+// handler has run, so check() decides and commit()/fail() record what ran.
 //
 // EXACTLY ONE `call` row per governed call that is refused (either level, any
-// tool), and per governed interaction call or spawn_instance that runs —
-// `outcome` says which: ok, refused, or failed (an `ok:false` result or a
-// throw). A governed read-only call that is not refused writes nothing.
+// tool), and per governed interaction call or spawn_instance that runs. A
+// governed read-only call that is not refused writes nothing.
 //
-// SCOPE. Policy applies only when the caller is the conductor
-// (isConductorInstance) — a worker is not offered the tools policy governs (core tool audience)
-// — and only to tools in the derived governable set. Everything else passes
-// through untouched.
+// SCOPE. check() applies policy only when the caller is the conductor
+// (isConductorInstance), and only to tools in the derived governable set.
 //
 // NEITHER LEVEL IS INERT. Both `warn` and `enforce` run decide(), patch args and
 // write rows; they part company on one thing only — whether a refusal is
-// returned to the caller or merely recorded while the call proceeds.
-//
-// A LEGAL spawn is bound under either level, so a `warn` run that named its
-// playbook is fully governable the moment enforcement is flipped on. An illegal
-// one is not: under `warn` it proceeds with only the refusal recorded and no
-// binding, leaving that worker untracked.
+// returned to the caller or merely recorded while the call proceeds. So a LEGAL
+// spawn is bound under either level, while an illegal one under `warn` proceeds
+// with only the refusal recorded and no binding, leaving that worker untracked.
 //
 // THE SECOND SCOPE: a bound worker's OWN calls (`checkWorkerTool`). The
 // PreToolUse hook's worker-tools entry (src/settings.ts) asks it on every tool
-// call of every session; the binding is read per call and the stage's
-// `workerTools` revalidated per call against a stat fingerprint
-// (loadPlaybooks), so a move or a definition edit governs the next call. Answers
-// `{deny: reason}` or `{deny: null}`; a match writes one `refused` row by the
-// worker at either level. Level = the parent conductor's (live, else folded,
-// else the Settings default). It FAILS OPEN — passes and warns — when the
-// binding's playbook or stage is no longer loaded or the log cannot be loaded:
-// failing closed would deny every tool on every session until restart, since
-// the memoised load stays rejected.
+// call of every session. A move or a definition edit governs the next call. A
+// match writes one `refused` row by the worker at either level. It FAILS OPEN —
+// passes and warns — when the binding's playbook or stage is no longer loaded or
+// the log cannot be loaded: failing closed would deny every tool on every
+// session until restart, since the memoised load stays rejected.
 
 import {
   decide, loadToolIndex, loadInteractionTools, loadPlaybooks, normalizeToolName,

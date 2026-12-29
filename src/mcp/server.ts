@@ -1,17 +1,10 @@
-// MCP (Model Context Protocol) server, mounted at /mcp on the orchestrator's
-// existing http server. Streamable HTTP transport, JSON-RPC 2.0 over POST.
-// A tool result is one application/json response, except that a single
-// tools/call whose client accepts text/event-stream may stream progress before
-// it (src/mcp/callStream.ts, docs/code-mode.md).
-//
-// Exposes the orchestrator's verbs (spawn / list / send_prompt / read
-// transcript / worktree ops) as MCP tools, to applications and agents alike.
-// The URL contract (docs/mcp-applications.md): identity is the PATH
-// (`/mcp/<sessionId>`, absent = anonymous), presentation the QUERY
-// (`?format=json`, the default, or `?format=text` — the agent view a Claude
-// session reads, e.g. `claude mcp add --transport http code-conductor
-// 'http://127.0.0.1:8787/mcp?format=text'`). A REST alias
-// (`POST /mcp[/<sessionId>]/tools/<name>`) runs the same call core.
+// MCP (Model Context Protocol) server, mounted at /mcp: Streamable HTTP,
+// JSON-RPC 2.0 over POST, exposing the orchestrator's verbs as MCP tools to
+// applications and agents alike. A tool result is one application/json
+// response, except that a single tools/call whose client accepts
+// text/event-stream may stream progress before it (src/mcp/callStream.ts,
+// docs/code-mode.md). The URL contract — caller in the path, `?format=` in the
+// query, the REST alias — is in docs/mcp-applications.md.
 
 import express from 'express';
 import { capableTools } from './tools.ts';
@@ -184,16 +177,10 @@ function hasSchemaProperty(schema: unknown, prop: string): boolean {
 }
 
 // The SESSION_AMBIGUOUS soft refusal, shared by every prefix-resolution site
-// below so the wording has one home. `where` names the argument the ambiguous
-// prefix came from; `sessionId` echoes the input verbatim whatever argument that
-// was.
-//
-// `matches` carries public ids WHOLE, never a slice. A public id is 8 chars only
-// until a mint-time collision extends it to 13 or to the full backing id
-// (PUBLIC_ID_LEN_EXTENDED, src/sessionLineage.ts) — and two 13-char ids share
-// their first 8, so slicing would print the same candidate twice and tell the
-// caller to disambiguate between two identical strings. For the ordinary 8-char
-// id this is byte-identical to what a slice produced.
+// below. `where` names the argument the ambiguous prefix came from; `sessionId`
+// echoes the input whatever argument that was. `matches` carries public ids
+// WHOLE, never a slice: two collision-extended ids share their first 8 chars
+// (PUBLIC_ID_LEN_EXTENDED, src/sessionLineage.ts).
 function ambiguousRefusal(
   ref: { ambiguous: string[]; tooShort: boolean }, input: string, where: string,
 ): Record<string, unknown> {
@@ -306,15 +293,13 @@ interface ToolCall {
 
 // One tools/call, up to (not including) the response: how it ended, in a
 // format-neutral shape both serializers (and the REST alias) read.
-//   - fault:   refused before anything ran because the CALL is malformed —
-//              no such tool, a plugin tool this format does not serve, or
-//              arguments its inputSchema refuses;
-//   - refused: refused before the handler, as a soft refusal (prefix
-//              ambiguity, playbook policy);
-//   - result:  the handler's own return, a soft refusal ({ok:false}) included;
-//   - error:   the handler threw;
+//   - fault:    refused before anything ran, over the call itself (`code`);
+//   - refused:  refused before the handler, as a soft refusal (prefix
+//               ambiguity, playbook policy);
+//   - result:   the handler's own return, a soft refusal ({ok:false}) included;
+//   - error:    the handler threw;
 //   - internal: a step BEFORE the handler threw (session-ref resolution, the
-//              playbook gate) — a cc fault, not the tool's answer.
+//               playbook gate) — a cc fault, not the tool's answer.
 type Outcome =
   | { kind: 'fault'; code: 'TOOL_UNKNOWN' | 'TOOL_UNAVAILABLE_IN_FORMAT' | 'TOOL_UNAVAILABLE_TO_CALLER' | 'ARGS_INVALID'; reason: string; tool: McpTool | null }
   | { kind: 'refused'; body: Record<string, unknown>; tool: McpTool }
@@ -425,20 +410,10 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
     }
     if (ref?.sessionId) args = { ...args, forward: { ...args.forward, sessionId: ref.sessionId } };
   }
-  // `resume` (spawn_instance) is a worker handle too — it just declares
-  // `resume` rather than `sessionId`, so the top-level block above misses it.
-  // TWO differences from the three sites above, both explained at
-  // InstanceManager.resolveResumeRef:
-  //   • it resolves over `byId` UNION the lineage store, because the ordinary
-  //     resume target — a killed conductor worker, or any worker after an
-  //     orchestrator restart — is not in `byId` at all;
-  //   • it REWRITES THE ARG ONLY FOR A PREFIX. An exact segment id is left
-  //     verbatim, because `resume` feeds create(), and create() opens the
-  //     segment it is named; the public id the policy gate needs travels
-  //     BESIDE it (`resumeHandle`) rather than in its place. Overwriting it
-  //     would silently redirect the resume to the session's newest transcript.
-  // Async, which is free here: this arm already awaits the gate and the
-  // handler below.
+  // `resume` (spawn_instance) is a worker handle too, under another name. Unlike
+  // the sites above, only a PREFIX is rewritten, and the public id the policy
+  // gate needs travels BESIDE the arg (`resumeHandle`). See
+  // InstanceManager.resolveResumeRef before changing this.
   let resumeHandle: string | undefined;
   if (ctx.instances?.resolveResumeRef
       && hasSchemaProperty(tool.inputSchema, 'resume')

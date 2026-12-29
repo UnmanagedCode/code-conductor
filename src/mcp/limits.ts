@@ -1,16 +1,11 @@
 // Every cap an MCP result is cut at, per output format — the one home for them.
-//
-// `/mcp` serves two formats (docs/mcp-applications.md):
-//   - `text` — the agent view: renderings and payload blocks fitted to one
-//     Claude Code MCP result (MCP_RESULT_CHAR_BUDGET). Its caps are CONTEXT caps.
-//   - `json` — the application view: `structuredContent` against each tool's
-//     outputSchema. Context caps do not apply; only SAFETY ceilings do, and each
-//     one flags what it cut (`truncated:true` and friends).
+// Context caps apply to the `text` format only; `json` has SAFETY ceilings
+// alone, and each one flags what it cut (docs/mcp-applications.md → JSON-format
+// ceilings).
 //
 // A handler with a cap reads it from `ctx.limits`; a `null` limit means no cut.
-// The caps that bound stored data or input (the express.json request limit,
-// GIT_OUTPUT_LIMIT_BYTES, HOOK_OUTPUT_CAP, MAX_FILE_BYTES, the bash timeouts) are
-// the same in both formats and stay in their own modules.
+// Caps that bound stored data or input are the same in both formats and stay in
+// their own modules.
 
 import { MCP_RESULT_CHAR_BUDGET, MCP_BODY_BUDGET, type McpFormat } from '../toolContent.ts';
 import { MSG_TEXT_CAP, TOOL_ARG_VALUE_CAP } from './messageReconstruction.ts';
