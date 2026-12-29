@@ -41,13 +41,11 @@ export const fuseRunDirLock = new KeyedLock();
 // source says.
 const ACTIVE = new Set<string>();
 
-// DIVERGED PATHS KNOWN ONLY IN MEMORY, per run dir: filled when a teardown learned
-// of them from the live control server but could not make them durable (the
-// `diverged.json` write failed) and has not yet rescued their bytes. A later
-// teardown of the same dir in this process — the boot or runtime sweep — unions
-// them in, so a kept dir is never reclaimed with an empty record. Cleared when
-// the durable write or the rescue succeeds. Lost with the process: a crash while
-// every durable write has failed is the one remaining way to lose the bytes.
+// DIVERGED PATHS KNOWN ONLY IN MEMORY, per run dir: a teardown learned of them
+// but could not make them durable, and has not rescued their bytes. A later
+// teardown of the same dir, or `prepare()`, unions them in; a durable write or a
+// rescue that succeeds clears them. Lost with the process: a crash while every
+// durable write has failed still loses the bytes.
 const PENDING_DIVERGED = new Map<string, Set<string>>();
 export function fuseRunDirActive(rundir: string): boolean { return ACTIVE.has(rundir); }
 
@@ -113,13 +111,10 @@ export interface TeardownReport {
   rescued: { path: string; at: string }[];
   rescueFailed: { path: string; error: string }[];
   removedRunDir: boolean;
-  // THE DAEMON'S POLICY EVENTS, harvested from `<rundir>/events.log`
-  // IMMEDIATELY BEFORE the run directory is reclaimed — the reclaim is what used
-  // to destroy the only record of a fail-closed path. One entry per DISTINCT
-  // PATH, in the order the daemon first wrote it — narrower than the harvested
-  // ROWS, which are keyed `(path, reason, tgid)` because two callers can reach
-  // one path, with two reasons or with the same one. This is a path list and its one consumer (the boot
-  // sweep) asks only whether it is empty.
+  // The paths of the harvested policy events, one per DISTINCT PATH in the order
+  // the daemon first wrote it: narrower than the harvested rows
+  // (`parsePolicyEvents`). Its one consumer, the boot sweep, asks only whether it
+  // is empty.
   eventPaths: string[];
   notes: string[];
 }
@@ -263,17 +258,11 @@ export function parsePolicyEvents(text: string): PolicyEventRow[] {
 // `served`/`unmarked-host-served` path already came from the host, and a
 // project-tier denial is not a pin-list gap — a suggestion on either sends the
 // reader to change the wrong thing.
-//
-// The `kind` test is redundant (every reason maps to exactly one kind, checked
-// by tests/fuse-union-policy.test.mjs, so no daemon row can cover it) and is
-// kept so that this function's precondition is legible here.
 function pinSuggestionFor(row: PolicyEventRow): { list: string; entry: string; note: string } | null {
   if (row.kind !== 'deny' || row.reason !== 'unpinned-fail-closed') return null;
   const s = suggestPin(row.path);
-  // `note` RIDES THROUGH UNTOUCHED. `suggestPin` has two arms that answer
-  // `list: null` with DIFFERENT advice — a bin-directory path is the marked
-  // CLI's and no array owns it; anything else could belong in either array —
-  // and a caller that kept only the name has nothing left to tell them apart.
+  // `note` RIDES THROUGH UNTOUCHED: two of `suggestPin`'s arms answer
+  // `list: null` with DIFFERENT advice, and the name alone cannot tell them apart.
   return { list: s.list ?? 'UNDECIDED', entry: s.entry, note: s.note };
 }
 
@@ -294,33 +283,24 @@ async function harvestEvents(rundir: string, instanceId: string): Promise<{ rows
   const notes: string[] = [];
   const { maxBytes, refused } = fuseEventStoreMaxBytes();
   if (refused) notes.push(refused);
-  // Rotation happens before this append, so this session's rows are always in
-  // `fuseEventStore()` — the file `describePolicyEvents` names.
-  // AS BYTES. `body` holds latin1 code units, and a string append would re-encode
-  // every one past 0x7f as two UTF-8 bytes — undoing the byte fidelity the raw
-  // columns exist for.
+  // `appendRotating` rotates before it appends, so this session's rows are always
+  // in `fuseEventStore()`, the file `describePolicyEvents` names.
+  // AS BYTES: `body` holds latin1 code units, and a string append would re-encode
+  // each one past 0x7f as two UTF-8 bytes.
   try {
     await appendRotating(store, Buffer.from(body, 'latin1'), { maxBytes, previous: fuseEventStoreRotated() });
   } catch (e) { notes.push(`the event store could not be written: ${(e as Error).message}`); }
   return { rows, notes };
 }
 
-// CAPPED, NEVER COUNTED, and the cap is the whole shape of the sentence: a bare
-// count names nothing a maintainer can act on — the rows under one
-// `unpinned-fail-closed: 60` can be ONE missing library, sixty times. So: up to
-// 20 ROWS per kind inline, then how many more and where
-// the full list is.
-//
-// ROWS AND NOT PATHS, since the harvest key gained the reason: a path carrying
-// two deny reasons occupies two of the twenty. That is the right unit anyway —
-// the cap exists to bound the OUTPUT, and rows are what the output is made of.
+// CAPPED, NEVER COUNTED: a bare count names nothing a maintainer can act on —
+// sixty rows under one `unpinned-fail-closed` can be ONE missing library. The
+// cap is per kind and counts ROWS, not paths, because it bounds the output.
 const EVENT_LINE_CAP = 20;
 
-// A ROW'S STRINGS ARE BYTES (see `parsePolicyEvents`), and this is the only
-// place they are read by a human — so this is where they become text. Applied
-// per field rather than to the assembled sentence: `storePath` is an ordinary
-// JS string that may hold characters past U+00FF, and reinterpreting the whole
-// sentence would corrupt it.
+// A ROW'S STRINGS ARE BYTES (see `parsePolicyEvents`). Convert per field,
+// never the assembled sentence: `storePath` is an ordinary JS string that may
+// hold characters past U+00FF.
 const asText = (s: string): string => Buffer.from(s, 'latin1').toString('utf8');
 
 export function describePolicyEvents(rows: readonly PolicyEventRow[], storePath = fuseEventStore()): string | null {
@@ -330,19 +310,15 @@ export function describePolicyEvents(rows: readonly PolicyEventRow[], storePath 
   if (denials.length) {
     const shown = denials.slice(0, EVENT_LINE_CAP);
     const more = denials.length - shown.length;
-    // WHO ASKED, ON THE DENIAL LINE — the whole of what this line is for.
-    // `comm[pid]` and not the cmdline: an argv is unbounded, the
-    // 20-row cap exists to bound this sentence, and the full argv is one `grep`
-    // away in the store file the sentence already names. A recorded absence
-    // prints its STATUS (`gone[41231]`), never a plausible-looking name.
+    // `comm[pid]` and not the cmdline: an argv is unbounded, and the full one
+    // is in the store file this sentence names.
     parts.push('the daemon refused: '
       + shown.map(r => `${asText(r.path)} (${asText(r.comm.value ?? r.comm.status)}[${r.pid}])`).join(', ')
       + (more > 0 ? ` (+${more} more; full list at ${storePath})` : ''));
-    // THE REPAIR IS GROUPED BY THE ADVICE, NOT BY THE ARRAY NAME: two of
-    // `suggestPin`'s arms answer `list: null` with different advice, and keyed
-    // on the name they would merge. The `null` arm's sentence is `suggestPin`'s
-    // own `note`, VERBATIM, never a copy of it here; the named-list sentence is
-    // built from `list`, so it cannot drift from it.
+    // THE REPAIR IS GROUPED BY THE ADVICE (`note`), NOT BY THE ARRAY NAME,
+    // which would merge the two `list: null` arms (see `pinSuggestionFor`).
+    // Their sentence is `note` verbatim, never a copy of it here; the
+    // named-list sentence is built from `list`, so it cannot drift from it.
     const byNote = new Map<string, { list: string; entries: string[] }>();
     for (const r of shown) {
       const s = pinSuggestionFor(r);
@@ -461,11 +437,9 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
 
   const notes: string[] = [];
   const report: TeardownReport = {
-    // The directory name, which IS the whole instance id (plan.ts's
-    // `fuseRunDirName`). It is only ever the FALLBACK: step 0 below replaces it
-    // with the id read from intent.json/mount.json whenever either is
-    // readable, and it survives only for a run directory that has neither —
-    // where it is now exact rather than a lossy prefix.
+    // The fallback only: step 0 replaces it with the id in mount.json or
+    // intent.json. The directory name IS the whole instance id
+    // (`fuseRunDirName`), so the fallback is exact.
     instanceId: path.basename(rundir),
     source: 'NO-RECORD',
     workerPid: null, workerStopped: false, daemonPid: null, anchorPid: null, survivingPids: [],
@@ -477,13 +451,10 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     wedged: false, removedRunDir: false, eventPaths: [], notes, rescued: [], rescueFailed: [],
   };
 
-  // THE MACHINE NEVER REJECTS. Every step below is bounded and has a failure
-  // branch, but an UNEXPECTED throw — a malformed record reaching execFile, a
-  // driver that raises — would otherwise reject the whole call, and both
-  // callers swallow that (`kill()` catches, `_handleExit` fires it with
-  // `void`). The daemon, the mounts and the record would all survive with no
-  // wedge report at all. So a throw is caught here and converted into the
-  // loudest verdict the machine has.
+  // THE MACHINE NEVER REJECTS: an unexpected throw is converted into the
+  // loudest verdict it has. `kill()` and `_handleExit` swallow a rejection,
+  // so the daemon, the mounts and the record would all survive with no wedge
+  // report.
   let record: FuseMountRecord | null = null;
   let schemaViolation = false;
   // The intent path's own enumeration, carried forward to step 7 rather than
@@ -501,11 +472,9 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   report.minor = record?.minor ?? null;
 
   // ── 0b. SCHEMA VALIDATION of `fusectl`, `root` and `minor`, which reach a
-  //        root-executed command line. (The recorded pids do too; `stillOurs`
-  //        is their check.) A violating record is a reported wedge, never a
-  //        throw mid-machine. `fusectl` and `root` must EQUAL the paths cc
-  //        itself chose, not merely sit under them; a non-empty `minor` is
-  //        digits only (docs/components/fuse.md, "FUSE teardown").
+  //        root-executed command line (the recorded pids do too; `stillOurs`
+  //        checks those). A violation is a reported wedge, never a throw
+  //        mid-machine (docs/components/fuse.md, "FUSE teardown").
   const fusectlOk = record?.fusectl === path.join(rundir, 'fusectl');
   const rootOk = record?.root === path.join(rundir, 'root');
   const minorOk = typeof record?.minor === 'string' && /^\d+$/.test(record.minor);
@@ -532,10 +501,9 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     if (record.daemonPid && !daemonLive0) notes.push(`daemon pid ${record.daemonPid} is gone or recycled (starttime mismatch) — not signalled`);
   }
 
-  // ── 1. stop the worker: bounded, and NON-BLOCKING. A worker wedged in `D`
-  //       on the mount cannot be signalled at all until the connection is
-  //       aborted (step 3) — abort is the universal solvent — so failing here
-  //       must not stop the machine.
+  // ── 1. stop the worker, bounded. A worker wedged in `D` on the mount
+  //       cannot be signalled until the connection is aborted (step 3), so
+  //       failing here must not stop the machine.
   try { input.closeStdin?.(); } catch { /* the pipe is already gone */ }
   if (record && workerLive) {
     const pid = record.bootstrapPid, start = record.bootstrapStart;
@@ -552,13 +520,10 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
 
   // ── 1b. THE INTENT-ONLY PATH. No mount.json does not mean no processes: the
   //        bootstrap may have died after starting the anchor, or still be
-  //        mid-handshake. The scan finds what the bootstrap STARTED, by the
-  //        environment marker (procScan.ts). It does NOT find the bootstrap
-  //        itself before step 10 execs: that shell sources the marker from the
-  //        plan file, so its own /proc/<pid>/environ lacks it. Steps 7 and 8
-  //        re-read mount.json for a record written meanwhile. Without the scan
-  //        this path would signal nobody and then delete the run directory, the
-  //        only handle on whatever is running.
+  //        mid-handshake. The scan finds what it STARTED by the environment
+  //        marker (not the bootstrap shell before step 10 execs, procScan.ts);
+  //        steps 7 and 8 re-read mount.json. Without the scan this path would
+  //        signal nobody and delete the only handle on whatever is running.
   if (!record) {
     const scanned = await scanProcesses(input.scan);
     report.enumerated = scanned.ok;
@@ -572,11 +537,10 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
         notes.push(`reclaimed ${report.markerReclaimed.length} process(es) by marker, with no record naming them`);
       }
     }
-    // KEPT for step 7, which re-scans only when there is a record. With no rows
-    // here, a process that survived the reclaim would be missing from
-    // `members`. Each row is re-checked for liveness, so `members` rests on an
-    // observation; the reclaim's own return value is a separate wedge test in
-    // step 7.
+    // KEPT for step 7, which re-scans only when there is a record: without
+    // these rows a process that survived the reclaim is missing from `members`.
+    // Each is re-checked so that `members` rests on an observation; the
+    // reclaim's own return value is a separate wedge test in step 7.
     for (const row of scanned.rows) {
       if (await stillOurs(driver, row.pid, row.starttime)) intentRows.push(row);
     }
@@ -597,11 +561,9 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     }
   };
 
-  // ── 2. unmount DEEPEST-FIRST, every mount but two BEFORE the abort, so no
-  //       path lookup crosses an aborted connection. Two are held back for
-  //       step 3: the fusectl mount, because the abort is written through it,
-  //       and the UNION ROOT, because its attachment on the recorded minor is
-  //       the only proof that minor is still this session's.
+  // ── 2. unmount DEEPEST-FIRST BEFORE the abort, so no path lookup crosses
+  //       an aborted connection. fusectl is held back for step 3, which
+  //       writes the abort through it, and so is the union root (see step 3).
   if (record && nsPid !== null) {
     const rec = record;
     const mounts = (await driver.readMounts(nsPid)) ?? [];
@@ -615,10 +577,8 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   //       WHILE THE UNION ROOT IS STILL ATTACHED ON IT, then unmount the root
   //       and fusectl. Do not reorder: unmounting the root frees the minor, the
   //       next FUSE mount (typically another session's) takes it, and an abort
-  //       issued then kills that session. Aborting first also keeps the abort
-  //       the solvent for a busy root that only a lazy unmount detaches. A
-  //       fusectl listing is never proof of ownership
-  //       (docs/components/fuse.md, "FUSE teardown").
+  //       issued then kills that session. A fusectl listing is never proof of
+  //       ownership (docs/components/fuse.md, "FUSE teardown").
   const nsPid3 = await pickNsPid(driver, record);
   if (record && nsPid3 !== null && fusectlOk) {
     const rec = record;
@@ -652,11 +612,9 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     report.terminalState = await reapBounded(driver, record.daemonPid, record.daemonStart, d.daemonReapMs, d.pollMs);
   }
 
-  // ── 6. the anchor goes LAST. It is the only thing still holding the mount
-  //       namespace open, and a namespace whose last process has gone takes
-  //       every mount in it with it — which is the second, independent
-  //       guarantee behind step 2: a mount cc could not unmount still cannot
-  //       survive this.
+  // ── 6. the anchor goes LAST: it holds the mount namespace open, and when
+  //       the namespace's last process goes it takes every mount with it,
+  //       including one step 2 could not unmount.
   if (record && await stillOurs(driver, record.anchorPid, record.anchorStart)) {
     await driver.signal(record.anchorPid, 'SIGKILL', { privileged: true });
     await waitGone(driver, record.anchorPid, record.anchorStart, d.workerKillMs, d.pollMs);
@@ -713,12 +671,11 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     || report.terminalState.startsWith('WEDGED')
     || report.survivingPids.length > 0
     || members.length > 0
-    // A reclaim that reports no kill is a wedge whatever `members` says. It also
-    // reports no kill for a process that was gone, or whose pid was recycled,
-    // before the signal, and `members` lists neither. Both come from the one
-    // marker scan, so NEITHER covers a process that scan cannot see:
-    // bootstrap.sh must not fork anything credential-changed before its first
-    // record write.
+    // A reclaim that reports no kill is a wedge whatever `members` says, even
+    // where the process was already gone or its pid recycled. It and `members`
+    // come from the one marker scan, so NEITHER covers a process that scan
+    // cannot see: bootstrap.sh must not fork anything credential-changed before
+    // its first record write.
     || report.markerReclaimed.some(r => !r.killed)
     || !report.enumerated
     || schemaViolation;
@@ -730,17 +687,14 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
   }
 
   // ── 7a. MAKE THE DIVERGED SET DURABLE, on every branch, before anything can
-  //        reclaim or keep the dir. The paths known from the live server (and
-  //        from an earlier failed attempt) may be missing from `diverged.json`
-  //        if its write failed; a best-effort rewrite means a KEPT dir carries
-  //        the list whenever any write succeeds. If it cannot be written the
-  //        paths stay in `PENDING_DIVERGED` for the next teardown of this dir.
+  //        reclaim or keep the dir: a best-effort rewrite of `diverged.json`,
+  //        so a KEPT dir carries the list whenever any write succeeds. If it
+  //        cannot be written the paths stay in `PENDING_DIVERGED`.
   const known = new Set([...(input.divergedPaths ?? []), ...(PENDING_DIVERGED.get(rundir) ?? [])]);
   if (known.size && await fsp.stat(rundir).then(() => true, () => false)) {
-    // ONLY A MISSING RECORD IS EMPTY. A present-but-unreadable one (corrupt,
-    // wrong schema, EIO) lists paths this machine cannot read back, and a rewrite
-    // with only `known` would destroy them: skip the write, park `known` in
-    // memory, and let 7c's read failure keep the dir.
+    // ONLY A MISSING RECORD IS EMPTY: rewriting an unreadable one (corrupt, wrong
+    // schema, EIO) with `known` alone would destroy the paths it lists. 7c's read
+    // failure then keeps the dir.
     let recorded: string[] | null = [];
     try { recorded = await readDivergedRecord(path.join(rundir, DIVERGED_RECORD_NAME)); }
     catch (e) {
@@ -759,11 +713,10 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
     }
   }
 
-  // ── 7b. HARVEST THE EVIDENCE BEFORE THE RECLAIM DESTROYS IT: the event log
-  //        is the only record of a fail-closed path. Keep this above step 8's
-  //        branch, so that clean and wedged verdicts both reach it, and OUTSIDE
-  //        THE try/catch ABOVE: a session whose teardown threw is exactly one
-  //        whose events a maintainer wants.
+  // ── 7b. HARVEST THE EVIDENCE BEFORE THE RECLAIM DESTROYS IT. Keep this above
+  //        step 8's branch, so that clean and wedged verdicts both reach it,
+  //        and OUTSIDE THE try/catch ABOVE: a session whose teardown threw is
+  //        exactly one whose events a maintainer wants.
   if (input.harvest !== false) try {
     const { rows, notes: harvestNotes } = await harvestEvents(rundir, report.instanceId);
     notes.push(...harvestNotes);
@@ -817,26 +770,18 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
       + (report.enumerated ? '' : ', AND THE PROCESS SCAN COULD NOT RUN — this verdict is "unknown", not "clean"')
       + (report.residualMounts.length ? `, mounts still present: ${report.residualMounts.join(' ')}` : '')
       + (report.rescueFailed.length ? `, diverged file(s) not copied out (kept in ${rundir}/mirror): ${report.rescueFailed.map(f => f.path).join(', ')}` : '');
-    // Both surfaces on purpose: the event stream is what an operator watching
-    // this session is already looking at, and console.warn survives the
-    // session's death and lands in the orchestrator log.
-    // BOTH surfaces are guarded, and the second one is not politeness: the
-    // machine's contract is that it never rejects, and a custom logger that
-    // throws here would reject it AFTER the verdict was computed — which is
-    // precisely the class of "a comment asserting an invariant the code does
-    // not hold" that has cost this ticket the most.
+    // Two surfaces on purpose: the event stream reaches whoever is watching
+    // this session, and console.warn survives it in the orchestrator log.
+    // Guard BOTH: a custom logger that throws here would reject the machine
+    // AFTER the verdict was computed, and the machine never rejects.
     try { input.emit?.({ kind: 'system', subtype: 'stderr', data: { line } }); } catch { /* the session may already be gone */ }
     try { (input.log ?? console).warn(line); } catch { /* the operator log is not a reason to fail a teardown */ }
-    // The existence check is an optimisation, not the guarantee: writeJsonAtomic
-    // does not create the parent, so a concurrent clean pass's `rm -rf`
-    // landing between the two simply makes the write ENOENT rather than
-    // resurrecting the directory. The window is closed by the mechanism, not
-    // narrowed by the check.
+    // The existence check is an optimisation: what keeps this from resurrecting
+    // a reclaimed directory is `writeJsonAtomic` (plan.ts).
     if (await fsp.stat(rundir).then(() => true, () => false)) {
       // A MINIMAL RECORD when none is readable (a rescue failure on an
-      // intent-only or record-less dir): `prepare()` refuses a relaunch on
-      // `wedged`, and without this it would reuse the dir and truncate the kept
-      // mirror.
+      // intent-only or record-less dir), so that `prepare()` refuses a relaunch
+      // on `wedged`.
       const base = record ?? {
         schema: RECORD_SCHEMA, stage: 'mounted' as const, instanceId: report.instanceId, ccBootId: '', rundir,
         root: path.join(rundir, 'root'), mirror: path.join(rundir, 'mirror'), fusectl: path.join(rundir, 'fusectl'),
@@ -851,14 +796,9 @@ export async function runTeardown(input: TeardownInput): Promise<TeardownReport>
       }
     }
   } else {
-    // Reached only when the namespace enumeration RAN and came back empty, no
-    // recorded pid survives, no mount is left at any vantage point, and no
-    // record appeared mid-teardown. That is the whole precondition for
-    // destroying the only handle cc has on this session.
-    // ONE LAST LOOK, immediately before the irreversible step. The check at the
-    // top of step 7 feeds the verdict; this one guards the delete itself, so
-    // that any await point a later edit inserts between them cannot reopen the
-    // window. Cheap: one stat on a path already in the page cache.
+    // ONE LAST LOOK for `mount.json`, immediately before the irreversible step:
+    // step 7's check feeds the verdict, this one guards the delete itself,
+    // across every await in between.
     if (!record && await readJson<FuseMountRecord>(recordPath)) {
       notes.push('mount.json appeared between the verdict and the delete; leaving it for the sweep');
       report.wedged = true;
@@ -901,20 +841,16 @@ export class FuseSession {
   // Resolved by launch() before prepare(), because the compile is async and
   // spawn() is not.
   unionBinary: string | null = null;
-  // THE CONTROL SERVER, owned here because its lifetime is exactly this
-  // session's: it is listening before the daemon starts and closed before
-  // teardown signals anything. `runTeardown` cannot own it — it is a free
-  // function the boot sweep also runs, over a rundir belonging to a process
-  // that no longer exists.
+  // THE CONTROL SERVER, owned here and not by `runTeardown`, which the boot
+  // sweep also runs over a rundir whose process no longer exists. It listens
+  // before the daemon starts and closes before teardown signals anything.
   #control: ControlServer | null = null;
   readonly #source: RemoteSource;
   // Called once after each real (not latched) teardown, outside the run dir's lock.
   readonly #afterTeardown: (() => void) | undefined;
 
-  // `source` IS REQUIRED, and that is the point: a default would silently mount
-  // a local directory as the remote — the worst outcome this file can produce,
-  // because every read succeeds and every one of them is about the wrong
-  // machine. A forgotten source fails to typecheck instead.
+  // `source` IS REQUIRED: a default would silently mount a local directory as
+  // the remote, where every read succeeds and is about the wrong machine.
   constructor(opts: { plan: FusePlan; ccBootId: string; driver?: MountDriver; scan?: RawScan; deadlines?: Partial<Deadlines>; source: RemoteSource; afterTeardown?: () => void } & Sinks) {
     this.plan = opts.plan;
     this.#ccBootId = opts.ccBootId;
@@ -928,16 +864,12 @@ export class FuseSession {
 
   get ccBootId(): string { return this.#ccBootId; }
 
-  // The live control server, or null once torn down. Exposed because the real
-  // gate has to kill it MID-TURN to measure that a wedged cc becomes -EIO and a
-  // recoverable teardown rather than an unkillable D state (R6) — there is no
-  // other way to produce that state without killing cc itself.
+  // The live control server, or null once torn down.
   get controlServer(): ControlServer | null { return this.#control; }
 
-  // The launcher seam's transform for THIS session. A getter rather than a
-  // stored closure so a caller that reaches for it before the binary is
-  // resolved fails loudly instead of spawning an unwrapped CLI — which would
-  // run the worker on the orchestrator's own root filesystem.
+  // A getter, so that reading it before the union binary is resolved fails
+  // loudly instead of spawning an unwrapped CLI, which would run the worker
+  // on the orchestrator's own root filesystem.
   get wrap(): LaunchWrap {
     const unionBinary = this.unionBinary;
     if (!unionBinary) throw new Error('cc: FuseSession.wrap read before the union binary was resolved');
@@ -945,12 +877,11 @@ export class FuseSession {
       const w = wrapLaunch(spec, {
         plan: this.plan, unionBinary, ccBootId: this.#ccBootId, spawnedAt: Date.now(),
       });
-      // THE ONE IMPURE STEP: `wrapLaunch` composes the bytes and this writes
-      // them, synchronously, because `LaunchWrap` is called inline immediately
+      // Written synchronously, because `LaunchWrap` is called inline immediately
       // before `spawn`. bootstrap.sh checks the owner and mode of both files and
       // of `<rundir>` before it sources them as root. `env.worker.sh` is cc's
-      // whole environment, so bootstrap.sh unlinks it early; after an external
-      // SIGKILL only `runTeardown`'s reclaim of `<rundir>` removes it.
+      // whole environment: bootstrap.sh unlinks it, and after an external
+      // SIGKILL only `runTeardown`'s reclaim of `<rundir>` does.
       for (const f of w.files) {
         writeFileSync(f.path, f.content, { mode: 0o600 });
         // `mode` applies only where the file is CREATED, and a relaunch into the
@@ -984,10 +915,10 @@ export class FuseSession {
   async #prepare(): Promise<void> {
     const p = this.plan;
     // A RELAUNCH INTO THE SAME RUN DIRECTORY IS ORDINARY (rewind and prune call
-    // launch() again on the same Instance), so this runs once per lifecycle.
-    // Both the teardown latch and the previous record must be reset below: else
-    // the SECOND kill() is a silent no-op that leaves a root daemon and a
-    // private mount, and awaitHandshake returns the old mount's record.
+    // launch() again on the same Instance). So reset the teardown latch and the
+    // previous record below: else the SECOND kill() is a silent no-op that
+    // leaves a root daemon and a private mount, and awaitHandshake returns the
+    // old record.
     const stale = await readJson<FuseMountRecord>(p.recordPath);
     if (stale?.wedged) {
       // Mounting a second session over the handle to a wedged first one loses
@@ -995,21 +926,20 @@ export class FuseSession {
       // (and the next boot sweep's) evidence.
       throw httpError(500, `FUSE_PREVIOUS_TEARDOWN_WEDGED: ${p.rundir} still records an unfinished teardown (${stale.terminalState ?? 'wedged'}); refusing to reuse it`, { code: 'FUSE_PREVIOUS_TEARDOWN_WEDGED' });
     }
-    // OWNERSHIP, NOT EXISTENCE: the relaunch above lands in this same directory
-    // with this same id, so a bare EEXIST refusal would break it. The whole
-    // uuid in the directory name already rules out a collision; this turns a
-    // future change to that shape into a named refusal instead of a shared
-    // control socket, mirror and record set.
+    // OWNERSHIP, NOT EXISTENCE: a relaunch lands in this same directory, so a
+    // bare EEXIST refusal would break it. The whole uuid in the directory name
+    // already rules out a collision; this guards a change to that shape.
     const owner = await readJson<FuseIntent>(p.intentPath);
     if (owner && owner.instanceId !== p.instanceId) {
       throw httpError(500, `FUSE_RUN_DIR_FOREIGN: ${p.rundir} belongs to instance ${owner.instanceId}, not to ${p.instanceId}; reusing it would give the two sessions ONE control socket, mirror and record set, and this launch would destroy the other's mount record`, { code: 'FUSE_RUN_DIR_FOREIGN' });
     }
-    // THE PREVIOUS LIFECYCLE'S DIVERGED PATHS ARE SECURED BEFORE ANYTHING TOUCHES
-    // THE MIRROR: the durable list and the process-level pending map are never
-    // discarded unrescued (a relaunch can reach here beside a non-wedged
-    // `mount.json` after a failed wedge write, or with the list only in memory).
-    // Copy their bytes out, then drop the list so it is not rescued twice; if the
-    // copy fails, REFUSE with the record, the pending entry and the mirror intact.
+    // SECURE THE PREVIOUS LIFECYCLE'S DIVERGED BYTES BEFORE ANYTHING TOUCHES THE
+    // MIRROR: never discard the list or the pending entry unrescued. A relaunch
+    // can reach here beside a non-wedged `mount.json` (a failed wedge write), or
+    // with the paths only in memory. Once copied, drop the list, or a later
+    // teardown can rescue the paths again and report them as not landed. If the
+    // copy fails, REFUSE with the record, the pending entry and the mirror
+    // intact.
     const pending = PENDING_DIVERGED.get(p.rundir);
     if (pending || await fsp.lstat(p.divergedRecordPath).then(() => true, () => false)) {
       const r = await rescueDiverged({ rundir: p.rundir, dest: p.recoveredDir, extraPaths: [...(pending ?? [])] });
@@ -1032,10 +962,10 @@ export class FuseSession {
     await fsp.rm(p.recordPath, { force: true }).catch(() => {});
     this.record = null;
     this.#tornDown = false;
-    // 0700 ON THE WHOLE CHAIN (`fuseStoreChain`, plan.ts, says why), because
-    // bootstrap.sh sources the environment files here as root. `chmod` and not
-    // just `mode:`, which applies only where a directory is CREATED: a level
-    // that already exists keeps whatever it was made with.
+    // 0700 ON THE WHOLE CHAIN (`fuseStoreChain`, plan.ts, says why every level
+    // matters), because bootstrap.sh sources the environment files here as root.
+    // `chmod` and not just `mode:`, which applies only where a directory is
+    // CREATED.
     for (const d of [...fuseStoreChain(), p.rundir]) {
       await fsp.mkdir(d, { recursive: true, mode: 0o700 });
       await fsp.chmod(d, 0o700);
@@ -1055,10 +985,9 @@ export class FuseSession {
     // control server below writes the counter through it.
     await fsp.rm(p.epochPath, { force: true });
     await fsp.writeFile(p.epochPath, Buffer.alloc(EPOCH_PAGE_BYTES), { mode: 0o600 });
-    // LISTENING BEFORE THE SPAWN, because the daemon probes the socket before
-    // it mounts and refuses if it cannot connect. A relaunch into the same run
-    // directory closes the previous server first — the socket path is the same
-    // file and two listeners on it is one listener plus a leak.
+    // LISTENING BEFORE THE SPAWN: the daemon refuses to mount if it cannot
+    // connect. Close a previous lifecycle's server first: it shares the socket
+    // path, and would leak.
     await this.#control?.close().catch(() => {});
     this.#control = await ControlServer.listen({
       socketPath: p.controlSock,
@@ -1117,13 +1046,11 @@ export class FuseSession {
   }
 
   async #teardown(closeStdin?: () => void): Promise<TeardownReport | AlreadyTornDown> {
-    // CLOSED FIRST: a daemon thread waiting on a reply would otherwise sit in
-    // the kernel until its receive timeout, and closing turns each blocked call
-    // into -EIO, so the worker's threads leave FUSE and can be signalled.
-    //
-    // AND OUTSIDE THE LATCH, which is only about not running the STATE MACHINE
-    // twice. With `#exclusive` a latched teardown holds no live server, so this
-    // is defence in depth, at the cost of one no-op await.
+    // CLOSED FIRST: closing turns each daemon call blocked on a reply
+    // into -EIO instead of leaving it until its receive timeout, so the
+    // worker's threads leave FUSE and can be signalled. And outside the latch,
+    // which only stops the state machine running twice: defence in depth, since
+    // with `#exclusive` a latched teardown holds no live server.
     const ctl = this.#control;
     await ctl?.close().catch(() => {});
     this.#control = null;
