@@ -377,8 +377,8 @@ async function runToolSteps(name: unknown, rawArgs: unknown, ctx: McpCtx): Promi
   }
   // `provenance` values are sessionIds too (the {stage: sessionId} map — see
   // src/playbooks.ts), so they get the SAME prefix treatment. Without this
-  // the conductor would have to pass full 36-char UUIDs there while every
-  // other worker reference takes 8 chars.
+  // the conductor would have to pass full ids there while every other worker
+  // reference takes a prefix.
   // Ordering is load-bearing: this must run before the policy checkpoint
   // below, which compares these values against the projection's full ids.
   if (ctx.instances?.resolveSessionRef

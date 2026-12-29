@@ -249,7 +249,7 @@ The store's **record invariant** holds across every mutation here: a persisted r
 So `dropSegment(id, {unlessLast: true})` does nothing when this is the record's last live entry: `loadHistory`'s ENOENT branch passes it, because a respawn of a session killed before its first turn finds no transcript and must not lose its kind/title/mode.
 Only the explicit session delete (`deleteSessionForCwd`) drops without it.
 **Reader rule:** every reader sees `liveSegments(row)` only — `indexSessions` (builds `byBacking`), `segmentsFor`, and through them `resolveBacking`/`publicIdFor`, `resolveToBackingId`, `findSessionLocation`, the session-list projection and `GET /api/archived`, `resolveResumeRef`, the create path's `_segments` seed and the MCP `SESSION_NOT_A_HANDLE` check — which is exactly the chain a removal would have left.
-The ONE full-chain reader is `chainFor(publicId)`, whose only caller is the lineage scroll-back (`src/lineagePager.ts`): a tombstone keeps its renew boundary and its role as a prune's original visible to the walk.
+`chainFor(publicId)` reads the full chain: a tombstone keeps its renew boundary and its role as a prune's original visible to the lineage scroll-back walk (`src/lineagePager.ts`).
 **Entries missing outright** (absent from the chain rather than tombstoned — undetectable except L1): **L1** a chain whose oldest entry is not `initial` renders one gap above the oldest content; **L2** a removed entry followed by a `renew` leaves its neighbours with one divider and no marker; **L3** a removed prune original makes the walk skip the entry before it as if it were the original.
 There is no `prunedFrom` field: chain adjacency already names every prune's original, and a second field could disagree with it.
 

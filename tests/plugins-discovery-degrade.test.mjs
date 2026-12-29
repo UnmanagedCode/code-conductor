@@ -18,9 +18,9 @@
 // a non-empty `conventions` list) are read out of the manifest, which is
 // exactly the file the unreachable box withheld. The fifth — is there an
 // ENABLED persisted record for this plugin — is on cc's own disk. So the
-// scan-time flag is raised on that one term alone, and it is a strict
-// SUPERSET of the compose-time one: D8 pins that difference as real behaviour
-// rather than leaving it as prose.
+// scan-time flag is raised on that one term alone, and it deliberately
+// over-flags against the compose-time one: D8 pins that difference as real
+// behaviour rather than leaving it as prose.
 //
 // A NEW FILE rather than additions to plugins-placement-live.test.mjs: that
 // file's reds name the LIVE-PLACEMENT mechanism, and a red here must name the

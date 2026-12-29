@@ -492,7 +492,7 @@ cc  →  {"type":"exec","id":"e7","remoteId":"ctr-a","cwd":"/app","argv":["git",
 | `env` | **REPLACES** the environment, exactly as `posix_spawn` does — not an overlay. Absent means the provider's own environment. |
 | `timeoutMs` | The **provider** enforces it: SIGTERM the command (its whole group where the capability allows), SIGKILL after `killGraceMs`, then report `{"code":124,"timedOut":true}`. 124 is `timeout(1)`'s convention. |
 | `killGraceMs` | SIGTERM → SIGKILL delay. Default 100 ms. |
-| `stdin` | `"ignore"` gives the command a **closed stdin**, so an interactive one sees EOF instead of blocking until the timeout. Default `"pipe"`. No frame carries bytes into an exec: cc delivers a caller's stdin as a staged file the command is redirected from (§7), so a provider needs nothing beyond `writeFile` for it. |
+| `stdin` | `"ignore"` gives the command a **closed stdin**, so an interactive one sees EOF instead of blocking until the timeout. Default `"pipe"`. No frame carries bytes into a non-pty exec: cc delivers a caller's stdin as a staged file the command is redirected from (§7), so a provider needs nothing beyond `writeFile` for it. |
 
 **`fileOp: true` marks one of cc's own short file commands.** A provider may run
 it in a shell it keeps open, and never needs to look inside the command; it may

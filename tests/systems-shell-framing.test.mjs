@@ -698,7 +698,8 @@ test('a rejected candidate does not blind the scan to the real frame behind it',
 // what it searches for, which is what spares it the `#atLineStart` bookkeeping
 // `FramedStreamFilter` has to carry. Step one byte past and a real frame whose
 // ONLY opening newline is the forgery's terminator becomes invisible: the scan
-// never settles, and a command that succeeded ends at the abandon timer.
+// never settles, and a command that succeeded ends only at an `exit` frame or
+// the abandon timer.
 //
 // THE PARSERS DO NOT NEED THIS and correctly resume at `nl + 1`: they search for
 // the BARE marker and check the preceding byte separately, so a shared newline

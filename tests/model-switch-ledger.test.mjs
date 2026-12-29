@@ -368,7 +368,7 @@ test('L11: a rewind past the anchor moves the divider to the cut, ahead of the t
   assert.ok(late < echoIdx(replay, 'prompt 3'), 'before the turn that followed the rewind');
 });
 
-// ── a ring NOT rebuilt by a replay (launch({}) after a wipe) ────────────────
+// ── a ring NOT rebuilt by a replay (a launch with no resume after a wipe) ────────────────
 //
 // The archive leads with the segment's null-anchored dividers; the ring has to
 // lead with them too, or the two seq spaces drift by one: the echo-anchored cut

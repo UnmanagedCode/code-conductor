@@ -169,9 +169,9 @@ export function attachWsHub({ wss, instances }: WsHubOptions): void {
     }
   }
 
-  // The event, segment and reset_snapshot frames go through here, so none of
-  // them can overtake the snapshot a subscribe is building. A status frame is
-  // not held: the client's snapshot handler does not depend on its order.
+  // A frame sent through here cannot overtake the snapshot a subscribe is
+  // building. A status frame is not held: the client's snapshot handler does
+  // not depend on its order.
   function sendInstanceFrame(ws: WebSocket, id: string, msg: string): void {
     const held = pending.get(ws)?.get(id);
     if (held) held.push(msg);

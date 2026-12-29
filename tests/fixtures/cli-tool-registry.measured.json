@@ -1,6 +1,6 @@
 {
   "what": "The headless tool registry a REDIRECTED cc worker session actually gets.",
-  "why": "src/systems/toolRedirect.ts's stated invariant is that every tool which can observe or mutate the system's tree is redirected or refused by name. That is closed against this measurement, not against the CLI's documentation. `LS` is named in src/settings.ts's ungated-read list, is in neither FILE_TOOLS nor REDIRECT_PRE_TOOL_MATCHER, and preToolUse falls THROUGH to allow for it - so the invariant holds only while the tool does not exist.",
+  "why": "src/systems/toolRedirect.ts's stated invariant is that every tool which can observe or mutate the system's tree is redirected or refused by name. That is closed against this measurement, not against the CLI's documentation. `LS` is in neither FILE_TOOLS nor REDIRECT_PRE_TOOL_MATCHER, and preToolUse falls THROUGH to allow for it - so the invariant holds only while the tool does not exist.",
   "measuredAt": "2026-09-07",
   "cliVersion": "2.1.263 (Claude Code)",
   "howArgvWasObtained": "Read verbatim off `Instance._spawnArgv` of a real redirected worker created through POST /api/instances, then replayed against the real binary with a fresh --session-id. NOT hand-reconstructed.",
