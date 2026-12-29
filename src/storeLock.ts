@@ -1,6 +1,4 @@
-// Cross-process advisory lock — the shared primitive behind the session store's
-// read-modify-write (src/sessionStore.ts) and the FUSE union binary's build
-// (src/systems/fuse/build.ts).
+// Cross-process advisory lock.
 //
 // Uses an exclusively created lockfile (a hard-link publish, or an O_EXCL
 // create where the directory gives no usable hard links — see "Creating a lockfile"
@@ -11,17 +9,10 @@
 // A live owner is NEVER evicted on age alone. On Termux the CPU is heavily
 // throttled after a restart (documented 10–75×), so a live holder can be
 // starved on the event loop for many seconds between acquiring the lock and
-// finishing its tiny read-modify-write. Evicting such a live holder lets a
-// second process enter the critical section concurrently, and the two racing
-// writers drop each other's entries (a classic lost update) — this was the
-// cause of archived sessions silently un-archiving around restarts. So PID
-// liveness is authoritative: a slow holder is waited out via bounded retries,
-// and a truly wedged holder surfaces as a thrown acquire error rather than
-// silent data loss.
-//
-// Release is ownership-checked: a process removes the lockfile only if it still
-// carries that process's unique token, so it can never delete a successor's
-// lock (which, after a dead-owner reclaim, would collapse mutual exclusion).
+// finishing its tiny read-modify-write. Evicting it lets a second process into
+// the critical section, and the two writers drop each other's entries. So a slow
+// holder is waited out via bounded retries, and a truly wedged holder surfaces
+// as a thrown acquire error rather than silent data loss.
 //
 // The projects-root lock (src/rootLock.ts) shares the token minting, the
 // create and the token-checked release, but NOT the pid-liveness
@@ -81,22 +72,16 @@ export function mintLockToken(): string {
 
 // ── Creating a lockfile ─────────────────────────────────────────────────────
 //
-// Where the filesystem has hard links, a lockfile is published whole: its
-// content goes to a uniquely named staging file first, and a hard link puts it
-// at the lock path in one atomic step, failing EEXIST when the name is taken. A
-// reader then never sees a created-but-unwritten lockfile, however long the
-// creator is starved between the two calls.
+// Where the filesystem has hard links, a lockfile is published whole (staged,
+// then linked to the lock path, EEXIST when taken), so a reader never sees a
+// created-but-unwritten lockfile, however long the creator is starved.
 //
-// Where the directory gives no usable hard links — the filesystem has none
-// (FAT/exFAT, Android shared storage) or the OS denies them (Android app
-// storage, where link() fails EACCES) — the lockfile is created in place: O_EXCL open, write, close. A reader can then see it empty
-// for a moment, and a creator killed in that gap leaves an empty lockfile that
-// must be deleted by hand. Both callers are safe with that: withLock never
-// reclaims a record without a pid, and the root lock treats any unparseable
-// record as held.
-//
-// The mode is found once per directory (keyed by its realpath) and cached for
-// the process.
+// Where the directory gives no usable hard links (docs/components/headless.md →
+// "Creating a lockfile" lists the cases), it is created in place: O_EXCL open,
+// write, close. A reader can then see it empty for a moment, and a creator
+// killed in that gap leaves an empty lockfile that must be deleted by hand. Both
+// callers are safe with that: withLock never reclaims a record without a pid,
+// and the root lock treats an unparseable top record as held.
 
 type CreateMode = 'link' | 'open';
 
