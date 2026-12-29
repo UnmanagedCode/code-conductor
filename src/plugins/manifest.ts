@@ -11,8 +11,6 @@ import { LINK_KINDS, linkKind, type LinkKind } from '../../shared/linkKinds.ts';
 import type { RunCodeMember } from '../codeMode/ctx.ts';
 
 // Plugin manifest: `conductor.plugin.json` at the plugin project root.
-// readManifest(system, dir) reads + validates; validateManifest(json) normalizes a
-// parsed object into the canonical shape or returns a structured error list.
 // Validation is deliberately strict at load time: anything the MCP layer's
 // shallow validateArgs (src/argValidation.ts) can't validate is rejected HERE,
 // so a schema the forwarder would silently mis-validate never registers.
@@ -24,22 +22,13 @@ const TOOL_NAME_RE = /^[a-zA-Z0-9_-]+$/;
 const MCP_TIMEOUT_DEFAULT = 30000;
 const MCP_TIMEOUT_CAP = 120000;
 
-// A convention's `scope` is REQUIRED and explicit (no silent default). Only
-// SUPPORTED scopes route today; PLANNED scopes are recognised so authors get a
-// specific "not yet supported" error instead of a bare invalid-enum. Enabling a
-// planned scope later is a one-line move from PLANNED → SUPPORTED here (+ wiring
-// its catalog provider in server.ts) — no other file hardcodes the set.
+// A convention's `scope` is required, with no silent default. PLANNED scopes are
+// recognised only for a "not yet supported" error. Supporting one is a move to
+// SUPPORTED here plus wiring its catalog provider in server.ts.
 export const SUPPORTED_CONVENTION_SCOPES = ['project', 'conductor'];
 const PLANNED_CONVENTION_SCOPES = ['workspace'];
 const quotedScopes = SUPPORTED_CONVENTION_SCOPES.map(s => `"${s}"`).join(', ');
 
-// `conventions` (project-convention fragments, optionally carrying a one-time
-// scaffold facet), `roles` and `playbooks` are active pluginApi:1 capabilities
-// that require no backend, so a contributions-only plugin is valid. `menuItems`
-// needs a frontend: its buttons open that frontend. `claudePlugin` and
-// `runCode` (members a run_code program calls as `cc.<ns>.<name>()`, served by one
-// module) are likewise backend-free. `handles` (the `#open/<kind>/` link kinds
-// the plugin offers to open) needs a backend: cc asks it over HTTP.
 const KNOWN_TOP_KEYS = new Set(['id', 'name', 'version', 'pluginApi', 'backend', 'frontend', 'mcp', 'conventions', 'roles', 'playbooks', 'claudePlugin', 'runCode', 'menuItems', 'handles']);
 
 export const MENU_ITEMS_MAX = 8;
@@ -76,10 +65,9 @@ export interface PluginRole {
   binding: TierBinding | BackendBinding | null;
 }
 
-// A playbook graph file. `body` is the file's raw text, attached by
-// readManifest only — validateManifest stays pure and never sets it. It is not
-// parsed here: parsing and graph validation belong to the shared playbook
-// loader (loadPlaybooks in src/playbooks.ts).
+// A playbook graph file. `body` is the file's raw text, attached by readManifest
+// only (validateManifest stays pure). loadPlaybooks (src/playbooks.ts) parses and
+// validates it.
 export interface PluginPlaybook {
   slug: string;
   file: string;
@@ -159,10 +147,9 @@ export interface PluginManifest {
   handles?: PluginHandle[];
 }
 
-// Which checkout of a plugin's project a manifest is read from — the main
-// clone or one of its worktrees. Lives here, the dependency leaf of
-// src/plugins/, because the registry, its persistence store and its row
-// view-model all need it and none of them may import each other's types.
+// Which checkout of a plugin's project a manifest is read from. Lives here, the
+// dependency leaf of src/plugins/, because the registry, its persistence store and
+// its row view-model all need it and none of them may import each other's types.
 export type ManifestSource = { type: 'main' } | { type: 'worktree'; name: string };
 
 export type ReadManifestResult =
@@ -170,12 +157,10 @@ export type ReadManifestResult =
   | { manifest: PluginManifest; warnings: string[] }
   | { errors: string[]; incompatible?: boolean; id?: string };
 
-// Result: null (no manifest file) | { manifest, warnings } | { errors, incompatible? }
-// `system` is the System the checkout lives on. A plugin lives in a PROJECT, so
-// its manifest and its fragment files are project-scoped I/O and must be read
-// through the project's System: a bare local read against a remote project's
-// path does not fail — it reads THIS machine's file at that path and succeeds,
-// registering a plugin that is not there.
+// Null means no manifest file. `system` is the System the checkout lives on: read
+// the manifest and its fragment files through it. A bare local read against a
+// remote project's path does not fail, it reads THIS machine's file there and
+// registers a plugin that is not there.
 export async function readManifest(system: System, dir: string): Promise<ReadManifestResult> {
   const file = path.join(dir, MANIFEST_FILENAME);
   let raw: string;
@@ -201,12 +186,10 @@ export async function readManifest(system: System, dir: string): Promise<ReadMan
   return result;
 }
 
-// Playbook bodies are read HERE, once per manifest read, rather than lazily per
-// use like convention fragments: loadPlaybooks() runs on every governed MCP
-// call, so a per-call read through a remote System would cost a round trip each
-// time and would make a live run's playbook vanish during an outage. A body
-// read here stays coherent with the manifest that declared it, and refreshes
-// whenever the manifest is re-read.
+// Playbook bodies are read once per manifest read, not lazily per use like
+// convention fragments: loadPlaybooks() runs on every governed MCP call, so a
+// remote System would cost a round trip each time, and an outage would make a
+// live run's playbook vanish.
 async function readPlaybookBodies(
   system: System, dir: string, manifest: PluginManifest,
 ): Promise<{ manifest: PluginManifest } | { errors: string[] }> {
@@ -226,13 +209,10 @@ async function readPlaybookBodies(
   return { manifest: { ...manifest, playbooks } };
 }
 
-// Verify every convention fragment / scaffold-facet `file` ref resolves to a
-// file under `dir`, and that every fragment `file`'s skill marker (if any)
-// parses — a malformed one makes the plugin `invalid` at load rather than
-// shipping half a convention. Only a PARSE error does: a fragment that exists
-// but cannot be read right now (EACCES, a transient System error) loads, and is
-// skipped with a warning at compose time like any unreadable body. Returns a
-// (possibly empty) list of errors.
+// A missing `file` ref, or a fragment skill marker that does not parse, makes the
+// plugin `invalid` rather than shipping half a convention. A fragment that exists
+// but cannot be read right now (EACCES, a transient System error) is no error: it
+// loads, and composing skips it with a warning.
 async function checkFragmentFiles(system: System, dir: string, manifest: PluginManifest): Promise<string[]> {
   const refs: Array<[string, string, boolean]> = [];
   for (const g of manifest.conventions ?? []) {
@@ -254,10 +234,8 @@ async function checkFragmentFiles(system: System, dir: string, manifest: PluginM
   return errors;
 }
 
-// → { manifest } (normalized, defaults applied) or { errors: [..], incompatible? }.
-// `incompatible: true` marks the one discovery state the UI renders
-// differently from plain `invalid` (a valid manifest for a pluginApi we
-// don't speak).
+// `incompatible: true` marks a manifest for a pluginApi cc does not speak, which
+// the UI renders differently from plain `invalid`.
 export function validateManifest(json: unknown): ReadManifestResult {
   const errors: string[] = [];
   if (typeof json !== 'object' || json === null || Array.isArray(json)) {
@@ -319,15 +297,11 @@ export function validateManifest(json: unknown): ReadManifestResult {
   };
 }
 
-// claudePlugin: OPTIONAL string — a path relative to the cc plugin root pointing
-// at a Claude Code plugin root (a dir directly containing
-// `.claude-plugin/plugin.json`; skills resolve at `<root>/skills/<name>/SKILL.md`).
-// `"."` makes the cc plugin root itself the CC root. Shape-only here (relative,
-// no `..`, no leading '/'); the `.claude-plugin/plugin.json` existence check runs
-// at launch/resolve time (registry.claudePluginDirs) so a missing target warns +
-// drops the flag rather than invalidating the plugin. Returns the string or
-// undefined. Kept a string for now — `claudePluginPaths()` is the single accessor,
-// so widening to `string | string[]` later is non-breaking.
+// claudePlugin: a Claude Code plugin root (a dir holding
+// `.claude-plugin/plugin.json`), relative to the cc plugin root; "." is that root
+// itself. Shape-only here: claudePluginDirs checks for plugin.json at resolve time,
+// so a missing target warns and drops the `--plugin-dir` flag rather than
+// invalidating the plugin.
 function validateClaudePlugin(value: unknown, errors: string[]): string | undefined {
   return validateRelativePath('claudePlugin', value, errors);
 }
@@ -350,14 +324,8 @@ function validateRelativePath(key: string, value: unknown, errors: string[]): st
   return trimmed;
 }
 
-// runCode: OPTIONAL `{ module, members }` — named members of the plugin's own
-// namespace that a run_code program calls as `cc.<ns>.<name>(args)`. One ES
-// module (a relative path, the claudePlugin rules, `.mjs`/`.js`; existence is
-// checked at load by checkFragmentFiles) backs them all. Each member is
-// described like an mcp tool: description, inputSchema (required, the tool
-// subset) and an optional outputSchema (the tool rule). A member named like one
-// of this plugin's own mcp tools is refused, so `<id>__<name>` has one meaning.
-// docs/plugins/manifest.md → `runCode` is the contract.
+// runCode: the contract is docs/plugins/manifest.md → `runCode`. Shape-only here;
+// checkFragmentFiles checks that the module exists.
 const RUN_CODE_MEMBER_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function validateRunCode(value: unknown, mcp: PluginMcp | null, errors: string[]): PluginManifest['runCode'] | undefined {
@@ -444,14 +412,9 @@ function validateFragmentPath(value: unknown, label: string, errors: string[], e
   return true;
 }
 
-// conventions: [{ slug, name, description, scope, file?, scaffold? }] —
-// convention entries contributed to a Conventions catalog (namespaced
-// <plugin-id>/<slug> there). `scope` is required and routes the entry to its
-// catalog (see SUPPORTED_CONVENTION_SCOPES). An entry may carry a fragment
-// (`file`) and/or a one-time setup directive (`scaffold`, project scope only — no catalog
-// outside project creation consumes it),
-// but MUST carry at least one of the two. No backend required. Returns a
-// normalized array or null.
+// conventions: each entry needs a fragment (`file`), a one-time setup directive
+// (`scaffold`) or both. `scaffold` takes effect only in project scope: nothing
+// outside project creation consumes it. Returns the normalized array or null.
 function validateConventions(g: unknown, errors: string[]): ConventionEntry[] | null {
   if (g === undefined) return null;
   if (!Array.isArray(g) || g.length === 0) {
@@ -546,11 +509,9 @@ function validateConventionScope(scope: unknown, label: string, errors: string[]
   }
 }
 
-// roles: [{ slug, name, binding }] — plugin-owned roles, surfaced namespaced
-// <plugin-id>/<slug> and resolvable anywhere built-in roles are. A role is a
-// named model-binding indirection only (no persona/system-prompt — parity with
-// built-in roles). Live-derived from enabled plugins, so no backend is required.
-// Returns a normalized array or null.
+// roles: [{ slug, name, binding }] — plugin-owned roles: a named model binding
+// only, with no persona or system prompt, as for built-in roles. Returns the
+// normalized array or null.
 function validateRoles(roles: unknown, errors: string[]): PluginRole[] | null {
   if (roles === undefined) return null;
   if (!Array.isArray(roles) || roles.length === 0) {
@@ -587,12 +548,10 @@ function validateRoles(roles: unknown, errors: string[]): PluginRole[] | null {
   return out;
 }
 
-// playbooks: [{ slug, file }] — playbook graphs surfaced namespaced
-// <plugin-id>/<slug> by the shared loader. No `name`/`description` here: the
-// body owns them, as a built-in's does, and restating them would be a second
-// source. Shape-only; the file is read by readManifest, and the graph is
-// validated by loadPlaybooks (src/playbooks.ts), where a bad graph rejects only
-// that playbook. No backend required. Returns a normalized array or null.
+// playbooks: [{ slug, file }]. No `name`/`description` here: the body owns them,
+// and restating them would be a second source. Shape-only: loadPlaybooks
+// (src/playbooks.ts) validates the graph, and a bad one rejects only that
+// playbook.
 function validatePlaybooks(playbooks: unknown, errors: string[]): PluginPlaybook[] | null {
   if (playbooks === undefined) return null;
   if (!Array.isArray(playbooks) || playbooks.length === 0) {
@@ -627,11 +586,9 @@ function validatePlaybooks(playbooks: unknown, errors: string[]): PluginPlaybook
   return out;
 }
 
-// menuItems: [{ label, scope, path }] — buttons in the sidebar's project and
-// worktree ⋮ menus that open the plugin's frontend at `path`. Requires a
-// frontend. `path` stays inside /plugins/<id>/: the host appends the only query,
-// so no '%', '?', '#', '//' or '.'/'..' segment is accepted. Returns a
-// normalized array or null.
+// menuItems: [{ label, scope, path }] — buttons in the sidebar's ⋮ menus that open
+// the plugin's frontend at `path`, which must stay inside /plugins/<id>/; the host
+// appends the only query. Returns the normalized array or null.
 function validateMenuItems(value: unknown, frontend: PluginFrontend | null, errors: string[]): PluginMenuItem[] | null {
   if (value === undefined) return null;
   if (!Array.isArray(value) || value.length === 0) {
@@ -672,10 +629,7 @@ function validateMenuItems(value: unknown, frontend: PluginFrontend | null, erro
 }
 
 // handles: [{ kind, endpoint }] — the `#open/<kind>/` link kinds this plugin
-// offers to open, each asked at `endpoint` on its backend (both the query and
-// the open phase; src/links/handlers.ts). Requires a backend. `kind` must be in
-// cc's registry (shared/linkKinds.ts LINK_KINDS) and appear once. Returns a
-// normalized array or null. docs/plugins/manifest.md → `handles` is the contract.
+// offers to open. docs/plugins/manifest.md → `handles` is the contract.
 function validateHandles(value: unknown, backend: PluginBackend | null, errors: string[]): PluginHandle[] | null {
   if (value === undefined) return null;
   if (!Array.isArray(value) || value.length === 0) {
@@ -847,13 +801,10 @@ function validateMcp(m: unknown, backend: PluginBackend | null, errors: string[]
   if (typeof rec.endpoint !== 'string' || !rec.endpoint.startsWith('/')) {
     errors.push("'mcp.endpoint' is required and must be a path starting with '/'");
   }
-  // `mcp.scope` is TOLERATED AND DROPPED. It stays in the accepted-key list
-  // above for one concrete reason: code-hub's conductor.plugin.json ships
-  // `"scope": "project"`, and rejecting the key would stop that plugin loading.
-  // Its VALUE is read nowhere — per-tool visibility is `audience`
-  // (src/toolAudience.ts) — so it is not normalized onto PluginMcp and not
-  // enum-checked either: telling an author `"porject"` is invalid would imply
-  // the value means something.
+  // `mcp.scope` is TOLERATED AND DROPPED: accepted above only because code-hub's
+  // shipped manifest declares it, and rejecting it would stop that plugin loading.
+  // Its value is read nowhere (per-tool visibility is `audience`), so do not
+  // normalize or enum-check it.
   let timeoutMs = MCP_TIMEOUT_DEFAULT;
   if (rec.timeoutMs !== undefined) {
     if (!Number.isInteger(rec.timeoutMs) || (rec.timeoutMs as number) <= 0) {
@@ -951,10 +902,8 @@ export function validateToolsReport(body: unknown, runCodeMemberNames: readonly 
   return errors.length > 0 ? { errors } : { tools };
 }
 
-// A tool's optional `outputSchema`: inside the strict output subset core's
-// schemas use (checkSchema, src/jsonSchemaSubset.ts), with a root
-// `type: "object"` — a json reply is always an object. Returns the schema when
-// declared and valid, else undefined (an error pushed when declared).
+// An optional `outputSchema`: the strict subset core's own schemas use, with a
+// root `type: "object"` because a json reply is always an object.
 function checkOutputSchema(schema: unknown, label: string, errors: string[]): Record<string, unknown> | undefined {
   if (schema === undefined) return undefined;
   try {
@@ -971,12 +920,9 @@ function checkOutputSchema(schema: unknown, label: string, errors: string[]): Re
   return rec;
 }
 
-// Static check that a tool schema stays inside the subset the MCP layer's
-// validateArgs actually enforces: a flat object schema. Combinators and
-// nested object validation would silently not be validated, so they are
-// rejected at manifest load. A boolean `additionalProperties` is accepted
-// and ignored (common author idiom; validateArgs rejects unknown args
-// unconditionally anyway).
+// Keeps a tool schema inside what validateArgs actually enforces: anything else
+// would silently go unvalidated. A boolean `additionalProperties` is accepted and
+// ignored: a common author idiom, and validateArgs rejects unknown args anyway.
 const FORBIDDEN_SCHEMA_KEYS = ['$ref', 'oneOf', 'anyOf', 'allOf', 'not'];
 
 function checkSchemaSubset(schema: unknown, label: string, errors: string[]): void {

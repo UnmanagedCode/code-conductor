@@ -73,10 +73,7 @@ const REPORT_EXIT_GRACE_MS = 2000;
 // boot-time self-seed instead of duplicating it.
 export const WORKSPACE_AUTO_ASSIGN = 'CC-Dev';
 
-// First-class placement: an unassigned project joins the CC-Dev workspace
-// (same primitives as set_project_workspace). Never overrides a workspace
-// the user has deliberately assigned. Non-fatal — a failure here must never
-// block discovery or enable.
+// Non-fatal: a failure here must never block discovery or enable.
 async function autoAssignToCcDev(projectName: string): Promise<void> {
   try {
     const record = await readProjectRecord(projectName);
@@ -89,22 +86,17 @@ async function autoAssignToCcDev(projectName: string): Promise<void> {
   }
 }
 
-// A discovered plugin project: either usable (manifest + id) or broken
-// (invalid/conflicting/incompatible manifest). `id` is null only for an
-// invalid manifest that carried no id; `dir` stays '' for the synthetic rows
-// describe()/list() build for registry entries whose project vanished (their
-// dir is never read). `manifestSource` is optional only because those
-// synthetic rows don't carry one (describeRow falls back to {type:'main'}).
+// A discovered plugin project: usable, or broken (see `discoveryState`). `id` is
+// null only for a broken manifest that carried no id. The synthetic rows
+// storeOnlyRow() builds have `dir` '' (never read) and are the only entries
+// without `manifestSource`.
 interface PluginEntry {
   id: string | null;
   project: string;
   dir: string;
-  // The System the plugin's project lives on, and which TARGET of it. A plugin
-  // is discovered wherever its project is, but two of its capabilities are
-  // LOCAL-ONLY (a backend is a process cc talks to on a local port; a
-  // `--plugin-dir` root must be an absolute local directory), so every consumer
-  // needs to know. The target comes with it because a fragment body is only a
-  // file together with the machine it is on.
+  // The System the plugin's project lives on, and which TARGET of it. A plugin is
+  // discovered wherever its project is, but some capabilities are LOCAL-ONLY
+  // (`localOnly` in row.ts).
   system: string;
   remoteId: string | null;
   manifest: PluginManifest | null;
@@ -115,14 +107,11 @@ interface PluginEntry {
   warnings: string[];
 }
 
-// The slice of a PluginEntry that active-version resolution reads. Named
-// separately so the accessors injected into collaborators (which declare their
-// own narrow entry shapes) stay assignable without importing PluginEntry.
-//
+// What active-version resolution reads of a PluginEntry, named apart so the
+// collaborators' narrower entry shapes stay assignable without importing it.
 // It carries NEITHER `dir` NOR `system`: both are stamped once per rescan, and a
 // project can move before the next one, so a placement read from that copy can
-// be the wrong tree. Where a checkout actually is comes from resolvePlacement
-// below.
+// be the wrong tree. Where a checkout is comes from resolvePlacement below.
 type VersionedEntry = { id: string | null; project: string };
 
 type PluginRuntimeStatus = 'stopped' | 'starting' | 'ready' | 'crashed' | 'failed';
@@ -190,10 +179,9 @@ export function createPluginHost(opts: {
   // indexes only usable ids (states ok/conflict).
   let entries: PluginEntry[] = [];
   let byId = new Map<string, PluginEntry>();
-  // The third piece of that same catalog: projects the LAST COMPLETED scan
-  // could not resolve through their System, keyed by project name, valued with
-  // the resolver's own reason. Read by discoveryDegraded() and by the
-  // store-only row; swapped in with `entries`/`byId`.
+  // Projects the LAST COMPLETED scan could not resolve through their System, by
+  // project name, with the resolver's reason. Part of the same catalog: swapped in
+  // with `entries`/`byId`.
   let unreachableAtScan = new Map<string, string>();
 
   // In-memory runtime per id: status stopped|starting|ready|crashed|failed,
@@ -205,11 +193,8 @@ export function createPluginHost(opts: {
   let initPromise: Promise<void> | null = null;
   let initedFor: string | null = null; // projectsRoot() the current state was built for (test roots swap)
 
-  // Convention/role/claudePlugin contributions live in their own collaborator;
-  // the registry hands it narrow accessors over its discovery + persisted state
-  // and keeps no cache of its own. Declared before its first use — the injected
-  // accessors are hoisted `function` declarations, and nothing runs during
-  // construction.
+  // Declared before its first use. That works because the injected accessors are
+  // hoisted `function` declarations and nothing runs during construction.
   const contributions = createContributions({ ensureInit, contributingEntries, resolvePlacement, discoveryDegraded, lookupEntry });
   // Persisted state, loaded by init(). Every registry.json write signals the
   // contributions cache from the store's single save path.
@@ -232,12 +217,9 @@ export function createPluginHost(opts: {
   }
 
   // ── init / discovery ────────────────────────────────────────────────
-  // Memoized per projectsRoot() — but NOT on rejection: caching a rejected
-  // promise here would mean one transient init failure (e.g. a boot-time
-  // EMFILE/EIO inside adoptRunning()) permanently poisons every subsequent
-  // plugin-host call for the life of the process, with no retry. The `.catch`
-  // clears `initPromise` before rethrowing so the NEXT call reinitializes;
-  // it does not swallow or alter the rejection itself.
+  // Memoized per projectsRoot(), but a rejection is not kept: one transient
+  // failure (e.g. a boot-time EMFILE/EIO) would otherwise fail every later
+  // plugin-host call for the life of the process.
   function ensureInit(): Promise<void> {
     if (initPromise && initedFor === projectsRoot()) return initPromise;
     initedFor = projectsRoot();
@@ -254,15 +236,11 @@ export function createPluginHost(opts: {
     contributions.invalidate();
     const projects = await listProjects();
     const found: Array<{ project: string; dir: string; system: string; remoteId: string | null; result: Exclude<ReadManifestResult, null>; manifestSource: ManifestSource }> = [];
-    // Built locally and swapped in below, like `next`/`nextById` — never
-    // filled in place. The two halves of the discovery state must flip
-    // together: invalidate() above lets a conventions() call land inside this
-    // scan's window, and what it must see there is the PREVIOUS scan's `byId`
-    // and the PREVIOUS scan's unreachable set, which are a consistent pair
-    // describing one catalog. An in-place map is empty at that moment while
-    // the resolution failure is already known — the reverse of the guarantee
-    // this exists to add — and a scan that throws part-way would leave a
-    // half-built answer standing instead of the last complete one.
+    // Built locally and swapped in below with `next`/`nextById`, never filled in
+    // place: a conventions() call can land inside this scan (invalidate() above),
+    // and it must see the previous `byId` and unreachable set, which describe one
+    // catalog. A scan that throws part-way must also leave the last complete
+    // answer standing.
     const unreachable = new Map<string, string>();
     for (const p of projects) {
       // Through the project's System. A project whose system cannot be reached
@@ -291,10 +269,7 @@ export function createPluginHost(opts: {
       if (result === null) continue;
       found.push({ project: p.name, dir: p.path, system: system.id, remoteId: system.remoteId, result, manifestSource });
     }
-    // Every discovered plugin project (valid, invalid, or conflicting
-    // manifest — being discovered at all is what matters here) joins
-    // CC-Dev if it isn't assigned anywhere yet. Runs on every rescan/boot;
-    // the workspace==null guard inside makes repeats a no-op.
+    // Broken manifests too: being discovered at all is what counts here.
     for (const f of found) {
       await autoAssignToCcDev(f.project);
     }
@@ -328,10 +303,9 @@ export function createPluginHost(opts: {
     unreachableAtScan = unreachable;
   }
 
-  // First VALID manifest among the project's worktrees, in sorted-name order.
-  // Reads the worktree store metadata directly (no git spawns — this runs
-  // for every manifest-less project on every rescan); a stale entry's
-  // worktreePath has no manifest and is skipped.
+  // First valid manifest among the project's worktrees, by sorted name. Reads the
+  // worktree store metadata only, with no git spawns: this runs for every
+  // manifest-less project on every rescan.
   async function worktreeManifestFallback(system: System, projectName: string): Promise<{ result: Exclude<ReadManifestResult, null>; manifestSource: ManifestSource } | null> {
     const wtDir = path.join(projectStoreDir(projectName), 'worktrees');
     let names: string[];
@@ -350,12 +324,8 @@ export function createPluginHost(opts: {
     return null;
   }
 
-  // Adopt-don't-drain: a recorded child whose pid is alive and answering on
-  // its recorded port is adopted as ready; anything else is cleared.
-  // The store owns the record pruning + its single write; the liveness test and
-  // the lifecycle mutation stay here, where the discovery catalog and the
-  // runtime state live. The predicate's && order is load-bearing: probeAnswers
-  // does real I/O with a 1 s timeout, so it must stay last.
+  // Adopt-don't-drain (see the header). The && order in the predicate is
+  // load-bearing: probeAnswers does real I/O with a timeout, so it stays last.
   async function adoptRunning(): Promise<void> {
     const adopted = await store.adopt({
       isAdoptable: async (id, rec) => {
@@ -382,14 +352,11 @@ export function createPluginHost(opts: {
     }
   }
 
-  // An adopted dynamic-tools backend is asked for its set again — in the
-  // BACKGROUND. ensureInit gates every tools/list (core tools included), so a
-  // hung backend must never hold it: init() returns at once and the cached set
-  // lists meanwhile. The refresh IS the plugin's start: status `starting`, its
-  // promise installed as `startPromise`, so ensureStarted callers (tool calls,
-  // proxied requests) wait for it through doStart's dedupe and then run against
-  // the refreshed set; autoStartAll, restart and setActiveVersion already treat
-  // `starting` that way.
+  // Asks an adopted dynamic-tools backend for its set again, in the BACKGROUND:
+  // ensureInit gates every tools/list (core tools included), so a hung backend
+  // must never hold it, and the cached set lists meanwhile. The refresh IS the
+  // plugin's start (status `starting`, its promise in `startPromise`), so
+  // ensureStarted callers wait for it and then run against the refreshed set.
   function refreshAdoptedTools(id: string, rec: RuntimeRecord, manifest: PluginManifest): void {
     const s = runtimeState(id);
     s.status = 'starting';
@@ -627,12 +594,9 @@ export function createPluginHost(opts: {
     return entry;
   }
 
-  // A persisted worktree activeVersion can outlive the worktree itself
-  // (deleted via removeWorktree, or its store entry pruned). Detect that
-  // here — the one place both describeRow (status) and resolveCwd (start)
-  // read activeVersion — and self-heal back to main so neither has to
-  // special-case staleness, and a plugin stuck on a dead worktree recovers
-  // without hand-editing registry.json.
+  // A persisted worktree activeVersion can outlive the worktree itself. Healing
+  // it back to main here means no caller special-cases staleness, and a plugin
+  // stuck on a dead worktree recovers without hand-editing registry.json.
   async function reconcileActiveVersion(entry: VersionedEntry): Promise<{ activeVersion: ManifestSource; worktreeMeta: WorktreeMeta | null }> {
     const id = entry.id;
     const reg = id ? store.get(id) : undefined;
@@ -659,11 +623,10 @@ export function createPluginHost(opts: {
     return versionCwd(activeVersion, worktreeMeta, entry.dir);
   }
 
-  // The hoisted guard, and its safe direction is the OPPOSITE one: any failure
-  // to see the store root reads as absent, which sends the classification to the
-  // degrade branch. Deliberate rather than incidental — a root cc cannot see is
-  // cc having lost its own bookkeeping, and answering "then every project is
-  // unregistered" would drop every contribution in the catalog at once.
+  // Any failure to stat the store root reads as absent, which sends the caller to
+  // the degrade branch: a root cc cannot see is cc having lost its own
+  // bookkeeping, and answering "every project is unregistered" would drop every
+  // contribution in the catalog at once.
   async function storeRootPresent(): Promise<boolean> {
     try { await fs.stat(orchStoreRoot()); return true; }
     catch { return false; }
@@ -783,13 +746,10 @@ export function createPluginHost(opts: {
       if (!attempt.owns()) throw supersededError(id);
       contributions.invalidate();
       const entry = requireEnabled(id);
-      // BUCKET 3. A plugin backend is a long-lived process started in the
-      // project dir, talking to cc on a LOCAL port. Crossing to a system needs
-      // remote process lifecycle plus a port forwarded back here, neither of
-      // which exists — so this is refused with its own code rather than started
-      // in a directory that belongs to another machine. The row carries the same
-      // code, so the UI hides the control instead of offering a button that
-      // always fails.
+      // Refused, not started in a directory that belongs to another machine: a
+      // backend talks to cc on a LOCAL port, and running one on a system needs
+      // remote process lifecycle and a port forwarded back, neither of which
+      // exists. row.ts reports the same code, so the UI hides the control.
       if (entry.system !== LOCAL_SYSTEM_ID) {
         throw httpError(
           501,
@@ -820,12 +780,8 @@ export function createPluginHost(opts: {
 
       s.status = 'starting';
       s.adopted = false;
-      // Inject the conductor's *resolved* projects root + its own checkout dir
-      // explicitly (not via inheritance): a plugin reads projectsRoot()'s
-      // authoritative value even in the default case where the conductor's own
-      // env never set PROJECTS_ROOT, and locates the conductor even when its
-      // checkout lives outside projectsRoot(). The plugin's store data dir is
-      // handed over the same way, keyed by the verified manifest id.
+      // Passed explicitly, not inherited: cc's own env may never have set
+      // PROJECTS_ROOT, and its checkout may live outside projectsRoot().
       const env: Record<string, string> = {
         PROJECTS_ROOT: projectsRoot(),
         CONDUCTOR_PROJECT_DIR: selfProjectDir(),
@@ -897,12 +853,9 @@ export function createPluginHost(opts: {
     return describe(id);
   }
 
-  // The boot pass: start every enabled plugin whose auto-start flag is on and
-  // whose backend is neither running nor starting. Runs after ensureInit, so a
-  // child adopted from runtime.json is already `ready` and is left alone, and a
-  // lazy start that got there first is `starting`. Each start goes through
-  // start(), the Start button's path; one failure blocks no other and never
-  // rejects this call — doStart already records the crash on the row.
+  // The boot pass over auto-start plugins, leaving alone any backend already
+  // ready or starting. One failed start blocks no other and never rejects this
+  // call.
   async function autoStartAll(): Promise<{ started: string[]; failed: Array<{ id: string; error: string }> }> {
     await ensureInit();
     const targets = store.entries()
@@ -947,11 +900,9 @@ export function createPluginHost(opts: {
     return doStart(id);
   }
 
-  // Kills the backend and drops its record, then reports `stopped` — all
-  // synchronously, before any persistence is awaited, so no caller can see a
-  // stopped backend as `starting` or `ready`. Ownership is the caller's:
-  // stop/disable/stopAll preempt first; restart and a version switch wait for
-  // the in-flight start instead.
+  // The kill, the record drop and the `stopped` status all happen before any
+  // persistence is awaited, so no caller can see a stopped backend as `starting`
+  // or `ready`. Ownership is the caller's (see "Stop ownership" in the header).
   async function stopInternal(id: string): Promise<void> {
     const rec = store.runtimeRecord(id);
     const s = runtimeState(id);
@@ -1019,15 +970,11 @@ export function createPluginHost(opts: {
     return storeOnlyRow(id, reg);
   }
 
-  // The row for a registry record with no discovery entry behind it — its
-  // project/manifest vanished, OR its project did not resolve at the last scan.
-  // ONE STRING covers both resolution failures the scan can see (an unreachable
-  // System, and a remote record with no systemPath): the resolver's own message
-  // is carried verbatim and already distinguishes them in its text, and a
-  // wrapper naming a cause would assert one cc has not established. It says only
-  // what the `!system` branch knows — the project did not RESOLVE, so its
-  // manifest was not read, and Rescan is the retry. It does not say the project
-  // is present, does not say a box is down, and promises no transience.
+  // The row for a registry record with no discovery entry: its project/manifest
+  // vanished, or its project did not resolve at the last scan. The error claims
+  // only what that scan knows (not resolved, so manifest unread, Rescan retries):
+  // no cause, no "still present", no promise that it is transient. The resolver's
+  // reason, carried verbatim, is what tells the failures apart.
   function storeOnlyRow(id: string, reg: PersistedPluginRecord): Promise<PluginRow> {
     const reason = unreachableAtScan.get(reg.project);
     return describeRow({
@@ -1122,10 +1069,6 @@ export function createPluginHost(opts: {
     return readLogTail(backendLogPaths(id)[which], LOG_TAIL_BYTES);
   }
 
-  // Worktree-version activation: which checkout the supervisor cwd points
-  // at. Guard: the target checkout must contain a valid manifest with a
-  // matching id, else 400 and the previous state is kept. Restarts the
-  // child when it was running so the switch takes effect immediately.
   async function setActiveVersion(id: string, v: unknown): Promise<PluginRow | null> {
     await ensureInit();
     const entry = requireEntry(id);
@@ -1204,11 +1147,9 @@ export function createPluginHost(opts: {
   }
 
   // ── convention contributions ────────────────────────────────────────
-  // The registry's half of the contributions collaborator: which plugins get to
-  // contribute at all. Only enabled + `ok` plugins do — a crashed/disabled/
-  // invalid plugin never surfaces its conventions, roles, playbooks or claudePlugin roots.
-  // Stays here because it reads BOTH the discovery catalog and the persisted
-  // records, neither of which the collaborator owns.
+  // Which plugins get to contribute at all. Only enabled + `ok` plugins do — a
+  // crashed/disabled/invalid plugin never surfaces its conventions, roles,
+  // playbooks or claudePlugin roots.
   function contributingEntries(): Array<PluginEntry & { id: string; manifest: PluginManifest }> {
     return [...byId.values()].filter((e): e is PluginEntry & { id: string; manifest: PluginManifest } =>
       e.discoveryState === 'ok' && typeof e.id === 'string' && e.manifest !== null && store.isEnabled(e.id));
@@ -1259,13 +1200,9 @@ export function createPluginHost(opts: {
 
   function setServerPort(p: number | null): void { serverPort = p; }
 
-  // Test/shutdown teardown: kill every child this host started or adopted.
-  // No `!initPromise` early return: a FAILED init still clears `initPromise`
-  // to null (see ensureInit) but can leave the store's runtime records already
-  // loaded with live backends from a previous process (store.load() runs before
-  // rescanInternal()/adoptRunning()) — "never initialized" is no longer the only
-  // reason `initPromise` can be null. The record set starts empty, so skipping
-  // the await when init never ran is just as correct as awaiting it.
+  // Test/shutdown teardown: kill every child this host started or adopted. Do not
+  // return early on a null `initPromise`: a failed init clears it (ensureInit) but
+  // can leave live backends' records already loaded by store.load().
   async function stopAll(): Promise<void> {
     try { if (initPromise) await initPromise; } catch { /* init failed; stop whatever was already recorded */ }
     // Every id with a record or a runtime state: a start still before its
