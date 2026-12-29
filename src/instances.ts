@@ -940,19 +940,16 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.effort = effort;
     this.thinking = thinking;
     // `model` holds the concrete id for EVERY backend: a Claude version id
-    // ('claude-…', carrying its catalog launch tag where one applies) or another
-    // backend's model id ('gemma4:cloud', 'gpt-5.6-sol[1m]'). For a substitution
-    // backend this string is the registry KEY — byte-exact, never normalized.
-    // `backend` (a registry id) is the sole discriminator: it selects the launch
-    // command via its template; the claude args (including --model) are built
-    // uniformly.
+    // (carrying its catalog launch tag where one applies) or another backend's
+    // model id. For a substitution backend this string is the registry KEY —
+    // byte-exact, never normalized. `backend` (a registry id) is the sole
+    // discriminator: it selects the launch command template, and the claude args
+    // (--model included) are built uniformly.
     this.model = model;
-    // This session's context capacity in raw tokens, or null when unknown.
-    // Resolved ONCE server-side from {backend, model} (see create()), then
-    // recomputed only when this.model genuinely changes. Feeds the substitution
-    // backend's context env vars, summary(), the MCP projection, the client ctx
-    // chip, forks, and the restart manifest — one number, one source. Null means
-    // unknown and must render as unknown.
+    // This session's context capacity in raw tokens. Resolved server-side from
+    // {backend, model} (see create()), then recomputed only when this.model
+    // genuinely changes — one number, one source. Null means unknown and must
+    // render as unknown.
     this.contextWindowTokens = Number.isFinite(contextWindowTokens) ? contextWindowTokens : null;
     // Registry id, normalized to the identity backend when unknown (a backend
     // the user has since removed must not strand the session unspawnable).
@@ -963,14 +960,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.hookCallbackUrl = hookCallbackUrl;
     this.mcpServerUrl = mcpServerUrl;
     this.conductorUrl = conductorUrl;
-    // Absolute Claude Code plugin roots (each directly containing
-    // `.claude-plugin/plugin.json`): cc's built-in root first, then those
-    // contributed by enabled cc plugins whose manifest declares `claudePlugin`
-    // (see withCoreClaudePlugin). Resolved + validated once at create()
-    // time (async) and frozen on the instance, mirroring mcpServerUrl; spawn()
-    // emits one `--plugin-dir <root>` per entry. Reused verbatim across
-    // respawn/rewind (a plugin enabled mid-session is picked up on the next
-    // create, not a bare respawn).
+    // Absolute Claude Code plugin roots: cc's built-in root first, then those of
+    // enabled cc plugins (see withCoreClaudePlugin). Resolved and validated once
+    // at create() and frozen on the instance, so a plugin enabled mid-session is
+    // picked up on the next create, not by a bare respawn or rewind.
     this.claudePluginDirs = Array.isArray(claudePluginDirs) ? claudePluginDirs : [];
     this._conventionSkillsDir = conventionSkillsDir;
     // null for a normal instance; otherwise the worktree metadata the UI shows as a
@@ -982,19 +975,13 @@ export class Instance extends EventEmitter implements InstanceLike {
     // appends during the run. When true it stays listed and resumable.
     this.persistent = !!persistent;
     this.pristine = !!pristine;
-    // When true, this session was spawned via the MCP `spawn_instance`
-    // tool (orchestrator-driven) — a *conducted* worker, as opposed to a
-    // session from the browser UI / HTTP spawn path. Orthogonal to
-    // `persistent`. Persisted durably as the session's `conducted` fact in the
-    // session store at spawn (see spawn), so it survives exit / restart /
-    // --resume; the sidebar groups these in its Conducted group.
-    // A marker + display axis; its one behavioural divergence is
-    // that a conducted worker never carries `awaitingUser`.
+    // When true, this session was spawned via the MCP `spawn_instance` tool (a
+    // *conducted* worker), not from the browser UI / HTTP spawn path. Orthogonal
+    // to `persistent`. Persisted as the session's `conducted` fact in the session
+    // store at spawn (see spawn), so it survives exit / restart / --resume.
     this.conducted = !!conducted;
-    // Instance ID of the conductor that spawned this worker via
-    // spawn_instance. Null for sessions created by the browser UI / HTTP
-    // path. Surfaced in summary() so GET /api/instances lets the frontend
-    // build a caller→workers map for the sub-agent panel.
+    // Instance ID of the conductor that spawned this worker via spawn_instance;
+    // null for sessions created by the browser UI / HTTP path.
     this.callerInstanceId = callerInstanceId ?? null;
     this.parentSessionId = parentSessionId ?? null;
     this.rootSessionId = rootSessionId ?? null;
@@ -1002,11 +989,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     // When true, raw CLI stdin/stdout/stderr is mirrored to the
     // central store's debug dir for offline inspection.
     this.debug = !!debug;
-    // Wall-clock creation time, stamped once and never re-written. Surfaced in
-    // summary() so the sidebar's synthetic (not-yet-on-disk) session rows have a
-    // STABLE "last activity" fallback for the pre-first-turn case — before
-    // lastResponseAt is set — instead of a per-render Date.now() that would
-    // re-stamp in lockstep on every unrelated status broadcast (see mergeLive).
+    // Stamped once and never re-written: the sidebar's synthetic (not-yet-on-disk)
+    // rows use it as "last activity" until lastResponseAt is set, and a moving
+    // value would re-stamp them on every unrelated status broadcast.
     this.createdAt = Date.now();
     this.parser = new Parser();
     this.ring = new EventLog();
@@ -1041,18 +1026,14 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._heldPlans = new HeldPlans(); // plan cards waiting for the CLI to submit the plan
     // Live quiescence of the OUTER event stream, fed from _emitUi with the same
     // scan the paging snap uses (QuiescenceScan, parser.ts). An armed interrupt
-    // fires against it; the fire rule, and what _interruptArmed and
-    // _interruptFired gate, are in docs/protocol/subprocess.md → Two-tier
-    // interrupt.
+    // fires against it; see docs/protocol/subprocess.md → Two-tier interrupt.
     this._quiescence = new QuiescenceScan();
     // The clock _lastResultAt and prompt()'s idle-gap read use; a field so a test injects one.
     this._now = () => Date.now();
   }
 
-  // Live count of in-flight background Agent-tool (subagent) tasks. Read by
-  // IdleSubscriptionHub to defer the idle wake until a worker's turn
-  // ends with no subagents still running. Mirrors summary().activeAgentTasks
-  // without building the whole summary object.
+  // Read by IdleSubscriptionHub to defer the idle wake until a worker's turn
+  // ends with no background subagents still running.
   get activeAgentTaskCount(): number { return this._activeAgentTasks.size; }
 
   get backgroundJobs(): BackgroundJob[] { return [...this._backgroundJobs.values()]; }
@@ -1195,10 +1176,9 @@ export class Instance extends EventEmitter implements InstanceLike {
     this.emit('status', this.summary());
   }
 
-  // Same shape as setAutoApprovePlan: no-op on an unchanged value, otherwise
-  // assign and broadcast. `enforcement_changed` is what the event log records
-  // the change from (src/mcp/sessionRecorder.ts), so whichever surface flips
-  // the toggle gets recorded without knowing the log exists.
+  // `enforcement_changed` is what the event log records the change from
+  // (src/mcp/sessionRecorder.ts), so any surface that flips the toggle through
+  // here is recorded without knowing the log exists.
   setPlaybookEnforcement(mode: PlaybookEnforcement, { actor = SYSTEM_ACTOR }: { actor?: Actor } = {}): void {
     if (this.playbookEnforcement === mode) return;
     this.playbookEnforcement = mode;
@@ -1252,20 +1232,13 @@ export class Instance extends EventEmitter implements InstanceLike {
 
   ringSnapshot(): Array<UiEvent & { _seq: number }> { return this.ring.toArray(); }
 
-  // Latest live thinking-token estimate for the OPEN thinking block, or null
-  // when none is streaming. The WS subscribe path re-attaches this as a
-  // seq-less system/thinking_tokens event on the snapshot so a client joining
-  // mid-thinking sees the current count immediately (the coalesced ring slot
-  // already carries the partial thinking text).
+  // The WS subscribe path re-attaches this to the snapshot as a seq-less
+  // system/thinking_tokens event (see `_liveThinkingTokens`).
   get liveThinkingTokens(): number | null { return this._liveThinkingTokens; }
 
-  // The current context-size reading, or null before the first one: whichever of
-  // message_start.usage / context_usage.usage landed last (see the latch in
-  // _emitUi — the two are mutually exclusive per message). The WS subscribe path
-  // carries this on the snapshot frame so the client can seed its UsageTracker
-  // even when the tail holds no message_start — see the _lastContextUsage field
-  // comment for why the ring can't be trusted, and note context_usage is never retained at
-  // all, so for that kind this field is the only carrier.
+  // The WS subscribe path carries this on the snapshot frame to seed the client's
+  // UsageTracker: the ring can't be trusted for it (see `_lastContextUsage`), and
+  // a context_usage is never retained there at all.
   get lastContextUsage(): Usage | null { return this._lastContextUsage; }
 
   // Trailing slice of the ring for the WS `subscribe` snapshot; older events are
@@ -1295,15 +1268,12 @@ export class Instance extends EventEmitter implements InstanceLike {
     return buf.slice(start);
   }
 
-  // Task-batch state as of `beforeSeq` — the in-flight batch that was open when
-  // the snapshot tail begins. The client seeds its TaskTracker with this before
-  // replaying the tail, so a batch whose TaskCreate sits below the tail still
-  // shows the active panel (and completes correctly if it finishes inside the
-  // tail). Reconstructed from the retained ring first (cheap); only when the
-  // ring alone yields an orphan TaskUpdate (its create was evicted below the
-  // ring) do we widen the scan to the jsonl archive — the same combine the lazy
-  // paging path uses (buildArchive → archive.cut ++ ring). Bounded by the exact
-  // bug condition so the archive read never runs on the common in-ring case.
+  // The task batch still open as of `beforeSeq`, where the snapshot tail begins:
+  // the client seeds its TaskTracker with it before replaying the tail, so a
+  // batch whose TaskCreate sits below the tail still shows and completes. Read
+  // from the retained ring; only when that yields an orphan TaskUpdate (its
+  // create was evicted) is the jsonl archive read, combined as the lazy paging
+  // path does (buildArchive → archive.cut ++ ring).
   async reconstructActiveTasks(beforeSeq: number): Promise<TaskRecord[]> {
     const events = this.ring.buf.filter(ev => ev._seq < beforeSeq);
     const { activeAtEnd, hadOrphanUpdate } = reconstructTasks(events);
@@ -1328,10 +1298,6 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
   }
 
-  // Open log files for the raw CLI streams when debug mode is on. Called
-  // exactly once at the top of spawn(), before any data flows. Best-effort:
-  // a failure here demotes the instance to non-debug rather than blocking
-  // the spawn — the user is debugging, not depending on the logs.
   _openDebugStreams(args: string[]): void {
     if (!this.debug) return;
     if (this._debugStreams) return;
@@ -1421,13 +1387,11 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._exitActor = null;
       this.emit('session_exited', { status: next as 'exited' | 'crashed', actor });
     }
-    // Any exit from `turn` ends an in-flight soft interrupt — the turn either
-    // finished on its own (turn_end → idle) or the process died. This is also
-    // what closes the "turn ends before the boundary" race BY CONSTRUCTION: the
-    // turn_end branch of _handleStdoutLine runs _setStatus('idle') BEFORE it
-    // emits the event, so by the time the scan reads empty on that turn_end the
-    // status guard in _maybeFireArmedInterrupt already rejects the fire. No
-    // armed interrupt can leak into the next turn.
+    // Any exit from `turn` ends an in-flight soft interrupt. This also closes the
+    // "turn ends before the boundary" race: the turn_end branch of
+    // _handleStdoutLine runs _setStatus('idle') BEFORE it emits the event, so
+    // when the scan reads empty on that turn_end, the status guard in
+    // _maybeFireArmedInterrupt already rejects the fire.
     if (next !== 'turn') {
       this.interrupting = false;
       this._clearInterruptArm();
@@ -1439,11 +1403,11 @@ export class Instance extends EventEmitter implements InstanceLike {
       // hooks) are through, so anything still pending was never taken.
       this._toolNudges.clear();
     }
-    // _turnForceAborted is deliberately NOT cleared here. A turn START looked like
-    // the safe point, but it is not: _onTurnEnd defers an abort's wake while a
-    // subagent is live or a task notification is queued, and the CLI resolves that
-    // by opening an UNPROMPTED re-invocation turn — whose start would have wiped
-    // the qualifier before the wake it qualifies was ever delivered.
+    // _turnForceAborted is deliberately NOT cleared here, not even at a turn
+    // start: _onTurnEnd defers an abort's wake while a subagent is live or a task
+    // notification is queued, and the CLI resolves that by opening an UNPROMPTED
+    // re-invocation turn, whose start would wipe the qualifier before its wake is
+    // delivered.
     // The process is gone: a parked steer can never be delivered. Reject each
     // waiter and clear the queue — leaving `steerPending` true on a dead instance
     // would wedge IdleSubscriptionHub's defer indefinitely.
@@ -1455,13 +1419,10 @@ export class Instance extends EventEmitter implements InstanceLike {
       for (const e of entries) e.reject(err);
       this._emitSteerSettled();
     }
-    // A new turn is starting (the early-return above means this is a real
-    // transition INTO 'turn', covering both prompt()-initiated and unprompted
-    // re-invocation turns) — clear the pending task-notification flag: the CLI
-    // flushes its queue into every new turn's input, so whatever was queued
-    // (the re-invocation payload) is being delivered right now. Mid-turn
-    // message_starts never reach here (status is already 'turn'), so agent-loop
-    // steps inside a turn can't falsely clear it.
+    // A real transition INTO 'turn', prompted or an unprompted re-invocation:
+    // clear the pending task-notification flag, because the CLI flushes its queue
+    // into every new turn's input (see `_taskNotificationPending`). A mid-turn
+    // message_start cannot clear it: status is already 'turn'.
     if (next === 'turn') {
       this._taskNotificationPending = false;
       this._queuedPromptPending = false;
@@ -1470,11 +1431,8 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._turnStarts += 1;
     }
     if (next === 'turn') this._liveAsk.onTurnStart();
-    // A new turn starts: clear the per-turn cache-miss capture so the next
-    // message_start is treated as this turn's first request (see the
-    // _turnFirstReqCacheRead field comment). Fires exactly once per turn start, for both
-    // prompt-initiated (prompt() → _setStatus) and unprompted (the CLI's
-    // opener, or failing that message_start, flips idle→turn) turns.
+    // Clear the per-turn cache-miss capture so the next message_start counts as
+    // this turn's first request (see the _turnFirstReqCacheRead field comment).
     if (next === 'turn') {
       // Every turn starts real; prompt() and clearContext() mark a nudge-chain
       // turn after this transition (see `_turnNudgeChain`).
@@ -1488,31 +1446,24 @@ export class Instance extends EventEmitter implements InstanceLike {
       // NOTE: _prevTurnPrefix and _prefixBaselineInvalid intentionally persist
       // across the turn boundary — they are cross-turn state.
       // …and this is the ARM point for the idle wake: IdleSubscriptionHub arms
-      // one entry per owner here, so prompted and unprompted turns re-arm
-      // identically (an auto-approved plan rolling into implementation needs no
-      // conductor call) and so the arm is synchronous inside prompt() — there is
-      // no window for a fast turn_end to land in. The actor is who prompted the
-      // turn (prompt() sets it around its transition); unprompted is `system`.
+      // one entry per owner here, so prompted and unprompted turns re-arm alike,
+      // a prompted one synchronously inside prompt(), leaving no window for a
+      // fast turn_end. The actor is who prompted the turn, else `system`.
       this.emit('turn_start', { actor: this._turnActor ?? SYSTEM_ACTOR });
     }
     this.emit('status', this.summary());
   }
 
-  // `replayed` is passed only by loadHistory's replay loop: the transcript scan
-  // at launch already owns everything before the process started, so replayed
-  // events must not reach the awaiting-user reducer (a replayed real user_echo
-  // would clear a hydrated ask that no replayed turn_end restores).
-  // `pullOnly` (also loadHistory's alone) keeps the event off every socket: it
-  // fills the ring and the manager stream, and a client pulls it through a
+  // `replayed` events must not reach the awaiting-user reducer: the transcript
+  // scan at launch already owns everything before the process started, and a
+  // replayed real user_echo would clear a hydrated ask that no replayed turn_end
+  // restores. `pullOnly` (loadHistory's alone) keeps the event off every socket:
+  // it fills the ring and the manager stream, and a client pulls it through a
   // snapshot after the live `history_replayed` that follows it (wsHub).
   _emitUi(ev: UiEvent, { replayed = false, pullOnly = false }: { replayed?: boolean; pullOnly?: boolean } = {}): void {
-    // Track the ephemeral live thinking-token count for the OPEN thinking
-    // block (the per-token thinking_tokens events are never retained — see
-    // EventLog.push). Funneled here alongside userIndex so every emit path
-    // (live, jsonl replay, direct) stays consistent: a fresh start clears any
-    // prior value, each thinking_tokens updates it in place, and closing the
-    // block (or the turn) clears it so a finished/replayed block carries no
-    // stale live count. Re-attached to a fresh subscriber's snapshot (wsHub).
+    // Track the live thinking-token count of the OPEN thinking block: the
+    // thinking_tokens events are never retained (EventLog.push). Done in this
+    // funnel so every emit path (live, jsonl replay, direct) agrees.
     if (ev.kind === 'thinking_start') {
       this._liveThinkingTokens = null;
     } else if (ev.kind === 'system' && ev.subtype === 'thinking_tokens') {
@@ -1558,14 +1509,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     // called after the emit below).
     this._quiescence.apply(ev);
     const wrapped = { ...ev };
-    // A redacted block carries no text, so once it closes its retained ring
-    // slot is the ONLY place the estimate can survive — without this, a
-    // re-subscribe rebuilds the block as a bare "thinking (redacted)". The
-    // parser emits thinking_redacted BEFORE thinking_end, so the counter is
-    // still set here. Live and re-subscribe therefore render identically.
-    // Nothing to stamp on the jsonl-replay path: the CLI never persists the
-    // counter frames, so the preceding replayed thinking_start has already
-    // cleared this to null and the field stays absent.
+    // A redacted block carries no text, so once it closes its ring slot is the
+    // only place the estimate survives for a re-subscribe. The counter is still
+    // set here because the parser emits thinking_redacted BEFORE thinking_end.
+    // jsonl replay stamps nothing: the CLI never persists the counter frames.
     if (wrapped.kind === 'thinking_redacted' && this._liveThinkingTokens != null) {
       wrapped.estimatedTokens = this._liveThinkingTokens;
     }
@@ -1575,10 +1522,9 @@ export class Instance extends EventEmitter implements InstanceLike {
       this._callUsage.stamp(wrapped);
       if (!wrapped.parentToolUseId && this.backend !== CLAUDE_BACKEND_ID) this._cacheEstimate.onCall(wrapped);
     }
-    // Every outer user_echo funnels through here (live prompt(), parser
-    // queued-prompt echoes, jsonl replay), so within a segment this counter
-    // matches the Nth-pure-user-prompt-line semantics sessionEdit.ts truncates
-    // by; across a live rotation fork/rewind translate it (_fileOrdinalFor).
+    // Every outer user_echo (live prompt(), parser queued-prompt echoes, jsonl
+    // replay) is numbered here; see `_userEchoCount` for what the number must
+    // match.
     if (isOuterUserEcho(wrapped)) {
       wrapped.userIndex = this._userEchoCount;
       this._userEchoCount += 1;
@@ -1586,15 +1532,12 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Stamps `questionAnswer` on the outer echo that answers a pending
     // AskUserQuestion card (UI-only; the CLI never sees it).
     this._questionAnswers.apply(wrapped);
-    // INVARIANT: the ring and the live feed share ONE object. Anything stamped
-    // onto `wrapped` above (userIndex, estimatedTokens, promptTokens/growthTokens, questionAnswer) must be set BEFORE this
-    // point, and neither line may take a copy. The field a copy would cost is
-    // `_seq`: push() assigns it to the object it receives (see EventLog.push),
-    // so cloning for the ring leaves the live frame with `_seq: undefined` and
-    // breaks the monotonic-`_seq` contract the `event` message relies on for
-    // idempotent merge (docs/protocol/websocket.md). A stamp placed between push() and
-    // emit() still reaches both — it is the same object — so only one placed
-    // after emit() would miss the WS frame.
+    // INVARIANT: the ring and the live feed share ONE object. Set every stamp on
+    // `wrapped` above this point, and give neither line a copy: push() assigns
+    // `_seq` to the object it receives (EventLog.push), so a clone for the ring
+    // would send the live frame with `_seq: undefined` and break the
+    // monotonic-`_seq` contract of the `event` message
+    // (docs/protocol/websocket.md).
     this.ring.push(wrapped);
     // `replayed` rides along so the manager can keep replayed history out of the
     // wake hubs (see the hub registrations in InstanceManager's constructor);
@@ -1613,13 +1556,11 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._maybeFireArmedInterrupt();
   }
 
-  // Track the model the CLI is actually running, live. `this.model` starts
-  // as the spawn-time request but the CLI can switch models interactively
-  // mid-session with no discrete event of its own — system/init (and
-  // message_start) just start reporting a different id. Canonicalize the report
-  // against THIS session's backend before comparing: on `claude`, the CLI
-  // reports a bare id while this.model carries the catalog launch tag, so a
-  // raw-string compare would false-positive on every init.
+  // Track the model the CLI is actually running: it can switch mid-session with
+  // no event of its own, just a different id on system/init and message_start.
+  // Canonicalize the report against THIS session's backend before comparing: on
+  // `claude` the CLI reports a bare id while this.model carries the catalog
+  // launch tag, so a raw compare would see a switch on every init.
   _trackModel(rawModel: unknown): void {
     if (!rawModel) return;
     const canonical = canonicalizeModel(typeof rawModel === 'string' ? rawModel : undefined, this.backend);
@@ -1661,23 +1602,17 @@ export class Instance extends EventEmitter implements InstanceLike {
       // switch without waiting for an unrelated refetch.
       this.emit('status', this.summary());
     } else {
-      // No spawn-time model at all, so this is discovery of what the CLI picked
-      // rather than a user-visible switch. Adopt silently: no model_changed event,
-      // since nothing changed from the user's view.
-      //
-      // Reachable only on a RESUME whose model couldn't be recovered — no recorded backend model,
-      // no assistant model in the jsonl yet. Every FRESH spawn settles a model
-      // before launch or refuses: both surfaces resolve a Settings → Models row, and
-      // a named backend with no model is filled from a matching row or refused
-      // BACKEND_MODEL_MISSING (docs/models.md → Capability tiers & roles).
+      // No model until now, so this is discovery of what the CLI picked, not a
+      // switch: adopt it with no model_changed event. Reachable only on a RESUME
+      // whose model couldn't be recovered (no recorded backend model, no
+      // assistant model in the jsonl yet); every FRESH spawn settles a model or
+      // refuses (docs/models.md → Capability tiers & roles).
       this.model = canonical;
       this._refreshModelCapabilities();
       this._recordBackend().catch(() => {});
-      // But DO push the summary, like the sibling branch. This is the first
-      // moment the server knows the model — and therefore its capacity — for a
-      // session launched with no `--model`. Without the
-      // emit the client holds `contextWindowTokens: null` until some unrelated
-      // refetch, so the ctx chip reads `ctx —` for the whole first turn.
+      // Push the summary here too: this is the first moment the server knows the
+      // capacity of a session launched with no `--model`, and without the emit
+      // the ctx chip can read `ctx —` for the whole first turn.
       this.emit('status', this.summary());
     }
   }
@@ -1697,11 +1632,10 @@ export class Instance extends EventEmitter implements InstanceLike {
     this._emitUi({ kind: 'system', subtype: 'model_changed', data: { from, to } });
   }
 
-  // The ONE way the context reading is cleared: a known-wrong number is worse
-  // than none, so each event that invalidates what the latch measured drops it
-  // and the readout stays unknown until the next usage-bearing message_start /
-  // context_usage. The header chip keeps its client-side reading across a
-  // compaction or rotation until the next message_start.
+  // The ONE way the context reading is cleared, on any event that invalidates
+  // what it measured: a known-wrong number is worse than none. The header chip
+  // keeps its client-side reading across a compaction or rotation until the next
+  // message_start.
   _dropContextReading(): void {
     this._lastContextUsage = null;
     this._callUsage.reset();
@@ -1732,36 +1666,31 @@ export class Instance extends EventEmitter implements InstanceLike {
   }
 
   async loadHistory(backingId: string): Promise<void> {
-    // One-shot, set by pruneSession() and a restart model switch: the jsonl's
-    // newest assistant `usage` measures a context that no longer applies (the
-    // PRE-prune size; the old model's reading against the new model's window),
-    // so seeding it would show a known-wrong number until the first live turn
-    // re-measures — fall back to `ctx —`. Same reasoning as the
-    // `_lastContextUsage = null` in _wipeForResume. Consumed FIRST, so no early
-    // return below can leave it set for a later, unrelated replay.
+    // One-shot, set by pruneSession() and a restart model switch, after which the
+    // jsonl's newest assistant `usage` measures a context that no longer applies
+    // (the PRE-prune size; the old model's reading against the new window).
+    // Consumed FIRST, so no early return below can leave it set for a later,
+    // unrelated replay.
     const skipUsageSeed = this._skipUsageSeed;
     this._skipUsageSeed = false;
     const result = await loadPersistedTranscript({
       place: this.transcriptPlace, sessionId: backingId, seqHint: this.ring.nextSeq,
     });
     if (!result) {
-      // ENOENT: the transcript this segment named is gone (Claude prunes its own
-      // ~/.claude/projects after ~30 days). Drop it from the chain so it stops
-      // pointing at a missing file. This is the ONE opportunistic self-prune,
-      // and it is here because this path is async, off the hot read path, and
-      // already holds the cwd — reads themselves stay write-free
-      // (findSessionLocation tolerates the gap instead). `unlessLast`: a session
-      // killed before its first turn has no transcript yet, and dropping its
-      // only segment would delete the record and every fact on it.
+      // ENOENT: this segment's transcript is gone (Claude prunes its own
+      // ~/.claude/projects after ~30 days), so drop it from the chain. This is
+      // the ONE opportunistic self-prune, on an async path, because reads stay
+      // write-free (findSessionLocation tolerates the gap). `unlessLast`: a
+      // session killed before its first turn has no transcript yet, and dropping
+      // its only segment would delete the record and every fact on it.
       this._kickLineageWrite(() => dropSegment(backingId, { unlessLast: true }));
       return; // silent no-op for the replay itself
     }
-    // The bulk replay is pull-only exactly when a live `history_replayed`
-    // follows it in this same synchronous run: that marker is the subscribed
-    // client's cue to re-subscribe and take the history as a snapshot tail plus
-    // lineage paging, the way a reload does, instead of one frame per event. A
-    // file of spliced model-switch dividers alone (replayedCount 0) gets no
-    // marker, so it streams.
+    // The replay is pull-only exactly when a live `history_replayed` follows it
+    // in this same synchronous run: that marker is the subscribed client's cue to
+    // re-subscribe for a snapshot tail plus lineage paging, instead of taking one
+    // frame per event. A file of only spliced model-switch dividers
+    // (replayedCount 0) gets no marker, so it streams.
     const pullOnly = result.replayedCount > 0;
     for (const line of result.lines) {
       for (const ev of line.events) this._emitUi(ev, { replayed: true, pullOnly });
@@ -1806,20 +1735,16 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
   }
 
-  // Bind this session's redirection policy. Called by the manager right after
-  // construction, BEFORE launch(): spawn() reads `_redirect` to decide whether
-  // the injected settings hook Read and the other file tools, keep the
-  // PostToolUse seam and remove Glob/Grep, and a session launched without that
-  // surface would answer file tools from cc's own disk.
+  // Bind this session's redirection policy, right after construction and BEFORE
+  // launch(): spawn() reads `_redirect` to decide the injected hook surface, and
+  // a session launched without the redirected one would answer file tools from
+  // cc's own disk.
   attachRedirect(redirect: SessionRedirect, placement: RedirectPlacement): void {
     this._redirect = redirect;
     this._redirectPlacement = placement;
   }
 
-  // Same contract as attachRedirect: called by the manager right after
-  // construction, BEFORE launch(). launch() runs the preflight and the mount
-  // handshake around spawn(), and spawn() hands the session's wrap to the
-  // launcher.
+  // Same contract as attachRedirect: BEFORE launch().
   attachFuse(fuse: FuseSession): void {
     this._fuse = fuse;
   }
@@ -1879,21 +1804,17 @@ export class Instance extends EventEmitter implements InstanceLike {
         console.warn(`instances: convention skills for session ${this.id} (${this.cwd}) unavailable — launching without them: ${(e as Error).message}`);
       }
     }
-    // BUILD OR REFRESH THIS REMOTE'S CLI CONFIG DIRECTORY before the process
-    // starts. Here rather than in spawn() for the same reason as the line
-    // above: it is I/O, spawn() is synchronous, and every relaunch entry point
-    // funnels through launch(). Re-run per launch deliberately — the CLI grows
-    // new top-level entries across versions, and a farm built once at
-    // registration would silently stop sharing whatever appeared afterwards.
+    // BUILD OR REFRESH THIS REMOTE'S CLI CONFIG DIRECTORY, here and not in
+    // spawn() for the same reasons as above. Re-run per launch deliberately: the
+    // CLI grows new top-level entries across versions, and a farm built once
+    // would silently stop sharing whatever appeared afterwards.
     if (this.transcriptPlace.system !== LOCAL_SYSTEM_ID) {
       await ensureRemoteConfigDir(this.transcriptPlace);
     }
-    // A RE-ADVERTISEMENT IS SESSION-FATAL, and reported by name. `launch()` is
-    // the only path every relaunch funnels through — rewind, respawn, resume
-    // after a restart — so it is where a provider that changed its mirror root
-    // or its excludes under a live session gets caught. Refusing is the whole
-    // response: retargeting would mean rebuilding a local image at the new
-    // geometry, and there is no local image.
+    // A RE-ADVERTISEMENT IS SESSION-FATAL, and reported by name: a provider that
+    // changed its mirror root or excludes under a live session is caught here, on
+    // every relaunch. There is no local image to rebuild at the new geometry, so
+    // refusing is the whole response.
     const placement = this._redirectPlacement;
     const pinned = this._mirrorScope;
     if (placement && pinned) {
@@ -1913,23 +1834,16 @@ export class Instance extends EventEmitter implements InstanceLike {
       }
     }
 
-    // IS THE BOX STILL THERE — asked NOW, not from a cache. `systemById` refuses a
-    // provider that will not come up and a remote it does not serve, but `connect()`, `assertRemoteKnown()` and
-    // `mirror()` all memoise on the handshake OBJECT, so a container that
-    // stopped after that generation began is invisible until first use. For a
-    // union spawn "first use" is inside the worker's own chroot, where every
-    // project path answers -EIO and there is nothing to say why.
-    //
+    // IS THE BOX STILL THERE — asked live (why: _assertRemoteMountable), and
     // BEFORE `assertFuseAvailable` and therefore before `prepare()`: nothing is
     // created for a session that is about to be refused.
     if (this._fuse && placement) {
       await this._assertRemoteMountable(placement, pinned?.mirrorRoot ?? placement.systemPath);
     }
 
-    // The FUSE preflight is the LAST thing before spawn and the first thing
-    // that can refuse: a host that cannot mount must refuse the spawn by name,
-    // and only a check on this side of spawn() reaches the
-    // caller as an HTTP/MCP error rather than as a dead subprocess.
+    // The FUSE preflight: a host that cannot mount must refuse the spawn by name,
+    // and only a check on this side of spawn() reaches the caller as an HTTP/MCP
+    // error rather than as a dead subprocess.
     if (this._fuse) {
       await assertFuseAvailable({ ...realProbes, ensureBinary: ensureUnionBinary });
       this._fuse.unionBinary = await ensureUnionBinary();
@@ -1941,12 +1855,10 @@ export class Instance extends EventEmitter implements InstanceLike {
       throw refused;
     }
     // THE one place every launch is announced: a fresh spawn as `start`, every
-    // non-fresh launch as `resume` (a fork's resume of its new transcript
-    // is the forked session's `start`). It sits AFTER every refusal site above,
-    // so a refused launch is never announced, and BEFORE this launch's first
-    // `status` emission — the hydrate below can emit one. `sessionId` is already
-    // the public id here: minted above, pinned by the manager before launch()
-    // on a resume, or kept by a relaunch.
+    // non-fresh launch as `resume` (a fork's resume of its new transcript is the
+    // forked session's `start`). It sits AFTER every refusal site above, so a
+    // refused launch is never announced, and BEFORE this launch's first `status`
+    // emission — the hydrate below can emit one.
     if (typeof this.sessionId === 'string' && this.sessionId) {
       this._sessionOpen = true;
       this._exitActor = null;
@@ -1993,10 +1905,6 @@ export class Instance extends EventEmitter implements InstanceLike {
       { statusCode: 502, code: 'FUSE_REMOTE_UNREACHABLE', systemRefusal: true },
     );
 
-    // ONE `lstat` of the mirror root, and it is the transport's own first act —
-    // the mount is about to make it anyway — so it is also the liveness check
-    // (`probeMirrorRoot`). Its FAILURE is a liveness fault; its ANSWERING
-    // "nothing here" is a configuration one, which is why the two part here.
     let st;
     try { st = await probeMirrorRoot(placement.system, `project '${placement.project}'`, mirrorRoot); }
     catch (e) { throw unreachable(e instanceof Error ? e.message : String(e)); }
@@ -2010,23 +1918,20 @@ export class Instance extends EventEmitter implements InstanceLike {
     }
   }
 
-  // The bootstrap's handshake. Absence past the deadline is fatal to the
-  // launch, and the two shapes get different messages because they have
-  // different repairs: a LIVE process that never wrote mount.json is a mount
-  // that did not come up, while a dead one has already put the bootstrap's own
-  // named refusal on stderr (captured as `system/stderr` events).
+  // The bootstrap's handshake. The two failure messages differ because the
+  // repairs do: a LIVE process that never wrote mount.json is a mount that did
+  // not come up, while a dead one has already put the bootstrap's own named
+  // refusal on stderr.
   async _awaitFuseMount(): Promise<void> {
     const fuse = this._fuse;
     if (!fuse) return;
     const rec = await fuse.awaitHandshake(() => this.proc !== null);
     if (rec) return;
     const stderr = this._stderr.trim();
-    // WHAT THE DAEMON REFUSED, READ BEFORE TEARDOWN — which deletes the run
-    // directory and the event log with it. A spawn that dies of a missing pin
-    // carries stderr alone, and stderr says "cannot open shared object file"
-    // without naming which list to add the object to; the event log names the
-    // refused paths and the array. Best-effort: a failed read must not replace the mount
-    // failure with a read failure.
+    // WHAT THE DAEMON REFUSED, READ BEFORE TEARDOWN, which deletes the run
+    // directory and the event log with it. For a missing pin, stderr says only
+    // "cannot open shared object file"; the event log names the refused paths and
+    // the array.
     let events = '';
     try {
       // `latin1`, because the event log is a BYTE file — see parsePolicyEvents.
@@ -2042,41 +1947,35 @@ export class Instance extends EventEmitter implements InstanceLike {
       { code: 'FUSE_MOUNT_FAILED' });
   }
 
-  // Await every durable lineage write kicked so far, and RETHROW the latest
-  // failure since the last flush. A rejection means a rotation is live in memory
-  // but absent from disk: after a crash the public id would resolve to the
-  // PRE-rotation transcript and orphan the tail. The caller decides what to do
-  // about that — this must never swallow it. The error is cleared on read so a
-  // later rotation on this instance is not blamed for an older failure.
+  // Await the durable lineage writes kicked so far, and RETHROW the latest
+  // failure since the last flush; never swallow it here. A rejection means a
+  // rotation is live in memory but absent from disk: after a crash the public id
+  // would resolve to the PRE-rotation transcript and orphan the tail.
   async flushLineage(): Promise<void> {
     await this._lineageWrite;
     const err = this._lineageError;
     if (err) { this._lineageError = null; throw err; }
   }
 
-  // Kick a durable lineage write onto the serialised chain. The `.catch` is
-  // attached synchronously (so a failure can never surface as an unhandled
-  // rejection) and REMEMBERS rather than swallows — flushLineage() rethrows it.
-  // Remembering also keeps the chain usable: a failed write does not wedge every
-  // subsequent rotation on this instance behind a permanently rejected promise.
+  // Kick a durable lineage write onto the serialised chain. The synchronous
+  // `.catch` REMEMBERS a failure for flushLineage() to rethrow, and keeps one
+  // failed write from wedging every later one behind a rejected promise.
   _kickLineageWrite(write: () => Promise<void>): void {
     this._lineageWrite = this._lineageWrite.then(write).catch((err: unknown) => {
       this._lineageError = err instanceof Error ? err : new Error(String(err));
     });
-    // Register the WHOLE chain with the lineage store's read barrier, so a read
-    // issued from here on waits for this write instead of serving the
-    // pre-rotation row (src/sessionLineage.ts → trackLineageWrite). Registering
-    // the chain rather than `write` alone is what makes one line cover both
-    // kicked writers, and tracking it module-side is what keeps it holding after
-    // this instance leaves `byId` — the spontaneous-exit variant, where no
-    // `remove()` ever ran and the resume's live-guard is already false.
+    // Register the WHOLE chain, not `write` alone, with the lineage store's read
+    // barrier, so a read issued from here on waits for every kicked writer
+    // instead of serving the pre-rotation row (src/sessionLineage.ts →
+    // trackLineageWrite). The barrier is module-side, so it still holds after a
+    // spontaneous exit drops this instance from `byId`, where the resume's
+    // live-guard is already false.
     trackLineageWrite(this._lineageWrite);
   }
 
-  // Re-kick the CURRENT rotation's durable write. Called by
-  // SessionRenewController when the first flush failed: `recordRotation` and
-  // `retireSegment` are both idempotent (src/sessionLineage.ts), so a re-kick
-  // either lands what is missing or no-ops on what was already written.
+  // Re-kick the CURRENT rotation's durable write after a failed flush. Safe
+  // because `recordRotation` and `retireSegment` are both idempotent
+  // (src/sessionLineage.ts).
   retryRotationWrite(): void {
     const publicId = this.sessionId;
     const backingId = this.backingSessionId;
