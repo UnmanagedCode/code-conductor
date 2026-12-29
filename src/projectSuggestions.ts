@@ -63,7 +63,7 @@ export interface AdoptSuggestions {
   candidates: AdoptCandidate[];
 }
 
-// The charset `NAME_RE` admits in src/projects.ts.
+// Every character `NAME_RE` (src/projectRecord.ts) does not admit.
 const ILLEGAL_IN_NAME = /[^a-zA-Z0-9._-]/g;
 
 // A directory basename turned into a project name the server will accept, or

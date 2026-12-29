@@ -73,7 +73,9 @@ export interface ResolvedProjectDir {
 // (`~/.claude/projects/<encoded-cwd>/`) from `getcwd()`, always the realpath, so
 // encodeCwd() must be fed the same string or every resume looks in the wrong
 // directory. Claude Code's `CLAUDE.md` upward walk follows the realpath too, and
-// neither has an env lever.
+// neither has an env lever. Not every LOCAL `path` is a realpath, though: the
+// other creation paths store one under projectsRoot(), in that function's
+// spelling, which POSIX does not resolve.
 //
 // A malformed record THROWS (500, never 404): see readProjectRecord.
 export async function resolveProjectDir(name: string): Promise<ResolvedProjectDir | null> {
@@ -188,11 +190,10 @@ export async function findSelfProject(selfDir: string = SELF_PROJECT_DIR): Promi
   let selfReal: string;
   try { selfReal = await fs.realpath(selfDir); } catch { return null; }
   for (const p of await listProjects()) {
-    // A row the resolver refuses carries no path (the listing keeps it visible
-    // with an empty one), so there is nothing to compare and nothing to ask a
-    // system about — probing it would send a relative path across the wire.
-    // Skipped explicitly rather than left to the catch below, which exists for a
-    // vanished target, not for a row that was never resolvable.
+    // A row the resolver refuses has no system to ask: its record cannot be read
+    // (its path is then empty too), or its system does not resolve. Skipped
+    // explicitly rather than left to the catch below, which exists for a vanished
+    // target, not for a row that did not resolve.
     const { system } = await tryResolveProject(p.name);
     if (!system || !p.path) continue;
     let real: string;

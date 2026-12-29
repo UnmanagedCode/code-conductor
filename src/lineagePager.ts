@@ -6,8 +6,11 @@
 // too. No cut, anchor, correlation, snap or stitch logic lives here; a change to
 // how one segment pages belongs there, where MCP sees it too.
 //
-// The cursor spaces, the progress rule and the marker placement:
-// docs/protocol/rest-instances.md → Lineage scrollback.
+// The client keeps paging only while a page's `segment` is unchanged with a
+// lower `nextBefore`, or is one it has not visited; otherwise scroll-back ends
+// silently. So within a source the cursor must strictly decrease, and the walk
+// may only move to a strictly older source. The cursor spaces and the marker
+// placement: docs/protocol/rest-instances.md → Lineage scrollback.
 
 import {
   pageInstanceEvents, loadStampedTranscript, pageStampedTranscript, segmentOfSeq, insertRingSeamDividers,

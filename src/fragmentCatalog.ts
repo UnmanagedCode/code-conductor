@@ -170,7 +170,7 @@ export interface CatalogEntry {
 // degraded catalog cannot tell "gone" from "temporarily unreachable". A
 // vanished fragment/scaffold file does not degrade it; that file just
 // contributes nothing. The causes are at `getCatalog` and at `conventions()` in
-// src/plugins/contributions.ts.
+// src/plugins/contributions.ts, which also says when a degrade clears.
 export type CatalogList = CatalogEntry[] & { degraded?: boolean };
 
 interface FragmentCatalogConfig {
