@@ -247,7 +247,7 @@ describe('the transcript-directory collision guard', () => {
       { project: 'held', worktree: null, system: 'local', cwd: '/srv/a.b', samePath: false });
     assert.match(encoded, /collapses/);
     assert.match(encoded, /stay separate/);
-    assert.match(encoded, /'_' and '\.' both become '-'/);
+    assert.match(encoded, /every character except an ASCII letter, a digit or '-' becomes '-'/);
   });
 
   // T9 PINS: the holder's SYSTEM is named when it differs, and not when it does
