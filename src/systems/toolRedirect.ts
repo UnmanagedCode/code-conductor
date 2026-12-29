@@ -52,14 +52,12 @@ import type { Fault } from './fuse/control.ts';
 import type { UiEvent } from '../../shared/uiEvent.ts';
 import { errMsg, shQuote } from '../../shared/basics.ts';
 
-// A System cc can run one command on, typed structurally rather than by class
-// name so that a test can drive this with a fake host.
+// A System cc can run one command on, typed structurally so that a test can
+// drive this with a fake host.
 //
-// THE PROBE IS `execOneShot`: it is declared on ProviderSystem and NOT on the
-// base `System` interface, so LocalSystem is refused while every
-// provider-backed system is accepted. Probing `exec`, which `System` does have,
-// would make every local project look redirectable. src/instances.ts reads this
-// to refuse 501 WORKER_SESSIONS_NEED_A_SHELL.
+// THE PROBE IS `execOneShot`, which ProviderSystem declares and the base
+// `System` interface does not, so LocalSystem is refused. Probing `exec`, which
+// `System` does have, would make every local project look redirectable.
 export type RedirectableSystem = System & ShellHost;
 
 export function isRedirectable(sys: System): sys is RedirectableSystem {
@@ -84,31 +82,27 @@ export interface ForwardedResult {
 }
 
 // Where a forwarded command's output goes AS IT ARRIVES, so the worker sees a
-// long command's output while it is still running. The route turns each call
-// into a frame on the open HTTP response, which the forwarder replays.
+// long command's output while it is still running.
 //
 // The calls are separate because the forwarder writes stdout and stderr to
-// different file descriptors, and because the notice has to be separable from
-// the command's own stderr.
+// different file descriptors, and the notice has to stay separable from the
+// command's own stderr.
 export interface ForwardSink {
   notice(text: string): void;
   out(text: string): void;
   err(text: string): void;
 }
 
-// The tools whose file_path this module owns. NotebookEdit carries its path
-// under a different key, which is the only reason the map is not a set.
+// The tools whose path argument this module owns, each with the key holding it.
 //
-// EXPORTED so a test can enumerate it rather than transcribe it: the refusals
-// below have to cover every entry, and a fifth tool added here must fail that
-// test instead of quietly escaping the boundary.
+// EXPORTED so a test can enumerate it rather than transcribe it: a tool added
+// here must be covered by the refusals or fail that test.
 export const FILE_TOOLS: Record<string, string> = {
   Read: 'file_path', Write: 'file_path', Edit: 'file_path', NotebookEdit: 'notebook_path',
 };
 
-// REFUSED BY NAME even though `permissions.deny` (src/settings.ts) already asks
-// the CLI to remove them, because the CLI's tool profile is undocumented
-// surface.
+// REFUSED BY NAME as well as by `permissions.deny`, for the reason given at
+// REDIRECT_DENIED_TOOLS (src/settings.ts).
 //
 // A marked CLI's `Grep` spawns an UNMARKED `rg`, which the union routes as a
 // stranger, so it would search the wrong side and return silently wrong results
@@ -117,15 +111,12 @@ export const FILE_TOOLS: Record<string, string> = {
 // ancestry cut separates them.
 const UNREDIRECTABLE_TOOLS = new Set(['Glob', 'Grep']);
 
-// THE OUTPUT FENCE for one redirected command, and the reason the redirected
-// Bash cannot be the one `exec` path with no bound.
-//
-// cc accumulates a framed command's bytes in its own heap while the command
-// runs, so `head -c 40M /dev/zero | base64` — a plausible accident, not an
-// attack — was measured taking cc's server heap from 29MB to 822MB and would
-// take EVERY session on the host with it. A fence turns that into one command's
-// named failure. 8 MiB is far above any output a model can usefully read and
-// far below what threatens the process.
+// THE OUTPUT FENCE for one redirected command. cc accumulates a framed
+// command's bytes in its own heap while the command runs, at many times their
+// size, so without a bound one runaway command takes down the orchestrator and
+// EVERY session on it (measured: docs/components/systems.md → "Output fence").
+// The value is far above any output a model can usefully read and far below
+// what threatens the process.
 const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 // What ends a path token in a shell command, for #guardBash.
@@ -169,14 +160,12 @@ export interface SessionRedirectOptions {
   // above.
   invalidateKnowledge?: (why?: string) => void;
   // H: re-learn what the union serves on `p`'s ancestor chain before a file
-  // tool touches it (`ControlServer.revalidate`). Awaited for at most
-  // REVALIDATE_TIMEOUT_MS; past that, or on a failure, the tool is allowed and
-  // `invalidateKnowledge` stales everything instead. Optional for the same
-  // reason as the pair above.
+  // tool touches it (`ControlServer.revalidate`). The wait is bounded
+  // (`#awaitRevalidate`). Optional for the same reason as the pair above.
   revalidate?: (p: string) => Promise<void>;
   // THE CLI'S OWN OUTPUT FILES, written on cc's host while Bash runs on the
-  // system. Required, not optional: every production redirect has both, and an
-  // optional pair would let a construction site skip the guard silently.
+  // system. Required: an optional pair would let a construction site skip the
+  // guard silently.
   //
   // THIS session's tmp root — the CLI's CLAUDE_CODE_TMPDIR, where a backgrounded
   // or timed-out Bash command's `.output` lands.
@@ -212,10 +201,8 @@ export class SessionRedirect {
   readonly #sessionTmpDir: string;
   readonly #ownToolResultDirs: () => readonly string[];
 
-  // ONE for the whole session, built on first use. It holds configuration only —
-  // the project root, the fence, the ceiling — because no command's state
-  // reaches any later command, so there is nothing left for a per-agent one to
-  // keep apart.
+  // ONE for the whole session, built on first use. It holds configuration only,
+  // as no command's state reaches any later command.
   #shell: ProviderShell | null = null;
 
   // WHAT `close()` PULLS. There is no shell process, so this is aborted to stop
@@ -262,10 +249,9 @@ export class SessionRedirect {
       };
     }
     if (toolName === 'Bash') return this.#guardBash(toolInput) ?? this.#redirectBash(toolInput);
-    // ONE BRANCH, and no pull, no push, no path map and no mirror probe behind
-    // it. A file has ONE spelling whichever tool names it, so the only question
-    // left is whether the union serves that path to this session — which the
-    // tier table answers, in memory.
+    // A file has ONE spelling whichever tool names it, so the only question left
+    // is whether the union serves that path to this session, which the tier
+    // table answers in memory.
     const key = FILE_TOOLS[toolName];
     if (key !== undefined) {
       // H STARTS FIRST, so its one round trip runs while the in-memory checks
@@ -308,14 +294,11 @@ export class SessionRedirect {
 
   #classifyFile(toolName: string, key: string, toolInput: Record<string, unknown>): RedirectDecision {
     const p = toolInput[key];
-    // REFUSED, not passed through. The CLI was measured resolving every file
-    // path to an absolute one before the hook fires, so this is unreachable
-    // today — but a relative path cannot be classified at all: the tier table is
-    // a longest-prefix rule over ABSOLUTE paths, so a relative one would match
-    // nothing and be refused as "outside the mirror root", which is a sentence
-    // about the wrong thing. cc does not get to guess which machine a relative
-    // path means, and the invariant should not rest on an undocumented CLI
-    // behaviour staying put.
+    // REFUSED, not passed through, although the CLI was measured resolving every
+    // file path to an absolute one before the hook fires: that is undocumented
+    // behaviour, and a relative path cannot be classified. The tier table is a
+    // longest-prefix rule over ABSOLUTE paths, so it would refuse one as
+    // "outside the mirror root", which is a sentence about the wrong thing.
     if (typeof p !== 'string' || !path.isAbsolute(p)) {
       return {
         decision: 'deny',
@@ -328,11 +311,11 @@ export class SessionRedirect {
       exclude: this.#exclude, mirrorRoot: this.#mirrorRoot,
       systemId: this.systemId, systemPath: this.systemPath,
     }, p);
-    // THE ONE ALLOW THE TABLE CANNOT DECLARE: Read of this session's own spilled
-    // tool results, which the CLI cites in the result and which sit under the
-    // config dir's localRoot deny. The table is built at create, before the
-    // backing id that names the dir exists. Read only — the CLI owns the files,
-    // and the dir sits inside the config dir that holds the credentials.
+    // THE ONE ALLOW THE TABLE CANNOT DECLARE, as it is built at create, before
+    // the backing id that names the dir exists: Read of this session's own spilled
+    // tool results, which the CLI cites and which sit under the config dir's
+    // localRoot deny. Read only: the CLI owns the files, and the config dir
+    // holds the credentials.
     //
     // It overrides a `host-pinned` deny and nothing else, so the tier gate still
     // runs first. `withinPosix` normalises `..`, so a traversal out of an own
@@ -345,12 +328,11 @@ export class SessionRedirect {
     // THE FAULT SURFACE IS SECOND, AND THAT ORDERING IS A RULING, NOT A STYLE
     // CHOICE. The tier gate is the owner's most important property; a surface
     // consulted ahead of it is a bypass route by construction, whatever it
-    // returns today. It costs nothing here: a fault only exists for a path
-    // written through the union, which is project tier, which the gate allows.
+    // returns today. It costs nothing here: a fault only exists for a
+    // project-tier path, which the gate allows.
     //
-    // NOTE THE RETURN TYPE. These denials carry no `class`, because
-    // `ToolDenyClass` stays FOUR — this local shape absorbs them, and a reader
-    // counting the tier wordings still counts four.
+    // `ToolDenyClass` is deliberately not widened for these denials:
+    // `RedirectDecision` carries no `class`.
     const fault = this.#faultAt?.(p);
     if (fault && refusesTool(fault, toolName)) {
       return { decision: 'deny', reason: refusalFor(fault, p, this.systemId) };
@@ -401,10 +383,8 @@ export class SessionRedirect {
   #redirectBash(toolInput: Record<string, unknown>): RedirectDecision {
     const command = typeof toolInput.command === 'string' ? toolInput.command : '';
     if (!command) return { decision: 'allow' };
-    // THE TOOL'S OWN `timeout` IS NOT FORWARDED. At that timeout the CLI
-    // DETACHES the forwarder rather than killing it (measured at CLI 2.1.258),
-    // and the command keeps running until cc's ceiling; see `ShellRunOptions`
-    // in src/systems/providerShell.ts.
+    // THE TOOL'S OWN `timeout` IS NOT FORWARDED; see `ShellRunOptions` in
+    // src/systems/providerShell.ts.
     const argv = [
       shQuote(process.execPath), shQuote(FORWARDER),
       '--url', shQuote(this.#forwarderUrl),
@@ -417,25 +397,18 @@ export class SessionRedirect {
 
   // ── PostToolUse ────────────────────────────────────────────────────
 
-  // Returns the note to attach to the tool result, or null. It reports a
-  // reconcile that failed AFTER the tool already returned success: a tool
-  // result cannot be substituted, only annotated, and `additionalContext`
-  // (src/hookBroker.ts) is what puts the failure in front of the worker rather
-  // than in a log.
-  //
-  // `Read` is deliberately outside REDIRECT_POST_TOOL_MATCHER
-  // (src/settings.ts): a read-only open pushes nothing.
+  // Returns the note to attach to the tool result, or null. It is how a
+  // reconcile that failed AFTER the tool already returned success reaches the
+  // worker (`REDIRECT_POST_TOOL_MATCHER`, src/settings.ts).
   async postToolUse(toolName: string, toolInput: Record<string, unknown>, _toolResponse: unknown): Promise<string | null> {
     const key = FILE_TOOLS[toolName];
     if (key === undefined) return null;
     const p = toolInput[key];
     if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
-    // THE AWAIT IS THE CRITERION. The push is issued from the daemon's `flush`
-    // and answered to `close(2)`, so by the time a tool returns the outcome is
-    // usually known — but a `release` backstop, or a frame still queued behind
-    // another for the same path, can land after it. `settle` awaits the path's
-    // in-flight entry so the note below reports a settled state rather than a
-    // racing one.
+    // THE AWAIT IS REQUIRED. A push is usually answered to `close(2)` before the
+    // tool returns, but a `release` backstop, or a frame queued behind another
+    // for the same path, can land after it. `settle` awaits the path's in-flight
+    // entry so the note below reports a settled state.
     await this.#settle?.(p);
     const fault = this.#faultAt?.(p);
     return fault ? refusalFor(fault, p, this.systemId) : null;
@@ -541,10 +514,8 @@ export class SessionRedirect {
   // ── Lifecycle ──────────────────────────────────────────────────────
 
   // Stop everything this session has running ON THE SYSTEM, not merely abandon
-  // it, and drop the shell. Called on instance exit, kill AND on a
-  // rewind/respawn — see #abort above for why the controller is replaced rather
-  // than left aborted. Idempotent: a second call aborts a controller with
-  // nothing attached to it.
+  // it, and drop the shell. NOT terminal: a rewind/respawn calls it too (see
+  // #abort). Idempotent.
   async close(): Promise<void> {
     this.#abort.abort();
     this.#abort = new AbortController();
