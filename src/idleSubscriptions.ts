@@ -51,8 +51,8 @@
 // A background program is no session: its run id stands as the target, it is
 // never armed and has no heartbeat (its time limit bounds it), and its registry
 // (BackgroundRuns.owes, src/codeMode/backgroundRuns.ts) is what says its caller
-// is waiting. Its wake carries the only copy of the result, so it is held where a
-// worker's would be dropped, or lost in a turn about to end (_runWakeWaits).
+// is waiting. Its wake carries the only copy of the result, so it is held in cases
+// where a worker's is not (_runWakeWaits).
 //
 // Cross-instance lookups and event emission go through the owning
 // InstanceManager passed in at construction.
