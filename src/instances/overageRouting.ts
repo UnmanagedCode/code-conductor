@@ -47,7 +47,7 @@ export function _armResumeNow(this: InstanceManager, inst: Instance, resetsAt: n
 }
 
 // Force-reevaluate every parked overage auto-resume session against the CURRENT
-// threshold — called after Settings → Models Apply raises/disables the threshold so
+// threshold — called after Settings → Account Apply raises/disables the threshold so
 // a session parked under the OLD bar doesn't wait out its full deadline (which can
 // be hours away, armed at window-reset). Reuses fireNow's usage-verified resolve
 // unchanged; a session still over the new bar just reschedules, exactly like a
@@ -221,11 +221,9 @@ export function _routeOverageStop(this: InstanceManager, { resume, resetsAt }: {
     // conductor's re-drive land mid-turn on a worker that just self-resumed.
     const unarmed = protectedWorkers.has(inst.id);
     this._directOverageStop(inst, { resume, resetsAt, armResume: resume && !unarmed });
-    // ASSIGNED, never latched: a later trip can find this worker un-protected
-    // (its conductor gone, or idle with no wake armed), and a stale `true` then refuses
-    // every send to an ordinary session that `Stop & resume` says should queue.
-    // Worse, a later trip can ARM it, leaving the refusal contradicting a resume
-    // timer that demonstrably will fire.
+    // ASSIGNED, never latched: a stale `true` would refuse every send to an
+    // ordinary session that `Stop & resume` says should queue. No `true` reaches a
+    // later trip, because `_clearOverage` resets it on every instance.
     inst._overageStoppedUnarmed = unarmed;
     if (!unarmed) continue;
     // Its conductor is marked too: severForOverageStop only reports a severed
@@ -368,8 +366,9 @@ export function _guardOverageTurnStart(this: InstanceManager, inst: Instance): v
 }
 
 // Arm the global clear: release `_overageActive` when the rate-limit window
-// resets, so a later overage can trip again. Skips when resetsAt is
-// missing/past (the flag then clears only on manual resume).
+// resets, so a later overage can trip again. A null resetsAt reads as epoch 0,
+// so it, like one already past by more than the buffer, fires the timer at once;
+// the release still waits for parked sessions.
 // ORCH_OVERAGE_RESUME_BUFFER_MS doubles as the test seam (shared with the
 // resume controller) so tests don't sleep out the wall clock.
 export function _armOverageClear(this: InstanceManager, resetsAt: number | null): void {
@@ -408,8 +407,7 @@ export function _maybeReleaseOverageLock(this: InstanceManager): void {
 }
 
 // Release the global overage one-shot and re-enable per-instance trip
-// detection. Called by the clear timer (window reset) and on manual resume of
-// an overage-stopped session.
+// detection.
 export function _clearOverage(this: InstanceManager): void {
   if (this._overageClearTimer) { clearTimeout(this._overageClearTimer); this._overageClearTimer = null; }
   this._overageActive = false;

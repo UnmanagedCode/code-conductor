@@ -203,9 +203,10 @@ export function captureResumeFacts(instances: InstanceManagerLike): ResumeFacts 
   }
   // "Resumable work" separates sessions that need a continue notice from idle
   // ones with nothing pending (resurrected silently): mid-turn, or idle but
-  // waiting on a wake. isIdleCaller is wider than "its worker is mid-turn": it
-  // also counts a wake still armed on an idle target after a deferred turn_end or
-  // a dropped idle-drain settle, and the held and undelivered wakes
+  // waiting on a wake, such as a conductor that ended its turn to wait on a
+  // worker. isIdleCaller is wider than "its worker is mid-turn": it also counts a
+  // wake still armed on an idle target after a deferred turn_end or a dropped
+  // idle-drain settle, and the held and undelivered wakes
   // IdleSubscriptionHub.isCaller lists. A stop widens this for top-level sessions
   // whose background work it kills — in buildResumeEntries, since an aborted
   // restart kills none.
@@ -243,8 +244,9 @@ export async function drainToIdle({ instances, log = console, graceMs = RESUME_D
     if (stopped.has(inst) && stopped.get(inst) === inst._turnStarts) return;
     stopped.set(inst, inst._turnStarts);
     facts.busy.add(inst.id);
-    // BOUNDED: nothing here is watching the arm, so an undischargeable one must
-    // escalate on its own rather than hold the drain to its limit.
+    // BOUNDED, so a stop still unfired at the deadline is forced: the grace loop
+    // below does not retry a forced interrupt that timed out, and the deadline
+    // may be set shorter than the grace.
     inst.interrupt({ deadlineMs: softInterruptDeadlineMs() })
       .catch((e: unknown) => log.warn?.('resume-restart: interrupt failed', errMsg(e)));
   };
@@ -394,8 +396,7 @@ export function finishDrain(
   catch (e) { log.warn?.('resume-restart: shutdownForResumeSync error', errMsg(e)); }
 
   // (6) Drop the record only now. A crash anywhere before this leaves both
-  // files: the boot restores from the manifest, and the orphan reap — which
-  // reads only the record — still terminates any CLI the stop left running.
+  // files: the boot restores from the manifest.
   clearRunningRecord();
 
   return entries;
