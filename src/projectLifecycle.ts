@@ -754,9 +754,11 @@ async function adoptProjectSteps(
       }
       // The transcript-key guard, made here because this path cannot go through
       // `registerProject`: the name is held by the record being repointed. The
-      // duplicate-target loop above compares paths only, and `encodeCwd` folds `/`
-      // and `-` alike, so two projects could interleave sessions in one CLI
-      // transcript directory. Pass BOTH system and remoteId: without the target the
+      // duplicate-target loop above matches only the same machine and path, and
+      // `encodeCwd` folds `/` and `-` alike, so two projects could interleave
+      // sessions in one CLI transcript directory. `transcriptCwdCollision` skips
+      // the candidate's own identity, so the stale record cannot refuse its own
+      // relocation. Pass BOTH system and remoteId: without the target the
       // candidate is compared against the provider's DEFAULT target's directory.
       const why = await projectKeyCollisionReason(
         location.kind === 'remote' ? location.system : LOCAL_SYSTEM_ID,
@@ -836,7 +838,8 @@ async function staleDiscards(name: string): Promise<{ attachments: number; debug
 // Writes the conventions now, so the first write into the user's tree happens in
 // the call they authorised. The git wiring goes FIRST, so the exclude entries
 // exist before the files land and the tree never reads dirty. Non-fatal: the
-// record is what makes the adoption stand; the boot sweep retries them.
+// record is what makes the adoption stand, and the boot sweep retries the
+// conventions.
 async function deliverAdopted(
   name: string, real: string, system: System, isGit: boolean, selection: ProjectConventionSelection,
 ): Promise<{ worktreeWiring: WorktreeWiring } & GitIdentityFragment> {

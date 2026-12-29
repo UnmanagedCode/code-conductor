@@ -125,16 +125,19 @@ export function placeOf(p: { system: string; remoteId: string | null }, cwd: str
 }
 
 // The directory whose `<encodeCwd(cwd)>` subdirectory holds a place's session
-// jsonls. Places differ only in this root, never in the encoding.
+// jsonls. Local and remote places differ in this root, never in the encoding.
 export function transcriptRoot(p: TranscriptPlacement): string {
   return p.system === LOCAL_SYSTEM_ID
     ? claudeProjectsRoot()
     : path.join(remoteConfigDir(p), 'projects');
 }
 
-// THE chokepoint for a persisted transcript path: every read, write, append,
-// copy and unlink of a session jsonl resolves it here, enforced by
-// tests/session-lineage-chokepoint.test.mjs.
+// THE chokepoint for a persisted transcript path: code that has a place and a
+// backing id resolves the jsonl here. The exception is code working from a
+// directory it has already built or read (the listings, `sessionRowForCwd`,
+// `findOrphanedTranscript`, `transcriptIdsOnDisk`).
+// tests/session-lineage-chokepoint.test.mjs fails on a `.jsonl` path literal in
+// src/ that its EXEMPT list does not name.
 export function sessionFilePath(place: TranscriptPlacement, backingId: string): string {
   assertBackingId(backingId, 'sessionFilePath');
   return path.join(transcriptRoot(place), encodeCwd(place.cwd), sessionFileName(backingId));
@@ -161,8 +164,9 @@ export function toolResultsDirPath(place: TranscriptPlacement, backingId: string
   return path.join(subAgentDirPath(place, backingId), 'tool-results');
 }
 
-// The BACKING id, which names a transcript, for a caller-supplied session id,
-// or null when nothing on disk can answer to it.
+// The BACKING id, which names a transcript, for a caller-supplied session id.
+// Null for an empty id or a public id with no record. Any other unknown id comes
+// back unchanged, so the caller must still check that the file exists.
 export async function resolveToBackingId(sessionId: string): Promise<string | null> {
   if (typeof sessionId !== 'string' || !sessionId) return null;
   const { resolveBacking } = await import('./sessionLineage.ts');
@@ -426,9 +430,10 @@ export async function archiveSessionForCwd(place: TranscriptPlacement, sessionId
 }
 
 // Permanently removes the session jsonl; false when there is none (the route's
-// 404). The only code path that deletes a jsonl holding a conversation, reached
-// only from Delete on Settings → Archived. The caller kills any running instance
-// on the session first.
+// 404). Reached only from Delete on Settings → Archived. The caller kills any
+// running instance on the session first. Not the only path that deletes a
+// conversation: undoing a renewal (`rewindAcrossRenewal`) removes the jsonls of
+// every segment after the pre-renewal one.
 export async function deleteSessionForCwd(place: TranscriptPlacement, sessionId: string): Promise<boolean> {
   const backingId = await resolveToBackingId(sessionId);
   if (backingId === null) return false; // unknown session — the route's 404
@@ -437,8 +442,9 @@ export async function deleteSessionForCwd(place: TranscriptPlacement, sessionId:
     await fs.unlink(file);
     // The transcript is gone for good: tombstone the segment (clearing its flags),
     // and once no live segment is left, delete the session's record with every fact
-    // on it — the only path that may. Never on a read path: a write there races
-    // concurrent readers.
+    // on it. Startup cleanup (src/sessionCleanup.ts) and the removal of a
+    // never-prompted conductor delete records too. Never on a read path: a write
+    // there races concurrent readers.
     try { const { dropSegment } = await import('./sessionLineage.ts'); await dropSegment(backingId); }
     catch { /* best-effort */ }
     return true;
