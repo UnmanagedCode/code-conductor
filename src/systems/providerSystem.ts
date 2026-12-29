@@ -1079,7 +1079,8 @@ export class ProviderSystem implements System, ShellHost, PublishesRemoteChanges
     //
     // `-T` IS WHAT STOPS A REAL DIRECTORY DOING THE SAME: without it,
     // `ln -sfn -- t d` on a real directory `d` exits 0 having created `d/t`, a
-    // success reported for a link that landed somewhere else.
+    // success reported for a link that landed somewhere else. With it, `ln`
+    // refuses.
     const what = `symlink '${p}'`;
     const r = await this.#derive(what, ['ln', '-sfnT', '--', target, p]);
     if (r.code === 0) return;
@@ -1241,7 +1242,10 @@ class ClosingLineScan {
       //
       // THE PARSERS RESUME AT `nl + 1` AND ARE RIGHT TO: they search for the bare
       // marker and test the preceding byte separately, so a shared newline
-      // costs them nothing.
+      // costs them nothing. Resuming at `nl` terminates only because the search
+      // for `nl` starts PAST the needle: started at `at`, as theirs is, it would
+      // find the needle's own newline, so stdout would loop for ever and stderr
+      // would settle before its line had ended.
       from = nl;
     }
   }
@@ -1329,10 +1333,12 @@ function parseFindFields(f: string[], what: string): SystemLstat {
   };
 }
 
-// THE `readDirs` DERIVATION. Its output format is in docs/systems-protocol.md
-// §7, "`readDirs`'s output". The symlink target and the name, which can hold
-// any byte but NUL, are each a record of their own, so a tab or a newline in
-// either is carried exactly.
+// THE `readDirs` DERIVATION. `parseReadDirs` below reads this output by
+// position, and a provider may have to add entries to it, so the script, the
+// parser and docs/systems-protocol.md §7 ("`readDirs`'s output") change
+// together. The symlink target and the name, which can hold any byte but NUL,
+// are each a record of their own, so a tab or a newline in either is carried
+// exactly.
 //
 // A marker can only stand where an entry's first record would, and that record
 // always opens with `find`'s kind letter, never `#`. `$1` is the `-printf`

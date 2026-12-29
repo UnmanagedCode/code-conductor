@@ -2,8 +2,8 @@
 // cwd, carried over `exec`.
 //
 // There is no shell OPERATION in the protocol. ONE `exec` PER COMMAND, of a
-// script cc frames itself (src/systems/shellFraming.ts), so nothing outlives
-// the command, as with a LOCAL Bash call.
+// script cc frames itself (src/systems/shellFraming.ts), so no shell state
+// carries into the next command, as with a LOCAL Bash call.
 //
 // WHAT SETTLES A COMMAND is cc's OWN closing sentinel, not the provider's `exit`
 // frame, which a `cmd &` job holding the command's stdout pipe can keep from
@@ -85,11 +85,12 @@ const SHELL_TIMEOUT_SLACK_MS = 5_000;
 
 // THE PER-COMMAND CEILING: the longest a command may run.
 //
-// ENFORCED BY THE PROVIDER: it leaves cc as the `exec` frame's `timeoutMs`, and
-// ProviderSystem's abandon timer fires only if the provider reports nothing.
-// Raise it for legitimately longer background work — a LOCAL background Bash
-// has no deadline at all — or to restore the ordering against a tool timeout
-// above the documented max (SHELL_TIMEOUT_SLACK_MS).
+// ENFORCED BY THE PROVIDER: it leaves cc as the `exec` frame's `timeoutMs`. If
+// the call is still unsettled EXEC_TIMEOUT_SLACK_MS after that, with no exit
+// reported, ProviderSystem's abandon timer ends it. Raise this ceiling for
+// legitimately longer background work — a LOCAL background Bash has no deadline
+// at all — or to restore the ordering against a tool timeout above the
+// documented max (SHELL_TIMEOUT_SLACK_MS).
 //
 // EXPORTED so a test can pin the value and the derivation without waiting either
 // out. `commandTimeoutMs` below is only a test seam, so this env var is all a
