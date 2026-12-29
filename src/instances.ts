@@ -260,10 +260,10 @@ export type SessionRef = { sessionId: string } | { ambiguous: string[]; tooShort
 export type ResumeRef =
   { handle: string; resume: string } | { ambiguous: string[]; tooShort: boolean } | null;
 
-// The DECISION shared by both resolvers, so their rule cannot drift: they differ
-// only in what goes into `owner` (candidate → owning public id). The set below is
-// of owning sessions, so two segments of the SAME session sharing a prefix are one
-// answer, not an ambiguity.
+// The DECISION shared by both resolvers, so its rule cannot drift: their two
+// universes differ only in what goes into `owner` (candidate → owning public id).
+// The set below is of owning sessions, so two segments of the SAME session sharing
+// a prefix are one answer, not an ambiguity.
 function decideSessionRef(owner: Map<string, string>, input: string): SessionRef {
   const exact = owner.get(input);
   if (exact !== undefined) return { sessionId: exact };
@@ -525,10 +525,11 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `--plugin-dir` roots spawn() appends after `claudePluginDirs`.
   readonly _conventionSkillsDir: string | null;
   _conventionPluginDirs: string[] = [];
-  // THE REDIRECTION, or null for a project on cc's own machine. On a remote system
-  // `Bash` still crosses the machine boundary call by call
-  // (src/systems/toolRedirect.ts). Its presence widens the injected hook surface,
-  // so it must be attached before launch() — see attachRedirect.
+  // THE REDIRECTION, or null for a project on cc's own machine. A worker on a
+  // remote system runs its CLI here, inside a chroot onto the union (`_fuse`), so
+  // only `Bash` crosses the machine boundary call by call
+  // (src/systems/toolRedirect.ts). The redirection's presence widens the injected
+  // hook surface, so it must be attached before launch() — see attachRedirect.
   _redirect: SessionRedirect | null = null;
   // The FUSE-union chroot this session's CLI runs inside, or null. Attached
   // beside the redirect and for the same reason: spawn() reads it to wrap the
@@ -679,9 +680,8 @@ export class Instance extends EventEmitter implements InstanceLike {
   // readFirstPrompt in projects.ts). summary() carries it because a live normal
   // session's sidebar row does not read the jsonl.
   firstPrompt: string | null = null;
-  // Custom label from ⋮ → Rename session, shown in place of the first-prompt
-  // preview. An in-memory mirror of the session record's title: loaded by
-  // _hydrateTitle; see setTitle.
+  // Custom label, shown in place of the first-prompt preview. An in-memory mirror
+  // of the session record's title: loaded by _hydrateTitle; see setTitle.
   title: string | null = null;
   // In-memory mirror of the session record's turn marks (sessionStore.ts
   // getTurnMarks): unread ⇔ turnEndSeq > viewedSeq. Written only through
@@ -696,18 +696,16 @@ export class Instance extends EventEmitter implements InstanceLike {
   // is a last-resort fallback: _doCreateResolved sets a conductor's level before
   // launch.
   playbookEnforcement: PlaybookEnforcement = DEFAULT_PLAYBOOK_ENFORCEMENT;
-  // Layered on `status: 'turn'`: a SOFT (deferred) interrupt has been armed and the
-  // turn has not ended. _setStatus clears it on any exit from `turn`. Drives the
+  // Layered on `status: 'turn'`: a SOFT (deferred) interrupt has been armed. Stays
+  // true after the abort fires; cleared by _setStatus on any exit from `turn`, and
+  // by a fire whose request failed, so the turn can be re-armed. Drives the
   // "stopping…" marker and the "Interrupt now" escalate affordance.
   interrupting: boolean = false;
   _quiescence: QuiescenceScan;
   _interruptArmed: boolean = false;
   _interruptFired: boolean = false;
-  // Arm-time snapshot of _quiescence.boundarySeq. The fire predicate reads
-  // boundaries crossed SINCE the arm, which is the only way an abort can
-  // notice a block being retired by the next block's key (parser.ts, path 2)
-  // — that retire is the same event that opens the next block, so `empty`
-  // never reads true on such a stream.
+  // Arm-time snapshot of _quiescence.boundarySeq; see _atInterruptBoundary
+  // (src/instances/steer.ts).
   _interruptArmSeq: number = 0;
   _interruptDeadline: ReturnType<typeof setTimeout> | null = null;
   // This turn was FORCE-aborted (partial output, work discarded):
@@ -737,16 +735,20 @@ export class Instance extends EventEmitter implements InstanceLike {
   // of the request since. Read by plan auto-approve.
   _stopRequests: number = 0;
   _stopRequestsAtTurnStart: number = 0;
-  // Auto-stop / auto-resume on overage. `autoResumeAt` (for the UI badge) and
-  // `_overageResetsAt` are epoch SECONDS; `_overageHandled` is a one-shot guard so
-  // repeated rate_limit_events don't re-trigger. All reset on (re)spawn.
+  // Auto-stop / auto-resume on overage. `autoStoppedForOverage` means an
+  // auto-resume is armed, or will be when the running turn ends, NOT that the
+  // session was stopped: a queued-only session has it, one halted by a plain
+  // `stop` or left un-armed (_overageStoppedUnarmed) does not. `autoResumeAt` (for
+  // the UI badge) and `_overageResetsAt` are epoch SECONDS; `_overageHandled` is a
+  // one-shot guard so repeated rate_limit_events don't re-trigger. All reset on
+  // (re)spawn.
   autoStoppedForOverage: boolean = false;
   autoResumeAt: number | null = null;
   _overageResetsAt: number | null = null;
   _overageHandled: boolean = false;
-  // True when the overage stop interrupted this session MID-WORK. A selector of the
-  // resume preamble (overageResumeKind, src/overageResume.ts). Reset on (re)spawn;
-  // persisted across a resume-restart.
+  // True when the overage stop that armed this session's resume interrupted it
+  // MID-WORK. A selector of the resume preamble (overageResumeKind,
+  // src/overageResume.ts). Reset on (re)spawn; persisted across a resume-restart.
   _overageWasStopped: boolean = false;
   // True when an overage stop or sever armed this session with no work of its own
   // interrupted, so neither "continue where you left off" nor the queued-only line
@@ -770,8 +772,9 @@ export class Instance extends EventEmitter implements InstanceLike {
   // resume it will never get. prompt() refuses instead — see the overage intercept.
   _overageStoppedUnarmed: boolean = false;
   // Non-internal prompts sent while the overage gate is active or a resume is
-  // armed, held for the auto-resume to deliver as one combined prompt. Reset on
-  // (re)spawn and cleared on cancel. Persisted across a resume-restart.
+  // armed, held for the auto-resume to deliver as one combined prompt; a worker
+  // left un-armed is refused instead. Reset on (re)spawn and cleared on cancel.
+  // Persisted across a resume-restart.
   _overageQueue: OverageQueueItem[] = [];
   // Queued messages a replaced process lost, until _announceOverageDrop reports them.
   _overageDropped: number = 0;
