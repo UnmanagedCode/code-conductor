@@ -68,10 +68,8 @@ function firstIndexAtOrAbove(arr: SeqEvent[], seq: number): number {
   return lo;
 }
 
-// A ring/archive event carries a dense `_seq`; outer user echoes additionally
-// carry an absolute `userIndex` (stamped by Instance._emitUi / buildArchive).
-// Synthetic events (`history_gap`, `task_completion`) have neither and are
-// represented as plain UiEvent.
+// Synthetic events such as `history_gap` and `task_completion` carry neither
+// `_seq` nor `userIndex` and are plain UiEvent.
 export type SeqEvent = UiEvent & { _seq: number };
 
 // One page of history, as every entry point below returns it.
@@ -81,11 +79,9 @@ export interface Page { events: UiEvent[]; hasMore: boolean; nextBefore: number;
 // scroll-back can hand it a past view of one (src/lineagePager.ts).
 export type PagerSource = Pick<InstanceLike, 'ringSnapshot' | 'ring' | 'backingSessionId' | 'transcriptPlace' | '_userEchoCount'>;
 
-// Stamp a replayed transcript's lines into a flat archive event list: dense
-// `_seq` = array index, absolute `userIndex` on outer echoes — the same ordinal
-// semantics Instance._emitUi gives live events. THE one home for "replayed
-// events get archive seqs"; both buildArchive and pagePersistedEvents call it,
-// as does the disk-side selection in src/mcp/messageReconstruction.ts.
+// THE one home for "replayed events get archive seqs": dense `_seq` = array
+// index, and `userIndex` on outer echoes with the same ordinal semantics
+// Instance._emitUi gives live events.
 export function stampArchiveEvents(lines: Array<{ events: UiEvent[] }>): SeqEvent[] {
   const flat: SeqEvent[] = [];
   let echoOrdinal = 0;
@@ -151,15 +147,12 @@ function buildFlatIndex(flat: SeqEvent[]): Map<string, number> {
   return index;
 }
 
-// Kinds the ring retains that replay never produces — `replayPersistedLine`
-// (src/transcript.ts) is the only replay-side event constructor, and none of
-// these has a branch there. They cannot appear in `flat`, so skipping one while
-// hunting for a correlatable ring event can never serve archive content the
-// ring will serve again. Do NOT add a kind replay DOES emit (tool_use_start,
-// thinking_start/_redacted/_end, user_question, plan_request, hook_context): skipping past
-// one steps over its archive twin and duplicates it. `call_usage` has a second
-// reason to be here: it carries a `msgId` but no `blockIdx`, so correlationKey
-// names it null and, unlisted, it would abandon the cut.
+// Kinds the ring retains that replay (src/transcript.ts) never produces, so
+// stepping over one while hunting for a correlatable ring event can never serve
+// archive content the ring will serve again. Do NOT add a kind replay DOES emit
+// (tool_use_start, thinking_start/_redacted/_end, user_question, plan_request,
+// hook_context): skipping past one steps over its archive twin and duplicates
+// it.
 const RING_ONLY_KINDS = new Set([
   'message_start', 'turn_end', 'assistant_message', 'tool_use_input_delta',
   'raw', 'hook', 'control_response', 'overage_message_queued', 'call_usage',
@@ -169,14 +162,12 @@ const RING_ONLY_KINDS = new Set([
 // ONLY condition under which the head scan may step over an event.
 function neverPersisted(ev: UiEvent): boolean {
   if (RING_ONLY_KINDS.has(ev.kind)) return true;
-  // `system` is replayed for exactly these subtypes (replayPersistedLine's
-  // soft-interrupt branch and its queue-operation branch, plus the ledger's
-  // model-switch dividers below); every other subtype is a live-transport annotation
-  // with no persisted line behind it. A `task_notification` is replayed only
-  // when notified — a foreground or stopped task's is live-only. Pinned by the
-  // tripwire test in tests/archive-correlated-cut.test.mjs — if replay ever
-  // emits another `system` subtype, that test fails and this carve-out must be
-  // narrowed.
+  // Replay emits `system` only for the subtypes carved out below; every other
+  // one is a live annotation with no persisted line behind it. A
+  // `task_notification` is replayed only when notified (a foreground or stopped
+  // task's is live-only). If replay ever emits another subtype, the tripwire
+  // test in tests/archive-correlated-cut.test.mjs fails and it must be carved
+  // out here.
   if (ev.kind !== 'system') return false;
   if (ev.subtype === 'task_notification') return !isNotifiedTask(ev);
   // A model-switch divider is spliced from the session record's ledger
@@ -199,19 +190,16 @@ function isNotifiedTask(ev: UiEvent): ev is UiEventOf<'system'> & { subtype: 'ta
     && (ev.data as { notified?: unknown } | undefined)?.notified === true;
 }
 
-// Correlate the ring head's own content into the replayed archive: walk
-// `ring` from its start past every event replay could not have produced, then
-// look the first remaining event up in `flatIndex`. A hit means that archive
-// index is exactly the count of archive events strictly below the ring head's
-// own content — no overlap, no hole.
+// Correlate the ring head's own content into the replayed archive. A hit index
+// is the count of archive events strictly below that content, so it is the cut,
+// with no overlap and no hole; -1 means no stitch.
 function correlateRingHead(ring: SeqEvent[], flatIndex: Map<string, number>): number {
   for (const ev of ring) {
     // SKIP: structurally absent from `flat`. Keep looking.
     if (neverPersisted(ev)) continue;
-    // ABANDON: this event could have been persisted, so the archive may hold it
-    // below any cut we'd pick further down the ring. Both arms are genuine —
-    // a null key means we cannot name it, a missing key means it was never
-    // written. Neither may be skipped.
+    // ABANDON, never skip, on a null or missing key: the event could have been
+    // persisted, so the archive may hold it below any cut picked further down
+    // the ring.
     const key = correlationKey(ev);
     if (key == null) return -1;
     const hit = flatIndex.get(key);
@@ -238,14 +226,12 @@ function cutFromEchoAnchor(flat: SeqEvent[], anchor: number, includeAnchorEcho: 
   return includeAnchorEcho ? idx + 1 : idx;
 }
 
-// The live→file echo-ordinal offset for a ring that crossed a seam into the
-// file's segment: the live ordinals count every earlier segment's echoes, and
-// the file opens with replay-only echoes the live ring never emitted (a
-// post-`/clear` file opens with the `/clear` command line), so no constant
-// offset exists. Walks the ring's outer events
-// remembering the latest echo E; at the first later outer event whose content
-// correlates into the file at index k, E's twin is the last outer echo in the
-// file at or before k. Returns twin − E, or null when no ring turn correlates.
+// The live→file echo-ordinal offset (file = live + offset) for a ring that
+// crossed a seam into the file's segment. No constant works: live ordinals
+// count every earlier segment's echoes, and the file opens with replay-only
+// echoes the live ring never emitted (a post-`/clear` file opens with the
+// `/clear` command line). So it is measured from a ring echo whose turn also
+// correlates into the file; null when that fails.
 function calibrateEchoOffset(ring: SeqEvent[], flat: SeqEvent[], flatIndex: Map<string, number>): number | null {
   let echo: (SeqEvent & UiEventOf<'user_echo'>) | null = null;
   for (const ev of ring) {
@@ -267,11 +253,10 @@ function calibrateEchoOffset(ring: SeqEvent[], flat: SeqEvent[], flatIndex: Map<
   return null;
 }
 
-// calibrateEchoOffset over `sessionId`'s file — or over `text`, that file's
-// contents as one read the caller already holds: file ordinal = live ordinal +
-// the result. null when the file is missing or no ring turn correlates into it.
-// `ring` must hold only that segment's ring events, or an earlier segment's echo
-// can become the calibration echo.
+// calibrateEchoOffset over `sessionId`'s file, or over `text`, that file's
+// contents as one read the caller already holds. `ring` must hold only that
+// segment's ring events, or an earlier segment's echo can become the
+// calibration echo.
 export async function measureSegmentEchoOffset({ place, sessionId, ring, text }: {
   place: TranscriptPlacement; sessionId: string; ring: SeqEvent[]; text?: string;
 }): Promise<number | null> {
@@ -282,15 +267,12 @@ export async function measureSegmentEchoOffset({ place, sessionId, ring, text }:
   return calibrateEchoOffset(ring, flat, buildFlatIndex(flat));
 }
 
-// Which backing segment this pager can serve, from the ring's seams:
-//   segmentId/startSeq — the current segment and where its ring content starts
-//              (backingSessionId and 0 before the first spawn wrote a seam).
-//   archivable — the ring head is inside the current segment, so its file can
-//              reconstruct history below the ring.
-//   priorEvicted — ring-held events of an EARLIER segment were evicted; this
-//              pager can never serve them. `startSeq > 0` names an earlier
-//              segment because the first seam always starts at 0
-//              (EventLog.markSeam).
+// Which backing segment this pager can serve, from the ring's seams.
+// `archivable`: the ring head is inside the current segment, so its file can
+// reconstruct history below the ring. `priorEvicted`: ring events of an EARLIER
+// segment were evicted, which this pager can never serve; `startSeq > 0`
+// implies such a segment because the first seam always starts at 0
+// (EventLog.markSeam).
 export function currentSegmentScope(inst: Pick<InstanceLike, 'ring' | 'backingSessionId'>): {
   segmentId: string | null; startSeq: number; archivable: boolean; priorEvicted: boolean;
 } {
@@ -311,14 +293,11 @@ export function segmentOfSeq(seams: readonly RingSeam[], seq: number): string | 
   return seams.findLast(s => s.startSeq <= seq)?.segmentId ?? null;
 }
 
-// Presentation of the ring's rotation boundaries for the web UI: a seq-less
-// `{kind:'segment_seam', segmentId}` divider before each event that is a later
-// seam's first (its rotation init). `ringFloor` is the `trimmedBefore` that goes
-// with `events`: a seam at or below it opens the served history rather than
-// splitting it, and its boundary is drawn by the lineage walk's own marker above
-// the older segment (src/lineagePager.ts), so it gets none here. Archive seqs are
-// below the floor, so only ring events can match. UI-only: never in /events or
-// an MCP read.
+// The web UI's rotation boundaries: a seq-less `segment_seam` divider before
+// each later seam's first ring event. UI-only: never in /events or an MCP read.
+// `ringFloor` is the `trimmedBefore` that goes with `events`: a seam at or
+// below it opens the served history rather than splitting it, and the lineage
+// walk draws that boundary itself (src/lineagePager.ts), so it gets none here.
 export function insertRingSeamDividers(events: UiEvent[], seams: readonly RingSeam[], ringFloor: number): UiEvent[] {
   const bySeq = new Map<number, string>();
   for (const s of seams.slice(1)) if (s.startSeq > ringFloor) bySeq.set(s.startSeq, s.segmentId);
@@ -386,12 +365,9 @@ export async function buildArchive({ place, sessionId, ring, trimmedBefore, user
     cut = cutFromEchoAnchor(flat, anchor, false);
     includeAnchorEcho = false;
   } else {
-    // Head is mid-turn. Correlate its own content into the archive first —
-    // an exact stitch, no gap. Only on a miss (no correlator resolves, e.g.
-    // the head's content was itself never persisted) fall back to the
-    // echo-ordinal anchor: the turn containing the head started at the
-    // prompt just before the first retained echo (or the last prompt
-    // overall).
+    // Head is mid-turn: correlate its own content first, an exact stitch. On a
+    // miss, the turn containing it started at the prompt just before the first
+    // retained echo (or at the last prompt, if the ring holds no echo).
     const correlated = correlateRingHead(ring, index());
     if (correlated !== -1) {
       cut = correlated;
@@ -482,10 +458,6 @@ export async function pageInstanceEvents(inst: PagerSource, { before = null, aft
   // guaranteed — a mid-turn `cut` can have sliced the head away too. That
   // costs one wasted replay in the degenerate case and changes nothing else.)
   const ringEnd = before != null ? firstIndexAtOrAbove(ring, before) : 0;
-  //
-  // Only the CURRENT segment's file is ever read, and only when the ring head
-  // is inside that segment (`scope.archivable`); a head that predates it has
-  // no file here to reconstruct from — the ring is the whole servable history.
   const scope = currentSegmentScope(inst);
   const needArchive = tb > 0 && scope.archivable
     && (before != null
@@ -578,10 +550,10 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
     hasMore = start + events.length < combined.length;
   }
 
-  // A backward page is empty only when the window itself is empty (`end ===
-  // 0`), which is terminal: `end === 0` forces `needArchive` (or no
-  // `sessionId`), so `optimisticMore` is false and `hasMore` is false. The
-  // backstop above (`start >= end`) guarantees any non-empty window is served.
+  // An empty backward page means the window itself was empty (`end === 0`; the
+  // backstop above serves any non-empty one). That is terminal: at `end === 0`
+  // either the archive was loaded or none can be, so `hasMore` is false and the
+  // 0 cursor strands nothing.
   const nextBefore = events.length ? events[0]._seq as number : 0;
 
   // Mark the evicted-content seam with a `{kind:'history_gap'}` event (no
@@ -614,22 +586,18 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
     if (at >= 0 && at <= events.length) events.splice(at, 0, { kind: 'history_gap' });
     else if (at < 0 && !hasMore) events.push({ kind: 'history_gap' });
   }
-  // The floor marker: before combined[0], only ever spliced at offset 0 and
-  // never appended by the backstop above. A backward page carries it when it
-  // starts at combined[0]; a forward page only when its requested window
-  // reaches the evicted seqs — `after < 0` (the walk starts at the floor), or
-  // `after + 1` below combined[0]'s seq (a no-archive ring head above an
-  // evicted range) — so an incremental poll from above never does. A seam
-  // marker already at offset 0 (`cut === 0`) marks the adjacent loss too.
+  // The floor marker is only ever spliced at offset 0, never appended like the
+  // backstop above. A forward page carries it only when its requested window
+  // reaches the evicted seqs, so an incremental poll from above never does. A
+  // seam marker already at offset 0 (`cut === 0`) marks the adjacent loss too.
   if (floorGap && servedStart === 0 && events[0]?.kind !== 'history_gap'
       && (before != null || (after as number) < 0 || (after as number) + 1 < (combined[0]?._seq ?? 0))) {
     events.unshift({ kind: 'history_gap' });
   }
-  // Inject synthetic `task_completion` bubbles below the tail. Derived over the
-  // full `combined` history (so batches spanning page boundaries are correct),
-  // spliced into the served slice after the completing TaskUpdate. Completions
-  // at seq >= tailStartSeq are never served here (pages page strictly below the
-  // tail), so this never doubles the tail's client-synthesized bubbles.
+  // Inject synthetic `task_completion` bubbles. Derived over the full
+  // `combined` history, so a batch that spans page boundaries is correct. The
+  // web client's lazy pages sit strictly below its tail, so these never double
+  // the bubbles it synthesizes for the tail.
   const { completions } = reconstructTasks(combined);
   return {
     events: injectTaskCompletions(events, completions),
@@ -638,8 +606,7 @@ function pageCombined(combined: SeqEvent[], { before, after, max, seamIdx, gap, 
 }
 
 // Page a session's events straight off the persisted jsonl, with no instance
-// and no ring — the retired-session read path (src/mcp/handlers.ts
-// getInstOrDisk). Its two halves are exported for the lineage scroll-back
+// and no ring. Its two halves are exported for the lineage scroll-back
 // (src/lineagePager.ts), which must tell a missing file from an empty one.
 export async function pagePersistedEvents(a: {
   place: TranscriptPlacement; sessionId: string; before?: number | null; after?: number | null; limit?: number;
@@ -658,10 +625,8 @@ export async function loadStampedTranscript({ place, sessionId }: {
   return result ? stampArchiveEvents(result.lines) : null;
 }
 
-// Page a stamped transcript. The whole replayed transcript IS the history, so
-// there is no archive/ring seam (`seamIdx: -1`, its existing "no scan-opaque
-// boundary" meaning) and nothing was evicted-and-unreconstructable (`gap: false`,
-// `trimmedBefore: 0`).
+// Page a stamped transcript. The whole replayed transcript IS the history:
+// there is no archive/ring seam and nothing was evicted.
 export function pageStampedTranscript(flat: SeqEvent[], { before = null, after = null, limit }: {
   before?: number | null; after?: number | null; limit?: number;
 }): Page {
