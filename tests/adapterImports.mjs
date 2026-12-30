@@ -35,7 +35,6 @@ const GATE_TYPE = 'the type of the gate server.ts passes in; nothing is loaded';
 
 // '<importer> -> <target> (<kind>)': why it is still allowed. May only shrink.
 export const EXCEPTIONS = {
-  'src/headless/runner.ts -> src/mcp/messageReconstruction.ts (static)': 'needs only reconstructMessages; the rest of that module serves get_recent_messages',
   'src/idleSubscriptions.ts -> src/mcp/handlers.ts (static)': 'the wake folds in buildRecentMessages, the same read the tool serves',
   'src/playbookApi.ts -> src/mcp/playbookGate.ts (type)': GATE_TYPE,
   'src/playbooks.ts -> src/mcp/tools.ts (dynamic)': 'reads the tool registry lazily; a static import would close a cycle',

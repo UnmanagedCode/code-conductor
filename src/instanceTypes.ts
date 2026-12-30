@@ -28,6 +28,7 @@ import type { PristineTracker } from './pristine.ts';
 import type { Actor, ResumeCause } from './eventLog.ts';
 import type { NotifyResult } from './idleSubscriptions.ts';
 import type { BackgroundRuns } from './codeMode/backgroundRuns.ts';
+import type { RunAgents } from './codeMode/runAgents.ts';
 import type { InstanceSummary, InstanceListRow, ModelSwitchState } from '../shared/wireRows.ts';
 import type { ResetSnapshotPayload } from '../shared/wsFrames.ts';
 import type { Usage } from '../shared/usage.ts';
@@ -88,6 +89,8 @@ export interface CreateInstanceInput {
   autoApprovePlan?: boolean;
   playbookEnforcement?: PlaybookEnforcement;
   callerInstanceId?: string | null;
+  // The background program starting this worker with `cc.agent` (Instance.runId).
+  runId?: string | null;
   prefill?: string;
   // Who asked for this create (the event log's `session` row actor; default
   // system) and why its launch happens, when not a plain spawn or resume.
@@ -106,6 +109,8 @@ export interface InstanceLike {
   readonly backend: string;
   readonly effort: string | null;
   readonly callerInstanceId: string | null;
+  // The background program that started this worker with `cc.agent`, else null.
+  readonly runId: string | null;
   // The public sessionId of the conductor that spawned or resumed this session.
   readonly parentSessionId: string | null;
   // The public sessionId of the run root this conducted session is attributed to (fixed at create).
@@ -216,6 +221,7 @@ export interface InstanceLike {
   readonly replayPending: boolean;
   readonly needsPostStopSteer: boolean;
   queueSteerAfterStop(text: string, opts?: { attachments?: unknown[]; author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] }): Promise<void>;
+  readonly stopRequestedThisTurn: boolean;
   promptOrQueueSteer(text: string, attachments?: unknown[], opts?: { author?: PromptAuthor; actor?: Actor; widgetReplies?: WidgetReply[] }): Promise<void>;
   setMode(mode: string): Promise<unknown>;
   restoreMode(mode: string): Promise<void>;
@@ -375,6 +381,8 @@ export interface InstanceManagerLike {
   _maybeReleaseOverageLock(): void;
   // The background run_code programs of every session here.
   backgroundRuns: BackgroundRuns;
+  // The workers those programs start with `cc.agent`.
+  runAgents: RunAgents;
   liveOwnedBy(conductorId: string): Array<{
     sessionId: string | null;
     project: string;

@@ -1,4 +1,4 @@
-// get_recent_messages' reconstruction of narration (src/mcp/messageReconstruction.ts),
+// get_recent_messages' reconstruction of narration (src/reconstructMessages.ts),
 // arm by arm: the reconciled arm classifies the envelopes by BLOCK INDEX, the
 // delta arm reads the parser's flag, and the delta accumulation backs the
 // reconciled arm when it finds nothing. The real capture under
@@ -12,7 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Parser } from '../src/parser.ts';
 import { EventLog } from '../src/instances.ts';
-import { reconstructMessages, bondTrailingTurn, ringTurnIndex } from '../src/mcp/messageReconstruction.ts';
+import { bondTrailingTurn, ringTurnIndex } from '../src/mcp/messageReconstruction.ts';
+import { reconstructMessages } from '../src/reconstructMessages.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const NARRATION_MSG = 'msg_011Cg4aZkEcqTrXhBFw7EJnj';

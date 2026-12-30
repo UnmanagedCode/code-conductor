@@ -26,6 +26,7 @@ import { CONDUCT_PROJECT_NAME, ensureConductProject, isConductorInstance } from 
 import { RESTART_NOTICE_TRUNK, UNCLEAN_STOP_NOTICE_TRUNK, RESTART_ABORTED_LEAD } from '../shared/injectedTurns.ts';
 import { normalizePlaybookEnforcement, type PlaybookEnforcement } from './playbooks.ts';
 import type { InstanceLike, InstanceManagerLike, InstanceSummary, SubtreeRow } from './instanceTypes.ts';
+import { resolveBacking, retireSegments } from './sessionLineage.ts';
 import { errMsg, sleep } from '../shared/basics.ts';
 
 // The drain's grace window. Each time it expires with a session still unsettled,
@@ -111,7 +112,8 @@ export function backgroundWorkLostNote(rootSessionId: string, sessionIds: string
   const others = sessionIds.some((s) => s !== rootSessionId);
   return 'Background work — background Bash runs, Monitors, background subagents or background `run_code` programs — ' +
     `was still running or not yet reported in ${who}. ` +
-    `${cause === 'unclean' ? 'The unexpected stop' : 'The restart'} ended it, and no completion notice or wake will come for it: re-check what it was doing and re-dispatch what is still needed.` +
+    `${cause === 'unclean' ? 'The unexpected stop' : 'The restart'} ended it, and no completion notice or wake will come for it: re-check what it was doing and re-dispatch what is still needed. ` +
+    'Workers a program had started with `cc.agent` ended with it: do not resume them.' +
     (others ? ' The other sessions named here have not been told: when you resume one, tell it that its background work was lost.' : '');
 }
 
@@ -380,6 +382,7 @@ export function buildResumeEntries(instances: InstanceManagerLike, { subtreeOf, 
       // they still flush with the resume once the deadline fires.
       overageQueue: Array.isArray(inst._overageQueue) ? inst._overageQueue : [],
     };
+    if (inst.runId) entry.runAgent = true;
     if (workers.length) entry.workers = workers;
     if (lost.length) entry.backgroundWorkLost = lost;
     entries.push(entry);
@@ -456,6 +459,17 @@ function waitForIdleOnce(inst: InstanceLike, { timeoutMs = 60000 }: { timeoutMs?
   });
 }
 
+// Archive an agent of a background program that the stop ended: the program is
+// gone, so nothing will retire it. One the user has already opened stays theirs.
+async function archiveRunAgent(instances: InstanceManagerLike, sessionId: string, log: RestartLog): Promise<void> {
+  try {
+    const backingId = await resolveBacking(sessionId);
+    if (!instances.liveForSession(sessionId)) await retireSegments([backingId]);
+  } catch (err) {
+    log.warn?.(`resume-restart: archiving agent ${sessionId} failed: ${errMsg(err)}`);
+  }
+}
+
 // `source` is what takeRestoreSource read (startResumeLifecycle, src/resumeBoot.ts,
 // takes it before the recorder starts); omitted, this takes it itself. A gated
 // source stores each busy session's notice in `pending` instead of prompting it.
@@ -481,6 +495,8 @@ export async function restoreFromResumeManifest({ instances, log = console, stag
     if (entries.some((e) => e.group === 'conductor')) {
       try { await ensureConductProject(); } catch (e) { log.warn?.('resume-restart: ensureConductProject failed', errMsg(e)); }
     }
+
+    for (const e of entries) if (e.runAgent) await archiveRunAgent(instances, e.sessionId, log);
 
     let first = true;
     for (const e of entries) {
@@ -626,6 +642,8 @@ export interface ResumeEntry {
   // manifest was written; present only when non-empty. ADDITIVE — absent on a
   // pre-upgrade manifest, which reads as "none lost".
   backgroundWorkLost?: string[];
+  // A background program's agent (Instance.runId): archived at boot, never resumed.
+  runAgent?: true;
 }
 
 interface RestartLog {

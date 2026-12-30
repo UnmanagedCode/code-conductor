@@ -234,6 +234,10 @@ interface TurnEndEvent extends UiEventBase {
   costDelta: number | null;
   usage: Usage | null;
   isError: boolean;
+  // On an errored turn only: the CLI's own text for the failure and the
+  // provider's HTTP status, each null when the frame has none.
+  errorText?: string | null;
+  apiErrorStatus?: number | null;
   // Stamped by Instance on the live path.
   cacheMiss?: boolean;
   // Epoch ms when cc processed the turn's `result` (the frame carries no time);

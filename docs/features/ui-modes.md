@@ -47,6 +47,7 @@ Controls are removed from the DOM, not disabled. `useViewOnly()` (`web/src/state
 - Session view: the Composer (and the usage chip beside Send), and the empty state's **Start conducting** / **New project**.
 - Session header: the permission-mode toggle, Sync, the crashed/exited Resume, and the whole ⋮ **Session actions** menu (its trigger is not rendered, so Summarize, Statistics, mid-turn statistics and per-session Mute are not offered either).
 - Turn indicator: the Interrupt buttons; the "Working…" label stays.
+- Background programs: the Stop buttons; the lines stay.
 - Plan and question cards still show their content (plan markdown, question text, option labels and descriptions); the approve/reject, feedback, option buttons, answer field and send are removed.
 - Resume: `resumeSession` and a notification click (`resumeSessionByAnchor`) open the read-only Ended pane (`openEndedSession`) instead of `POST /api/instances`; the Ended pane's Resume button is hidden.
 
@@ -55,7 +56,7 @@ Controls are removed from the DOM, not disabled. `useViewOnly()` (`web/src/state
 On the focused root session only (`useSessionViewOnly`, `sessionViewOnly` in `shared/viewOnly.ts`), these come back:
 
 - the Composer and its usage chip (an ended session's Composer stays read-only in every mode);
-- the turn indicator's Interrupt / Interrupt now;
+- the turn indicator's Interrupt / Interrupt now, and Stop on a background program (`POST /api/instances/:id/runs/:runId/cancel`);
 - the plan and question cards' controls (Approve sends the `mode` frame, then the prompt);
 - the header's crashed/exited **Resume** (`POST /api/instances/:id/respawn`);
 - the Ended pane's **Resume** (restore, then `POST /api/instances` with `resume`), and `resumeSession`. `resumeSessionByAnchor` resumes only on a user gesture; a page load still opens the Ended pane, so focus mode never auto-resumes.
@@ -77,7 +78,7 @@ The lists, all in `shared/viewOnly.ts`, all **fail closed** (a route or frame no
 | `VIEW_ONLY_REST_ALLOW` | the unread marker, read-aloud (`/api/tts`), a plugin view's lazy start, the `#open` link dispatch (`/api/links/resolve`, `/query`, `/open`) | `view`, `interact` |
 | `VIEW_ONLY_FRAMES_ALLOW` | subscriptions and pristine presence | `view`, `interact` |
 | `INTERACT_FRAMES_ALLOW` | `prompt`, `interrupt`, `mode`, only when the payload's `id` is the interactive session's instance | `interact` |
-| `INTERACT_REST_ALLOW` | `POST /api/instances` whose JSON body's `resume` is the interactive session (a fresh spawn or a non-JSON body is refused); `POST /api/instances/:id/respawn` of its instance; `POST …/sessions/:sid/restore` (both URL shapes) of it; `PUT` / `DELETE /api/sessions/:sid/chip` of it (the composer's context-chip × and a plugin page's `setChip` / `clearChip`) | `interact` |
+| `INTERACT_REST_ALLOW` | `POST /api/instances` whose JSON body's `resume` is the interactive session (a fresh spawn or a non-JSON body is refused); `POST /api/instances/:id/respawn` and `POST /api/instances/:id/runs/:runId/cancel` of its instance; `POST …/sessions/:sid/restore` (both URL shapes) of it; `PUT` / `DELETE /api/sessions/:sid/chip` of it (the composer's context-chip × and a plugin page's `setChip` / `clearChip`) | `interact` |
 | `INTERACT_REST_ANY` | `POST /api/transcribe` — the interactive Composer's dictation; persists nothing. The one interact entry that addresses no session. | `interact` |
 
 - A frame names an instance, not a session: the web controller registers `setInstanceSessionLookup` (`startController`, `web/src/app/controller.ts`), mapping an instance id to its row's `sessionId`.

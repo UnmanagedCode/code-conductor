@@ -41,7 +41,7 @@ test('a bracket call and a bare reference are not literal call sites', () => {
 
 test('checkPaths: a known core tool, a reserved method and a known plugin tool pass', () => {
   const names = new Set(['list_projects', 'code-kanban__list_cards']);
-  assert.deepEqual(checkPaths(literalPaths('cc.list_projects(); cc.call("x"); cc.describe_tools(); cc.code_kanban.list_cards()'), names), []);
+  assert.deepEqual(checkPaths(literalPaths('cc.list_projects(); cc.call("x"); cc.describe_tools(); cc.agent("x"); cc.code_kanban.list_cards()'), names), []);
 });
 
 // PINS: a declared run-code member passes (a tool-less plugin included), by dot and by name;

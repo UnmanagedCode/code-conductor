@@ -110,6 +110,8 @@ export type InstanceSummary = {
   pristine: boolean;
   conducted: boolean;
   callerInstanceId: string | null;
+  // The background run_code program that started this worker with `cc.agent`, else null.
+  runId: string | null;
   // Spawn-tree links + the sticky ask. Both links are non-null only on a live
   // conducted row.
   rootSessionId: string | null;

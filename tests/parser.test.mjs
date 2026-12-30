@@ -1281,3 +1281,19 @@ test('replay: a persisted deny in every wording, current and earlier, is tagged 
     });
   }
 });
+
+test('parser: an errored turn_end carries the CLI failure text and the HTTP status; a clean one carries neither', async () => {
+  const end = (frame) => new Parser().handleObject(frame).find(e => e.kind === 'turn_end');
+  const frame = await loadScenario('cli-result-404.json');
+  const errored = end(frame);
+  assert.equal(errored.isError, true);
+  assert.equal(errored.errorText, frame.result);
+  assert.equal(errored.apiErrorStatus, 404);
+
+  const interrupted = end(await loadScenario('cli-result-interrupt.json'));
+  assert.equal(interrupted.isError, true);
+  assert.equal(interrupted.apiErrorStatus, null, 'no HTTP status in the frame reads as null');
+
+  const clean = end({ ...frame, is_error: false });
+  assert.ok(!('errorText' in clean) && !('apiErrorStatus' in clean));
+});

@@ -14,13 +14,28 @@ export const RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS = 12 * 3_600_000;
 
 // A non-number, non-finite or non-positive timeout is the default; anything
 // above the max is clamped, never refused.
-export function clampRunCodeTimeoutMs(timeout: unknown, background = false): number {
-  const [byDefault, max] = background
-    ? [RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS, RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS]
-    : [RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS];
+function clampTimeoutMs(timeout: unknown, byDefault: number, max: number): number {
   if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) return byDefault;
   return Math.min(timeout, max);
 }
+export function clampRunCodeTimeoutMs(timeout: unknown, background = false): number {
+  return background
+    ? clampTimeoutMs(timeout, RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS, RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS)
+    : clampTimeoutMs(timeout, RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS);
+}
+
+// The workers `cc.agent` may have running at once, over all programs of the
+// server; more wait in line.
+export const RUN_AGENTS_MAX = 16;
+// One agent's time from its start, without its wait in line. The max is a
+// background run's own.
+export const AGENT_DEFAULT_TIMEOUT_MS = 30 * 60_000;
+export function clampAgentTimeoutMs(timeout: unknown): number {
+  return clampTimeoutMs(timeout, AGENT_DEFAULT_TIMEOUT_MS, RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS);
+}
+// How often the server writes to an agent call it has not answered yet: Node's
+// `fetch` ends a response after five minutes without data.
+export const AGENT_KEEPALIVE_MS = 60_000;
 
 // How long a program's call waits for its session's process to come back from a
 // relaunch (a rewind, a prune, a model switch) before the call is refused.

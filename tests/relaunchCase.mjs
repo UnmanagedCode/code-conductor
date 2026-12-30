@@ -22,11 +22,12 @@ const TWO_TURNS = [userLine('u1', 'p1'), reply('a1', 'one'), userLine('u2', 'p2'
 
 let seeds = 0;
 
-export async function boot(t) {
+// `server` passes through to bootServer.
+export async function boot(t, server = {}) {
   const launcher = new ControllableLauncher();
   const launch = launcher.launch.bind(launcher);
   launcher.launch = (spec) => { const child = launch(spec); listen(child); return child; };
-  const ctx = await bootServer({ claudeLauncher: launcher });
+  const ctx = await bootServer({ claudeLauncher: launcher, ...server });
   const { instances, baseUrl } = ctx;
   const hub = instances._idleHub;
   const gates = [];

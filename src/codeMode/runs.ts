@@ -37,8 +37,9 @@ export function capOutcome(o: RunOutcome): RunOutcome {
 }
 
 export interface RunRegistry {
-  open(callerId: string): string;
-  get(token: string): { callerId: string } | undefined;
+  // `runId` names a background run; a foreground one has none.
+  open(callerId: string, runId?: string): string;
+  get(token: string): { callerId: string; runId: string | null } | undefined;
   // The first delivery wins.
   deliver(token: string, outcome: RunOutcome): 'ok' | 'unknown' | 'delivered';
   // Revokes the token and returns the delivered outcome, if any.
@@ -46,16 +47,16 @@ export interface RunRegistry {
 }
 
 export function createRunRegistry(): RunRegistry {
-  const runs = new Map<string, { callerId: string; outcome?: RunOutcome }>();
+  const runs = new Map<string, { callerId: string; runId: string | null; outcome?: RunOutcome }>();
   return {
-    open(callerId) {
+    open(callerId, runId) {
       const token = randomBytes(32).toString('base64url');
-      runs.set(token, { callerId });
+      runs.set(token, { callerId, runId: runId ?? null });
       return token;
     },
     get(token) {
       const run = runs.get(token);
-      return run ? { callerId: run.callerId } : undefined;
+      return run ? { callerId: run.callerId, runId: run.runId } : undefined;
     },
     deliver(token, outcome) {
       const run = runs.get(token);

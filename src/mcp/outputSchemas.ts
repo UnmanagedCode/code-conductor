@@ -146,6 +146,7 @@ const CONDUCTOR_VIEW_TYPES: Record<string, Schema> = {
   rotationReason: oneOf('renew', 'prune', null),
   segmentCount: int,
   queuedCount: int,
+  runId: { ...nullable(str), description: 'The background run_code program that started this worker with cc.agent; null for any other session.' },
   autoResumeAt: nullable(num),
   overageActive: bool,
   overageResetsAt: nullable(num),

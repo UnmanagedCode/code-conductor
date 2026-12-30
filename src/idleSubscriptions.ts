@@ -639,11 +639,13 @@ export class IdleSubscriptionHub {
   }
 
   // Every owner of a target that is still in byId (such an owner can have no
-  // process). Self is excluded: a session cannot wait on its own turn.
+  // process). Self is excluded: a session cannot wait on its own turn. So is the
+  // spawner of a background program's agent: the program waits for the agent, and
+  // the spawner for the program (BackgroundRuns.owes).
   ownersOf(targetInstanceId: string): string[] {
     const out = new Set<string>(this._owners.get(targetInstanceId)?.keys() ?? []);
-    const spawner = this.manager.byId.get(targetInstanceId)?.callerInstanceId;
-    if (spawner) out.add(spawner);
+    const target = this.manager.byId.get(targetInstanceId);
+    if (target?.callerInstanceId && !target.runId) out.add(target.callerInstanceId);
     out.delete(targetInstanceId);
     return [...out].filter(id => this.manager.byId.get(id) != null);
   }

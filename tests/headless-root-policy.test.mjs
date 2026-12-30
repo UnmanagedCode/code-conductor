@@ -74,12 +74,12 @@ test('failures go to onError with their exact text', async () => {
   const sendFails = fakeRoot({ promptOrQueueSteer: async () => { throw new Error('socket gone'); } });
   rootAskAnswerer(sendFails.root, (m) => errors.push(m))(ask('question', 1));
   await settle(); await settle();
-  assert.deepEqual(errors, ['answering the root conductor failed: socket gone']);
+  assert.deepEqual(errors, ['answering the session failed: socket gone']);
   errors.length = 0;
   const modeFails = fakeRoot({ mode: 'plan', setMode: async () => { throw new Error('no mode'); } });
   rootAskAnswerer(modeFails.root, (m) => errors.push(m))(ask('plan', 1));
   await settle(); await settle();
-  assert.deepEqual(errors, ["approving the root conductor's plan failed: no mode"]);
+  assert.deepEqual(errors, ["approving the session's plan failed: no mode"]);
   assert.deepEqual(modeFails.calls, []);
 });
 

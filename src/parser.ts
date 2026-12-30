@@ -66,6 +66,9 @@ export interface WireEnvelope {
   stop_reason?: unknown;
   usage?: unknown;
   is_error?: unknown;
+  // The failure text and HTTP status of an errored `result` frame.
+  result?: unknown;
+  api_error_status?: unknown;
   isSynthetic?: unknown;
   isMeta?: unknown;
   isVisibleInTranscriptOnly?: unknown;
@@ -609,6 +612,10 @@ export class Parser {
       costDelta, // actual cost of this turn
       usage: (obj.usage ?? null) as Usage | null,
       isError: !!obj.is_error,
+      ...(obj.is_error ? {
+        errorText: typeof obj.result === 'string' ? obj.result : null,
+        apiErrorStatus: typeof obj.api_error_status === 'number' ? obj.api_error_status : null,
+      } : {}),
     }];
   }
 }

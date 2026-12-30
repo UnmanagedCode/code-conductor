@@ -16,7 +16,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reconstructMessages } from '../src/mcp/messageReconstruction.ts';
+import { reconstructMessages } from '../src/reconstructMessages.ts';
 
 const MSG = 'm1';
 

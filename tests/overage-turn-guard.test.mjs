@@ -501,3 +501,24 @@ test('changing the policy away from stop-resume sends a background program\'s he
   assert.equal(instances._overageActive && instances._overageClearTimer != null, true, 'the clear timer is still waiting');
   assert.equal(instances.backgroundRuns.owes(inst.id), false);
 });
+
+// Invariant: a conductor is told to re-drive a worker the stop left un-armed, but
+// not a background program's agent, which fails in its program.
+test('the re-drive mark is set for a stopped worker and not for a stopped agent', async (t) => {
+  for (const [name, runId, marked] of [['a worker', null, true], ['an agent', 'run-00000001', false]]) {
+    await t.test(name, async () => {
+      await boot('stop-resume');
+      const owner = (await createInst({}, `g-mark-o-${marked}`)).inst;
+      const worker = (await createInst({ callerInstanceId: owner.id, conducted: true, runId }, `g-mark-w-${marked}`)).inst;
+      await warm(owner);
+      await warm(worker);
+      owner.prompt('STAY').catch(() => {});
+      worker.prompt('STAY').catch(() => {});
+      await waitFor(() => owner.status === 'turn' && worker.status === 'turn');
+      trip();
+      assert.equal(owner._overageUnarmedWorkers, marked);
+      await waitFor(() => owner.status === 'idle' && worker.status === 'idle', { timeout: 10000 });
+      instances._clearOverage();
+    });
+  }
+});

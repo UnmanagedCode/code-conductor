@@ -249,6 +249,18 @@ export function mountInstances(r: express.Router, { instances, playbookGate }: {
     } catch (e) { next(e); }
   });
 
+  // The user's Stop of a background run_code program. Its end is reported to the
+  // session as any other.
+  r.post('/instances/:id/runs/:runId/cancel', (req, res, next) => {
+    try {
+      const { id, runId } = req.params;
+      if (!instances.backgroundRuns.cancel(runId, id, 'stopped-by-user')) {
+        throw httpError(404, `no running program ${runId} in this session`, { code: 'RUN_UNKNOWN' });
+      }
+      res.json({ runId, cancelling: true });
+    } catch (e) { next(e); }
+  });
+
   // Flip debug capture ON for a running instance. No matching "off"
   // endpoint — append-mode logs are best-effort and live for the rest
   // of the subprocess's life; to stop capturing, kill the instance.

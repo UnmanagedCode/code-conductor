@@ -14,9 +14,9 @@ import type { KillSignal, Platform } from '../platform/platform.ts';
 import type { RunningCli } from '../resumeManifest.ts';
 import type { RunReport } from './runCode.ts';
 
-// Why a run was stopped before its program ended: `cancel_run`, or its caller's
-// process ending.
-export type RunCancelReason = 'cancelled' | 'session-ended';
+// Why a run was stopped before its program ended: `cancel_run`, the user, or its
+// caller's process ending.
+export type RunCancelReason = 'cancelled' | 'stopped-by-user' | 'session-ended';
 
 // What one wake reports about a run.
 export interface RunWake extends RunReport {
@@ -42,13 +42,17 @@ export interface BackgroundRunsDeps {
   deliver(callerInstanceId: string, runId: string, run: RunWake): void;
   // A run started, ended or was closed, or its process became identifiable.
   onChange(runId: string): void;
+  // The run's `cc.agent` workers (src/codeMode/runAgents.ts): it may start some
+  // from here on, and later all of them are stopped and retired.
+  openAgents(runId: string): void;
+  endAgents(runId: string): Promise<void>;
 }
 
 export interface BackgroundRunStart {
   inst: Pick<InstanceLike, 'id' | 'sessionId'>;
   title: string;
   timeoutMs: number;
-  execute(opts: { signal: AbortSignal; onSpawn: (pid: number) => void }): Promise<RunReport>;
+  execute(opts: { runId: string; signal: AbortSignal; onSpawn: (pid: number) => void }): Promise<RunReport>;
 }
 
 export class BackgroundRuns {
@@ -74,7 +78,8 @@ export class BackgroundRuns {
       settled: Promise.resolve(),
     };
     this.#records.set(rec.runId, rec);
-    rec.settled = execute({ signal: rec.controller.signal, onSpawn: (pid) => this.#spawned(rec, pid) })
+    this.#deps.openAgents(rec.runId);
+    rec.settled = execute({ runId: rec.runId, signal: rec.controller.signal, onSpawn: (pid) => this.#spawned(rec, pid) })
       .catch((e: unknown): RunReport => ({
         meta: { exitCode: null, timedOut: false, error: { name: 'InternalError', message: e instanceof Error ? e.message : String(e) } },
         result: null,
@@ -98,10 +103,10 @@ export class BackgroundRuns {
 
   // Stops a running program of this caller; its end is reported by the same
   // wake as any other. False for an ended, unknown or foreign run.
-  cancel(runId: string, instanceId: string): boolean {
+  cancel(runId: string, instanceId: string, reason: 'cancelled' | 'stopped-by-user'): boolean {
     const rec = this.#records.get(runId);
     if (!rec || rec.callerInstanceId !== instanceId || rec.state !== 'running') return false;
-    this.#abort(rec, 'cancelled');
+    this.#abort(rec, reason);
     return true;
   }
 
@@ -140,11 +145,15 @@ export class BackgroundRuns {
     return this.#running().flatMap(rec => rec.pid === null ? [] : [{ sessionId: rec.sessionId, pid: rec.pid, start: rec.start, group }]);
   }
 
-  // Stops every run without a wake, and resolves once their processes are gone.
+  // Stops every run without a wake, and resolves once their processes and
+  // agents are gone, those of a run that has just ended included.
   async shutdown(): Promise<void> {
-    const running = this.#running();
-    for (const rec of running) { rec.dropped = true; this.#abort(rec, 'session-ended'); }
-    await Promise.all(running.map(rec => rec.settled));
+    const all = [...this.#records.values()];
+    for (const rec of all) {
+      rec.dropped = true;
+      if (rec.state === 'running') this.#abort(rec, 'session-ended');
+    }
+    await Promise.all(all.map(rec => rec.settled));
   }
 
   #running(instanceId?: string): RunRecord[] {
@@ -155,6 +164,7 @@ export class BackgroundRuns {
   #abort(rec: RunRecord, reason: RunCancelReason): void {
     rec.cancelReason ??= reason;
     rec.controller.abort();
+    void this.#deps.endAgents(rec.runId);
   }
 
   #spawned(rec: RunRecord, pid: number): void {
@@ -166,11 +176,14 @@ export class BackgroundRuns {
     }, () => { /* without a start time the boot's orphan reap leaves the process running */ });
   }
 
-  #ended(rec: RunRecord, report: RunReport): void {
+  // The process is gone. `ended` comes first, so a later cancel cannot relabel
+  // the run; the report comes last, so no agent of the run is left when it arrives.
+  async #ended(rec: RunRecord, report: RunReport): Promise<void> {
     rec.state = 'ended';
+    await this.#deps.endAgents(rec.runId);
     if (rec.dropped) {
       this.#records.delete(rec.runId);
-    } else {
+    } else if (this.#records.has(rec.runId)) {
       this.#deps.deliver(rec.callerInstanceId, rec.runId, { ...report, title: rec.title, cancelReason: rec.cancelReason });
     }
     this.#deps.onChange(rec.runId);

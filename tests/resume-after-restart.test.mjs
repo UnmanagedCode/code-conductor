@@ -21,6 +21,8 @@ import {
   drainToManifest,
   abortDrain,
   restoreFromResumeManifest,
+  buildResumeEntries,
+  captureResumeFacts,
   buildWorkersResumeText,
   backgroundWorkLostNote,
   RESUME_TEXT,
@@ -1926,4 +1928,22 @@ test('a restored session whose custom-model row was DELETED keeps its last known
     assert.equal(inst.contextWindowTokens, 1_000_000,
       'the carried capacity is the fallback when the registry can no longer resolve one');
   } finally { await ctx.close(); }
+});
+
+// Invariant: a background program's agent ends with its program, so no session is
+// told to resume it and its own entry is marked for the boot to archive.
+test("a program's agent is in no resume list and its entry is marked", async () => {
+  await ensureConductProject();
+  await api(baseUrl, 'POST', '/api/projects', { name: 'agents' });
+  const C = await instances.create({ project: CONDUCT_PROJECT_NAME });
+  const W = await instances.create({ project: 'agents', callerInstanceId: C.id, conducted: true });
+  const A = await instances.create({ project: 'agents', callerInstanceId: C.id, conducted: true, runId: 'run-00000001' });
+  await waitFor(() => [C, W, A].every(i => i.status === 'idle'));
+
+  const entries = buildResumeEntries(instances, captureResumeFacts(instances));
+  const byId = Object.fromEntries(entries.map(e => [e.sessionId, e]));
+  assert.deepEqual(byId[C.sessionId].workers.map(w => w.sessionId), [W.sessionId]);
+  assert.equal(byId[A.sessionId].runAgent, true);
+  assert.equal('runAgent' in byId[W.sessionId], false);
+  assert.match(backgroundWorkLostNote(C.sessionId, [C.sessionId]), /`cc\.agent`.*do not resume/);
 });

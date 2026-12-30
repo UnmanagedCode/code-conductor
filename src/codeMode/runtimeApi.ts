@@ -1,12 +1,13 @@
 // The half of code mode the child process loads: the `cc` object a run_code
 // program sees, and the serialization of its outcome. The child must pull in no
-// server module: only the leaf modules limits.ts, ../argValidation.ts and
-// ../../shared/basics.ts, and Node built-ins.
+// server module: only the leaf modules limits.ts, fanOut.ts, ../argValidation.ts
+// and ../../shared/basics.ts, and Node built-ins.
 
 import { pathToFileURL } from 'node:url';
 import { validateArgs } from '../argValidation.ts';
 import { RUN_RESULT_CAP, RUN_ERROR_MESSAGE_CAP, RUN_ERROR_FIELD_CAP, cutChars, cutResult } from './limits.ts';
 import { isRecord } from '../../shared/basics.ts';
+import { parallel, pipeline } from './fanOut.ts';
 
 // The run's token travels in this header on every call and on the result
 // delivery; the server revokes it when the run's process settles.
@@ -16,7 +17,7 @@ export const RUN_TOKEN_ENV = 'CC_RUN_TOKEN';
 
 // Names on `cc` that are not tools: a plugin namespace spelled one of these is
 // reached with `cc.call('<id>__<tool>', args)`.
-export const RESERVED_METHODS: readonly string[] = ['call', 'describe_tools', 'then'];
+export const RESERVED_METHODS: readonly string[] = ['call', 'describe_tools', 'agent', 'parallel', 'pipeline', 'then'];
 
 // The run's plugin-provided names, `{id: [names]}` as JSON: sync routing in the
 // child needs them before any lookup (schemas and the module path come from the
@@ -41,6 +42,42 @@ export class ConductorError extends Error {
   }
 }
 
+// Why an agent (`cc.agent`) gave no result. `output` is the last text it wrote;
+// `output`, `sessionId` and `label` are null when there is none.
+export interface AgentFailure {
+  code: string;
+  message: string;
+  output: string | null;
+  sessionId: string | null;
+  label: string | null;
+  schemaErrors?: string[];
+  // The provider's HTTP status on a failed model call.
+  apiStatus?: number;
+}
+
+// What `cc.agent` throws: AgentFailure as an Error.
+export class AgentError extends Error {
+  code: string;
+  output: string | null;
+  sessionId: string | null;
+  label: string | null;
+  schemaErrors?: string[];
+  apiStatus?: number;
+  constructor({ message, code, output, sessionId, label, schemaErrors, apiStatus }: AgentFailure) {
+    super(message);
+    this.name = 'AgentError';
+    this.code = code;
+    this.output = output;
+    this.sessionId = sessionId;
+    this.label = label;
+    if (schemaErrors !== undefined) this.schemaErrors = schemaErrors;
+    if (apiStatus !== undefined) this.apiStatus = apiStatus;
+  }
+}
+
+// The run-agent route's answer once it has accepted the call.
+export type AgentReply = { ok: true; value: unknown } | { ok: false; error: AgentFailure };
+
 export interface CcOptions {
   // `<server>/mcp/<sessionId>`
   url: string;
@@ -55,10 +92,11 @@ export type CallFn = (name: string, args?: unknown) => Promise<unknown>;
 
 const PLUGIN_SEP = '__';
 
-// `cc.<tool>(args)`, `cc.<plugin_ns>.<tool>(args)`, `cc.call(name, args)` and
-// `cc.describe_tools(args)`. `call` is the one dispatcher: a `<id>__<m>` the run
-// snapshot lists as a plugin member runs the member path (callMember); any
-// other name is a REST-alias POST, which the server's live registry resolves.
+// `cc.<tool>(args)`, `cc.<plugin_ns>.<tool>(args)`, `cc.call(name, args)`,
+// `cc.describe_tools(args)`, `cc.agent(prompt, opts)`, `cc.parallel(fns)` and
+// `cc.pipeline(items, ...stages)`. `call` is the one dispatcher: a `<id>__<m>` the run snapshot lists as a plugin member runs the
+// member path (callMember); any other name is a REST-alias POST, which the
+// server's live registry resolves.
 export function createCc(opts: CcOptions): unknown {
   const doFetch = opts.fetch ?? fetch;
   // The server's answer, or the ConductorError a refusal or fault maps to.
@@ -79,6 +117,22 @@ export function createCc(opts: CcOptions): unknown {
     headers: { 'content-type': 'application/json', [RUN_TOKEN_HEADER]: opts.token },
     body: JSON.stringify(args ?? {}),
   }));
+  // The answer comes when the worker has finished; until then the server sends
+  // spaces, which JSON.parse passes over.
+  const agent = async (prompt: unknown, options: unknown = {}): Promise<unknown> => {
+    const res = await doFetch(`${opts.url}/run-agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [RUN_TOKEN_HEADER]: opts.token },
+      body: JSON.stringify({ prompt, opts: options }),
+    });
+    const text = await res.text();
+    let body: unknown = null;
+    try { body = JSON.parse(text); } catch { /* reported below */ }
+    if (isRecord(body) && body.ok === true) return body.value;
+    if (isRecord(body) && isRecord(body.error)) throw new AgentError(body.error as unknown as AgentFailure);
+    const refused = isRecord(body) && typeof body.code === 'string' ? { code: body.code, message: String(body.reason ?? '') } : { code: `HTTP_${res.status}`, message: text.slice(0, 500) };
+    throw new AgentError({ ...refused, output: null, sessionId: null, label: null });
+  };
   const describe = async (args: unknown = {}) => (await post('describe_tools', args) as { tools: unknown }).tools;
 
   // Per namespace and run: the server's lookup, then the module load. Each is
@@ -167,6 +221,9 @@ export function createCc(opts: CcOptions): unknown {
       if (typeof x !== 'string' || x === 'then') return undefined;
       if (x === 'call') return call;
       if (x === 'describe_tools') return describe;
+      if (x === 'agent') return agent;
+      if (x === 'parallel') return parallel;
+      if (x === 'pipeline') return pipeline;
       return member(x);
     },
   });

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { mkdtemp } from './tmpRegistry.mjs';
-import { waitFor } from './helpers.mjs';
+import { waitFor, api } from './helpers.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { bootWithSession, spawnIdle, runCodeRest, runCodeText, pidAlive } from './codeModeClient.mjs';
 import { gate, pidProgram, startRun, callTool, parseRunWake, wakesOf } from './backgroundRunCase.mjs';
@@ -64,7 +64,7 @@ test('the request ending does not stop the program', async (t) => {
     instances: srv.instances, callerId: inst.sessionId, tools: [], runs: createRunRegistry(),
     selfUrl: `${srv.baseUrl}/mcp`, signal: ac.signal,
   });
-  t.after(() => srv.instances.backgroundRuns.cancel(runId, inst.id));
+  t.after(() => srv.instances.backgroundRuns.cancel(runId, inst.id, 'cancelled'));
   const [pid] = await p.pids();
   ac.abort();
   // The abort path signals synchronously, so a kill would already be under way.
@@ -126,6 +126,25 @@ test('cancel_run stops the whole process group and still brings one report', asy
   assert.match(summary, /was cancelled/);
   assert.equal(meta.error.code, 'RUN_CANCELLED');
   assert.match(logs, /started/);
+  for (const pid of pids) await waitFor(() => !pidAlive(pid));
+});
+
+test("the user's Stop ends the program, and the report says who stopped it", async () => {
+  const inst = await caller();
+  const other = await caller();
+  const p = await pidProgram();
+  const { runId } = await startRun(srv, inst.sessionId, p.code);
+  const pids = await p.pids();
+  const stop = (id, run) => api(srv.baseUrl, 'POST', `/api/instances/${id}/runs/${run}/cancel`);
+  for (const [id, run] of [[other.id, runId], [inst.id, 'run-00000000']]) {
+    const refused = await stop(id, run);
+    assert.deepEqual([refused.status, refused.body.code], [404, 'RUN_UNKNOWN']);
+  }
+  const { status, body } = await stop(inst.id, runId);
+  assert.deepEqual([status, body], [200, { runId, cancelling: true }]);
+  const { summary, meta } = await report(inst, runId);
+  assert.match(summary, /stopped by the user/);
+  assert.equal(meta.error.code, 'RUN_CANCELLED');
   for (const pid of pids) await waitFor(() => !pidAlive(pid));
 });
 

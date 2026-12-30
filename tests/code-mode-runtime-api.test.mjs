@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createCc, serializeOutcome, ConductorError, RUN_TOKEN_HEADER,
+  createCc, serializeOutcome, AgentError, ConductorError, RUN_TOKEN_HEADER,
 } from '../src/codeMode/runtimeApi.ts';
 import { createRunRegistry } from '../src/codeMode/runs.ts';
 import { RUN_RESULT_CAP, RUN_ERROR_MESSAGE_CAP, RUN_ERROR_FIELD_CAP } from '../src/codeMode/limits.ts';
@@ -73,6 +73,73 @@ test('awaiting cc or a member never treats it as a thenable; symbol keys are und
   assert.equal(cc.x.then, undefined);
   assert.equal(cc[Symbol.iterator], undefined);
   assert.equal(await cc, cc);
+});
+
+// ── cc.parallel and cc.pipeline ──────────────────────────────────────────────
+
+// A promise the test settles.
+function deferred() {
+  const d = {};
+  d.promise = new Promise((resolve, reject) => { Object.assign(d, { resolve, reject }); });
+  return d;
+}
+const { cc: plain } = recorder(() => ({ body: {} }));
+
+test('cc.parallel runs every function at once and returns the slots in input order', async () => {
+  const [a, b] = [deferred(), deferred()];
+  const started = [];
+  const all = plain.parallel([() => { started.push('a'); return a.promise; }, () => { started.push('b'); return b.promise; }, () => 'now']);
+  assert.deepEqual(started, ['a', 'b']);
+  b.resolve('B');
+  a.resolve('A');
+  assert.deepEqual(await all, [{ ok: true, value: 'A' }, { ok: true, value: 'B' }, { ok: true, value: 'now' }]);
+});
+
+// Invariant: a failure is in its own slot, and what it says survives the
+// program's return.
+test('a throw fills its own slot, and its fields survive JSON', async () => {
+  const cycle = {}; cycle.self = cycle;
+  const rows = [
+    [new AgentError({ code: 'AGENT_SCHEMA_MISMATCH', message: 'agent "x": no', output: 'text', sessionId: 'ab12', label: 'x', schemaErrors: ['n: missing'] }),
+      { name: 'AgentError', message: 'agent "x": no', code: 'AGENT_SCHEMA_MISMATCH', output: 'text', sessionId: 'ab12', label: 'x', schemaErrors: ['n: missing'] }],
+    [new ConductorError('SESSION_UNKNOWN', 'no such', 200), { name: 'ConductorError', message: 'SESSION_UNKNOWN: no such', code: 'SESSION_UNKNOWN', reason: 'no such', status: 200 }],
+    [Object.assign(new RangeError('odd'), { big: 1n, cycle, fn: Math.max, gone: undefined, inf: Infinity }), { name: 'RangeError', message: 'odd', big: '1', cycle: '[object Object]', fn: String(Math.max), inf: 'Infinity' }],
+    ['just text', { name: 'Error', message: 'just text' }],
+    [null, { name: 'Error', message: 'null' }],
+  ];
+  const slots = await plain.parallel([...rows.map(([e]) => async () => { throw e; }), () => { throw new Error('sync'); }, () => 1]);
+  assert.deepEqual(JSON.parse(JSON.stringify(slots)), [...rows.map(([, error]) => ({ ok: false, error })), { ok: false, error: { name: 'Error', message: 'sync' } }, { ok: true, value: 1 }]);
+});
+
+// Invariant: items do not wait for each other between stages.
+test('cc.pipeline: a fast item is in stage 2 while a slow one is still in stage 1', async () => {
+  const slow = deferred();
+  const second = deferred();
+  const seen = [];
+  const all = plain.pipeline(['slow', 'fast'],
+    (prev, item, i) => { seen.push(['one', prev, item, i]); return item === 'slow' ? slow.promise : 'FAST'; },
+    (prev, item, i) => { seen.push(['two', prev, item, i]); second.resolve(); return `${prev}!`; });
+  await second.promise;
+  assert.deepEqual(seen, [['one', 'slow', 'slow', 0], ['one', 'fast', 'fast', 1], ['two', 'FAST', 'fast', 1]]);
+  slow.resolve('SLOW');
+  assert.deepEqual(await all, [{ ok: true, value: 'SLOW!' }, { ok: true, value: 'FAST!' }]);
+});
+
+test('cc.pipeline: an item that fails skips its remaining stages and no other item\'s', async () => {
+  const later = [];
+  const slots = await plain.pipeline([1, 2], (n) => { if (n === 1) throw new Error('bad'); return n; }, (n) => { later.push(n); return n * 10; });
+  assert.deepEqual(slots, [{ ok: false, error: { name: 'Error', message: 'bad' } }, { ok: true, value: 20 }]);
+  assert.deepEqual(later, [2]);
+});
+
+test('wrong input is a TypeError before anything runs, and a promise is told to be wrapped', async () => {
+  let ran = 0;
+  const fn = () => { ran += 1; };
+  await assert.rejects(plain.parallel([fn, Promise.resolve(1)]), (e) => e instanceof TypeError && /\(\) => cc\.agent/.test(e.message));
+  for (const call of [() => plain.parallel(fn), () => plain.parallel([fn, null]), () => plain.pipeline('ab', fn), () => plain.pipeline([1]), () => plain.pipeline([1], [fn]), () => plain.pipeline([1], fn, undefined)]) {
+    await assert.rejects(call, TypeError);
+  }
+  assert.equal(ran, 0);
 });
 
 // Pins: a string crosses with no quotes or escapes, and resultChars counts the raw length.
@@ -169,8 +236,8 @@ test('serializeOutcome: a thrown non-Error is stringified', () => {
 
 test('run registry: the first delivery wins, close revokes and returns it', () => {
   const runs = createRunRegistry();
-  const token = runs.open('caller');
-  assert.deepEqual(runs.get(token), { callerId: 'caller' });
+  const token = runs.open('caller', 'run-1');
+  assert.deepEqual(runs.get(token), { callerId: 'caller', runId: 'run-1' });
   const body = { result: '1', resultChars: 1, truncated: false };
   assert.equal(runs.deliver(token, body), 'ok');
   assert.equal(runs.deliver(token, { ...body, result: '2' }), 'delivered');
@@ -182,6 +249,7 @@ test('run registry: the first delivery wins, close revokes and returns it', () =
 
 test('run registry: tokens are distinct per run and unknown tokens are unknown', () => {
   const runs = createRunRegistry();
+  assert.equal(runs.get(runs.open('a')).runId, null, 'a foreground run has no run id');
   assert.notEqual(runs.open('a'), runs.open('a'));
   assert.equal(runs.get('nope'), undefined);
   assert.equal(runs.deliver('nope', { result: null, resultChars: 0, truncated: false }), 'unknown');

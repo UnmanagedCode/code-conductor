@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArchiveIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, CircleXIcon, LoaderCircleIcon, ListTodoIcon, BotIcon, ChevronDownIcon, PauseIcon, ZapIcon } from 'lucide-react';
+import { ArchiveIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, CircleXIcon, LoaderCircleIcon, ListTodoIcon, BotIcon, ChevronDownIcon, PauseIcon, SquareIcon, SquareTerminalIcon, ZapIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useSignal, useStore } from '@/state/createStore';
@@ -7,11 +7,14 @@ import { appStore } from '@/state/app';
 import type { Instance } from '@/state/types';
 import { peekTaskTracker, trackerSignal } from '@/app/trackers';
 import { openEndedSession, selectInstance, send } from '@/app/controller';
+import { stopBackgroundRun } from '@/app/sessionActions';
 import { Switch } from '@/components/ui/switch';
 import { endedWorkers, setShowEndedWorkers, showEndedWorkersStore, useSpawnedSessions, type EndedWorker } from './endedWorkers';
 import { ownsRun, stageText } from '@shared/conductors';
+import type { BackgroundRun } from '@shared/wireRows';
 import { runLabel, waitingOn } from '@shared/needsYou';
 import { readablePrompt } from '@shared/promptPreview';
+import { formatDuration } from '@shared/usage';
 import { formatAgo } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useSessionViewOnly } from '@/state/viewOnly';
@@ -141,6 +144,44 @@ export function SubagentPanel({ inst }: { inst: Instance }) {
         </ul>
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+/** The session's running background programs (`run_code`), one line each, with Stop. */
+export function BackgroundRunLines({ inst }: { inst: Instance }) {
+  const runs = (inst.backgroundRuns ?? []).filter((r) => r.state === 'running');
+  if (!runs.length) return null;
+  return (
+    <ul aria-label="Background programs" className="max-h-28 space-y-1 overflow-y-auto" data-background-runs>
+      {runs.map((r) => <BackgroundRunLine key={r.runId} inst={inst} run={r} />)}
+    </ul>
+  );
+}
+
+function BackgroundRunLine({ inst, run }: { inst: Instance; run: BackgroundRun }) {
+  const viewOnly = useSessionViewOnly(inst.sessionId);
+  const [stopping, setStopping] = React.useState(false);
+  const [, tick] = React.useState(0);
+  React.useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  async function stop() {
+    setStopping(true);
+    // Accepted, it stays so until the line goes: cc refuses a second stop once the program has ended.
+    if (!await stopBackgroundRun(inst.id, run.runId)) setStopping(false);
+  }
+  return (
+    <li className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+      <SquareTerminalIcon className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate" title={run.title}>{run.title}</span>
+      <span className="shrink-0 text-xs tabular-nums">{formatDuration(Date.now() - run.startedAt)}</span>
+      {!viewOnly && (
+        <Button variant="ghost" size="sm" className="ml-auto h-7 text-xs" disabled={stopping} onClick={() => void stop()} aria-label={`${stopping ? 'Stopping' : 'Stop'} ${run.title}`} title="Stop this program and the workers it started. The session is told that you stopped it.">
+          <SquareIcon /> {stopping ? 'Stopping…' : 'Stop'}
+        </Button>
+      )}
+    </li>
   );
 }
 

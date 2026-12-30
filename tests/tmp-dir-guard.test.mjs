@@ -62,7 +62,7 @@ const REGISTRY_IMPORT = /import\s*\{([^}]*)\}\s*(?:\/\*[\s\S]*?\*\/\s*)*from\s*(
 // until the first other token; returns the [start, end) spans of the IMPORT
 // tokens it consumed. Comment text is consumed but never a span, so an import
 // spelled inside a leading comment binds nothing.
-const IMPORT_TOKEN = /import\b(?:[^'";]*?\bfrom\s*)?(['"])[^'"\n]*\1[ \t]*;?/y;
+const IMPORT_TOKEN = /import\b\s*(?:[^'";]*?\bfrom\s*)?(['"])[^'"\n]*\1[ \t]*;?/y;
 const SKIP_TOKENS = [/\s+/y, /\/\/[^\n]*/y, /\/\*[\s\S]*?\*\//y, /#![^\n]*/y];
 function leadingImportSpans(source) {
   const spans = [];
@@ -196,6 +196,7 @@ test('scanner accepts registry imports and their bare uses, and only whole words
     ['single import and call', "import { mkdtemp } from './tmpRegistry.mjs';\nconst d = await mkdtemp('x-');"],
     ['multi-line import with both names', "import {\n  mkdtemp,\n  mkdtempSync,\n} from '../tmpRegistry.mjs';\nawait mkdtemp('a-');\nmkdtempSync('b-');"],
     ['import after a leading comment block', "// header\n/* block\n   comment */\nimport fs from 'node:fs';\nimport { mkdtemp } from './tmpRegistry.mjs';\nawait mkdtemp('x-');"],
+    ['import after a side-effect import', "import './setup.mjs';\nimport { mkdtemp } from './tmpRegistry.mjs';\nawait mkdtemp('x-');"],
     ['multi-line import with a comment before from', "import {\n  mkdtemp, // the async mint\n} /* source */ from './tmpRegistry.mjs';\nawait mkdtemp('x-');"],
     ['shebang then import', "#!/usr/bin/env node\nimport { mkdtemp } from './tmpRegistry.mjs';\nawait mkdtemp('x-');"],
     ['identifiers that merely contain the word', 'mymkdtempHelper();\nfs.mymkdtempHelper();\nmkdtempHelper2();'],

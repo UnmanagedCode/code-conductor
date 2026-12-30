@@ -58,10 +58,10 @@ import {
 } from './readRenderers.ts';
 import { pageInstanceEvents, pagePersistedEvents } from '../eventArchive.ts';
 import {
-  capText, MSG_TEXT_CAP, TOOL_ARG_VALUE_CAP, reconstructMessages, mergeRecentWithDisk, capBlockInput,
+  capText, MSG_TEXT_CAP, TOOL_ARG_VALUE_CAP, mergeRecentWithDisk, capBlockInput,
   hasPlanOrQuestions, ringTurnIndex, bondTrailingTurn, loadDiskSelection,
-  type ReconMessage,
 } from './messageReconstruction.ts';
+import { reconstructMessages, type ReconMessage } from '../reconstructMessages.ts';
 import { loadPlaybooks, playbookDetail, legalMovesFrom, decide, missingPlaybookCause, type Playbook } from '../playbooks.ts';
 import { runMembers, playbookBinding, type Projection } from '../playbookState.ts';
 import { conductProjectPath, isConductorInstance } from '../conduct.ts';
@@ -103,6 +103,8 @@ export interface McpCtx {
   capabilities?: PlatformCapabilities;
   limits?: FormatLimits;
   format?: McpFormat;
+  // The background program whose `cc.agent` this spawn is (src/codeMode/ctx.ts).
+  agentRunId?: string;
 }
 
 // Loose type for handlers that don't destructure their args (schema-validated
@@ -177,6 +179,8 @@ export const CONDUCTOR_VIEW_KEYS: (keyof InstanceSummary)[] = [
   'segmentCount',
   // Explains an unexpected wake.
   'queuedCount',
+  // Which of the caller's background programs a worker belongs to.
+  'runId',
   // Explain a stalled worker and when it comes back.
   'autoResumeAt',
   'overageActive',
@@ -909,6 +913,7 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
       // panel. An instanceId, not a sessionId: SubagentPanel and
       // conductedSubtreeOf match on instanceId.
       callerInstanceId: callerInst?.id ?? null,
+      runId: ctx.agentRunId ?? null,
       actor: callerId ? { type: 'conductor' as const, sessionId: callerId } : { type: 'system' as const },
     };
     inst = await instances.create(createArgs);
@@ -1747,7 +1752,7 @@ export async function listConductorConventions() {
 }
 
 // isTextBearing is a handler-side filter, not part of the reconstruction engine
-// (./messageReconstruction.ts).
+// (../reconstructMessages.ts).
 function isTextBearing(m: ReconMessage): boolean {
   return m.text.length > 0 || !!m.narration || hasPlanOrQuestions(m);
 }
@@ -1771,7 +1776,7 @@ function renderQuestions(questions: Question[]): string {
   return lines.join('\n');
 }
 
-// Segments are ordered by the arrival-order seq messageReconstruction.ts
+// Segments are ordered by the arrival-order seq ../reconstructMessages.ts
 // records, NOT hardcoded prose-then-plan; one missing its seq sorts last.
 // Narration gets its own header so a reader never takes the worker's progress
 // note for its answer.

@@ -16,7 +16,9 @@ import { TEXT_LIMITS, JSON_ECHO_CAP, JSON_LIMITS, limitsFor, type FormatLimits }
 import { createCallStream } from './callStream.ts';
 import { createRunRegistry, type RunOutcome } from '../codeMode/runs.ts';
 import { RUN_TOKEN_HEADER } from '../codeMode/runtimeApi.ts';
-import { RUN_CALLER_RETURN_WAIT_MS, RUN_RESULT_BODY_LIMIT_BYTES } from '../codeMode/limits.ts';
+import { AGENT_KEEPALIVE_MS, RUN_CALLER_RETURN_WAIT_MS, RUN_RESULT_BODY_LIMIT_BYTES } from '../codeMode/limits.ts';
+import { agentRefusal } from '../codeMode/runCode.ts';
+import type { SpawnResult } from '../codeMode/runAgents.ts';
 import { waitFor } from '../waitFor.ts';
 import { describeToolsTool, callSpellingOf } from '../codeMode/describeTools.ts';
 import type { CodeModeCtx, ProgressTiming, RunCodeMember } from '../codeMode/ctx.ts';
@@ -897,28 +899,35 @@ export function buildMcpRouter(
     restFault(res, 403, 'RUN_TOKEN_INVALID', 'the run token is unknown, spent, or belongs to another session');
   };
 
-  // Resolves once no process of the program's session is on its way back, or
-  // after RUN_CALLER_RETURN_WAIT_MS.
-  function callerReturned(sid: string): Promise<void> {
+  // Resolves once no process of the program's session is on its way back, after
+  // RUN_CALLER_RETURN_WAIT_MS, or when `signal` aborts.
+  function callerReturned(sid: string, signal?: AbortSignal): Promise<void> {
     const away = () => instances?.anyForSession(sid)?.transition.comingBack === true;
     return waitFor<void>({
-      initial: () => (away() ? null : { value: undefined }),
+      initial: () => (away() && !signal?.aborted ? null : { value: undefined }),
       subscribe: (settle) => {
         const onSettled = () => { if (!away()) settle(); };
         instances!.on('transition_settled', onSettled);
-        return () => { instances!.off('transition_settled', onSettled); };
+        const onAbort = () => settle();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        return () => {
+          instances!.off('transition_settled', onSettled);
+          signal?.removeEventListener('abort', onAbort);
+        };
       },
       timeoutMs: RUN_CALLER_RETURN_WAIT_MS,
       onTimeout: () => undefined,
     });
   }
 
+  interface RestCaller { callerId: string | null; callerKind: CallerKind; token: string | null }
+
   // The alias preamble: format, then the caller. `token` is set when the request
   // carries a valid run token (a run_code child); a token that is unknown,
   // spent, or another caller's is refused. A child's request waits out its
   // session's relaunch, and its token is checked after the wait: the run may have
   // been stopped meanwhile.
-  async function restPreamble(req: express.Request, res: express.Response, sid: string | undefined): Promise<{ callerId: string | null; callerKind: CallerKind; token: string | null } | null> {
+  async function restPreamble(req: express.Request, res: express.Response, sid: string | undefined): Promise<RestCaller | null> {
     if (!restFormat(req, res)) return null;
     const token = req.get(RUN_TOKEN_HEADER) ?? null;
     if (token !== null && sid !== undefined && runs.get(token)?.callerId === sid) await callerReturned(sid);
@@ -926,6 +935,21 @@ export function buildMcpRouter(
     if (isUrlFault(callerId)) { restFault(res, urlFaultStatus(callerId), callerId.code, callerId.reason); return null; }
     if (token !== null && runs.get(token)?.callerId !== callerId) { tokenRefused(res); return null; }
     return { callerId, callerKind: callerKindOf(instances, callerId), token };
+  }
+
+  // The tool context of one alias call.
+  async function restCtx(req: express.Request, pre: RestCaller, signal: AbortSignal): Promise<McpCtx> {
+    const composed = await composeTools('json', pre.callerKind);
+    // describe_tools is run-scoped: composed in only for a call carrying a run
+    // token, so it is in neither tools/list nor the listing.
+    const tools = pre.token === null ? composed.tools : [...composed.tools, describeToolsTool];
+    return {
+      instances, tools, coreTools: registries.json[pre.callerKind].set, textOnlyTools: composed.textOnly, barredTools: composed.barred, runCodeMembers: composed.runCodeMembers, callerKind: pre.callerKind, callerId: pre.callerId, playbookGate, capabilities,
+      format: 'json', limits: JSON_LIMITS, runs, selfUrl: selfUrlOf(req), codeModeTiming, signal,
+      run: pre.token === null ? null : { callerId: pre.callerId as string },
+      // The alias reads no `_meta`, so its calls queue no tool-result nudge.
+      toolUseId: null,
+    };
   }
 
   async function restCall(req: express.Request, res: express.Response, sid: string | undefined, name: string | undefined) {
@@ -940,20 +964,9 @@ export function buildMcpRouter(
     if (!name) { restFault(res, 404, 'TOOL_UNKNOWN', 'no tool named — POST /mcp/tools/<name>'); return; }
     const args: unknown = req.body;
     if (!isRecord(args)) { restFault(res, 400, 'ARGS_INVALID', 'the request body must be a JSON object of the tool\'s arguments'); return; }
-    const composed = await composeTools('json', pre.callerKind);
-    const { textOnly } = composed;
-    // describe_tools is run-scoped: composed in only for a call carrying a run
-    // token, so it is in neither tools/list nor the listing.
-    const tools = pre.token === null ? composed.tools : [...composed.tools, describeToolsTool];
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableFinished) ac.abort(); });
-    const ctx: McpCtx = {
-      instances, tools, coreTools: registries.json[pre.callerKind].set, textOnlyTools: textOnly, barredTools: composed.barred, runCodeMembers: composed.runCodeMembers, callerKind: pre.callerKind, callerId: pre.callerId, playbookGate, capabilities,
-      format: 'json', limits: JSON_LIMITS, runs, selfUrl: selfUrlOf(req), codeModeTiming, signal: ac.signal,
-      run: pre.token === null ? null : { callerId: pre.callerId as string },
-      // The alias reads no `_meta`, so its calls queue no tool-result nudge.
-      toolUseId: null,
-    };
+    const ctx = await restCtx(req, pre, ac.signal);
     const outcome = await runTool(name, args, ctx);
     if (outcome.kind === 'fault') {
       // A text-only plugin tool is absent from this alias's own listing: a
@@ -1006,6 +1019,57 @@ export function buildMcpRouter(
     res.status(204).end();
   }
 
+  // `cc.agent`: starts a worker for a background program and answers when it has
+  // finished and is retired (src/codeMode/runAgents.ts). Always HTTP 200 once
+  // accepted, since the headers go out at once and a space follows every
+  // AGENT_KEEPALIVE_MS. A program that drops the connection drops its agent.
+  async function runAgent(req: express.Request, res: express.Response, sid: string) {
+    if (!req.is('application/json')) {
+      restFault(res, 415, 'CONTENT_TYPE_UNSUPPORTED', 'an agent call is a JSON body — send content-type: application/json');
+      return;
+    }
+    const pre = await restPreamble(req, res, sid);
+    if (!pre) return;
+    if (pre.token === null) { restFault(res, 403, 'RUN_TOKEN_INVALID', `an agent call needs the ${RUN_TOKEN_HEADER} header`); return; }
+    const runId = runs.get(pre.token)?.runId ?? null;
+    const { prompt, opts = {} } = asRecord(req.body);
+    if (typeof prompt !== 'string' || !isRecord(opts)) { restFault(res, 400, 'ARGS_INVALID', 'cc.agent takes a prompt string and an options object'); return; }
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+    const refused = agentRefusal(await restCtx(req, pre, ac.signal), runId !== null);
+    if (refused) { restFault(res, refused.code === 'TOOL_UNAVAILABLE_TO_CALLER' ? 403 : 409, refused.code, refused.reason); return; }
+
+    // As a direct spawn_instance call: the same argument check, playbook gate and
+    // event log. The gate passes a call whose caller has no process, so the
+    // caller is waited for and resolved again.
+    const spawn = async (args: Record<string, unknown>, signal: AbortSignal): Promise<SpawnResult> => {
+      await callerReturned(sid, signal);
+      if (signal.aborted) return { code: 'RUN_CANCELLED', reason: 'stopped before its worker started' };
+      const callerId = resolveCaller(instances, sid);
+      if (isUrlFault(callerId)) return { code: callerId.code, reason: callerId.reason };
+      const ctx: McpCtx = { ...await restCtx(req, { ...pre, callerId, callerKind: callerKindOf(instances, callerId) }, signal), agentRunId: runId as string };
+      const outcome = await runTool('spawn_instance', args, ctx);
+      if (outcome.kind === 'fault') return { code: outcome.code, reason: outcome.reason };
+      if (outcome.kind === 'internal') return { code: 'INTERNAL', reason: errMessage(outcome.error) ?? 'internal error' };
+      const view = jsonView(outcome, ctx);
+      if ('internal' in view) return { code: 'INTERNAL', reason: view.internal };
+      if (view.isError) return { code: String(view.structured.code), reason: String(view.structured.reason ?? '') };
+      return { sessionId: String(view.structured.sessionId) };
+    };
+
+    res.status(200).type('json');
+    res.flushHeaders();
+    const alive = setInterval(() => { res.write(' '); }, codeModeTiming?.agentKeepaliveMs ?? AGENT_KEEPALIVE_MS);
+    try {
+      const reply = await (instances as InstanceManagerLike).runAgents.start({
+        runId: runId as string, callerId: pre.callerId as string, prompt, opts, spawn, signal: ac.signal,
+      });
+      res.end(JSON.stringify(reply));
+    } finally {
+      clearInterval(alive);
+    }
+  }
+
   // The run_code child's lookup of a plugin's members: where the module file
   // is, the context its factory gets, and the members' input schemas. Token-gated
   // like /run-result.
@@ -1052,6 +1116,7 @@ export function buildMcpRouter(
   r.post('/:sid/tools', safe((req, res) => restCall(req, res, req.params.sid, undefined)));
   r.post('/:sid/tools/:name', safe((req, res) => restCall(req, res, req.params.sid, req.params.name)));
   r.post('/:sid/run-result', safe((req, res) => runResult(req, res, req.params.sid)));
+  r.post('/:sid/run-agent', safe((req, res) => runAgent(req, res, req.params.sid)));
   r.get('/:sid/run-modules/:id', safe((req, res) => runModule(req, res, req.params.sid, req.params.id)));
 
   // Nothing under /mcp falls through to the web UI's HTML.
@@ -1064,7 +1129,7 @@ export function buildMcpRouter(
   // Express's HTML page.
   r.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (res.headersSent) { next(err); return; }
-    const rest = /^\/(?:[^/]+\/)?tools(?:\/|$)/.test(req.path) || /^\/[^/]+\/run-result$/.test(req.path) || /^\/[^/]+\/run-modules\/[^/]+$/.test(req.path);
+    const rest = /^\/(?:[^/]+\/)?tools(?:\/|$)/.test(req.path) || /^\/[^/]+\/run-(?:result|agent)$/.test(req.path) || /^\/[^/]+\/run-modules\/[^/]+$/.test(req.path);
     const fault = bodyParserFault(err);
     if (fault) {
       if (rest) { restFault(res, fault.status, fault.code, fault.reason); return; }

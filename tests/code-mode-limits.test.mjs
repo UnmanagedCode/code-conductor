@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   clampRunCodeTimeoutMs, RUN_CODE_DEFAULT_TIMEOUT_MS, RUN_CODE_MAX_TIMEOUT_MS,
   RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS, RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS, CC_MCP_SERVER_TIMEOUT_MS,
-  RUN_RESULT_CAP, RUN_LOGS_CAP, RUN_ERROR_MESSAGE_CAP, RUN_META_HEADROOM, PROGRESS_HEARTBEAT_MS, describeDuration,
+  clampAgentTimeoutMs, AGENT_DEFAULT_TIMEOUT_MS, AGENT_KEEPALIVE_MS, RUN_RESULT_CAP, RUN_LOGS_CAP, RUN_ERROR_MESSAGE_CAP, RUN_META_HEADROOM, PROGRESS_HEARTBEAT_MS, describeDuration,
 } from '../src/codeMode/limits.ts';
 import { clampBashTimeoutMs } from '../src/mcp/handlers.ts';
 import { MCP_RESULT_CHAR_BUDGET } from '../src/toolContent.ts';
@@ -31,6 +31,16 @@ test('a background run has its own default and max, and the foreground pair is u
   assert.equal(clampRunCodeTimeoutMs(RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS * 10, true), RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS);
   assert.ok(RUN_CODE_BACKGROUND_DEFAULT_TIMEOUT_MS > RUN_CODE_MAX_TIMEOUT_MS, 'a background run outlasts what a call can hold open');
   assert.equal(clampRunCodeTimeoutMs(RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS), RUN_CODE_MAX_TIMEOUT_MS);
+});
+
+test("an agent's time limit has its own default and a background run's max", () => {
+  for (const bad of [undefined, null, 'x', 0, -5, NaN, Infinity]) assert.equal(clampAgentTimeoutMs(bad), AGENT_DEFAULT_TIMEOUT_MS, String(bad));
+  assert.equal(clampAgentTimeoutMs(1234), 1234);
+  assert.equal(clampAgentTimeoutMs(RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS * 10), RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS);
+});
+
+test('an unanswered agent call hears from cc inside the five minutes fetch allows', () => {
+  assert.ok(AGENT_KEEPALIVE_MS < 5 * 60_000);
 });
 
 test('the MCP server timeout outlasts every call cc can hold open', () => {

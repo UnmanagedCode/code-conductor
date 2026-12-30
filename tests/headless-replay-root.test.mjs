@@ -79,7 +79,7 @@ test('a failed answer is logged', async () => {
   watchReplayRoot({ instances: m, sessionId: SID, log: (l) => lines.push(l) });
   m.emit('status', question(root, 1));
   await settle(); await settle();
-  assert.deepEqual(lines, ['headless: answering the root conductor failed: closed']);
+  assert.deepEqual(lines, ['headless: answering the session failed: closed']);
 });
 
 // Invariant: detach removes the listener; no ask is answered after it.

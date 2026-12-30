@@ -15,7 +15,7 @@ import { startConducting } from '@/features/dialogs/conduct';
 import { SessionWidthHandles } from './SessionWidthHandles';
 import { SessionHeader } from './SessionHeader';
 import { LandingMark } from './LandingMark';
-import { SubagentPanel, TaskPanel, TurnIndicator } from './SessionPanels';
+import { BackgroundRunLines, SubagentPanel, TaskPanel, TurnIndicator } from './SessionPanels';
 import { UsageChip } from './UsageChip';
 import { EndedBanner } from './EndedBanner';
 import { focusPromptAfterSelect, promptBox } from './promptFocus';
@@ -97,6 +97,7 @@ export function SessionView() {
         <div {...column} className="mx-auto w-full space-y-2 px-3 pb-[max(env(safe-area-inset-bottom,0px),0.75rem)] md:px-6">
           <TaskPanel inst={inst} />
           <SubagentPanel inst={inst} />
+          <BackgroundRunLines inst={inst} />
           <TurnIndicator inst={inst} />
           {inst.ended && <EndedBanner inst={inst} />}
           {!viewOnly && <Composer ref={composerRef} inst={inst} usageSlot={<UsageChip inst={inst} />} />}

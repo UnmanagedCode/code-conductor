@@ -93,6 +93,14 @@ test('no live conductor: NO_CONDUCTOR', async (t) => {
     r.start(C);
     assert.equal((await r.notify(C, 'm')).code, 'NO_CONDUCTOR');
   });
+  await t.test("the sender is a background program's agent", async (t) => {
+    const r = rig(t);
+    const P = r.mk('P');
+    const C = r.mk('C', { callerInstanceId: 'P', runId: 'run-00000001' });
+    r.start(C);
+    assert.equal((await r.notify(C, 'm')).code, 'NO_CONDUCTOR');
+    assert.equal(P.calls.length, 0);
+  });
   await t.test('the owner has no process and none coming', async (t) => {
     const r = rig(t);
     const { P, C } = pair(r);

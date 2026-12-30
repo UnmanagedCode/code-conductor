@@ -88,6 +88,7 @@ import { buildArchive, currentSegmentScope } from './eventArchive.ts';
 import { IdleSubscriptionHub, PARKED_BACKSTOP_MS, type NotifyResult } from './idleSubscriptions.ts';
 import { reconcileBackgroundJobs, jobWaiters, type BackgroundJob } from './backgroundJobs.ts';
 import { BackgroundRuns } from './codeMode/backgroundRuns.ts';
+import { RunAgents } from './codeMode/runAgents.ts';
 import { OverageResumeController } from './overageResume.ts';
 import { UsageOverageMonitor } from './usageOverageMonitor.ts';
 import { usageDomainOfBackend } from './usageWindowDomains.ts';
@@ -223,6 +224,7 @@ interface InstanceConstructorInput {
   pristine?: boolean;
   conducted?: boolean;
   callerInstanceId?: string | null;
+  runId?: string | null;
   parentSessionId?: string | null;
   rootSessionId?: string | null;
   debug?: boolean;
@@ -550,6 +552,11 @@ export class Instance extends EventEmitter implements InstanceLike {
   draftTitle: string | null = null;
   conducted: boolean;
   callerInstanceId: string | null;
+  // The background program that started this worker with `cc.agent`, else null.
+  // The program waits for the worker, so the spawner is not woken by it
+  // (IdleSubscriptionHub.ownersOf). Set at create only, never persisted: a later
+  // resume of the session is an ordinary worker.
+  readonly runId: string | null;
   // Public sessionId of the conductor that spawned this worker, resolved once at
   // create: from the caller, or on a caller-less resume from the stored chain.
   // Recorded on the session as `parent` at spawn.
@@ -733,7 +740,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // `_stopRequests` counts the stops requested so far (an interrupt of either
   // tier, or a kill); `_stopRequestsAtTurnStart` is its value when the current
   // turn began. If they differ, this turn was asked to stop, whatever has become
-  // of the request since. Read by plan auto-approve.
+  // of the request since: `stopRequestedThisTurn`. Read by plan auto-approve.
   _stopRequests: number = 0;
   _stopRequestsAtTurnStart: number = 0;
   // Auto-stop / auto-resume on overage. `autoStoppedForOverage` means an
@@ -928,7 +935,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   _spawnEnv: NodeJS.ProcessEnv = {};
   _overageGate: (() => { active: boolean; resetsAt: number | null }) | null = null;
 
-  constructor({ id, project, cwd, transcriptPlace, mode, effort, thinking, model, contextWindowTokens = null, backend = CLAUDE_BACKEND_ID, hookCallbackUrl = null, mcpServerUrl = null, conductorUrl = null, worktree = null, persistent = false, pristine = false, conducted = false, callerInstanceId = null, parentSessionId = null, rootSessionId = null, debug = false, claudePluginDirs = [], conventionSkillsDir = null, launcher = defaultClaudeLauncher, platform = hostPlatform }: InstanceConstructorInput) {
+  constructor({ id, project, cwd, transcriptPlace, mode, effort, thinking, model, contextWindowTokens = null, backend = CLAUDE_BACKEND_ID, hookCallbackUrl = null, mcpServerUrl = null, conductorUrl = null, worktree = null, persistent = false, pristine = false, conducted = false, callerInstanceId = null, runId = null, parentSessionId = null, rootSessionId = null, debug = false, claudePluginDirs = [], conventionSkillsDir = null, launcher = defaultClaudeLauncher, platform = hostPlatform }: InstanceConstructorInput) {
     super();
     this.id = id;
     this._platform = platform;
@@ -984,6 +991,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // Instance ID of the conductor that spawned this worker via spawn_instance;
     // null for sessions created by the browser UI / HTTP path.
     this.callerInstanceId = callerInstanceId ?? null;
+    this.runId = runId ?? null;
     this.parentSessionId = parentSessionId ?? null;
     this.rootSessionId = rootSessionId ?? null;
     this._liveAsk = new LiveAskFacts(() => this._planAutoApproves());
@@ -1099,6 +1107,7 @@ export class Instance extends EventEmitter implements InstanceLike {
       pristine: this.pristine,
       conducted: this.conducted,
       callerInstanceId: this.callerInstanceId,
+      runId: this.runId,
       // Spawn-tree links (public sessionIds).
       rootSessionId: linked ? this.rootSessionId : null,
       parentSessionId: linked ? this.parentSessionId : null,
@@ -2638,13 +2647,17 @@ export class Instance extends EventEmitter implements InstanceLike {
     return typeof u === 'number' && u >= t.value / 100;
   }
 
+  // Whether a stop was requested during the current turn, or the last one while idle.
+  get stopRequestedThisTurn(): boolean {
+    return this._stopRequests !== this._stopRequestsAtTurnStart;
+  }
+
   // Send a held plan card out, approving it when auto-approve applies. Approval
   // fires here, not in the client, so it works with no tab subscribed. A turn
   // asked to stop is not restarted by an approval: its plan waits for the user.
   _emitPlanRequest(plan: UiEventOf<'plan_request'>): void {
     const stopRequests = this._stopRequests;
-    const stopped = stopRequests !== this._stopRequestsAtTurnStart;
-    const approve = !stopped && this._planAutoApproves();
+    const approve = !this.stopRequestedThisTurn && this._planAutoApproves();
     if (approve) plan.autoApproved = true;
     this._emitUi(plan);
     if (approve) this._fireAutoApprovePlan(stopRequests);
@@ -3601,6 +3614,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   _claudePluginDirsResolver: () => Promise<string[]>;
   _coreClaudePluginRoot: string;
   _idleHub: IdleSubscriptionHub;
+  runAgents: RunAgents;
   backgroundRuns: BackgroundRuns;
   _overageResume: OverageResumeController;
   _sessionRenew: SessionRenewController;
@@ -3660,10 +3674,13 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     // carrying a fixture skill, or at a broken root.
     this._coreClaudePluginRoot = CORE_CLAUDE_PLUGIN_ROOT;
     this._idleHub = new IdleSubscriptionHub(this);
+    this.runAgents = new RunAgents(this);
     this.backgroundRuns = new BackgroundRuns({
       platform,
       deliver: (callerInstanceId, runId, run) => { void this._idleHub.deliver(callerInstanceId, runId, { run }); },
       onChange: (runId) => { this.emit('subscription_changed', { targetId: runId }); },
+      openAgents: (runId) => this.runAgents.openRun(runId),
+      endAgents: (runId) => this.runAgents.endRun(runId),
     });
     this._overageResume = new OverageResumeController(this);
     // Managed session renewal (`renew_session`, src/sessionRenew.ts), keyed by
@@ -3738,8 +3755,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // Stop every wake delivery — the resume-restart drain's, so no session it
   // winds down starts another turn on the way out — until resumeWakes(), which
   // an aborted restart calls (abortDrain, src/resumeRestart.ts).
-  suspendWakes(): void { this._idleHub.suspend(); this._idleRenewNudge.suspend(); }
-  resumeWakes(): void { this._idleHub.resume(); this._idleRenewNudge.resume(); }
+  suspendWakes(): void { this._idleHub.suspend(); this._idleRenewNudge.suspend(); this.runAgents.suspend(); }
+  resumeWakes(): void { this._idleHub.resume(); this._idleRenewNudge.resume(); this.runAgents.resume(); }
   // Settings → Models saved the idle-renewal nudge: start or stop its sweep.
   syncIdleRenewNudge(): void { this._idleRenewNudge.sync(); }
   // The sessionIds of the targets THIS instanceId owns, i.e. whose next turn will
@@ -4229,7 +4246,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
   }
 
-  async _doCreateResolved({ project, resume, mode, effort, tier, role, thinking, model, contextWindowTokens: carriedContextWindowTokens, backend: explicitBackend, worktree, baseWorktree, name, persistent, pristine, conducted, callerInstanceId, debug, autoApprovePlan, playbookEnforcement, prefill, actor, launchCause }: CreateInstanceInput = {}, publicId: string | null = null): Promise<Instance> {
+  async _doCreateResolved({ project, resume, mode, effort, tier, role, thinking, model, contextWindowTokens: carriedContextWindowTokens, backend: explicitBackend, worktree, baseWorktree, name, persistent, pristine, conducted, callerInstanceId, runId, debug, autoApprovePlan, playbookEnforcement, prefill, actor, launchCause }: CreateInstanceInput = {}, publicId: string | null = null): Promise<Instance> {
     // On a resume with no explicit worktree, recover the session's recorded
     // project + worktree, so a caller that knows only the sessionId can resume.
     // The cwd must be right: the CLI derives the transcript path from it, so a
@@ -4624,6 +4641,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       pristine: !!pristine,
       conducted: conductedFlag,
       callerInstanceId: effectiveCaller,
+      runId: runId ?? null,
       parentSessionId,
       rootSessionId,
       debug: !!(debug ?? getDebugByDefault()),
@@ -5000,7 +5018,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // session can be deterministically re-spawned via spawn_instance without
   // reconstructing it from a transcript; `parentSessionId` is the spawner's
   // CURRENT sessionId (a rotated parent resolves), so whoever resumes a row knows
-  // which session re-spawns it. The spawn graph needs no visited set: a caller
+  // which session re-spawns it. A background program's agents are left out: they
+  // end with their program. The spawn graph needs no visited set: a caller
   // exists before its child, so it is acyclic.
   conductedSubtreeOf(rootId: string): SubtreeRow[] {
     const out: SubtreeRow[] = [];
@@ -5008,7 +5027,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     for (let parentId = queue.shift(); parentId !== undefined; parentId = queue.shift()) {
       const parentSessionId = this.byId.get(parentId)?.sessionId ?? null;
       for (const inst of this.byId.values()) {
-        if (inst.callerInstanceId !== parentId) continue;
+        if (inst.callerInstanceId !== parentId || inst.runId) continue;
         queue.push(inst.id);
         if (!inst.sessionId) continue;
         out.push({
@@ -5024,12 +5043,13 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
 
   // Live (proc-attached) instances spawned by conductorId, for the renewal state
   // block (src/sessionRenew.ts): a safety net so a worker missing from a degraded
-  // self-authored summary is never orphaned.
+  // self-authored summary is never orphaned. A background program's agents are left
+  // out: the block names the program, and it retires them.
   liveOwnedBy(conductorId: string): Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> {
     const out: Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> = [];
     for (const inst of this.byId.values()) {
       if (inst.id === conductorId) continue;
-      if (inst.callerInstanceId !== conductorId || !inst.proc) continue;
+      if (inst.callerInstanceId !== conductorId || !inst.proc || inst.runId) continue;
       out.push({
         sessionId: inst.sessionId,
         project: inst.project,
