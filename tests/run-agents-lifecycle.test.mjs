@@ -236,24 +236,61 @@ test("an agent admitted while its caller is being rewound starts once the caller
   assert.deepEqual(codes((await r.report()).value), ['1', '2']);
 });
 
-// Invariant: a restart that is called off costs only the turns it stopped.
-test('while a restart is prepared nothing starts or is judged, and calling it off lets the rest go on', async (t) => {
+// cc has judged an agent once it closes that agent's stdin: retiring starts so, at
+// once, while the session leaves the registry only when its process is gone.
+const judged = (cli) => cli.stdin.writableEnded;
+
+// Invariant: a restart being prepared starts no agent, and calling it off starts
+// the ones called for meanwhile.
+test('an agent called for while a restart is prepared is spawned only once the restart is called off', async (t) => {
+  const r = await boot(t);
+  const seen = creations(r);
+  const g = await gate();
+  await r.run(`${g.block} return await slot(cc.agent('go', { project: 'p' }));`);
+  r.instances.suspendWakes();
+  await g.open();
+  await waitFor(() => r.calls.length === 1);
+  await settles();
+  assert.equal(seen.length, 0, 'taken by cc, with a place free, and not spawned');
+  r.instances.resumeWakes();
+  answer(await r.agent('go'), 'went');
+  assert.deepEqual((await r.report()).value, { ok: true, value: 'went' });
+  assert.equal(seen.length, 1);
+});
+
+// Invariant: a restart being prepared judges no agent, and calling it off is
+// itself enough to judge the ones that finished meanwhile.
+test('an agent that finishes while a restart is prepared is judged once the restart is called off, with no further event', async (t) => {
+  const r = await boot(t);
+  await r.run(`return await slot(cc.agent('go', { project: 'p' }));`);
+  const a = await r.agent('go');
+  const cli = a.proc;
+  r.instances.suspendWakes();
+  answer(a, 'finished');
+  await waitFor(() => a.status === 'idle');
+  await settles();
+  assert.equal(judged(cli), false, 'not judged while the restart is prepared');
+  const events = [];
+  for (const name of ['status', 'subscription_changed', 'event']) r.instances.on(name, () => { if (!judged(cli)) events.push(name); });
+  r.instances.resumeWakes();
+  await waitFor(() => judged(cli), { label: 'the agent is judged' });
+  assert.deepEqual(events, [], 'premise: nothing but resumeWakes caused it');
+  assert.deepEqual((await r.report()).value, { ok: true, value: 'finished' });
+});
+
+// Invariant: a restart that is called off costs a program only the turns it stopped.
+test('after a restart is called off, the agent it stopped has failed as interrupted and the finished and queued ones give results', async (t) => {
   const r = await boot(t);
   r.instances.runAgents.limit = 2;
-  const seen = creations(r);
   await r.run(`${inOrder('done', 'stopped', 'queued')} return await Promise.all(slots);`);
   const [done, stopped] = await Promise.all([r.agent('done'), r.agent('stopped')]);
-  r.instances.suspendWakes();
-  answer(done, 'finished');
-  await settles();
-  assert.equal(r.agents().length, 2, 'the finished one is not judged yet');
   const quiet = { info() {}, log() {}, warn() {}, error() {} };
+  answer(done, 'finished');
+  await waitFor(() => done.status === 'idle');
   const draining = drainToIdle({ instances: r.instances, log: quiet, graceMs: 50 });
   await waitFor(() => stopped.stopRequestedThisTurn);
   interrupted(stopped);
-  const state = await draining;
-  assert.equal(seen.length, 2, 'the queued one has not started');
-  abortDrain({ instances: r.instances, log: quiet }, state);
+  abortDrain({ instances: r.instances, log: quiet }, await draining);
   // The caller, which waits on the program, is told; the test ends that turn.
   await waitFor(() => r.c.status === 'turn');
   endTurn(r.c);
