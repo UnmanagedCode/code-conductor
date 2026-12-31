@@ -7,7 +7,7 @@ import { setUiMode } from '@shared/viewOnly';
 import { frameAs, unframe } from '@/test/embedHost';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
 import { appStore } from '@/state/app';
-import { uiStore } from '@/app/ui';
+import { closeSidebarOnRestore, uiStore } from '@/app/ui';
 import { MenuBar, MenuButton } from './MenuBar';
 import { selectServer, selectedStore, startServerPlaces } from './places';
 import { startServerPage } from './serverPage';
@@ -68,6 +68,17 @@ describe('on a phone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Main' }));
     expect(uiStore.get()).toMatchObject({ sidebarOpen: true, sidebarInstant: true });
     expect(selectedStore.get().id).toBeNull();
+  });
+
+  // Invariant: only a real switch marks the open menu as one a switch opened, so it closes as the menu button's does.
+  it('picking the cc already shown leaves the open menu as the menu button opened it', () => {
+    show();
+    setServers(row(A, { name: 'Lab', state: 'unreachable' }));
+    fireEvent.click(button());
+    fireEvent.click(screen.getByRole('button', { name: 'Main' }));
+    expect(uiStore.get()).toMatchObject({ sidebarOpen: true, sidebarInstant: false });
+    closeSidebarOnRestore();
+    expect(uiStore.get().sidebarOpen, 'a session that opens by itself, as on Back, closes it').toBe(false);
   });
 });
 

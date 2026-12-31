@@ -115,7 +115,7 @@ Real-browser layout of the Settings view, the page shell and the transcript, and
 The servers UI, each spec with its own cc as Main and more booted in the test:
 
 - `web/e2e/server-bar.spec.ts` (`desktop`, `phone`, `android`; bodies in `server-bar.shared.ts`): switching from the column or the phone menu, Back and reload, that a cc left keeps its draft, scroll and page, the waiting counts, that without a server there is no bar, and a cc that turns out to hold one session (its `/api/health` answer is rewritten in the page), as a server and as Main.
-- `web/e2e/server-states.spec.ts` (`desktop` and `phone`): what stands in for a server that is down, refuses the login, is no cc or is too old, and that its page comes back by itself.
+- `web/e2e/server-states.spec.ts` (`desktop` and `phone`): what stands in for a server that is down, refuses the login, is no cc or is too old, that its page comes back by itself, also one that became the proxy's refusal page (in the frame and in a tab of its own), and **Open again** for a page that never answers.
 - `web/e2e/server-settings.spec.ts` (`desktop` and `phone`): add, edit, reorder and remove in Settings → Servers.
 - `web/e2e/server-attention.spec.ts` (`desktop`, the full Chromium with `notifications` granted): only the cc shown counts as seen, and each notification names its cc.
 

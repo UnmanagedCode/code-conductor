@@ -36,7 +36,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 | State | The message says | Offers |
 |---|---|---|
 | `checking` | connecting | — |
-| (page loading) | opening | — |
+| (page loading) | opening; after `OPENING_WAIT_MS` (`web/src/features/servers/ServerPane.tsx`), that it takes long | **Open again**, after that wait |
 | `unreachable` | offline, with the cause; it opens by itself once it answers | **Retry** |
 | `login_refused`, a login stored | the login was refused | **Retry**, **Edit server** |
 | `login_refused`, none stored | it asks for a login | **Edit server** |
@@ -45,8 +45,9 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 | `self` | the address leads back to Main | **Edit server** |
 
 - **Retry** tests the address now and says what it found. Main keeps checking by itself either way.
+- **Open again** loads that server's page anew, at its place. Main never does that by itself, however slow a page is.
 - **Edit server** opens Main's Settings → Servers with that server in the form.
-- A page that was open stays loaded behind the message and shows again where it was.
+- A page that was open stays loaded behind the message and shows again where it was. One that reloaded itself or was first opened during the outage opens by itself once the server is back, at the same place.
 - On a phone the bar stands beside the message, since there is no list to open.
 
 ## Settings → Servers

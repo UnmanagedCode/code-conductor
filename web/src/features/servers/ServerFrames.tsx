@@ -34,7 +34,7 @@ export function ServerFrames() {
         const shown = server !== null && pane === null && f.key === keyOf(server);
         return (
           <iframe
-            key={f.key}
+            key={`${f.key} ${f.load}`}
             ref={(el) => { setFrameElement(f.key, el); }}
             src={f.src}
             title={servers.find((s) => s.id === f.id)?.name}

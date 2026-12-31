@@ -7,11 +7,12 @@ import { openServerForm } from '@/features/settings/serversDraft';
 import type { ServerRow } from '@shared/wireRows';
 import { deleteServer } from './api';
 import { openMenuOf } from './frames';
-import { dropPlace, selectServer } from './places';
+import { dropPlace, selectServer, selectedStore } from './places';
 import { dropServer, refreshServers } from './store';
 
-/** A pick in a phone menu: the cc picked shows with its own menu open, so the bar stays where it is. */
+/** A pick in a phone menu: the cc picked shows with its own menu open, so the bar stays where it is. The cc already shown is no pick: its menu stays as it was opened. */
 export function selectFromMenu(id: string | null): void {
+  if (id === selectedStore.get().id) return;
   selectServer(id);
   if (id !== null) { openMenuOf(id); return; }
   window.focus();

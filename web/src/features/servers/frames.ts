@@ -20,6 +20,8 @@ export interface ServerFrame {
   key: string;
   id: string;
   src: string;
+  /** Counts the pages opened for it: another number is another iframe. */
+  load: number;
 }
 
 /** `frames` in the order they were opened (moving an iframe reloads it); `ready` holds the keys whose current document is that server's page. */
@@ -56,6 +58,13 @@ const selectedServer = (): ServerRow | null => {
   return serversStore.get().servers.find((s) => s.id === id) ?? null;
 };
 
+/** Page number `load` of `s`, at the place it is held at; it has answered nothing yet. */
+function newFrame(s: ServerRow, load: number): ServerFrame {
+  const { hash } = placeOf(s.id);
+  live.set(keyOf(s), { el: null, readyDocument: null, known: { hash, state: null }, view: null });
+  return { key: keyOf(s), id: s.id, load, src: `${appUrl(`${serverPath(s.id)}/?${EMBED_VIEW_PARAM}=${SERVER_VIEW}`)}${hash}` };
+}
+
 /** Closes the frames of servers that left the list or changed address, and opens the selected server's once it is up. A page that may show no server has none. */
 function reconcile(): void {
   const servers = hostPage() ? serversStore.get().servers : [];
@@ -64,11 +73,7 @@ function reconcile(): void {
   const kept = frames.filter((f) => listed.has(f.key));
   for (const f of frames) if (!listed.has(f.key)) live.delete(f.key);
   const s = servers.find(({ id }) => id === selectedStore.get().id);
-  if (s?.status.state === 'ok' && !kept.some((f) => f.key === keyOf(s))) {
-    const { hash } = placeOf(s.id);
-    live.set(keyOf(s), { el: null, readyDocument: null, known: { hash, state: null }, view: null });
-    kept.push({ key: keyOf(s), id: s.id, src: `${appUrl(`${serverPath(s.id)}/?${EMBED_VIEW_PARAM}=${SERVER_VIEW}`)}${hash}` });
-  }
+  if (s?.status.state === 'ok' && !kept.some((f) => f.key === keyOf(s))) kept.push(newFrame(s, 0));
   if (kept.length === frames.length && kept.every((f, i) => f === frames[i])) return;
   framesStore.set({ frames: kept, ready: new Set([...ready].filter((k) => listed.has(k))) });
 }
@@ -112,6 +117,18 @@ function publish(): void {
 export function openMenuOf(id: string): void {
   menuFor = id;
   publish();
+}
+
+/**
+ * The user asks for a new page where `id`'s has not opened. One that answered stays: it can hold unsent text, and a page
+ * that never did was never within the user's reach. Nothing else replaces a page: the proxy's refusal page loads itself
+ * again (src/servers/proxy.ts), and a slow page is only slow.
+ */
+export function openAgain(id: string): void {
+  const s = serversStore.get().servers.find((r) => r.id === id);
+  const { frames, ready } = framesStore.get();
+  if (!s || ready.has(keyOf(s))) return;
+  framesStore.set({ frames: frames.map((f) => (f.key === keyOf(s) ? newFrame(s, f.load + 1) : f)) });
 }
 
 export function setFrameElement(key: string, el: HTMLIFrameElement | null): void {

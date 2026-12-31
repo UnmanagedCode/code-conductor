@@ -8,7 +8,8 @@ import { setUiMode } from '@shared/viewOnly';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { appStore } from '@/state/app';
-import { openMenuOf, startServerFrames } from './frames';
+import { selectFromMenu } from './actions';
+import { openAgain, openMenuOf, startServerFrames } from './frames';
 import { openServerAt, selectServer, selectedStore, startServerPlaces } from './places';
 import { ServerFrames } from './ServerFrames';
 import { serversStore } from './store';
@@ -85,6 +86,55 @@ describe('when a frame exists', () => {
     expect(frameOf(A)).toBeNull();
     setServers(row(A));
     expect(frameOf(A)).not.toBeNull();
+  });
+
+  // Invariant: only a real switch opens a server's menu for it; its own icon, beside the message that covers it, does not.
+  it('picking the server already shown asks for no menu once its page opens; picking another does', () => {
+    media.set({ width: 390 });
+    mount();
+    setServers(row(A), row(B));
+    pick(A);
+    act(() => selectFromMenu(A));
+    const a = standIn(frameOf(A));
+    a.load();
+    expect(a.of('serverView').map((m) => m.menu)).toEqual([false]);
+    act(() => selectFromMenu(B));
+    const b = standIn(frameOf(B));
+    b.load();
+    expect(b.of('serverView').map((m) => m.menu)).toEqual([true]);
+  });
+
+  it('open again: a page that never answered is replaced by a new one at the place it had, and no other page is touched', () => {
+    mount(`#server/${A}/session=a1`);
+    setServers(row(A), row(B));
+    const b = open(B);
+    pick(A);
+    const [oldA, oldB] = [frameOf(A), frameOf(B)];
+    standIn(oldA).load({ ready: false });
+    act(() => openAgain(A));
+    expect([frameOf(A) === oldA, frameOf(B) === oldB, pane()]).toEqual([false, true, 'opening']);
+    expect(frameOf(A)!.getAttribute('src')).toBe(`/servers/${A}/?view=server#session=a1`);
+    standIn(frameOf(A)).load();
+    expect([pane(), reachable(A)]).toEqual([null, true]);
+    pick(B);
+    expect(last(b.of('serverView')).shown, 'the other page still answers').toBe(true);
+  });
+
+  it('a page is never replaced on its own, however slow it is and whatever its server\'s state did, nor by asking once it answered', () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      setServers(row(A));
+      pick(A);
+      const el = frameOf(A);
+      const page = standIn(el);
+      act(() => { vi.advanceTimersByTime(600_000); });
+      for (const state of ['unreachable', 'checking', 'ok'] as const) setServers(row(A, { state }));
+      expect([frameOf(A) === el, pane()]).toEqual([true, 'opening']);
+      page.load();
+      act(() => openAgain(A));
+      expect([frameOf(A) === el, pane()]).toEqual([true, null]);
+    } finally { vi.useRealTimers(); }
   });
 
   it('its address: the server\'s own mount as a server page, at the place the URL names', () => {

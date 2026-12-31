@@ -15,15 +15,15 @@ export function iconLabel(name: string, waiting: number | null, state: ServerSta
   return [name, waiting ? `${waiting} waiting` : '', state === 'ok' ? '' : STATE_WORDS[state]].filter(Boolean).join(', ');
 }
 
-export type PaneText = { title: string; text?: string; retry?: boolean; edit?: boolean };
+export type PaneText = { title: string; text?: string; retry?: boolean; edit?: boolean; again?: boolean };
 
 const cause = (detail: string | null) => (detail ? ` (${detail})` : '');
 
-/** What the content area says while `server`'s page cannot show, and what the user can do there. */
-export function paneText({ name, url, hasLogin, status: { detail } }: ServerRow, state: PaneState): PaneText {
+/** What the content area says while `server`'s page cannot show, and what the user can do there. `slow`: its page is taking long to open. */
+export function paneText({ name, url, hasLogin, status: { detail } }: ServerRow, state: PaneState, slow = false): PaneText {
   switch (state) {
     case 'checking': return { title: `Connecting to ${name}…` };
-    case 'opening': return { title: `Opening ${name}…` };
+    case 'opening': return { title: `Opening ${name}…`, ...(slow ? { text: 'This takes longer than usual.', again: true } : {}) };
     case 'unreachable': return { title: `${name} is offline`, text: `${MAIN_NAME} cannot reach ${url}${cause(detail)}. It opens by itself once it answers.`, retry: true };
     case 'login_refused': return hasLogin
       ? { title: `${name} refused the login`, text: `${url} does not accept the stored user name and password.`, retry: true, edit: true }

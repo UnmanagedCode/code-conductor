@@ -76,6 +76,70 @@ test('a server that drops while it is shown leaves its message, and comes back a
   });
 });
 
+/** The document in the frame of `id` is the proxy's page for a server that is away. */
+const refused = (page: Page, id: string) =>
+  expect.poll(() => serverUi(page, id).locator('html').evaluate(() => document.title), POLLED).toBe('Lab is not reachable');
+
+test('a page that became the "not reachable" one opens by itself at its place once the server is back: a cc that reloaded itself during the outage, and a frame opened in it', async ({ page, cc }) => {
+  await withFront(cc, async ({ other, front }) => {
+    const { sessionId } = await spawnSession(other, `stuck-${test.info().project.name}`);
+    const { id } = await addServer(cc, front, { name: 'Lab' });
+    const ui = serverUi(page, id);
+    const back = async (what: string) => {
+      await expect(pane(page).getByRole('heading')).toHaveText('Lab is offline', POLLED);
+      await front.set('up');
+      await expect(pane(page), what).toHaveCount(0, POLLED);
+      await expect(composer(ui)).toBeVisible();
+      expect(await ui.locator('html').evaluate(() => location.hash), what).toBe(`#session=${sessionId}`);
+    };
+    await page.goto(`/#server/${id}/session=${sessionId}`);
+    await composer(ui).fill('unsent before the reload');
+    await front.set('down');
+    await ui.locator('html').evaluate(() => { location.reload(); });
+    await refused(page, id);
+    await back('reloaded itself');
+    await expect(composer(ui)).toHaveValue('unsent before the reload');
+
+    // Main's list still says the server is up when the frame is made.
+    await page.goto('about:blank');
+    await expect.poll(async () => (await listServers(cc))[0]?.status.state, POLLED).toBe('ok');
+    await front.set('down');
+    await page.goto(`/#server/${id}/session=${sessionId}`);
+    await refused(page, id);
+    await back('opened during the outage');
+  });
+});
+
+test('the "not reachable" page in a tab of its own opens the cc at its place once the server is back', async ({ page, cc }) => {
+  await withFront(cc, async ({ other, front }) => {
+    const { sessionId } = await spawnSession(other, `own-tab-${test.info().project.name}`);
+    const { mount } = await addServer(cc, front, { name: 'Lab' });
+    await front.set('down');
+    await page.goto(`${mount}/#session=${sessionId}`);
+    await expect(page).toHaveTitle('Lab is not reachable');
+    await front.set('up');
+    await expect(composer(page)).toBeVisible(POLLED);
+    expect(new URL(page.url()).hash).toBe(`#session=${sessionId}`);
+  });
+});
+
+test('a page that loads but never answers is offered to be opened again, and that opens it', async ({ page, cc }) => {
+  await withFront(cc, async ({ other, front }) => {
+    const { sessionId } = await spawnSession(other, `again-${test.info().project.name}`);
+    const { id, mount } = await addServer(cc, front, { name: 'Lab' });
+    const app = (url: URL) => url.pathname.startsWith(`${mount}/assets/`);
+    await page.route(app, (route) => route.abort());
+    await page.goto(`/#server/${id}/session=${sessionId}`);
+    await expect(pane(page).getByRole('heading')).toHaveText('Opening Lab…');
+    const again = pane(page).getByRole('button', { name: 'Open again' });
+    await expect(again).toBeVisible(POLLED);
+    await page.unroute(app);
+    await again.click();
+    await expect(composer(serverUi(page, id))).toBeVisible();
+    await expect(pane(page)).toHaveCount(0);
+  });
+});
+
 test('a server behind a login opens with the stored one', async ({ page, cc }) => {
   await withFront(cc, async ({ front }) => {
     await front.set('login');

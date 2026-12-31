@@ -56,12 +56,13 @@ A cc that holds one session names its focus after boot (`GET /api/health`):
 - **Hide with `visibility` and `inert`, never `display: none`:** a page without a box reports zero sizes, so its scroll position and its virtual lists are lost.
 - A frame is **ready** when the document in it said `serverReady`. The check is the document's identity: after a reload, or on the proxy's refusal page, the frame holds another document and is covered again.
 - A server that is `checking` again keeps its page showing; any other state covers it with `ServerPane`, and the page stays mounted.
+- **Only the user replaces a page** (`openAgain`, a new iframe through `ServerFrame.load`), and only one that is not ready: a ready page can hold unsent text. A frame that holds the proxy's refusal page needs no help: that page loads itself again ([protocol/servers.md](../protocol/servers.md)). Never set `src` again instead: with a `#…` in it, the same address fetches nothing.
 - `serverPlace` is sent before `serverView`, so a page is at its place before it counts as seen.
 - While a server is shown, `ServerFrames` stops `keydown` at `document`, so Main's window-level shortcuts stay quiet.
 
 ## The phone menu across a switch
 
-A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, `sidebarInstant` in `web/src/app/ui.ts`). A session that then opens by itself (a page load's restore, a cc's one session) leaves that menu open (`closeSidebarOnRestore`); a pick closes it.
+A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, `sidebarInstant` in `web/src/app/ui.ts`). A session that then opens by itself (a page load's restore, a cc's one session) leaves that menu open (`closeSidebarOnRestore`); a pick closes it. Picking the cc already shown is no switch and changes nothing (`selectFromMenu`).
 
 ## In view
 
@@ -86,6 +87,7 @@ A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, 
 | `web/src/features/settings/servers.test.tsx` | the section and its form |
 | `web/src/appFocus.test.tsx` | the phone menu of a server that holds one session |
 | `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser; a focus learned after boot, in a server and in Main |
+| `tests/servers-proxy.test.mjs` | the refusal page and when it loads itself again |
 | `web/e2e/server-states.spec.ts`, `server-settings.spec.ts`, `server-attention.spec.ts` | each state, the section, notifications and unread |
 
 Fixtures: [frontend-testing.md](../frontend-testing.md).

@@ -9,7 +9,7 @@ import { stubMediaFeatures } from '@/test/mediaFeatures';
 import { serversDraftStore } from '@/features/settings/serversDraft';
 import type { PaneState } from './frames';
 import { selectServer, selectedStore, startServerPlaces } from './places';
-import { ServerPane } from './ServerPane';
+import { OPENING_WAIT_MS, ServerPane } from './ServerPane';
 import { serversStore } from './store';
 import { A, row, setServers } from './test/servers';
 
@@ -53,6 +53,33 @@ describe('per state: the message names the server and the cause, and offers what
     setUiMode('view');
     render(<ServerPane server={lab()} state="not_cc" />);
     expect([screen.getByRole('heading').textContent, buttons()]).toEqual(['Lab is not a cc', []]);
+  });
+});
+
+describe('a page that does not open', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+  // Invariant: nobody is left on "Opening …" with no way forward, in a read-only UI mode either: opening again writes nothing.
+  it.each(['full', 'view'] as const)('offers to open it again after a wait, not before, and waits again after that (%s)', (mode) => {
+    setUiMode(mode);
+    render(<ServerPane server={lab()} state="opening" />);
+    wait(OPENING_WAIT_MS - 1);
+    expect(buttons()).toEqual([]);
+    wait(1);
+    expect([screen.getByRole('heading').textContent, buttons()]).toEqual(['Opening Lab…', ['Open again']]);
+    fireEvent.click(screen.getByRole('button', { name: 'Open again' }));
+    expect(buttons()).toEqual([]);
+    wait(OPENING_WAIT_MS);
+    expect(buttons()).toEqual(['Open again']);
+  });
+
+  it('the wait is for the page alone: time spent offline does not count', () => {
+    const { rerender } = render(<ServerPane server={lab()} state="unreachable" />);
+    wait(OPENING_WAIT_MS);
+    rerender(<ServerPane server={lab()} state="opening" />);
+    expect(buttons()).toEqual([]);
   });
 });
 

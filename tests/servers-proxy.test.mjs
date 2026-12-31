@@ -5,6 +5,7 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import vm from 'node:vm';
 import { waitFor } from './helpers.mjs';
 import { rawRequest } from './rawRequest.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
@@ -202,15 +203,44 @@ test('a server in any state but ok is answered with its code and never contacted
   assert.deepEqual(fake.forwarded(), []);
 });
 
-test('a page request to a server that is down gets a page that refreshes itself, with the name escaped', async () => {
+test('a page request to a server that is down gets a page that names the reason, with the name escaped', async () => {
   fake.health = { canBeServer: false };
   const s = await main.add({ url: fake.url, name: '<b>&"' }, 'outdated');
   const r = await rawRequest(`${s.url}/`, { headers: { accept: 'text/html,*/*' } });
   assert.equal(r.status, 502);
   assert.match(r.headers['content-type'], /text\/html/);
-  assert.match(r.body.toString(), /http-equiv="refresh"/);
   assert.match(r.body.toString(), /Update that cc/);
   assert.doesNotMatch(r.body.toString(), /<b>/);
+});
+
+// Invariant: that page loads itself again by `location.reload()`, the one way that also fetches when the address has a
+// `#…`, and only once main answers, so a lost connection never leaves the browser's own error page in its place.
+test('the page for a server that is down loads itself again once main answers, and waits while main does not', async () => {
+  fake.health = { canBeServer: false };
+  const s = await main.add({ url: fake.url }, 'outdated');
+  const html = (await rawRequest(`${s.url}/?view=server`, { headers: { accept: 'text/html,*/*' } })).body.toString();
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  assert.equal(scripts.length, 1);
+  const timers = [], asked = [];
+  let answers = false, reloads = 0;
+  const href = `${s.url}/?view=server#session=x`;
+  vm.runInNewContext(scripts[0], {
+    location: { href, reload: () => { reloads++; } },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
+    fetch: async (url) => { asked.push(url); if (!answers) throw new TypeError('Failed to fetch'); return { ok: false, status: 502 }; },
+  });
+  const tick = async () => {
+    const t = timers.shift();
+    assert.ok(t.ms > 0, 'it waits between tries');
+    t.fn();
+    await new Promise(setImmediate);
+  };
+  await tick();
+  await tick();
+  assert.deepEqual([asked, reloads, timers.length], [[href, href], 0, 1], 'main is away: it only asks again');
+  answers = true;
+  await tick();
+  assert.deepEqual([reloads, timers.length], [1, 0], 'any answer of main, a refusal too, brings a current page');
 });
 
 test('a server that just stopped is 503 on the first request that finds out, and is forwarded to again once it is back', async () => {

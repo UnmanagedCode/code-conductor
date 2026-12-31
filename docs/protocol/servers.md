@@ -101,7 +101,7 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 | the server drops mid-response | the browser's response is destroyed, never ended as if complete |
 | the browser leaves | the request to the server is destroyed |
 
-- Body: `{error, code}`. A request whose `Accept` names `text/html` gets a small page that reloads itself every `SERVER_PAGE_REFRESH_S` seconds, so a frame opened while the server was down recovers alone.
+- Body: `{error, code}`. A request whose `Accept` names `text/html` gets a small page instead. Every `SERVER_PAGE_REFRESH_S` seconds it asks main for its own address and, on any answer, loads itself again; without one it keeps asking. So a frame or a tab that holds it opens the server by itself once that is back, at the address it has, `#…` included. It needs JavaScript, as the UI does.
 - A forwarded request has no answer timeout, since some cc routes take minutes; the checks bound a hang instead.
 
 ## Limits and exposures
