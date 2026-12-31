@@ -91,8 +91,11 @@ test('the keyboard scrolls the page from the top as soon as the dialog is open',
   expect(await top()).toBe(0);
   for (const key of ['ArrowDown', 'PageDown', 'Space']) {
     const before = await top();
+    // A key pressed while the last smooth scroll is still ending can be dropped by the browser.
+    const ended = body.evaluate((b) => new Promise<void>((done) => { b.addEventListener('scrollend', () => done(), { once: true }); }));
     await page.keyboard.press(key);
-    await expect.poll(top, key).toBeGreaterThan(before);
+    await ended;
+    expect(await top(), key).toBeGreaterThan(before);
   }
 });
 
