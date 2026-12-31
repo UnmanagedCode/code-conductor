@@ -120,18 +120,23 @@ test('one timeout changes no state, cuts nothing and hints nothing; the second i
   assert.equal((await monitor.admit(s.id)).refused.state, 'unreachable');
 });
 
-test('an answer between two timeouts resets the count', async (t) => {
+test('an answer between two timeouts resets the count: the timeout after it cuts nothing, and a second one in a row does', async (t) => {
   const r = rig(t);
   const s = await add();
   monitor.start();
   await r.answer(OK);
-  for (let i = 0; i < 3; i++) {
-    await r.tick(SERVER_POLL_MS);
-    await r.answer(TIMEOUT);
-    await r.tick(SERVER_RETRY_MS);
-    await r.answer(OK);
-  }
-  assert.equal(statusOf(s.id).state, 'ok');
+  let cut = 0;
+  (await route(s.id)).track(() => { cut++; });
+  await r.tick(SERVER_POLL_MS);
+  await r.answer(TIMEOUT);
+  await r.tick(SERVER_RETRY_MS);
+  await r.answer(OK);
+  await r.tick(SERVER_POLL_MS);
+  await r.answer(TIMEOUT);
+  assert.deepEqual([statusOf(s.id).state, cut], ['ok', 0], 'the first timeout after the answer');
+  await r.tick(SERVER_RETRY_MS);
+  await r.answer(TIMEOUT);
+  assert.deepEqual([statusOf(s.id).state, cut], ['unreachable', 1], 'the second in a row');
 });
 
 test('a definite failure or a refusing answer acts on the first check', async (t) => {
@@ -212,7 +217,7 @@ test('a request for a server with no result yet waits for its first check, so an
   assert.ok((await second).route);
 });
 
-test('removing a server ends its checks, cuts its traffic and answers a waiting request with nothing', async (t) => {
+test('removing a server ends its checks and cuts its traffic, and it is then unknown', async (t) => {
   const r = rig(t);
   const s = await add();
   monitor.start();
@@ -224,6 +229,20 @@ test('removing a server ends its checks, cuts its traffic and answers a waiting 
   await r.tick(SERVER_POLL_MS * 3);
   assert.equal(r.checks, 1);
   assert.equal(await monitor.admit(s.id), null);
+});
+
+test('removing a server ends a request still waiting for its first check, as one for an unknown server', async (t) => {
+  const r = rig(t);
+  const s = await add();
+  monitor.start();
+  let answer = 'waiting';
+  void monitor.admit(s.id).then((a) => { answer = a; });
+  await flush();
+  assert.equal(answer, 'waiting', 'no result yet');
+  await removeServer(s.id);
+  await flush();
+  assert.equal(answer, null, 'ended by the removal, with the check still unanswered');
+  assert.equal(r.pending.length, 1);
 });
 
 test('an edited address or login cuts the traffic and starts over; a check of the old one reports nothing', async (t) => {
