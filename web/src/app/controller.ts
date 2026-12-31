@@ -7,6 +7,7 @@ import { ApiError, apiFetch } from '@shared/http';
 import type { SessionSpawner } from '@shared/wireRows';
 import { sessionViewOnly, setInstanceSessionLookup } from '@shared/viewOnly';
 import { readSessionAnchor, writeSessionAnchor, pushSessionAnchor, consumeStashedAnchor } from '@shared/anchor';
+import { onPlace } from '@shared/place';
 import { appStore, activeInstance, findInstance, worktreeRemoved, type AppState, type StaleList } from '@/state/app';
 import { syncRoute, routeStore } from '@/state/route';
 import type { Instance } from '@/state/types';
@@ -565,7 +566,7 @@ export function startController() {
   // Back / forward between session anchors (e.g. back from a worker to its conductor): select the
   // session the entry names if it is listed, else clear the anchor, so a reload never resumes it.
   signal.addEventListener('abort', routeStore.subscribe(followLive));
-  addEventListener('popstate', () => {
+  signal.addEventListener('abort', onPlace('popstate', () => {
     if (routeStore.get().route.view !== 'session') return;
     const anchor = readSessionAnchor();
     const { instances, pristine } = appStore.get();
@@ -581,7 +582,7 @@ export function startController() {
       writeSessionAnchor(null);
       syncRoute();
     }
-  }, { signal });
+  }));
 
   if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', (event) => {
