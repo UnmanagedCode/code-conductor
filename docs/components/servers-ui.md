@@ -1,0 +1,81 @@
+# Components: servers UI
+
+Showing other ccs in one page. What the user sees: [features/servers.md](../features/servers.md). The list and the forwarding: [protocol/servers.md](../protocol/servers.md), [servers.md](servers.md). The messages between the pages: [embedding.md](../embedding.md#server-page).
+
+## Page kinds
+
+`web/src/state/embed.ts` decides them; a page is exactly one.
+
+| Page | Test | Servers |
+|---|---|---|
+| host | `hostPage()` | frames them, shows the bar, writes browser history for all |
+| server | `serverPage()`: framed, `view=server`, no focus | is framed; draws the host's bar in its phone menu |
+| sidebar | `sidebarPage()` | none; reads no list |
+| focus | a focus is in effect | no bar and no frames; reads the list for its name in notifications |
+
+Main is the host page itself, not a frame.
+
+## Modules
+
+| Module | Owns |
+|---|---|
+| `shared/place.ts` | `place` (`hash`, `state`, `replace`, `push`, `back`), `onPlace`, `emitPlace`, `setPlaceBackend`: where this page is. `browserPlace` is the browser's own history |
+| `shared/servers.ts` | `serverHash` / `parseServerHash`: `#server/<id>/<its place>` |
+| `web/src/state/ccPage.ts` | `ccPageStore` (`shown`, `name`), `isPageShown`, `onPageShown` |
+| `web/src/app/serverMessages.ts` | the message shapes and their validation, both directions |
+| `web/src/features/servers/store.ts` | `serversStore`, read on every WebSocket open and every `servers` hint |
+| `web/src/features/servers/places.ts` | `selectedStore`, each cc's held place, the host's history writes |
+| `web/src/features/servers/frames.ts` | `framesStore`, which page is ready, `paneOf`, the host's side of the messages |
+| `web/src/features/servers/serverPage.ts` | the server page's side: its place backend and `serverView` |
+| `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu |
+| `web/src/features/servers/actions.ts` | `selectFromMenu`, `manageServers`, `editServer`, `removeServer` |
+| `web/src/features/servers/index.ts` | `startServers`: wiring per page kind, notification clicks |
+| `ServerFrames.tsx`, `ServerPane.tsx`, `ServerBar.tsx`, `ServerTile.tsx`, `WaitingBadge.tsx`, `MenuBar.tsx` (`ServerColumn`, `MenuBar`, `MenuButton`), same directory | rendering |
+| `web/src/features/settings/ServersSection.tsx`, `serversDraft.ts` | Settings → Servers and its unsaved form |
+
+## Place and history
+
+- **Every read of the hash and every history write in the client goes through `place`.** `web/src/placeGuard.test.ts` fails on any other use of `location.hash` or `history`; the plugin bridge, which runs in the plugin's own frame, is exempt. Listen with `onPlace`, not to the window's `popstate` / `hashchange`: no guard catches that.
+- **Only the host page writes the browser's history.** Frames share the browser's one joint history with the page around them, so an entry pushed inside a frame would be a second, unowned step of Back.
+- A server page replaces its own URL and reports the move (`serverMoved`); the host pushes or replaces `#server/<id>/…` when that server is the one shown, and only holds the place when it is not.
+- A history entry's state belongs to the cc the entry shows.
+- `onPlace` keeps `popstate` and `hashchange` apart, as the browser does. A write through `place` fires neither.
+- Main returning to the place it was left at hears no event: its listeners would select again, and drop an ended session that no list carries.
+- A native hash change inside a server page (an anchor's own navigation) is not reported. Navigate through `place`.
+- Held places are stored per tab under `server-places` ([browser-state.md](browser-state.md#keys)), and only once a server has a place.
+
+## Frames
+
+- One iframe per server and address (`keyOf`), created when the server is first shown and `ok`. Another address is another page.
+- **Never move an iframe in the DOM:** it reloads. `framesStore.frames` keeps the order they were opened in; the bar has the display order.
+- **Hide with `visibility` and `inert`, never `display: none`:** a page without a box reports zero sizes, so its scroll position and its virtual lists are lost.
+- A frame is **ready** when the document in it said `serverReady`. The check is the document's identity: after a reload, or on the proxy's refusal page, the frame holds another document and is covered again.
+- A server that is `checking` again keeps its page showing; any other state covers it with `ServerPane`, and the page stays mounted.
+- `serverPlace` is sent before `serverView`, so a page is at its place before it counts as seen.
+- While a server is shown, `ServerFrames` stops `keydown` at `document`, so Main's window-level shortcuts stay quiet.
+
+## In view
+
+`isPageShown()` is the one test for "the user can see this cc": the tab is visible and no other cc covers it. The unread marker, the notifier's `isOnScreen` and closing pings on return use it or `onPageShown`; `document.visibilityState` alone is wrong for a hidden cc.
+
+`shown` is false for a selected server while a pane covers it.
+
+## Removal
+
+`removeServer` is the only caller of `forgetServer` ([browser-state.md](browser-state.md#sharedpagescopets)). Its order matters: the server confirms, the frame leaves the DOM (its page writes unsent text as it goes), then the entries are deleted. A list that comes back shorter for any other reason closes frames and deletes nothing.
+
+## Tests
+
+| File | Pins |
+|---|---|
+| `tests/place.test.mjs`, `web/src/placeGuard.test.ts` | `place` and that nothing bypasses it |
+| `tests/servers-hash.test.mjs`, `tests/needs-you-waiting.test.mjs` | the address form, the waiting count |
+| `web/src/features/servers/places.test.ts` | one entry per switch, Back, a hidden cc never writes history, unknown ids, held places |
+| `web/src/features/servers/frames.test.tsx`, `serverPage.test.ts` | frame lifetime, readiness, what each side is told, the trust rules |
+| `web/src/features/servers/store.test.tsx` | list answers in order, removal |
+| `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, names and clicks |
+| `web/src/features/settings/servers.test.tsx` | the section and its form |
+| `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser |
+| `web/e2e/server-states.spec.ts`, `server-settings.spec.ts`, `server-attention.spec.ts` | each state, the section, notifications and unread |
+
+Fixtures: [frontend-testing.md](../frontend-testing.md).

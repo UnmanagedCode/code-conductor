@@ -133,6 +133,16 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/httpRelay.ts`](components/servers.md#srchttprelayts)
 - [`shared/servers.ts`](components/servers.md#sharedserversts)
 
+## [servers-ui.md](components/servers-ui.md) — other ccs shown in one page: places, frames, the bar
+
+- [Page kinds](components/servers-ui.md#page-kinds)
+- [Modules](components/servers-ui.md#modules)
+- [Place and history](components/servers-ui.md#place-and-history)
+- [Frames](components/servers-ui.md#frames)
+- [In view](components/servers-ui.md#in-view)
+- [Removal](components/servers-ui.md#removal)
+- [Tests](components/servers-ui.md#tests)
+
 ## [restart.md](components/restart.md) — routes, restart and resume, git and services
 
 - [`src/routes.ts`](components/restart.md#srcroutests)

@@ -1,6 +1,6 @@
 # Protocol: servers (forwarding to other ccs)
 
-One cc ("main") keeps a list of the user's other ccs ("servers") and forwards each under `/servers/<id>/`, so a browser that reaches only main can use them all. Modules: [components/servers.md](../components/servers.md).
+One cc ("main") keeps a list of the user's other ccs ("servers") and forwards each under `/servers/<id>/`, so a browser that reaches only main can use them all. Modules: [components/servers.md](../components/servers.md). The UI that shows them: [features/servers.md](../features/servers.md), [components/servers-ui.md](../components/servers-ui.md).
 
 The other cc needs no setup: its client derives its base from the page's directory (`shared/appUrl.ts`), and main names the mount in one request header. It must be new enough to say `canBeServer: true` ([States](#states)).
 
@@ -48,7 +48,7 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 
 - An older cc shown under main's address would overwrite main's own settings in the browser, so `outdated` is never forwarded. One that is `ok` keeps its browser state and notifications apart from main's ([browser-state.md](../components/browser-state.md)). It turns `ok` by itself once it says so.
 - `detail` is a short cause for a state other than `ok`, such as `HTTP 404`.
-- `waiting` is read from the server's `GET /api/instances` when it is `ok`: the number its own sidebar header shows as waiting on the user (`stripCounts`, `shared/needsYou.ts`). A failed or malformed read leaves it `null` and does not change the state.
+- `waiting` is read from the server's `GET /api/instances` when it is `ok`: the number its own sidebar header shows as waiting on the user (`waitingCount`, `shared/needsYou.ts`). A failed or malformed read leaves it `null` and does not change the state.
 
 ### When a result takes effect
 

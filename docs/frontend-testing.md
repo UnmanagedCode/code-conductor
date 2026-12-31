@@ -18,6 +18,8 @@ How the web UI (`web/`) is tested: its Vitest and Playwright suites ([Suites](#s
 | Layout reads (`getBoundingClientRect`, `scrollHeight`, `clientHeight`, `offsetHeight`) | real geometry | **all 0** | geometry logic takes injected rects (`web/src/conversation/stickyPrompt.test.ts` stubs a per-bubble top); whether a sticky/clamped element LOOKS right needs the headless pass |
 
 - **Hash routing needs browser semantics.** Import `@/test/browserHash` (`web/src/test/browserHash.ts`) first in the test file, before anything that loads `state/route.ts`; its positive control is `pluginHost.test.tsx` → "a history call fires no hashchange here, and setting location.hash does".
+- **The page's place** is read and written through `shared/place.ts`; `location.hash = …` in a test stands for the user editing the address. A test that swaps the backend restores it with `setPlaceBackend(null)`, or the stop that `startServerPlaces` / `startServerPage` returned.
+- **Other ccs in the page** (`web/src/features/servers/test/servers.tsx`): `row` and `setServers` fill the list; happy-dom loads no iframe document, so `standIn` plays a framed page. Real frames, focus and joint history: `web/e2e/server-bar.spec.ts`.
 - **Real layout (offsets, overlap) is measurable only in a browser:** a `web/e2e` spec, or `bootCc()` (`web/e2e/harness/boot.ts`) from an ad-hoc script; Playwright's Chromium, all state in a scratch root.
 
 ## What no headless pass reaches: iOS Safari
