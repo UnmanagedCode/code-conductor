@@ -189,7 +189,7 @@ describe('account / about / archived', () => {
     expect(visibleSections({ remoteSystems: false, voice: false }).map((s) => s.id)).not.toContain('systems');
     expect(visibleSections({ remoteSystems: false, voice: false }).map((s) => s.id)).not.toContain('voice');
     expect(visibleSections({ remoteSystems: true, voice: true }).map((s) => s.id)).toEqual(
-      ['models', 'conventions', 'plugins', 'backends', 'systems', 'account', 'voice', 'archived', 'about']);
+      ['models', 'conventions', 'plugins', 'backends', 'systems', 'servers', 'account', 'voice', 'archived', 'about']);
   });
 });
 

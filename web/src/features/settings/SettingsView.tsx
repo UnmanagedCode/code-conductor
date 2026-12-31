@@ -1,13 +1,13 @@
 import * as React from 'react';
 import {
-  ArchiveIcon, ArrowLeftIcon, CpuIcon, InfoIcon, KeyRoundIcon, LayersIcon, MenuIcon, MicIcon, PlugIcon, ScrollTextIcon, ServerIcon,
+  ArchiveIcon, ArrowLeftIcon, CpuIcon, InfoIcon, KeyRoundIcon, LayersIcon, MicIcon, NetworkIcon, PlugIcon, ScrollTextIcon, ServerIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
 import { useFocusMode } from '@/state/focus';
 import { closeView, replaceHash, useRoute } from '@/state/route';
-import { uiStore } from '@/app/ui';
+import { MenuButton } from '@/features/servers/MenuBar';
 import { loadCapabilities } from '@shared/capabilities';
 import { useSessionColumn } from '@/app/sessionWidth';
 import { cn } from '@/lib/utils';
@@ -15,6 +15,7 @@ import { ModelsSection } from './models/ModelsSection';
 import { loadModelsSettings } from './models/store';
 import { BackendsSection } from './BackendsSection';
 import { SystemsSection } from './SystemsSection';
+import { ServersSection } from './ServersSection';
 import { AccountSection, discardOverageDraft } from './AccountSection';
 import { VoiceSection } from './VoiceSection';
 import { ConventionsSection, clearConventionsListErrors } from './ConventionsSection';
@@ -29,6 +30,7 @@ const VIEWS: Record<SectionId, { icon: React.ComponentType<{ className?: string 
   plugins: { icon: PlugIcon, render: () => <PluginsSection /> },
   backends: { icon: LayersIcon, render: () => <BackendsSection /> },
   systems: { icon: ServerIcon, render: () => <SystemsSection /> },
+  servers: { icon: NetworkIcon, render: () => <ServersSection /> },
   account: { icon: KeyRoundIcon, render: () => <AccountSection /> },
   voice: { icon: MicIcon, render: () => <VoiceSection /> },
   archived: { icon: ArchiveIcon, render: () => <ArchivedSection /> },
@@ -91,7 +93,7 @@ export function SettingsView() {
   return (
     <main className="flex min-w-0 flex-1 flex-col" data-settings-view>
       <header className="flex h-(--header-height) shrink-0 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur md:hidden">
-        {!focus && <Button variant="ghost" size="icon-sm" aria-label="Open sidebar" onClick={() => uiStore.set({ sidebarOpen: true })}><MenuIcon /></Button>}
+        {!focus && <MenuButton />}
         <h1 className="flex-1 text-sm font-semibold">Settings</h1>
         <Button variant="ghost" size="sm" onClick={() => closeView(activeSid)}><ArrowLeftIcon /> Back</Button>
       </header>

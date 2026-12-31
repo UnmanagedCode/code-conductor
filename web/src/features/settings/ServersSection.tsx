@@ -1,0 +1,224 @@
+import * as React from 'react';
+import { ArrowDownIcon, ArrowUpIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { SERVER_LETTERS_MAX, SERVER_NAME_MAX } from '@shared/servers';
+import { topicInitials } from '@shared/topics';
+import type { ServerRow, ServerState } from '@shared/wireRows';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { ColorSwatches, firstUnusedColor } from '@/components/ColorSwatches';
+import { useStore } from '@/state/createStore';
+import { useServerPage } from '@/state/embed';
+import { confirmDialog } from '@/ui/feedback';
+import { cn } from '@/lib/utils';
+import { patchServer, postServer, putServerOrder, refusalCode, testServer, type ServerLogin, type TestResult } from '@/features/servers/api';
+import { removeServer } from '@/features/servers/actions';
+import { ServerTile, isAway } from '@/features/servers/ServerTile';
+import { refreshServers, serversStore } from '@/features/servers/store';
+import { SectionIntro, SettingsCard, Status, Field } from './ui';
+import { errText } from './api';
+import { closeServerForm, editServerForm, openServerForm, serversDraftStore, type LoginChoice, type ServersDraft } from './serversDraft';
+
+const STATE_LABELS: Record<ServerState, string> = {
+  ok: 'Connected', checking: 'Connecting…', unreachable: 'Offline', login_refused: 'Login refused', not_cc: 'Not a cc', outdated: 'Too old: update that cc', self: 'This cc itself',
+};
+
+const REFUSALS: Record<string, string> = {
+  SERVER_NAME_INVALID: `Enter a name of at most ${SERVER_NAME_MAX} characters.`,
+  SERVER_LETTERS_INVALID: 'Use one or two characters for the icon.',
+  SERVER_COLOR_UNKNOWN: 'Pick one of the colours.',
+  SERVER_URL_INVALID: 'Enter the full address, starting with http:// or https://, without a user name or a ? or # part.',
+  SERVER_LOGIN_INVALID: 'Enter a user name without a colon, and a password without special control characters.',
+  SERVER_URL_TAKEN: 'Another server on the list already has this address.',
+  SERVER_IS_SELF: 'That address is this cc itself.',
+  SERVER_NOT_FOUND: 'This server is no longer on the list.',
+  SERVER_ORDER_MISMATCH: 'The list changed meanwhile. Try again.',
+};
+const refusalText = (e: unknown): string => REFUSALS[refusalCode(e) ?? ''] ?? errText(e);
+
+function findingText({ state, detail }: TestResult): string {
+  const cause = detail ? ` (${detail})` : '';
+  switch (state) {
+    case 'ok': return 'Connected: a cc answers there.';
+    case 'unreachable': return `Nothing answers at that address${cause}. You can still save it, for example when that computer is asleep.`;
+    case 'login_refused': return 'That address refused the login. Check the user name and password.';
+    case 'not_cc': return `Something answers there, but it is not a cc${cause}.`;
+    case 'outdated': return 'A cc answers there, but it is too old to be shown here. Update that cc.';
+    case 'self': return REFUSALS.SERVER_IS_SELF;
+  }
+}
+
+/** The `login` field of a test or a save: left out to keep what is stored, null to remove it. */
+function loginField({ editing, form }: ServersDraft): { login?: ServerLogin | null } {
+  const typed = { login: { user: form.user, password: form.password } };
+  if (editing?.hasLogin) return form.loginChoice === 'keep' ? {} : form.loginChoice === 'remove' ? { login: null } : typed;
+  return form.user || form.password ? typed : {};
+}
+
+/** Tests the address, then saves; with `anyway` it saves untested. The form stays open on a finding or a refusal. */
+async function submit(anyway: boolean): Promise<void> {
+  const draft = serversDraftStore.get();
+  const { editing, form } = draft;
+  serversDraftStore.set({ busy: true, finding: null, status: null });
+  try {
+    if (!anyway) {
+      const finding = await testServer({ ...(editing ? { id: editing.id } : {}), url: form.url, ...loginField(draft) });
+      if (finding.state !== 'ok') { serversDraftStore.set({ finding }); return; }
+    }
+    const body = {
+      name: form.name, letters: form.letters.trim() || topicInitials(form.name), url: form.url,
+      color: form.color ?? firstUnusedColor(serversStore.get().servers.map((s) => s.color)), ...loginField(draft),
+    };
+    await (editing ? patchServer(editing.id, body) : postServer(body));
+    closeServerForm();
+    await refreshServers();
+  } catch (e) {
+    serversDraftStore.set({ status: refusalText(e) });
+    if (refusalCode(e) === 'SERVER_NOT_FOUND') void refreshServers();
+  } finally {
+    serversDraftStore.set({ busy: false });
+  }
+}
+
+const LOGIN_CHOICES: readonly [LoginChoice, string][] = [['keep', 'Keep the stored login'], ['replace', 'Replace it'], ['remove', 'Remove it']];
+
+function LoginFields() {
+  const { editing, form } = useStore(serversDraftStore, (s) => s);
+  const stored = !!editing?.hasLogin;
+  return (
+    <>
+      {stored && (
+        <RadioGroup aria-label="Login" value={form.loginChoice} onValueChange={(v) => editServerForm({ loginChoice: v as LoginChoice, user: '', password: '' })} className="flex flex-wrap gap-x-5 gap-y-2 @xl:col-span-2">
+          {LOGIN_CHOICES.map(([value, label]) => (
+            <label key={value} className="flex items-center gap-2 text-sm"><RadioGroupItem value={value} /> {label}</label>
+          ))}
+        </RadioGroup>
+      )}
+      {(!stored || form.loginChoice === 'replace') && (
+        <>
+          <Field label="User (optional)" htmlFor="sv-user">
+            <Input id="sv-user" value={form.user} onChange={(e) => editServerForm({ user: e.target.value })} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          </Field>
+          <Field label="Password (optional)" htmlFor="sv-password">
+            <Input id="sv-password" type="password" value={form.password} onChange={(e) => editServerForm({ password: e.target.value })} autoComplete="new-password" />
+          </Field>
+        </>
+      )}
+    </>
+  );
+}
+
+function ServerFormCard() {
+  const { editing, form, finding, status, busy } = useStore(serversDraftStore, (s) => s);
+  const servers = useStore(serversStore, (s) => s.servers);
+  const suggested = React.useMemo(() => firstUnusedColor(servers.map((s) => s.color)), [servers]);
+  const verb = editing ? 'save' : 'add';
+  return (
+    <SettingsCard title={editing ? `Edit ${editing.name}` : 'Add a server'}>
+      {/* noValidate: the server's refusal says what an address needs; the browser's own check would stop before it. */}
+      <form noValidate aria-label={editing ? 'Edit server' : 'Add server'} onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
+        <fieldset disabled={busy} className="grid min-w-0 gap-3 @xl:grid-cols-2">
+          <Field label="Name" htmlFor="sv-name">
+            <Input id="sv-name" value={form.name} maxLength={SERVER_NAME_MAX} onChange={(e) => editServerForm({ name: e.target.value })} placeholder="e.g. Workstation" autoComplete="off" />
+          </Field>
+          <Field label="Icon letters" htmlFor="sv-letters">
+            <Input id="sv-letters" value={form.letters} maxLength={2 * SERVER_LETTERS_MAX} onChange={(e) => editServerForm({ letters: e.target.value })} placeholder={topicInitials(form.name) || 'Taken from the name'} autoComplete="off" />
+          </Field>
+          <Field label="Address" htmlFor="sv-url" className="@xl:col-span-2">
+            <Input id="sv-url" type="url" inputMode="url" value={form.url} onChange={(e) => editServerForm({ url: e.target.value })} placeholder="e.g. http://workstation:8787" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          </Field>
+          <div className="grid gap-1.5 @xl:col-span-2">
+            <span id="sv-color-label" className="text-xs font-medium text-muted-foreground">Colour</span>
+            <ColorSwatches labelledBy="sv-color-label" value={form.color ?? suggested} onChange={(color) => editServerForm({ color })} />
+          </div>
+          <LoginFields />
+          <div className="flex flex-wrap justify-end gap-2 @xl:col-span-2">
+            {editing && <Button type="button" variant="ghost" onClick={closeServerForm}>Cancel</Button>}
+            {finding && <Button type="button" variant="outline" onClick={() => void submit(true)}>{editing ? 'Save anyway' : 'Add anyway'}</Button>}
+            <Button type="submit">Test and {verb}</Button>
+          </div>
+        </fieldset>
+      </form>
+      <Status text={busy ? 'Checking…' : finding ? findingText(finding) : status} tone={busy ? 'muted' : 'error'} />
+    </SettingsCard>
+  );
+}
+
+function ServerItem({ server, first, last, onMove, onRemove }: { server: ServerRow; first: boolean; last: boolean; onMove: (by: -1 | 1) => void; onRemove: () => void }) {
+  const { name, letters, color, url, hasLogin, status: { state } } = server;
+  return (
+    <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-card px-4 py-3 shadow-xs" data-server={server.id}>
+      <ServerTile server={{ letters, color, state }} />
+      <div className="min-w-0 flex-1 basis-48">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{name}</span>
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground" data-server-state>
+            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', state === 'ok' ? 'bg-success' : isAway(state) ? 'bg-destructive' : 'bg-muted-foreground')} />
+            {STATE_LABELS[state]}
+          </span>
+        </div>
+        <div className="font-mono text-xs [overflow-wrap:anywhere] text-muted-foreground">{url}</div>
+        {hasLogin && <div className="text-xs text-muted-foreground">Login stored</div>}
+      </div>
+      <div className="ml-auto flex flex-wrap gap-1">
+        <Button variant="ghost" size="icon-sm" disabled={first} onClick={() => onMove(-1)} aria-label={`Move ${name} up`}><ArrowUpIcon /></Button>
+        <Button variant="ghost" size="icon-sm" disabled={last} onClick={() => onMove(1)} aria-label={`Move ${name} down`}><ArrowDownIcon /></Button>
+        <Button variant="ghost" size="sm" onClick={() => openServerForm(server)} aria-label={`Edit ${name}`}><PencilIcon /> Edit</Button>
+        <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove} aria-label={`Remove ${name}`}><Trash2Icon /> Remove</Button>
+      </div>
+    </li>
+  );
+}
+
+export function ServersSection() {
+  const { servers, loaded } = useStore(serversStore, (s) => s);
+  const editing = useStore(serversDraftStore, (s) => s.editing);
+  const framed = useServerPage();
+  const [error, setError] = React.useState<string | null>(null);
+
+  async function act(run: () => Promise<unknown>) {
+    setError(null);
+    try { await run(); }
+    catch (e) { setError(refusalText(e)); }
+  }
+
+  const move = (i: number, by: -1 | 1) => act(async () => {
+    const ids = servers.map((s) => s.id);
+    [ids[i], ids[i + by]] = [ids[i + by]!, ids[i]!];
+    try { await putServerOrder(ids); } finally { await refreshServers(); }
+  });
+
+  async function remove({ id, name }: ServerRow) {
+    const ok = await confirmDialog({
+      title: `Remove "${name}"?`,
+      description: 'It leaves the bar, and its page closes in every open browser. What this browser stored for it here, such as unsent text, is deleted. That cc and its sessions keep running.',
+      confirmLabel: 'Remove',
+      destructive: true,
+    });
+    if (!ok) return;
+    await act(async () => {
+      await removeServer(id);
+      if (serversDraftStore.get().editing?.id === id) closeServerForm();
+    });
+  }
+
+  return (
+    <div className="space-y-6">
+      <SectionIntro title="Servers">
+        Other cc installs that you open through this one. Only this cc needs to reach them; your browser does not. A <strong>server</strong> is a whole cc with its own projects and sessions, while a <strong>system</strong> is a machine this cc runs its own projects on.
+        {framed && ' The bar shows Main\'s servers, not this list. Open this cc directly to use its own.'}
+      </SectionIntro>
+      <Status text={error} tone="error" />
+      {!loaded && <Status text="Loading…" />}
+      {loaded && servers.length === 0 && <p className="text-sm text-muted-foreground">No other servers yet. The bar on the left appears once you add one.</p>}
+      {servers.length > 0 && (
+        <ul className="grid gap-3" aria-label="Servers" data-testid="server-list">
+          {servers.map((s, i) => (
+            <ServerItem key={s.id} server={s} first={i === 0} last={i === servers.length - 1} onMove={(by) => void move(i, by)} onRemove={() => void remove(s)} />
+          ))}
+        </ul>
+      )}
+      <ServerFormCard key={editing?.id ?? ''} />
+    </div>
+  );
+}
