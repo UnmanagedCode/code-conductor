@@ -1,10 +1,8 @@
-import http from 'node:http';
-import net from 'node:net';
-import type { Duplex } from 'node:stream';
-import type { AddressInfo } from 'node:net';
 import type { Frame, Page } from '@playwright/test';
 import { test, expect, type Cc } from './harness/fixtures.ts';
 import { installFakePlugin } from './harness/api.ts';
+import { startPrefixProxy } from './harness/prefixProxy.ts';
+import { next } from './flows/ui.ts';
 
 // cc hosted under /p/q behind a reverse proxy, framed same-origin by a host page — once behind a proxy that
 // strips the prefix and once behind one that passes it through. Invariant: every request the browser makes
@@ -13,58 +11,15 @@ import { installFakePlugin } from './harness/api.ts';
 const BASE = '/p/q';
 test.use({ ccOptions: { server: 'base-path', env: { CC_BASE_PATH: BASE } } });
 
-type Proxy = { url: string; escaped: string[]; close(): Promise<void> };
-
-/** A host on its own origin: `/p/q/*` goes to cc (stripped or as-is), `/embed` frames cc, anything else 404s and is recorded. */
-async function makeProxy(cc: Cc, mode: 'strip' | 'pass'): Promise<Proxy> {
-  const escaped: string[] = [];
-  // Upgraded sockets leave the server's own connection tracking, so closing waits on them unless destroyed here.
-  const upgraded = new Set<Duplex>();
-  const target = (url: string) => (mode === 'strip' ? url.slice(BASE.length) || '/' : url);
-  const underBase = (url: string) => url === BASE || url.startsWith(`${BASE}/`) || url.startsWith(`${BASE}?`);
-  const server = http.createServer((req, res) => {
-    const url = req.url ?? '/';
-    if (url === '/embed') {
-      res.setHeader('content-type', 'text/html');
-      res.end(`<!doctype html><link rel="icon" href="data:,"><body><iframe id="cc" src="${BASE}/" style="width:100%;height:800px"></iframe></body>`);
-      return;
-    }
-    if (!underBase(url)) { escaped.push(url); res.statusCode = 404; res.end(); return; }
-    if (mode === 'strip' && url === BASE) { res.writeHead(301, { location: `${BASE}/` }); res.end(); return; }
-    const up = http.request({ host: '127.0.0.1', port: cc.port, method: req.method, path: target(url), headers: req.headers }, (upRes) => {
-      res.writeHead(upRes.statusCode ?? 502, upRes.headers);
-      upRes.pipe(res);
-    });
-    up.on('error', () => { res.statusCode = 502; res.end(); });
-    req.pipe(up);
-  });
-  server.on('upgrade', (req, socket, head) => {
-    const url = req.url ?? '/';
-    if (!underBase(url)) { escaped.push(`upgrade ${url}`); socket.destroy(); return; }
-    const up = net.connect(cc.port, '127.0.0.1', () => {
-      let raw = '';
-      for (let i = 0; i < req.rawHeaders.length; i += 2) raw += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
-      up.write(`${req.method} ${target(url)} HTTP/1.1\r\n${raw}\r\n`);
-      if (head.length) up.write(head);
-      up.pipe(socket);
-      socket.pipe(up);
-    });
-    upgraded.add(socket);
-    up.on('error', () => socket.destroy());
-    socket.on('error', () => up.destroy());
-    socket.on('close', () => { upgraded.delete(socket); up.destroy(); });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, escaped, close: () => new Promise<void>((resolve) => { for (const s of upgraded) s.destroy(); server.closeAllConnections(); server.close(() => resolve()); }) };
-}
+/** A host page framing cc, on the proxy's own origin. */
+const EMBED = `<!doctype html><link rel="icon" href="data:,"><body><iframe id="cc" src="${BASE}/" style="width:100%;height:800px"></iframe></body>`;
 
 const pluginFrame = (page: Page): Frame | undefined =>
   page.frames().find((f) => { try { return new URL(f.url()).pathname.startsWith(`${BASE}/plugins/fake-plugin/`); } catch { return false; } });
 
 async function flow(page: Page, cc: Cc, mode: 'strip' | 'pass'): Promise<void> {
   await installFakePlugin(cc, 'base-path-plugin');
-  const proxy = await makeProxy(cc, mode);
+  const proxy = await startPrefixProxy([{ prefix: BASE, cc, mode }], { '/embed': EMBED });
   try {
     // (a) the app renders in the frame, its WebSocket opens under the prefix and delivers frames, an /api read works.
     const wsOpened = page.waitForEvent('websocket', (ws) => ws.url().includes('/ws'));
@@ -115,3 +70,18 @@ async function flow(page: Page, cc: Cc, mode: 'strip' | 'pass'): Promise<void> {
 
 test('cc under /p/q behind a prefix-stripping proxy', async ({ page, cc }) => { await flow(page, cc, 'strip'); });
 test('cc under /p/q behind a pass-through proxy', async ({ page, cc }) => { await flow(page, cc, 'pass'); });
+
+test('existing data: a cc under a base path opens with the settings stored before keys carried the base, and leaves them stored', async ({ page, cc }) => {
+  const proxy = await startPrefixProxy([{ prefix: BASE, cc, mode: 'strip' }], { '/blank': '<!doctype html><link rel="icon" href="data:,">' });
+  const lens = () => page.evaluate(() => localStorage.getItem('code-conductor:sidebar-lens'));
+  try {
+    await page.goto(`${proxy.url}/blank`);
+    await page.evaluate(() => localStorage.setItem('code-conductor:sidebar-lens', 'projects'));
+    await page.goto(`${proxy.url}${BASE}/`);
+    await expect(page.locator('#root > *').first()).toBeVisible();
+    expect(await next.selectedLens(page)).toBe('projects');
+    expect(await lens()).toBe('projects');
+  } finally {
+    await proxy.close();
+  }
+});
