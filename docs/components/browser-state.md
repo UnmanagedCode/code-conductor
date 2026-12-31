@@ -80,7 +80,7 @@ The listener re-reads the key and never uses the event's `newValue`. The VS Code
 
 - **Tags.** The tray is per address, and an equal tag replaces. `session:<sessionId>` and `cc-summary` go through `pageScoped` at every point they meet the browser: showing, finding, closing, and the clear on focus.
 - **`data.page`.** Every notification, the summary included, carries the directory of the page that fired it.
-- **Clicks.** A service worker's `matchAll` lists every page of the address: other ccs, host pages, plugin frames. A click considers only a page whose directory **equals** the worker's `registration.scope` or `data.page`. Equality and not a prefix, because `/servers/<id>/` lies under the root cc's scope. `data.page` admits a page of this cc served outside the scope (the `<base href>` row above). With no such page, `openWindow` opens a relative URL, so the cc's own path.
+- **Clicks.** A service worker's `matchAll` lists every page of the address: other ccs, host pages, plugin frames. A click considers only a page whose directory **equals** the worker's `registration.scope` or `data.page`. Equality and not a prefix, because `/servers/<id>/` lies under the root cc's scope. `data.page` admits a page of this cc served outside the scope (the `<base href>` row above). The directory is the whole test: a host document in the cc's own directory (`/embed` beside a cc at the root) qualifies too. With no such page, `openWindow` opens a relative URL, so the cc's own path.
 
 ## Tests
 

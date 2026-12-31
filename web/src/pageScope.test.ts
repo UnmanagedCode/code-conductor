@@ -159,17 +159,30 @@ describe('the one-time copy', () => {
     }
   });
 
-  it('existing data: a copy stopped by a quota error warns, and the next load finishes it', async () => {
-    localStorage.setItem(PIN, 'pins');
-    localStorage.setItem('code-conductor:app-recents', 'recents');
+  // Two entries to copy, then the marker: the copy makes three writes, and each may be the one that fails.
+  it.each([1, 2, 3])('existing data: a copy whose write %i fails warns and leaves the marker unset, and the next load copies the rest without changing what was already copied', async (failing) => {
+    const names = [PIN, 'code-conductor:app-recents'];
+    const marker = scoped('/p/', 'adopted');
+    for (const name of names) localStorage.setItem(name, 'original');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    const write = localStorage.setItem.bind(localStorage);
+    let writes = 0;
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
+      if (++writes === failing) throw new DOMException('full', 'QuotaExceededError');
+      write(k, v);
+    });
     await loadAt('/p/');
-    expect(warn).toHaveBeenCalledTimes(1);
     setItem.mockRestore();
-    const m = await loadAt('/p/');
-    expect(m.localStore()!.getItem(PIN)).toBe('pins');
-    expect(m.localStore()!.getItem('code-conductor:app-recents')).toBe('recents');
+    expect(writes, 'the copy stops at the failed write').toBe(failing);
     expect(warn).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(marker)).toBeNull();
+    const copied = names.filter((name) => localStorage.getItem(scoped('/p/', name)) !== null);
+    expect(copied).toHaveLength(failing - 1);
+
+    for (const name of copied) localStorage.setItem(scoped('/p/', name), 'changed since');
+    const { localStore } = await loadAt('/p/');
+    for (const name of names) expect(localStore()!.getItem(name), name).toBe(copied.includes(name) ? 'changed since' : 'original');
+    expect(localStorage.getItem(marker)).not.toBeNull();
+    expect(warn, 'the second load succeeds').toHaveBeenCalledTimes(1);
   });
 });
