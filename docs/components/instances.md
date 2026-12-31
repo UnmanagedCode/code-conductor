@@ -5,13 +5,13 @@ The server entry, the instance and its manager, the idle-wake, overage and renew
 ## `server.ts`
 
 the entry block hands an argv carrying a headless flag to `headlessMain` (see Headless mode) and otherwise boots the server.
-Express + ws boot, `app.disable('x-powered-by')` → `hostSecurityHeaders()` → `basePathMiddleware` (strips `CC_BASE_PATH`, a no-op at root) → mounts `/api` → `/mcp` → `/plugins` (reverse proxy) → `GET /pluginBridge.js` (`web/src/features/views/pluginBridge.js`, served from its source, so with no build in place) → `pluginThemeRouter()` (`GET /pluginTheme.css` + `/pluginTheme/fonts/…`, `src/pluginTheme.ts`, also served from sources) → `webHandler()` at the root (the web UI), binds `127.0.0.1:8787`.
+Express + ws boot, `app.disable('x-powered-by')` → `hostSecurityHeaders()` → `basePathMiddleware` (strips `CC_BASE_PATH`, a no-op at root) → mounts `/api` → `/mcp` → `/plugins` (reverse proxy) → `/servers` (other ccs, [servers.md](servers.md)) → `GET /pluginBridge.js` (`web/src/features/views/pluginBridge.js`, served from its source, so with no build in place) → `pluginThemeRouter()` (`GET /pluginTheme.css` + `/pluginTheme/fonts/…`, `src/pluginTheme.ts`, also served from sources) → `webHandler()` at the root (the web UI), binds `127.0.0.1:8787`.
 The API, MCP and plugin mounts come first, so the UI mount cannot shadow them.
 `createServer({webDistDir})` is a test-only seam handing `webHandler` another dist dir (`tests/web-routes.test.mjs` boots on an empty one through `bootServer({ webDistDir })`, `tests/helpers.mjs`); production serves `web/dist`.
 `start({buildWeb, syncDeps, webBuild = ensureWebBuild})` fires `webBuild()` after the server is listening unless `buildWeb` is false (`CC_SKIP_WEB_BUILD`); `webBuild` is injectable so a test can observe the call.
 It hands `buildWeb` and `syncDeps` (`CC_SKIP_DEPS_SYNC`) to `createServer({relaunch: {flags}})`, which passes them to `buildRoutes` as the restart route's `RelaunchOptions` (`prep` and `spawnAndExit` there are test seams).
-The WebSocketServer is `noServer: true` with a manual `server.on('upgrade')` dispatcher: every upgrade first passes the Origin guard (`createUpgradeOriginGuard`, `src/upgradeOrigin.ts`), then `/ws` → wsHub, `/api/terminal` → the host terminal endpoint (`createTerminalEndpoint`, `src/hostTerminal.ts`, built once with `platform.capabilities`), `/plugins/<id>/…` → plugin proxy raw-socket pipe, anything else destroyed.
-(With `noServer` the ws lib never attaches to the http server, so the old EADDRINUSE error-forwarding guard around `listenWithRetry` is gone — `tests/eaddrinuse-retry.test.mjs` covers the retry path.)
+The WebSocketServer is `noServer: true` with a manual `server.on('upgrade')` dispatcher: every upgrade first passes the Origin guard (`createUpgradeOriginGuard`, `src/upgradeOrigin.ts`), then `/ws` → wsHub, `/api/terminal` → the host terminal endpoint (`createTerminalEndpoint`, `src/hostTerminal.ts`, built once with `platform.capabilities`), `/plugins/<id>/…` → plugin proxy raw-socket pipe, `/servers/<id>/…` → server proxy, anything else destroyed.
+(`tests/eaddrinuse-retry.test.mjs` covers `listenWithRetry`.)
 Creates the plugin host and, after listen, feeds it the bound port + fires its adopt-on-boot init.
 Sets `process.title = 'code-conductor'` on entry so `pkill -f code-conductor` targets it precisely and `pkill -f server.ts` misses it.
 `start()` first warns (`console.warn`, boot continues) when the running Node does not satisfy `package.json` `engines.node` — `warnIfNodeUnsupported` in `src/nodeEngines.ts`, which reads only a `>=MAJOR[.MINOR[.PATCH]]` range and warns that any other shape cannot be checked; self-update never updates Node.
@@ -20,7 +20,7 @@ The entry check compares `import.meta.url` with `pathToFileURL(process.argv[1]).
 
 ## `src/securityHeaders.ts`
 
-the response policy: `HOST_SECURITY_HEADERS` (framing and `nosniff`), the `hostSecurityHeaders()` middleware `server.ts` mounts first, and `proxiedHeaders()` for the plugin proxy. Contract: [protocol/rest-settings.md](../protocol/rest-settings.md) → Response headers.
+the response policy: `HOST_SECURITY_HEADERS` (framing and `nosniff`), the `hostSecurityHeaders()` middleware `server.ts` mounts first, and `proxiedHeaders()` for the plugin and server proxies. Contract: [protocol/rest-settings.md](../protocol/rest-settings.md) → Response headers.
 
 ## `src/upgradeOrigin.ts`
 

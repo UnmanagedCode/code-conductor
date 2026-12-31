@@ -44,6 +44,14 @@
 - [REST endpoints: settings, voice, auth and costs](protocol/rest-settings.md#rest-endpoints-settings-voice-auth-and-costs)
 - [Base path and reverse proxies](protocol/rest-settings.md#base-path-and-reverse-proxies) — `CC_BASE_PATH`, both proxy styles, the proxy contract
 
+## [servers.md](protocol/servers.md) — other ccs forwarded under `/servers/<id>/`: the list, their states, what each hop sends
+
+- [REST: `/api/servers`](protocol/servers.md#rest-apiservers)
+- [States](protocol/servers.md#states)
+- [Forwarding](protocol/servers.md#forwarding)
+- [Failures](protocol/servers.md#failures)
+- [Limits and exposures](protocol/servers.md#limits-and-exposures)
+
 ## [subprocess.md](protocol/subprocess.md) — the CLI stream, its hooks and the session env
 
 - [Subprocess protocol](protocol/subprocess.md#subprocess-protocol)

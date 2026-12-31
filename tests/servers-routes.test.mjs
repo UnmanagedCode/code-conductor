@@ -162,7 +162,7 @@ test("a change of a server's waiting count sends a hint", async () => {
   } finally { client.close(); }
 });
 
-test('no answer, hint or log line carries the user name or the password, through saving, refusals and failed checks', async (t) => {
+test('no answer, hint or log line carries the user name or the password, through saving, refusals, failed checks and failed forwards', async (t) => {
   const SECRETS = /zaphod|hunter2|emFwaG9k/; // the last is the start of the Basic value
   const lines = [];
   for (const level of ['log', 'warn', 'error']) t.mock.method(console, level, (...args) => { lines.push(args.join(' ')); });
@@ -180,7 +180,14 @@ test('no answer, hint or log line carries the user name or the password, through
     fake.onHealth = (_req, res) => { res.writeHead(401); res.end(); };
     await inState(id, 'login_refused');
     answers.push(await call('GET', ''));
+    fake.onHealth = null;
+    await inState(id, 'ok');
     await fake.close();
+    for (const accept of ['application/json', 'text/html']) {
+      const r = await fetch(`${main.baseUrl}/servers/${id}/echo`, { headers: { accept } });
+      assert.equal(r.status, 503);
+      answers.push([[...r.headers], await r.text()]);
+    }
     await inState(id, 'unreachable');
     answers.push(await call('GET', ''), await call('POST', '/test', { id }));
     await client.hints();

@@ -12,6 +12,7 @@ When `README.md` doesn't go deep enough, load the relevant detail file — every
 - **Embedding cc in another app — `?view=sidebar`, framed focus pages, host messages** → `docs/embedding.md`
 - **Code mode — `run_code`, the in-script `cc` API, `describe_tools`, progress/cancel** → `docs/code-mode.md`
 - **`/mcp` as an application API — URL contract (caller in the path, `?format=`), JSON results and `outputSchema`, error channels, REST alias, `CONDUCTOR_MCP_URL`** → `docs/mcp-applications.md`
+- **Other ccs forwarded under `/servers/<id>/` — states, header rules, when a server is cut** → `docs/protocol/servers.md`; modules: `docs/components/servers.md`
 - **Instance lifecycle, on-disk state, migrations** → `docs/architecture.md`
 - **What a module owns** → `docs/components.md`, the index into `docs/components/*.md`
 - **Testing — the gate, suites, fakes, test slots** → `docs/testing.md`; systems, FUSE and gated real-dependency suites → `docs/testing-systems.md`; the suite hang guard → `docs/testing-hang-guard.md`

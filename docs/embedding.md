@@ -4,7 +4,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 
 ## Contract (cc ⇄ host, version 1)
 
-**Pages.** A host embeds a cc page in an `<iframe>`. "cc page URL" means any URL that serves cc's index document: `/`, the same path under `CC_BASE_PATH`, or a proxy or plugin route that serves that document. cc reads its options from `location.search`, ignores every query parameter it doesn't know (so a host can add its own), and changes only the hash.
+**Pages.** A host embeds a cc page in an `<iframe>`. "cc page URL" means any URL that serves cc's index document: `/`, the same path under `CC_BASE_PATH`, `/servers/<id>/` for another cc this one forwards to ([protocol/servers.md](protocol/servers.md)), or a proxy or plugin route that serves that document. cc reads its options from `location.search`, ignores every query parameter it doesn't know (so a host can add its own), and changes only the hash.
 
 | Page | URL | When it is active | Otherwise |
 |---|---|---|---|
