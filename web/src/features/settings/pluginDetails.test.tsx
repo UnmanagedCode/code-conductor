@@ -321,4 +321,55 @@ describe('Plugins → Details on the Installed tab', () => {
     fireEvent.click(within(rowCard('paged-project')).getByRole('button', { name: 'Start' }));
     await waitFor(() => expect(posts()).toEqual(['/api/plugins/paged-project-plugin/start']));
   });
+
+  const installedLine = () => screen.getByTestId('plugin-list').parentElement!.querySelector(':scope > [role="status"]')?.textContent ?? '';
+  const libraryLine = () => screen.getByTestId('library-list').parentElement!.querySelector(':scope > [role="status"]')?.textContent ?? '';
+
+  it.each([
+    ['a failed pull', { type: 'result', ok: false, error: 'git pull failed' }, /^Updating Paged failed: git pull failed$/],
+    ['a failed post-update command', { type: 'result', ok: true, result: { project: 'paged-project', postPull: { ran: true, ok: false, tail: 't' }, restarted: null } }, /^Updated Paged, but its post-update command failed/],
+  ])('an update reports on both tabs after the dialog is closed: %s', async (_name, result, outcome) => {
+    library = [installed(PAGED, { updateAvailable: true })];
+    await openInstalled();
+    openRow('paged-project');
+    fireEvent.click(inDialog('Update'));
+    fireEvent.click(inDialog('Close'));
+    await waitFor(() => expect(installedLine()).toBe('Updating Paged…'));
+    await finish(result);
+    await waitFor(() => expect(installedLine()).toMatch(outcome));
+    showTab('library');
+    expect(libraryLine()).toMatch(outcome);
+  });
+
+  it('a clean update leaves no progress line on the Installed tab', async () => {
+    library = [installed(PAGED, { updateAvailable: true })];
+    await openInstalled();
+    openRow('paged-project');
+    fireEvent.click(inDialog('Update'));
+    fireEvent.click(inDialog('Close'));
+    await waitFor(() => expect(installedLine()).toBe('Updating Paged…'));
+    await finish({ type: 'result', ok: true, result: { project: 'paged-project', postPull: null, restarted: null } });
+    await waitFor(() => expect(installedLine()).toBe('2 plugins'));
+  });
+
+  it('when the library fails to load after an update, the open dialog keeps its page and says what happened, but offers no action', async () => {
+    library = [installed(PAGED, { updateAvailable: true, postPull: 'npm ci' })];
+    let down = false;
+    serve({ 'GET /api/plugins/library': () => (down ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped: [] }) });
+    await openInstalled();
+    openRow('paged-project');
+    await within(dialog()).findByText('Welcome');
+    fireEvent.click(inDialog('Update'));
+    down = true;
+    await finish({ type: 'result', ok: true, result: { project: 'paged-project', postPull: null, restarted: null } });
+    const outcome = 'Updated Paged — Failed to load the Plugin Library: library unavailable';
+    await within(dialog()).findByText(outcome);
+    expect(within(dialog()).getByText('Welcome')).toBeTruthy();
+    expect(within(dialog()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close']);
+
+    // The row's Details button went with the library, so focus goes to the tab.
+    fireEvent.click(inDialog('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^Installed/ })));
+    expect(installedLine()).toBe(outcome);
+  });
 });

@@ -76,43 +76,69 @@ function claim(): boolean {
   return true;
 }
 
-/**
- * Reloads both lists and the load-owned status lines. `reset` also drops both
- * action notes and every live log; a remount's load keeps them. A library that
- * cannot be loaded leaves the plugin rows usable and the last library shown.
- * Null when either list could not be loaded.
- */
-export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
+type Failed = { failed: string };
+
+async function fetchRows(): Promise<{ rows: PluginRow[]; loaded: Line } | Failed> {
   try {
-    const [plugins, projects, lib] = await Promise.all([
-      json<{ rows: PluginRow[]; notices?: { file: string; reason: string; backup?: string }[] }>('/api/plugins'),
-      json<ProjectWorktrees[]>('/api/projects').catch((): ProjectWorktrees[] => []),
-      json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[]; notices?: string[] }>('/api/plugins/library')
-        .catch((e: unknown) => ({ failed: errText(e) })),
-    ]);
-    const worktrees: Record<string, string[]> = {};
-    for (const p of projects) worktrees[p.name] = (p.worktrees || []).map((w) => w.worktreeName).filter((n): n is string => !!n);
-    const loaded: Line = plugins.notices?.length
-      ? { error: true, text: plugins.notices.map((n) => `${n.file} was unreadable (${n.reason})${n.backup ? ` — moved aside to ${n.backup}; plugin enable/version state was reset` : ''}`).join(' · ') }
-      : { text: plugins.rows.length ? `${plugins.rows.length} plugin${plugins.rows.length === 1 ? '' : 's'}` : 'No plugins found. A plugin is a project with a conductor.plugin.json at its root.' };
-    if ('failed' in lib) {
-      pluginsStore.set({ rows: plugins.rows, worktrees, loaded: { error: true, text: `${loaded.error ? `${loaded.text} · ` : ''}Failed to load the Plugin Library: ${lib.failed}` } });
-      return null;
-    }
-    const libProblems = [
-      ...(lib.skipped?.length ? [`Skipped ${lib.skipped.length} library drop-in(s): ${lib.skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}`] : []),
-      ...(lib.notices ?? []),
-    ];
-    const libLoaded: Line = libProblems.length
-      ? { error: true, text: libProblems.join(' · ') }
-      : lib.entries.length ? null : { text: 'No library entries.' };
-    pluginsStore.set({ rows: plugins.rows, worktrees, library: lib.entries, loaded, libLoaded, ...(reset ? { note: null, libNote: null, live: {} } : {}) });
-    return plugins.rows;
+    const { rows, notices } = await json<{ rows: PluginRow[]; notices?: { file: string; reason: string; backup?: string }[] }>('/api/plugins');
+    const loaded: Line = notices?.length
+      ? { error: true, text: notices.map((n) => `${n.file} was unreadable (${n.reason})${n.backup ? ` — moved aside to ${n.backup}; plugin enable/version state was reset` : ''}`).join(' · ') }
+      : { text: rows.length ? `${rows.length} plugin${rows.length === 1 ? '' : 's'}` : 'No plugins found. A plugin is a project with a conductor.plugin.json at its root.' };
+    return { rows, loaded };
   } catch (e) {
-    pluginsStore.set({ loaded: { error: true, text: `Failed to load plugins: ${errText(e)}` } });
-    return null;
+    return { failed: `Failed to load plugins: ${errText(e)}` };
   }
 }
+
+async function fetchLibrary(): Promise<{ library: LibraryEntry[]; libLoaded: Line } | Failed> {
+  try {
+    const { entries, skipped, notices } = await json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[]; notices?: string[] }>('/api/plugins/library');
+    const problems = [
+      ...(skipped?.length ? [`Skipped ${skipped.length} library drop-in(s): ${skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}`] : []),
+      ...(notices ?? []),
+    ];
+    const libLoaded: Line = problems.length
+      ? { error: true, text: problems.join(' · ') }
+      : entries.length ? null : { text: 'No library entries.' };
+    return { library: entries, libLoaded };
+  } catch (e) {
+    return { failed: `Failed to load the Plugin Library: ${errText(e)}` };
+  }
+}
+
+/**
+ * Reloads both lists and the load-owned status lines. `reset` also drops both
+ * action notes and every live log; a remount's load keeps them. Each list loads
+ * without the other: rows that fail keep the last ones, a library that fails is
+ * dropped, since its entries say what is installed and what has an update.
+ * Null when either failed.
+ */
+export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
+  const [plugins, projects, lib] = await Promise.all([
+    fetchRows(),
+    json<ProjectWorktrees[]>('/api/projects').catch((): ProjectWorktrees[] => []),
+    fetchLibrary(),
+  ]);
+  const worktrees: Record<string, string[]> = {};
+  for (const p of projects) worktrees[p.name] = (p.worktrees || []).map((w) => w.worktreeName).filter((n): n is string => !!n);
+  const loaded = 'failed' in plugins ? { error: true, text: plugins.failed } : plugins.loaded;
+  pluginsStore.set({
+    ...('failed' in plugins ? {} : { rows: plugins.rows, worktrees }),
+    ...('failed' in lib
+      ? { library: null, libLoaded: { error: true, text: lib.failed }, loaded: { error: true, text: loaded?.error ? `${loaded.text} · ${lib.failed}` : lib.failed } }
+      : { ...lib, loaded }),
+    ...(reset ? { note: null, libNote: null, live: {} } : {}),
+  });
+  return 'failed' in plugins || 'failed' in lib ? null : plugins.rows;
+}
+
+/** An action's closing line. It covers the load's own line, so the error of a reload that failed (`reloaded` null) joins it. */
+function closingLine(line: { text: string; error?: boolean }, reloaded: PluginRow[] | null): Line {
+  return reloaded ? line : { error: true, text: `${line.text} — ${pluginsStore.get().loaded?.text}` };
+}
+
+/** For an action that can be started from either tab: its progress and outcome go on both lines. */
+const showOnBoth = (line: Line) => pluginsStore.set({ note: line, libNote: line });
 
 /**
  * Opening Settings drops the action notes and live logs. While an action is
@@ -148,10 +174,13 @@ async function install(entry: LibraryEntry) {
   pluginsStore.set({ busyEntry: { id: entry.id, label: 'Installing…' }, libNote: { text: `Installing ${entry.name}…` }, libTail: '' });
   try {
     const result = await streamAction(`/api/plugins/library/${entry.id}/install`, appendLive(entry.id));
-    await loadPlugins(true);
+    const reloaded = await loadPlugins(true);
     notifyPluginsChanged(undefined);
     const w = hookWarning(entry.name, 'Installed', 'post-install', result?.postClone);
-    pluginsStore.set(w ? { libNote: { error: true, text: w.text }, libTail: w.tail ?? '' } : { libNote: { text: `Installed ${entry.name}; it is now under Installed` } });
+    pluginsStore.set({
+      libNote: closingLine(w ? { error: true, text: w.text } : { text: `Installed ${entry.name}; it is now under Installed` }, reloaded),
+      ...(w ? { libTail: w.tail ?? '' } : {}),
+    });
   } catch (e) {
     const tail = e instanceof ApiError ? e.tail : undefined;
     pluginsStore.set({ libNote: { error: true, text: `Installing ${entry.name} failed: ${errText(e)}` }, ...(tail ? { libTail: tail } : {}) });
@@ -170,16 +199,20 @@ async function runUpdate(entry: LibraryEntry): Promise<{ ok: true; result: Updat
 
 async function update(entry: LibraryEntry) {
   if (!claim()) return;
-  pluginsStore.set({ busyEntry: { id: entry.id, label: 'Updating…' }, libNote: { text: `Updating ${entry.name}…` }, libTail: '' });
+  pluginsStore.set({ busyEntry: { id: entry.id, label: 'Updating…' }, libTail: '' });
+  showOnBoth({ text: `Updating ${entry.name}…` });
   try {
     const out = await runUpdate(entry);
     if (out.ok) {
-      const fresh = (await loadPlugins(true)) ?? pluginsStore.get().rows ?? [];
-      notifyPluginsChanged(updateChange([out.result], fresh));
+      const reloaded = await loadPlugins(true);
+      notifyPluginsChanged(updateChange([out.result], reloaded ?? pluginsStore.get().rows ?? []));
       const w = updateWarning(entry.name, out.result);
-      pluginsStore.set(w ? { libNote: { error: true, text: w.text }, libTail: w.tail ?? '' } : { libNote: null });
+      // The reloaded entry shows a clean update; without it, the line has to.
+      showOnBoth(w ? closingLine({ error: true, text: w.text }, reloaded) : reloaded ? null : closingLine({ text: `Updated ${entry.name}` }, reloaded));
+      if (w) pluginsStore.set({ libTail: w.tail ?? '' });
     } else {
-      pluginsStore.set({ libNote: { error: true, text: `Updating ${entry.name} failed: ${out.error}` }, ...(out.tail ? { libTail: out.tail } : {}) });
+      showOnBoth({ error: true, text: `Updating ${entry.name} failed: ${out.error}` });
+      if (out.tail) pluginsStore.set({ libTail: out.tail });
     }
   } finally {
     pluginsStore.set({ busyEntry: null, busy: false });
@@ -188,23 +221,21 @@ async function update(entry: LibraryEntry) {
 
 async function runSetup(entry: LibraryEntry) {
   if (!claim()) return;
-  // Either tab may be showing, so progress and outcome go on both lines.
-  const show = (line: Line) => pluginsStore.set({ note: line, libNote: line });
   pluginsStore.set((s) => ({ busyEntry: { id: entry.id, label: 'Running setup…', setup: true }, live: { ...s.live, [entry.id]: '' }, libTail: '' }));
-  show({ text: `Running setup for ${entry.name}…` });
+  showOnBoth({ text: `Running setup for ${entry.name}…` });
   try {
     const result: SetupResult = await streamAction(`/api/plugins/library/${entry.id}/setup`, appendLive(entry.id));
-    await loadPlugins(true);
+    const reloaded = await loadPlugins(true);
     if (result.setup.ok) {
       const ids = result.restarted?.ids;
       notifyPluginsChanged(ids?.length ? { action: 'restart', ids } : undefined);
     }
     const w = setupWarning(entry.name, result);
-    show(w ? { error: true, text: w.text } : { text: `Setup of ${entry.name} finished` });
+    showOnBoth(closingLine(w ? { error: true, text: w.text } : { text: `Setup of ${entry.name} finished` }, reloaded));
     if (w?.tail) pluginsStore.set({ libTail: w.tail });
   } catch (e) {
     const tail = e instanceof ApiError ? e.tail : undefined;
-    show({ error: true, text: `Running setup for ${entry.name} failed: ${errText(e)}` });
+    showOnBoth({ error: true, text: `Running setup for ${entry.name} failed: ${errText(e)}` });
     if (tail) pluginsStore.set({ libTail: tail });
   } finally {
     pluginsStore.set({ busyEntry: null, busy: false });
@@ -226,9 +257,9 @@ async function updateAll() {
       outcomes.push({ name: entry.name, ...(await runUpdate(entry)) });
     }
     pluginsStore.set({ busyEntry: null });
-    const fresh = (await loadPlugins(true)) ?? pluginsStore.get().rows ?? [];
+    const reloaded = await loadPlugins(true);
     const ok = outcomes.filter((o): o is { name: string; ok: true; result: UpdateResult } => o.ok);
-    if (ok.length) notifyPluginsChanged(updateChange(ok.map((o) => o.result), fresh));
+    if (ok.length) notifyPluginsChanged(updateChange(ok.map((o) => o.result), reloaded ?? pluginsStore.get().rows ?? []));
     const problems: { name: string; text: string; tail?: string }[] = [];
     for (const o of outcomes) {
       if (!o.ok) problems.push({ name: o.name, text: `${o.name} failed: ${o.error}`, tail: o.tail });
@@ -239,10 +270,10 @@ async function updateAll() {
     }
     const tails = problems.filter((p) => p.tail);
     pluginsStore.set({
-      libNote: {
+      libNote: closingLine({
         error: problems.length > 0,
         text: `Updated ${ok.length} of ${targets.length} plugin${targets.length === 1 ? '' : 's'}${problems.length ? ` — ${problems.map((p) => p.text).join('; ')}` : ''}`,
-      },
+      }, reloaded),
       ...(tails.length ? { libTail: tails.map((p) => `── ${p.name} ──\n${p.tail}`).join('\n\n') } : {}),
     });
   } finally {
@@ -276,10 +307,8 @@ async function restartAll() {
     const failures = outcomes.filter((o) => o.error);
     const notes = failures.map((f) => `${f.id} failed: ${f.error}`);
     if (skipped.length) notes.push(`skipped, setup not complete: ${skipped.join(', ')}`);
-    let text = `Restarted ${okIds.length} of ${targets.length} plugin${targets.length === 1 ? '' : 's'}${notes.length ? ` — ${notes.join('; ')}` : ''}`;
-    // The summary would otherwise cover the reload's own error on the shared Installed line.
-    if (!reloaded) text += ` — ${pluginsStore.get().loaded?.text}`;
-    pluginsStore.set({ note: { text, error: failures.length > 0 || !reloaded } });
+    const text = `Restarted ${okIds.length} of ${targets.length} plugin${targets.length === 1 ? '' : 's'}${notes.length ? ` — ${notes.join('; ')}` : ''}`;
+    pluginsStore.set({ note: closingLine({ text, error: failures.length > 0 }, reloaded) });
   } finally {
     pluginsStore.set({ restartingAll: null, acting: null, busy: false });
   }
@@ -325,10 +354,11 @@ function BackendLog({ id }: { id: string }) {
 const WRAPPING = 'h-auto min-h-8 max-w-full whitespace-normal';
 
 /**
- * A setup that is not complete, with its output and the way to run it again. `entry` is null when the library has no command for the row.
+ * A setup that is not complete, with its output and the way to run it again. `entry` is null when the library has no command for the row,
+ * or could not be loaded (`libraryLoaded` false), which the status line reports.
  * `running`: this page's own re-run of the project is in progress, so the loaded `setup` may be the previous run's.
  */
-function SetupNotice({ setup, entry, running, liveText, locked }: { setup: PluginSetup; entry: LibraryEntry | null; running: boolean; liveText: string; locked: boolean }) {
+function SetupNotice({ setup, entry, libraryLoaded, running, liveText, locked }: { setup: PluginSetup; entry: LibraryEntry | null; libraryLoaded: boolean; running: boolean; liveText: string; locked: boolean }) {
   const inProgress = running || setup.state === 'running';
   // Only a loaded 'running' record carries the command and start time of the run under way.
   const text = running && setup.state !== 'running' ? 'Setup is running' : setupLine(setup)!;
@@ -347,7 +377,7 @@ function SetupNotice({ setup, entry, running, liveText, locked }: { setup: Plugi
             {running ? <><LoaderCircleIcon className="animate-spin" /> Running setup…</> : <><RotateCwIcon /> Run setup again</>}
           </Button>
         )
-        : <div className="text-xs text-muted-foreground">The Plugin Library has no setup command for this plugin any more, so it can't be run from here.</div>)}
+        : libraryLoaded && <div className="text-xs text-muted-foreground">The Plugin Library has no setup command for this plugin any more, so it can't be run from here.</div>)}
     </div>
   );
 }
@@ -387,8 +417,8 @@ function LibraryActions({ entry: e, busyEntry, locked }: { entry: LibraryEntry; 
 }
 
 /** Opens an entry's Details, from its Library card or its Installed row. Only reads, so it stays available while an action holds the guard. */
-function DetailsButton({ entry, onOpen }: { entry: LibraryEntry; onOpen: (id: string, opener: HTMLElement) => void }) {
-  return <Button size="sm" variant="outline" className="ml-auto" aria-label={`Details of ${entry.name}`} onClick={(e) => onOpen(entry.id, e.currentTarget)}><InfoIcon /> Details</Button>;
+function DetailsButton({ entry, onOpen }: { entry: LibraryEntry; onOpen: (entry: LibraryEntry, opener: HTMLElement) => void }) {
+  return <Button size="sm" variant="outline" className="ml-auto" aria-label={`Details of ${entry.name}`} onClick={(e) => onOpen(entry, e.currentTarget)}><InfoIcon /> Details</Button>;
 }
 
 export function PluginsSection() {
@@ -396,13 +426,16 @@ export function PluginsSection() {
   const { updatable, progress: updatingAll, locked, run: runUpdateAll } = useUpdateAllPlugins();
   const restartable = useStore(pluginsStore, (s) => restartableRows(s.rows).length);
   const restartingAll = useStore(pluginsStore, (s) => s.restartingAll);
-  const [detailsId, setDetailsId] = React.useState<string | null>(null);
+  const [opened, setOpened] = React.useState<LibraryEntry | null>(null);
   const detailsOpener = React.useRef<HTMLElement | null>(null);
   const showInstalledRef = React.useRef<HTMLButtonElement>(null);
-  const openDetails = (id: string, opener: HTMLElement) => { detailsOpener.current = opener; setDetailsId(id); };
+  const installedTabRef = React.useRef<HTMLButtonElement>(null);
+  const openDetails = (entry: LibraryEntry, opener: HTMLElement) => { detailsOpener.current = opener; setOpened(entry); };
   React.useEffect(() => { void loadPlugins(false); }, []);
   // From the whole library: an install can drop the entry out of the filtered list while its dialog is open.
-  const details = library?.find((e) => e.id === detailsId) ?? null;
+  const current = library?.find((e) => e.id === opened?.id) ?? null;
+  // A library that failed to load leaves an open dialog its page, but no actions: what is installed or behind is unknown.
+  const details = library ? current : opened;
   const shownRows = visibleRows(rows, view.installedQuery);
   const status = note ?? (loaded && !loaded.error && rows && shownRows.length < rows.length ? { text: withShowing(loaded.text, shownRows.length, rows.length) } : loaded);
   const installedEmpty = !!rows?.length && !shownRows.length;
@@ -422,7 +455,7 @@ export function PluginsSection() {
       </SectionIntro>
       <Tabs value={view.tab} onValueChange={(t) => setView({ tab: t === 'library' ? 'library' : 'installed' })} data-plugins-tabs>
         <TabsList aria-label="Plugin lists" className="h-auto max-w-full flex-wrap justify-start">
-          <TabsTrigger value="installed" className="h-8 min-w-0">Installed <CountChip n={rows ? rows.length : null} /></TabsTrigger>
+          <TabsTrigger ref={installedTabRef} value="installed" className="h-8 min-w-0">Installed <CountChip n={rows ? rows.length : null} /></TabsTrigger>
           <TabsTrigger value="library" className="h-8 min-w-0">
             Library <CountChip n={library ? availableCount(library) : null} title={library ? `${availableCount(library)} not installed of ${library.length}` : undefined} />
           </TabsTrigger>
@@ -481,7 +514,7 @@ export function PluginsSection() {
                 )}
                 {row.hasBackend && !backendLocalOnly(row) && isUsable(row) && <BackendLog id={row.id} />}
                 {row.setup && (setupFailed(row) || row.setup.state === 'running') && (
-                  <SetupNotice setup={row.setup} entry={entry} running={settingUp} liveText={settingUp ? live[busyEntry!.id] ?? '' : ''} locked={locked} />
+                  <SetupNotice setup={row.setup} entry={entry} libraryLoaded={!!library} running={settingUp} liveText={settingUp ? live[busyEntry!.id] ?? '' : ''} locked={locked} />
                 )}
                 {(isUsable(row) || catalogEntry) && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -608,12 +641,12 @@ export function PluginsSection() {
       </Tabs>
       <PluginDetailsDialog
         entry={details}
-        onClose={() => setDetailsId(null)}
-        // An install can take the opening card out of the list; the switch that brings it back is always there.
-        returnFocus={() => (detailsOpener.current?.isConnected ? detailsOpener.current : showInstalledRef.current)}
-        actions={details && <LibraryActions entry={details} busyEntry={busyEntry} locked={locked} />}
+        onClose={() => setOpened(null)}
+        // The opening button can be gone: an install takes its card out of the Library, where Show installed brings it back.
+        returnFocus={() => (detailsOpener.current?.isConnected ? detailsOpener.current : showInstalledRef.current ?? installedTabRef.current)}
+        actions={current && <LibraryActions entry={current} busyEntry={busyEntry} locked={locked} />}
         log={details ? live[details.id] ?? '' : ''}
-        note={libNote}
+        note={libNote ?? (library ? null : libLoaded)}
       />
     </div>
   );
