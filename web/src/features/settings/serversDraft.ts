@@ -30,7 +30,8 @@ export function openServerForm({ id, name, letters, url, color, hasLogin }: Serv
   serversDraftStore.set({ ...EMPTY, editing: { id, name, hasLogin }, form: { ...EMPTY.form, name, letters, url, color } });
 }
 
-/** A change makes the last test's finding and any refusal out of date. */
+/** A change makes the last test's finding and any refusal out of date. While a test or save runs, the form takes none. */
 export const editServerForm = (patch: Partial<ServerForm>): void => {
+  if (serversDraftStore.get().busy) return;
   serversDraftStore.set((s) => ({ form: { ...s.form, ...patch }, finding: null, status: null }));
 };

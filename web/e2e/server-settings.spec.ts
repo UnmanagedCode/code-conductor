@@ -1,8 +1,8 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
 import { bootCc, type Cc } from './harness/boot.ts';
 import { addServer, api, listServers, spawnSession } from './harness/api.ts';
-import { startServerFront } from './harness/serverFront.ts';
+import { FRONT_LOGIN, startServerFront } from './harness/serverFront.ts';
 import { bar, composer, frameEl, openBar, serverUi } from './server-bar.shared.ts';
 
 // Settings → Servers on a real cc: what it changes shows in every open browser at once, and a confirmed removal
@@ -79,6 +79,87 @@ test('an address nothing answers at is saved only when asked to', async ({ page,
       await expect(rows(page).filter({ hasText: 'Asleep' })).toContainText('Offline');
     } finally { await front.close(); }
   });
+});
+
+/** How far each target sticks out of the pane that scrolls it, for those that do. */
+const cutOff = (targets: Record<string, Locator>) => Promise.all(Object.entries(targets).map(async ([name, target]) => target.evaluate((el, label) => {
+  let pane = el.parentElement!;
+  while (!/auto|scroll/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement!;
+  const [at, view] = [el.getBoundingClientRect(), pane.getBoundingClientRect()];
+  const out = Math.max(view.top - at.top, at.bottom - Math.min(view.bottom, innerHeight));
+  return out > 1 ? [`${label}: ${Math.round(out)}px`] : [];
+}, name))).then((all) => all.flat());
+
+const NOTHING_ANSWERS = /^Nothing answers at that address/;
+type ResultCase = { title: string; edit?: string; replaceLogin?: boolean; name?: string; address?: string; pressed: 'Address' | 'Password (optional)' | 'button' | 'anyway'; result: RegExp; anyway: boolean };
+const RESULT_CASES: ResultCase[] = [
+  { title: 'adding, tested with Enter', pressed: 'Address', result: NOTHING_ANSWERS, anyway: true },
+  { title: 'adding, tested with the button', pressed: 'button', result: NOTHING_ANSWERS, anyway: true },
+  { title: 'editing, tested with the button', edit: 'Extra 1', pressed: 'button', result: NOTHING_ANSWERS, anyway: true },
+  { title: 'editing, with "Replace it" making the form taller', edit: 'With login', replaceLogin: true, pressed: 'Password (optional)', result: NOTHING_ANSWERS, anyway: true },
+  { title: 'editing, refused', edit: 'Extra 1', address: 'no address', pressed: 'Address', result: /^Enter the full address/, anyway: false },
+  { title: 'editing, "Save anyway" refused', edit: 'Extra 1', name: '', pressed: 'anyway', result: /^Enter a name/, anyway: true },
+];
+
+test.describe('below a long list, a result comes into view with the form\'s buttons, in one step; focus stays, and a result already in view moves nothing', () => {
+  for (const c of RESULT_CASES) {
+    test(c.title, async ({ page, cc }) => {
+      await withOther(cc, async (other) => {
+        const front = await startServerFront(other, 'down');
+        try {
+          for (let i = 1; i <= 5; i++) await addServer(cc, { url: `http://127.0.0.1:9/${i}` }, { name: `Extra ${i}`, state: 'unreachable' });
+          const added = await api(cc, 'POST', '/api/servers', { name: 'With login', letters: 'WL', color: 'pink', url: 'http://127.0.0.1:9/login', login: FRONT_LOGIN });
+          expect(added.status, 'fixture check').toBe(201);
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await page.goto('/#settings/servers');
+          await expect(rows(page)).toHaveCount(6);
+          if (c.edit) await page.getByRole('button', { name: `Edit ${c.edit}` }).click();
+          const form = page.getByRole('form', { name: c.edit ? 'Edit server' : 'Add server' });
+          const [button, anyway] = c.edit ? ['Test and save', 'Save anyway'] : ['Test and add', 'Add anyway'];
+          const submit = form.getByRole('button', { name: button });
+          if (!c.edit || c.name !== undefined) await form.getByLabel('Name').fill(c.name ?? 'Asleep');
+          await form.getByLabel('Address').fill(c.address ?? front.url);
+          if (c.replaceLogin) {
+            await form.getByRole('radio', { name: 'Replace it' }).click();
+            await form.getByLabel('User (optional)').fill('someone');
+            await form.getByLabel('Password (optional)').fill('else');
+          }
+
+          // The control used is the last thing in view, so whatever is drawn below it is not.
+          const used = c.pressed === 'button' ? submit : c.pressed === 'anyway' ? form.getByRole('button', { name: anyway }) : form.getByLabel(c.pressed);
+          if (c.pressed === 'anyway') { await submit.click(); await expect(used).toBeVisible(); }
+          await used.evaluate((el: HTMLElement) => { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'end' }); });
+          const pane = page.locator('[data-settings-view] > div').last();
+          await pane.evaluate((el) => { el.addEventListener('scroll', () => { el.dataset.scrolls = String(Number(el.dataset.scrolls ?? 0) + 1); }); });
+          const place = () => pane.evaluate((el) => ({ top: el.scrollTop, scrolls: Number(el.dataset.scrolls ?? 0) }));
+          const settled = () => page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+          await settled();
+          const before = await place();
+          const text = page.getByText(c.result);
+          const run = async () => {
+            const answered = page.waitForResponse((r) => r.request().method() !== 'GET' && r.url().includes('/api/servers/'));
+            if (c.pressed === 'button') await submit.click(); else await page.keyboard.press('Enter');
+            await answered;
+            await expect(text).toBeVisible();
+            await expect(submit).toBeEnabled();
+            await settled();
+          };
+          const targets = { result: text, [button]: submit, ...(c.anyway ? { [anyway]: form.getByRole('button', { name: anyway }) } : {}), ...(c.edit ? { Cancel: form.getByRole('button', { name: 'Cancel' }) } : {}) };
+
+          await run();
+          expect(await cutOff(targets), 'out of view after the result').toEqual([]);
+          await expect(used, 'focus stays').toBeFocused();
+          const after = await place();
+          expect(after.top, 'fixture check: the result was below the visible part').toBeGreaterThan(before.top);
+          expect(after.scrolls - before.scrolls, 'one step, no animation').toBe(1);
+
+          await run();
+          expect(await place(), 'the same result again moves nothing').toEqual(after);
+          await expect(used, 'focus stays').toBeFocused();
+        } finally { await front.close(); }
+      });
+    });
+  }
 });
 
 type Stored = Record<string, string>;

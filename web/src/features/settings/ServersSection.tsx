@@ -58,12 +58,15 @@ function loginField({ editing, form }: ServersDraft): { login?: ServerLogin | nu
 /** Tests the address, then saves; with `anyway` it saves untested. The form stays open on a finding or a refusal. */
 async function submit(anyway: boolean): Promise<void> {
   const draft = serversDraftStore.get();
-  const { editing, form } = draft;
-  serversDraftStore.set({ busy: true, finding: null, status: null });
+  const { editing, form, busy } = draft;
+  if (busy) return;
+  // The last finding stays until the next answer: its button may have the focus, and without it the buttons can wrap differently and move the page.
+  serversDraftStore.set({ busy: true, status: null });
   try {
     if (!anyway) {
       const finding = await testServer({ ...(editing ? { id: editing.id } : {}), url: form.url, ...loginField(draft) });
-      if (finding.state !== 'ok') { serversDraftStore.set({ finding }); return; }
+      serversDraftStore.set({ finding: finding.state === 'ok' ? null : finding });
+      if (finding.state !== 'ok') return;
     }
     const body = {
       name: form.name, letters: form.letters.trim() || topicInitials(form.name), url: form.url,
@@ -116,33 +119,46 @@ function ServerFormCard() {
   const ref = React.useRef<HTMLFormElement>(null);
   // The form is below the list: an edit brings it into view. The caller remounts it for another server.
   React.useEffect(() => { if (serversDraftStore.get().editing) ref.current?.focus(); }, []);
+  const result = busy ? null : status ?? finding;
+  const statusRef = React.useRef<HTMLDivElement>(null);
+  const buttonsRef = React.useRef<HTMLDivElement>(null);
+  // The status first: it is directly below the buttons, so the second call cannot push it out again.
+  React.useLayoutEffect(() => {
+    if (!result) return;
+    statusRef.current?.scrollIntoView?.({ block: 'nearest' });
+    buttonsRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [result]);
   return (
     <SettingsCard title={editing ? `Edit ${editing.name}` : 'Add a server'}>
-      {/* noValidate: the server's refusal says what an address needs; the browser's own check would stop before it. */}
-      <form ref={ref} tabIndex={-1} className="scroll-mt-16 outline-none" noValidate aria-label={editing ? 'Edit server' : 'Add server'} onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
-        <fieldset disabled={busy} className="grid min-w-0 gap-3 @xl:grid-cols-2">
-          <Field label="Name" htmlFor="sv-name">
-            <Input id="sv-name" value={form.name} maxLength={SERVER_NAME_MAX} onChange={(e) => editServerForm({ name: e.target.value })} placeholder="e.g. Workstation" autoComplete="off" />
-          </Field>
-          <Field label="Icon letters" htmlFor="sv-letters">
-            <Input id="sv-letters" value={form.letters} maxLength={2 * SERVER_LETTERS_MAX} onChange={(e) => editServerForm({ letters: e.target.value })} placeholder={topicInitials(form.name) || 'Taken from the name'} autoComplete="off" />
-          </Field>
-          <Field label="Address" htmlFor="sv-url" className="@xl:col-span-2">
-            <Input id="sv-url" type="url" inputMode="url" value={form.url} onChange={(e) => editServerForm({ url: e.target.value })} placeholder="e.g. http://workstation:8787" autoComplete="off" autoCapitalize="none" spellCheck={false} />
-          </Field>
-          <div className="grid gap-1.5 @xl:col-span-2">
-            <span id="sv-color-label" className="text-xs font-medium text-muted-foreground">Colour</span>
-            <ColorSwatches labelledBy="sv-color-label" value={form.color ?? suggested} onChange={(color) => editServerForm({ color })} />
-          </div>
-          <LoginFields />
-          <div className="flex flex-wrap justify-end gap-2 @xl:col-span-2">
-            {editing && <Button type="button" variant="ghost" onClick={closeServerForm}>Cancel</Button>}
-            {finding && <Button type="button" variant="outline" onClick={() => void submit(true)}>{editing ? 'Save anyway' : 'Add anyway'}</Button>}
-            <Button type="submit">Test and {verb}</Button>
-          </div>
-        </fieldset>
-      </form>
-      <Status text={busy ? 'Checking…' : finding ? findingText(finding) : status} tone={busy ? 'muted' : 'error'} />
+      {/* A gap, not the card's margins: index.css lets every property transition under reduced motion, so the scroll above would measure a margin's old value. */}
+      <div className="grid grid-cols-1 gap-4">
+        {/* noValidate: the server's refusal says what an address needs; the browser's own check would stop before it. */}
+        <form ref={ref} tabIndex={-1} className="scroll-mt-16 outline-none" noValidate aria-label={editing ? 'Edit server' : 'Add server'} onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
+          {/* Not `disabled`: that drops the focus. The draft store and `submit` refuse changes while busy. */}
+          <fieldset aria-disabled={busy} className={cn('grid min-w-0 gap-3 @xl:grid-cols-2', busy && 'pointer-events-none [&_:is([data-slot=button],[data-slot=input],[data-slot=radio-group-item])]:opacity-50')}>
+            <Field label="Name" htmlFor="sv-name">
+              <Input id="sv-name" value={form.name} maxLength={SERVER_NAME_MAX} onChange={(e) => editServerForm({ name: e.target.value })} placeholder="e.g. Workstation" autoComplete="off" />
+            </Field>
+            <Field label="Icon letters" htmlFor="sv-letters">
+              <Input id="sv-letters" value={form.letters} maxLength={2 * SERVER_LETTERS_MAX} onChange={(e) => editServerForm({ letters: e.target.value })} placeholder={topicInitials(form.name) || 'Taken from the name'} autoComplete="off" />
+            </Field>
+            <Field label="Address" htmlFor="sv-url" className="@xl:col-span-2">
+              <Input id="sv-url" type="url" inputMode="url" value={form.url} onChange={(e) => editServerForm({ url: e.target.value })} placeholder="e.g. http://workstation:8787" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+            </Field>
+            <div className="grid gap-1.5 @xl:col-span-2">
+              <span id="sv-color-label" className="text-xs font-medium text-muted-foreground">Colour</span>
+              <ColorSwatches labelledBy="sv-color-label" value={form.color ?? suggested} onChange={(color) => editServerForm({ color })} />
+            </div>
+            <LoginFields />
+            <div ref={buttonsRef} className="flex flex-wrap justify-end gap-2 @xl:col-span-2">
+              {editing && <Button type="button" variant="ghost" onClick={() => { if (!busy) closeServerForm(); }}>Cancel</Button>}
+              {finding && <Button type="button" variant="outline" onClick={() => void submit(true)}>{editing ? 'Save anyway' : 'Add anyway'}</Button>}
+              <Button type="submit">Test and {verb}</Button>
+            </div>
+          </fieldset>
+        </form>
+        <Status ref={statusRef} text={busy ? 'Checking…' : status ?? (finding && findingText(finding))} tone={busy ? 'muted' : 'error'} />
+      </div>
     </SettingsCard>
   );
 }

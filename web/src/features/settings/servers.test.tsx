@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ServerRow } from '@shared/wireRows';
 import { TOPIC_COLORS } from '@shared/topics';
 import { ConfirmHost } from '@/ui/feedback';
-import { routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
+import { held, routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { setPageEmbed } from '@/state/embed';
 import { serversStore } from '@/features/servers/store';
@@ -147,6 +147,39 @@ describe('editing', () => {
     expect(document.activeElement).toBe(document.body);
     await press('Edit Lab');
     expect(document.activeElement).toBe(screen.getByRole('form', { name: 'Edit server' }));
+  });
+
+  it('while a test runs the form takes no change, no second test and no Cancel, and keeps the focus', async () => {
+    const test = held();
+    mount([lab], { 'POST /api/servers/test': () => test.answer });
+    await press('Edit Lab');
+    screen.getByLabelText('Name').focus();
+    await press('Test and save');
+    type('Name', 'Changed');
+    fireEvent.submit(screen.getByRole('form', { name: 'Edit server' }));
+    await press('Cancel');
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Lab');
+    expect(writes()).toEqual(['POST /api/servers/test']);
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+    test.release({ json: { result: { state: 'unreachable', detail: null } } });
+    await settle();
+    expect(statuses()).toContain('Nothing answers');
+    type('Name', 'Changed');
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value, 'and it takes changes again').toBe('Changed');
+  });
+
+  it('a second test that connects drops the finding of the first, also when the save is then refused', async () => {
+    const answers = ['unreachable', 'ok'];
+    mount([lab], {
+      'POST /api/servers/test': () => ({ json: { result: { state: answers.shift(), detail: null } } }),
+      [`PATCH /api/servers/${A}`]: () => ({ status: 400, json: { error: 'raw text', code: 'SERVER_NAME_INVALID' } }),
+    });
+    await press('Edit Lab');
+    await press('Test and save');
+    expect(screen.getByRole('button', { name: 'Save anyway' })).toBeTruthy();
+    await press('Test and save');
+    expect(statuses()).toContain('Enter a name');
+    expect(screen.queryByRole('button', { name: 'Save anyway' })).toBeNull();
   });
 
   it('Cancel drops the edit and brings the empty form back', async () => {

@@ -57,6 +57,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 - **The list:** icon, name, state, address, and **Login stored** when one is. Per server: move up, move down, **Edit**, **Remove**.
 - **The form:** name, icon letters (blank: taken from the name), address, colour (the first unused one is preselected), user and password.
   - **Test and add** / **Test and save** checks the address first. A finding is shown and nothing is saved; **Add anyway** / **Save anyway** then saves it untested, for a computer that is asleep.
+  - A finding or a refusal scrolls into view together with the form's buttons, unless both are visible already. While a test or save runs, the form is dimmed and takes no changes; the focus stays where it was.
   - A stored login is never shown. Editing offers **Keep the stored login**, **Replace it** and **Remove it**.
 - **Remove** asks first. It closes that server's page in every open browser and deletes what **this** browser stored for it, unsent text included. The other cc and its sessions keep running. A server that leaves the list any other way loses nothing in the browser.
 - Opened inside a server, the section edits that cc's own list, which the bar does not show, and says so.
