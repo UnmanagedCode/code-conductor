@@ -18,7 +18,7 @@ import { createLazyHistory } from '@/conversation/lazyHistory';
 import { createStickyPrompt } from '@/conversation/stickyPrompt';
 import { getTaskTracker, getUsageTracker, rateLimits, trackerSignal } from './trackers';
 import { emit } from './events';
-import { closeSidebarOnMobile } from './ui';
+import { closeSidebarOnMobile, closeSidebarOnRestore } from './ui';
 import { resumeSession } from './sessionActions';
 import { beginGesture, gestureOvertaken, gestureSelected } from './gestures';
 import { startPristineWatch } from './pristine';
@@ -312,7 +312,7 @@ export function selectInstance(id: string | null, opts: SelectOptions = {}) {
   if (opts.push) pushSessionAnchor(inst?.sessionId || null);
   else writeSessionAnchor(inst?.sessionId || null);
   syncRoute();
-  closeSidebarOnMobile();
+  if (opts.userGesture) closeSidebarOnMobile(); else closeSidebarOnRestore();
 }
 
 /**
@@ -320,8 +320,9 @@ export function selectInstance(id: string | null, opts: SelectOptions = {}) {
  * (newest first) and the composer stays disabled. The anchor names it, so a
  * reload reopens it the same way. With `userGesture` the open behaves as a user's
  * pick: it overtakes pending gestures, and the dock collapses where `select` says so.
+ * `restored`: it opened by itself, so it leaves a menu the user is in.
  */
-export function openEndedSession({ sessionId, project, worktreeName, title = null, push = false, userGesture = false }: { sessionId: string; project: string; worktreeName: string | null; title?: string | null; push?: boolean; userGesture?: boolean }) {
+export function openEndedSession({ sessionId, project, worktreeName, title = null, push = false, userGesture = false, restored = false }: { sessionId: string; project: string; worktreeName: string | null; title?: string | null; push?: boolean; userGesture?: boolean; restored?: boolean }) {
   if (sidebarPage()) {
     if (userGesture) void handOffSession(sessionId);
     return Promise.resolve();
@@ -339,7 +340,7 @@ export function openEndedSession({ sessionId, project, worktreeName, title = nul
   emit('select', { id: ended.id, sessionId, userGesture });
   if (push) pushSessionAnchor(sessionId); else writeSessionAnchor(sessionId);
   syncRoute();
-  closeSidebarOnMobile();
+  if (restored) closeSidebarOnRestore(); else closeSidebarOnMobile();
   void adoptEndedSpawner(ended);
   return lazyHistory.openNewest();
 }
@@ -397,7 +398,7 @@ export async function resumeSessionByAnchor(anchor: string, { clearAnchorOnMiss 
     // is gone cannot be, and no page load resumes a stopped one: each opens
     // read-only. Only a user's lookup resumes.
     if (!userGesture || sessionViewOnly(anchor) || hit.archived || worktreeRemoved(appStore.get().projects, hit.project, hit.worktreeName)) {
-      void openEndedSession({ sessionId: anchor, project: hit.project, worktreeName: hit.worktreeName, push });
+      void openEndedSession({ sessionId: anchor, project: hit.project, worktreeName: hit.worktreeName, push, restored: !userGesture });
       return true;
     }
     appStore.set({ sidebarStatus: { text: 'Resuming session…', warn: true } });

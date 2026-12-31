@@ -139,6 +139,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [Modules](components/servers-ui.md#modules)
 - [Place and history](components/servers-ui.md#place-and-history)
 - [Frames](components/servers-ui.md#frames)
+- [The phone menu across a switch](components/servers-ui.md#the-phone-menu-across-a-switch)
 - [In view](components/servers-ui.md#in-view)
 - [Removal](components/servers-ui.md#removal)
 - [Tests](components/servers-ui.md#tests)

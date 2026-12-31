@@ -165,6 +165,18 @@ export async function reloadFlow({ page, cc }: Args): Promise<void> {
     await switchTo(page, ui, /^Main/, page);
     await expect.poll(() => hashOf(page)).toBe(`#session=${mine.sessionId}`);
     await expect(composer(page)).toBeVisible();
+
+    if (!narrow()) return;
+    // The server's page is new after this reload and opens its session by itself, under the menu the switch left open.
+    await goTo(page, `#server/${lab.id}/session=${theirs.sessionId}`);
+    await expect(composer(ui)).toBeVisible();
+    await switchTo(page, ui, /^Main/, page);
+    await page.reload();
+    await expect(composer(page)).toBeVisible();
+    await (await openBar(page, page)).getByRole('button', { name: /^Lab/ }).click();
+    await expect(ui.locator('[data-session-header]')).toBeVisible();
+    await expect(composer(ui)).toBeAttached();
+    expect(await ui.getByRole('dialog').getAttribute('data-state'), 'the menu stays open, and is not closing').toBe('open');
   });
 }
 
@@ -175,6 +187,7 @@ async function reachable(page: Page, ui: Ui, scope: ReturnType<typeof bar>): Pro
     const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     return !(hit && e.contains(hit)) || r.left < 0 || r.right > innerWidth || r.width < 32 || r.height < 32;
   }).map((e) => e.getAttribute('aria-label')));
+  await expect(scope.getByRole('button', { name: /^Main/ }), 'the bar has icons').toBeVisible();
   // The menu slides in.
   await expect.poll(missed, 'icons that cannot be tapped').toEqual([]);
   for (const at of [page, ui]) expect(await at.locator('html').evaluate((h) => h.scrollWidth - h.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
@@ -258,7 +271,8 @@ export async function focusedServerFlow({ page, cc }: Args): Promise<void> {
     await expect(ui.locator('[data-sidebar]'), 'no list').toHaveCount(0);
 
     // On a phone the switch leaves its menu open: the bar is there, with Main's own +, though this cc is read-only.
-    const inLab = await openBar(page, ui);
+    if (narrow()) expect(await ui.getByRole('dialog').getAttribute('data-state'), 'the menu stays open, and is not closing').toBe('open');
+    const inLab = narrow() ? bar(ui).filter({ visible: true }) : bar(page);
     await reachable(page, ui, inLab);
     await expect(inLab.getByRole('button', { name: 'Manage servers' })).toBeVisible();
     await inLab.getByRole('button', { name: /^Main/ }).click();

@@ -73,6 +73,33 @@ describe('openEndedSession', () => {
     await act(async () => { await c.openEndedSession({ sessionId: 's-y', project: 'p', worktreeName: null }); });
     expect(uiStore.get().sidebarOpen).toBe(false);
   });
+
+  // Invariant: only a menu that a switch between ccs opened outlives a session that opens by itself (a page load's
+  // restore, a cc's one session); a pick closes that menu too, and any other menu closes either way.
+  it.each([
+    ['live', 'itself', 'a switch', true], ['ended', 'itself', 'a switch', true],
+    ['live', 'the user', 'a switch', false], ['ended', 'the user', 'a switch', false],
+    ['live', 'itself', 'the menu button', false], ['ended', 'itself', 'the menu button', false],
+  ] as const)('menu: a %s session opened by %s, under a menu opened by %s, leaves it open: %s', async (kind, by, opener, open) => {
+    vi.resetModules();
+    routeFetch({
+      'GET /api/sessions/s-y/pristine': () => ({ status: 404, json: {} }),
+      'GET /api/sessions/s-y/locate': () => ({ json: { project: 'p', worktreeName: null, archived: false } }),
+      'GET /api/': () => ({ json: { events: [], hasMore: false, segment: null, nextBefore: null, pageSegment: null, currentSegmentId: null } }),
+    });
+    const c = await import('./controller');
+    const ui = await import('./ui');
+    const { appStore } = await import('@/state/app');
+    appStore.set({ instances: kind === 'live' ? [{ id: 'iY', project: 'p', sessionId: 's-y', status: 'idle', mode: 'plan' }] : [] });
+    if (opener === 'a switch') ui.openAtOnce(); else ui.openSidebar();
+    await act(async () => {
+      if (by === 'itself') await c.resumeSessionByAnchor('s-y');
+      else if (kind === 'live') c.selectInstance('iY', { userGesture: true });
+      else await c.openEndedSession({ sessionId: 's-y', project: 'p', worktreeName: null });
+    });
+    expect(appStore.get().activeId, 'fixture check: the session opened').toBe(kind === 'live' ? 'iY' : 'ended:s-y');
+    expect(ui.uiStore.get().sidebarOpen).toBe(open);
+  });
 });
 
 describe('openEndedSession userGesture', () => {

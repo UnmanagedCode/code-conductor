@@ -59,3 +59,8 @@ export function closeForSwitch() {
 export function closeSidebarOnMobile() {
   if (uiStore.get().sidebarOpen) uiStore.set({ sidebarOpen: false, sidebarInstant: false });
 }
+
+/** For a session that opened by itself: a menu a switch between ccs opened stays, as the user is still in it. */
+export function closeSidebarOnRestore() {
+  if (!uiStore.get().sidebarInstant) closeSidebarOnMobile();
+}

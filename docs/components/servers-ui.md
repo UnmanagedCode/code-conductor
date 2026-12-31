@@ -59,6 +59,10 @@ A cc that holds one session names its focus after boot (`GET /api/health`):
 - `serverPlace` is sent before `serverView`, so a page is at its place before it counts as seen.
 - While a server is shown, `ServerFrames` stops `keydown` at `document`, so Main's window-level shortcuts stay quiet.
 
+## The phone menu across a switch
+
+A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, `sidebarInstant` in `web/src/app/ui.ts`). A session that then opens by itself (a page load's restore, a cc's one session) leaves that menu open (`closeSidebarOnRestore`); a pick closes it.
+
 ## In view
 
 `isPageShown()` is the one test for "the user can see this cc": the tab is visible and no other cc covers it. The unread marker, the notifier's `isOnScreen` and closing pings on return use it or `onPageShown`; `document.visibilityState` alone is wrong for a hidden cc.
