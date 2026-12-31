@@ -89,6 +89,21 @@ test('list(): the built-in catalog serves with no library dir, uninstalled and u
   }
 });
 
+test('list(): the built-in entries that ship an info page name the cc-info branch, with no notice', async () => {
+  const env = await makePluginRoot();
+  try {
+    const { entries: rows, notices } = await createPluginLibrary().list();
+    for (const id of ['code-kanban', 'code-live', 'code-review', 'code-system', 'code-wiki', 'code-artifact', 'code-browser', 'code-git']) {
+      const row = rows.find(r => r.id === id);
+      assert.ok(row, `${id} is a built-in entry`);
+      assert.equal(row.infoBranch, 'cc-info', `${id} names its info branch`);
+    }
+    assert.deepEqual(notices, [], 'a built-in infoBranch is valid, so no notice');
+  } finally {
+    await env.restore();
+  }
+});
+
 test('list(): an entry\'s postClone/postPull reach the wire row; an entry without them omits both', async () => {
   const env = await makePluginRoot();
   try {
@@ -2129,8 +2144,11 @@ test('info(): the entry\'s own repo is asked — a URL as remote, a file: or cat
     for (const [id] of expected) await lib.info(id);
     const sources = expected.map(([, , src]) => src);
     assert.deepEqual(opened, sources);
-    const bySource = (a, b) => (a.source < b.source ? -1 : 1);
-    for (const keep of kept) assert.deepEqual([...keep].sort(bySource), [...sources].sort(bySource));
+    // The built-in entries naming cc-info are kept too, so each keep is checked for this test's own sources only.
+    for (const keep of kept) {
+      for (const src of sources) assert.deepEqual(keep.filter(k => k.source === src.source), [src], `${src.source} is kept`);
+      assert.ok(!keep.some(k => k.branch === 'info'), 'the refused entry\'s branch is not kept');
+    }
   } finally {
     await env.restore();
   }
