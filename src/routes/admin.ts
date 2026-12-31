@@ -38,12 +38,12 @@ export interface RelaunchOptions {
   supervised?: boolean;
 }
 
-export function mountAdmin(r: express.Router, { instances, serverCtx, relaunch, recorder, pending, capabilities, restartStatus, uiMode, focus = null }: { focus?: HealthFocus | null; uiMode: UiMode; instances?: InstanceManagerLike | null; serverCtx?: ServerCtx | null; relaunch: RelaunchOptions; recorder: RunningRecorder | null; pending: PendingContinue | null; capabilities: PlatformCapabilities; restartStatus?: (() => Promise<ServerRestartState>) | null }): void {
+export function mountAdmin(r: express.Router, { instances, serverCtx, relaunch, recorder, pending, capabilities, restartStatus, uiMode, focus = null, canBeServer }: { canBeServer: () => boolean; focus?: HealthFocus | null; uiMode: UiMode; instances?: InstanceManagerLike | null; serverCtx?: ServerCtx | null; relaunch: RelaunchOptions; recorder: RunningRecorder | null; pending: PendingContinue | null; capabilities: PlatformCapabilities; restartStatus?: (() => Promise<ServerRestartState>) | null }): void {
   // Cheap liveness + per-process identity probe. The client restart flow polls
   // this for a CHANGED bootId to confirm it's talking to the replacement
   // process, not the old one still up during a resume drain (see bootId.ts).
   r.get('/health', (_req, res) => {
-    res.json({ ok: true, app: 'code-conductor', pid: process.pid, bootId: BOOT_ID, capabilities, uiMode, ...(focus ? { focus: { sessionId: focus.sessionId } } : {}) });
+    res.json({ ok: true, app: 'code-conductor', pid: process.pid, bootId: BOOT_ID, capabilities, uiMode, canBeServer: canBeServer(), ...(focus ? { focus: { sessionId: focus.sessionId } } : {}) });
   });
 
   // The power menu's Restart and Shut down (runRestart, src/restart.ts). The

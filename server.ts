@@ -45,7 +45,7 @@ import { setPluginConductorConventionsProvider } from './src/conductorConvention
 import { setPluginPlaybooksProvider } from './src/playbooks.ts';
 import { setPluginRolesProvider, setLiveBackendsProvider } from './src/appSettings.ts';
 import { warnIfNodeUnsupported } from './src/nodeEngines.ts';
-import { WEB_ROOT, ensureWebBuild, webBuildRunning, webHandler, webInputs } from './src/webBuild.ts';
+import { WEB_ROOT, ensureWebBuild, servedPageCanBeServer, webBuildRunning, webHandler, webInputs } from './src/webBuild.ts';
 import { bootCommitHookVars, bootSwapGuard, measureBootCommit, type BootCommit } from './src/bootCommit.ts';
 import { setMergeHookVarsProvider } from './src/worktrees.ts';
 import { hostSecurityHeaders } from './src/securityHeaders.ts';
@@ -183,6 +183,7 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   app.use('/api', buildRoutes({
     instances, serverCtx, relaunch, recorder: runningRecorder, pending: pendingContinue, pluginHost, pluginLibrary, playbookGate, capabilities: platform.capabilities,
     claudeLogin, claudeAuthStatus: claudeAuthStatus.get, restartStatus, uiMode, focus,
+    canBeServer: () => servedPageCanBeServer(webDistDir),
   }));
   app.use('/mcp', buildMcpRouter({ instances, pluginHost, playbookGate, capabilities: platform.capabilities, codeModeTiming }));
   const pluginProxy = buildPluginProxy({ pluginHost, basePath: base });

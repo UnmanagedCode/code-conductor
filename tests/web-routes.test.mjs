@@ -14,7 +14,7 @@ import express from 'express';
 import { bootServer } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { rawRequest } from './rawRequest.mjs';
-import { webHandler, WEB_DIST } from '../src/webBuild.ts';
+import { webHandler, WEB_DIST, CAN_BE_SERVER_MARKER } from '../src/webBuild.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const get = (url) => fetch(url, { redirect: 'manual' });
@@ -53,6 +53,35 @@ test('the real server, booted with no build', async (t) => {
       assert.equal(await r.text(), await fs.readFile(path.join(__dirname, '..', 'web', 'src', 'features', 'views', 'pluginBridge.js'), 'utf8'));
     });
   } finally { await close(); }
+});
+
+// Invariant: `canBeServer` states what the SERVED build can do, so it is read from that build on every request
+// and is true only while the build holds the marker.
+test('GET /api/health says canBeServer: true only while the served build holds the marker, following a build swapped in while the server runs', async () => {
+  const parent = await mkdtemp('cc-web-routes-marker-');
+  const distDir = path.join(parent, 'dist');
+  const build = async (files) => {
+    const next = path.join(parent, 'next');
+    await fs.mkdir(next);
+    for (const name of files) await fs.writeFile(path.join(next, name), 'x');
+    await fs.rm(distDir, { recursive: true, force: true });
+    await fs.rename(next, distDir);
+  };
+  const { baseUrl, close } = await bootServer({ webDistDir: distDir });
+  const canBeServer = async () => (await (await get(baseUrl + '/api/health')).json()).canBeServer;
+  try {
+    assert.equal(await canBeServer(), false, 'no build at all');
+    await build(['index.html']);
+    assert.equal(await canBeServer(), false, 'a build from before the marker');
+    await build(['index.html', CAN_BE_SERVER_MARKER]);
+    assert.equal(await canBeServer(), true, 'the new build, same process');
+    await build(['index.html']);
+    assert.equal(await canBeServer(), false, 'back on an older build');
+  } finally { await close(); }
+});
+
+test('the marker is a file of web/public, which Vite copies into every build', async () => {
+  assert.ok((await fs.readdir(path.join(__dirname, '..', 'web', 'public'))).includes(CAN_BE_SERVER_MARKER));
 });
 
 test("webHandler() with no distDir serves the repo's web/dist", (t) => {

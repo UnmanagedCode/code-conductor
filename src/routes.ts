@@ -35,14 +35,17 @@ import { mountSystems } from './routes/systems.ts';
 import { mountWorkspaceConventions, mountProjectConventions, mountConductorConventions } from './routes/conventions.ts';
 import { mountAccount } from './routes/account.ts';
 import { mountLinks, type LinksHostLike } from './routes/links.ts';
+import { servedPageCanBeServer } from './webBuild.ts';
 import { mountErrorHandler } from './routes/errors.ts';
 import type { RelaunchOptions } from './routes/admin.ts';
 import type { ServerCtx } from './routes/shared.ts';
 import type { HealthFocus } from '../shared/focus.ts';
 import type { UiMode } from '../shared/uiMode.ts';
 
-export function buildRoutes({ instances, serverCtx, relaunch = { flags: { buildWeb: true, syncDeps: true } }, recorder = null, pending = null, pluginHost, pluginLibrary, playbookGate, capabilities = hostPlatform.capabilities, claudeLogin, claudeAuthStatus, restartStatus, uiMode = 'full', focus = null }:
+export function buildRoutes({ instances, serverCtx, relaunch = { flags: { buildWeb: true, syncDeps: true } }, recorder = null, pending = null, pluginHost, pluginLibrary, playbookGate, capabilities = hostPlatform.capabilities, claudeLogin, claudeAuthStatus, restartStatus, uiMode = 'full', focus = null, canBeServer = servedPageCanBeServer }:
   {
+    // GET /health's `canBeServer`, asked per request (src/webBuild.ts).
+    canBeServer?: () => boolean;
     // `--ui` (shared/uiMode.ts): GET /health's top-level `uiMode`.
     uiMode?: UiMode;
     // A headless-family server's focused session, advertised on GET /health.
@@ -86,7 +89,7 @@ export function buildRoutes({ instances, serverCtx, relaunch = { flags: { buildW
   // src/playbookApi.ts; there is no write route.
   r.use('/playbooks', buildPlaybookApi({ playbookGate }));
 
-  mountAdmin(r, { instances, serverCtx, relaunch, recorder, pending, capabilities, restartStatus, uiMode, focus });
+  mountAdmin(r, { instances, serverCtx, relaunch, recorder, pending, capabilities, restartStatus, uiMode, focus, canBeServer });
   mountSpawnPrefs(r);
   mountProjects(r, { instances, capabilities });
   mountWorkspaces(r);
