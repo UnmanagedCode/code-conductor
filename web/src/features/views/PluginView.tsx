@@ -7,13 +7,14 @@
 // rail) where a rail can show or Close plugin where none can (dockLayout's `dismiss`). Left of that, a plugin page's link to another
 // plugin adds Back to <plugin>, returning to the page it left (dockBack.ts; the route entry's `from`).
 import * as React from 'react';
-import { ArrowLeftIcon, LoaderCircleIcon, Maximize2Icon, MenuIcon, PanelRightCloseIcon, PanelRightIcon, PanelRightOpenIcon, PlugIcon, RotateCwIcon, XIcon } from 'lucide-react';
+import { ArrowLeftIcon, LoaderCircleIcon, Maximize2Icon, PanelRightCloseIcon, PanelRightIcon, PanelRightOpenIcon, PlugIcon, RotateCwIcon, XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useStore } from '@/state/createStore';
 import { useRoute, useViewOrigin } from '@/state/route';
 import { useFocusMode } from '@/state/focus';
-import { closeSidebarOnMobile, uiStore } from '@/app/ui';
+import { closeSidebarOnMobile } from '@/app/ui';
+import { MenuButton } from '@/features/servers/MenuBar';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { RESIZE_HANDLE_CLASS, useResizableWidth } from '@/lib/useResizableWidth';
 import { leaveView, useEscapeToClose } from './ViewShell';
@@ -183,11 +184,7 @@ export function PluginView() {
               <TooltipContent side="bottom">{t.label}</TooltipContent>
             </Tooltip>
           )}
-          {!desktop && !focus && (
-            <Button variant="ghost" size="icon-sm" aria-label="Open sidebar" onClick={() => uiStore.set({ sidebarOpen: true })}>
-              <MenuIcon />
-            </Button>
-          )}
+          {!desktop && !focus && <MenuButton />}
           <div data-plugin-title className="flex min-w-0 flex-1">
             <AppSwitcher slot="pane" title={title} className="hover:bg-accent" fallback={<h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>} />
           </div>

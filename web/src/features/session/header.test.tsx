@@ -59,8 +59,8 @@ async function openMenu(name = 'Session actions') {
 
 /** A header that stays mounted: `update` re-renders the same tree with new session data. */
 function mountHeader(inst: Instance) {
-  const r = wrap(<SessionHeader inst={inst} onMenu={() => {}} />);
-  return { ...r, update: (next: Instance) => r.rerender(<TooltipProvider><SessionHeader inst={next} onMenu={() => {}} /></TooltipProvider>) };
+  const r = wrap(<SessionHeader inst={inst} />);
+  return { ...r, update: (next: Instance) => r.rerender(<TooltipProvider><SessionHeader inst={next} /></TooltipProvider>) };
 }
 const menuItem = (menu: HTMLElement, name: RegExp) => within(menu).getByRole('menuitem', { name });
 const isDisabled = (el: HTMLElement) => el.hasAttribute('data-disabled');
@@ -85,7 +85,7 @@ const ALL_CLAUDE = { fast: { backend: 'claude', model: 'claude-haiku-5-5' }, pow
 const PROXY_BACKENDS = [{ id: 'claude', label: 'Claude' }, { id: 'ollama', label: 'Ollama' }, { id: 'my-proxy', label: 'My Proxy' }];
 
 async function openModelPicker(inst: Instance) {
-  wrap(<SessionHeader inst={inst} onMenu={() => {}} />);
+  wrap(<SessionHeader inst={inst} />);
   const menu = await openMenu();
   await act(async () => { fireEvent.keyDown(within(menu).getByRole('menuitem', { name: /Change model/ }), { key: 'ArrowRight' }); });
   return screen.getAllByRole('menu').at(-1)!;
@@ -224,7 +224,7 @@ describe('change model', () => {
     const cross = { from: 'claude-opus-5-5', to: 'alpha:cloud', fromBackend: 'claude', toBackend: 'ollama' };
     const same = { from: 'alpha:cloud', to: 'beta:cloud', fromBackend: 'ollama', toBackend: 'ollama' };
     const badge = (sw: typeof cross) => {
-      const r = wrap(<SessionHeader inst={base({ status: 'exited', displayStatus: 'exited', modelSwitch: sw })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ status: 'exited', displayStatus: 'exited', modelSwitch: sw })} />);
       const text = [...r.container.querySelectorAll('[data-slot="badge"]')].map((n) => n.textContent);
       r.unmount();
       return text;
@@ -232,7 +232,7 @@ describe('change model', () => {
     expect(badge(cross)).toContain('Switching to alpha:cloud on ollama');
     expect(badge(same)).toContain('Switching to beta:cloud');
     const tooltip = async (sw: typeof cross) => {
-      const r = wrap(<SessionHeader inst={base({ modelSwitchFailure: { ...sw, error: 'boom' } })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ modelSwitchFailure: { ...sw, error: 'boom' } })} />);
       await act(async () => { fireEvent.focus(screen.getByText('Switch failed')); });
       const text = (await screen.findByRole('tooltip')).textContent;
       r.unmount();
@@ -270,7 +270,7 @@ describe('change model', () => {
   });
 
   it('picking a tier sends only {id, tier} with an ack', async () => {
-    wrap(<SessionHeader inst={base()} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={base()} />);
     const menu = await openMenu();
     expect(within(menu).getByRole('menuitem', { name: /Change model/ })).toBeTruthy();
     await act(async () => { fireEvent.keyDown(within(menu).getByRole('menuitem', { name: /Change model/ }), { key: 'ArrowRight' }); });
@@ -291,7 +291,7 @@ describe('change model', () => {
   });
 
   it('Change model and effort are disabled during a turn', async () => {
-    wrap(<SessionHeader inst={base({ status: 'turn', displayStatus: 'turn' })} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={base({ status: 'turn', displayStatus: 'turn' })} />);
     const menu = await openMenu();
     expect(within(menu).getByRole('menuitem', { name: /Change model/ }).getAttribute('data-disabled')).not.toBeNull();
     expect(within(menu).getByRole('menuitem', { name: /Change effort/ }).getAttribute('data-disabled')).not.toBeNull();
@@ -299,10 +299,10 @@ describe('change model', () => {
   });
 
   it('a switch in flight shows the switching chip; a failed one shows a failure chip', () => {
-    const a = wrap(<SessionHeader inst={base({ modelSwitch: { from: 'a', to: 'b-model', fromBackend: 'claude', toBackend: 'claude' } })} onMenu={() => {}} />);
+    const a = wrap(<SessionHeader inst={base({ modelSwitch: { from: 'a', to: 'b-model', fromBackend: 'claude', toBackend: 'claude' } })} />);
     expect(a.container.textContent).toContain('Switching to b-model');
     a.unmount();
-    const b = wrap(<SessionHeader inst={base({ modelSwitchFailure: { from: 'a', to: 'b-model', fromBackend: 'claude', toBackend: 'claude', error: 'not found' } })} onMenu={() => {}} />);
+    const b = wrap(<SessionHeader inst={base({ modelSwitchFailure: { from: 'a', to: 'b-model', fromBackend: 'claude', toBackend: 'claude', error: 'not found' } })} />);
     expect(b.container.textContent).toContain('Switch failed');
   });
 
@@ -312,7 +312,7 @@ describe('change model', () => {
     const labels = new Set<string>();
     let seen = 0;
     for (const model of models) {
-      const r = wrap(<SessionHeader inst={base({ model })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ model })} />);
       const trigger = menuItem(await openMenu(), /Change model/);
       const label = trigger.textContent!.trim();
       labels.add(label);
@@ -453,7 +453,7 @@ describe('change model', () => {
 
 describe('change effort', () => {
   it('offers the server\'s level catalog in order, marks the running one, and sends one effort frame', async () => {
-    wrap(<SessionHeader inst={base({ effort: 'medium' })} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={base({ effort: 'medium' })} />);
     const menu = await openMenu();
     await act(async () => { fireEvent.keyDown(within(menu).getByRole('menuitem', { name: /Change effort/ }), { key: 'ArrowRight' }); });
     const sub = screen.getAllByRole('menu').at(-1)!;
@@ -470,7 +470,7 @@ describe('change effort', () => {
     const labels = new Set<string>();
     let seen = 0;
     for (const effort of efforts) {
-      const r = wrap(<SessionHeader inst={base({ effort })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ effort })} />);
       const label = menuItem(await openMenu(), /Change effort/).textContent!.trim();
       labels.add(label);
       seen++;
@@ -485,7 +485,7 @@ describe('change effort', () => {
   it('Change effort is enabled only idle with a session, titled for why; a turn or a spawn disables it with the between-turns title', async () => {
     // Invariant: idle with a session Change effort is enabled with a non-empty title that is not the between-turns reason; a turn or a spawn disables it with a title giving that reason; no session disables it.
     const effortItem = async (inst: Instance) => {
-      const r = wrap(<SessionHeader inst={inst} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={inst} />);
       const item = menuItem(await openMenu(), /Change effort/);
       const got = { disabled: isDisabled(item), title: item.title };
       r.unmount();
@@ -505,7 +505,7 @@ describe('change effort', () => {
 
   it('exactly one level carries the check: the running one', async () => {
     for (const effort of ['low', 'medium', 'high', 'max']) {
-      const r = wrap(<SessionHeader inst={base({ effort })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ effort })} />);
       const sub = await openSub(menuItem(await openMenu(), /Change effort/));
       const checked = within(sub).getAllByRole('menuitem').filter((i) => i.querySelector('svg')).map((i) => i.textContent);
       expect(checked, `effort ${effort}`).toEqual([effort]);
@@ -514,7 +514,7 @@ describe('change effort', () => {
   });
 
   it('a substitution session is offered every level, with no backend note, and a pick sends one effort frame and closes the picker and the menu', async () => {
-    wrap(<SessionHeader inst={base({ backend: 'ollama', model: 'qwen3:8b' })} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={base({ backend: 'ollama', model: 'qwen3:8b' })} />);
     const sub = await openSub(menuItem(await openMenu(), /Change effort/));
     const items = within(sub).getAllByRole('menuitem');
     expect(items.map((i) => [i.textContent, isDisabled(i)])).toEqual([['low', false], ['medium', false], ['high', false], ['max', false]]);
@@ -577,7 +577,7 @@ describe('mode toggle', () => {
 
 describe('session menu', () => {
   it('mute flips per session; rename / summary / statistics / prune open their dialogs', async () => {
-    wrap(<SessionHeader inst={base()} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={base()} />);
     let menu = await openMenu();
     await act(async () => { fireEvent.click(within(menu).getByRole('menuitem', { name: /Mute notifications/ })); });
     expect(isSessionMuted('sess-1')).toBe(true);
@@ -593,13 +593,13 @@ describe('session menu', () => {
   });
 
   it('playbook enforcement shows only for a conductor and sends the opposite level with an ack; unknown reads as on', async () => {
-    const plain = wrap(<SessionHeader inst={base()} onMenu={() => {}} />);
+    const plain = wrap(<SessionHeader inst={base()} />);
     let menu = await openMenu();
     expect(within(menu).queryByRole('menuitemcheckbox', { name: /Enforce playbooks/ })).toBeNull();
     plain.unmount();
     for (const [level, next] of [['enforce', 'warn'], ['warn', 'enforce'], ['future-level', 'warn']]) {
       sent.length = 0;
-      const r = wrap(<SessionHeader inst={base({ project: '.conduct', playbookEnforcement: level })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ project: '.conduct', playbookEnforcement: level })} />);
       menu = await openMenu();
       const item = within(menu).getByRole('menuitemcheckbox', { name: /Enforce playbooks/ });
       expect(item.getAttribute('aria-checked')).toBe(String(level !== 'warn'));
@@ -621,7 +621,7 @@ describe('session menu', () => {
     const ok = vi.spyOn(toast, 'success').mockImplementation(() => '' as any);
     const err = vi.spyOn(toast, 'error').mockImplementation(() => '' as any);
     try {
-      wrap(<SessionHeader inst={base()} onMenu={() => {}} />);
+      wrap(<SessionHeader inst={base()} />);
       for (let i = 0; i < 3; i++) {
         const menu = await openMenu();
         await act(async () => { fireEvent.click(menuItem(menu, /debug capture/i)); });
@@ -641,7 +641,7 @@ describe('session menu', () => {
   });
 
   it('no menu for a dead session without a worktree; Resume replaces it', () => {
-    wrap(<SessionHeader inst={base({ status: 'exited', displayStatus: 'exited' })} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={base({ status: 'exited', displayStatus: 'exited' })} />);
     expect(screen.queryByRole('button', { name: 'Session actions' })).toBeNull();
     expect(screen.getByRole('button', { name: /Resume/ })).toBeTruthy();
   });
@@ -680,7 +680,7 @@ describe('session menu', () => {
 
   it('⋮ offers Fork session directly after Prune context…, the two grouped between separators', async () => {
     for (const status of ['idle', 'turn', 'spawning'] as const) {
-      const r = wrap(<SessionHeader inst={base({ status, displayStatus: status })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ status, displayStatus: status })} />);
       const menu = await openMenu();
       const names = within(menu).getAllByRole('menuitem').map((el) => el.textContent!.trim());
       const prune = names.findIndex((n) => /^Prune context…$/.test(n));
@@ -730,7 +730,7 @@ describe('session menu', () => {
     }));
     const err = vi.spyOn(toast, 'error').mockImplementation(() => '' as any);
     try {
-      wrap(<><SessionHeader inst={base()} onMenu={() => {}} /><ConfirmHost /></>);
+      wrap(<><SessionHeader inst={base()} /><ConfirmHost /></>);
       const pick = async () => {
         await act(async () => { fireEvent.click(menuItem(await openMenu(), /Fork session/)); });
         return screen.getByRole('dialog', { name: 'Fork this session?' });
@@ -765,7 +765,7 @@ describe('session menu', () => {
 
   it('the deliberate close paths close ⋮: Escape, the trigger again, an item pick, and a press outside', async () => {
     closeDialog('summary');
-    wrap(<SessionHeader inst={base()} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={base()} />);
     const trigger = screen.getByRole('button', { name: 'Session actions' });
     const open = () => screen.queryAllByRole('menu');
 
@@ -796,7 +796,7 @@ describe('session menu', () => {
 
   it('Terminate, or Interrupt mid-turn, is the last ⋮ item and never a bar button', async () => {
     for (const [status, label] of [['idle', 'Terminate'], ['turn', 'Interrupt']] as const) {
-      const r = wrap(<SessionHeader inst={base({ status, displayStatus: status })} onMenu={() => {}} />);
+      const r = wrap(<SessionHeader inst={base({ status, displayStatus: status })} />);
       expect(screen.queryByRole('button', { name: /Terminate|Interrupt/ }), `${status}, closed`).toBeNull();
       const menu = await openMenu();
       expect(within(menu).getAllByRole('menuitem').at(-1)!.textContent!.trim(), status).toBe(label);
@@ -806,7 +806,7 @@ describe('session menu', () => {
   });
 
   it('with no turn running, Terminate asks first: Cancel sends nothing, confirming sends one kill; mid-turn Interrupt sends interrupt without asking', async () => {
-    const r = wrap(<><SessionHeader inst={base()} onMenu={() => {}} /><ConfirmHost /></>);
+    const r = wrap(<><SessionHeader inst={base()} /><ConfirmHost /></>);
     const terminate = async () => {
       await act(async () => { fireEvent.click(menuItem(await openMenu(), /Terminate/)); });
       return screen.getByRole('dialog', { name: 'Terminate this session?' });
@@ -822,7 +822,7 @@ describe('session menu', () => {
     r.unmount();
 
     sent.length = 0;
-    wrap(<><SessionHeader inst={base({ status: 'turn', displayStatus: 'turn' })} onMenu={() => {}} /><ConfirmHost /></>);
+    wrap(<><SessionHeader inst={base({ status: 'turn', displayStatus: 'turn' })} /><ConfirmHost /></>);
     await act(async () => { fireEvent.click(menuItem(await openMenu(), /Interrupt/)); });
     expect(sent).toEqual([['interrupt', { id: 'inst-1' }, {}]]);
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -1044,7 +1044,7 @@ describe('reveal swipe', () => {
     const reveal = vi.spyOn(stickyPrompt, 'reveal').mockImplementation(() => {});
     const conceal = vi.spyOn(stickyPrompt, 'conceal').mockImplementation(() => {});
     try {
-      wrap(<SessionHeader inst={base()} onMenu={() => {}} />);
+      wrap(<SessionHeader inst={base()} />);
       const header = document.querySelector('[data-session-header]')!;
       touch(header, 'touchstart', [{ x: 0, y: 0 }]);
       touch(header, 'touchmove', [{ x: 0, y: SWIPE_MIN_PX }]);
@@ -1082,7 +1082,7 @@ describe('status dot', () => {
   ];
   it.each(rows)('%s', (_name, overrides, expected) => {
     const inst = base(overrides);
-    const { container } = wrap(<SessionHeader inst={inst} onMenu={() => {}} />);
+    const { container } = wrap(<SessionHeader inst={inst} />);
     const dots = headerDots(container);
     expect(dots).toHaveLength(1);
     const name = dots[0].getAttribute('aria-label');
