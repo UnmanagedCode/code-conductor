@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useViewOnly } from '@/state/viewOnly';
 import { MAIN, type ServerBarModel } from '@/app/serverMessages';
 import { cn } from '@/lib/utils';
+import { SERVER_BAR_WIDTH } from './bar';
 import { ServerTile } from './ServerTile';
 import { iconLabel, MAIN_NAME } from './texts';
 import { WaitingBadge } from './WaitingBadge';
@@ -34,8 +35,9 @@ export function ServerBar({ bar, onSelect, onManage, className }: { bar: ServerB
     <nav
       aria-label="Servers"
       data-server-bar
+      style={{ width: `calc(${SERVER_BAR_WIDTH}px + env(safe-area-inset-left, 0px))` }}
       className={cn(
-        'flex w-[calc(54px+env(safe-area-inset-left,0px))] shrink-0 flex-col items-center gap-[9px] overflow-x-hidden overflow-y-auto border-r border-sidebar-border bg-sidebar [scrollbar-width:none]',
+        'flex shrink-0 flex-col items-center gap-[9px] overflow-x-hidden overflow-y-auto border-r border-sidebar-border bg-sidebar [scrollbar-width:none]',
         'pt-[max(env(safe-area-inset-top,0px),0.875rem)] pb-[max(env(safe-area-inset-bottom,0px),0.625rem)] pl-[env(safe-area-inset-left,0px)]',
         className,
       )}

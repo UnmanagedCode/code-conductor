@@ -13,6 +13,9 @@ import { selectedStore } from './places';
 import { serverPageStore } from './serverPage';
 import { serversStore } from './store';
 
+/** The bar's width, its border included and a notch's inset not. */
+export const SERVER_BAR_WIDTH = 54;
+
 let counted: { instances: readonly Instance[]; waiting: number } | null = null;
 /** Main's own waiting count, computed once per instance list. */
 function mainWaiting(instances: readonly Instance[]): number {
@@ -37,6 +40,13 @@ export function useHostBar(): ServerBarModel | null {
   const selected = useStore(selectedStore, (s) => s.id);
   const instances = useStore(appStore, (s) => s.instances);
   return React.useMemo(() => (host ? barOf(servers, selected, instances) : null), [host, servers, selected, instances]);
+}
+
+/** What the bar beside a wide page takes from the row it shares with the sidebar. */
+export function useBarWidth(): number {
+  const host = useHostPage();
+  const listed = useStore(serversStore, (s) => s.servers.length > 0);
+  return host && listed ? SERVER_BAR_WIDTH : 0;
 }
 
 /** The bar this page's phone menu holds, or null when the menu holds none. A server page draws the one its host sends. */

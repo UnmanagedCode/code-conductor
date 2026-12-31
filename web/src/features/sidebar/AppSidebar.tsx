@@ -25,6 +25,7 @@ import { TopicSwitcher, scopeHeading } from '@/features/topics/TopicSwitcher';
 import { cn } from '@/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { RESIZE_HANDLE_CLASS, useResizableWidth } from '@/lib/useResizableWidth';
+import { useBarWidth } from '@/features/servers/bar';
 import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH_STORAGE_KEY } from './derive';
 import { lensScrollOf, setLensScroll } from './state';
 import { useSidebarModel } from './useSidebarModel';
@@ -84,8 +85,9 @@ export function AppSidebar({ mobile = false }: { mobile?: boolean }) {
   const viewOnly = useViewOnly();
   const page = useSidebarPage();
   const hostViews = useHostViews();
+  // The limit is for all that stands beside the page: the bar of servers comes out of it.
   const { width, live, handleProps } = useResizableWidth({
-    storageKey: SIDEBAR_WIDTH_STORAGE_KEY, min: SIDEBAR_MIN_WIDTH, max: SIDEBAR_MAX_WIDTH, defaultWidth: SIDEBAR_DEFAULT_WIDTH, edge: 'right', label: 'Resize sidebar',
+    storageKey: SIDEBAR_WIDTH_STORAGE_KEY, min: SIDEBAR_MIN_WIDTH, max: SIDEBAR_MAX_WIDTH - useBarWidth(), defaultWidth: SIDEBAR_DEFAULT_WIDTH, edge: 'right', label: 'Resize sidebar',
   });
   // The desktop copy is hidden below `md` and never takes `/`; the drawer copy exists only while the drawer is open.
   const wide = useMediaQuery(WIDE_QUERY);

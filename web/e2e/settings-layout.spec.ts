@@ -220,7 +220,9 @@ test.describe('Settings layout', () => {
         await expand(page, id);
         await settle(page, inFlight);
         if (p.sidebar !== null) {
-          expect(await page.locator('aside[data-sidebar]').evaluate((e) => Math.round(e.getBoundingClientRect().width)), `${at(p)}: the sidebar's width`).toBe(p.sidebar);
+          // The seeded server's bar comes out of the widest sidebar.
+          const bar = await page.locator('[data-server-bar]').evaluate((e) => Math.round(e.getBoundingClientRect().width));
+          expect(await page.locator('aside[data-sidebar]').evaluate((e) => Math.round(e.getBoundingClientRect().width)), `${at(p)}: the sidebar's width`).toBe(Math.min(p.sidebar, Math.max(...SIDEBARS) - bar));
         }
         // Plugins is two lists behind tabs; the selected tab persists across points, so each is clicked explicitly.
         const views = id === 'plugins' ? [{ label: 'plugins (installed)', tab: 'Installed' }, { label: 'plugins (library)', tab: 'Library' }] : [{ label: id, tab: null }];
