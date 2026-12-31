@@ -7,6 +7,8 @@ import { addServer, listServers, removeServer, _resetServersCacheForTest } from 
 // Long enough that a loaded machine does not time a healthy fake out; a test
 // about hanging waits for two of these.
 export const FAST = { ...SERVER_TIMING, pollMs: 30, retryMs: 30, probeTimeoutMs: 500 };
+/** No check but a server's first ever comes from a timer, so any other was asked for. */
+export const NO_POLL = { ...SERVER_TIMING, pollMs: 3_600_000, retryMs: 3_600_000 };
 
 export async function bootMain(opts = {}) {
   _resetServersCacheForTest();

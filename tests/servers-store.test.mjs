@@ -111,6 +111,16 @@ test('an unknown id is refused by change, remove and preview, and an order that 
   }
 });
 
+test('an order that repeats one id in place of another is refused, and no server is lost', async () => {
+  const a = await addServer(input());
+  const b = await addServer(input({ url: 'http://b' }));
+  for (const ids of [[a.id, a.id], [b.id, b.id], [a.id, 's_00000000']]) {
+    await assert.rejects(reorderServers(ids), refusal(400, 'SERVER_ORDER_MISMATCH'), JSON.stringify(ids));
+    assert.deepEqual(listServers(), [a, b]);
+    assert.deepEqual(reload(), [a, b], 'nor on disk');
+  }
+});
+
 test('one landed write signals once; a refused or no-op write signals nothing', async () => {
   const a = await addServer(input());
   assert.equal(signals, 1);

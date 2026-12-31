@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { waitFor } from './helpers.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
-import { bootMain } from './serversRig.mjs';
+import { bootMain, NO_POLL } from './serversRig.mjs';
 import { BAD_ANSWERS, settles, uncaughtDuring } from './badAnswers.mjs';
 import { assertPassedOn, fileNameAnswers, socketAnswer } from './fileNameAnswers.mjs';
 
@@ -138,6 +138,18 @@ test("a server that stops closes the browser's socket", async () => {
   const ws = await opened(wsUrl(s, '/ws'), { origin: main.baseUrl });
   await fake.close();
   await closed(ws);
+});
+
+// Invariant: as for a request (tests/servers-proxy.test.mjs), an upgrade that cannot connect has the server checked at once.
+test('a forwarded upgrade that cannot connect makes the monitor check that server at once', async () => {
+  const slow = await bootMain({ serverTiming: NO_POLL });
+  try {
+    const s = await slow.add({ url: fake.url });
+    await fake.close();
+    await slow.inState(s.id, 'ok');
+    assert.equal((await attempt(wsUrl(s, '/ws'))).status, 503);
+    await slow.inState(s.id, 'unreachable');
+  } finally { await slow.close(); }
 });
 
 test("the browser leaving closes the server's side", async () => {

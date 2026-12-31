@@ -264,6 +264,37 @@ test('an edited address or login cuts the traffic and starts over; a check of th
   }
 });
 
+// Invariant: a check outlived by its server's address, or by the server, has no effect at all. Each result would
+// otherwise show in its own way: a log line, a hint, or only a further check.
+test('a check still under way when its server is edited or removed logs nothing, hints nothing and arms no further check', async (t) => {
+  const r = rig(t);
+  monitor.start();
+  const outlived = {
+    'edited address': (s) => updateServer(s.id, { url: `http://moved${++n}:1` }),
+    'edited login': (s) => updateServer(s.id, { login: { user: 'u', password: 'p' } }),
+    removed: (s) => removeServer(s.id),
+  };
+  for (const [how, change] of Object.entries(outlived)) {
+    for (const late of [REFUSED, { ...OK, waiting: 5 }, TIMEOUT]) {
+      const label = `${how}, then ${late.detail ?? late.state}`;
+      const s = await add();
+      await r.answer(OK, s.url);
+      await r.tick(SERVER_POLL_MS);
+      const [stale] = r.pending.splice(0);
+      assert.equal(stale?.url, s.url, `${label}: its check is under way`);
+      await change(s);
+      // An edited server's new check stays unanswered, so nothing below comes from it.
+      const before = [r.logs.length, r.hints, r.checks];
+      stale.resolve(late);
+      await flush();
+      await r.tick(SERVER_POLL_MS * 3);
+      assert.deepEqual([r.logs.length, r.hints, r.checks], before, label);
+      if (how !== 'removed') await removeServer(s.id);
+      r.pending.length = 0;
+    }
+  }
+});
+
 test('a renamed or reordered server keeps its state and its traffic', async (t) => {
   const r = rig(t);
   const s = await add();

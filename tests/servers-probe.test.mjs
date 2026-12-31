@@ -112,6 +112,26 @@ test('a slow or malformed instances answer leaves the state ok with waiting null
   }
 });
 
+// Invariant: one check lasts at most probeTimeoutMs, both reads together. The clock moves only when the test moves it.
+test('the health and the sessions read share one deadline: what a slow health answer used is gone for the second', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const advance = (ms) => { now += ms; t.mock.timers.tick(ms); };
+  fake.onHealth = (_req, res) => { advance(800); res.end(JSON.stringify({ app: 'code-conductor', bootId: 'other', canBeServer: true })); };
+  const asked = new Promise((resolve) => { fake.instances = () => resolve('asked'); });
+  let result = null;
+  const check = checkServer(address(), { timing: { ...SERVER_TIMING, probeTimeoutMs: 1000 } }).then((r) => { result = r; });
+  assert.equal(await Promise.race([asked, check]), 'asked', 'the sessions read is under way');
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  advance(199);
+  await settle();
+  assert.equal(result, null, 'the deadline is not reached yet');
+  advance(1);
+  await settle();
+  assert.deepEqual(result, { state: 'ok', detail: null, timedOut: false, waiting: null }, 'ended 1000 ms after the check began');
+});
+
 test('only an ok server is asked for its sessions', async () => {
   fake.health = { canBeServer: false };
   assert.equal((await checkServer(address())).waiting, null);

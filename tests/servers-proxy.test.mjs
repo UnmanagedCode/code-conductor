@@ -8,7 +8,7 @@ import http from 'node:http';
 import { waitFor } from './helpers.mjs';
 import { rawRequest } from './rawRequest.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
-import { bootMain } from './serversRig.mjs';
+import { bootMain, NO_POLL } from './serversRig.mjs';
 import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
 import { assertPassedOn, fileNameAnswers, socketAnswer } from './fileNameAnswers.mjs';
 
@@ -63,7 +63,10 @@ test('a stored login is sent in place of whatever the browser sent', async () =>
   fake.login = 'me:pw';
   const s = await main.add({ url: fake.url, login: { user: 'me', password: 'pw' } });
   const own = `Basic ${Buffer.from('me:pw').toString('base64')}`;
-  for (const headers of [{}, { authorization: 'Bearer abc' }]) assert.equal((await echoed(s.url, headers)).headers.authorization, own);
+  for (const headers of [{}, { authorization: 'Bearer abc' }, { authorization: 'Basic b3RoZXI6cHc=' }]) {
+    const { status } = await rawRequest(`${s.url}/echo`, { headers });
+    assert.deepEqual([fake.forwarded().at(-1).headers.authorization, status], [own, 200], JSON.stringify(headers));
+  }
 });
 
 test("only the server's own cookies reach it, under the names it gave them", async () => {
@@ -219,6 +222,18 @@ test('a server that just stopped is 503 on the first request that finds out, and
   fake = await startFakeOtherCc({ port });
   await main.inState(s.id, 'ok');
   assert.equal((await rawRequest(`${s.url}/echo`)).status, 200);
+});
+
+// Invariant: a forwarded request that cannot connect has the server checked at once; no poll is due that could find out instead.
+test('a forwarded request that cannot connect makes the monitor check that server at once', async () => {
+  const slow = await bootMain({ serverTiming: NO_POLL });
+  try {
+    const s = await slow.add({ url: fake.url });
+    await fake.close();
+    await slow.inState(s.id, 'ok');
+    assert.deepEqual(errorOf(await rawRequest(`${s.url}/echo`)), [503, 'SERVER_UNREACHABLE']);
+    await slow.inState(s.id, 'unreachable');
+  } finally { await slow.close(); }
 });
 
 test("a hung server's open requests are ended while main and a second server keep answering", async () => {
