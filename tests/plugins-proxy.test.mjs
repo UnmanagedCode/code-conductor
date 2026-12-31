@@ -11,6 +11,7 @@ import { FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 import { pidAlive } from '../src/plugins/ports.ts';
 import { buildPluginProxy } from '../src/plugins/proxy.ts';
 import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
+import { FILE_NAME_ANSWERS, fileNameAnswer } from './fileNameAnswers.mjs';
 
 // Boot the full server (helpers tmp root) with the fake plugin installed as
 // a project and enabled — every test drives the real /plugins proxy.
@@ -515,6 +516,17 @@ test("proxy: a plugin answer that cannot be passed on is cc's own 502, its conne
         });
         assert.deepEqual(uncaught, []);
       });
+    }
+  } finally { await boot.close(); }
+});
+
+// Invariant: an answer is refused only when writing it to the client's own response fails, so one Node can write is passed on.
+test('proxy: a plugin answer naming a file beyond ASCII after its Content-Length is passed on with its body', async () => {
+  const boot = await setup();
+  try {
+    for (const answer of FILE_NAME_ANSWERS) {
+      const r = await settles(rawRequest(`${boot.baseUrl}/plugins/fake-plugin/raw?${new URLSearchParams({ bytes: fileNameAnswer(answer) })}`), answer.name);
+      assert.deepEqual([r.status, r.body.toString(), r.headers['content-disposition']], [200, 'body', answer.received], answer.name);
     }
   } finally { await boot.close(); }
 });

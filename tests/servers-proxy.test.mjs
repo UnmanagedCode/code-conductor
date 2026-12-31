@@ -10,6 +10,7 @@ import { rawRequest } from './rawRequest.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { bootMain } from './serversRig.mjs';
 import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
+import { FILE_NAME_ANSWERS, fileNameAnswer } from './fileNameAnswers.mjs';
 
 let main, fake;
 before(async () => { main = await bootMain(); });
@@ -257,6 +258,16 @@ test("an answer that cannot be passed on is main's own 503, its connection is en
       assert.equal((await rawRequest(`${s.url}/echo`)).status, 200, name);
     });
     assert.deepEqual(uncaught, [], name);
+  }
+});
+
+// Invariant: an answer is refused only when writing it to the browser's own response fails, so one Node can write is passed on.
+test('an answer naming a file beyond ASCII after its Content-Length is passed on with its body', async () => {
+  const s = await main.add({ url: fake.url });
+  for (const answer of FILE_NAME_ANSWERS) {
+    fake.raw = fileNameAnswer(answer);
+    const r = await settles(rawRequest(`${s.url}/x`), answer.name);
+    assert.deepEqual([r.status, r.body.toString(), r.headers['content-disposition']], [200, 'body', answer.received], answer.name);
   }
 });
 

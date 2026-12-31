@@ -11,7 +11,7 @@ import http from 'node:http';
 import type net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { FORWARDED_BASE_HEADER, requestBase } from '../basePath.ts';
-import { answerHead, joinSockets, relayResponse } from '../httpRelay.ts';
+import { isFinalStatus, joinSockets, relayResponse } from '../httpRelay.ts';
 import { proxiedHeaders } from '../securityHeaders.ts';
 import { upgradeOriginAllowed } from '../upgradeOrigin.ts';
 import { isServerId, serverPath } from '../../shared/servers.ts';
@@ -234,11 +234,7 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
     });
     // Anything but a 101 is the server's refusal, relayed as it is.
     up.on('response', (upRes) => {
-      let answer: string;
-      try {
-        const { status, headers } = answerHead(req, upRes, () => ({ ...outwardHeaders(upRes.headers, mount), connection: 'close' }));
-        answer = rawHead(status, headers);
-      } catch {
+      if (!isFinalStatus(upRes.statusCode)) {
         upRes.on('error', () => { /* destroyed below */ });
         up.destroy();
         noAnswer();
@@ -246,7 +242,7 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
       }
       answered = true;
       upRes.on('error', () => socket.destroy());
-      socket.write(answer);
+      socket.write(rawHead(upRes.statusCode, { ...outwardHeaders(upRes.headers, mount), connection: 'close' }));
       upRes.pipe(socket);
     });
     up.end();

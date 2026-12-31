@@ -5,20 +5,15 @@ import type { Duplex } from 'node:stream';
 // src/servers/proxy.ts): an upstream answer streamed to the client, and two
 // upgraded sockets joined. Bodies are never parsed or buffered.
 
-type HeadersOf = (upRes: http.IncomingMessage) => http.OutgoingHttpHeaders;
+/** Whether an upstream's status can end a request. Node's client also hands over ones below 100, and a 101 that names no protocol. */
+export const isFinalStatus = (status: number | undefined): status is number => status !== undefined && status >= 200;
 
-/**
- * The status and headers to answer `req` with for `upRes`. Throws for an answer
- * that cannot be passed on: Node's client accepts heads its server refuses to
- * write. The refusal comes from a response made only to be tried, because a
- * writeHead that throws leaves the real one half set.
- */
-export function answerHead(req: http.IncomingMessage, upRes: http.IncomingMessage, headersOf: HeadersOf): { status: number; headers: http.OutgoingHttpHeaders } {
-  const status = upRes.statusCode ?? 0;
-  if (status < 200) throw new Error(`status ${status} is no final answer`);
-  const headers = headersOf(upRes);
-  new http.ServerResponse(req).writeHead(status, headers);
-  return { status, headers };
+// The one way a head is written here. Node checks headers passed to its own
+// writeHead by other rules when the response has none set yet, so they are
+// always set first.
+function writeHead(res: http.ServerResponse, status: number, headers: http.OutgoingHttpHeaders): void {
+  for (const [name, value] of Object.entries(headers)) res.setHeader(name, value!);
+  res.writeHead(status);
 }
 
 /**
@@ -29,7 +24,7 @@ export function answerHead(req: http.IncomingMessage, upRes: http.IncomingMessag
  * `res`, otherwise answering is the caller's.
  */
 export function relayResponse(up: http.ClientRequest, res: http.ServerResponse, { headersOf, onError }: {
-  headersOf: HeadersOf;
+  headersOf: (upRes: http.IncomingMessage) => http.OutgoingHttpHeaders;
   onError: (e: Error, started: boolean) => void;
 }): void {
   let streaming: http.IncomingMessage | null = null;
@@ -43,8 +38,12 @@ export function relayResponse(up: http.ClientRequest, res: http.ServerResponse, 
     // `headersOf` may take headers off `res`, which the caller's own answer needs.
     const own = Object.entries(res.getHeaders());
     try {
-      const { status, headers } = answerHead(res.req, upRes, headersOf);
-      res.writeHead(status, headers);
+      const status = upRes.statusCode;
+      if (!isFinalStatus(status)) throw new Error(`status ${status} is no final answer`);
+      const headers = headersOf(upRes);
+      // Tried on a stand-in with the same headers: a write that fails leaves a response unfit for another answer.
+      writeHead(new http.ServerResponse(res.req), status, { ...res.getHeaders(), ...headers });
+      writeHead(res, status, headers);
     } catch (e) {
       upRes.on('error', () => { /* destroyed below */ });
       if (!res.headersSent) for (const [name, value] of own) res.setHeader(name, value!);
