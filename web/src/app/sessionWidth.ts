@@ -1,6 +1,7 @@
 // Session column width. One browser-local setting widens the whole session
 // column (transcript, sticky pin, panels, composer) together.
 import { useMemo } from 'react';
+import { localStore } from '@shared/pageScope';
 import { createStore, useStore } from '@/state/createStore';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { isSidebarless, subscribeSidebarless, useSidebarless } from '@/state/focus';
@@ -13,7 +14,7 @@ const KEY = 'code-conductor:session-column';
 
 function read(): SessionWidthState {
   try {
-    return parseSessionWidth(localStorage.getItem(KEY));
+    return parseSessionWidth(localStore()?.getItem(KEY) ?? null);
   } catch {
     return parseSessionWidth(null);
   }
@@ -26,7 +27,7 @@ export const sessionWidthDragStore = createStore<{ live: number | null }>({ live
 
 function update(patch: Partial<SessionWidthState>) {
   const next = { ...sessionWidthStore.get(), ...patch };
-  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+  try { localStore()?.setItem(KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
   sessionWidthStore.set(next);
 }
 

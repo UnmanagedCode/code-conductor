@@ -269,7 +269,8 @@ default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connec
   - Keep an output tail as a list of chunks joined once. `(buf + chunk).slice(-max)` copies the whole cap for every chunk: with 4 KiB chunks and a 64 KiB cap, 20,000 chunks took about 150 ms that way and about 2 ms with a chunk list (Node 24.18, a plain loop).
   - Send the success status only after the first evidence of success. After that a failure can only truncate the response.
 - **Do not script `window.parent`.** Consequence: it is cc's own page, and the bridge is the supported channel to it.
-- **Prefix storage keys** `<plugin-id>:`, and never read or write cc's `code-conductor:*` keys. Consequence: plugins and cc share one origin's storage, so unprefixed keys collide with and corrupt each other's state.
+- **Prefix storage keys** `<plugin-id>:`, and never read or write cc's keys: `code-conductor:*`, `cc:*` and `cc@*`. Consequence: plugins and cc share one origin's storage, so unprefixed keys collide with and corrupt each other's state.
+- **Your keys are shared by every cc on the address.** cc keeps its own state apart per base path ([components/browser-state.md](components/browser-state.md)), but a plugin page opened from two ccs on one address reads and writes the same entries.
 
 Example link guard (the reference setup's `frontend/src/lib/safeHref.ts`):
 

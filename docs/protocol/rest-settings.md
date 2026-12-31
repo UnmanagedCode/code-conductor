@@ -80,6 +80,7 @@
 - **Inbound `X-Forwarded-Prefix` is ignored**: the base is the env value. The one request header that overrides it is `X-CC-Forwarded-Base`, which another cc sends when it forwards to this one ([servers.md](servers.md#forwarding)), and only for what `requestBase` serves: the plugin proxy's `X-Forwarded-Prefix`, `Location` and bare-id 301, and the prefix of a server forwarded further.
 - **Plugins.** The plugin proxy sends `X-Forwarded-Prefix: <base>/plugins/<id>`, prefixes the `Location` it rewrites and its bare-id 301. Bodies and request headers pass through untouched; host URLs must be relative ([plugin-ui.md](../plugin-ui.md)). See [plugins/runtime.md](../plugins/runtime.md) → Reverse proxy.
 - **Framing headers are unchanged**: same-origin embedding only ([Response headers](#response-headers)).
+- **Browser state is separate per base path**, except the theme, which all ccs on one address share: [components/browser-state.md](../components/browser-state.md).
 - **cc has no authentication.** A proxy that exposes it must supply auth.
 - **Pins:** `tests/base-path.test.mjs`, `tests/base-path-server.test.mjs`, `tests/plugins-proxy.test.mjs`, `web/src/clientRootUrls.test.ts`, `web/e2e/base-path.spec.ts`.
 

@@ -1,16 +1,14 @@
 // Per-session composer drafts: one localStorage record per sessionId (stable
 // across crash / resume / renew), an in-memory mirror, debounced saves, and a
 // 30-day prune. Attachments are kept per session in memory only.
+import { localStore } from '@shared/pageScope';
+
 export const DRAFT_KEY_PREFIX = 'code-conductor:draft:';
 export const DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const DRAFT_SAVE_DEBOUNCE_MS = 400;
 
 export type Draft = { text: string; transcribed: boolean };
 export const EMPTY_DRAFT: Draft = Object.freeze({ text: '', transcribed: false }) as Draft;
-
-function safeStorage(): Storage | null {
-  try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
-}
 
 function parseRecord(raw: string | null) {
   try {
@@ -34,7 +32,7 @@ export function prependTranscribedTag(text: string, hasTranscript: boolean) {
   return `<transcribed>\n${text}`;
 }
 
-export function createDraftStore({ storage = safeStorage(), now = Date.now, maxAgeMs = DRAFT_MAX_AGE_MS } = {}) {
+export function createDraftStore({ storage = localStore(), now = Date.now, maxAgeMs = DRAFT_MAX_AGE_MS } = {}) {
   const mirror = new Map<string, Draft | null>();
   const keyOf = (sid: string) => DRAFT_KEY_PREFIX + sid;
   function load(sid: string | null): Draft | null {
@@ -64,9 +62,8 @@ export function createDraftStore({ storage = safeStorage(), now = Date.now, maxA
     if (!storage) return;
     try {
       const doomed: string[] = [];
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (typeof k !== 'string' || !k.startsWith(DRAFT_KEY_PREFIX)) continue;
+      for (const k of storage.keys()) {
+        if (!k.startsWith(DRAFT_KEY_PREFIX)) continue;
         const rec = parseRecord(storage.getItem(k));
         if (!rec || rec.savedAt === null || now() - rec.savedAt > maxAgeMs) doomed.push(k);
       }

@@ -15,8 +15,13 @@ self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim(
 // weaker "Add to home screen" bookmark shortcut.
 self.addEventListener('fetch', () => { /* default network handling */ });
 
+// The directory of a page's URL; null for a document without one (about:blank, about:srcdoc).
+function pageDirectory(url) {
+  try { return new URL('./', url).href; } catch { return null; }
+}
+
 self.addEventListener('notificationclick', (event) => {
-  // `data` carries {project, instanceId, sessionId} (see
+  // `data` carries {project, instanceId, sessionId, page} (see
   // web/src/features/notifications/notifications.ts's
   // `fire`) — undefined/missing fields here just mean a notification fired
   // by pre-update code, and everything below degrades to the old
@@ -25,7 +30,12 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const focusable = all.filter((c) => 'focus' in c);
+    // Only this cc's own pages: matchAll lists every page of the address, plugin
+    // frames and other ccs included. They sit in this worker's scope, or in
+    // `data.page` when another path serves the cc's document. Equality, not a
+    // prefix: a cc at /servers/<id>/ is under the root cc's scope.
+    const own = [self.registration.scope, data?.page];
+    const focusable = all.filter((c) => 'focus' in c && own.includes(pageDirectory(c.url)));
     // Prefer a client the user is already looking at over an arbitrary
     // background tab — otherwise a second open tab can get yanked to the
     // front for a notification about a session it isn't even showing.

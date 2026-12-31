@@ -18,6 +18,7 @@ vi.mock('@shared/ws', () => ({
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { emit } from '@/app/events';
 import type { Instance } from '@/state/types';
+import type { PageStorage } from '@shared/pageScope';
 import { Composer } from './Composer';
 import { DRAFT_KEY_PREFIX, DRAFT_MAX_AGE_MS, DRAFT_SAVE_DEBOUNCE_MS, createDraftStore } from './drafts';
 
@@ -237,16 +238,14 @@ describe('restoring', () => {
 describe('prune', () => {
   const NOW = 1_800_000_000_000;
   const rec = (savedAt: number) => JSON.stringify({ text: 't', transcribed: false, savedAt });
-  function mapStorage(seeded: Record<string, string>): Storage & { map: Map<string, string> } {
+  function mapStorage(seeded: Record<string, string>): PageStorage & { map: Map<string, string> } {
     const map = new Map(Object.entries(seeded));
     return {
       map,
-      get length() { return map.size; },
-      key: (i: number) => [...map.keys()][i] ?? null,
       getItem: (k: string) => map.get(k) ?? null,
       setItem: (k: string, v: string) => { map.set(k, v); },
       removeItem: (k: string) => { map.delete(k); },
-      clear: () => map.clear(),
+      keys: () => [...map.keys()],
     };
   }
 

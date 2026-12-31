@@ -1,6 +1,7 @@
 // The Apps menu's pins and recently opened apps, one list each per browser (localStorage,
 // best effort). Ids of plugins missing from the catalog stay stored, so re-enabling one restores its pin.
 import { createStore } from '@/state/createStore';
+import { localStore } from '@shared/pageScope';
 import { RECENT_APPS_SHOWN } from './appMenu';
 
 export const APP_PINS_STORAGE_KEY = 'code-conductor:app-pins';
@@ -10,7 +11,7 @@ type AppPrefs = { pins: string[]; recents: string[] };
 
 function readList(key: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const parsed: unknown = JSON.parse(localStore()?.getItem(key) ?? 'null');
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id !== '') : [];
   } catch { return []; }
 }
@@ -23,8 +24,8 @@ export const appPrefsStore = createStore<AppPrefs>(readAppPrefs());
 
 function writeList(key: string, list: string[]) {
   try {
-    if (list.length === 0) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(list));
+    if (list.length === 0) localStore()?.removeItem(key);
+    else localStore()?.setItem(key, JSON.stringify(list));
   } catch { /* storage unavailable */ }
 }
 

@@ -3,7 +3,9 @@
 // empty placeholder. The hash carries the sessionId (stable across crash /
 // resume cycles), not the transient instance id.
 
-const STASH_KEY = 'cc:session-stash';
+import { localStore, SESSION_STASH_KEY as STASH_KEY, type PageStorage } from './pageScope.ts';
+
+type StashStorage = Pick<PageStorage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export function readSessionAnchor(): string | null {
   const h = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
@@ -41,7 +43,7 @@ export function pushSessionAnchor(sessionId: string | null | undefined): void {
 // while it's backgrounded) — not on every session change — so the stash
 // doesn't outlive the round-trip and silently snap an unrelated future
 // launch back into an old conversation.
-export function stashCurrentAnchorForRelaunch(storage: Storage | null = safeStorage()): void {
+export function stashCurrentAnchorForRelaunch(storage: StashStorage | null = localStore()): void {
   if (!storage) return;
   const id = readSessionAnchor();
   try {
@@ -52,7 +54,7 @@ export function stashCurrentAnchorForRelaunch(storage: Storage | null = safeStor
 
 // Read and remove the stashed session id. One-shot: a successful read clears
 // the stash so the next cold start doesn't keep resuming the same session.
-export function consumeStashedAnchor(storage: Storage | null = safeStorage()): string | null {
+export function consumeStashedAnchor(storage: StashStorage | null = localStore()): string | null {
   if (!storage) return null;
   try {
     const id = storage.getItem(STASH_KEY);
@@ -61,9 +63,4 @@ export function consumeStashedAnchor(storage: Storage | null = safeStorage()): s
   } catch {
     return null;
   }
-}
-
-function safeStorage(): Storage | null {
-  try { return typeof localStorage !== 'undefined' ? localStorage : null; }
-  catch { return null; }
 }

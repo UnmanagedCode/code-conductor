@@ -1,13 +1,14 @@
 // UI-only state that is not part of the server's data: the mobile drawer,
 // the sidebar lens, and per-session view toggles.
 import { createStore } from '@/state/createStore';
+import { localStore } from '@shared/pageScope';
 import { lensAllowed, sidebarPage } from '@/state/embed';
 
 const LENS_KEY = 'code-conductor:sidebar-lens';
 
 function readLens(): 'conductors' | 'projects' {
   try {
-    return localStorage.getItem(LENS_KEY) === 'projects' ? 'projects' : 'conductors';
+    return localStore()?.getItem(LENS_KEY) === 'projects' ? 'projects' : 'conductors';
   } catch {
     return 'conductors';
   }
@@ -36,7 +37,7 @@ export function setLens(lens: 'conductors' | 'projects') {
   if (!lensAllowed(lens)) return;
   uiStore.set({ lens });
   if (sidebarPage()) return;
-  try { localStorage.setItem(LENS_KEY, lens); } catch { /* storage unavailable */ }
+  try { localStore()?.setItem(LENS_KEY, lens); } catch { /* storage unavailable */ }
 }
 
 export function closeSidebarOnMobile() {
