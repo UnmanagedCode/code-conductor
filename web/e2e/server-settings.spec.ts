@@ -162,6 +162,60 @@ test.describe('below a long list, a result comes into view with the form\'s butt
   }
 });
 
+// Invariant: an answer reaches the form it was asked for, whatever the user did meanwhile, and no other form.
+test('a form under test stays as typed through Edit on another server, a server\'s message, + and leaving Settings, and gets its answer; a removed one\'s late answer leaves the next form alone', async ({ page, cc }) => {
+  await withOther(cc, async (other) => {
+    const front = await startServerFront(other, 'other');
+    try {
+      await addServer(cc, { url: 'http://127.0.0.1:9/1' }, { name: 'Lab', state: 'unreachable' });
+      const pi = await addServer(cc, front, { name: 'Pi', state: 'not_cc' });
+      let release!: () => void;
+      let answer!: Promise<void>;
+      const hold = () => { answer = new Promise((r) => { release = r; }); };
+      await page.route('**/api/servers/test', async (route) => { await answer; await route.continue(); });
+      const edit = page.getByRole('form', { name: 'Edit server' });
+      const typed = edit.getByLabel('Name');
+      const underTest = async (when: string) => {
+        await expect(typed, when).toHaveValue('Lab two');
+        await expect(page.getByText('Checking…'), when).toBeVisible();
+      };
+
+      await page.goto('/#settings/servers');
+      await page.getByRole('button', { name: 'Edit Lab' }).click();
+      await typed.fill('Lab two');
+      hold();
+      await edit.getByRole('button', { name: 'Test and save' }).click();
+      await page.getByRole('button', { name: 'Edit Pi' }).click();
+      await expect(page.getByText('A test or save is still running')).toBeVisible();
+      await underTest('after Edit on another server');
+      await page.evaluate((id) => { location.hash = `#server/${id}`; }, pi.id);
+      await page.locator('[data-server-pane]').getByRole('button', { name: 'Edit server' }).click();
+      await underTest('after Edit server from a message');
+      await page.evaluate(() => { location.hash = '#settings/about'; });
+      await expect(edit).toHaveCount(0);
+      await (await openBar(page, page)).getByRole('button', { name: 'Manage servers' }).click();
+      await underTest('after leaving the section and +');
+      release();
+      await expect(page.getByText(NOTHING_ANSWERS)).toBeVisible();
+      await expect(typed).toHaveValue('Lab two');
+
+      hold();
+      await edit.getByRole('button', { name: 'Test and save' }).click();
+      await page.getByRole('button', { name: 'Remove Lab' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+      const next = page.getByRole('form', { name: 'Add server' }).getByLabel('Name');
+      await next.fill('Next');
+      const answered = page.waitForResponse((r) => r.url().endsWith('/api/servers/test'));
+      release();
+      await (await answered).finished();
+      await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+      await expect(next).toHaveValue('Next');
+      await expect(page.getByRole('status').filter({ hasText: /./ }), 'the removed server\'s answer is shown nowhere').toHaveCount(0);
+      await expect(rows(page)).toHaveCount(1);
+    } finally { await front.close(); }
+  });
+});
+
 type Stored = Record<string, string>;
 const stored = (page: Page): Promise<Stored> => page.evaluate(() => ({
   ...Object.fromEntries(Object.entries(localStorage).map(([k, v]) => [`local ${k}`, v])),

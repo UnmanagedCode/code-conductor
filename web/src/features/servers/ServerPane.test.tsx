@@ -6,7 +6,7 @@ import { setUiMode } from '@shared/viewOnly';
 import { held, routeFetch } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
-import { serversDraftStore } from '@/features/settings/serversDraft';
+import { closeServerForm, serversDraftStore } from '@/features/settings/serversDraft';
 import type { PaneState } from './frames';
 import { selectServer, selectedStore, startServerPlaces } from './places';
 import { OPENING_WAIT_MS, ServerPane } from './ServerPane';
@@ -25,7 +25,7 @@ beforeEach(() => { stubMediaFeatures({ width: 1280 }); history.replaceState(null
 afterEach(() => {
   act(() => stop());
   setUiMode('full');
-  serversDraftStore.set({ editing: null });
+  closeServerForm();
   serversStore.set({ servers: [], loaded: false });
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
@@ -119,4 +119,16 @@ it('Edit server shows Main\'s servers page with that server in the form', () => 
   expect(selectedStore.get().id).toBeNull();
   expect(openSettings).toHaveBeenCalledExactlyOnceWith('servers');
   expect(serversDraftStore.get()).toMatchObject({ editing: { id: A, name: 'Lab', hasLogin: true }, form: { name: 'Lab', url: URL_ } });
+});
+
+it('Edit server while another server is tested: the page opens with that form as it was typed, still under test', () => {
+  // Invariant: a running test's form is replaced from nowhere, so its answer finds it and nothing typed is lost.
+  setServers(lab());
+  act(() => selectServer(A));
+  const form = { ...serversDraftStore.get().form, name: 'Being tested' };
+  serversDraftStore.set({ form, busy: true });
+  render(<ServerPane server={lab()} state="not_cc" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit server' }));
+  expect(selectedStore.get().id).toBeNull();
+  expect(serversDraftStore.get()).toMatchObject({ editing: null, form: { name: 'Being tested' }, busy: true });
 });

@@ -55,16 +55,18 @@ function loginField({ editing, form }: ServersDraft): { login?: ServerLogin | nu
   return form.user || form.password ? typed : {};
 }
 
-/** Tests the address, then saves; with `anyway` it saves untested. The form stays open on a finding or a refusal. */
+/** Tests the address, then saves; with `anyway` it saves untested. The form stays open on a finding or a refusal. An answer that comes after its form closed (its server was removed) changes no form. */
 async function submit(anyway: boolean): Promise<void> {
   const draft = serversDraftStore.get();
   const { editing, form, busy } = draft;
   if (busy) return;
+  const open = () => serversDraftStore.get().form === form;
   // The last finding stays until the next answer: its button may have the focus, and without it the buttons can wrap differently and move the page.
   serversDraftStore.set({ busy: true, status: null });
   try {
     if (!anyway) {
       const finding = await testServer({ ...(editing ? { id: editing.id } : {}), url: form.url, ...loginField(draft) });
+      if (!open()) return;
       serversDraftStore.set({ finding: finding.state === 'ok' ? null : finding });
       if (finding.state !== 'ok') return;
     }
@@ -73,13 +75,13 @@ async function submit(anyway: boolean): Promise<void> {
       color: form.color ?? firstUnusedColor(serversStore.get().servers.map((s) => s.color)), ...loginField(draft),
     };
     await (editing ? patchServer(editing.id, body) : postServer(body));
-    closeServerForm();
+    if (open()) closeServerForm();
     await refreshServers();
   } catch (e) {
-    serversDraftStore.set({ status: refusalText(e) });
+    if (open()) serversDraftStore.set({ status: refusalText(e) });
     if (refusalCode(e) === 'SERVER_NOT_FOUND') void refreshServers();
   } finally {
-    serversDraftStore.set({ busy: false });
+    if (open()) serversDraftStore.set({ busy: false });
   }
 }
 

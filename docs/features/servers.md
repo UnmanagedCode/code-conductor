@@ -46,7 +46,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 
 - **Retry** tests the address now and says what it found. Main keeps checking by itself either way.
 - **Open again** loads that server's page anew, at its place. Main never does that by itself, however slow a page is.
-- **Edit server** opens Main's Settings → Servers with that server in the form.
+- **Edit server** opens Main's Settings → Servers with that server in the form, or with the form whose test or save is still running.
 - A page that was open stays loaded behind the message and shows again where it was. One that reloaded itself or was first opened during the outage opens by itself once the server is back, at the same place.
 - On a phone the bar stands beside the message, since there is no list to open.
 
@@ -58,6 +58,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 - **The form:** name, icon letters (blank: taken from the name), address, colour (the first unused one is preselected), user and password.
   - **Test and add** / **Test and save** checks the address first. A finding is shown and nothing is saved; **Add anyway** / **Save anyway** then saves it untested, for a computer that is asleep.
   - A finding or a refusal scrolls into view together with the form's buttons, unless both are visible already. While a test or save runs, the form is dimmed and takes no changes; the focus stays where it was.
+  - **Edit** on another server is refused with a notice while a test or save runs, from the list and from a server's message alike. Leaving Settings does not stop it: the form is there with its result on return. Removing the server closes its form, and a late answer changes no other.
   - A stored login is never shown. Editing offers **Keep the stored login**, **Replace it** and **Remove it**.
 - **Remove** asks first. It closes that server's page in every open browser and deletes what **this** browser stored for it, unsent text included. The other cc and its sessions keep running. A server that leaves the list any other way loses nothing in the browser.
 - Opened inside a server, the section edits that cc's own list, which the bar does not show, and says so.

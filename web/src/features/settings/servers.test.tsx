@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ServerRow } from '@shared/wireRows';
 import { TOPIC_COLORS } from '@shared/topics';
-import { ConfirmHost } from '@/ui/feedback';
+import { ConfirmHost, ToastHost } from '@/ui/feedback';
 import { held, routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { setPageEmbed } from '@/state/embed';
 import { serversStore } from '@/features/servers/store';
+import { manageServers } from '@/features/servers/actions';
 import { A, B, row } from '@/features/servers/test/servers';
 import { closeServerForm } from './serversDraft';
 import { ServersSection } from './ServersSection';
@@ -188,6 +189,92 @@ describe('editing', () => {
     await press('Cancel');
     expect(screen.getByRole('form', { name: 'Add server' })).toBeTruthy();
     expect(writes()).toEqual([]);
+  });
+});
+
+// Invariant: the answer to a test or a save only ever affects the form it was asked for, and nothing typed is lost to it.
+describe('while a test or a save runs', () => {
+  const lab = row(A, { name: 'Lab' });
+  const pi = row(B, { name: 'Pi' });
+  const AWAY = { json: { result: { state: 'unreachable', detail: null } } };
+  const name = () => (screen.getByLabelText('Name') as HTMLInputElement).value;
+
+  it('Edit on another server is refused: the form under test stays as typed and gets its own answer, and then Edit works', async () => {
+    const test = held();
+    mount([lab, pi], { 'POST /api/servers/test': () => test.answer });
+    render(<ToastHost />);
+    await press('Edit Lab');
+    type('Name', 'Lab two');
+    await press('Test and save');
+    await press('Edit Pi');
+    expect(name()).toBe('Lab two');
+    expect(await screen.findByText(/^A test or save is still running/)).toBeTruthy();
+    test.release(AWAY);
+    await settle();
+    expect([name(), statuses()]).toEqual(['Lab two', expect.stringContaining('Nothing answers')]);
+    await press('Edit Pi');
+    expect(name()).toBe('Pi');
+    expect(statuses()).not.toContain('Nothing answers');
+  });
+
+  it.each([
+    ['nothing answers', AWAY],
+    ['a cc answers', { json: OK }],
+    ['the test is refused', { status: 400, json: { error: 'x', code: 'SERVER_URL_INVALID' } }],
+  ])('the server under test is removed: its late answer (%s) saves nothing and leaves the form opened after it alone, also while that one is tested', async (_name, answer) => {
+    const tests = [held(), held()];
+    let asked = 0;
+    mount([lab, pi], { 'POST /api/servers/test': () => tests[asked++].answer, [`DELETE /api/servers/${A}`]: () => { listed = [pi]; return { json: { ok: true } }; } });
+    await press('Edit Lab');
+    await press('Test and save');
+    await press('Remove Lab');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await settle();
+    fill();
+    await press('Test and add');
+    tests[0].release(answer);
+    await settle();
+    expect([name(), statuses()], 'still the new form, still under its own test').toEqual(['Work station', 'Checking…']);
+    expect(writes()).toEqual(['POST /api/servers/test', `DELETE /api/servers/${A}`, 'POST /api/servers/test']);
+    tests[1].release(AWAY);
+    await settle();
+    expect([name(), statuses()]).toEqual(['Work station', expect.stringContaining('Nothing answers')]);
+  });
+
+  it('a save answered after its form is gone still updates the list and leaves the new form open as typed', async () => {
+    const save = held();
+    mount([lab, pi], { [`PATCH /api/servers/${A}`]: () => save.answer, [`DELETE /api/servers/${A}`]: () => { listed = [pi]; return { json: { ok: true } }; } });
+    await press('Edit Lab');
+    await press('Test and save');
+    await press('Remove Lab');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await settle();
+    fill();
+    listed = [row(B, { name: 'Pi renamed' })];
+    save.release({ json: { ok: true } });
+    await settle();
+    expect(name()).toBe('Work station');
+    expect(screen.getByRole('button', { name: 'Edit Pi renamed' })).toBeTruthy();
+  });
+
+  it.each([
+    ['nothing answers', AWAY, ['Lab two', 'Nothing answers']],
+    ['it is saved', { json: OK }, ['', '']],
+  ] as const)('Settings left and opened again: the form is as typed and still under test, and gets the answer (%s)', async (_name, answer, [left, said]) => {
+    const test = held();
+    const view = mount([lab], { 'POST /api/servers/test': () => test.answer, [`PATCH /api/servers/${A}`]: ({ name: n }) => { listed = [row(A, { name: n })]; return { json: { ok: true } }; } });
+    await press('Edit Lab');
+    type('Name', 'Lab two');
+    await press('Test and save');
+    view.unmount();
+    act(() => manageServers());
+    render(<ServersSection />);
+    expect([name(), statuses()]).toEqual(['Lab two', 'Checking…']);
+    test.release(answer);
+    await settle();
+    expect(name()).toBe(left);
+    expect(statuses()).toContain(said);
+    if (!left) expect(screen.getByRole('button', { name: 'Edit Lab two' }), 'the list has the saved name').toBeTruthy();
   });
 });
 

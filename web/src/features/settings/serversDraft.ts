@@ -4,6 +4,7 @@
 import type { ServerRow } from '@shared/wireRows';
 import { createStore } from '@/state/createStore';
 import type { TestResult } from '@/features/servers/api';
+import { toast } from '@/ui/feedback';
 
 /** What saving does with a stored login. */
 export type LoginChoice = 'keep' | 'replace' | 'remove';
@@ -18,16 +19,20 @@ export type ServersDraft = {
   busy: boolean;
 };
 
-const EMPTY: ServersDraft = {
+/** A new `form` object each time: a running test or save knows its form by it, since that form takes no edits meanwhile. */
+const empty = (): ServersDraft => ({
   editing: null, form: { name: '', letters: '', url: '', color: null, loginChoice: 'keep', user: '', password: '' }, finding: null, status: null, busy: false,
-};
+});
 
-export const serversDraftStore = createStore<ServersDraft>(EMPTY);
+export const serversDraftStore = createStore<ServersDraft>(empty());
 
-export const closeServerForm = (): void => { serversDraftStore.set(EMPTY); };
+export const closeServerForm = (): void => { serversDraftStore.set(empty()); };
 
+/** Refused while a test or save runs: what was typed for it would be lost before its answer is known. */
 export function openServerForm({ id, name, letters, url, color, hasLogin }: ServerRow): void {
-  serversDraftStore.set({ ...EMPTY, editing: { id, name, hasLogin }, form: { ...EMPTY.form, name, letters, url, color } });
+  if (serversDraftStore.get().busy) { toast.info('A test or save is still running', 'Try again when it has its result.'); return; }
+  const { form, ...rest } = empty();
+  serversDraftStore.set({ ...rest, editing: { id, name, hasLogin }, form: { ...form, name, letters, url, color } });
 }
 
 /** A change makes the last test's finding and any refusal out of date. While a test or save runs, the form takes none. */
