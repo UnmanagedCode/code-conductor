@@ -19,7 +19,7 @@ const pluginFrame = (page: Page): Frame | undefined =>
 
 async function flow(page: Page, cc: Cc, mode: 'strip' | 'pass'): Promise<void> {
   await installFakePlugin(cc, 'base-path-plugin');
-  const proxy = await startPrefixProxy([{ prefix: BASE, cc, mode }], { '/embed': EMBED });
+  const proxy = await startPrefixProxy({ prefix: BASE, cc, mode }, { '/embed': EMBED });
   try {
     // (a) the app renders in the frame, its WebSocket opens under the prefix and delivers frames, an /api read works.
     const wsOpened = page.waitForEvent('websocket', (ws) => ws.url().includes('/ws'));
@@ -72,7 +72,7 @@ test('cc under /p/q behind a prefix-stripping proxy', async ({ page, cc }) => { 
 test('cc under /p/q behind a pass-through proxy', async ({ page, cc }) => { await flow(page, cc, 'pass'); });
 
 test('existing data: a cc under a base path opens with the settings stored before keys carried the base, and leaves them stored', async ({ page, cc }) => {
-  const proxy = await startPrefixProxy([{ prefix: BASE, cc, mode: 'strip' }], { '/blank': '<!doctype html><link rel="icon" href="data:,">' });
+  const proxy = await startPrefixProxy({ prefix: BASE, cc, mode: 'strip' }, { '/blank': '<!doctype html><link rel="icon" href="data:,">' });
   const lens = () => page.evaluate(() => localStorage.getItem('code-conductor:sidebar-lens'));
   try {
     await page.goto(`${proxy.url}/blank`);

@@ -12,14 +12,14 @@ The only client module that touches browser storage. `web/src/storageGuard.test.
 |---|---|
 | at the root | `/` |
 | under `CC_BASE_PATH=/apps/cc-2` | `/apps/cc-2/` |
-| forwarded by another cc | `/servers/<id>/` |
+| forwarded by another cc ([protocol/servers.md](../protocol/servers.md)) | `<that cc's base path>servers/<id>/` |
 | served elsewhere with a `<base href>` (a plugin route that serves cc's document) | the `<base>`'s, so it is the same cc and shares its state |
 
 Never derive it from `location.pathname`: that gives the last row a state of its own.
 
 | Export | Does |
 |---|---|
-| `pageScoped(name)` | `name` at the root, else `cc@<base>:<name>`, e.g. `cc@/servers/s1/:code-conductor:app-pins`. The scope is in front, so no scoped key starts with a name cc looks for |
+| `pageScoped(name)` | `name` at the root, else `cc@<base>:<name>`, e.g. `cc@/servers/s_ab12cd34/:code-conductor:app-pins`. The scope is in front, so no scoped key starts with a name cc looks for |
 | `localStore()`, `tabStore()` | this cc's `localStorage` / `sessionStorage` as a `PageStorage`: `getItem`, `setItem`, `removeItem`, `keys()`, all by the unscoped name. `null` where the page has no storage; the methods throw as `Storage` does, so callers keep their `try`/`catch` |
 | `sharedStore()` | `localStorage` with the key as it is, for `SHARED_KEYS` only |
 | `SHARED_KEYS` | the keys every cc on the address shares |
@@ -91,4 +91,4 @@ The listener re-reads the key and never uses the event's `newValue`. The VS Code
 | `web/src/storageGuard.test.ts` | no storage use outside the module |
 | `web/src/app/theme.test.ts` | the live theme and the re-read |
 | `web/src/features/notifications/notifications.test.ts`, `web/src/sw.test.ts` | tags, `data.page`, which page a click reaches |
-| `web/e2e/shared-address.spec.ts` | two ccs on one address in a real browser |
+| `web/e2e/shared-address.spec.ts` | a cc and one it forwards to, on one address in a real browser |

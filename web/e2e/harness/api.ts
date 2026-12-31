@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
+import { serverPath } from '../../../shared/servers.ts';
 import { REPO_ROOT, type Cc } from './boot.ts';
 
 /** The model a LIVE worker under test runs on. Fake workers ignore the model. */
@@ -42,6 +43,16 @@ export async function spawnSession(
   });
   expect(r.status, `POST /api/instances: ${JSON.stringify(r.body)}`).toBeLessThan(300);
   return r.body as { id: string; sessionId: string };
+}
+
+/** Adds `other` to the ccs `main` forwards to, waits until it is forwarded, and returns its id and the path its page is under (no trailing slash). */
+export async function addServer(main: Pick<Cc, 'url'>, other: Pick<Cc, 'url'>): Promise<{ id: string; mount: string }> {
+  const added = await api(main, 'POST', '/api/servers', { name: 'Other', letters: 'OT', color: 'teal', url: other.url });
+  expect(added.status, `POST /api/servers: ${JSON.stringify(added.body)}`).toBe(201);
+  const id: string = added.body.server.id;
+  const state = async () => ((await api(main, 'GET', '/api/servers')).body.servers as { id: string; status: { state: string } }[]).find((s) => s.id === id)?.status.state;
+  await expect.poll(state, 'the other cc is forwarded').toBe('ok');
+  return { id, mount: serverPath(id) };
 }
 
 const FAKE_PLUGIN = path.join(REPO_ROOT, 'tests', 'fixtures', 'fake-plugin');

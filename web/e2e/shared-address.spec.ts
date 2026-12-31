@@ -1,30 +1,34 @@
-// Two ccs on one address, as a cc that forwards to another shows them: the main one at the root, the other (A) at
-// /servers/a/ with the prefix stripped, both framed by one same-origin host page. They share the browser's storage and
+// Two ccs on one address: the main one at the root and the other (A) under /servers/<id>/, where main forwards to it,
+// both framed by one same-origin host page. They share the browser's storage and
 // its notification tray; only a real browser has a storage event between frames, a tray, and one service worker per cc
 // whose `matchAll` lists every page of the address. docs/components/browser-state.md. Desktop only: nothing here
 // depends on the viewport.
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { test, expect, type Cc } from './harness/fixtures.ts';
 import { bootCc } from './harness/boot.ts';
-import { api, installFakePlugin, mcpCall, spawnSession } from './harness/api.ts';
+import { addServer, api, installFakePlugin, mcpCall, spawnSession } from './harness/api.ts';
 import { startPrefixProxy, type PrefixProxy } from './harness/prefixProxy.ts';
 
 // The full Chromium: the headless shell Playwright runs by default denies notifications.
 test.use({ ccOptions: { server: 'shared-address' }, channel: 'chromium', permissions: ['notifications'] });
 test.beforeEach(({}, testInfo) => { test.skip(testInfo.project.name !== 'desktop', 'no viewport dependence'); });
 
-const A_PATH = '/servers/a/';
-const A_SCOPE = `cc@${A_PATH}:`;
-const HOST_PAGE = `<!doctype html><link rel="icon" href="data:,"><style>body{margin:0}iframe{display:block;width:100%;height:860px;border:0}</style>
-<iframe name="main" src="/"></iframe><iframe name="a" src="${A_PATH}"></iframe>`;
+const hostPage = (aPath: string) => `<!doctype html><link rel="icon" href="data:,"><style>body{margin:0}iframe{display:block;width:100%;height:860px;border:0}</style>
+<iframe name="main" src="/"></iframe><iframe name="a" src="${aPath}"></iframe>`;
 
-type Both = { a: Cc; proxy: PrefixProxy };
-/** Boots A, puts both ccs on one address, and closes what it started. */
+/** `aPath` is A's page path under main, `aScope` the start of every key and tag of A. */
+type Both = { a: Cc; aPath: string; aScope: string; proxy: PrefixProxy };
+/** Boots A, has main forward to it, and undoes both. The proxy only adds the host page to main's address. */
 async function onOneAddress(cc: Cc, run: (both: Both) => Promise<void>): Promise<void> {
   const a = await bootCc();
   try {
-    const proxy = await startPrefixProxy([{ prefix: '', cc, mode: 'pass' }, { prefix: A_PATH.slice(0, -1), cc: a, mode: 'strip' }], { '/embed': HOST_PAGE });
-    try { await run({ a, proxy }); } finally { await proxy.close(); }
+    const { id, mount } = await addServer(cc, a);
+    const aPath = `${mount}/`;
+    const proxy = await startPrefixProxy({ prefix: '', cc, mode: 'pass' }, { '/embed': hostPage(aPath) });
+    try { await run({ a, aPath, aScope: `cc@${aPath}:`, proxy }); } finally {
+      await proxy.close();
+      await api(cc, 'DELETE', `/api/servers/${id}`);
+    }
   } finally { await a.close(); }
 }
 
@@ -40,8 +44,8 @@ const go = (f: Frame, hash: string) => f.evaluate((h) => { location.hash = h; },
 type Stored = { local: Record<string, string>; tab: Record<string, string> };
 const stored = (f: Frame): Promise<Stored> => f.evaluate(() => ({ local: { ...localStorage }, tab: { ...sessionStorage } }));
 /** The entries that are not A's. */
-const notOfA = (s: Stored): Stored => {
-  const keep = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith(A_SCOPE)));
+const notOfA = (s: Stored, aScope: string): Stored => {
+  const keep = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith(aScope)));
   return { local: keep(s.local), tab: keep(s.tab) };
 };
 
@@ -67,7 +71,7 @@ async function settle(f: Frame, project: string, sessionId: string, draft: strin
 }
 
 test('separation: everything a user changes in one cc is stored as its own, comes back on reload, and leaves the other cc\'s entries byte-identical', async ({ page, cc }) => {
-  await onOneAddress(cc, async ({ a, proxy }) => {
+  await onOneAddress(cc, async ({ a, aScope, proxy }) => {
     await installFakePlugin(cc, 'fake-main');
     await installFakePlugin(a, 'fake-a');
     const mainSession = await spawnSession(cc, 'proj-main');
@@ -78,7 +82,7 @@ test('separation: everything a user changes in one cc is stored as its own, come
     const before = await stored(f.main);
     expect(Object.keys(before.local).length, 'fixture check: main stored its settings').toBeGreaterThan(4);
     expect(Object.keys(before.tab), 'fixture check: and its open view').not.toEqual([]);
-    expect(notOfA(before), 'fixture check: A stored nothing yet').toEqual(before);
+    expect(notOfA(before, aScope), 'fixture check: A stored nothing yet').toEqual(before);
 
     // A starts from its own defaults, not from what main just stored.
     await page.reload();
@@ -91,9 +95,9 @@ test('separation: everything a user changes in one cc is stored as its own, come
     const baseline = await stored(f.main);
     await settle(f.a, 'proj-a', aSession.sessionId, 'draft for A');
     const after = await stored(f.main);
-    expect(notOfA(after)).toEqual(baseline);
-    expect(Object.keys(after.local).filter((k) => k.startsWith(A_SCOPE)).length).toBeGreaterThan(4);
-    expect(Object.keys(after.tab).filter((k) => k.startsWith(A_SCOPE))).not.toEqual([]);
+    expect(notOfA(after, aScope)).toEqual(baseline);
+    expect(Object.keys(after.local).filter((k) => k.startsWith(aScope)).length).toBeGreaterThan(4);
+    expect(Object.keys(after.tab).filter((k) => k.startsWith(aScope))).not.toEqual([]);
 
     await page.reload();
     f = await frames(page);
@@ -154,7 +158,7 @@ const tray = (f: Frame): Promise<string[]> => f.evaluate(async () => {
 });
 
 /** Opens both ccs with two sessions each and finishes a turn in all four, none of them on screen. */
-async function allFinish(page: Page, cc: Cc, { a, proxy }: Both, project: string) {
+async function allFinish(page: Page, cc: Cc, { a, aScope, proxy }: Both, project: string) {
   const sids = { main: await twoAtRest(cc, project), a: await twoAtRest(a, project) };
   await page.goto(`${proxy.url}/embed`);
   const f = await frames(page);
@@ -165,7 +169,7 @@ async function allFinish(page: Page, cc: Cc, { a, proxy }: Both, project: string
   for (const id of sids.main) await mcpCall(cc, 'send_prompt', { sessionId: id, text: 'second' });
   for (const id of sids.a) await mcpCall(a, 'send_prompt', { sessionId: id, text: 'second' });
   await expect.poll(() => tray(f.main), 'main\'s pings and summary').toEqual(['cc-summary', ...sids.main.map((id) => `session:${id}`)].sort());
-  await expect.poll(() => tray(f.a), 'A\'s pings and summary').toEqual(['cc-summary', ...sids.a.map((id) => `session:${id}`)].map((t) => A_SCOPE + t).sort());
+  await expect.poll(() => tray(f.a), 'A\'s pings and summary').toEqual(['cc-summary', ...sids.a.map((id) => `session:${id}`)].map((t) => aScope + t).sort());
   return { f, sids };
 }
 
@@ -174,7 +178,7 @@ test('notifications: the pings and the summaries of both ccs are in the tray at 
     const { f, sids } = await allFinish(page, cc, both, 'tray');
     // Read again once both ccs have shown everything: the later summary did not replace the earlier one.
     expect(await tray(f.main)).toContain('cc-summary');
-    expect(await tray(f.a)).toContain(`${A_SCOPE}cc-summary`);
+    expect(await tray(f.a)).toContain(`${both.aScope}cc-summary`);
     expect((await tray(f.main)).length + (await tray(f.a)).length).toBe(2 * (sids.main.length + 1));
   });
 });
@@ -206,7 +210,7 @@ test('notifications: a click in one cc reaches that cc\'s own page and no other 
     const { f, sids } = await allFinish(page, cc, both, 'click');
     // A shows a plugin page of its own; main is the page the user touched last.
     await go(f.a, '#plugin/fake-plugin/');
-    const pluginPath = `${A_PATH}plugins/fake-plugin/`;
+    const pluginPath = `${both.aPath}plugins/fake-plugin/`;
     const pluginPage = () => page.frames().find((x) => URL.canParse(x.url()) && new URL(x.url()).pathname === pluginPath);
     await expect.poll(() => !!pluginPage()).toBe(true);
     await pluginPage()!.waitForLoadState();
@@ -223,8 +227,8 @@ test('notifications: a click in one cc reaches that cc\'s own page and no other 
     const clicks = (frame: Frame) => frame.evaluate(() => (window as unknown as { __clicks: { sessionId?: string }[] }).__clicks.map((m) => m.sessionId));
     const mainUrl = f.main.url();
     const sid = sids.a[0]!;
-    const seen = await clickNotification(context, `${both.proxy.url}${A_PATH}sw.js`, `${A_SCOPE}session:${sid}`);
-    expect(seen.sort(), 'fixture check: A\'s worker sees every page of the address').toEqual(['/', '/embed', A_PATH, pluginPath].sort());
+    const seen = await clickNotification(context, `${both.proxy.url}${both.aPath}sw.js`, `${both.aScope}session:${sid}`);
+    expect(seen.sort(), 'fixture check: A\'s worker sees every page of the address').toEqual(['/', '/embed', both.aPath, pluginPath].sort());
 
     await expect.poll(() => clicks(pages.a)).toEqual([sid]);
     await expect.poll(() => new URL(f.a.url()).hash, 'A shows the session').toBe(`#session=${sid}`);

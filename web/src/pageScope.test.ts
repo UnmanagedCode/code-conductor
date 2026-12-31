@@ -1,6 +1,7 @@
 // shared/pageScope.ts: which cc a stored entry belongs to, and the one-time copy a cc
 // under an existing base path makes of the unscoped entries.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { serverPath } from '@shared/servers';
 
 const HOME = 'http://localhost:3000/';
 const setURL = (url: string) => { (window as any).happyDOM.setURL(url); };
@@ -143,7 +144,7 @@ describe('the one-time copy', () => {
     expect(m.localStore()!.getItem(PIN)).toBe('own');
   });
 
-  it.each(['/', '/servers/x/', '/apps/main/servers/x/', '/servers/x/plugins/p/'])(
+  it.each(['/', '/servers/x/', '/apps/main/servers/x/', '/servers/x/plugins/p/', `${serverPath('s_ab12cd34')}/`])(
     'existing data: a page at %s copies nothing and writes nothing', async (base) => {
       localStorage.setItem(PIN, 'main');
       sessionStorage.setItem('code-conductor:view-params', 'main');

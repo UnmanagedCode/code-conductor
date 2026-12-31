@@ -1,6 +1,6 @@
 import { test, expect } from './harness/fixtures.ts';
 import { bootCc } from './harness/boot.ts';
-import { api, installFakePlugin, spawnSession } from './harness/api.ts';
+import { addServer, installFakePlugin, spawnSession } from './harness/api.ts';
 
 // Another cc forwarded by this one, framed same-origin the way a page of main frames it. Invariant: that cc's UI,
 // its WebSockets and its plugin pages all work under /servers/<id>/, and nothing the frame asks for leaves that path.
@@ -11,11 +11,7 @@ test("another cc runs in a frame under /servers/<id>/: it loads, answers a promp
   try {
     await installFakePlugin(other, 'servers-plugin');
     const { sessionId } = await spawnSession(other, 'servers-demo');
-    const added = await api(cc, 'POST', '/api/servers', { name: 'Other', letters: 'OT', color: 'teal', url: other.url });
-    expect(added.status, JSON.stringify(added.body)).toBe(201);
-    const { id } = added.body.server;
-    await expect.poll(async () => (await api(cc, 'GET', '/api/servers')).body.servers[0].status.state).toBe('ok');
-    const mount = `/servers/${id}`;
+    const { mount } = await addServer(cc, other);
 
     const outside: string[] = [];
     const note = (url: string) => {
