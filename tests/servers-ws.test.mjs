@@ -8,6 +8,7 @@ import { WebSocket } from 'ws';
 import { waitFor } from './helpers.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { bootMain } from './serversRig.mjs';
+import { BAD_ANSWERS, settles, uncaughtDuring } from './badAnswers.mjs';
 
 let main, fake;
 before(async () => { main = await bootMain(); });
@@ -73,6 +74,23 @@ test("a server's refusal is relayed with its status and body but no WWW-Authenti
   fake.login = 'me:pw';
   const r = await attempt(wsUrl(s, '/ws'), { origin: main.baseUrl });
   assert.deepEqual([r.status, r.body, r.headers['www-authenticate']], [401, 'login needed', undefined]);
+});
+
+// Invariant: nothing a server answers an upgrade with can throw out of the relay, or reach the browser as a head no server may write.
+test('an answer to an upgrade that cannot be passed on is a 503, its connection is ended, and the next upgrade opens', async () => {
+  const s = await main.add({ url: fake.url });
+  for (const [name, bytes] of Object.entries(BAD_ANSWERS)) {
+    const uncaught = await uncaughtDuring(async () => {
+      fake.raw = bytes;
+      const r = await settles(attempt(wsUrl(s, '/ws'), { origin: main.baseUrl }), name);
+      assert.deepEqual([r.status, r.headers?.['x-upstream']], [503, undefined], name);
+      await waitFor(() => fake.rawOpen === 0, { label: `${name}: connection ended` });
+      fake.raw = null;
+      await main.inState(s.id, 'ok');
+      (await opened(wsUrl(s, '/ws'), { origin: main.baseUrl })).close();
+    });
+    assert.deepEqual(uncaught, [], name);
+  }
 });
 
 test("an upgrade carries the stored login and only the server's own cookies", async () => {

@@ -93,7 +93,7 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 | Case | Answer |
 |---|---|
 | unknown id | **404** `SERVER_NOT_FOUND` |
-| `unreachable`, or the connection fails | **503** `SERVER_UNREACHABLE` |
+| `unreachable`, the connection fails, or the answer cannot be passed on: not valid HTTP, a status below 200, a 101 to a plain request, or a head Node refuses to write (`answerHead`, `src/httpRelay.ts`) | **503** `SERVER_UNREACHABLE`; the request to the server is destroyed |
 | `outdated` / `not_cc` / `login_refused` / `self` | **502** `SERVER_OUTDATED` / `SERVER_NOT_CC` / `SERVER_LOGIN_REFUSED` / `SERVER_IS_SELF` |
 | the same for an upgrade | a raw 404, or 503 for every state |
 | the server goes down or hangs, its address or login is edited, it is removed | every open request and socket to it is cut: 503 if nothing was sent yet, else the connection is dropped |

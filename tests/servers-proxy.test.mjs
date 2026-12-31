@@ -9,6 +9,7 @@ import { waitFor } from './helpers.mjs';
 import { rawRequest } from './rawRequest.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { bootMain } from './serversRig.mjs';
+import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
 
 let main, fake;
 before(async () => { main = await bootMain(); });
@@ -237,6 +238,36 @@ test("a hung server's open requests are ended while main and a second server kee
     await assert.rejects(streaming, 'a started answer is dropped, not ended');
     assert.equal((await rawRequest(`${other.url}/echo`)).status, 200);
   } finally { await second.close(); }
+});
+
+// Invariant: nothing a server answers can throw out of the relay or leave a request hanging. An answer that cannot be
+// passed on is main's own answer, with main's headers and none of the server's, and the server's connection is ended.
+test("an answer that cannot be passed on is main's own 503, its connection is ended, and main and the server stay usable", async () => {
+  const s = await main.add({ url: fake.url });
+  for (const [name, bytes] of Object.entries({ ...BAD_ANSWERS, 'an unasked 101': UNASKED_101 })) {
+    const uncaught = await uncaughtDuring(async () => {
+      fake.raw = bytes;
+      const r = await settles(rawRequest(`${s.url}/x`), name);
+      assert.deepEqual(errorOf(r), [503, 'SERVER_UNREACHABLE'], name);
+      assert.equal(r.headers['x-upstream'], undefined, `${name}: none of the server's headers`);
+      assert.equal(r.headers['content-security-policy'], "frame-ancestors 'self'", `${name}: main's own policy`);
+      await waitFor(() => fake.rawOpen === 0, { label: `${name}: connection ended` });
+      fake.raw = null;
+      await main.inState(s.id, 'ok');
+      assert.equal((await rawRequest(`${s.url}/echo`)).status, 200, name);
+    });
+    assert.deepEqual(uncaught, [], name);
+  }
+});
+
+test('a Trailer header is dropped, so an answer that declares one without a chunked body is passed on', async () => {
+  const s = await main.add({ url: fake.url });
+  fake.raw = TRAILER['a Trailer on an answer that has no body'];
+  const uncaught = await uncaughtDuring(async () => {
+    const r = await settles(rawRequest(`${s.url}/x`), 'trailer');
+    assert.deepEqual([r.status, r.headers.trailer, r.headers['x-upstream']], [204, undefined, 'leaked']);
+  });
+  assert.deepEqual(uncaught, []);
 });
 
 test('removing a server ends its open requests', async () => {

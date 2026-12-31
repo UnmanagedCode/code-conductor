@@ -35,6 +35,7 @@ function readBody(req) {
 // file answers 404.
 let toolsHits = 0;
 let mcpHits = 0;
+let rawOpen = 0;
 const parked = [];
 
 function sendToolsReport(res, spec) {
@@ -157,6 +158,18 @@ const server = http.createServer(async (req, res) => {
     res.write(body);
     res.write(Buffer.alloc(80, 0x62));
     setTimeout(() => res.end(), 20);
+    return;
+  }
+  if (url.pathname === '/raw') {
+    // Answers with the bytes of ?bytes (latin1) and leaves the connection open.
+    rawOpen++;
+    req.socket.on('close', () => { rawOpen--; });
+    req.socket.write(Buffer.from(url.searchParams.get('bytes'), 'latin1'));
+    return;
+  }
+  if (url.pathname === '/raw-open') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ open: rawOpen }));
     return;
   }
   if (url.pathname === '/request-headers') {

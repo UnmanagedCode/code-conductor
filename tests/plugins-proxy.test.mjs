@@ -8,6 +8,7 @@ import { WebSocket } from 'ws';
 import { bootServer, waitFor, registerLocalProject } from './helpers.mjs';
 import { FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 import { pidAlive } from '../src/plugins/ports.ts';
+import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
 
 // Boot the full server (helpers tmp root) with the fake plugin installed as
 // a project and enabled — every test drives the real /plugins proxy.
@@ -490,6 +491,28 @@ test('an X-CC-Forwarded-Base that is no clean path prefix is ignored', async () 
     for (const bad of ['servers/x', '/', '//evil.example', '/a/../b', '/a/', '/a"b', '/a b', 'https://evil.example']) {
       const r = await fetch(`${boot.baseUrl}/plugins/fake-plugin`, { redirect: 'manual', headers: { 'x-cc-forwarded-base': bad } });
       assert.equal(r.headers.get('location'), `${BASE}/plugins/fake-plugin/`, bad);
+    }
+  } finally { await boot.close(); }
+});
+
+// Invariant: nothing a plugin answers can throw out of the relay or leave a request hanging. An answer that cannot
+// be passed on is cc's own 502, with cc's headers and none of the plugin's, and the plugin's connection is ended.
+test("proxy: a plugin answer that cannot be passed on is cc's own 502, its connection is ended, and cc keeps running", async (t) => {
+  const boot = await setup();
+  try {
+    for (const [name, bytes] of Object.entries({ ...BAD_ANSWERS, ...TRAILER, 'an unasked 101': UNASKED_101 })) {
+      await t.test(name, async () => {
+        const uncaught = await uncaughtDuring(async () => {
+          const r = await settles(rawRequest(`${boot.baseUrl}/plugins/fake-plugin/raw?${new URLSearchParams({ bytes })}`), name);
+          assert.equal(r.status, 502);
+          assert.match(JSON.parse(r.body.toString()).error, /^plugin upstream error: /);
+          assert.equal(r.headers['x-upstream'], undefined, "none of the plugin's headers");
+          assert.equal(r.headers['content-security-policy'], "frame-ancestors 'self'", "cc's own policy");
+          assert.equal(r.headers['x-content-type-options'], 'nosniff');
+          await waitFor(async () => (await (await fetch(`${boot.baseUrl}/plugins/fake-plugin/raw-open`)).json()).open === 0, { label: `${name}: connection ended` });
+        });
+        assert.deepEqual(uncaught, []);
+      });
     }
   } finally { await boot.close(); }
 });

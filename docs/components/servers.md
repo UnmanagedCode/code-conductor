@@ -22,7 +22,7 @@ The contract (REST, states, headers, failures) is [protocol/servers.md](../proto
 
 ## `src/httpRelay.ts`
 
-What this proxy and the plugin proxy share: `relayResponse(up, res, {headersOf, onError})` streams an upstream answer and destroys the client's response when it is cut short; `joinSockets(a, b)` pipes two upgraded sockets and tears both down together.
+What this proxy and the plugin proxy share: `relayResponse(up, res, {headersOf, onError})` streams an upstream answer and destroys the client's response when it is cut short; `answerHead(req, upRes, headersOf)` is the head to answer with and throws for one that cannot be passed on, which the relay reports through `onError` like a failed connection, so nothing an upstream sends throws out of it; `joinSockets(a, b)` pipes two upgraded sockets and tears both down together.
 
 ## `shared/servers.ts`
 

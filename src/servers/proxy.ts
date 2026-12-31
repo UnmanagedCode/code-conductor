@@ -7,11 +7,11 @@
 // stripped already; `handleUpgrade` is dispatched raw from server.on('upgrade'),
 // after main's own Origin check, and sees the full path.
 
-import type http from 'node:http';
+import http from 'node:http';
 import type net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { FORWARDED_BASE_HEADER, requestBase } from '../basePath.ts';
-import { joinSockets, relayResponse } from '../httpRelay.ts';
+import { answerHead, joinSockets, relayResponse } from '../httpRelay.ts';
 import { proxiedHeaders } from '../securityHeaders.ts';
 import { upgradeOriginAllowed } from '../upgradeOrigin.ts';
 import { isServerId, serverPath } from '../../shared/servers.ts';
@@ -124,9 +124,9 @@ function refuse(req: http.IncomingMessage, res: http.ServerResponse, { name, sta
   res.end(JSON.stringify({ error: detail ? `${title}: ${detail}` : title, code }));
 }
 
-function rawHead(status: number, text: string, headers: http.OutgoingHttpHeaders): string {
+function rawHead(status: number, headers: http.OutgoingHttpHeaders): string {
   const lines = Object.entries(headers).flatMap(([name, value]) => (Array.isArray(value) ? value : [value]).map(v => `${name}: ${v}\r\n`));
-  return `HTTP/1.1 ${status} ${text}\r\n${lines.join('')}\r\n`;
+  return `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Unknown'}\r\n${lines.join('')}\r\n`;
 }
 
 // `/<id>`, `/<id>/…` with its query: the id and what is left for the server
@@ -190,17 +190,17 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
   async function handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     // Node leaves an upgraded socket with no listener, and an unheard error is fatal.
     socket.on('error', () => socket.destroy());
-    const fail = (status: number, text: string) => {
+    const fail = (status: number) => {
       if (socket.destroyed) return;
-      socket.end(rawHead(status, text, { connection: 'close' }), () => socket.destroy());
+      socket.end(rawHead(status, { connection: 'close' }), () => socket.destroy());
     };
     const target = splitTarget((req.url ?? '').slice('/servers'.length));
-    if (!target || target.rest === null) return fail(404, 'Not Found');
+    if (!target || target.rest === null) return fail(404);
     const { id, rest, search } = target;
     const admission = await monitor.admit(id);
     if (socket.destroyed) return;
-    if (!admission) return fail(404, 'Not Found');
-    if ('refused' in admission) return fail(503, 'Service Unavailable');
+    if (!admission) return fail(404);
+    if ('refused' in admission) return fail(503);
 
     const { route } = admission;
     const mount: Mount = { id, prefix: prefixOf(req, id), address: new URL(route.address.url) };
@@ -212,20 +212,21 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
     });
     let answered = false;
     const release = route.track(() => {
-      if (answered) socket.destroy(); else fail(503, 'Service Unavailable');
+      if (answered) socket.destroy(); else fail(503);
       up.destroy();
     });
     socket.on('close', () => { release(); up.destroy(); });
-    up.on('error', () => {
+    const noAnswer = () => {
       if (answered) { socket.destroy(); return; }
       if (socket.destroyed || socket.writableEnded) return;
       route.failed();
-      fail(503, 'Service Unavailable');
-    });
+      fail(503);
+    };
+    up.on('error', noAnswer);
     up.on('upgrade', (upRes, upSocket: net.Socket, upHead: Buffer) => {
       answered = true;
       if (socket.destroyed) { upSocket.destroy(); return; }
-      socket.write(rawHead(101, 'Switching Protocols', { ...outwardHeaders(upRes.headers, mount), connection: 'Upgrade', upgrade: upRes.headers.upgrade }));
+      socket.write(rawHead(101, { ...outwardHeaders(upRes.headers, mount), connection: 'Upgrade', upgrade: upRes.headers.upgrade }));
       if (upHead.length) socket.write(upHead);
       if (head.length) upSocket.write(head);
       upSocket.setKeepAlive(true, SERVER_KEEPALIVE_MS);
@@ -233,9 +234,19 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
     });
     // Anything but a 101 is the server's refusal, relayed as it is.
     up.on('response', (upRes) => {
+      let answer: string;
+      try {
+        const { status, headers } = answerHead(req, upRes, () => ({ ...outwardHeaders(upRes.headers, mount), connection: 'close' }));
+        answer = rawHead(status, headers);
+      } catch {
+        upRes.on('error', () => { /* destroyed below */ });
+        up.destroy();
+        noAnswer();
+        return;
+      }
       answered = true;
       upRes.on('error', () => socket.destroy());
-      socket.write(rawHead(upRes.statusCode ?? 502, upRes.statusMessage || 'Refused', { ...outwardHeaders(upRes.headers, mount), connection: 'close' }));
+      socket.write(answer);
       upRes.pipe(socket);
     });
     up.end();

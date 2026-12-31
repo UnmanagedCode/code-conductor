@@ -22,6 +22,10 @@ export async function startFakeOtherCc({ port = 0 } = {}) {
     login: null,
     /** Accept and never answer. */
     hang: false,
+    /** Answers every request but the checks', and every upgrade, with these bytes (latin1) and leaves the connection open. */
+    raw: null,
+    /** Connections answered with `raw` that are still open. */
+    rawOpen: 0,
     requests: [],
     upgrades: [],
     connections: 0,
@@ -31,6 +35,14 @@ export async function startFakeOtherCc({ port = 0 } = {}) {
   const bootId = randomUUID();
   const sockets = new Set();
   const json = (res, body, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+  const answerRaw = (socket) => {
+    fake.rawOpen++;
+    socket.on('close', () => { fake.rawOpen--; });
+    // An upgraded socket has no reader, and an unread one never notices that the other side closed.
+    socket.on('end', () => socket.destroy());
+    socket.resume();
+    socket.write(Buffer.from(fake.raw, 'latin1'));
+  };
   const loggedIn = (req) => !fake.login || req.headers.authorization === `Basic ${Buffer.from(fake.login).toString('base64')}`;
 
   const server = http.createServer((req, res) => {
@@ -50,6 +62,8 @@ export async function startFakeOtherCc({ port = 0 } = {}) {
     } else if (url.pathname.endsWith('/api/instances')) {
       if (typeof fake.instances === 'function') fake.instances(req, res);
       else json(res, fake.instances);
+    } else if (fake.raw !== null) {
+      answerRaw(req.socket);
     } else if (route === '/echo') {
       json(res, { method: req.method, url: req.url, headers: req.headers });
     } else if (route === '/stream') {
@@ -81,6 +95,7 @@ export async function startFakeOtherCc({ port = 0 } = {}) {
     fake.upgrades.push({ url: req.url, headers: req.headers });
     const refuse = (status, body, headers = '') => socket.end(`HTTP/1.1 ${status}\r\n${headers}content-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`);
     if (fake.hang) return;
+    if (fake.raw !== null) { answerRaw(socket); return; }
     if (!loggedIn(req)) return refuse('401 Unauthorized', 'login needed', 'www-authenticate: Basic realm="front"\r\n');
     // What a cc does with every upgrade, and then with /api/terminal's.
     if (!upgradeOriginAllowed(req.headers)) return refuse('403 Forbidden', 'origin');
