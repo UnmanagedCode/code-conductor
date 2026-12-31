@@ -2,6 +2,7 @@
 // one localStorage and sessionStorage, so every key carries the cc it belongs to:
 // the app's base path (appUrl('/')). docs/components/browser-state.md.
 import { appUrl } from './appUrl.ts';
+import { isServerId, serverPath } from './servers.ts';
 
 /** The keys every cc on one address shares. */
 export const SHARED_KEYS = ['code-conductor:theme'] as const;
@@ -26,10 +27,12 @@ export type SharedStorage = {
   removeItem(key: SharedKey): void;
 };
 
+const SCOPE = 'cc@';
+
 // Read on each call: node tests share one module graph across several fake pages.
 const scopePrefix = (): string => {
   const base = appUrl('/');
-  return base === '/' ? '' : `cc@${base}:`;
+  return base === '/' ? '' : `${SCOPE}${base}:`;
 };
 
 /** `name` as this cc stores it: unchanged at the root, prefixed with the base path elsewhere. */
@@ -78,6 +81,20 @@ export function sharedStore(): SharedStorage | null {
     setItem: (key, value) => { s.setItem(key, value); },
     removeItem: (key) => { s.removeItem(key); },
   };
+}
+
+/**
+ * Deletes everything this browser stored for server `id` of this cc, the ccs that one
+ * forwards to included. Only for a removal the user confirmed: the entries hold unsent text.
+ */
+export function forgetServer(id: string): void {
+  if (!isServerId(id)) throw new Error(`forgetServer: not a server id: ${JSON.stringify(id)}`);
+  const prefix = `${SCOPE}${appUrl(`${serverPath(id)}/`)}`;
+  for (const kind of ['localStorage', 'sessionStorage'] as const) {
+    const s = browserStorage(kind);
+    if (!s) continue;
+    for (const k of allKeys(s)) if (k.startsWith(prefix)) s.removeItem(k);
+  }
 }
 
 const isUnscopedName = (k: string) =>

@@ -4,10 +4,8 @@
 import type http from 'node:http';
 import { BOOT_ID } from '../bootId.ts';
 import { isRecord } from '../../shared/basics.ts';
-import { deriveConductors } from '../../shared/conductors.ts';
 import type { InstanceFields } from '../../shared/conductors.ts';
-import { stripCounts } from '../../shared/needsYou.ts';
-import { ALL_SCOPE } from '../../shared/topics.ts';
+import { waitingCount } from '../../shared/needsYou.ts';
 import type { ServerState, ServerStatus } from '../../shared/wireRows.ts';
 import { isServerTimeout, openServerRequest, serverErrorDetail, serverTimeout } from './outbound.ts';
 import { SERVER_TIMING, type ServerTiming } from './timing.ts';
@@ -86,8 +84,7 @@ export async function readWaiting(address: ServerAddress, opts: ReadOptions = {}
   try {
     const rows = parseJson((await read(address, '/api/instances', opts)).body);
     if (!Array.isArray(rows) || !rows.every(r => isRecord(r) && typeof r.status === 'string' && typeof r.project === 'string')) return null;
-    const instances = rows as InstanceFields[];
-    return stripCounts({ conductors: deriveConductors({ instances }).live, instances })[ALL_SCOPE].waiting;
+    return waitingCount(rows as InstanceFields[]);
   } catch { return null; }
 }
 
