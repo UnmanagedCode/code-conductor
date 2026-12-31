@@ -212,8 +212,8 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   // (a cross-origin browser upgrade gets a 403 before any handler or plugin
   // child sees it), then the wsHub keeps /ws, /api/terminal opens a host
   // terminal for a plugin backend (src/hostTerminal.ts, which refuses ANY
-  // Origin), plugin WebSockets pipe through the reverse proxy, anything else is
-  // refused. (With noServer the ws lib never touches `server`, so no error
+  // Origin), plugin and other ccs' WebSockets pipe through their reverse
+  // proxies, anything else is refused. (With noServer the ws lib never touches `server`, so no error
   // forwarding to guard against.)
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: WS_DEFLATE });
   const admitOrigin = createUpgradeOriginGuard();
@@ -232,6 +232,8 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
       terminalEndpoint.handleUpgrade(req, socket, head);
     } else if (pathname !== null && pathname.startsWith('/plugins/')) {
       pluginProxy.handleUpgrade(req, socket, head);
+    } else if (pathname !== null && pathname.startsWith('/servers/')) {
+      serverProxy.handleUpgrade(req, socket, head);
     } else {
       socket.destroy();
     }

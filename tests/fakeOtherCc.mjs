@@ -98,6 +98,8 @@ export async function startFakeOtherCc({ port = 0 } = {}) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   fake.port = server.address().port;
   fake.url = `http://127.0.0.1:${fake.port}`;
+  /** Its open WebSockets. */
+  fake.wsClients = () => [...wss.clients].filter((c) => c.readyState === c.OPEN).length;
   /** Every request but the checks'. */
   fake.forwarded = () => fake.requests.filter((r) => !/\/api\/(health|instances)$/.test(r.url));
   /** Drops every connection and stops listening; `startFakeOtherCc({port})` brings it back. */
