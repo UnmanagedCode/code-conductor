@@ -6,6 +6,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
 import { api, installFakePlugin } from './harness/api.ts';
+import { SERVER_NAME_MAX } from '../../shared/servers.ts';
 import { SESSION_WIDTH_DEFAULT, SESSION_WIDTH_MIN } from '../src/app/sessionWidthScale.ts';
 
 // Underscores and dots, not hyphens: CSS breaks a word at a hyphen, so only this form is unbreakable.
@@ -54,6 +55,8 @@ test.beforeAll(async ({ cc }) => {
   await installFakePlugin(cc, 'layout-plugin');
   // An ordinary user-added system (a realistic, longish label and a worktrees dir), beside the built-in one.
   await ok('/api/settings/systems', { id: 'prod-box', label: 'Production build box (eu-west)', worktreesDir: `/srv/worktrees/${LONG}` });
+  // A server nothing answers at, with a stored login.
+  await ok('/api/servers', { name: LONG.slice(0, SERVER_NAME_MAX), letters: 'WW', color: 'teal', url: `http://127.0.0.1:9/${LONG}/${LONG}`, login: { user: 'layout', password: 'layout' } });
 });
 
 // Rows the server cannot be made to hold in a scratch cc are served page-locally, worst-case: an archived group, an installed plugin that carries every optional line, and library entries.

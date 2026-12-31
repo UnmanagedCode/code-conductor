@@ -81,7 +81,7 @@ it('on a wide screen the bar stands beside the page, so the button is plain and 
 describe('on a server page', () => {
   const BAR = {
     selected: A, mainWaiting: 1,
-    servers: [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: 1 }, { id: B, name: 'Pi', letters: 'Pi', color: 'rose', state: 'ok', waiting: 2 }],
+    servers: [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: 1 }, { id: B, name: 'Pi', letters: 'Pi', color: 'pink', state: 'ok', waiting: 2 }],
   };
   const view = (bar: unknown) => ({ cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar });
 

@@ -107,7 +107,7 @@ describe('when a frame exists', () => {
     setServers(row(A));
     open(A);
     const el = frameOf(A);
-    setServers(row(A, { name: 'Renamed', color: 'rose' }));
+    setServers(row(A, { name: 'Renamed', color: 'pink' }));
     expect(frameOf(A)).toBe(el);
     expect(screen.getByTitle('Renamed')).toBe(el);
     expect(pane()).toBeNull();

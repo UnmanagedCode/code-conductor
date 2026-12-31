@@ -142,6 +142,13 @@ describe('editing', () => {
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Lab two');
   });
 
+  it('Edit moves to the form, which is below the list; adding takes no focus by itself', async () => {
+    mount([lab]);
+    expect(document.activeElement).toBe(document.body);
+    await press('Edit Lab');
+    expect(document.activeElement).toBe(screen.getByRole('form', { name: 'Edit server' }));
+  });
+
   it('Cancel drops the edit and brings the empty form back', async () => {
     mount([lab]);
     await press('Edit Lab');

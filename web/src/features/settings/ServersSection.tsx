@@ -113,10 +113,13 @@ function ServerFormCard() {
   const servers = useStore(serversStore, (s) => s.servers);
   const suggested = React.useMemo(() => firstUnusedColor(servers.map((s) => s.color)), [servers]);
   const verb = editing ? 'save' : 'add';
+  const ref = React.useRef<HTMLFormElement>(null);
+  // The form is below the list: an edit brings it into view. The caller remounts it for another server.
+  React.useEffect(() => { if (serversDraftStore.get().editing) ref.current?.focus(); }, []);
   return (
     <SettingsCard title={editing ? `Edit ${editing.name}` : 'Add a server'}>
       {/* noValidate: the server's refusal says what an address needs; the browser's own check would stop before it. */}
-      <form noValidate aria-label={editing ? 'Edit server' : 'Add server'} onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
+      <form ref={ref} tabIndex={-1} className="scroll-mt-16 outline-none" noValidate aria-label={editing ? 'Edit server' : 'Add server'} onSubmit={(e) => { e.preventDefault(); void submit(false); }}>
         <fieldset disabled={busy} className="grid min-w-0 gap-3 @xl:grid-cols-2">
           <Field label="Name" htmlFor="sv-name">
             <Input id="sv-name" value={form.name} maxLength={SERVER_NAME_MAX} onChange={(e) => editServerForm({ name: e.target.value })} placeholder="e.g. Workstation" autoComplete="off" />
