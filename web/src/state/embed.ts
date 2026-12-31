@@ -2,7 +2,7 @@
 // carries, and the link kinds its host opens. DOM-free reads only: framing is decided by the caller
 // (app/hostChannel.ts readPageEmbed).
 import { useSyncExternalStore } from 'react';
-import { focusState, subscribeFocus } from '@shared/focus';
+import { focusState, pageFocus, subscribeFocus } from '@shared/focus';
 import { LINK_KINDS, type LinkKind } from '@shared/linkKinds';
 import { parseProjectsScope, projectInScope, type ProjectsScope } from '@shared/projectsScope';
 import type { Project } from '@/state/types';
@@ -86,13 +86,16 @@ export function sidebarPage(): SidebarOptions | null {
 /** Whether a `location.search` selects the server page. */
 export const parseServerView = (search: string): boolean => new URLSearchParams(search).get(EMBED_VIEW_PARAM) === SERVER_VIEW;
 
-/** Whether this page is a server page: framed, `?view=server`, and no focus in effect (a focus wins). */
+/**
+ * Whether this page is a server page: framed, `?view=server`, and no `?focus=` (which wins). Fixed at boot, as its host
+ * wires itself to it once: a focus its own server names later changes what it shows, not what it is.
+ */
 export function serverPage(): boolean {
   const { framed, server } = embedStore.get();
-  return framed && server && focusState() === null;
+  return framed && server && pageFocus() === null;
 }
 
-/** Whether this page may show other ccs beside itself: an ordinary page, so neither embed page nor a focus. */
+/** Whether this page may show other ccs beside itself: an ordinary page, so neither embed page nor a focus. A focus its server names ends it after boot. */
 export const hostPage = (): boolean => sidebarPage() === null && !serverPage() && focusState() === null;
 
 /** Whether the sidebar page offers `lens`; every lens is allowed elsewhere. */

@@ -3,6 +3,7 @@
 import { MenuIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { serverPage } from '@/state/embed';
+import { useSidebarless } from '@/state/focus';
 import { openSidebar } from '@/app/ui';
 import { postToHost } from '@/app/hostChannel';
 import { MAIN } from '@/app/serverMessages';
@@ -34,9 +35,11 @@ export function MenuBar({ className }: { className?: string }) {
   );
 }
 
-/** Opens the phone menu. With a bar in it, it also counts what waits across every cc. */
+/** Opens the phone menu; nothing on a page without one: a focused page, unless the bar stands in it. With a bar in it, it also counts what waits across every cc. */
 export function MenuButton({ className }: { className?: string }) {
   const bar = useMenuBar();
+  const sidebarless = useSidebarless();
+  if (sidebarless && !bar) return null;
   const waiting = bar ? barWaiting(bar) : 0;
   return (
     <Button variant="ghost" size="icon-sm" className={cn(waiting > 0 && 'relative', className)} aria-label={waiting > 0 ? `Open sidebar, ${waiting} waiting on you` : 'Open sidebar'} onClick={openSidebar}>

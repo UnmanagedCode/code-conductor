@@ -4,16 +4,21 @@ Showing other ccs in one page. What the user sees: [features/servers.md](../feat
 
 ## Page kinds
 
-`web/src/state/embed.ts` decides them; a page is exactly one.
+`web/src/state/embed.ts` decides them; a page is at most one.
 
 | Page | Test | Servers |
 |---|---|---|
 | host | `hostPage()` | frames them, shows the bar, writes browser history for all |
-| server | `serverPage()`: framed, `view=server`, no focus | is framed; draws the host's bar in its phone menu |
+| server | `serverPage()`: framed, `view=server`, no `?focus=` in its URL | is framed; draws the host's bar in its phone menu |
 | sidebar | `sidebarPage()` | none; reads no list |
-| focus | a focus is in effect | no bar and no frames; reads the list for its name in notifications |
+| focus | a focus is in effect, and it is no server page | no bar and no frames; reads the list for its name in notifications |
 
 Main is the host page itself, not a frame.
+
+A cc that holds one session names its focus after boot (`GET /api/health`):
+
+- **A server page** stays one, because the host wired itself to it. Only what it shows changes: no list, and on a phone a menu that holds the bar alone (`MenuButton`, `MenuDrawer` in `web/src/App.tsx`).
+- **A host page** stops being one. Its wiring stays and asks `hostPage()`: the server shown gives way to Main, every frame closes (`reconcile`), and `selectServer` / `openServerAt` do nothing. Gate any new way to show a server the same way.
 
 ## Modules
 
@@ -27,7 +32,7 @@ Main is the host page itself, not a frame.
 | `web/src/features/servers/places.ts` | `selectedStore`, each cc's held place, the host's history writes |
 | `web/src/features/servers/frames.ts` | `framesStore`, which page is ready, `paneOf`, the host's side of the messages |
 | `web/src/features/servers/serverPage.ts` | the server page's side: its place backend and `serverView` |
-| `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu |
+| `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu. It carries everything the bar draws, Main's `canManage` included: a server page draws it, so `ServerBar` never asks the page it is in |
 | `web/src/features/servers/actions.ts` | `selectFromMenu`, `manageServers`, `editServer`, `removeServer` |
 | `web/src/features/servers/index.ts` | `startServers`: wiring per page kind, notification clicks |
 | `ServerFrames.tsx`, `ServerPane.tsx`, `ServerBar.tsx`, `ServerTile.tsx`, `WaitingBadge.tsx`, `MenuBar.tsx` (`ServerColumn`, `MenuBar`, `MenuButton`), same directory | rendering |
@@ -75,7 +80,8 @@ Main is the host page itself, not a frame.
 | `web/src/features/servers/store.test.tsx` | list answers in order, removal |
 | `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, names and clicks |
 | `web/src/features/settings/servers.test.tsx` | the section and its form |
-| `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser |
+| `web/src/appFocus.test.tsx` | the phone menu of a server that holds one session |
+| `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser; a focus learned after boot, in a server and in Main |
 | `web/e2e/server-states.spec.ts`, `server-settings.spec.ts`, `server-attention.spec.ts` | each state, the section, notifications and unread |
 
 Fixtures: [frontend-testing.md](../frontend-testing.md).

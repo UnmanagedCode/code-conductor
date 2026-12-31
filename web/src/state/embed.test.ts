@@ -159,13 +159,17 @@ describe('the kinds of page', () => {
   const kind = () => [serverPage(), sidebarPage() !== null, hostPage()];
   const become = (search: string, framed: boolean) => setPageEmbed(parseEmbedOptions(search), framed, [], parseServerView(search));
 
-  // Pins: a page is at most one of server, sidebar and host page; a focus page is none.
-  it('is a server page only when framed with ?view=server and without a focus', () => {
+  // Pins: a page is at most one of server, sidebar and host page; a `?focus=` page is none. A server page is one for its
+  // whole life: the focus its cc names later changes what it shows, never what it is.
+  it('is a server page only when framed with ?view=server and no focus in its URL, and stays one when its server names a focus', () => {
     become('?view=server', true);
     expect(kind()).toEqual([true, false, false]);
     setFocus({ sessionId: 's1' });
-    expect(kind(), 'a focus wins').toEqual([false, false, false]);
+    expect(kind(), 'the server\'s focus').toEqual([true, false, false]);
     setFocus(null);
+    setPageFocus({ sessionId: 's1' });
+    expect(kind(), 'the URL\'s focus wins').toEqual([false, false, false]);
+    setPageFocus(null);
     become('?view=server', false);
     expect(kind(), 'unframed: the ordinary UI').toEqual([false, false, true]);
   });

@@ -3,6 +3,7 @@
 import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from '@testing-library/react';
+import { setFocus } from '@shared/focus';
 import { routeFetch } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { frameAs, unframe } from '@/test/embedHost';
@@ -48,6 +49,14 @@ describe('on the page that shows the ccs', () => {
     expect(selectedStore.get().id).toBeNull();
   });
 
+  it('focused later: once this cc turns out to hold one session, a click passed on for a server shows none', async () => {
+    setServers(row(A));
+    act(() => setFocus({ sessionId: 'root-1' }));
+    await click({ server: A, sessionId: 's9' });
+    await click({ server: A });
+    expect([selectedStore.get().id, location.hash]).toEqual([null, '']);
+  });
+
   it('a click passed on for a server shows that server at the session, and one not on the list changes nothing', async () => {
     setServers(row(A));
     await click({ server: 's_00000000', sessionId: 's9' });
@@ -57,9 +66,10 @@ describe('on the page that shows the ccs', () => {
   });
 });
 
-it('on a server page a click asks the host to show it, and its own list never names it', async () => {
+it.each([['', null], [', also once its cc named a focus', { sessionId: 'root-1' }]])('on a server page a click asks the host to show it, and its own list never names it%s', async (_name, focus) => {
   const host = frameAs('?view=server');
   stops = [startServerPage(), startServers()];
+  act(() => setFocus(focus));
   setServers(row(A));
   expect(ccPageStore.get().name).toBeNull();
   await click({ instanceId: 'i1' });

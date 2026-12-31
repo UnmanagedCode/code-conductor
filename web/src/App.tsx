@@ -93,12 +93,14 @@ export function App() {
   );
 }
 
-/** The phone menu's drawer: this cc's list, beside the bar of ccs where the menu holds one. */
+/** The phone menu's drawer: this cc's list, beside the bar of ccs where the menu holds one. Without a sidebar there is no list, and no drawer unless it holds the bar. */
 function MenuDrawer() {
   const open = useStore(uiStore, (s) => s.sidebarOpen);
   const instant = useStore(uiStore, (s) => s.sidebarInstant);
   const withBar = useMenuBar() !== null;
-  const list = (
+  const sidebarless = useSidebarless();
+  if (sidebarless && !withBar) return null;
+  const list = sidebarless ? <p className="px-4 pt-14 text-sm text-muted-foreground">This cc shows one session, so it has no list.</p> : (
     <ErrorBoundary fallback={sidebarFallback()}>
       <AppSidebar mobile />
     </ErrorBoundary>
@@ -127,15 +129,13 @@ function OwnPage() {
     <div className={cn('flex min-w-0 flex-1', hidden && HIDDEN_PAGE)} inert={hidden} data-own-page>
       {/* Focus mode (a headless run, a `--replay`, or a `?focus=<sid>` page): one session, no sidebar to pick another. */}
       {!sidebarless && (
-        <>
-          <div className="hidden shrink-0 md:flex">
-            <ErrorBoundary fallback={sidebarFallback('w-72 flex-none border-r border-sidebar-border bg-sidebar')}>
-              <AppSidebar />
-            </ErrorBoundary>
-          </div>
-          <MenuDrawer />
-        </>
+        <div className="hidden shrink-0 md:flex">
+          <ErrorBoundary fallback={sidebarFallback('w-72 flex-none border-r border-sidebar-border bg-sidebar')}>
+            <AppSidebar />
+          </ErrorBoundary>
+        </div>
       )}
+      <MenuDrawer />
       <div className="flex min-w-0 flex-1 flex-col">
         <ResumeBanner />
         <div className="flex min-h-0 min-w-0 flex-1">

@@ -1,12 +1,14 @@
 // The server pages this page frames: which exist, which answered, and the messages
 // to and from them (app/serverMessages.ts, docs/embedding.md → Server page).
 import { appUrl } from '@shared/appUrl';
+import { subscribeFocus } from '@shared/focus';
 import { samePlaceState, type PlaceState } from '@shared/place';
 import { serverPath } from '@shared/servers';
+import { subscribeViewOnly } from '@shared/viewOnly';
 import type { ServerRow, ServerState } from '@shared/wireRows';
 import { appStore } from '@/state/app';
 import { createStore } from '@/state/createStore';
-import { EMBED_VIEW_PARAM, SERVER_VIEW } from '@/state/embed';
+import { EMBED_VIEW_PARAM, hostPage, SERVER_VIEW } from '@/state/embed';
 import { parseServerPageMessage, placeFields, placeState, type ServerPageMessage, type ServerPlaceMessage, type ServerViewMessage } from '@/app/serverMessages';
 import { WIDE_QUERY } from '@/lib/useMediaQuery';
 import { hostBar } from './bar';
@@ -54,14 +56,14 @@ const selectedServer = (): ServerRow | null => {
   return serversStore.get().servers.find((s) => s.id === id) ?? null;
 };
 
-/** Closes the frames of servers that left the list or changed address, and opens the selected server's once it is up. */
+/** Closes the frames of servers that left the list or changed address, and opens the selected server's once it is up. A page that may show no server has none. */
 function reconcile(): void {
-  const { servers } = serversStore.get();
+  const servers = hostPage() ? serversStore.get().servers : [];
   const { frames, ready } = framesStore.get();
   const listed = new Set(servers.map(keyOf));
   const kept = frames.filter((f) => listed.has(f.key));
   for (const f of frames) if (!listed.has(f.key)) live.delete(f.key);
-  const s = selectedServer();
+  const s = servers.find(({ id }) => id === selectedStore.get().id);
   if (s?.status.state === 'ok' && !kept.some((f) => f.key === keyOf(s))) {
     const { hash } = placeOf(s.id);
     live.set(keyOf(s), { el: null, readyDocument: null, known: { hash, state: null }, view: null });
@@ -176,6 +178,7 @@ export function startServerFrames(actions: FrameActions): () => void {
   }, { signal: ac.signal });
   window.matchMedia(WIDE_QUERY).addEventListener('change', publish, { signal: ac.signal });
   for (const s of [serversStore, framesStore, placesSignal, appStore]) ac.signal.addEventListener('abort', s.subscribe(publish));
+  for (const subscribe of [subscribeFocus, subscribeViewOnly]) ac.signal.addEventListener('abort', subscribe(publish));
   publish();
   return () => {
     ac.abort();

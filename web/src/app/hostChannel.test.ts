@@ -286,7 +286,7 @@ describe('projectsScope host message', () => {
 describe('a server page (?view=server)', () => {
   const ID = 's_aaaaaaaa';
   const icon = { id: ID, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: 2 };
-  const view = { cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar: { selected: ID, mainWaiting: 0, servers: [icon] } };
+  const view = { cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar: { selected: ID, canManage: true, mainWaiting: 0, servers: [icon] } };
   const placeMsg = { cc: 1, type: 'serverPlace', hash: '#session=s1', view: true, from: 'plugin' };
   /** Every message the page acted on, whatever its type. */
   function hear(search: string) {
@@ -358,6 +358,7 @@ describe('a server page (?view=server)', () => {
     ['a missing menu', { ...view, menu: undefined }, {}],
     ['a missing bar', { ...view, bar: undefined }, {}],
     ['a bar whose selection is no server', { ...view, bar: { ...view.bar, selected: 'x' } }, {}],
+    ['a bar that does not say whether servers can be managed', { ...view, bar: { ...view.bar, canManage: undefined } }, {}],
     ['a bar with a negative count', { ...view, bar: { ...view.bar, mainWaiting: -1 } }, {}],
     ['one icon with an unknown state', { ...view, bar: { ...view.bar, servers: [icon, { ...icon, state: 'constructor' }] } }, {}],
     ['one icon with a malformed id', { ...view, bar: { ...view.bar, servers: [{ ...icon, id: '../x' }] } }, {}],

@@ -3,6 +3,8 @@
 import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import { setFocus } from '@shared/focus';
+import { setUiMode } from '@shared/viewOnly';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { appStore } from '@/state/app';
@@ -43,6 +45,8 @@ afterEach(() => {
   stops = [];
   serversStore.set({ servers: [], loaded: false });
   appStore.set({ instances: [] });
+  setFocus(null);
+  setUiMode('full');
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
   sessionStorage.clear();
@@ -60,6 +64,18 @@ describe('when a frame exists', () => {
     pick(null);
     expect(frameOf(A)).toBe(el);
     expect([reachable(A), reachable(B)]).toEqual([false, false]);
+  });
+
+  it('a focus this cc learns after boot closes every server\'s page, and none opens again', () => {
+    mount();
+    setServers(row(A), row(B));
+    open(A);
+    open(B);
+    act(() => setFocus({ sessionId: 'root-1' }));
+    expect([frameOf(A), frameOf(B), selectedStore.get().id]).toEqual([null, null, null]);
+    pick(A);
+    act(() => openServerAt(B, '#session=b1'));
+    expect([frameOf(A), frameOf(B), selectedStore.get().id]).toEqual([null, null, null]);
   });
 
   it('a server that is not up has no frame until it is', () => {
@@ -217,10 +233,20 @@ describe('what a page is told', () => {
     setServers(row(A, { waiting: 2, name: 'Workstation' }));
     const page = open(A);
     expect(last(page.of('serverView')).bar).toEqual({
-      selected: A, mainWaiting: 0, servers: [{ id: A, name: 'Workstation', letters: 'aa', color: 'teal', state: 'ok', waiting: 2 }],
+      selected: A, canManage: true, mainWaiting: 0, servers: [{ id: A, name: 'Workstation', letters: 'aa', color: 'teal', state: 'ok', waiting: 2 }],
     });
     act(() => media.set({ width: 1280 }));
     expect(last(page.of('serverView')).bar).toBeNull();
+  });
+
+  it('bar: it says whether this cc can manage servers, and says so again when its mode is learned', () => {
+    media.set({ width: 390 });
+    mount();
+    setServers(row(A));
+    const page = open(A);
+    expect(last(page.of('serverView')).bar.canManage).toBe(true);
+    act(() => setUiMode('view'));
+    expect(last(page.of('serverView')).bar.canManage).toBe(false);
   });
 
   it('bar: no address and no login leaves this page', () => {

@@ -9,8 +9,8 @@ import type { ServerState } from '@shared/wireRows';
 export const MAIN = 'main';
 
 export interface ServerIcon { id: string; name: string; letters: string; color: string; state: ServerState; waiting: number | null }
-/** Everything the server bar draws. `selected` is MAIN or a server id. */
-export interface ServerBarModel { selected: string; mainWaiting: number; servers: ServerIcon[] }
+/** Everything the server bar draws. `selected` is MAIN or a server id; `canManage`: the host's own cc has a Settings to manage its servers in. */
+export interface ServerBarModel { selected: string; canManage: boolean; mainWaiting: number; servers: ServerIcon[] }
 
 /** A page's place as a message carries it: the hash and what its history entry remembers. */
 export interface PlaceFields { hash: string; view: boolean; from: string | null }
@@ -59,10 +59,10 @@ function parseIcon(v: unknown): ServerIcon | null {
 }
 
 function parseBar(v: unknown): ServerBarModel | null {
-  if (!isRecord(v) || !Array.isArray(v.servers) || !isCount(v.mainWaiting)) return null;
+  if (!isRecord(v) || !Array.isArray(v.servers) || !isBool(v.canManage) || !isCount(v.mainWaiting)) return null;
   const servers = v.servers.map(parseIcon);
   if (servers.some((s) => s === null) || !(v.selected === MAIN || isServerId(v.selected))) return null;
-  return { selected: v.selected, mainWaiting: v.mainWaiting, servers: servers as ServerIcon[] };
+  return { selected: v.selected, canManage: v.canManage, mainWaiting: v.mainWaiting, servers: servers as ServerIcon[] };
 }
 
 export function parseServerViewMessage(d: Fields): ServerViewMessage | null {

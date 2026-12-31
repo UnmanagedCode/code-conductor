@@ -12,7 +12,6 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useStore } from '@/state/createStore';
 import { useRoute, useViewOrigin } from '@/state/route';
-import { useFocusMode } from '@/state/focus';
 import { closeSidebarOnMobile } from '@/app/ui';
 import { MenuButton } from '@/features/servers/MenuBar';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
@@ -58,7 +57,6 @@ export function PluginView() {
   const dock = useStore(dockStore, (s) => s);
   const collapsed = useStore(dockCollapsedStore, (s) => s.collapsed);
   const desktop = useMediaQuery(WIDE_QUERY);
-  const focus = useFocusMode();
   const available = useAvailableWidth(columnRef);
 
   // Before the first measurement the window bounds the handle (the layout still treats null as fitting).
@@ -184,7 +182,7 @@ export function PluginView() {
               <TooltipContent side="bottom">{t.label}</TooltipContent>
             </Tooltip>
           )}
-          {!desktop && !focus && <MenuButton />}
+          {!desktop && <MenuButton />}
           <div data-plugin-title className="flex min-w-0 flex-1">
             <AppSwitcher slot="pane" title={title} className="hover:bg-accent" fallback={<h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>} />
           </div>

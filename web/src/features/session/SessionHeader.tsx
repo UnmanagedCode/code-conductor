@@ -33,7 +33,6 @@ import { isBackToOwnerKey, openOwner, useWorkerOwner, type WorkerOwner } from '.
 import { cn } from '@/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { useSessionViewOnly, useViewOnly } from '@/state/viewOnly';
-import { useFocusMode } from '@/state/focus';
 import { MenuButton } from '@/features/servers/MenuBar';
 import { SessionTitleSwitcher } from '@/features/views/AppSwitcher';
 
@@ -196,7 +195,6 @@ export function SessionHeader({ inst }: { inst: Instance }) {
   const viewOnly = useViewOnly();
   // Only the crashed/exited Resume is this session's own control (live under `--ui interact` for the interactive session).
   const sessionViewOnly = useSessionViewOnly(inst.sessionId);
-  const focus = useFocusMode();
   const projectName = projectLabel(inst.project);
   const worktree = inst.worktree?.worktreeName ? inst.worktree : null;
   const canMenu = ['idle', 'turn', 'spawning'].includes(inst.status);
@@ -266,7 +264,7 @@ export function SessionHeader({ inst }: { inst: Instance }) {
 
   return (
     <header ref={headerRef} className="touch-pan-x touch-pinch-zoom sticky top-[env(safe-area-inset-top,0px)] z-10 flex min-h-(--header-height) shrink-0 items-center gap-2 border-b bg-background/85 px-3 py-2 backdrop-blur md:px-5" data-session-header>
-      {!focus && <MenuButton className="md:hidden" />}
+      <MenuButton className="md:hidden" />
 
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Dot status={inst.displayStatus ?? inst.status} awaitingWake={inst.awaitingWake} waitingOnJob={inst.waitingOnJob} onRun={ownsRun(inst)}

@@ -56,7 +56,6 @@ export function SessionView() {
   const inst = useStore(appStore, activeInstance);
   // The Composer is this session's own control: live on the interactive session under `--ui interact`.
   const viewOnly = useSessionViewOnly(inst?.sessionId ?? null);
-  const focus = useFocusMode();
   const column = useSessionColumn();
   const composerRef = React.useRef<ComposerHandle>(null);
 
@@ -72,7 +71,7 @@ export function SessionView() {
     return (
       <main className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-(--header-height) shrink-0 items-center px-3 md:hidden">
-          {!focus && <MenuButton />}
+          <MenuButton />
         </div>
         <EmptyState />
       </main>

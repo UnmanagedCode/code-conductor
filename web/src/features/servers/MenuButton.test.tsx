@@ -3,6 +3,7 @@ import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { setUiMode } from '@shared/viewOnly';
 import { frameAs, unframe } from '@/test/embedHost';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
 import { appStore } from '@/state/app';
@@ -23,6 +24,7 @@ beforeEach(() => { sessionStorage.clear(); history.replaceState(null, '', '/'); 
 afterEach(() => {
   act(() => stop()); stop = () => {};
   unframe();
+  setUiMode('full');
   serversStore.set({ servers: [], loaded: false });
   appStore.set({ instances: [] });
   uiStore.set({ sidebarOpen: false, sidebarInstant: false });
@@ -80,7 +82,7 @@ it('on a wide screen the bar stands beside the page, so the button is plain and 
 
 describe('on a server page', () => {
   const BAR = {
-    selected: A, mainWaiting: 1,
+    selected: A, canManage: true, mainWaiting: 1,
     servers: [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: 1 }, { id: B, name: 'Pi', letters: 'Pi', color: 'pink', state: 'ok', waiting: 2 }],
   };
   const view = (bar: unknown) => ({ cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar });
@@ -96,6 +98,16 @@ describe('on a server page', () => {
     expect(button().getAttribute('aria-label')).toBe('Open sidebar, 4 waiting on you');
     expect(screen.queryByRole('button', { name: /Mine/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Lab, 1 waiting' }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it.each([['full', true], ['view', true], ['full', false], ['view', false]] as const)('+ follows Main, which it leads to: this cc %s, Main able to manage servers: %s', (mode, canManage) => {
+    stubMediaFeatures({ width: 390 });
+    const host = frameAs('?view=server');
+    stop = startServerPage();
+    setUiMode(mode);
+    show();
+    host.deliver(view({ ...BAR, canManage }));
+    expect(screen.queryByRole('button', { name: 'Manage servers' }) !== null).toBe(canManage);
   });
 
   it('it asks the host: another icon, Main and + are messages; its own icon is none', () => {

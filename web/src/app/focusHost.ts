@@ -3,6 +3,7 @@
 // query.
 import { focusState, subscribeFocus } from '@shared/focus';
 import { appStore, activeInstance } from '@/state/app';
+import { serverPage } from '@/state/embed';
 import { toast } from '@/ui/feedback';
 import { resumeSessionByAnchor, selectInstance } from './controller';
 import { isFramed, onHostMessage, postToHost } from './hostChannel';
@@ -10,9 +11,9 @@ import { resolveRootSessionId } from './sessionRoot';
 
 const shownSessionId = (): string | null => activeInstance(appStore.get())?.sessionId ?? null;
 
-/** Starts the publisher and the `showSession` handler. An unframed page does nothing, not even a subscription. Returns the stop. */
+/** Starts the publisher and the `showSession` handler. An unframed page and a server page do nothing, not even a subscription. Returns the stop. */
 export function startFocusHost(): () => void {
-  if (!isFramed()) return () => {};
+  if (!isFramed() || serverPage()) return () => {};
   let announced: string | null = null;
   let latest = 0;
 

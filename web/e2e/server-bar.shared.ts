@@ -234,3 +234,57 @@ export async function totalFlow({ page, cc }: Args): Promise<void> {
     await expect.poll(waiting, 'and no longer once it is gone').toBe(0);
   });
 }
+
+/** Makes the health answer at `path` that of a headless run's cc: held to `sessionId`, read-only. Resolves the answer once `after` has. */
+const focusHealth = (page: Page, path: string, sessionId: string, after: Promise<unknown> = Promise.resolve()) =>
+  page.route((url) => url.pathname === path, async (route) => {
+    const res = await route.fetch();
+    await after;
+    await route.fulfill({ response: res, json: { ...(await res.json()), uiMode: 'view', focus: { sessionId } } });
+  });
+
+export async function focusedServerFlow({ page, cc }: Args): Promise<void> {
+  await withTwo(cc, async ({ other, lab }) => {
+    const mine = await spawnSession(cc, label('focus-main'));
+    const theirs = await spawnSession(other, label('focus-lab'));
+    await focusHealth(page, `${lab.mount}/api/health`, theirs.sessionId);
+    await page.goto(`/#session=${mine.sessionId}`);
+    await expect(composer(page)).toBeVisible();
+    const ui = serverUi(page, lab.id);
+    await (await openBar(page, page)).getByRole('button', { name: /^Lab/ }).click();
+    await expect(ui.locator('[data-session-header]'), 'its one session').toBeVisible();
+    await expect(frameEl(page, lab.id)).not.toHaveAttribute('inert', '');
+    await expect.poll(() => hashOf(page), 'its place reaches the address').toBe(`#server/${lab.id}/session=${theirs.sessionId}`);
+    await expect(ui.locator('[data-sidebar]'), 'no list').toHaveCount(0);
+
+    // On a phone the switch leaves its menu open: the bar is there, with Main's own +, though this cc is read-only.
+    const inLab = await openBar(page, ui);
+    await reachable(page, ui, inLab);
+    await expect(inLab.getByRole('button', { name: 'Manage servers' })).toBeVisible();
+    await inLab.getByRole('button', { name: /^Main/ }).click();
+    await expect(frameEl(page, lab.id)).toHaveAttribute('inert', '');
+    expect(hashOf(page)).toBe(`#session=${mine.sessionId}`);
+    await page.goBack();
+    await expect(frameEl(page, lab.id), 'Back returns to it').not.toHaveAttribute('inert', '');
+    await expect(ui.locator('[data-session-header]')).toBeVisible();
+  });
+}
+
+export async function focusedMainFlow({ page, cc }: Args): Promise<void> {
+  await withTwo(cc, async ({ lab }) => {
+    const mine = await spawnSession(cc, label('focus-own'));
+    let learn = () => {};
+    await focusHealth(page, '/api/health', mine.sessionId, new Promise<void>((r) => { learn = r; }));
+    await page.goto(`/#server/${lab.id}`);
+    await expect(frameEl(page, lab.id), 'fixture check: a server shows before the focus is known').not.toHaveAttribute('inert', '');
+    learn();
+    await expect(page.locator('iframe[data-server-frame]')).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
+    await expect(mainUi(page).locator('[data-session-header]'), 'the one session it holds').toBeVisible();
+    await expect(menuButton(page)).toHaveCount(0);
+    expect(hashOf(page)).not.toContain('#server/');
+    await goTo(page, `#server/${lab.id}`);
+    await expect.poll(() => hashOf(page), 'an address opens no server').not.toContain('#server/');
+    await expect(page.locator('iframe[data-server-frame]')).toHaveCount(0);
+  });
+}

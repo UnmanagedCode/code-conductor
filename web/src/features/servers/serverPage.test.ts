@@ -2,6 +2,7 @@
 // grows, reports its place, and follows what the host says about being shown and its phone menu.
 import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setFocus } from '@shared/focus';
 import { onPlace, place } from '@shared/place';
 import { writeSessionAnchor } from '@shared/anchor';
 import { closeView, openView, routeStore } from '@/state/route';
@@ -11,7 +12,7 @@ import { frameAs, unframe, type HostStub } from '@/test/embedHost';
 import { announceServerPage, serverPageStore, startServerPage } from './serverPage';
 import { A } from './test/servers';
 
-const BAR = { selected: A, mainWaiting: 1, servers: [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: null }] };
+const BAR = { selected: A, canManage: true, mainWaiting: 1, servers: [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: null }] };
 const VIEW = { cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar: null };
 let host: HostStub;
 let stop = () => {};
@@ -106,6 +107,19 @@ describe('what the host says', () => {
     host.deliver(VIEW);
     expect(serverPageStore.get().bar).toBeNull();
   });
+});
+
+it('a cc that names its focus only after the page said it listens is still that server: both sides\' messages work', () => {
+  announceServerPage();
+  setFocus({ sessionId: 'root-1' });
+  host.deliver({ ...VIEW, bar: BAR });
+  expect([isPageShown(), ccPageStore.get().name, serverPageStore.get().bar]).toEqual([true, 'Lab', BAR]);
+  host.deliver({ cc: 1, type: 'serverPlace', hash: '#session=root-1', view: false, from: null });
+  expect([location.hash, popped]).toEqual(['#session=root-1', ['#session=root-1']]);
+  writeSessionAnchor('w1');
+  expect(host.posted.map((p) => [p.msg.type, p.msg.hash])).toEqual([['serverReady', ''], ['serverMoved', '#session=w1']]);
+  host.deliver({ ...VIEW, shown: false });
+  expect(isPageShown()).toBe(false);
 });
 
 describe('every other page', () => {

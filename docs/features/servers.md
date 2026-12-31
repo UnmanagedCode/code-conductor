@@ -12,11 +12,12 @@ Contract of the list and the forwarding: [protocol/servers.md](../protocol/serve
 
 ## The bar
 
-- **Contents**, top to bottom: **Main** (a house), one icon per server in list order (its letters on its colour), and **`+`** (Manage servers), which opens Main's Settings → Servers. The read-only UI modes have no `+`.
+- **Contents**, top to bottom: **Main** (a house), one icon per server in list order (its letters on its colour), and **`+`** (Manage servers), which opens Main's Settings → Servers. There is no `+` while Main runs in a read-only UI mode, whichever cc is shown.
 - **On an icon:** a badge with the number of sessions that wait on the user there, and a mark on the cc shown. An icon out of reach is grey. The tooltip and the accessible name carry the name, the count and the state.
 - **Counts:** a server's comes from Main's checks, so it can lag by one `SERVER_POLL_MS` (`src/servers/timing.ts`). Main's own is live.
 - **Wide screen:** a column at the page's left edge, beside whichever cc is shown. The sidebar's widest setting is smaller by the bar's width, so the page beside them keeps its room.
 - **Phone:** inside the menu, beside the session list of the cc shown. The menu button counts what waits across all ccs. Picking a cc there keeps the menu open, now with that cc's list.
+- **A cc that holds one session** (a headless run or a replay) shows that session as a server too, without a list; on a phone its menu holds the bar. Its own page shows no bar and opens no server.
 - **Order** is the list's; it changes in Settings → Servers.
 
 ## Switching

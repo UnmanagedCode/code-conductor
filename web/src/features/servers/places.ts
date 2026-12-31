@@ -115,15 +115,16 @@ function onBrowserMove(type: PlaceEvent): void {
   }
 }
 
-/** The user picks a cc (null: Main): a new history entry at the place it was left at. */
+/** The user picks a cc (null: Main): a new history entry at the place it was left at. Shows no server on a page that may not. */
 export function selectServer(id: string | null): void {
-  if (id === selected()) return;
+  if (id === selected() || (id !== null && !hostPage())) return;
   browserPlace.push(id === null ? held.get(MAIN) ?? '' : serverHash(id, held.get(id) ?? ''), null);
   show(id);
 }
 
-/** Shows server `id` at `hash`, as one new history entry. */
+/** Shows server `id` at `hash`, as one new history entry; nothing on a page that may show no server. */
 export function openServerAt(id: string, hash: string): void {
+  if (!hostPage()) return;
   hold(id, spelled(hash));
   browserPlace.push(serverHash(id, held.get(id)!), null);
   show(id);

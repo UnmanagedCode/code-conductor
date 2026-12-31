@@ -9,7 +9,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | Page | URL | When it is active | Otherwise |
 |---|---|---|---|
 | Sidebar page | `<cc page URL>?view=sidebar[&options]` | the page is framed (`window.parent !== window`) **and** no focus is in effect (no `?focus=`, and the server is not a headless run or replay) | the ordinary cc UI, exactly as today; nothing is sent and nothing is listened for |
-| Focus page | `<cc page URL>?focus=<sessionId>` (already exists) | the page is framed; a headless or replay server's own focus counts too | as today; nothing is sent and nothing is listened for |
+| Focus page | `<cc page URL>?focus=<sessionId>` (already exists) | the page is framed; a headless or replay server's own focus counts too, except on a [server page](#server-page) | as today; nothing is sent and nothing is listened for |
 
 - If `?view=sidebar` and a focus are both present, the focus wins and the page is a focus page.
 - **Sidebar page layout:** only cc's sidebar, filling the frame's width (designed for 220–560px). There is no main pane, no drawer or hamburger, no resize handle and no session-width control.
@@ -127,7 +127,7 @@ A host that opens files itself (an editor framing cc) declares it with `hostOpen
 
 The page cc itself frames for each server on its list ([components/servers-ui.md](components/servers-ui.md)). It is a contract between two ccs of one origin, not one for other hosts. The sidebar page and focus pages are unaffected: they take none of these messages.
 
-**URL:** `<cc page URL>servers/<id>/?view=server#<its place>`. Active when the page is framed and no focus is in effect; otherwise `view=server` gives the ordinary UI. The page starts hidden and unnamed until the first `serverView`.
+**URL:** `<cc page URL>servers/<id>/?view=server#<its place>`. Active when the page is framed and its URL has no `?focus=`: with one it is a focus page, and unframed it is the ordinary UI. That is decided once, at page load. A cc that holds one session (a headless run or a replay) names its focus only later, through `GET /api/health`; its page stays a server page, takes and sends the messages below and no focus-page message, and shows that session without a list. The page starts hidden and unnamed until the first `serverView`.
 
 Same envelope as above. A **place** is `hash: string` (`''` or `#…`), `view: boolean` (the entry is a full-page view the app pushed) and `from: string | null` (the plugin whose link opened it).
 
@@ -140,7 +140,7 @@ Same envelope as above. A **place** is `hash: string` (`''` or `#…`), `view: b
 | `serverManage` | server → host | — | The `+` in the page's phone menu |
 | `serverShow` | server → host | — | The user clicked one of the page's notifications |
 | `serverPlace` | host → server | a place | The page must go there: Back, Forward, an address, a notification |
-| `serverView` | host → server | `shown: boolean`, `name: string`, `menu: boolean`, `bar: ServerBarModel \| null` | Whether the user sees the page, the name its notifications carry, whether to open its phone menu now, and the bar that menu draws (`null` on a wide screen). Sent on every change |
+| `serverView` | host → server | `shown: boolean`, `name: string`, `menu: boolean`, `bar: ServerBarModel \| null` | Whether the user sees the page, the name its notifications carry, whether to open its phone menu now, and the bar that menu draws (`null` on a wide screen), which also says whether the host's cc can manage its servers (`canManage`). Sent on every change |
 
 **Trust.** The rules above hold on the server page's side. The host acts on a message only when the browser delivered it (`event.isTrusted`), its origin is the host's own, its `source` is the window of a frame the host opened, and its fields are well-formed (`parseServerPageMessage`, `web/src/app/serverMessages.ts`); the server it concerns is the frame's, never one the message names. This validates shapes and is no boundary: every server's page runs on this cc's origin ([protocol/servers.md](protocol/servers.md#limits-and-exposures)).
 

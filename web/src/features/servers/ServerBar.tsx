@@ -3,7 +3,6 @@
 import * as React from 'react';
 import { PlusIcon } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useViewOnly } from '@/state/viewOnly';
 import { MAIN, type ServerBarModel } from '@/app/serverMessages';
 import { cn } from '@/lib/utils';
 import { SERVER_BAR_WIDTH } from './bar';
@@ -29,8 +28,6 @@ function BarButton({ label, current = false, waiting = null, onClick, children }
 }
 
 export function ServerBar({ bar, onSelect, onManage, className }: { bar: ServerBarModel; onSelect: (id: string | null) => void; onManage: () => void; className?: string }) {
-  // The read-only UI modes have no Settings to manage servers in.
-  const viewOnly = useViewOnly();
   return (
     <nav
       aria-label="Servers"
@@ -51,7 +48,7 @@ export function ServerBar({ bar, onSelect, onManage, className }: { bar: ServerB
           <ServerTile server={s} />
         </BarButton>
       ))}
-      {!viewOnly && (
+      {bar.canManage && (
         <BarButton label="Manage servers" onClick={onManage}>
           <span className="grid size-9 place-items-center rounded-[11px] border border-dashed border-muted-foreground/70 text-muted-foreground hover:text-foreground"><PlusIcon className="size-4" /></span>
         </BarButton>
