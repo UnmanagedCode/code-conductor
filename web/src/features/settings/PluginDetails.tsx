@@ -2,7 +2,6 @@ import * as React from 'react';
 import { ExternalLinkIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Markdown } from '@/components/Markdown';
-import { focusContent } from '@/lib/modalFocus';
 import { themeStore } from '@/app/theme';
 import { useStore } from '@/state/createStore';
 import { appUrl } from '@shared/appUrl';
@@ -14,6 +13,9 @@ type Note = { text: string; error?: boolean } | null;
 type Load = { state: 'loading' } | { state: 'page'; page: InfoPage } | { state: 'failed'; message: string };
 
 const infoPath = (id: string) => `/api/plugins/library/${encodeURIComponent(id)}/info`;
+
+// From the desktop widths up a tall screenshot fits the view whole; on a phone it keeps the full width, where it is readable.
+const PAGE = 'break-words sm:[&_img]:max-h-[65dvh]';
 
 /** The entry's info page, read from the plugin's repo when it mounts. */
 function InfoPageBody({ id }: { id: string }) {
@@ -32,20 +34,28 @@ function InfoPageBody({ id }: { id: string }) {
   }, [id, page, theme]);
   if (load.state === 'loading') return <Status text="Loading…" />;
   if (load.state === 'failed') return <Status text={load.message} tone="error" />;
-  return <Markdown text={load.page.markdown} imageSrc={imageSrc} className="break-words" />;
+  return <Markdown text={load.page.markdown} imageSrc={imageSrc} className={PAGE} />;
 }
 
-function DetailsBody({ entry, actions, log, note }: { entry: LibraryEntry; actions: React.ReactNode; log: string; note: Note }) {
+function DetailsBody({ entry, actions, log, note, bodyRef }: { entry: LibraryEntry; bodyRef: React.Ref<HTMLDivElement>; actions: React.ReactNode; log: string; note: Note }) {
   // A note from before the dialog opened is about something else.
   const [noteAtOpen] = React.useState(note);
   const href = repoHref(entry.repo);
   return (
     <>
       <DialogHeader className="shrink-0 pr-6">
-        <DialogTitle className="leading-snug break-words">{entry.name}</DialogTitle>
-        {entry.description && <DialogDescription className="break-words">{entry.description}</DialogDescription>}
+        <DialogTitle className="line-clamp-2 leading-snug break-words" title={entry.name}>{entry.name}</DialogTitle>
       </DialogHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto" data-details-body>
+      {/* The description scrolls with the page: a long one would otherwise leave the page no room on a phone. */}
+      <div
+        ref={bodyRef}
+        role="region"
+        aria-label={`About ${entry.name}`}
+        tabIndex={0}
+        className="-mx-2 min-h-0 flex-1 space-y-4 overflow-y-auto rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        data-details-body
+      >
+        {entry.description && <DialogDescription className="break-words">{entry.description}</DialogDescription>}
         {entry.infoBranch
           ? <InfoPageBody key={entry.infoBranch} id={entry.id} />
           : <p className="text-sm text-muted-foreground">No info page yet</p>}
@@ -62,13 +72,24 @@ function DetailsBody({ entry, actions, log, note }: { entry: LibraryEntry; actio
   );
 }
 
-/** A library entry's Details: its info page between a fixed header and a footer with the card's own `actions`. */
-export function PluginDetailsDialog({ entry, onClose, ...body }: { entry: LibraryEntry | null; onClose: () => void; actions: React.ReactNode; log: string; note: Note }) {
+/**
+ * A library entry's Details: its info page between a fixed header and a footer with the card's own `actions`.
+ * `returnFocus` names the control that takes the focus when it closes, unless something else has taken it.
+ */
+export function PluginDetailsDialog({ entry, onClose, returnFocus, ...body }: { entry: LibraryEntry | null; onClose: () => void; returnFocus: () => HTMLElement | null; actions: React.ReactNode; log: string; note: Note }) {
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  // The part that scrolls, not the dialog around it: PageDown, Space and the arrows act on what holds the focus.
+  const focusBody = (e: Event) => { e.preventDefault(); bodyRef.current?.focus(); };
+  const focusReturn = (e: Event) => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    e.preventDefault();
+    returnFocus()?.focus();
+  };
   return (
     <Dialog open={!!entry} onOpenChange={(o) => { if (!o) onClose(); }}>
       {entry && (
-        <DialogContent className="flex flex-col overflow-hidden sm:max-w-3xl" data-dialog="plugin-details" onOpenAutoFocus={focusContent} {...(entry.description ? {} : { 'aria-describedby': undefined })}>
-          <DetailsBody key={entry.id} entry={entry} {...body} />
+        <DialogContent className="flex flex-col overflow-hidden sm:max-w-[min(48rem,calc(100%-2rem))]" data-dialog="plugin-details" onOpenAutoFocus={focusBody} onCloseAutoFocus={focusReturn} {...(entry.description ? {} : { 'aria-describedby': undefined })}>
+          <DetailsBody key={entry.id} entry={entry} bodyRef={bodyRef} {...body} />
         </DialogContent>
       )}
     </Dialog>

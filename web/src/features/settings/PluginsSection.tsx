@@ -385,6 +385,8 @@ export function PluginsSection() {
   const restartable = useStore(pluginsStore, (s) => restartableRows(s.rows).length);
   const restartingAll = useStore(pluginsStore, (s) => s.restartingAll);
   const [detailsId, setDetailsId] = React.useState<string | null>(null);
+  const detailsOpener = React.useRef<HTMLElement | null>(null);
+  const showInstalledRef = React.useRef<HTMLButtonElement>(null);
   React.useEffect(() => { void loadPlugins(false); }, []);
   // From the whole library: an install can drop the entry out of the filtered list while its dialog is open.
   const details = library?.find((e) => e.id === detailsId) ?? null;
@@ -553,7 +555,7 @@ export function PluginsSection() {
         <div className="flex flex-wrap items-center gap-3" data-library-filter>
           <FilterInput label="Filter library" placeholder="Search name or description" value={view.query} onChange={(query) => setView({ query })} />
           <Label className="text-xs font-normal text-muted-foreground">
-            <Switch checked={view.showInstalled} aria-label="Show installed" data-library-show-installed onCheckedChange={(v) => setView({ showInstalled: v })} />
+            <Switch ref={showInstalledRef} checked={view.showInstalled} aria-label="Show installed" data-library-show-installed onCheckedChange={(v) => setView({ showInstalled: v })} />
             Show installed
           </Label>
         </div>
@@ -569,7 +571,7 @@ export function PluginsSection() {
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
                 <LibraryActions entry={e} busyEntry={busyEntry} locked={locked} />
                 {/* Only reads, so it stays available while an action holds the guard. */}
-                <Button size="sm" variant="outline" className="ml-auto" onClick={() => setDetailsId(e.id)}><InfoIcon /> Details</Button>
+                <Button size="sm" variant="outline" className="ml-auto" aria-label={`Details of ${e.name}`} onClick={(ev) => { detailsOpener.current = ev.currentTarget; setDetailsId(e.id); }}><InfoIcon /> Details</Button>
               </div>
               <LogBox text={live[e.id] ?? ''} className="mt-2 max-h-40" />
             </div>
@@ -593,6 +595,8 @@ export function PluginsSection() {
       <PluginDetailsDialog
         entry={details}
         onClose={() => setDetailsId(null)}
+        // An install can take the opening card out of the list; the switch that brings it back is always there.
+        returnFocus={() => (detailsOpener.current?.isConnected ? detailsOpener.current : showInstalledRef.current)}
         actions={details && <LibraryActions entry={details} busyEntry={busyEntry} locked={locked} />}
         log={details ? live[details.id] ?? '' : ''}
         note={libNote}

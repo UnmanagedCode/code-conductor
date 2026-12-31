@@ -50,7 +50,8 @@ async function openLibrary() {
   await waitFor(() => expect(document.querySelector('[data-entry]')).not.toBeNull());
 }
 const card = (id: string) => document.querySelector(`[data-entry="${id}"]`) as HTMLElement;
-const openDetails = (id: string) => fireEvent.click(within(card(id)).getByRole('button', { name: 'Details' }));
+const detailsButton = (id: string) => within(card(id)).getByRole('button', { name: `Details of ${library.find((e) => e.id === id)!.name}` });
+const openDetails = (id: string) => { const b = detailsButton(id); b.focus(); fireEvent.click(b); };
 const dialog = () => screen.getByRole('dialog');
 const inDialog = (name: string) => within(dialog()).getByRole('button', { name }) as HTMLButtonElement;
 
@@ -71,6 +72,11 @@ afterEach(async () => {
 });
 
 describe('Plugins → Details: the page', () => {
+  it("each card's Details button carries its plugin's name", async () => {
+    await openLibrary();
+    expect(screen.getAllByRole('button', { name: /^Details/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['Details of Paged', 'Details of Plain']);
+  });
+
   it('asks for no page until Details is clicked, then shows it', async () => {
     await openLibrary();
     expect(infoGets()).toEqual([]);
@@ -129,6 +135,36 @@ describe('Plugins → Details: the page', () => {
     await act(async () => { release(new Response(JSON.stringify(PAGE), { headers: { 'content-type': 'application/json' } })); await new Promise((r) => setTimeout(r, 0)); });
     expect(within(dialog()).queryByRole('heading', { name: 'Welcome' })).toBeNull();
     expect(within(dialog()).getByRole('heading', { name: 'Second' })).toBeTruthy();
+  });
+});
+
+describe('Plugins → Details: focus', () => {
+  // The keys that scroll act on the focused scroller, so it must be the element that holds the page.
+  it.each([['a page', 'paged', 'Welcome'], ['no page', 'plain', 'No info page yet']])('opens on the part that scrolls: %s', async (_name, id, text) => {
+    await openLibrary();
+    openDetails(id);
+    const body = (await within(dialog()).findByText(text)).closest('[data-details-body]');
+    expect(body).not.toBeNull();
+    expect(document.activeElement).toBe(body);
+  });
+
+  it('returns to the card\'s Details button on close', async () => {
+    await openLibrary();
+    openDetails('paged');
+    fireEvent.click(inDialog('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(detailsButton('paged')));
+  });
+
+  it('goes to Show installed when the install took the card out of the list', async () => {
+    await openLibrary();
+    openDetails('paged');
+    fireEvent.click(inDialog('Install'));
+    library = [{ ...PAGED, installed: true, installedAs: 'paged' }, PLAIN];
+    await finish({ type: 'result', ok: true, result: { postClone: null } });
+    await within(dialog()).findByText('installed as paged · up to date');
+    expect(card('paged')).toBeNull();
+    fireEvent.click(inDialog('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'Show installed' })));
   });
 });
 
