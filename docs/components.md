@@ -204,6 +204,13 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`harness/pluginDir.mjs`](components/web.md#harnessplugindirmjs)
 - [`migrations/`](components/web.md#migrations)
 
+## [browser-state.md](components/browser-state.md) — browser storage and notifications when several ccs share an address
+
+- [`shared/pageScope.ts`](components/browser-state.md#sharedpagescopets)
+- [Theme](components/browser-state.md#theme)
+- [Notifications](components/browser-state.md#notifications)
+- [Tests](components/browser-state.md#tests)
+
 ## [project-list.md](components/project-list.md) — the project listing's git facts, cache and change signal
 
 - [`src/projectFacts.ts`](components/project-list.md#srcprojectfactsts)
