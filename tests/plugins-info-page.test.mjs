@@ -39,7 +39,7 @@ async function refusal(promise, statusCode, code) {
 }
 
 /** Whether a repo holds an object. */
-const has = (gitDir, sha) => git('/', `--git-dir=${gitDir}`, 'cat-file', '-e', sha).then(() => true, () => false);
+const has = (gitDir, sha) => git(gitDir, 'cat-file', '-e', sha).then(() => true, () => false);
 
 /** A plugin repo with code on `main` and an orphan `info` branch of two commits, plus its mirror and bundle. */
 async function makeRepo(files = {}) {
@@ -121,11 +121,11 @@ test('a remote repo: only the branch tip is fetched, into a bare repo', () => wi
   const [name, ...rest] = await cacheRepos();
   assert.deepEqual(rest, []);
   const cache = path.join(cacheRoot(), name);
-  assert.equal(await git('/', `--git-dir=${cache}`, 'rev-list', '--count', '--all'), '1');
+  assert.equal(await git(cache, 'rev-list', '--count', '--all'), '1');
   assert.equal(await has(cache, repo.second), true);
   assert.equal(await has(cache, repo.first), false, 'no older page commit');
   assert.equal(await has(cache, repo.main), false, 'no code');
-  assert.equal(await git('/', `--git-dir=${cache}`, 'rev-parse', '--is-bare-repository'), 'true');
+  assert.equal(await git(cache, 'rev-parse', '--is-bare-repository'), 'true');
 }));
 
 test('a mirror and a bundle give the page a remote gives, before and after the plugin is installed', () => withRoot(async ({ repo, pages }) => {
@@ -299,7 +299,7 @@ test('failures: a branch with no info.md at its root', () => withRoot(async ({ r
   const e = await refusal(pages().open(repo.remote), 404, 'PLUGIN_INFO_NO_PAGE');
   assert.match(e.message, /'info'.*info\.md/);
   assert.deepEqual(await cacheRepos(), []);
-}, { 'info.md': null, 'docs/info.md': '# elsewhere\n' }));
+}, { 'info.md': null, 'fx/info.md': '# elsewhere\n' }));
 
 test('failures: a branch over the total limit leaves no cache', () => withRoot(async ({ repo, pages }) => {
   const e = await refusal(pages().open(repo.remote), 413, 'PLUGIN_INFO_TOO_LARGE');

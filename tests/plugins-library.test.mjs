@@ -2117,7 +2117,7 @@ test('info(): the entry\'s own repo is asked — a URL as remote, a file: or cat
       },
     });
     const expected = [
-      ['web', 'https://example.com/org/web', { source: 'https://example.com/org/web', local: false, branch: 'web-info' }],
+      ['remote', 'https://example.com/org/remote', { source: 'https://example.com/org/remote', local: false, branch: 'remote-info' }],
       ['file', fileUrl(env.root, 'x.git'), { source: path.join(env.root, 'x.git'), local: true, branch: 'file-info' }],
       ['cat', 'catalog:y.bundle', { source: path.join(libraryDir(), 'y.bundle'), local: true, branch: 'cat-info' }],
     ];
