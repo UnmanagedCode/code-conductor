@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { runGroupedCommand } from './groupedCommand.ts';
 import type { Platform } from './platform/index.ts';
+import type { ExecOptions, ExecResult } from './systems/system.ts';
 
 // Shared git-subprocess helpers used wherever the app pulls/fetches a git
 // checkout it manages (the Plugin Library — src/plugins/library.ts — and the
@@ -47,6 +48,17 @@ export function runGitLive(
   // No `cap`: git porcelain output is small and callers parse it whole.
   return runGroupedCommand({ argv: ['git', ...args] }, { cwd, timeoutMs, onChunk }, platform)
     .then(({ code, stdout, stderr }) => ({ code, stdout, stderr }));
+}
+
+// A git command that runs with nobody at the terminal: a missing credential
+// fails it instead of prompting. Never rejects; `encoding` and `maxBufferBytes`
+// are ExecOptions' own.
+export function runGitUnattended(
+  args: string[],
+  cwd: string,
+  { platform, ...opts }: Pick<ExecOptions, 'timeoutMs' | 'encoding' | 'maxBufferBytes'> & { platform: Platform },
+): Promise<ExecResult> {
+  return runGroupedCommand({ argv: ['git', ...args] }, { cwd, env: NO_PROMPT_GIT_ENV, stdin: 'ignore', ...opts }, platform);
 }
 
 // Best-effort, timeout-bounded `git fetch` so a subsequent cached-ref
