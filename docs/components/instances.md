@@ -20,7 +20,7 @@ The entry check compares `import.meta.url` with `pathToFileURL(process.argv[1]).
 
 ## `src/securityHeaders.ts`
 
-the response policy: `HOST_SECURITY_HEADERS` (framing and `nosniff`), the `hostSecurityHeaders()` middleware `server.ts` mounts first, and `proxiedPluginHeaders()` for the plugin proxy. Contract: [protocol/rest-settings.md](../protocol/rest-settings.md) → Response headers.
+the response policy: `HOST_SECURITY_HEADERS` (framing and `nosniff`), the `hostSecurityHeaders()` middleware `server.ts` mounts first, and `proxiedHeaders()` for the plugin proxy. Contract: [protocol/rest-settings.md](../protocol/rest-settings.md) → Response headers.
 
 ## `src/upgradeOrigin.ts`
 

@@ -1,7 +1,8 @@
 import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
-import { proxiedPluginHeaders } from '../securityHeaders.ts';
+import { proxiedHeaders } from '../securityHeaders.ts';
+import { FORWARDED_BASE_HEADER, requestBase } from '../basePath.ts';
 import { joinSockets, relayResponse } from '../httpRelay.ts';
 
 // Same-origin reverse proxy for plugin backends — `/plugins/<id>/*` → the
@@ -49,11 +50,12 @@ export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: Pl
     const m = ID_PART_RE.exec(u.pathname);
     if (!m) return jsonResponse(res, 404, { error: 'no plugin id in path' });
     const [, id, subpath] = m;
+    const prefix = `${requestBase(req.headers, basePath)}/plugins/${id}`;
 
     // Bare /plugins/<id> → /plugins/<id>/ so the child's relative asset
     // URLs resolve under its prefix.
     if (subpath === undefined) {
-      res.writeHead(301, { location: `${basePath}/plugins/${id}/${u.search}` });
+      res.writeHead(301, { location: `${prefix}/${u.search}` });
       res.end();
       return;
     }
@@ -81,7 +83,9 @@ export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: Pl
       path: subpath + u.search,
       headers: {
         ...req.headers,
-        'x-forwarded-prefix': `${basePath}/plugins/${id}`,
+        'x-forwarded-prefix': prefix,
+        // A plugin that is itself a cc sits below this prefix, not at the one received.
+        ...(FORWARDED_BASE_HEADER in req.headers ? { [FORWARDED_BASE_HEADER]: prefix } : {}),
         'x-forwarded-host': req.headers.host ?? '',
         'x-forwarded-proto': 'http',
         'x-forwarded-for': req.socket.remoteAddress ?? '',
@@ -90,11 +94,11 @@ export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: Pl
     relayResponse(up, res, {
       headersOf: (upRes) => {
         // cc's own security headers are dropped and a framing default added
-        // (proxiedPluginHeaders); the plugin's CSP and MIME types stay its own.
-        const headers = proxiedPluginHeaders(res, upRes.headers);
+        // (proxiedHeaders); the plugin's CSP and MIME types stay its own.
+        const headers = proxiedHeaders(res, upRes.headers);
         // Root-relative redirects from the child point back into its prefix.
         if (typeof headers.location === 'string' && headers.location.startsWith('/')) {
-          headers.location = `${basePath}/plugins/${id}${headers.location}`;
+          headers.location = `${prefix}${headers.location}`;
         }
         return headers;
       },

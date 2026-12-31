@@ -8,14 +8,16 @@ import type http from 'node:http';
 import { SERVER_TIMEOUTS_TO_CUT, SERVER_TIMING, type ServerTiming } from './timing.ts';
 import { listServers, onServersChanged } from './store.ts';
 import type { ServerAddress, ServerRecord } from './store.ts';
-import { serverAgent } from './outbound.ts';
-import { checkServer, type CheckResult } from './probe.ts';
+import { openServerRequest, serverAgent } from './outbound.ts';
+import { checkServer, probeServer, type CheckResult, type ProbeResult } from './probe.ts';
 import type { ServerRow, ServerState, ServerStatus } from '../../shared/wireRows.ts';
 
 /** A server main may forward to right now. */
 export interface ServerRoute {
+  name: string;
   address: ServerAddress;
-  agent: http.Agent;
+  /** Opens a request to it. `upgrade` gives the request a connection of its own, since it will not come back to the pool. */
+  open(req: { method?: string; path: string; headers: http.OutgoingHttpHeaders; upgrade?: boolean }): http.ClientRequest;
   /** Registers open traffic: `cut` is called once if the server goes down, changes address or leaves the list. Returns the release. */
   track(cut: () => void): () => void;
   /** Says a forwarded request could not reach the server, so it is checked now rather than at the next poll. */
@@ -31,6 +33,8 @@ export interface ServerMonitor {
   row(server: ServerRecord): ServerRow;
   /** Whether to forward to `id`; null for an unknown id. Waits for the first check of a server that has had none. */
   admit(id: string): Promise<Admission | null>;
+  /** What answers at an address that need not be on the list; changes nothing. */
+  probe(address: ServerAddress): Promise<ProbeResult>;
   /** Calls `fn` after every change of a server's state, waiting count or detail that a check found. */
   onStatus(fn: () => void): void;
 }
@@ -138,8 +142,9 @@ export function createServerMonitor({ timing = SERVER_TIMING, log = console, che
 
   function routeOf(w: Watch): ServerRoute {
     return {
+      name: w.server.name,
       address: w.server,
-      agent: w.agent,
+      open: ({ upgrade, ...req }) => openServerRequest(w.server, { ...req, agent: upgrade ? undefined : w.agent, connectTimeoutMs: timing.connectTimeoutMs }),
       track: (fn) => { w.open.add(fn); return () => { w.open.delete(fn); }; },
       failed: () => {
         // After a first timeout the next check keeps its full wait: brought
@@ -178,6 +183,7 @@ export function createServerMonitor({ timing = SERVER_TIMING, log = console, che
         await new Promise<void>((resolve) => { w.waiters.add(resolve); });
       }
     },
+    probe: (address) => probeServer(address, { timing }),
     onStatus(fn) { listeners.push(fn); },
   };
 }

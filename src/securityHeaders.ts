@@ -21,13 +21,13 @@ export function hostSecurityHeaders(): express.RequestHandler {
 }
 
 /**
- * A proxied plugin response's headers: removes cc's own policy from `res` (the plugin owns its CSP and
- * its MIME types) and returns a copy of `upstream`. Only an X-Frame-Options of exactly DENY or SAMEORIGIN
- * (trimmed, case-insensitive) or a frame-ancestors directive in its enforcing CSP counts as the plugin's own
+ * A proxied response's headers, a plugin's or another cc's: removes cc's own policy from `res` (the upstream
+ * owns its CSP and its MIME types) and returns a copy of `upstream`. Only an X-Frame-Options of exactly DENY or
+ * SAMEORIGIN (trimmed, case-insensitive) or a frame-ancestors directive in its enforcing CSP counts as its own
  * framing policy; any other X-Frame-Options value (blank, ALLOW-FROM, a list) is replaced, and a page with
  * no such policy gets X-Frame-Options SAMEORIGIN, so it always has an enforceable same-origin default.
  */
-export function proxiedPluginHeaders(res: http.ServerResponse, upstream: http.IncomingHttpHeaders): http.IncomingHttpHeaders {
+export function proxiedHeaders(res: http.ServerResponse, upstream: http.IncomingHttpHeaders): http.IncomingHttpHeaders {
   for (const name of Object.keys(HOST_SECURITY_HEADERS)) res.removeHeader(name);
   const headers = { ...upstream };
   const declared = ENFORCED_FRAME_OPTIONS.test(String(headers['x-frame-options'] ?? '').trim())

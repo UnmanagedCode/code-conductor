@@ -49,6 +49,10 @@ import { WEB_ROOT, ensureWebBuild, servedPageCanBeServer, webBuildRunning, webHa
 import { bootCommitHookVars, bootSwapGuard, measureBootCommit, type BootCommit } from './src/bootCommit.ts';
 import { setMergeHookVarsProvider } from './src/worktrees.ts';
 import { hostSecurityHeaders } from './src/securityHeaders.ts';
+import { createServerMonitor } from './src/servers/monitor.ts';
+import { buildServerProxy } from './src/servers/proxy.ts';
+import { onServersChanged } from './src/servers/store.ts';
+import type { ServerTiming } from './src/servers/timing.ts';
 import { createUpgradeOriginGuard } from './src/upgradeOrigin.ts';
 import { createTerminalEndpoint } from './src/hostTerminal.ts';
 import { takeRestartSupervisor } from './src/restartSupervisor.ts';
@@ -59,7 +63,7 @@ import { replayMain, REPLAY_NO_LAUNCH } from './src/headless/replay.ts';
 import type { HealthFocus } from './shared/focus.ts';
 import type { UiMode } from './shared/uiMode.ts';
 import { DEFAULT_PORT } from './src/env.ts';
-import type { ResumeNoticesFrame } from './shared/wsFrames.ts';
+import type { ServerFrame } from './shared/wsFrames.ts';
 
 // The event-log lease of a server built without the projects-root lock.
 const NO_ROOT_LOCK_LEASE: WriteLease = { check: () => 'this server holds no projects-root lock' };
@@ -78,7 +82,7 @@ interface ServerCtx {
 // `uiMode`: what GET /api/health advertises (shared/uiMode.ts); `interact`
 // needs a focus cell. `launchless`: a `--replay` under `--ui view`, whose
 // manager refuses every create().
-export function createServer({ withInstances = true, claudeLauncher, platform = hostPlatform, webDistDir, relaunch, eventLogLease, codeModeTiming, restartStatus, basePath, uiMode = 'full', focus = null, launchless = false }: { focus?: HealthFocus | null; launchless?: boolean; uiMode?: UiMode; basePath?: string; restartStatus?: () => Promise<ServerRestartState>; withInstances?: boolean; claudeLauncher?: RealClaudeLauncher; platform?: Platform; webDistDir?: string; relaunch?: RelaunchOptions; eventLogLease?: WriteLease; codeModeTiming?: ProgressTiming } = {}) {
+export function createServer({ withInstances = true, claudeLauncher, platform = hostPlatform, webDistDir, relaunch, eventLogLease, codeModeTiming, serverTiming, restartStatus, basePath, uiMode = 'full', focus = null, launchless = false }: { focus?: HealthFocus | null; launchless?: boolean; uiMode?: UiMode; basePath?: string; restartStatus?: () => Promise<ServerRestartState>; withInstances?: boolean; claudeLauncher?: RealClaudeLauncher; platform?: Platform; webDistDir?: string; relaunch?: RelaunchOptions; eventLogLease?: WriteLease; codeModeTiming?: ProgressTiming; serverTiming?: ServerTiming } = {}) {
   if (uiMode === 'interact' && focus === null) throw new Error("--ui interact needs a focused session: only a headless run or a --replay has one");
   const app = express();
   app.disable('x-powered-by');
@@ -150,18 +154,23 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   // /admin/restart) can reach the http server + wss without those
   // existing at route-build time. Populated below once they do.
   const serverCtx: ServerCtx = {};
+  // A hint to every /ws client.
+  const broadcast = (frame: ServerFrame): void => {
+    const msg = JSON.stringify(frame);
+    for (const ws of serverCtx.wss?.clients ?? []) {
+      if (ws.readyState === ws.OPEN) { try { ws.send(msg); } catch { /* ignore */ } }
+    }
+  };
   // The running record's writer, started by startResumeLifecycle once the port
   // is bound (src/resumeBoot.ts), and the resume banner's notices, whose every
   // change nudges each client to re-fetch /api/resume-notices.
   const runningRecorder = instances ? createRunningRecorder({ instances, platform }) : null;
   const pendingContinue = instances ? createPendingContinue({
-    onChange: () => {
-      const msg = JSON.stringify({ t: 'resume_notices' } satisfies ResumeNoticesFrame);
-      for (const ws of serverCtx.wss?.clients ?? []) {
-        if (ws.readyState === ws.OPEN) { try { ws.send(msg); } catch { /* ignore */ } }
-      }
-    },
+    onChange: () => broadcast({ t: 'resume_notices' }),
   }) : null;
+  // The user's other ccs: their status (/api/servers) and whether main forwards to them (/servers/<id>/).
+  const serverMonitor = createServerMonitor({ timing: serverTiming });
+  serverMonitor.onStatus(() => broadcast({ t: 'servers' }));
   // ONE gate, shared by the MCP and REST routers: it holds the folded playbook
   // projection and records the manager's session stream into the event log, so
   // a second instance would double-append those and read a projection the
@@ -183,11 +192,13 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   app.use('/api', buildRoutes({
     instances, serverCtx, relaunch, recorder: runningRecorder, pending: pendingContinue, pluginHost, pluginLibrary, playbookGate, capabilities: platform.capabilities,
     claudeLogin, claudeAuthStatus: claudeAuthStatus.get, restartStatus, uiMode, focus,
-    canBeServer: () => servedPageCanBeServer(webDistDir),
+    canBeServer: () => servedPageCanBeServer(webDistDir), serverMonitor,
   }));
   app.use('/mcp', buildMcpRouter({ instances, pluginHost, playbookGate, capabilities: platform.capabilities, codeModeTiming }));
   const pluginProxy = buildPluginProxy({ pluginHost, basePath: base });
   app.use('/plugins', pluginProxy.handler);
+  const serverProxy = buildServerProxy({ monitor: serverMonitor, basePath: base });
+  app.use('/servers', serverProxy.handler);
   // Plugin pages load the bridge and the host theme (/pluginTheme.css + its
   // fonts) from here. Both are served from their sources, not the web build, so
   // they answer with no build in place.
@@ -231,8 +242,15 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   serverCtx.wss = wss;
   server.on('close', () => claudeLogin.dispose());
   server.on('close', () => runningRecorder?.stop());
+  server.on('listening', () => {
+    const unsubscribe = onServersChanged(() => broadcast({ t: 'servers' }));
+    server.on('close', unsubscribe);
+    // A headless-family server shows one session and forwards nothing.
+    if (focus === null) serverMonitor.start();
+  });
+  server.on('close', () => serverMonitor.stop());
 
-  return { app, server, instances, wss, pluginHost, pluginLibrary, runningRecorder, pendingContinue };
+  return { app, server, instances, wss, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor };
 }
 
 // `listen` with retry-on-EADDRINUSE — the self-respawn restart path

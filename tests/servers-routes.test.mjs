@@ -1,0 +1,207 @@
+// The /api/servers routes (src/routes/servers.ts) over the real router: each
+// one's status, body and refusal codes, the `{t:'servers'}` hint, and that a
+// login never comes back out.
+
+import { test, before, after, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { WebSocket } from 'ws';
+import { bootServer, api, waitFor } from './helpers.mjs';
+import { SERVER_TIMING } from '../src/servers/timing.ts';
+import { listServers, removeServer, _resetServersCacheForTest } from '../src/servers/store.ts';
+import { startFakeOtherCc, instanceRow } from './fakeOtherCc.mjs';
+
+let main, fake;
+before(async () => {
+  _resetServersCacheForTest();
+  main = await bootServer({ serverTiming: { ...SERVER_TIMING, pollMs: 30, retryMs: 30, probeTimeoutMs: 2000 } });
+});
+after(async () => { await main.close(); });
+beforeEach(async () => { fake = await startFakeOtherCc(); });
+afterEach(async () => {
+  for (const s of listServers()) await removeServer(s.id);
+  await fake.close();
+});
+
+const call = (method, path, body) => api(main.baseUrl, method, `/api/servers${path}`, body);
+const input = (over = {}) => ({ name: 'Studio', letters: 'ST', color: 'teal', url: fake.url, ...over });
+const add = async (over) => (await call('POST', '', input(over))).body.server;
+const rowOf = async (id) => (await call('GET', '')).body.servers.find(s => s.id === id);
+const inState = (id, state) => waitFor(async () => { const row = await rowOf(id); return row.status.state === state && row; }, { label: state });
+// An address nothing listens on.
+async function deadUrl() {
+  const gone = await startFakeOtherCc();
+  await gone.close();
+  return gone.url;
+}
+
+/** A client counting `servers` hints, read through an ack so every frame sent before it is in. */
+async function connect() {
+  const ws = new WebSocket(main.wsUrl);
+  const frames = [];
+  ws.on('message', (raw) => { frames.push(JSON.parse(raw.toString())); });
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  let probes = 0;
+  return {
+    frames,
+    async hints() {
+      const reqId = `probe-${++probes}`;
+      ws.send(JSON.stringify({ t: 'subscribe', id: 'no-such-instance', reqId }));
+      await waitFor(() => frames.some((m) => m.t === 'ack' && m.reqId === reqId));
+      return frames.filter((m) => m.t === 'servers').length;
+    },
+    close: () => ws.close(),
+  };
+}
+
+test('POST adds (201), GET lists with status, PATCH edits, PUT order reorders, DELETE removes', async () => {
+  assert.deepEqual((await call('GET', '')).body, { servers: [] });
+  fake.instances = [instanceRow({ awaitingUser: 'question' })];
+  const added = await call('POST', '', input());
+  assert.equal(added.status, 201);
+  const { id } = added.body.server;
+  assert.deepEqual(added.body.server, { id, name: 'Studio', letters: 'ST', color: 'teal', url: fake.url, hasLogin: false, status: { state: 'checking', waiting: null, detail: null } });
+  assert.deepEqual((await inState(id, 'ok')).status, { state: 'ok', waiting: 1, detail: null });
+  const patched = await call('PATCH', `/${id}`, { name: 'Attic' });
+  assert.equal(patched.status, 200);
+  assert.deepEqual([patched.body.server.name, patched.body.server.url], ['Attic', fake.url]);
+  const other = await add({ url: await deadUrl() });
+  const order = await call('PUT', '/order', { ids: [other.id, id] });
+  assert.equal(order.status, 200);
+  assert.deepEqual(order.body.servers.map(s => s.id), [other.id, id]);
+  assert.deepEqual(await call('DELETE', `/${other.id}`), { status: 200, body: { ok: true } });
+  assert.deepEqual((await call('GET', '')).body.servers.map(s => s.id), [id]);
+});
+
+test('each refusal reaches the body with its status and code', async () => {
+  const s = await add();
+  const cases = [
+    [() => call('POST', '', input({ name: '' })), 400, 'SERVER_NAME_INVALID'],
+    [() => call('POST', '', input({ letters: 'ABC' })), 400, 'SERVER_LETTERS_INVALID'],
+    [() => call('POST', '', input({ color: 'mauve' })), 400, 'SERVER_COLOR_UNKNOWN'],
+    [() => call('POST', '', input({ url: 'nope' })), 400, 'SERVER_URL_INVALID'],
+    [() => call('POST', '', input({ url: 'http://x', login: {} })), 400, 'SERVER_LOGIN_INVALID'],
+    [() => call('POST', '', input()), 409, 'SERVER_URL_TAKEN'],
+    [() => call('PATCH', '/s_00000000', { name: 'x' }), 404, 'SERVER_NOT_FOUND'],
+    [() => call('DELETE', '/s_00000000'), 404, 'SERVER_NOT_FOUND'],
+    [() => call('PUT', '/order', { ids: [] }), 400, 'SERVER_ORDER_MISMATCH'],
+    [() => call('POST', '/test', { url: 'nope' }), 400, 'SERVER_URL_INVALID'],
+    [() => call('POST', '/test', {}), 400, 'SERVER_URL_INVALID'],
+    [() => call('POST', '/test', { url: s.url }), 409, 'SERVER_URL_TAKEN'],
+    [() => call('POST', '/test', { id: 's_00000000' }), 404, 'SERVER_NOT_FOUND'],
+  ];
+  for (const [run, status, code] of cases) {
+    const r = await run();
+    assert.deepEqual([r.status, r.body.code], [status, code]);
+  }
+});
+
+test('main itself is refused as SERVER_IS_SELF by add, by a new address and by test, under any name it is reached by', async () => {
+  const s = await add();
+  const port = new URL(main.baseUrl).port;
+  for (const url of [main.baseUrl, `http://localhost:${port}`]) {
+    for (const r of [await call('POST', '', input({ url })), await call('PATCH', `/${s.id}`, { url }), await call('POST', '/test', { url })]) {
+      assert.deepEqual([r.status, r.body.code], [409, 'SERVER_IS_SELF'], url);
+    }
+  }
+  assert.deepEqual((await call('GET', '')).body.servers.map(x => x.url), [fake.url]);
+});
+
+test('an address that does not answer is still saved, and then shows as unreachable', async () => {
+  const s = await add({ url: await deadUrl() });
+  assert.match((await inState(s.id, 'unreachable')).status.detail, /ECONNREFUSED/);
+});
+
+test('test answers what is at an address without saving it, and with an id uses the stored fields left out', async () => {
+  fake.login = 'me:hunter2';
+  const refused = await call('POST', '/test', { url: fake.url });
+  assert.deepEqual(refused, { status: 200, body: { result: { state: 'login_refused', detail: 'HTTP 401' } } });
+  assert.equal((await call('POST', '/test', { url: fake.url, login: { user: 'me', password: 'hunter2' } })).body.result.state, 'ok');
+  assert.deepEqual((await call('GET', '')).body.servers, []);
+  const s = await add({ login: { user: 'me', password: 'hunter2' } });
+  assert.equal((await call('POST', '/test', { id: s.id })).body.result.state, 'ok');
+  assert.equal((await call('POST', '/test', { id: s.id, login: null })).body.result.state, 'login_refused');
+});
+
+test('PATCH keeps a login it does not name, replaces it with a new one, and removes it with null', async () => {
+  fake.login = 'me:two';
+  const s = await add({ login: { user: 'me', password: 'one' } });
+  assert.equal(s.hasLogin, true);
+  await inState(s.id, 'login_refused');
+  assert.equal((await call('PATCH', `/${s.id}`, { name: 'N' })).body.server.hasLogin, true);
+  await call('PATCH', `/${s.id}`, { login: { user: 'me', password: 'two' } });
+  await inState(s.id, 'ok');
+  assert.equal((await call('PATCH', `/${s.id}`, { login: null })).body.server.hasLogin, false);
+  await inState(s.id, 'login_refused');
+});
+
+test('each landed list change sends one servers hint to every client, and a refused one sends none', async () => {
+  const s = await add();
+  await inState(s.id, 'ok');
+  const clients = [await connect(), await connect()];
+  try {
+    const expectHints = async (n) => { for (const c of clients) assert.equal(await c.hints(), n); };
+    await call('PATCH', `/${s.id}`, { name: 'Renamed' });
+    await expectHints(1);
+    await call('PATCH', `/${s.id}`, { name: '' });
+    await call('PATCH', `/${s.id}`, { name: 'Renamed' });
+    await expectHints(1);
+    await call('DELETE', `/${s.id}`);
+    await expectHints(2);
+  } finally { for (const c of clients) c.close(); }
+});
+
+test("a change of a server's waiting count sends a hint", async () => {
+  const s = await add();
+  await inState(s.id, 'ok');
+  const client = await connect();
+  try {
+    const before = await client.hints();
+    fake.instances = [instanceRow({ awaitingUser: 'question' })];
+    await waitFor(async () => (await rowOf(s.id)).status.waiting === 1);
+    assert.equal(await client.hints(), before + 1);
+  } finally { client.close(); }
+});
+
+test('no answer, hint or log line carries the user name or the password, through saving, refusals and failed checks', async (t) => {
+  const SECRETS = /zaphod|hunter2|emFwaG9k/; // the last is the start of the Basic value
+  const lines = [];
+  for (const level of ['log', 'warn', 'error']) t.mock.method(console, level, (...args) => { lines.push(args.join(' ')); });
+  const login = { user: 'zaphod', password: 'hunter2' };
+  const client = await connect();
+  try {
+    const answers = [];
+    const s = await call('POST', '', input({ login }));
+    answers.push(s);
+    const { id } = s.body.server;
+    await inState(id, 'ok');
+    answers.push(await call('PATCH', `/${id}`, { login: { ...login, password: 'hunter2\n' } }));
+    answers.push(await call('POST', '', input({ url: 'http://zaphod:hunter2@studio' })));
+    answers.push(await call('POST', '/test', { id }));
+    fake.onHealth = (_req, res) => { res.writeHead(401); res.end(); };
+    await inState(id, 'login_refused');
+    answers.push(await call('GET', ''));
+    await fake.close();
+    await inState(id, 'unreachable');
+    answers.push(await call('GET', ''), await call('POST', '/test', { id }));
+    await client.hints();
+    assert.ok(lines.some(l => l.includes(id)), 'fixture check: the state changes were logged');
+    assert.doesNotMatch(JSON.stringify([answers, client.frames, lines]), SECRETS);
+  } finally { client.close(); }
+});
+
+test('a headless-family server lists its servers without checking them', async () => {
+  // Both servers of this process hear one store's changes, so main's own monitor stands aside.
+  main.serverMonitor.stop();
+  const headless = await bootServer({ focus: { sessionId: null } });
+  try {
+    const r = await api(headless.baseUrl, 'POST', '/api/servers', input());
+    assert.equal(r.status, 201);
+    // A check would have been opened before this request.
+    await fetch(`${fake.url}/echo`);
+    assert.deepEqual(fake.requests.map(q => q.url), ['/api/health', '/echo'], 'only the probe of the save');
+    await removeServer(r.body.server.id);
+  } finally {
+    await headless.close();
+    main.serverMonitor.start();
+  }
+});

@@ -466,3 +466,30 @@ test('proxy: a plugin response is neither re-encoded nor compressed', async () =
     await boot.close();
   }
 });
+
+// Invariant: behind another cc the plugin's external prefix is the one that cc names, whatever this one's own
+// CC_BASE_PATH is, so a redirect never leaves the page it is shown on.
+test('X-CC-Forwarded-Base replaces the base in X-Forwarded-Prefix, Location and the bare-id redirect, and is handed on extended', async () => {
+  const mount = '/servers/s_ab12cd34';
+  for (const opts of [undefined, { basePath: BASE }]) {
+    const boot = await setup(opts);
+    try {
+      const get = (p) => fetch(`${boot.baseUrl}/plugins/fake-plugin${p}`, { redirect: 'manual', headers: { 'x-cc-forwarded-base': mount } });
+      const seen = await (await get('/request-headers')).json();
+      assert.equal(seen['x-forwarded-prefix'], `${mount}/plugins/fake-plugin`);
+      assert.equal(seen['x-cc-forwarded-base'], `${mount}/plugins/fake-plugin`);
+      assert.equal((await get('/redirect')).headers.get('location'), `${mount}/plugins/fake-plugin/somewhere`);
+      assert.equal((await get('?a=1')).headers.get('location'), `${mount}/plugins/fake-plugin/?a=1`);
+    } finally { await boot.close(); }
+  }
+});
+
+test('an X-CC-Forwarded-Base that is no clean path prefix is ignored', async () => {
+  const boot = await setup({ basePath: BASE });
+  try {
+    for (const bad of ['servers/x', '/', '//evil.example', '/a/../b', '/a/', '/a"b', '/a b', 'https://evil.example']) {
+      const r = await fetch(`${boot.baseUrl}/plugins/fake-plugin`, { redirect: 'manual', headers: { 'x-cc-forwarded-base': bad } });
+      assert.equal(r.headers.get('location'), `${BASE}/plugins/fake-plugin/`, bad);
+    }
+  } finally { await boot.close(); }
+});
