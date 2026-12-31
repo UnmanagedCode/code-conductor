@@ -310,3 +310,17 @@ export type ServerRestartState =
 export interface Topic { id: string; name: string; color: string }
 export interface TopicMember { topic: string | null; parked: boolean }
 export interface TopicsDoc { topics: Topic[]; members: Record<string, TopicMember> }
+
+// GET /api/servers (src/servers/): the other ccs this one forwards to, in
+// display order. What each state means: docs/protocol/servers.md → States.
+export type ServerState = 'checking' | 'ok' | 'outdated' | 'login_refused' | 'unreachable' | 'not_cc' | 'self';
+// `waiting`: how many of its sessions wait on the user, null when unknown.
+// `detail`: a short cause for a state other than `ok`.
+export interface ServerStatus { state: ServerState; waiting: number | null; detail: string | null }
+// `color` is one of TOPIC_COLOR_IDS (shared/topics.ts). The stored login is
+// never in a row: `hasLogin` says only whether there is one.
+export interface ServerRow {
+  id: string; name: string; letters: string; color: string; url: string;
+  hasLogin: boolean;
+  status: ServerStatus;
+}
