@@ -2,6 +2,7 @@ import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { proxiedPluginHeaders } from '../securityHeaders.ts';
+import { joinSockets, relayResponse } from '../httpRelay.ts';
 
 // Same-origin reverse proxy for plugin backends — `/plugins/<id>/*` → the
 // child's `/*`. Hand-rolled on node:http/node:net: bodies are never parsed,
@@ -73,8 +74,6 @@ export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: Pl
     // gap — fail closed rather than forward to a default/null port.
     if (port == null) return jsonResponse(res, 503, { error: `plugin '${id}' has no running backend` });
 
-    // Set once the upstream response started streaming to the client.
-    let streaming: http.IncomingMessage | null = null;
     const up = http.request({
       host: '127.0.0.1',
       port,
@@ -87,30 +86,22 @@ export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: Pl
         'x-forwarded-proto': 'http',
         'x-forwarded-for': req.socket.remoteAddress ?? '',
       },
-    }, (upRes) => {
-      // cc's own security headers are dropped and a framing default added
-      // (proxiedPluginHeaders); the plugin's CSP and MIME types stay its own.
-      const headers = proxiedPluginHeaders(res, upRes.headers);
-      // Root-relative redirects from the child point back into its prefix.
-      if (typeof headers.location === 'string' && headers.location.startsWith('/')) {
-        headers.location = `${basePath}/plugins/${id}${headers.location}`;
-      }
-      // An upstream that aborts mid-body must end the client's response too.
-      upRes.on('error', () => res.destroy());
-      streaming = upRes;
-      res.writeHead(upRes.statusCode || 502, headers);
-      upRes.pipe(res);
     });
-    up.on('error', (e) => {
-      pluginHost.reportUpstreamFailure(id);
-      // Once the body is streaming, ending `res` here would race the pipe's remaining
-      // writes (an upstream over-sending past its Content-Length): cut the pair instead,
-      // unless the body already went out whole.
-      if (streaming) {
-        if (!res.writableEnded) { streaming.unpipe(res); res.destroy(); }
-        return;
-      }
-      jsonResponse(res, 502, { error: `plugin upstream error: ${e.message}` });
+    relayResponse(up, res, {
+      headersOf: (upRes) => {
+        // cc's own security headers are dropped and a framing default added
+        // (proxiedPluginHeaders); the plugin's CSP and MIME types stay its own.
+        const headers = proxiedPluginHeaders(res, upRes.headers);
+        // Root-relative redirects from the child point back into its prefix.
+        if (typeof headers.location === 'string' && headers.location.startsWith('/')) {
+          headers.location = `${basePath}/plugins/${id}${headers.location}`;
+        }
+        return headers;
+      },
+      onError: (e, started) => {
+        pluginHost.reportUpstreamFailure(id);
+        if (!started) jsonResponse(res, 502, { error: `plugin upstream error: ${e.message}` });
+      },
     });
     req.pipe(up);
   }
@@ -134,19 +125,14 @@ export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: Pl
     const { port } = pluginHost.runtimeInfo(id);
     if (port == null) return fail(503, 'Service Unavailable');
 
-    const up = net.connect(port, '127.0.0.1', () => {
-      // Replay the handshake with a rewritten request line; rawHeaders keeps
-      // the original order/casing (Sec-WebSocket-* et al).
-      up.write(`${req.method} ${subpath + u.search} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders)}\r\n`);
-      if (head && head.length) up.write(head);
-      up.pipe(socket);
-      socket.pipe(up);
-    });
-    // Tear the pair down together so neither side lingers.
-    up.on('error', () => { pluginHost.reportUpstreamFailure(id); socket.destroy(); });
-    socket.on('error', () => up.destroy());
-    up.on('close', () => socket.destroy());
-    socket.on('close', () => up.destroy());
+    const up = net.connect(port, '127.0.0.1');
+    up.on('error', () => pluginHost.reportUpstreamFailure(id));
+    // Replay the handshake with a rewritten request line; rawHeaders keeps the
+    // original order/casing (Sec-WebSocket-* et al). Written while connecting,
+    // so it is queued ahead of anything the join pipes.
+    up.write(`${req.method} ${subpath + u.search} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders)}\r\n`);
+    if (head && head.length) up.write(head);
+    joinSockets(up, socket);
   }
 
   return { handler, handleUpgrade };
