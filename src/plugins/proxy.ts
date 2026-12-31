@@ -29,10 +29,15 @@ const ID_PART_RE = /^\/([a-z][a-z0-9-]*)(\/.*)?$/;
 
 // Reconstruct the raw header block from req.rawHeaders (name/value pairs),
 // preserving order and casing (matters for Sec-WebSocket-* on upgrades).
-function rawHeaderLines(rawHeaders: string[]): string {
+// FORWARDED_BASE_HEADER, when present, is sent once and says `prefix`, as on a request.
+function rawHeaderLines(rawHeaders: string[], prefix: string): string {
   let out = '';
+  let baseSent = false;
   for (let i = 0; i < rawHeaders.length; i += 2) {
-    out += `${rawHeaders[i]}: ${rawHeaders[i + 1]}\r\n`;
+    const isBase = rawHeaders[i].toLowerCase() === FORWARDED_BASE_HEADER;
+    if (isBase && baseSent) continue;
+    baseSent ||= isBase;
+    out += `${rawHeaders[i]}: ${isBase ? prefix : rawHeaders[i + 1]}\r\n`;
   }
   return out;
 }
@@ -44,13 +49,15 @@ function jsonResponse(res: http.ServerResponse, status: number, body: unknown): 
 }
 
 export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: PluginHostProxyLike | null; basePath?: string }) {
+  const prefixOf = (req: http.IncomingMessage, id: string): string => `${requestBase(req.headers, basePath)}/plugins/${id}`;
+
   async function handler(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (!pluginHost) return jsonResponse(res, 404, { error: 'plugins are not available' });
     const u = new URL(req.url ?? '', 'http://placeholder');
     const m = ID_PART_RE.exec(u.pathname);
     if (!m) return jsonResponse(res, 404, { error: 'no plugin id in path' });
     const [, id, subpath] = m;
-    const prefix = `${requestBase(req.headers, basePath)}/plugins/${id}`;
+    const prefix = prefixOf(req, id);
 
     // Bare /plugins/<id> → /plugins/<id>/ so the child's relative asset
     // URLs resolve under its prefix.
@@ -134,7 +141,7 @@ export function buildPluginProxy({ pluginHost, basePath = '' }: { pluginHost: Pl
     // Replay the handshake with a rewritten request line; rawHeaders keeps the
     // original order/casing (Sec-WebSocket-* et al). Written while connecting,
     // so it is queued ahead of anything the join pipes.
-    up.write(`${req.method} ${subpath + u.search} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders)}\r\n`);
+    up.write(`${req.method} ${subpath + u.search} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders, prefixOf(req, id))}\r\n`);
     if (head && head.length) up.write(head);
     joinSockets(up, socket);
   }

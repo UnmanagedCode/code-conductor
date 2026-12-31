@@ -2,12 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { rawRequest } from './rawRequest.mjs';
 import { WebSocket } from 'ws';
 import { bootServer, waitFor, registerLocalProject } from './helpers.mjs';
 import { FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 import { pidAlive } from '../src/plugins/ports.ts';
+import { buildPluginProxy } from '../src/plugins/proxy.ts';
 import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
 
 // Boot the full server (helpers tmp root) with the fake plugin installed as
@@ -515,4 +517,46 @@ test("proxy: a plugin answer that cannot be passed on is cc's own 502, its conne
       });
     }
   } finally { await boot.close(); }
+});
+
+// What a plugin's backend receives for one upgrade sent as `lines`, byte for byte: buildPluginProxy itself, between
+// a client and a backend that are bare sockets.
+async function replayedUpgrade(lines, { basePath, body = '' } = {}) {
+  const sockets = new Set();
+  const keep = (s) => { sockets.add(s); s.on('error', () => {}); return s; };
+  const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server.address().port)); });
+  let got = '';
+  const backend = net.createServer((s) => { keep(s).on('data', (d) => { got += d.toString('latin1'); }); });
+  const port = await listen(backend);
+  const proxy = buildPluginProxy({ basePath, pluginHost: { ensureStarted: async () => {}, runtimeInfo: () => ({ status: 'ready', port }), reportUpstreamFailure() {} } });
+  const front = http.createServer();
+  front.on('upgrade', (req, socket, head) => { keep(socket); void proxy.handleUpgrade(req, socket, head); });
+  try {
+    const client = keep(net.connect(await listen(front), '127.0.0.1'));
+    client.write(`GET /plugins/demo/ws?x=1 HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n${body}`);
+    await waitFor(() => got.includes('\r\n\r\n') && got.endsWith(body), { label: 'the upgrade reached the backend' });
+    return got;
+  } finally {
+    for (const s of sockets) s.destroy();
+    front.close();
+    backend.close();
+  }
+}
+const UPGRADE = ['hOST: main.example', 'Connection: Upgrade', 'upgrade: websocket', 'Sec-WebSocket-KEY: abc==', 'X-Twice: 1', 'x-twice: 2'];
+const upgradeAs = (lines, body = '') => `GET /ws?x=1 HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n${body}`;
+
+// Invariant: without X-CC-Forwarded-Base an upgrade is replayed byte for byte but for the request line, with a base path or not.
+test('a plugin WebSocket upgrade without X-CC-Forwarded-Base is replayed byte for byte, order, casing and repeats kept', async () => {
+  for (const basePath of ['', BASE]) assert.equal(await replayedUpgrade(UPGRADE, { basePath, body: 'early' }), upgradeAs(UPGRADE, 'early'), `base '${basePath}'`);
+});
+
+// Invariant: an upgrade names the same mount to the plugin as a request does (the test of X-CC-Forwarded-Base above).
+test("a plugin WebSocket upgrade with X-CC-Forwarded-Base carries it once, extended to the plugin's own prefix, and nothing else changes", async () => {
+  const sent = (...values) => [UPGRADE[0], ...values.map(v => `X-CC-Forwarded-Base: ${v}`), ...UPGRADE.slice(1)];
+  const mount = '/servers/s_ab12cd34';
+  for (const basePath of ['', BASE]) {
+    assert.equal(await replayedUpgrade(sent(mount), { basePath }), upgradeAs(sent(`${mount}/plugins/demo`)), `base '${basePath}'`);
+    assert.equal(await replayedUpgrade(sent('/a/../b'), { basePath }), upgradeAs(sent(`${basePath}/plugins/demo`)), 'an unclean one is replaced by the own base');
+    assert.equal(await replayedUpgrade(sent(mount, mount), { basePath }), upgradeAs(sent(`${basePath}/plugins/demo`)), 'a repeated one is no clean prefix');
+  }
 });
