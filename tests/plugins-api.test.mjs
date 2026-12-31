@@ -1125,6 +1125,8 @@ test('GET /api/plugins/library/:id/info and its images', async () => {
     await fs.mkdir(path.join(seed, 'images'));
     await fs.writeFile(path.join(seed, 'info.md'), '# Hello\n');
     await fs.writeFile(path.join(seed, 'images', 'a b.png'), png);
+    await fs.mkdir(path.join(seed, 'images', 'sub'));
+    await fs.writeFile(path.join(seed, 'images', 'sub', 'f.png'), png);
     await fs.writeFile(path.join(seed, 'images', 'x.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
     await git(seed, 'add', '-A');
     await git(seed, '-c', 'user.name=test', '-c', 'user.email=test@test', 'commit', '-q', '-m', 'page');
@@ -1148,7 +1150,7 @@ test('GET /api/plugins/library/:id/info and its images', async () => {
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
     assert.deepEqual(Buffer.from(await r.arrayBuffer()), png);
 
-    for (const [name, v] of [['x.svg', page.body.commit], ['a b.png', '0'.repeat(40)], ['a b.png', '']]) {
+    for (const [name, v] of [['x.svg', page.body.commit], ['sub/f.png', page.body.commit], ['a b.png', '0'.repeat(40)], ['a b.png', '']]) {
       const refused = await image(name, v);
       assert.equal(refused.status, 404, `${name} v=${v}`);
       assert.doesNotMatch(refused.headers.get('cache-control') ?? '', /immutable/);

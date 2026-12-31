@@ -15,6 +15,7 @@ import type { ExecResult } from '../systems/system.ts';
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_BRANCH_BYTES = 5 * 1024 * 1024;
+const MAX_FILES = 100;
 // MAX_SIZE in web/src/components/markdown/guard.ts: longer text shows as raw source.
 const MAX_MARKDOWN_BYTES = 256 * 1024;
 const GIT_MESSAGE_CAP = 500;
@@ -25,7 +26,9 @@ const IMAGE_DIR = 'images/';
 const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
 };
-const imageType = (name: string): string | undefined => IMAGE_TYPES[path.posix.extname(name).toLowerCase()];
+// The type `images/<name>` is served as; none for a file the page does not serve.
+const imageType = (name: string): string | undefined =>
+  (name.includes('/') ? undefined : IMAGE_TYPES[path.posix.extname(name).toLowerCase()]);
 
 // PAGE is what is shown, NEXT what the last fetch got. Only an open moves PAGE,
 // so the images of a page on screen stay readable while a refresh runs.
@@ -56,9 +59,18 @@ const gitMessage = (r: ExecResult): string =>
   r.timedOut ? `git did not finish within ${GIT_TIMEOUT_MS / 1000} seconds`
     : ((r.stderr || r.stdout).trim() || `git exited with code ${r.code}`).slice(0, GIT_MESSAGE_CAP);
 
+// The page's name in the log: a URL's user info can be a token.
+function pageLabel({ source, local, branch }: InfoSource): string {
+  if (local) return `${source} (branch '${branch}')`;
+  const url = new URL(source);
+  url.username = '';
+  url.password = '';
+  return `${url.href} (branch '${branch}')`;
+}
+
 const kib = (n: number) => `${Math.ceil(n / 1024)} KiB`;
-const tooLarge = (what: string, limit: number) =>
-  httpError(413, `${what}; the limit is ${kib(limit)}`, { code: 'PLUGIN_INFO_TOO_LARGE' });
+const tooLarge = (what: string, limit: string) =>
+  httpError(413, `${what}; the limit is ${limit}`, { code: 'PLUGIN_INFO_TOO_LARGE' });
 
 export function createInfoPages({ platform }: { platform: Platform }): InfoPages {
   // Per cache repo, so gc and fetch never run in one repo at once: gc could
@@ -96,27 +108,30 @@ export function createInfoPages({ platform }: { platform: Platform }): InfoPages
   async function readPage(repo: string, commit: string, branch: string): Promise<InfoPage> {
     // Bounded: a few small trees that share subtrees can list billions of files.
     const listing = await git(repo, ['ls-tree', '-r', '-l', '-z', commit], { maxBufferBytes: MAX_BRANCH_BYTES });
-    if (listing.outputOverflowed) throw tooLarge(`the file list of branch '${branch}' is too long`, MAX_BRANCH_BYTES);
+    const entries = listing.stdout.split('\0').filter(Boolean);
+    if (listing.outputOverflowed || entries.length > MAX_FILES) {
+      throw tooLarge(`branch '${branch}' holds more than ${MAX_FILES} files`, `${MAX_FILES} files`);
+    }
     if (listing.code !== 0) throw httpError(500, `git ls-tree failed in the info page cache: ${gitMessage(listing)}`);
-    const files = listing.stdout.split('\0').filter(Boolean).map((line) => {
+    const files = entries.map((line) => {
       const tab = line.indexOf('\t');
       const [, type, , size] = line.slice(0, tab).split(/ +/);
       return { name: line.slice(tab + 1), type, size: Number(size) };
     }).filter(f => f.type === 'blob');
 
     const total = files.reduce((n, f) => n + f.size, 0);
-    if (total > MAX_BRANCH_BYTES) throw tooLarge(`branch '${branch}' holds ${kib(total)}`, MAX_BRANCH_BYTES);
+    if (total > MAX_BRANCH_BYTES) throw tooLarge(`branch '${branch}' holds ${kib(total)}`, kib(MAX_BRANCH_BYTES));
     const page = files.find(f => f.name === PAGE_FILE);
     if (!page) {
       throw httpError(404, `branch '${branch}' has no ${PAGE_FILE} at its root`, { code: 'PLUGIN_INFO_NO_PAGE' });
     }
-    if (page.size > MAX_MARKDOWN_BYTES) throw tooLarge(`${PAGE_FILE} is ${kib(page.size)}`, MAX_MARKDOWN_BYTES);
+    if (page.size > MAX_MARKDOWN_BYTES) throw tooLarge(`${PAGE_FILE} is ${kib(page.size)}`, kib(MAX_MARKDOWN_BYTES));
 
     return {
       commit,
       markdown: await mustGit(repo, ['cat-file', 'blob', `${commit}:${PAGE_FILE}`]),
       images: files.filter(f => f.name.startsWith(IMAGE_DIR)).map(f => f.name.slice(IMAGE_DIR.length))
-        .filter(name => !name.includes('/') && imageType(name)),
+        .filter(imageType),
     };
   }
 
@@ -164,9 +179,9 @@ export function createInfoPages({ platform }: { platform: Platform }): InfoPages
       if (got.ok) return;
       // Without NEXT the next open builds afresh, and reports the missing branch.
       if (got.gone) await mustGit(repo, ['update-ref', '-d', NEXT]);
-      else console.warn(`pluginLibrary: could not refresh the info page of ${src.source}: ${got.message}`);
+      else console.warn(`pluginLibrary: could not refresh the info page of ${pageLabel(src)}: ${got.message}`);
     } catch (e) {
-      console.warn(`pluginLibrary: could not refresh the info page of ${src.source}: ${errMsg(e)}`);
+      console.warn(`pluginLibrary: could not refresh the info page of ${pageLabel(src)}: ${errMsg(e)}`);
     }
   }
 
@@ -214,8 +229,8 @@ export function createInfoPages({ platform }: { platform: Platform }): InfoPages
     const shown = await git(repo, ['rev-parse', '--verify', '--quiet', PAGE]);
     if (shown.code !== 0 || shown.stdout.trim() !== commit) throw missing();
     const r = await git(repo, ['cat-file', 'blob', `${commit}:${IMAGE_DIR}${name}`], { encoding: 'buffer', maxBufferBytes: MAX_BRANCH_BYTES });
-    if (r.code !== 0 || !r.stdoutBytes) throw missing();
-    return { type, bytes: r.stdoutBytes };
+    if (r.code !== 0) throw missing();
+    return { type, bytes: r.stdoutBytes! };
   }
 
   async function prune(keep: InfoSource[]): Promise<void> {

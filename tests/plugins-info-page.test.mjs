@@ -324,7 +324,31 @@ test('failures: a small branch whose trees list without end is refused', () => w
   let tree = await mktree(Array.from({ length: 20 }, (_, i) => `100644 blob ${blob}\tf${i}`));
   for (let depth = 0; depth < 8; depth++) tree = await mktree(Array.from({ length: 20 }, (_, i) => `040000 tree ${tree}\td${i}`));
   await git(repo.mirror, 'update-ref', 'refs/heads/bomb', await git(repo.mirror, 'commit-tree', '-m', 'bomb', tree));
-  await refusal(pages().open({ ...repo.remote, branch: 'bomb' }), 413, 'PLUGIN_INFO_TOO_LARGE');
+  const e = await refusal(pages().open({ ...repo.remote, branch: 'bomb' }), 413, 'PLUGIN_INFO_TOO_LARGE');
+  assert.match(e.message, /more than 100 files/);
+}));
+
+test('failures: 100 files open, one more is refused by count', () => withRoot(async ({ repo, pages }) => {
+  assert.equal((await pages().open(repo.remote)).images.length, 99);
+  await repo.publish({ 'one-more.txt': 'x' });
+  const e = await refusal(pages().open(repo.asMirror), 413, 'PLUGIN_INFO_TOO_LARGE');
+  assert.match(e.message, /more than 100 files/);
+}, Object.fromEntries(Array.from({ length: 98 }, (_, i) => [`images/n${i}.png`, 'x']))));
+
+test('a failed refresh logs the page without the URL\'s user info', () => withRoot(async ({ repo, pages, warnings }) => {
+  // Nothing listens on port 1: the refresh fails there. The first fetch is sent to the real repo.
+  const source = 'http://someuser:s3cret-token@127.0.0.1:1/org/pages.git';
+  let up = true;
+  const { platform } = spyPlatform((verb, argv) => (up && verb === 'fetch' ? { argv: argv.map(a => (a === source ? repo.remote.source : a)) } : null));
+  const p = pages(platform);
+  const src = { source, local: false, branch: 'info' };
+  await p.open(src);
+  up = false;
+  await p.open(src);
+  await p.idle();
+  assert.equal(warnings().length, 1);
+  assert.match(warnings()[0], /127\.0\.0\.1:1\/org\/pages\.git.*'info'/);
+  assert.doesNotMatch(warnings()[0], /someuser|s3cret-token/);
 }));
 
 test('failures: a branch deleted after its page was cached is reported by a later open', () => withRoot(async ({ repo, pages }) => {
@@ -357,7 +381,7 @@ test('images: raster files directly under images/, and only from the page shown'
   assert.deepEqual([...page.images].sort(), ['B.JPG', 'a.png', 'c.webp', 'd.gif', 'e.jpeg']);
   assert.equal((await p.image(src, 'B.JPG', page.commit)).type, 'image/jpeg');
   for (const [name, commit] of [
-    ['x.svg', page.commit], ['notes.txt', page.commit], ['none.png', page.commit],
+    ['x.svg', page.commit], ['notes.txt', page.commit], ['none.png', page.commit], ['sub/f.png', page.commit],
     ['a.png', repo.main], ['a.png', repo.first], ['a.png', ''], ['a.png', 'refs/cc/page'],
   ]) await refusal(p.image(src, name, commit), 404, undefined);
 }, { 'images/B.JPG': 'b', 'images/c.webp': 'c', 'images/d.gif': 'd', 'images/e.jpeg': 'e', 'images/x.svg': '<svg/>', 'images/notes.txt': 't', 'images/sub/f.png': 'f', 'top.png': 't' }));

@@ -43,14 +43,15 @@ git push -u origin info
 ```
 
 - **Theme pairs.** Name two versions of an image `<name>.light.<ext>` and `<name>.dark.<ext>` and link either one: the page shows the version for the current theme, and swaps it when the theme changes. With only one of the two, that one shows in both themes.
-- **Images** are the types in `IMAGE_TYPES` (`src/plugins/infoPage.ts`): PNG, JPEG, GIF and WebP. Link them as `images/<file>`; subdirectories of `images/` are not served. Any other image, one on another site included, shows as its Markdown source.
+- **Images** are the types in `IMAGE_TYPES` (`src/plugins/infoPage.ts`): PNG, JPEG, GIF and WebP. The page limits their height on all but phone-width windows, so a phone screenshot is seen whole. Link them as `images/<file>`; subdirectories of `images/` are not served. Any other image, one on another site included, shows as its Markdown source.
 - **No Git LFS.** cc reads the pointer file, not the image.
-- **Links must be absolute** (`https://…`). A relative link shows as its Markdown source.
+- **Write links in full** (`https://…`, or `mailto:`). A relative link without a leading `/` shows as its Markdown source. A link that starts with `/` or `#` is cc's own, never a file in the repo or a heading on the page: `/…` opens that path on the cc server, and `#…` opens a cc view, or shows as its source when it names none.
 - **Raw HTML** shows as text, as in all Markdown in cc.
 
 | Limit | Constant in `src/plugins/infoPage.ts` |
 |---|---|
 | all files on the branch together, 5 MiB | `MAX_BRANCH_BYTES` |
+| number of files on the branch, 100 | `MAX_FILES` |
 | `info.md`, 256 KiB | `MAX_MARKDOWN_BYTES` |
 | each git command, 60 s | `GIT_TIMEOUT_MS` |
 
@@ -59,7 +60,7 @@ git push -u origin info
 Each page has one bare repo at `<orchStoreRoot()>/plugins/info/<key>.git`, where the key is a hash of the repo and the branch. The directory is a cache and is safe to delete.
 
 - The first open fetches the page and waits for it. Listing the Library fetches no page.
-- A later open shows the cached page at once and fetches in the background. **A changed page therefore shows on the open after that one.** A failed background fetch keeps the cached page and is logged, so a page seen before opens offline.
+- A later open shows the cached page at once and fetches in the background. **A changed page therefore shows on the open after that one.** When the repo cannot be reached, the cached page is kept and the failure is logged, so a page seen before opens offline. When the branch is gone, the next open reports that instead of showing the page.
 - `refs/cc/page` is the page shown and `refs/cc/next` the last fetch. Only an open moves the first to the second, so the images of a page on screen keep loading while a fetch runs.
 - An open deletes the caches of pages that no catalog entry names any more.
 
