@@ -104,6 +104,10 @@ const libLine = () => ownStatus('library-list')?.textContent ?? '';
 const toneOf = (el: HTMLElement | null) => el?.dataset.tone ?? 'absent';
 const pluginsTone = () => toneOf(ownStatus('plugin-list'));
 const libTone = () => toneOf(ownStatus('library-list'));
+/** Every status line of a card, in order: an action's or the load's own, then a load error. */
+const statuses = (list: 'plugin-list' | 'library-list') =>
+  Array.from(screen.getByTestId(list).parentElement!.children).filter((el) => el.getAttribute('role') === 'status').map((el) => el.textContent);
+const LIBRARY_DOWN = 'Failed to load the Plugin Library: library unavailable';
 const tail = () => screen.queryByText('Install output', { selector: 'summary' })?.closest('details')?.querySelector('pre')?.textContent ?? '';
 const gets = (url: '/api/plugins' | '/api/plugins/library') => calls.filter((c) => c.method === 'GET' && c.url === url).length;
 const posts = (url: string) => calls.filter((c) => c.method === 'POST' && c.url === url);
@@ -694,7 +698,7 @@ describe('Plugins → reloads', () => {
   });
 
   // A reload that fails after an action leaves its own message on the plugin list's line and no action's progress note on either line.
-  it("a library reload that fails after an action says so on both lines, beside the action's own outcome, and leaves no progress note", async () => {
+  it("a reload that fails after an action says so on the plugin list's line and leaves no progress note on either line", async () => {
     rows = [PL];
     library = [SHARE];
     let libraryDown = false;
@@ -707,31 +711,32 @@ describe('Plugins → reloads', () => {
     await waitFor(() => expect(libLine()).toMatch(/^1\b/));
     const g = gets('/api/plugins/library');
 
-    fireEvent.click(entryButton('code-share', 'Install'));
     libraryDown = true;
-    await finish(await streamAt(0), ok({ id: 'code-share', name: 'code-share', postClone: null }));
-    await waitFor(() => expect(libLine()).toMatch(/^Installed Code Share; it is now under Installed.*library unavailable$/));
-    expect(gets('/api/plugins/library')).toBe(g + 1);
-    expect(libTone()).toBe('error');
-
     showTab('installed');
     fireEvent.click(button('Rescan'));
-    await waitFor(() => expect(gets('/api/plugins/library')).toBe(g + 2));
-    await waitFor(() => expect(pluginsLine()).toBe('Failed to load the Plugin Library: library unavailable'));
+    await waitFor(() => expect(pluginsLine()).toMatch(/library unavailable/));
     expect(pluginsTone()).toBe('error');
+
     showTab('library');
-    expect(libLine()).toBe('Failed to load the Plugin Library: library unavailable');
-    expect(libTone()).toBe('error');
+    fireEvent.click(entryButton('code-share', 'Install'));
+    await finish(await streamAt(0), ok({ id: 'code-share', name: 'code-share', postClone: null }));
+    await waitFor(() => {
+      expect(gets('/api/plugins/library')).toBe(g + 2);
+      expect(entryButtons('code-share')).toEqual(['Install']);
+    });
+    expect(libLine()).toBe('Installed Code Share; it is now under Installed');
+    expect(libTone()).toBe('muted');
+    showTab('installed');
+    expect(pluginsLine()).toMatch(/library unavailable/);
   });
 
-  it('a library that fails to load takes its cards and every Details button with it, honours the reset, and comes back with the next load', async () => {
+  it('a library reload that fails keeps the last library, says so on both tabs and honours the reset; the next load clears the error', async () => {
     rows = [SHARE_A];
     library = [{ ...INSTALLED, updateAvailable: true }];
     let libraryDown = false;
     serve({
       'GET /api/plugins/library': () => (libraryDown ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped }),
       'POST /api/plugins/rescan': () => ({ ok: true }),
-      'POST /api/plugins/share-a/disable': () => ({}),
     });
     const details = () => screen.queryAllByRole('button', { name: /^Details of/ });
     wrap();
@@ -745,27 +750,49 @@ describe('Plugins → reloads', () => {
     expect(live('code-share')).toMatch(/old output/);
 
     showTab('installed');
-    expect(details()).toHaveLength(1);
     libraryDown = true;
     fireEvent.click(button('Rescan'));
-    await waitFor(() => expect(pluginsLine()).toBe('Failed to load the Plugin Library: library unavailable'));
-    expect(details()).toEqual([]);
-    fireEvent.click(within(document.querySelector('[data-plugin="share-a"]') as HTMLElement).getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(posts('/api/plugins/share-a/disable')).toHaveLength(1));
-    await waitFor(() => expect(button('Rescan').disabled).toBe(false));
+    await waitFor(() => expect(statuses('plugin-list')).toEqual([LIBRARY_DOWN]));
+    expect(details()).toHaveLength(1);
     showTab('library');
-    expect(entry('code-share')).toBeNull();
-    expect(libLine()).toBe('Failed to load the Plugin Library: library unavailable');
+    expect(statuses('library-list')).toEqual([LIBRARY_DOWN]);
+    expect(entryButtons('code-share')).toEqual(['Update']);
+    expect(live('code-share')).toBe('');
 
     libraryDown = false;
     showTab('installed');
     fireEvent.click(button('Rescan'));
-    await waitFor(() => expect(details()).toHaveLength(1));
-    expect(pluginsLine()).toBe('1 plugin');
+    await waitFor(() => expect(statuses('plugin-list')).toEqual(['1 plugin']));
     showTab('library');
-    expect(entryButtons('code-share')).toEqual(['Update']);
-    expect(libLine()).toMatch(/^1 in library/);
-    expect(live('code-share')).toBe('');
+    expect(statuses('library-list')).toEqual([expect.stringMatching(/^1 in library/)]);
+  });
+
+  it("a library load error shows beside an action's result on both tabs, and a later load clears the error alone", async () => {
+    rows = [BEHIND_A];
+    library = [BEHIND];
+    let libraryDown = false;
+    serve({
+      'GET /api/plugins/library': () => (libraryDown ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped }),
+      'POST /api/plugins/library/behind/update': newStream,
+    });
+    const view = wrap();
+    showTab('library');
+    await waitFor(() => expect(entry('behind')).not.toBeNull());
+    fireEvent.click(entryButton('behind', 'Update'));
+    libraryDown = true;
+    await finish(await streamAt(0), ok({ project: 'behind', postPull: null, restarted: { ok: false, error: 'port taken' } }));
+    const result = 'Updated Behind, but restarting its backend failed: port taken';
+    await waitFor(() => expect(statuses('library-list')).toEqual([result, LIBRARY_DOWN]));
+    showTab('installed');
+    expect(statuses('plugin-list')).toEqual([result, LIBRARY_DOWN]);
+
+    // A remount's load keeps action notes.
+    libraryDown = false;
+    view.unmount();
+    wrap();
+    await waitFor(() => expect(statuses('plugin-list')).toEqual([result]));
+    showTab('library');
+    expect(statuses('library-list')).toEqual([result]);
   });
 
   it.each([['the library alone', false], ['the plugin list too', true]])('a first load that fails for %s ends Loading… on both tabs with the error', async (_name, rowsDown) => {
@@ -778,7 +805,7 @@ describe('Plugins → reloads', () => {
     await waitFor(() => expect(pluginsLine()).toMatch(/library unavailable/));
     if (rowsDown) expect(pluginsLine()).toMatch(/plugins unavailable/);
     showTab('library');
-    expect(libLine()).toBe('Failed to load the Plugin Library: library unavailable');
+    expect(statuses('library-list')).toEqual([LIBRARY_DOWN]);
     expect(libTone()).toBe('error');
   });
 });
@@ -1057,14 +1084,13 @@ describe('Plugins → Update all', () => {
   });
 
   // A closing reload that fails leaves the pre-run list: Update all re-arms for both entries, the plugin list's line says why, and the change still names the updated projects' plugins from the rows already loaded.
-  it('Update all frees the guard when the library reload after the run fails, and offers itself again once the library loads', async () => {
+  it('Update all re-arms its button when the reload after the run fails', async () => {
     rows = [SHARE_A, BEHIND_A, ELSEWHERE];
     library = [INSTALLED, BEHIND];
     let libraryDown = false;
     serve({
       'GET /api/plugins/library': () => (libraryDown ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped }),
       'POST /api/plugins/library/behind/update': newStream,
-      'POST /api/plugins/rescan': () => ({ ok: true }),
     });
     wrap();
     showTab('library');
@@ -1077,17 +1103,12 @@ describe('Plugins → Update all', () => {
     await waitFor(() => expect(pluginsLine()).toMatch(/library unavailable/));
     expect(pluginsTone()).toBe('error');
     showTab('library');
-    await waitFor(() => expect(libLine()).toMatch(/^Updated 2 of 2.*library unavailable$/));
-    // The dropped library says nothing about what is still behind.
-    expect(updateAllButton().textContent).toBe('Update all');
-    expect(updateAllButton().disabled).toBe(true);
+    await waitFor(() => expect(libLine()).toMatch(/Updated 2 of 2/));
+    expect(updateAllButton().textContent).toMatch(/\(2\)/);
+    expect(updateAllButton().disabled).toBe(false);
+    expect(entryButton('code-share', 'Update').disabled).toBe(false);
+    expect(entryButton('behind', 'Update').disabled).toBe(false);
     expect(pluginsChangeStore.get().lastChange).toEqual({ action: 'update', ids: ['share-a', 'behind-a'] });
-    libraryDown = false;
-    showTab('installed');
-    fireEvent.click(button('Rescan'));
-    showTab('library');
-    await waitFor(() => expect(updateAllButton().textContent).toMatch(/\(2\)/));
-    await waitFor(() => expect(updateAllButton().disabled).toBe(false));
   });
 
   // A reload that finds the library empty disarms an armed Update all.
@@ -1685,9 +1706,7 @@ describe('Plugins → Restart all', () => {
     wrap();
     await waitFor(() => expect(queryRestartAll()).not.toBeNull());
     fireEvent.click(restartAllButton());
-    await waitFor(() => expect(pluginsLine()).toMatch(/^Restarted 1 of 1 plugin/));
-    expect(pluginsLine()).toMatch(/plugins unavailable/);
-    expect(pluginsTone()).toBe('error');
+    await waitFor(() => expect(statuses('plugin-list')).toEqual(['Restarted 1 of 1 plugin', 'Failed to load plugins: plugins unavailable']));
     expect(restartAllButton().textContent).toMatch(/\(1\)/);
     expect(restartAllButton().disabled).toBe(false);
   });

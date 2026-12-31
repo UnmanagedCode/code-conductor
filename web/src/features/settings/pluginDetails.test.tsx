@@ -352,8 +352,8 @@ describe('Plugins → Details on the Installed tab', () => {
     await waitFor(() => expect(installedLine()).toBe('2 plugins'));
   });
 
-  it('when the library fails to load after an update, the open dialog keeps its page and says what happened, but offers no action', async () => {
-    library = [installed(PAGED, { updateAvailable: true, postPull: 'npm ci' })];
+  it('when the library fails to load after an update, the open dialog keeps its page and shows the outcome and the error', async () => {
+    library = [installed(PAGED, { updateAvailable: true })];
     let down = false;
     serve({ 'GET /api/plugins/library': () => (down ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped: [] }) });
     await openInstalled();
@@ -362,14 +362,42 @@ describe('Plugins → Details on the Installed tab', () => {
     fireEvent.click(inDialog('Update'));
     down = true;
     await finish({ type: 'result', ok: true, result: { project: 'paged-project', postPull: null, restarted: null } });
-    const outcome = 'Updated Paged — Failed to load the Plugin Library: library unavailable';
-    await within(dialog()).findByText(outcome);
+    await within(dialog()).findByText('Updated Paged');
+    expect(within(dialog()).getByText('Failed to load the Plugin Library: library unavailable')).toBeTruthy();
     expect(within(dialog()).getByText('Welcome')).toBeTruthy();
-    expect(within(dialog()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close']);
 
-    // The row's Details button went with the library, so focus goes to the tab.
+    fireEvent.click(inDialog('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(rowDetails('paged-project')));
+    expect(installedLine()).toBe('Updated Paged');
+  });
+
+  it('focus goes to the Installed tab when the row is gone by the time the dialog closes', async () => {
+    library = [installed(PAGED, { updateAvailable: true })];
+    await openInstalled();
+    openRow('paged-project');
+    fireEvent.click(inDialog('Update'));
+    library = [installed(PAGED)];
+    rows = [];
+    await finish({ type: 'result', ok: true, result: { project: 'paged-project', postPull: null, restarted: null } });
+    await within(dialog()).findByText('installed as paged-project · up to date');
+    expect(rowCard('paged-project')).toBeNull();
     fireEvent.click(inDialog('Close'));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: /^Installed/ })));
-    expect(installedLine()).toBe(outcome);
+  });
+
+  it('a dialog that closed because the library lost its entry stays closed when a later load brings the entry back', async () => {
+    library = [installed(PAGED, { updateAvailable: true })];
+    serve({ 'POST /api/plugins/rescan': () => ({ ok: true }) });
+    await openInstalled();
+    openRow('paged-project');
+    fireEvent.click(inDialog('Update'));
+    library = [];
+    await finish({ type: 'result', ok: true, result: { project: 'paged-project', postPull: null, restarted: null } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    library = [installed(PAGED)];
+    fireEvent.click(await screen.findByRole('button', { name: 'Rescan' }));
+    await waitFor(() => expect(rowDetails('paged-project')).not.toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

@@ -385,6 +385,25 @@ describe('About: Update plugins', () => {
     await waitFor(() => expect(pluginButtons()).toEqual([]));
   });
 
+  // Invariant: a failed library reload does not take the Update plugins button away.
+  it('Update plugins stays offered when a later library load fails', async () => {
+    library = [entry('a')];
+    let down = false;
+    const calls = mockFetch({
+      ...PLUGIN_ROUTES,
+      'GET /api/plugins/library': () => (down ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped: [] }),
+      'GET /api/settings/self-update': () => ({ version: '1.0', restart: CURRENT, canCheck: true }),
+    });
+    const view = render(<AboutSection />);
+    await waitFor(() => expect(pluginButtons()).toEqual([['Update plugins (1)', false]]));
+    down = true;
+    view.unmount();
+    render(<AboutSection />);
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/plugins/library')).toHaveLength(2));
+    await waitFor(() => expect(pluginsStore.get().loadError.library).toMatch(/library unavailable/));
+    expect(pluginButtons()).toEqual([['Update plugins (1)', false]]);
+  });
+
   // Invariant: opening About leaves a running plugin action's status line and live output on the Plugins page.
   it('opening About keeps a running row Update\'s status line and live output', async () => {
     const held = ndjsonStream();

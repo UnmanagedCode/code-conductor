@@ -37,7 +37,7 @@ function InfoPageBody({ id }: { id: string }) {
   return <Markdown text={load.page.markdown} imageSrc={imageSrc} className={PAGE} />;
 }
 
-function DetailsBody({ entry, actions, log, note, bodyRef }: { entry: LibraryEntry; bodyRef: React.Ref<HTMLDivElement>; actions: React.ReactNode; log: string; note: Note }) {
+function DetailsBody({ entry, actions, log, note, loadError, bodyRef }: { entry: LibraryEntry; bodyRef: React.Ref<HTMLDivElement>; actions: React.ReactNode; log: string; note: Note; loadError: string | null }) {
   // A note from before the dialog opened is about something else.
   const [noteAtOpen] = React.useState(note);
   const href = repoHref(entry.repo);
@@ -67,6 +67,7 @@ function DetailsBody({ entry, actions, log, note, bodyRef }: { entry: LibraryEnt
         <div className="flex flex-wrap items-center gap-2">{actions}</div>
         <LogBox text={log} className="max-h-24" />
         {note !== noteAtOpen && <Status text={note?.text} tone={note?.error ? 'error' : 'muted'} className="max-h-24 overflow-y-auto" />}
+        <Status text={loadError} tone="error" className="max-h-24 overflow-y-auto" />
       </div>
     </>
   );
@@ -76,7 +77,7 @@ function DetailsBody({ entry, actions, log, note, bodyRef }: { entry: LibraryEnt
  * A library entry's Details: its info page between a fixed header and a footer with the card's own `actions`.
  * `returnFocus` names the control that takes the focus when it closes, unless something else has taken it.
  */
-export function PluginDetailsDialog({ entry, onClose, returnFocus, ...body }: { entry: LibraryEntry | null; onClose: () => void; returnFocus: () => HTMLElement | null; actions: React.ReactNode; log: string; note: Note }) {
+export function PluginDetailsDialog({ entry, onClose, returnFocus, ...body }: { entry: LibraryEntry | null; onClose: () => void; returnFocus: () => HTMLElement | null; actions: React.ReactNode; log: string; note: Note; loadError: string | null }) {
   const bodyRef = React.useRef<HTMLDivElement>(null);
   // The part that scrolls, not the dialog around it: PageDown, Space and the arrows act on what holds the focus.
   const focusBody = (e: Event) => { e.preventDefault(); bodyRef.current?.focus(); };
