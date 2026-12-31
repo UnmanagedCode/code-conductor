@@ -114,7 +114,7 @@ test('a phone screenshot is seen whole and a wide one keeps the full width', asy
     const [b, t, w] = [(await body.boundingBox())!, (await tall.boundingBox())!, (await wide.boundingBox())!];
     expect(t.y, `the screenshot's top ${at}`).toBeGreaterThanOrEqual(b.y);
     expect(t.y + t.height, `the screenshot's bottom ${at}`).toBeLessThanOrEqual(b.y + b.height);
-    expect(t.width / t.height, `the screenshot's proportions ${at}`).toBeCloseTo(780 / 1688, 1);
+    expect(t.width / t.height, `the screenshot's proportions ${at}`).toBeCloseTo(780 / 1688, 2);
     expect(w.width / w.height, `the wide image's proportions ${at}`).toBeCloseTo(4, 1);
     const text = await body.locator('.md').evaluate((m) => m.clientWidth);
     expect(w.width, `the wide image's width ${at}`).toBeCloseTo(text, 0);
