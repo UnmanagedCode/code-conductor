@@ -55,7 +55,7 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 - **An answer or a definite failure: at once.** Definite is every error that is not a timeout, and a front's 502/503/504.
 - **A timeout: on the `SERVER_TIMEOUTS_TO_CUT`th in a row.** An earlier one changes nothing: the state stays, forwarding goes on, open connections are untouched. Any answer resets the count.
 - The next check is `SERVER_POLL_MS` after an `ok` one ended, `SERVER_RETRY_MS` after any other and after a first timeout. A forwarded request that could not reach the server brings the next check forward, but never while a first timeout is pending.
-- A hang is cut at most `SERVER_POLL_MS` + 2 × `SERVER_PROBE_TIMEOUT_MS` + `SERVER_RETRY_MS` after it starts. A cc that is silent for less than two timeouts and the retry between them keeps everything.
+- A hang is cut at most `SERVER_POLL_MS` + 3 × `SERVER_PROBE_TIMEOUT_MS` + `SERVER_RETRY_MS` after it starts. The longest case starts right after a health answer: only the health read decides, so the `waiting` read uses up that check's time and the check still counts as `ok`; the poll wait, a first timeout, the retry wait and a second timeout follow. A cc that is silent for less than two timeouts and the retry between them keeps everything.
 - Constants: `src/servers/timing.ts`.
 - A headless-family server ([rest.md](rest.md), `focus`) checks and forwards nothing: its servers read `checking`, and `/servers/<id>/` answers `SERVER_UNREACHABLE`.
 
