@@ -55,6 +55,19 @@ describe('viewed marker', () => {
     expect(b.posts).toEqual([['sa', 5]]);
   });
 
+  it('a cc that is not the one shown marks nothing viewed until it is, in a visible tab', async () => {
+    const b = await boot([inst({})], 'A');
+    const { ccPageStore } = await import('@/state/ccPage');
+    ccPageStore.set({ shown: false });
+    b.events.emit('instances');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await b.settle();
+    expect(b.posts).toEqual([]);
+    ccPageStore.set({ shown: true });
+    await b.settle();
+    expect(b.posts).toEqual([['sa', 5]]);
+  });
+
   it('a full-page view posts nothing until it closes back to the session', async () => {
     history.replaceState(null, '', '/#settings');
     const b = await boot([inst({})], 'A');

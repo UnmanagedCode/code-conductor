@@ -6,6 +6,7 @@ import {
   type AttentionTransition,
 } from './notifications';
 import { isSessionMuted, muteSession } from './mutes';
+import { ccPageStore } from '@/state/ccPage';
 
 const OPEN = { permission: 'granted' as const, globalEnabled: true, muted: false, onScreen: false };
 
@@ -84,6 +85,22 @@ describe('attentionNotification', () => {
     expect(n.body).toBe('fix the build');
     expect(n.tag).toBe('session:s1');
     expect(n.data).toEqual({ project: 'proj-a', instanceId: 'i1', sessionId: 's1' });
+  });
+});
+
+describe('a cc that is one of several', () => {
+  afterEach(() => ccPageStore.set({ shown: true, name: null }));
+  const t = (over: Partial<AttentionTransition> = {}): AttentionTransition => ({ kind: 'finished', sessionId: 's1', instanceId: 'i1', entry: { label: 'x', projectName: 'api' }, ...over });
+
+  it('its name leads every title and the summary\'s, and is neither in the tag nor the body', () => {
+    ccPageStore.set({ name: 'Workstation' });
+    expect(attentionNotification(t({ kind: 'waiting', ask: 'question', source: 'tool' })).title).toBe('❓ Workstation: api — waiting on you (question)');
+    expect(attentionNotification(t()).title).toBe('✓ Workstation: api — finished');
+    expect(attentionNotification(t({ isError: true })).title).toBe('❌ Workstation: api — turn errored');
+    expect(summaryText(['api', 'web', 'api'])).toEqual({ title: 'Workstation: 3 sessions need you', body: 'api, web' });
+    const { tag, body, data } = attentionNotification(t());
+    ccPageStore.set({ name: null });
+    expect(attentionNotification(t())).toMatchObject({ tag, body, data });
   });
 });
 
@@ -526,5 +543,24 @@ describe('the bell', () => {
     (globalThis as any).Notification = class { static permission: NotificationPermission = 'granted'; };
     initNotifications();
     expect(notificationStore.get()).toMatchObject({ permission: 'granted', globalEnabled: true });
+  });
+});
+
+describe('coming back to the page', () => {
+  afterEach(() => { ccPageStore.set({ shown: true, name: null }); __setSwRegistrationForTests(null); delete (globalThis as any).Notification; });
+
+  it('its pings close when its cc becomes the one shown, not when the tab returns to another cc', async () => {
+    ccPageStore.set({ shown: false });
+    const r = rig();
+    initNotifications();
+    await r.observe([inst('s1')]);
+    await r.observe([done('s1')]);
+    expect(r.open(), 'fixture check').toEqual(['session:s1']);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await __notificationsSettledForTests();
+    expect(r.open()).toEqual(['session:s1']);
+    ccPageStore.set({ shown: true });
+    await __notificationsSettledForTests();
+    expect(r.open()).toEqual([]);
   });
 });
