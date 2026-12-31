@@ -1,6 +1,7 @@
 // A width resized from an edge handle: dragged live, committed on release or
 // by the arrow keys (the WAI-ARIA window-splitter pattern), persisted per key.
 import * as React from 'react';
+import { localStore } from '@shared/pageScope';
 
 /** The edge of the resized box the handle sits on: 'right' grows with +dx (sidebar), 'left' grows with -dx (plugin column). */
 export type ResizeEdge = 'left' | 'right';
@@ -33,7 +34,7 @@ export type ResizableWidthOptions = {
 
 function readWidth(key: string, min: number): number | null {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStore()?.getItem(key);
     const n = raw ? Number(raw) : NaN;
     return Number.isFinite(n) ? Math.max(min, n) : null;
   } catch {
@@ -65,11 +66,11 @@ export function useResizableWidth(o: ResizableWidthOptions) {
   const commit = (w: number) => {
     const px = Math.round(w);
     setStored(px);
-    try { localStorage.setItem(o.storageKey, String(px)); } catch { /* private mode */ }
+    try { localStore()?.setItem(o.storageKey, String(px)); } catch { /* private mode */ }
   };
   const reset = () => {
     setStored(null);
-    try { localStorage.removeItem(o.storageKey); } catch { /* ignore */ }
+    try { localStore()?.removeItem(o.storageKey); } catch { /* ignore */ }
   };
   const toggle = () => (o.onToggle ?? reset)();
 

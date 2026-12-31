@@ -6,6 +6,7 @@
 // The collapse flag (split shown as a rail) is its own per-browser key.
 // A frame link from the docked page to another plugin records the page on the dock's back stack (dockBack.ts).
 import { createStore } from '@/state/createStore';
+import { localStore } from '@shared/pageScope';
 import { openView, parseHash, replaceHash, routeStore } from '@/state/route';
 import { sidebarPage } from '@/state/embed';
 import { on } from '@/app/events';
@@ -29,11 +30,11 @@ export const DOCK_WIDTH_STORAGE_KEY = 'code-conductor:plugin-dock-width';
 /** Whether the split shows as a rail; per browser like the split's width, cleared whenever the split selection is set or ended. */
 export const DOCK_COLLAPSED_STORAGE_KEY = 'code-conductor:plugin-dock-collapsed';
 export function readDockCollapsed(): boolean {
-  try { return localStorage.getItem(DOCK_COLLAPSED_STORAGE_KEY) === 'true'; } catch { return false; }
+  try { return localStore()?.getItem(DOCK_COLLAPSED_STORAGE_KEY) === 'true'; } catch { return false; }
 }
 export const dockCollapsedStore = createStore<{ collapsed: boolean }>({ collapsed: readDockCollapsed() });
 dockCollapsedStore.subscribe(() => {
-  try { localStorage.setItem(DOCK_COLLAPSED_STORAGE_KEY, String(dockCollapsedStore.get().collapsed)); } catch { /* storage unavailable */ }
+  try { localStore()?.setItem(DOCK_COLLAPSED_STORAGE_KEY, String(dockCollapsedStore.get().collapsed)); } catch { /* storage unavailable */ }
 });
 /** Collapse or restore the split; when the flag already has that value it neither persists nor notifies subscribers. */
 export function setDockCollapsed(collapsed: boolean) {
@@ -44,7 +45,7 @@ const NOTHING: DockState = { id: null, subpath: '/', mode: 'full' };
 
 export function readDockState(): DockState {
   try {
-    const v = JSON.parse(localStorage.getItem(DOCK_STORAGE_KEY) ?? 'null');
+    const v = JSON.parse(localStore()?.getItem(DOCK_STORAGE_KEY) ?? 'null');
     const valid = v !== null && typeof v === 'object'
       && (v.id === null || typeof v.id === 'string')
       && typeof v.subpath === 'string' && v.subpath.startsWith('/')
@@ -59,7 +60,7 @@ export const dockStore = createStore<DockState>(readDockState());
 
 dockStore.subscribe(() => {
   const { id, subpath, mode } = dockStore.get();
-  try { localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify({ id, subpath, mode })); } catch { /* storage unavailable */ }
+  try { localStore()?.setItem(DOCK_STORAGE_KEY, JSON.stringify({ id, subpath, mode })); } catch { /* storage unavailable */ }
 });
 
 /** Set while a frame link or Back changes the docked plugin, so the clear rule below leaves the back stack alone. */

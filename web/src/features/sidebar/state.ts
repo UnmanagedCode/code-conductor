@@ -1,6 +1,7 @@
 // Sidebar-only UI state: which groups are open, the Projects-lens filter, the
 // per-place session-list cache, and the 15s tick that keeps "ago" labels fresh.
 import { createSignal, createStore, useSignal, useStore } from '@/state/createStore';
+import { localStore } from '@shared/pageScope';
 import { agoTick } from '@/app/agoTick';
 import { appStore } from '@/state/app';
 import type { Instance } from '@/state/types';
@@ -15,7 +16,7 @@ const TOPICS_COLLAPSED_KEY = 'code-conductor:topics-collapsed';
 
 function loadList(key: string): string[] {
   try {
-    const arr = JSON.parse(localStorage.getItem(key) ?? '[]');
+    const arr = JSON.parse(localStore()?.getItem(key) ?? '[]');
     return Array.isArray(arr) ? arr.filter((s) => typeof s === 'string') : [];
   } catch {
     return [];
@@ -24,14 +25,14 @@ function loadList(key: string): string[] {
 
 function saveList(key: string, list: string[]) {
   try {
-    if (list.length === 0) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(list));
+    if (list.length === 0) localStore()?.removeItem(key);
+    else localStore()?.setItem(key, JSON.stringify(list));
   } catch { /* private mode / quota */ }
 }
 
 function loadFlag(key: string): boolean {
   try {
-    return localStorage.getItem(key) === '1';
+    return localStore()?.getItem(key) === '1';
   } catch {
     return false;
   }
@@ -39,8 +40,8 @@ function loadFlag(key: string): boolean {
 
 function saveFlag(key: string, on: boolean) {
   try {
-    if (on) localStorage.setItem(key, '1');
-    else localStorage.removeItem(key);
+    if (on) localStore()?.setItem(key, '1');
+    else localStore()?.removeItem(key);
   } catch { /* private mode / quota */ }
 }
 

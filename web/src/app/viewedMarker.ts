@@ -3,6 +3,7 @@
 // "Finished" group. Seen = tab visible and the session pane (not a full-page
 // view) showing.
 import { apiFetch } from '@shared/http';
+import { localStore } from '@shared/pageScope';
 import { appStore, activeInstance } from '@/state/app';
 import { routeStore } from '@/state/route';
 import { on } from './events';
@@ -27,7 +28,7 @@ function check() {
 }
 
 export function startViewedMarker() {
-  try { localStorage.removeItem(LEGACY_UNREAD_KEY); } catch { /* private mode */ }
+  try { localStore()?.removeItem(LEGACY_UNREAD_KEY); } catch { /* private mode */ }
   document.addEventListener('visibilitychange', check);
   on('select', () => queueMicrotask(check));
   on('instances', check);

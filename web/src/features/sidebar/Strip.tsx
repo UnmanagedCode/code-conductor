@@ -1,5 +1,6 @@
 import { deriveStrip, isStripEmpty, entryReason, type StripEntry } from '@shared/needsYou';
 import { autoResumeBadge } from '@shared/usage';
+import { localStore } from '@shared/pageScope';
 import * as React from 'react';
 import { ChevronRightIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -17,7 +18,7 @@ const FOLDED_KEY = 'code-conductor:strip-folded';
 
 function readFolded(): Group[] {
   try {
-    const v = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]');
+    const v = JSON.parse(localStore()?.getItem(FOLDED_KEY) ?? '[]');
     return Array.isArray(v) ? v.filter((g): g is Group => g in HEADS) : [];
   } catch {
     return [];
@@ -32,7 +33,7 @@ export function Strip({ m }: { m: SidebarModel }) {
   const [folded, setFolded] = React.useState<Group[]>(readFolded);
   const toggle = (name: Group) => setFolded((f) => {
     const next = f.includes(name) ? f.filter((x) => x !== name) : [...f, name];
-    try { localStorage.setItem(FOLDED_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    try { localStore()?.setItem(FOLDED_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
     return next;
   });
   if (isStripEmpty(g)) return null;

@@ -9,6 +9,7 @@ import { voiceStore } from '@/features/voice/store';
 import { emit, on } from '@/app/events';
 import { stickyPrompt } from '@/app/controller';
 import type { Instance } from '@/state/types';
+import type { PageStorage } from '@shared/pageScope';
 import { CONDUCTOR_LABEL } from '@shared/conductors';
 import { formatAutoResumeTime } from '@shared/usage';
 import { Composer } from './Composer';
@@ -277,16 +278,15 @@ describe('drafts', () => {
       [`${DRAFT_KEY_PREFIX}bad`]: 'not json',
       other: 'keep',
     };
-    const storage = {
-      get length() { return Object.keys(store).length; },
-      key: (i: number) => Object.keys(store)[i] ?? null,
+    const storage: PageStorage = {
       getItem: (k: string) => store[k] ?? null,
       setItem: (k: string, v: string) => { store[k] = v; },
       removeItem: (k: string) => { delete store[k]; },
-    } as unknown as Storage;
+      keys: () => Object.keys(store),
+    };
     createDraftStore({ storage, now: () => now }).prune();
     expect(Object.keys(store).sort()).toEqual([`${DRAFT_KEY_PREFIX}fresh`, 'other'].sort());
-    const throwing = { getItem() { throw new Error('x'); }, setItem() { throw new Error('x'); }, removeItem() { throw new Error('x'); } } as unknown as Storage;
+    const throwing = { getItem() { throw new Error('x'); }, setItem() { throw new Error('x'); }, removeItem() { throw new Error('x'); }, keys() { throw new Error('x'); } } satisfies PageStorage;
     const mem = createDraftStore({ storage: throwing });
     mem.save('s', { text: 'kept', transcribed: false });
     expect(mem.load('s')).toEqual({ text: 'kept', transcribed: false });
