@@ -148,6 +148,23 @@ describe('a hidden cc', () => {
     serverBack(A);
     expect([selected(), placeOf(A)]).toEqual([A, { hash: '#session=a1', state: null }]);
   });
+
+  it('entry state: only the cc shown has one, its own; a hidden cc has none, whatever the entry of the cc shown carries', () => {
+    const FROM = { ccView: 1, ccFrom: 'q' } as const;
+    const states = () => ({ main: place.state(), a: placeOf(A).state, b: placeOf(B).state });
+    openView('#settings');
+    expect(states(), 'Main shown').toEqual({ main: VIEW, a: null, b: null });
+    selectServer(A);
+    serverMoved(A, '#plugin/p/', FROM, true);
+    expect(history.state, 'fixture check: the entry carries a state').toEqual(FROM);
+    expect(states(), 'Main and B hidden behind A').toEqual({ main: null, a: FROM, b: null });
+    selectServer(B);
+    serverMoved(B, '#settings', VIEW, true);
+    expect(states(), 'Main and A hidden behind B').toEqual({ main: null, a: null, b: VIEW });
+    selectServer(null);
+    openView('#costs');
+    expect(states(), 'A and B hidden behind Main').toEqual({ main: VIEW, a: null, b: null });
+  });
 });
 
 describe('a server that is shown', () => {
