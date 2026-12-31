@@ -47,7 +47,8 @@ test('a wide image, unbreakable text and a long page: no sideways scroll, and In
     await body.evaluate((b) => { b.scrollTop = 0; });
     await expect(install, `at ${width}px, the page's top`).toBeInViewport({ ratio: 1 });
     await body.evaluate((b) => { b.scrollTop = b.scrollHeight; });
-    await expect(dialog.getByText('The last line')).toBeInViewport({ ratio: 1 });
+    // Not the whole box: the scroll end can fall on a fraction of a pixel.
+    await expect(dialog.getByText('The last line')).toBeInViewport({ ratio: 0.9 });
     await expect(install, `at ${width}px, the page's end`).toBeInViewport({ ratio: 1 });
     await expect(dialog.getByRole('button', { name: 'Close' })).toBeInViewport({ ratio: 1 });
   }

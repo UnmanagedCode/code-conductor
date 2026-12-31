@@ -5,6 +5,15 @@
 
 Building a plugin's UI (the host contract, security advisories, an optional reference setup): [docs/plugin-ui.md](plugin-ui.md).
 
+## [info-pages.md](plugins/info-pages.md) — a Library entry's info page: the `infoBranch` field, the branch layout, theme pairs, limits, caching
+
+- [The catalog field](plugins/info-pages.md#the-catalog-field)
+- [The branch](plugins/info-pages.md#the-branch)
+- [When changes appear](plugins/info-pages.md#when-changes-appear)
+- [When a page cannot be shown](plugins/info-pages.md#when-a-page-cannot-be-shown)
+- [Offline catalogs](plugins/info-pages.md#offline-catalogs)
+- [Known limits](plugins/info-pages.md#known-limits)
+
 ## [manifest.md](plugins/manifest.md) — the `conductor.plugin.json` schema
 
 - [Manifest — `conductor.plugin.json` at the plugin project root](plugins/manifest.md#manifest--conductorpluginjson-at-the-plugin-project-root)
