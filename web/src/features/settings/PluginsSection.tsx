@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { DownloadIcon, LoaderCircleIcon, PlayIcon, PlugIcon, PowerIcon, RefreshCwIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
+import { DownloadIcon, InfoIcon, LoaderCircleIcon, PlayIcon, PlugIcon, PowerIcon, RefreshCwIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -16,6 +16,7 @@ import {
   availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hasSetup, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, restartSkippedRows, setupEntry, setupFailed, setupLine, setupWarning, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
   type LibraryEntry, type PluginRow, type PluginSetup, type SetupResult, type UpdateResult,
 } from './pluginLogic';
+import { PluginDetailsDialog } from './PluginDetails';
 import { createStore, useStore } from '@/state/createStore';
 
 const STATE_VARIANT: Record<string, 'success' | 'warning' | 'destructive' | 'secondary' | 'info'> = {
@@ -84,15 +85,19 @@ export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
     const [plugins, projects, lib] = await Promise.all([
       json<{ rows: PluginRow[]; notices?: { file: string; reason: string; backup?: string }[] }>('/api/plugins'),
       json<ProjectWorktrees[]>('/api/projects').catch((): ProjectWorktrees[] => []),
-      json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[] }>('/api/plugins/library'),
+      json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[]; notices?: string[] }>('/api/plugins/library'),
     ]);
     const worktrees: Record<string, string[]> = {};
     for (const p of projects) worktrees[p.name] = (p.worktrees || []).map((w) => w.worktreeName).filter((n): n is string => !!n);
     const loaded: Line = plugins.notices?.length
       ? { error: true, text: plugins.notices.map((n) => `${n.file} was unreadable (${n.reason})${n.backup ? ` — moved aside to ${n.backup}; plugin enable/version state was reset` : ''}`).join(' · ') }
       : { text: plugins.rows.length ? `${plugins.rows.length} plugin${plugins.rows.length === 1 ? '' : 's'}` : 'No plugins found. A plugin is a project with a conductor.plugin.json at its root.' };
-    const libLoaded: Line = lib.skipped?.length
-      ? { error: true, text: `Skipped ${lib.skipped.length} library drop-in(s): ${lib.skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}` }
+    const libProblems = [
+      ...(lib.skipped?.length ? [`Skipped ${lib.skipped.length} library drop-in(s): ${lib.skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}`] : []),
+      ...(lib.notices ?? []),
+    ];
+    const libLoaded: Line = libProblems.length
+      ? { error: true, text: libProblems.join(' · ') }
       : lib.entries.length ? null : { text: 'No library entries.' };
     pluginsStore.set({ rows: plugins.rows, worktrees, library: lib.entries, loaded, libLoaded, ...(reset ? { note: null, libNote: null, live: {} } : {}) });
     return plugins.rows;
@@ -361,12 +366,28 @@ function EmptyNotice({ text, children, ...data }: { text: string; children?: Rea
   );
 }
 
+/** A library entry's install, update and setup controls, as its card and its Details dialog show them. */
+function LibraryActions({ entry: e, busyEntry, locked }: { entry: LibraryEntry; busyEntry: PluginsState['busyEntry']; locked: boolean }) {
+  if (busyEntry?.id === e.id) return <Button size="sm" className={WRAPPING} disabled><LoaderCircleIcon className="animate-spin" /> {busyEntry.label}</Button>;
+  if (!e.installed) return <Button size="sm" disabled={locked} onClick={() => void install(e)}><DownloadIcon /> Install</Button>;
+  return (
+    <>
+      <span className="min-w-0 text-xs break-words text-muted-foreground">installed as {e.installedAs}{!e.updateAvailable && ' · up to date'}</span>
+      {e.updateAvailable && <Button size="sm" disabled={locked} onClick={() => void update(e)}><RefreshCwIcon /> Update</Button>}
+      {hasSetup(e) && <Button size="sm" variant="ghost" className={cn(WRAPPING, 'text-muted-foreground')} disabled={locked} onClick={() => void runSetup(e)}>Run setup again</Button>}
+    </>
+  );
+}
+
 export function PluginsSection() {
   const { rows, worktrees, library, loaded, libLoaded, note, libNote, libTail, live, acting, busyEntry, view } = useStore(pluginsStore, (s) => s);
   const { updatable, progress: updatingAll, locked, run: runUpdateAll } = useUpdateAllPlugins();
   const restartable = useStore(pluginsStore, (s) => restartableRows(s.rows).length);
   const restartingAll = useStore(pluginsStore, (s) => s.restartingAll);
+  const [detailsId, setDetailsId] = React.useState<string | null>(null);
   React.useEffect(() => { void loadPlugins(false); }, []);
+  // From the whole library: an install can drop the entry out of the filtered list while its dialog is open.
+  const details = library?.find((e) => e.id === detailsId) ?? null;
   const shownRows = visibleRows(rows, view.installedQuery);
   const status = note ?? (loaded && !loaded.error && rows && shownRows.length < rows.length ? { text: withShowing(loaded.text, shownRows.length, rows.length) } : loaded);
   const installedEmpty = !!rows?.length && !shownRows.length;
@@ -546,17 +567,9 @@ export function PluginsSection() {
               {e.description && <p className="mt-1 text-sm break-words text-muted-foreground">{e.description}</p>}
               <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={e.repo}>{e.repo}</div>
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
-                {busyEntry?.id === e.id ? (
-                  <Button size="sm" className={WRAPPING} disabled><LoaderCircleIcon className="animate-spin" /> {busyEntry.label}</Button>
-                ) : e.installed ? (
-                  <>
-                    <span className="min-w-0 text-xs break-words text-muted-foreground">installed as {e.installedAs}{!e.updateAvailable && ' · up to date'}</span>
-                    {e.updateAvailable && <Button size="sm" disabled={locked} onClick={() => void update(e)}><RefreshCwIcon /> Update</Button>}
-                    {hasSetup(e) && <Button size="sm" variant="ghost" className={cn(WRAPPING, 'text-muted-foreground')} disabled={locked} onClick={() => void runSetup(e)}>Run setup again</Button>}
-                  </>
-                ) : (
-                  <Button size="sm" disabled={locked} onClick={() => void install(e)}><DownloadIcon /> Install</Button>
-                )}
+                <LibraryActions entry={e} busyEntry={busyEntry} locked={locked} />
+                {/* Only reads, so it stays available while an action holds the guard. */}
+                <Button size="sm" variant="outline" className="ml-auto" onClick={() => setDetailsId(e.id)}><InfoIcon /> Details</Button>
               </div>
               <LogBox text={live[e.id] ?? ''} className="mt-2 max-h-40" />
             </div>
@@ -577,6 +590,13 @@ export function PluginsSection() {
       </SettingsCard>
         </TabsContent>
       </Tabs>
+      <PluginDetailsDialog
+        entry={details}
+        onClose={() => setDetailsId(null)}
+        actions={details && <LibraryActions entry={details} busyEntry={busyEntry} locked={locked} />}
+        log={details ? live[details.id] ?? '' : ''}
+        note={libNote}
+      />
     </div>
   );
 }

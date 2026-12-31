@@ -23,7 +23,11 @@ export type PluginRow = {
 export type LibraryEntry = {
   id: string; name: string; description?: string; repo: string; installed: boolean; installedAs?: string | null; updateAvailable?: boolean;
   postClone?: string; postPull?: string;
+  /** The branch of `repo` that holds the info page; unset when there is none. */
+  infoBranch?: string;
 };
+/** GET /api/plugins/library/:id/info: the page, its commit, and the image names directly under `images/`. */
+export type InfoPage = { commit: string; markdown: string; images: string[] };
 export type UpdateResult = {
   project: string;
   postPull?: { ran?: boolean; ok?: boolean; tail?: string };
@@ -174,3 +178,20 @@ export function libraryLine(entries: LibraryEntry[], shown: number): string {
 
 /** The Library tab's count: entries not yet installed. */
 export const availableCount = (entries: LibraryEntry[]): number => entries.filter((e) => !e.installed).length;
+
+/**
+ * The image of an info page that `src` shows, or null when it is not one of the page's `images`. A
+ * `<name>.light.<ext>` / `<name>.dark.<ext>` link gives the current theme's file when the page has it.
+ */
+export function infoImageName(src: string, images: string[], theme: 'light' | 'dark'): string | null {
+  const path = /^(?:\.\/)?images\/(.+)$/.exec(src)?.[1];
+  if (!path) return null;
+  let name: string;
+  try { name = decodeURIComponent(path); } catch { return null; }
+  if (!images.includes(name)) return null;
+  const themed = name.replace(/\.(?:light|dark)(\.[^.]+)$/, `.${theme}$1`);
+  return images.includes(themed) ? themed : name;
+}
+
+/** Where a browser can open an entry's `repo`, or null for a local path or a scheme it cannot open. */
+export const repoHref = (repo: string): string | null => (/^https?:\/\//i.test(repo) ? repo : null);

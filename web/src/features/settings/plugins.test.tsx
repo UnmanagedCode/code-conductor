@@ -89,7 +89,8 @@ const ok = (result: Record<string, unknown>): Final => ({ type: 'result', ok: tr
 const failed = (error: string, tail?: string): Final => ({ type: 'result', ok: false, error, ...(tail ? { tail } : {}) });
 
 const entry = (id: string) => document.querySelector(`[data-entry="${id}"]`) as HTMLElement;
-const entryButtons = (id: string) => within(entry(id)).queryAllByRole('button').map((b) => (b.textContent ?? '').trim());
+/** An entry's action buttons; Details, on every card, is pluginDetails.test.tsx's. */
+const entryButtons = (id: string) => within(entry(id)).queryAllByRole('button').map((b) => (b.textContent ?? '').trim()).filter((t) => t !== 'Details');
 const entryButton = (id: string, name: string) => within(entry(id)).getByRole('button', { name }) as HTMLButtonElement;
 const installedAs = (id: string) => within(entry(id)).queryByText(/^installed as /)?.textContent ?? '';
 const badges = (id: string) => Array.from(entry(id).querySelectorAll('[data-slot="badge"]')).map((b) => b.textContent);
@@ -254,6 +255,21 @@ describe('Plugins → manifest warnings', () => {
 });
 
 describe('Plugins → library', () => {
+  // A field dropped from an entry that is otherwise kept is said beside the skipped drop-ins, on the same error-toned line.
+  it('a Library notice shows in the library status line, with the skipped drop-ins or without', async () => {
+    const notices = ['/srv/lib/x.json: infoBranch "a b" is not a valid branch name'];
+    serve({ 'GET /api/plugins/library': () => ({ entries: library, skipped, notices }) });
+    const { unmount } = wrap();
+    showTab('library');
+    await waitFor(() => expect(libLine()).toBe(notices[0]));
+    expect(libTone()).toBe('error');
+    unmount();
+    skipped = [{ dir: '/srv/lib', file: 'broken.json', reason: 'bad' }];
+    wrap();
+    await waitFor(() => expect(libLine()).toContain('/srv/lib/broken.json (bad)'));
+    expect(libLine()).toContain(notices[0]);
+  });
+
   // Each skipped drop-in is named by dir/file (telling identical basenames apart) and a skipped directory by itself, on an error-toned line.
   it('a skipped library drop-in is named in the library status line by directory and file, and a skipped directory by itself', async () => {
     library = [];
