@@ -23,6 +23,8 @@ export interface SidebarOptions {
 
 export const EMBED_VIEW_PARAM = 'view';
 export const SIDEBAR_VIEW = 'sidebar';
+/** `?view=server`: this cc is one of the servers in the page framing it (features/servers). */
+export const SERVER_VIEW = 'server';
 export const PROJECTS_SCOPE_PARAM = 'projectsScope';
 const ALL_LENSES: readonly EmbedLens[] = ['conductors', 'projects'];
 
@@ -51,11 +53,11 @@ export function parseHostOpens(search: string): readonly LinkKind[] {
   return (Object.keys(LINK_KINDS) as LinkKind[]).filter((k) => named.has(k));
 }
 
-const embedStore = createStore<{ options: SidebarOptions | null; framed: boolean; hostOpens: readonly LinkKind[]; projectsScope: ProjectsScope | null }>({ options: null, framed: false, hostOpens: [], projectsScope: null });
+const embedStore = createStore<{ options: SidebarOptions | null; framed: boolean; hostOpens: readonly LinkKind[]; projectsScope: ProjectsScope | null; server: boolean }>({ options: null, framed: false, hostOpens: [], projectsScope: null, server: false });
 
-/** Records the page's embed options, whether it is framed, and its `hostOpens` kinds; main.tsx calls it (through readPageEmbed) before the first render. */
-export function setPageEmbed(options: SidebarOptions | null, framed: boolean, hostOpens: readonly LinkKind[]): void {
-  embedStore.set({ options, framed, hostOpens, projectsScope: options?.projectsScope ?? null });
+/** Records the page's embed options, whether it is framed, its `hostOpens` kinds and whether it asks to be a server page; main.tsx calls it (through readPageEmbed) before the first render. */
+export function setPageEmbed(options: SidebarOptions | null, framed: boolean, hostOpens: readonly LinkKind[], server = false): void {
+  embedStore.set({ options, framed, hostOpens, projectsScope: options?.projectsScope ?? null, server });
 }
 
 /** Replaces the Projects lens's host scope (null clears it); in memory only. */
@@ -80,6 +82,18 @@ export function sidebarPage(): SidebarOptions | null {
   const { options, framed } = embedStore.get();
   return framed && options && focusState() === null ? options : null;
 }
+
+/** Whether a `location.search` selects the server page. */
+export const parseServerView = (search: string): boolean => new URLSearchParams(search).get(EMBED_VIEW_PARAM) === SERVER_VIEW;
+
+/** Whether this page is a server page: framed, `?view=server`, and no focus in effect (a focus wins). */
+export function serverPage(): boolean {
+  const { framed, server } = embedStore.get();
+  return framed && server && focusState() === null;
+}
+
+/** Whether this page may show other ccs beside itself: an ordinary page, so neither embed page nor a focus. */
+export const hostPage = (): boolean => sidebarPage() === null && !serverPage() && focusState() === null;
 
 /** Whether the sidebar page offers `lens`; every lens is allowed elsewhere. */
 export function lensAllowed(lens: EmbedLens): boolean {
@@ -107,6 +121,8 @@ export function subscribeEmbed(fn: () => void): () => void {
 }
 
 export const useSidebarPage = (): SidebarOptions | null => useSyncExternalStore(subscribeEmbed, sidebarPage, sidebarPage);
+export const useServerPage = (): boolean => useSyncExternalStore(subscribeEmbed, serverPage, serverPage);
+export const useHostPage = (): boolean => useSyncExternalStore(subscribeEmbed, hostPage, hostPage);
 export const useHostViews = (): boolean => useSyncExternalStore(subscribeEmbed, hostViewsShown, hostViewsShown);
 export const useThemeToggleShown = (): boolean => {
   const shown = () => sidebarPage()?.themeToggle ?? true;

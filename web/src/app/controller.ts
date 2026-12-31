@@ -415,9 +415,14 @@ export async function resumeSessionByAnchor(anchor: string, { clearAnchorOnMiss 
   }
 }
 
-/** A notification click names an instance and/or a session; land on whichever still exists. */
-export async function handleNotificationClick(data: { instanceId?: string; sessionId?: string } | null) {
+/**
+ * A notification click names an instance and/or a session; land on whichever still exists. `server`: the click is
+ * another cc's, which this page shows (public/sw.js); its own page finds the session.
+ */
+export async function handleNotificationClick(data: { server?: string; instanceId?: string; sessionId?: string } | null) {
   if (!data) return;
+  emit('showPage', { server: data.server ?? null, sessionId: data.sessionId ?? null });
+  if (data.server) return;
   const { instances } = appStore.get();
   const target = (data.instanceId && instances.find((i) => i.id === data.instanceId))
     || (data.sessionId && instances.find((i) => i.sessionId === data.sessionId))

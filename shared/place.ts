@@ -5,6 +5,8 @@
 
 /** What a history entry remembers: a full-page view this app pushed, and the plugin whose link opened it. */
 export type PlaceState = { ccView?: 1; ccFrom?: string } | null;
+export const samePlaceState = (a: PlaceState, b: PlaceState): boolean =>
+  a?.ccView === b?.ccView && a?.ccFrom === b?.ccFrom;
 export type PlaceEvent = 'popstate' | 'hashchange';
 
 /** A hash is `''` or starts with `#`. Writing never fires an event by itself. */

@@ -17,6 +17,8 @@ function readLens(): 'conductors' | 'projects' {
 export const uiStore = createStore({
   /** The phone-width sidebar drawer. */
   sidebarOpen: false,
+  /** The drawer opens and closes without its slide: a switch between ccs swaps one cc's drawer for another's. */
+  sidebarInstant: false,
   lens: readLens() as 'conductors' | 'projects',
   /** Sessions with "Show mid-turn statistics" on (per-call usage lines). */
   callUsageShown: {} as Record<string, true>,
@@ -40,6 +42,20 @@ export function setLens(lens: 'conductors' | 'projects') {
   try { localStore()?.setItem(LENS_KEY, lens); } catch { /* storage unavailable */ }
 }
 
+export function openSidebar() {
+  uiStore.set({ sidebarOpen: true, sidebarInstant: false });
+}
+
+/** Opens the drawer in place, as the one another cc just closed. */
+export function openAtOnce() {
+  uiStore.set({ sidebarOpen: true, sidebarInstant: true });
+}
+
+/** Closes the drawer in place: another cc's takes over. */
+export function closeForSwitch() {
+  if (uiStore.get().sidebarOpen) uiStore.set({ sidebarOpen: false, sidebarInstant: true });
+}
+
 export function closeSidebarOnMobile() {
-  if (uiStore.get().sidebarOpen) uiStore.set({ sidebarOpen: false });
+  if (uiStore.get().sidebarOpen) uiStore.set({ sidebarOpen: false, sidebarInstant: false });
 }
