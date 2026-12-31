@@ -9,7 +9,7 @@ import { waitFor } from './helpers.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { bootMain } from './serversRig.mjs';
 import { BAD_ANSWERS, settles, uncaughtDuring } from './badAnswers.mjs';
-import { FILE_NAME_ANSWERS, fileNameAnswer } from './fileNameAnswers.mjs';
+import { assertPassedOn, fileNameAnswers, socketAnswer } from './fileNameAnswers.mjs';
 
 let main, fake;
 before(async () => { main = await bootMain(); });
@@ -94,13 +94,13 @@ test('an answer to an upgrade that cannot be passed on is a 503, its connection 
   }
 });
 
-// Invariant: a refusal is held back only for its status, never for a header the server could send.
-test("a server's refusal of an upgrade is relayed with its body whatever bytes its headers hold", async () => {
+// Invariant: a refusal is held back only for its status, never for a header, and its headers keep the bytes the server sent.
+test("a server's refusal of an upgrade is relayed with its body and its header bytes unchanged", async () => {
   const s = await main.add({ url: fake.url });
-  for (const answer of FILE_NAME_ANSWERS) {
-    fake.raw = fileNameAnswer(answer, '403 Forbidden');
-    const r = await settles(attempt(wsUrl(s, '/ws'), { origin: main.baseUrl }), answer.name);
-    assert.deepEqual([r.status, r.body], [403, 'body'], answer.name);
+  const upgrade = ['Connection: Upgrade', 'Upgrade: websocket', 'Sec-WebSocket-Version: 13', 'Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA=='];
+  for (const answer of fileNameAnswers('403 Forbidden')) {
+    fake.raw = answer.bytes;
+    assertPassedOn(await settles(socketAnswer(`${s.url}/ws`, upgrade), answer.label), answer, 403);
   }
 });
 

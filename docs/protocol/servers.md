@@ -83,6 +83,7 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 | `Set-Cookie` | the name becomes `<id>.<name>`, `Path` is mapped like `Location`, `Domain` is dropped. A script reading `document.cookie` sees the prefixed name |
 | `Location` | root-relative or on the server's own host: the address path is removed and `<prefix>` added, unless it is under `<prefix>` already. Relative, or on another host: unchanged |
 | the hop-by-hop headers above and `Transfer-Encoding` | dropped; main sets its own |
+| any other | the bytes the server sent; `Content-Length` goes last (`writeHead`, `src/httpRelay.ts`) |
 
 **`X-CC-Forwarded-Base` on the receiving cc**: used in place of its `CC_BASE_PATH` when it is a clean path prefix (the segment rule of `parseBasePath`), for what its plugin proxy tells plugins and browsers ([plugins/runtime.md](../plugins/runtime.md)). Anything else is ignored.
 

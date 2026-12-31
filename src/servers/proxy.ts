@@ -124,6 +124,7 @@ function refuse(req: http.IncomingMessage, res: http.ServerResponse, { name, sta
   res.end(JSON.stringify({ error: detail ? `${title}: ${detail}` : title, code }));
 }
 
+// Written as latin1, the encoding Node reads header bytes in, so they leave as they came.
 function rawHead(status: number, headers: http.OutgoingHttpHeaders): string {
   const lines = Object.entries(headers).flatMap(([name, value]) => (Array.isArray(value) ? value : [value]).map(v => `${name}: ${v}\r\n`));
   return `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Unknown'}\r\n${lines.join('')}\r\n`;
@@ -226,7 +227,7 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
     up.on('upgrade', (upRes, upSocket: net.Socket, upHead: Buffer) => {
       answered = true;
       if (socket.destroyed) { upSocket.destroy(); return; }
-      socket.write(rawHead(101, { ...outwardHeaders(upRes.headers, mount), connection: 'Upgrade', upgrade: upRes.headers.upgrade }));
+      socket.write(rawHead(101, { ...outwardHeaders(upRes.headers, mount), connection: 'Upgrade', upgrade: upRes.headers.upgrade }), 'latin1');
       if (upHead.length) socket.write(upHead);
       if (head.length) upSocket.write(head);
       upSocket.setKeepAlive(true, SERVER_KEEPALIVE_MS);
@@ -242,7 +243,7 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
       }
       answered = true;
       upRes.on('error', () => socket.destroy());
-      socket.write(rawHead(upRes.statusCode, { ...outwardHeaders(upRes.headers, mount), connection: 'close' }));
+      socket.write(rawHead(upRes.statusCode, { ...outwardHeaders(upRes.headers, mount), connection: 'close' }), 'latin1');
       upRes.pipe(socket);
     });
     up.end();

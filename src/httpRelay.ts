@@ -10,9 +10,11 @@ export const isFinalStatus = (status: number | undefined): status is number => s
 
 // The one way a head is written here. Node checks headers passed to its own
 // writeHead by other rules when the response has none set yet, so they are
-// always set first.
-function writeHead(res: http.ServerResponse, status: number, headers: http.OutgoingHttpHeaders): void {
+// always set first. Content-Length goes last: Node re-encodes a
+// Content-Disposition written after it, which can put a line break in the head.
+function writeHead(res: http.ServerResponse, status: number, { 'content-length': length, ...headers }: http.OutgoingHttpHeaders): void {
   for (const [name, value] of Object.entries(headers)) res.setHeader(name, value!);
+  if (length !== undefined) res.setHeader('content-length', length);
   res.writeHead(status);
 }
 
