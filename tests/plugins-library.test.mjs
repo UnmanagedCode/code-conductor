@@ -2144,11 +2144,9 @@ test('info(): the entry\'s own repo is asked — a URL as remote, a file: or cat
     for (const [id] of expected) await lib.info(id);
     const sources = expected.map(([, , src]) => src);
     assert.deepEqual(opened, sources);
-    // The built-in entries naming cc-info are kept too, so each keep is checked for this test's own sources only.
-    for (const keep of kept) {
-      for (const src of sources) assert.deepEqual(keep.filter(k => k.source === src.source), [src], `${src.source} is kept`);
-      assert.ok(!keep.some(k => k.branch === 'info'), 'the refused entry\'s branch is not kept');
-    }
+    const bySource = (a, b) => (a.source < b.source ? -1 : 1);
+    // The built-in entries that name cc-info are kept too, so they are left out of the comparison.
+    for (const keep of kept) assert.deepEqual(keep.filter(k => k.branch !== 'cc-info').sort(bySource), [...sources].sort(bySource));
   } finally {
     await env.restore();
   }
