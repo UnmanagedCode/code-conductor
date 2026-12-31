@@ -48,6 +48,9 @@ function components(text: string): Components {
   };
 }
 
+/** The URL to load for an image's `src` as written in the source, or null to refuse it. */
+export type ImageSrc = (src: string) => string | null;
+
 /** The fallback for markdown that cannot or must not render: its raw source in one bare <pre>. */
 function RawSource({ text }: { text: string }) {
   return <pre>{text}</pre>;
@@ -58,19 +61,21 @@ function RawSource({ text }: { text: string }) {
  * scheme allow-lists in markdown/safeUrl.ts, and a code block at any depth carries a Copy button. Styled by the `.md`
  * rules in index.css. Links to cc (`http://cc.internal/#…`, cc's own page) follow the app's policy (viewLinks.ts): a cc
  * view or an `#open/` link opens in the same tab, any other renders as literal text. `inlineEnd` adds a slot at the
- * inline end of the last line of prose holding the nearest MarkdownInlineEnd value. Never throws: a failed render shows
+ * inline end of the last line of prose holding the nearest MarkdownInlineEnd value. `imageSrc`, memoised by the caller,
+ * decides every image instead of the allow-list; a refused image shows its source text either way. Never throws: a failed render shows
  * the raw source, as does a document past MAX_SIZE or MAX_NESTING (markdown/guard.ts), which is never parsed.
  */
 export const Markdown = React.memo(function Markdown({
-  text, className, inlineEnd = false,
-}: { text: string; className?: string; inlineEnd?: boolean }) {
+  text, className, inlineEnd = false, imageSrc,
+}: { text: string; className?: string; inlineEnd?: boolean; imageSrc?: ImageSrc }) {
   const overrides = React.useMemo(() => components(text), [text]);
   const refused = React.useMemo(() => !parseable(text), [text]);
+  const urlTransform = imageSrc ? (url: string, key: string) => (key === 'src' ? imageSrc(url) : safeUrl(url, key)) : safeUrl;
   return (
     <div className={cn('md', className)} onClick={followViewLink}>
       {refused ? <RawSource text={text} /> : (
         <ErrorBoundary resetKey={text} fallback={() => <RawSource text={text} />}>
-          <ReactMarkdown remarkPlugins={REMARK} remarkRehypeOptions={REMARK_REHYPE} rehypePlugins={inlineEnd ? REHYPE_INLINE_END : REHYPE} urlTransform={safeUrl} components={overrides}>
+          <ReactMarkdown remarkPlugins={REMARK} remarkRehypeOptions={REMARK_REHYPE} rehypePlugins={inlineEnd ? REHYPE_INLINE_END : REHYPE} urlTransform={urlTransform} components={overrides}>
             {text}
           </ReactMarkdown>
         </ErrorBoundary>

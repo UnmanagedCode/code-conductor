@@ -460,6 +460,25 @@ describe('images', () => {
   });
 });
 
+describe('imageSrc', () => {
+  const TEXT = '![mine](images/a.png) ![site](https://example.com/b.png) [docs](https://example.com/d) [bad](javascript:alert(1))';
+
+  // Pins: with the prop, only the images it answers for load, from the URL it answers; links keep the allow-list.
+  it('decides every image, and no link', () => {
+    const { container } = render(<Markdown text={TEXT} imageSrc={(src) => (src === 'images/a.png' ? '/served/a.png' : null)} />);
+    expect([...container.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual(['/served/a.png']);
+    expect(container.textContent).toContain('![site](https://example.com/b.png)');
+    expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://example.com/d']);
+  });
+
+  // Pins: without the prop a relative image stays refused.
+  it('without it a relative image shows its source', () => {
+    const root = mount('![mine](images/a.png)');
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.textContent).toContain('![mine](images/a.png)');
+  });
+});
+
 describe('attribute surface', () => {
   // One fixture exercising every element kind the renderer emits for the common subset.
   const FIXTURE = [

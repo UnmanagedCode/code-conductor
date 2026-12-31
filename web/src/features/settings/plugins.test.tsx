@@ -89,7 +89,8 @@ const ok = (result: Record<string, unknown>): Final => ({ type: 'result', ok: tr
 const failed = (error: string, tail?: string): Final => ({ type: 'result', ok: false, error, ...(tail ? { tail } : {}) });
 
 const entry = (id: string) => document.querySelector(`[data-entry="${id}"]`) as HTMLElement;
-const entryButtons = (id: string) => within(entry(id)).queryAllByRole('button').map((b) => (b.textContent ?? '').trim());
+/** An entry's action buttons; Details, on every card, is pluginDetails.test.tsx's. */
+const entryButtons = (id: string) => within(entry(id)).queryAllByRole('button').map((b) => (b.textContent ?? '').trim()).filter((t) => t !== 'Details');
 const entryButton = (id: string, name: string) => within(entry(id)).getByRole('button', { name }) as HTMLButtonElement;
 const installedAs = (id: string) => within(entry(id)).queryByText(/^installed as /)?.textContent ?? '';
 const badges = (id: string) => Array.from(entry(id).querySelectorAll('[data-slot="badge"]')).map((b) => b.textContent);
@@ -103,6 +104,10 @@ const libLine = () => ownStatus('library-list')?.textContent ?? '';
 const toneOf = (el: HTMLElement | null) => el?.dataset.tone ?? 'absent';
 const pluginsTone = () => toneOf(ownStatus('plugin-list'));
 const libTone = () => toneOf(ownStatus('library-list'));
+/** Every status line of a card, in order: an action's or the load's own, then a load error. */
+const statuses = (list: 'plugin-list' | 'library-list') =>
+  Array.from(screen.getByTestId(list).parentElement!.children).filter((el) => el.getAttribute('role') === 'status').map((el) => el.textContent);
+const LIBRARY_DOWN = 'Failed to load the Plugin Library: library unavailable';
 const tail = () => screen.queryByText('Install output', { selector: 'summary' })?.closest('details')?.querySelector('pre')?.textContent ?? '';
 const gets = (url: '/api/plugins' | '/api/plugins/library') => calls.filter((c) => c.method === 'GET' && c.url === url).length;
 const posts = (url: string) => calls.filter((c) => c.method === 'POST' && c.url === url);
@@ -254,6 +259,21 @@ describe('Plugins → manifest warnings', () => {
 });
 
 describe('Plugins → library', () => {
+  // A field dropped from an entry that is otherwise kept is said beside the skipped drop-ins, on the same error-toned line.
+  it('a Library notice shows in the library status line, with the skipped drop-ins or without', async () => {
+    const notices = ['/srv/lib/x.json: infoBranch "a b" is not a valid branch name'];
+    serve({ 'GET /api/plugins/library': () => ({ entries: library, skipped, notices }) });
+    const { unmount } = wrap();
+    showTab('library');
+    await waitFor(() => expect(libLine()).toBe(notices[0]));
+    expect(libTone()).toBe('error');
+    unmount();
+    skipped = [{ dir: '/srv/lib', file: 'broken.json', reason: 'bad' }];
+    wrap();
+    await waitFor(() => expect(libLine()).toContain('/srv/lib/broken.json (bad)'));
+    expect(libLine()).toContain(notices[0]);
+  });
+
   // Each skipped drop-in is named by dir/file (telling identical basenames apart) and a skipped directory by itself, on an error-toned line.
   it('a skipped library drop-in is named in the library status line by directory and file, and a skipped directory by itself', async () => {
     library = [];
@@ -708,6 +728,85 @@ describe('Plugins → reloads', () => {
     expect(libTone()).toBe('muted');
     showTab('installed');
     expect(pluginsLine()).toMatch(/library unavailable/);
+  });
+
+  it('a library reload that fails keeps the last library, says so on both tabs and honours the reset; the next load clears the error', async () => {
+    rows = [SHARE_A];
+    library = [{ ...INSTALLED, updateAvailable: true }];
+    let libraryDown = false;
+    serve({
+      'GET /api/plugins/library': () => (libraryDown ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped }),
+      'POST /api/plugins/rescan': () => ({ ok: true }),
+    });
+    const details = () => screen.queryAllByRole('button', { name: /^Details of/ });
+    wrap();
+    showTab('library');
+    await waitFor(() => expect(entry('code-share')).not.toBeNull());
+    fireEvent.click(entryButton('code-share', 'Update'));
+    const s = await streamAt(0);
+    await feed(s, 'old output');
+    await finish(s, failed('git pull failed'));
+    await waitFor(() => expect(libLine()).toMatch(/git pull failed/));
+    expect(live('code-share')).toMatch(/old output/);
+
+    showTab('installed');
+    libraryDown = true;
+    fireEvent.click(button('Rescan'));
+    await waitFor(() => expect(statuses('plugin-list')).toEqual([LIBRARY_DOWN]));
+    expect(details()).toHaveLength(1);
+    showTab('library');
+    expect(statuses('library-list')).toEqual([LIBRARY_DOWN]);
+    expect(entryButtons('code-share')).toEqual(['Update']);
+    expect(live('code-share')).toBe('');
+
+    libraryDown = false;
+    showTab('installed');
+    fireEvent.click(button('Rescan'));
+    await waitFor(() => expect(statuses('plugin-list')).toEqual(['1 plugin']));
+    showTab('library');
+    expect(statuses('library-list')).toEqual([expect.stringMatching(/^1 in library/)]);
+  });
+
+  it("a library load error shows beside an action's result on both tabs, and a later load clears the error alone", async () => {
+    rows = [BEHIND_A];
+    library = [BEHIND];
+    let libraryDown = false;
+    serve({
+      'GET /api/plugins/library': () => (libraryDown ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped }),
+      'POST /api/plugins/library/behind/update': newStream,
+    });
+    const view = wrap();
+    showTab('library');
+    await waitFor(() => expect(entry('behind')).not.toBeNull());
+    fireEvent.click(entryButton('behind', 'Update'));
+    libraryDown = true;
+    await finish(await streamAt(0), ok({ project: 'behind', postPull: null, restarted: { ok: false, error: 'port taken' } }));
+    const result = 'Updated Behind, but restarting its backend failed: port taken';
+    await waitFor(() => expect(statuses('library-list')).toEqual([result, LIBRARY_DOWN]));
+    showTab('installed');
+    expect(statuses('plugin-list')).toEqual([result, LIBRARY_DOWN]);
+
+    // A remount's load keeps action notes.
+    libraryDown = false;
+    view.unmount();
+    wrap();
+    await waitFor(() => expect(statuses('plugin-list')).toEqual([result]));
+    showTab('library');
+    expect(statuses('library-list')).toEqual([result]);
+  });
+
+  it.each([['the library alone', false], ['the plugin list too', true]])('a first load that fails for %s ends Loading… on both tabs with the error', async (_name, rowsDown) => {
+    const down = (error: string) => ({ status: 500, json: { error } });
+    serve({
+      'GET /api/plugins/library': () => down('library unavailable'),
+      ...(rowsDown ? { 'GET /api/plugins': () => down('plugins unavailable') } : {}),
+    });
+    wrap();
+    await waitFor(() => expect(pluginsLine()).toMatch(/library unavailable/));
+    if (rowsDown) expect(pluginsLine()).toMatch(/plugins unavailable/);
+    showTab('library');
+    expect(statuses('library-list')).toEqual([LIBRARY_DOWN]);
+    expect(libTone()).toBe('error');
   });
 });
 
@@ -1607,9 +1706,7 @@ describe('Plugins → Restart all', () => {
     wrap();
     await waitFor(() => expect(queryRestartAll()).not.toBeNull());
     fireEvent.click(restartAllButton());
-    await waitFor(() => expect(pluginsLine()).toMatch(/^Restarted 1 of 1 plugin/));
-    expect(pluginsLine()).toMatch(/plugins unavailable/);
-    expect(pluginsTone()).toBe('error');
+    await waitFor(() => expect(statuses('plugin-list')).toEqual(['Restarted 1 of 1 plugin', 'Failed to load plugins: plugins unavailable']));
     expect(restartAllButton().textContent).toMatch(/\(1\)/);
     expect(restartAllButton().disabled).toBe(false);
   });

@@ -29,6 +29,8 @@ export interface PluginHostApiLike {
 
 export interface PluginLibraryApiLike {
   list(): Promise<unknown>;
+  info(id: string): Promise<unknown>;
+  infoImage(id: string, name: string, commit: string): Promise<{ type: string; bytes: Buffer }>;
   install(id: string, opts: { onChunk: (phase: string, text: string) => void; onValidated: () => void }): Promise<unknown>;
   update(id: string, opts: { onChunk: (phase: string, text: string) => void; onValidated: () => void }): Promise<unknown>;
   setup(id: string, opts: { onChunk: (phase: string, text: string) => void; onValidated: () => void }): Promise<unknown>;
@@ -67,6 +69,18 @@ export function buildPluginApi({ pluginHost, pluginLibrary }: { pluginHost?: Plu
   // so the guard above already covers these too.
   r.get('/library', async (_req, res, next) => {
     try { res.json(await lib.list()); } catch (e) { next(e); }
+  });
+
+  r.get('/library/:id/info', async (req, res, next) => {
+    try { res.json(await lib.info(req.params.id)); } catch (e) { next(e); }
+  });
+
+  // `v` is the page's commit, so an image URL's bytes never change.
+  r.get('/library/:id/info/images/:name', async (req, res, next) => {
+    try {
+      const { type, bytes } = await lib.infoImage(req.params.id, req.params.name, String(req.query.v ?? ''));
+      res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000, immutable' }).send(bytes);
+    } catch (e) { next(e); }
   });
 
   r.post('/library/:id/install', (req, res, next) => streamNdjsonAction(res, next, async (onChunk, onValidated) => {

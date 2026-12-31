@@ -23,7 +23,11 @@ export type PluginRow = {
 export type LibraryEntry = {
   id: string; name: string; description?: string; repo: string; installed: boolean; installedAs?: string | null; updateAvailable?: boolean;
   postClone?: string; postPull?: string;
+  /** The branch of `repo` that holds the info page; unset when there is none. */
+  infoBranch?: string;
 };
+/** GET /api/plugins/library/:id/info: the page, its commit, and the image names directly under `images/`. */
+export type InfoPage = { commit: string; markdown: string; images: string[] };
 export type UpdateResult = {
   project: string;
   postPull?: { ran?: boolean; ok?: boolean; tail?: string };
@@ -78,11 +82,13 @@ export const setupFailed = (row: PluginRow) => row.setup?.state === 'failed' || 
 export const setupIncomplete = (row: PluginRow) => !!row.setup && row.setup.state !== 'ok';
 /** An installed entry with a command setup can run. */
 export const hasSetup = (entry: LibraryEntry) => entry.installed && !!(entry.postClone || entry.postPull);
-/** The library entry a row's setup runs from: the one that recorded it, else another installed as this project. */
-export function setupEntry(row: PluginRow, library: LibraryEntry[] | null): LibraryEntry | null {
-  const own = (library || []).filter((e) => e.installedAs === row.project && hasSetup(e));
+/** The library entry a row was installed from: the one that recorded its setup, else another installed as this project. */
+export function rowEntry(row: PluginRow, library: LibraryEntry[] | null): LibraryEntry | null {
+  const own = (library || []).filter((e) => e.installedAs === row.project);
   return own.find((e) => e.id === row.setup?.entryId) ?? own[0] ?? null;
 }
+/** The library entry a row's setup runs from: its `rowEntry` among those with a setup command. */
+export const setupEntry = (row: PluginRow, library: LibraryEntry[] | null) => rowEntry(row, (library || []).filter(hasSetup));
 
 /** What Restart all would restart. */
 export const restartableRows = (rows: PluginRow[] | null) => (rows || []).filter((r) => canRestart(r) && !setupIncomplete(r));
@@ -174,3 +180,20 @@ export function libraryLine(entries: LibraryEntry[], shown: number): string {
 
 /** The Library tab's count: entries not yet installed. */
 export const availableCount = (entries: LibraryEntry[]): number => entries.filter((e) => !e.installed).length;
+
+/**
+ * The image of an info page that `src` shows, or null when it is not one of the page's `images`. A
+ * `<name>.light.<ext>` / `<name>.dark.<ext>` link gives the current theme's file when the page has it.
+ */
+export function infoImageName(src: string, images: string[], theme: 'light' | 'dark'): string | null {
+  const path = /^(?:\.\/)?images\/(.+)$/.exec(src)?.[1];
+  if (!path) return null;
+  let name: string;
+  try { name = decodeURIComponent(path); } catch { return null; }
+  if (!images.includes(name)) return null;
+  const themed = name.replace(/\.(?:light|dark)(\.[^.]+)$/, `.${theme}$1`);
+  return images.includes(themed) ? themed : name;
+}
+
+/** Where a browser can open an entry's `repo`, or null for a local path or a scheme it cannot open. */
+export const repoHref = (repo: string): string | null => (/^https?:\/\//i.test(repo) ? repo : null);

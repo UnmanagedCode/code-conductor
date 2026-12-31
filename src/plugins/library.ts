@@ -7,7 +7,7 @@ import {
 } from '../projects.ts';
 import { httpError } from '../httpError.ts';
 import { getProjectUpstreamStatus, runGit } from '../worktrees.ts';
-import { runGitLive, fetchOriginBounded } from '../gitLive.ts';
+import { runGitLive, runGitUnattended, fetchOriginBounded } from '../gitLive.ts';
 import { hostPlatform, samePath, type Platform } from '../platform/index.ts';
 import { runGroupedCommand, GROUP_OUTPUT_CAP } from '../groupedCommand.ts';
 import { localSystem } from '../systems/registry.ts';
@@ -15,6 +15,7 @@ import { renameWithRetry } from '../systems/localSystem.ts';
 import { pullPastGeneratedConventions } from '../conventionsCheckout.ts';
 import { getPluginLibrarySettings } from '../appSettings.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
+import { createInfoPages, type InfoImage, type InfoPage, type InfoPages, type InfoSource } from './infoPage.ts';
 import type { SetupHook, SetupRecord } from './store.ts';
 
 // Plugin Library — a catalog of installable plugins (git repo URLs) offered
@@ -39,9 +40,11 @@ import type { SetupHook, SetupRecord } from './store.ts';
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'git:', 'file:', 'catalog:']);
 const CLONE_TIMEOUT_MS = 120_000;
 const POST_HOOK_TIMEOUT_MS = 300_000; // longer than clone — installs pull deps (npm, browser binaries, ...)
+const REF_CHECK_TIMEOUT_MS = 10_000;
 
-// `description`/`postClone`/`postPull` are optional (a drop-in manifest may
-// omit them).
+// `description`/`postClone`/`postPull`/`infoBranch` are optional (a drop-in
+// manifest may omit them). `infoBranch` names the branch of `repo` that holds
+// the entry's info page (./infoPage.ts).
 interface LibraryEntry {
   id: string;
   name: string;
@@ -49,12 +52,15 @@ interface LibraryEntry {
   repo: string;
   postClone?: string;
   postPull?: string;
+  infoBranch?: string;
 }
 
 // An entry plus the catalog file it was read from — its `dir` is what a
 // catalog: repo resolves against. `null` for a built-in. Internal: list()
 // strips it from the wire row.
 type CatalogEntry = LibraryEntry & { source: { dir: string; file: string } | null };
+// As a layer gave it: `infoBranch` is not checked yet.
+type RawCatalogEntry = Omit<CatalogEntry, 'infoBranch'> & { infoBranch?: unknown };
 
 // `file` is null when a whole configured directory could not be read.
 export interface LibrarySkip {
@@ -357,9 +363,11 @@ function libraryDir(): string {
 // required field, or a configured directory that could not be read. list() adds
 // the entries whose repo or derived name is refused. A wrong-extension file is a
 // deliberate ignore, not a skip, and is never listed.
-async function readLibraryEntries(): Promise<{ entries: CatalogEntry[]; skipped: LibrarySkip[] }> {
+//
+// `notices` reports a field dropped from an entry that is otherwise kept.
+async function readLibraryEntries(platform: Platform): Promise<{ entries: CatalogEntry[]; skipped: LibrarySkip[]; notices: string[] }> {
   const { libraryDirs, builtinLibrary } = getPluginLibrarySettings();
-  const byId = new Map<string, CatalogEntry>(
+  const byId = new Map<string, RawCatalogEntry>(
     builtinLibrary ? DEFAULT_ENTRIES.map(e => [e.id, { ...e, source: null }]) : [],
   );
   const skipped: LibrarySkip[] = [];
@@ -367,10 +375,33 @@ async function readLibraryEntries(): Promise<{ entries: CatalogEntry[]; skipped:
   for (const dir of new Set([storeDir, ...libraryDirs])) {
     await readCatalogDir(dir, { reportUnreadable: dir !== storeDir }, byId, skipped);
   }
-  return { entries: [...byId.values()], skipped };
+  const notices: string[] = [];
+  const entries: CatalogEntry[] = [];
+  for (const { infoBranch, ...entry } of byId.values()) {
+    if (infoBranch === undefined) { entries.push(entry); continue; }
+    if (typeof infoBranch === 'string' && await isBranchName(infoBranch, platform)) { entries.push({ ...entry, infoBranch }); continue; }
+    entries.push(entry);
+    const where = entry.source ? path.join(entry.source.dir, entry.source.file) : entry.id;
+    notices.push(`${where}: infoBranch ${JSON.stringify(infoBranch)} is not a valid branch name, so the entry has no info page`);
+  }
+  return { entries, skipped, notices };
 }
 
-async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreadable: boolean }, byId: Map<string, CatalogEntry>, skipped: LibrarySkip[]): Promise<void> {
+// git's answer per name, kept for the process: it depends on the name alone.
+const branchNames = new Map<string, boolean>();
+
+async function isBranchName(value: string, platform: Platform): Promise<boolean> {
+  if (value.includes('\0')) return false; // cannot be an argument
+  const known = branchNames.get(value);
+  if (known !== undefined) return known;
+  const r = await runGitUnattended(['check-ref-format', `refs/heads/${value}`], projectsRoot(), { timeoutMs: REF_CHECK_TIMEOUT_MS, platform });
+  // A git that did not answer refuses nothing: opening the page reports it.
+  if (r.spawnError !== null || (r.code !== 0 && r.code !== 1)) return true;
+  branchNames.set(value, r.code === 0);
+  return r.code === 0;
+}
+
+async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreadable: boolean }, byId: Map<string, RawCatalogEntry>, skipped: LibrarySkip[]): Promise<void> {
   let names: string[];
   try { names = await fs.readdir(dir); }
   catch (e) {
@@ -398,7 +429,7 @@ async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreada
       continue;
     }
     const rec = (entry && typeof entry === 'object' && !Array.isArray(entry))
-      ? entry as { id?: unknown; name?: unknown; description?: unknown; repo?: unknown; postClone?: unknown; postPull?: unknown }
+      ? entry as { id?: unknown; name?: unknown; description?: unknown; repo?: unknown; postClone?: unknown; postPull?: unknown; infoBranch?: unknown }
       : null;
     if (!rec || typeof rec.id !== 'string' || !rec.id
       || typeof rec.name !== 'string' || !rec.name
@@ -413,6 +444,7 @@ async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreada
       repo: rec.repo,
       ...(typeof rec.postClone === 'string' ? { postClone: rec.postClone } : {}),
       ...(typeof rec.postPull === 'string' ? { postPull: rec.postPull } : {}),
+      infoBranch: rec.infoBranch,
       source: { dir, file: name },
     });
   }
@@ -614,17 +646,21 @@ async function cloneIntoPlace({ clone, cloneUrl, name, target, onChunk, platform
   }
 }
 
-export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pullImpl = null, _runHookImpl = null, platform = hostPlatform }: {
+export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pullImpl = null, _runHookImpl = null, _infoPages = null, platform = hostPlatform }: {
   pluginHost?: PluginHostLike | null;
   platform?: Platform;
   _cloneImpl?: CloneImpl | null;
   _pullImpl?: PullImpl | null;
   _runHookImpl?: RunHookImpl | null;
+  _infoPages?: InfoPages | null;
 } = {}): {
   list(): Promise<{
     entries: Array<LibraryEntry & { installed: boolean; installedAs: string | null; updateAvailable: boolean; behind: number | null }>;
     skipped: LibrarySkip[];
+    notices: string[];
   }>;
+  info(id: string): Promise<InfoPage>;
+  infoImage(id: string, name: string, commit: string): Promise<InfoImage>;
   install(id: string, opts?: InstallOpts): Promise<InstallResult>;
   update(id: string, opts?: UpdateOpts): Promise<UpdateResult>;
   setup(id: string, opts?: SetupOpts): Promise<SetupResult>;
@@ -632,6 +668,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
   const clone = _cloneImpl ?? cloneRepo;
   const pull = _pullImpl ?? pullRepo;
   const runHookImpl = _runHookImpl ?? runHookCommand;
+  const infoPages = _infoPages ?? createInfoPages({ platform });
 
   // Never throws — `command` unset means "nothing to run" (null). A failed
   // hook is reported, never masked and never fatal to its caller (see
@@ -656,8 +693,9 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
   async function list(): Promise<{
     entries: Array<LibraryEntry & { installed: boolean; installedAs: string | null; updateAvailable: boolean; behind: number | null }>;
     skipped: LibrarySkip[];
+    notices: string[];
   }> {
-    const { entries, skipped } = await readLibraryEntries();
+    const { entries, skipped, notices } = await readLibraryEntries(platform);
     // A refused entry goes to `skipped` instead of being offered, and still owns
     // its id (docs/plugins/rest.md → "Plugin Library — drop-in manifest"). A
     // built-in's refusal is a bug: thrown.
@@ -693,7 +731,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
       }
       return { ...entry, installed, installedAs: installed ? name : null, updateAvailable, behind };
     }));
-    return { entries: enriched, skipped };
+    return { entries: enriched, skipped, notices };
   }
 
   // Project names with an operation running. By name, not entry id: two entries
@@ -712,11 +750,35 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     finally { running.delete(name); }
   }
 
-  async function entryFor(id: string): Promise<CatalogEntry> {
-    const { entries } = await readLibraryEntries();
+  function entryIn(entries: CatalogEntry[], id: string): CatalogEntry {
     const entry = entries.find(e => e.id === id);
     if (!entry) throw httpError(404, `unknown library plugin '${id}'`);
     return entry;
+  }
+
+  async function entryFor(id: string): Promise<CatalogEntry> {
+    return entryIn((await readLibraryEntries(platform)).entries, id);
+  }
+
+  // Always the entry's own repo, never the installed checkout: "installed" is
+  // matched by project name, so the checkout can be a clone of another repo.
+  function infoSource(entry: CatalogEntry): InfoSource {
+    if (!entry.infoBranch) throw httpError(404, `library plugin '${entry.id}' has no info page`, { code: 'PLUGIN_INFO_NONE' });
+    const cloneUrl = resolveRepoUrl(entry.repo, entry.source?.dir ?? null);
+    return { source: cloneSource(cloneUrl), local: new URL(cloneUrl).protocol === 'file:', branch: entry.infoBranch };
+  }
+
+  async function info(id: string): Promise<InfoPage> {
+    const { entries } = await readLibraryEntries(platform);
+    const src = infoSource(entryIn(entries, id));
+    await infoPages.prune(entries.flatMap((e) => {
+      try { return [infoSource(e)]; } catch { return []; }
+    }));
+    return infoPages.open(src);
+  }
+
+  async function infoImage(id: string, name: string, commit: string): Promise<InfoImage> {
+    return infoPages.image(infoSource(await entryFor(id)), name, commit);
   }
 
   async function installedProject(name: string) {
@@ -894,5 +956,5 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     return { id: entry.id, name, project: name, path: target, hook, setup: out, restarted };
   }
 
-  return { list, install, update, setup };
+  return { list, info, infoImage, install, update, setup };
 }

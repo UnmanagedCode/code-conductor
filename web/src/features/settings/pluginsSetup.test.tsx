@@ -140,6 +140,16 @@ describe('Plugins → setup notice', () => {
   });
 });
 
+describe('Plugins → setup notice without a library', () => {
+  it('a library that cannot be loaded is not reported as one without a setup command', async () => {
+    serve({ 'GET /api/plugins/library': () => ({ status: 500, json: { error: 'library unavailable' } }) });
+    await ready('share');
+    expect(notice(card('share'))).not.toBeNull();
+    expect(notice(card('share'))!.textContent).not.toMatch(NOTICE_GONE);
+    expect(rerun(card('share'))).toBeNull();
+  });
+});
+
 describe('Plugins → Run setup again', () => {
   it('shows progress on the row, locks every other control, then clears the notice and announces one restart', async () => {
     rows = [ROW, { ...ROW, id: 'other', project: 'other', setup: null }];

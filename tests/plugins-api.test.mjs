@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { bootServer, api, waitFor, registerLocalProject} from './helpers.mjs';
 import { FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 import { pidAlive } from '../src/plugins/ports.ts';
@@ -1113,4 +1114,52 @@ test('POST /api/plugins/library/:id/setup runs setup again without pulling', asy
     await boot.close();
     if (scaffold) { await fs.rm(scaffold.remoteDir, { recursive: true, force: true }); await fs.rm(scaffold.seedDir, { recursive: true, force: true }); }
   }
+});
+
+test('GET /api/plugins/library/:id/info and its images', async () => {
+  const boot = await bootServer();
+  try {
+    const seed = await mkdtemp('info-api-');
+    await git(seed, '-c', 'init.defaultBranch=info', 'init', '-q');
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+    await fs.mkdir(path.join(seed, 'images'));
+    await fs.writeFile(path.join(seed, 'info.md'), '# Hello\n');
+    await fs.writeFile(path.join(seed, 'images', 'a b.png'), png);
+    await fs.mkdir(path.join(seed, 'images', 'sub'));
+    await fs.writeFile(path.join(seed, 'images', 'sub', 'f.png'), png);
+    await fs.writeFile(path.join(seed, 'images', 'x.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await git(seed, 'add', '-A');
+    await git(seed, '-c', 'user.name=test', '-c', 'user.email=test@test', 'commit', '-q', '-m', 'page');
+    const libDir = path.join(orchStoreRoot(), 'plugins', 'library');
+    await fs.mkdir(libDir, { recursive: true });
+    const drop = (id, infoBranch) => fs.writeFile(path.join(libDir, `${id}.json`),
+      JSON.stringify({ id, name: id, repo: pathToFileURL(seed).href, infoBranch }));
+    await drop('paged', 'info');
+    await drop('gone', 'no-such');
+
+    const page = await api(boot.baseUrl, 'GET', '/api/plugins/library/paged/info');
+    assert.equal(page.status, 200);
+    assert.match(page.body.commit, /^[0-9a-f]{40}$/);
+    assert.deepEqual({ ...page.body, commit: '' }, { commit: '', markdown: '# Hello\n', images: ['a b.png'] });
+
+    const image = (name, v) => fetch(`${boot.baseUrl}/api/plugins/library/paged/info/images/${encodeURIComponent(name)}${v ? `?v=${v}` : ''}`);
+    const r = await image('a b.png', page.body.commit);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'image/png');
+    assert.equal(r.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), png);
+
+    for (const [name, v] of [['x.svg', page.body.commit], ['sub/f.png', page.body.commit], ['a b.png', '0'.repeat(40)], ['a b.png', '']]) {
+      const refused = await image(name, v);
+      assert.equal(refused.status, 404, `${name} v=${v}`);
+      assert.doesNotMatch(refused.headers.get('cache-control') ?? '', /immutable/);
+      await refused.arrayBuffer();
+    }
+
+    const gone = await api(boot.baseUrl, 'GET', '/api/plugins/library/gone/info');
+    assert.equal(gone.status, 404);
+    assert.equal(gone.body.code, 'PLUGIN_INFO_NO_BRANCH');
+    assert.match(gone.body.error, /no-such/);
+  } finally { await boot.close(); }
 });
