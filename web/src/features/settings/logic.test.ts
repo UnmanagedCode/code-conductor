@@ -3,7 +3,7 @@ import {
   describeBinding, defaultClaudeModel, envFromText, envToText, firstModelForBackend, fmtCtxTokens, launchFromText, modelsForBackend,
   parseCtxTokens, type ModelsPayload,
 } from './models/logic';
-import { availableCount, contributions, exitSummary, restartSkippedRows, restartableRows, setupEntry, setupLine, setupWarning, hookWarning, infoImageName, libraryEntryShown, libraryLine, matchesInstalledQuery, matchesLibraryQuery, metaBits, repoHref, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow, type PluginSetup } from './pluginLogic';
+import { availableCount, contributions, exitSummary, restartSkippedRows, restartableRows, rowEntry, setupEntry, setupLine, setupWarning, hookWarning, infoImageName, libraryEntryShown, libraryLine, matchesInstalledQuery, matchesLibraryQuery, metaBits, repoHref, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow, type PluginSetup } from './pluginLogic';
 import { playbookOptions, ENFORCEMENT_LABELS } from './ConventionsSection';
 import { describeAuth } from './ClaudeLogin';
 import { describeUpdate } from './AboutSection';
@@ -119,6 +119,14 @@ describe('plugin setup', () => {
     expect(setupEntry(row({ project: 'z', setup: setup({}) }), library)).toBeNull();
     expect(setupEntry(row({ setup: setup({}) }), [entry('b', { postPull: undefined })])).toBeNull();
     expect(setupEntry(row({ setup: setup({}) }), null)).toBeNull();
+  });
+
+  it('rowEntry finds the entry installed as the row\'s project, with or without a setup command, else none', () => {
+    const plain = entry('plain', { postClone: undefined, postPull: undefined });
+    expect(rowEntry(row({ setup: null }), [entry('other', { installedAs: 'q' }), plain])!.id).toBe('plain');
+    expect(rowEntry(row({ setup: setup({}) }), [entry('a'), entry('b')])!.id).toBe('b');
+    expect(rowEntry(row({ project: 'z' }), [plain, entry('z', { installed: false, installedAs: null })])).toBeNull();
+    expect(rowEntry(row({}), null)).toBeNull();
   });
 
   it('a stale running row with incomplete setup is skipped by Restart all, not restartable', () => {

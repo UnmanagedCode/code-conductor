@@ -1,6 +1,6 @@
 # Plugin system: info pages in the Plugin Library
 
-A Library entry can have an **info page**: Markdown with images, shown by the entry's **Details** button before anyone installs the plugin. The page belongs to the plugin. It lives on a branch of the plugin's repo, apart from its code, and the catalog entry names that branch. cc fetches that branch only, checks nothing out and installs nothing.
+A Library entry can have an **info page**: Markdown with images, shown by the entry's **Details** button under Library, before anyone installs the plugin, and under Installed afterwards. The page belongs to the plugin. It lives on a branch of the plugin's repo, apart from its code, and the catalog entry names that branch. cc fetches that branch only, checks nothing out and installs nothing.
 
 Server: `src/plugins/infoPage.ts` (fetch, cache, limits), `src/plugins/library.ts` (`info`, `infoImage`). Client: `web/src/features/settings/PluginDetails.tsx`.
 

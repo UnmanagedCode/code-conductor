@@ -13,7 +13,7 @@ import { ApiError } from '@shared/http';
 import { json, post, errText, streamAction, capLog } from './api';
 import { notifyPluginsChanged, type PluginsChange } from './pluginsSignal';
 import {
-  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hasSetup, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, restartSkippedRows, setupEntry, setupFailed, setupLine, setupWarning, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
+  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hasSetup, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, restartSkippedRows, rowEntry, setupEntry, setupFailed, setupLine, setupWarning, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
   type LibraryEntry, type PluginRow, type PluginSetup, type SetupResult, type UpdateResult,
 } from './pluginLogic';
 import { PluginDetailsDialog } from './PluginDetails';
@@ -78,20 +78,27 @@ function claim(): boolean {
 
 /**
  * Reloads both lists and the load-owned status lines. `reset` also drops both
- * action notes and every live log; a remount's load keeps them.
+ * action notes and every live log; a remount's load keeps them. A library that
+ * cannot be loaded leaves the plugin rows usable and the last library shown.
+ * Null when either list could not be loaded.
  */
 export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
   try {
     const [plugins, projects, lib] = await Promise.all([
       json<{ rows: PluginRow[]; notices?: { file: string; reason: string; backup?: string }[] }>('/api/plugins'),
       json<ProjectWorktrees[]>('/api/projects').catch((): ProjectWorktrees[] => []),
-      json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[]; notices?: string[] }>('/api/plugins/library'),
+      json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[]; notices?: string[] }>('/api/plugins/library')
+        .catch((e: unknown) => ({ failed: errText(e) })),
     ]);
     const worktrees: Record<string, string[]> = {};
     for (const p of projects) worktrees[p.name] = (p.worktrees || []).map((w) => w.worktreeName).filter((n): n is string => !!n);
     const loaded: Line = plugins.notices?.length
       ? { error: true, text: plugins.notices.map((n) => `${n.file} was unreadable (${n.reason})${n.backup ? ` — moved aside to ${n.backup}; plugin enable/version state was reset` : ''}`).join(' · ') }
       : { text: plugins.rows.length ? `${plugins.rows.length} plugin${plugins.rows.length === 1 ? '' : 's'}` : 'No plugins found. A plugin is a project with a conductor.plugin.json at its root.' };
+    if ('failed' in lib) {
+      pluginsStore.set({ rows: plugins.rows, worktrees, loaded: { error: true, text: `${loaded.error ? `${loaded.text} · ` : ''}Failed to load the Plugin Library: ${lib.failed}` } });
+      return null;
+    }
     const libProblems = [
       ...(lib.skipped?.length ? [`Skipped ${lib.skipped.length} library drop-in(s): ${lib.skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}`] : []),
       ...(lib.notices ?? []),
@@ -379,6 +386,11 @@ function LibraryActions({ entry: e, busyEntry, locked }: { entry: LibraryEntry; 
   );
 }
 
+/** Opens an entry's Details, from its Library card or its Installed row. Only reads, so it stays available while an action holds the guard. */
+function DetailsButton({ entry, onOpen }: { entry: LibraryEntry; onOpen: (id: string, opener: HTMLElement) => void }) {
+  return <Button size="sm" variant="outline" className="ml-auto" aria-label={`Details of ${entry.name}`} onClick={(e) => onOpen(entry.id, e.currentTarget)}><InfoIcon /> Details</Button>;
+}
+
 export function PluginsSection() {
   const { rows, worktrees, library, loaded, libLoaded, note, libNote, libTail, live, acting, busyEntry, view } = useStore(pluginsStore, (s) => s);
   const { updatable, progress: updatingAll, locked, run: runUpdateAll } = useUpdateAllPlugins();
@@ -387,6 +399,7 @@ export function PluginsSection() {
   const [detailsId, setDetailsId] = React.useState<string | null>(null);
   const detailsOpener = React.useRef<HTMLElement | null>(null);
   const showInstalledRef = React.useRef<HTMLButtonElement>(null);
+  const openDetails = (id: string, opener: HTMLElement) => { detailsOpener.current = opener; setDetailsId(id); };
   React.useEffect(() => { void loadPlugins(false); }, []);
   // From the whole library: an install can drop the entry out of the filtered list while its dialog is open.
   const details = library?.find((e) => e.id === detailsId) ?? null;
@@ -437,6 +450,7 @@ export function PluginsSection() {
             const localOnly = Array.isArray(row.localOnly) ? row.localOnly : [];
             const contribs = contributions(row);
             const entry = setupEntry(row, library);
+            const catalogEntry = rowEntry(row, library);
             // Matched by the running entry's project, not the row id (two rows can share one) nor `entry` (the run may be another entry's).
             const settingUp = !!busyEntry?.setup && !!library?.some((e) => e.id === busyEntry.id && e.installedAs === row.project);
             return (
@@ -469,9 +483,9 @@ export function PluginsSection() {
                 {row.setup && (setupFailed(row) || row.setup.state === 'running') && (
                   <SetupNotice setup={row.setup} entry={entry} running={settingUp} liveText={settingUp ? live[busyEntry!.id] ?? '' : ''} locked={locked} />
                 )}
-                {isUsable(row) && (
+                {(isUsable(row) || catalogEntry) && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {!row.enabled ? (
+                    {isUsable(row) && (!row.enabled ? (
                       <Button size="sm" disabled={locked} onClick={() => void act(`Enabling ${row.id}`, { id: row.id, action: 'enable' }, () => post(`/api/plugins/${row.id}/enable`))}>{label(row.id, 'enable', <PowerIcon />, 'Enable')}</Button>
                     ) : (
                       <>
@@ -521,7 +535,8 @@ export function PluginsSection() {
                         )}
                         <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={locked} onClick={() => void act(`Disabling ${row.id}`, { id: row.id, action: 'disable' }, () => post(`/api/plugins/${row.id}/disable`))}>{label(row.id, 'disable', null, 'Disable')}</Button>
                       </>
-                    )}
+                    ))}
+                    {catalogEntry && <DetailsButton entry={catalogEntry} onOpen={openDetails} />}
                   </div>
                 )}
                 {row.enabled && localOnly.length > 0 && (
@@ -570,8 +585,7 @@ export function PluginsSection() {
               <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={e.repo}>{e.repo}</div>
               <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
                 <LibraryActions entry={e} busyEntry={busyEntry} locked={locked} />
-                {/* Only reads, so it stays available while an action holds the guard. */}
-                <Button size="sm" variant="outline" className="ml-auto" aria-label={`Details of ${e.name}`} onClick={(ev) => { detailsOpener.current = ev.currentTarget; setDetailsId(e.id); }}><InfoIcon /> Details</Button>
+                <DetailsButton entry={e} onOpen={openDetails} />
               </div>
               <LogBox text={live[e.id] ?? ''} className="mt-2 max-h-40" />
             </div>

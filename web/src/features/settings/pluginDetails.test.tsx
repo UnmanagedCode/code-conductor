@@ -1,5 +1,5 @@
-// Settings → Plugins → Library → Details: what the dialog shows for an entry's info page, and that the card's
-// actions work from it in every state.
+// Settings → Plugins → Details: what the dialog shows for an entry's info page, that the card's actions work from it in
+// every state, and that an installed plugin's row opens the same dialog.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Call, mockFetch } from './test/fetchMock';
@@ -12,7 +12,7 @@ vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () =>
 
 import { setTheme } from '@/app/theme';
 import { pluginsStore } from './PluginsSection';
-import type { InfoPage, LibraryEntry } from './pluginLogic';
+import type { InfoPage, LibraryEntry, PluginRow } from './pluginLogic';
 import { servePlugins, showTab, wrap } from './test/pluginsHarness';
 
 const PAGED: LibraryEntry = { id: 'paged', name: 'Paged', description: 'Has a page.', repo: 'https://example.test/paged', installed: false, installedAs: null, updateAvailable: false, infoBranch: 'info' };
@@ -22,6 +22,7 @@ const INFO = '/api/plugins/library/paged/info';
 const PLUGINS0 = pluginsStore.get();
 
 let library: LibraryEntry[];
+let rows: PluginRow[];
 let calls: Call[];
 let streams: ReturnType<typeof ndjsonStream>[];
 
@@ -31,7 +32,7 @@ function newStream(): Response {
   return s.response;
 }
 function serve(extra: Parameters<typeof mockFetch>[0] = {}) {
-  calls = servePlugins(() => ({ rows: [], library, skipped: [], projects: [] }), {
+  calls = servePlugins(() => ({ rows, library, skipped: [], projects: [] }), {
     [`GET ${INFO}`]: () => PAGE,
     ...Object.fromEntries(['paged', 'plain'].flatMap((id) => ['install', 'update'].map((op) => [`POST /api/plugins/library/${id}/${op}`, newStream]))),
     ...extra,
@@ -57,6 +58,7 @@ const inDialog = (name: string) => within(dialog()).getByRole('button', { name }
 
 beforeEach(() => {
   library = [PAGED, PLAIN];
+  rows = [];
   streams = [];
   pluginsStore.set(PLUGINS0);
   setTheme('light');
@@ -231,5 +233,92 @@ describe('Plugins → Details: the actions', () => {
     openDetails('paged');
     await within(dialog()).findByText('Welcome');
     expect(inDialog('Install').disabled).toBe(true);
+  });
+});
+
+describe('Plugins → Details on the Installed tab', () => {
+  // The row's id and name differ from the entry's: only the project ties them.
+  const row = (project: string, over: Partial<PluginRow> = {}): PluginRow => ({ id: `${project}-plugin`, name: `${project} row`, project, state: 'stopped', enabled: true, hasBackend: true, ...over });
+  const installed = (e: LibraryEntry, over: Partial<LibraryEntry> = {}): LibraryEntry => ({ ...e, installed: true, installedAs: `${e.id}-project`, ...over });
+  const rowCard = (project: string) => document.querySelector(`[data-plugin="${project}-plugin"]`) as HTMLElement;
+  const rowDetails = (project: string) => within(rowCard(project)).queryByRole('button', { name: /^Details of/ });
+  const openRow = (project: string) => { const b = rowDetails(project)!; b.focus(); fireEvent.click(b); };
+  /** Opens the section on its first tab; the Library tab is never shown. */
+  async function openInstalled() {
+    wrap();
+    await waitFor(() => expect(document.querySelector('[data-plugin]')).not.toBeNull());
+    expect(document.querySelector('[data-entry]')).toBeNull();
+  }
+
+  beforeEach(() => {
+    library = [installed(PAGED), installed(PLAIN)];
+    rows = [row('paged-project'), row('plain-project')];
+  });
+
+  it("opens the entry's page, with nothing to install, without the Library tab having been shown", async () => {
+    await openInstalled();
+    expect(infoGets()).toEqual([]);
+    openRow('paged-project');
+    expect(await within(dialog()).findByRole('heading', { name: 'Welcome' })).toBeTruthy();
+    expect(within(dialog()).getByRole('heading', { name: 'Paged' })).toBeTruthy();
+    expect(within(dialog()).getByText('installed as paged-project · up to date')).toBeTruthy();
+    expect(within(dialog()).queryByRole('button', { name: /Install/ })).toBeNull();
+    expect(infoGets()).toEqual([INFO]);
+  });
+
+  it('an entry without a page says so and links the repo; an offline repo shows as text', async () => {
+    library = [installed(PLAIN), installed(PAGED, { infoBranch: undefined, repo: 'catalog:paged.bundle' })];
+    await openInstalled();
+    openRow('plain-project');
+    expect(within(dialog()).getByText('No info page yet')).toBeTruthy();
+    expect(within(dialog()).getByRole('link').getAttribute('href')).toBe('https://example.test/plain');
+    fireEvent.click(inDialog('Close'));
+    openRow('paged-project');
+    expect(within(dialog()).getByText('No info page yet')).toBeTruthy();
+    expect(within(dialog()).getByText('catalog:paged.bundle')).toBeTruthy();
+    expect(infoGets()).toEqual([]);
+  });
+
+  it('only a row whose project an entry is installed as has the button, whatever the state of the plugin', async () => {
+    library = [installed(PAGED), PLAIN];
+    // `plain` is an entry's id and name, but that entry is not installed.
+    rows = [row('paged-project', { state: 'invalid' }), row('plain', { name: 'Plain' }), row('own-project')];
+    await openInstalled();
+    expect(rowDetails('paged-project')).not.toBeNull();
+    expect(rowDetails('plain')).toBeNull();
+    expect(rowDetails('own-project')).toBeNull();
+  });
+
+  it('Update runs from the dialog when the plugin is behind', async () => {
+    library = [installed(PAGED, { updateAvailable: true })];
+    await openInstalled();
+    openRow('paged-project');
+    fireEvent.click(inDialog('Update'));
+    await waitFor(() => expect(posts()).toEqual(['/api/plugins/library/paged/update']));
+  });
+
+  it("returns focus to the row's button on close, also after an update from the dialog", async () => {
+    library = [installed(PAGED, { updateAvailable: true })];
+    await openInstalled();
+    openRow('paged-project');
+    fireEvent.click(inDialog('Update'));
+    library = [installed(PAGED)];
+    await finish({ type: 'result', ok: true, result: { project: 'paged-project', postPull: null, restarted: null } });
+    await within(dialog()).findByText('installed as paged-project · up to date');
+    fireEvent.click(inDialog('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(rowDetails('paged-project')));
+  });
+
+  it('a library that cannot be loaded leaves the rows and their controls, without Details', async () => {
+    serve({
+      'GET /api/plugins/library': () => ({ status: 500, json: { error: 'library unavailable' } }),
+      'POST /api/plugins/paged-project-plugin/start': () => ({}),
+    });
+    await openInstalled();
+    expect(screen.queryByRole('button', { name: /^Details of/ })).toBeNull();
+    // One line says so, where a failed load has always been reported.
+    expect(screen.getAllByText(/library unavailable/)).toHaveLength(1);
+    fireEvent.click(within(rowCard('paged-project')).getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(posts()).toEqual(['/api/plugins/paged-project-plugin/start']));
   });
 });

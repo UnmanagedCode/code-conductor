@@ -82,11 +82,13 @@ export const setupFailed = (row: PluginRow) => row.setup?.state === 'failed' || 
 export const setupIncomplete = (row: PluginRow) => !!row.setup && row.setup.state !== 'ok';
 /** An installed entry with a command setup can run. */
 export const hasSetup = (entry: LibraryEntry) => entry.installed && !!(entry.postClone || entry.postPull);
-/** The library entry a row's setup runs from: the one that recorded it, else another installed as this project. */
-export function setupEntry(row: PluginRow, library: LibraryEntry[] | null): LibraryEntry | null {
-  const own = (library || []).filter((e) => e.installedAs === row.project && hasSetup(e));
+/** The library entry a row was installed from: the one that recorded its setup, else another installed as this project. */
+export function rowEntry(row: PluginRow, library: LibraryEntry[] | null): LibraryEntry | null {
+  const own = (library || []).filter((e) => e.installedAs === row.project);
   return own.find((e) => e.id === row.setup?.entryId) ?? own[0] ?? null;
 }
+/** The library entry a row's setup runs from: its `rowEntry` among those with a setup command. */
+export const setupEntry = (row: PluginRow, library: LibraryEntry[] | null) => rowEntry(row, (library || []).filter(hasSetup));
 
 /** What Restart all would restart. */
 export const restartableRows = (rows: PluginRow[] | null) => (rows || []).filter((r) => canRestart(r) && !setupIncomplete(r));
