@@ -2,13 +2,13 @@ import * as React from 'react';
 import {
   BrainIcon, ChevronRightIcon, FileTextIcon, PencilLineIcon, TerminalIcon, SearchIcon, GlobeIcon,
   BotIcon, ListTodoIcon, FilePlusIcon, NotebookPenIcon, WrenchIcon, CircleCheckIcon, CircleAlertIcon,
-  LoaderCircleIcon, HandIcon, CircleDashedIcon, SendIcon, SparklesIcon, PlugIcon, CornerDownRightIcon, CodeIcon,
+  LoaderCircleIcon, HandIcon, CircleDashedIcon, ClipboardCheckIcon, SendIcon, SparklesIcon, PlugIcon, CornerDownRightIcon, CodeIcon,
 } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/CopyButton';
-import { formatToolName, toolNamePlain } from '@shared/toolName';
+import { formatToolName, SUBMIT_OUTPUT_WIRE_NAME, toolNamePlain } from '@shared/toolName';
 import { lineDiff, diffStats } from '@shared/diff';
 import { formatTokens } from '@shared/usage';
 import { cn } from '@/lib/utils';
@@ -46,6 +46,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   TaskUpdate: ListTodoIcon,
   TodoWrite: ListTodoIcon,
   'mcp__code-conductor__send_prompt': SendIcon,
+  [SUBMIT_OUTPUT_WIRE_NAME]: ClipboardCheckIcon,
 };
 
 function toolIcon(name: string) {

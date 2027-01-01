@@ -15,7 +15,7 @@ import { parseRenewSeed } from '@shared/renewSeed';
 import { parseForwardFrame, splitForwardedMessages } from '@shared/forwardFrame';
 import { pluginAuthor, promptOrigin } from '@shared/promptOrigin';
 import { parseLeadingChip } from '@shared/contextChip';
-import { pluginToolOf } from '@shared/toolName';
+import { pluginToolOf, SUBMIT_OUTPUT_WIRE_NAME } from '@shared/toolName';
 import { splitWidgetResult, type Widget, type WidgetReply } from '@shared/widget';
 import { normalizeQuestions, parseCanonicalUserQuestionAnswers } from '@shared/userQuestionAnswers';
 import type { CompletedTask, SystemData, UiEvent, UiEventOf } from '@shared/uiEvent';
@@ -85,7 +85,8 @@ export type WidgetNode = Base & {
   /** `expanded`: the reader lifted the height cap. */
   reader: { expanded: boolean };
 };
-export type AssistantChild = TextNode | NarrationNode | GroupNode | CallUsageNode | WidgetNode;
+/** A `ToolNode` here is the session's `submit_output` call, which stands outside the action groups. */
+export type AssistantChild = TextNode | NarrationNode | GroupNode | CallUsageNode | WidgetNode | ToolNode;
 export type AssistantNode = Base & {
   type: 'assistant';
   children: AssistantChild[];
@@ -1135,15 +1136,17 @@ export class ConversationModel {
     } else if (this.blocksByKey.has(`${ev.msgId ?? '?'}:${ev.blockIdx ?? 0}:tool`)) {
       return;
     }
+    // A session's result is read as part of its answer: out of the groups, open.
+    const result = ev.name === SUBMIT_OUTPUT_WIRE_NAME;
     const block = this.make<ToolNode>({
       type: 'tool', name: ev.name ?? 'tool', toolUseId: ev.toolUseId ?? null, partialJson: '', input: null,
       status: 'streaming', startedAt: null, elapsedMs: null, agentUsage: null, result: null, sub: null,
       hookContexts: [],
-      reader: { open: false, subOpen: true, argsOpen: false, argsFolds: {} },
+      reader: { open: result, subOpen: true, argsOpen: result, argsFolds: {} },
     }, null);
     this.blocksByKey.set(`${ev.msgId ?? '?'}:${ev.blockIdx ?? 0}:tool`, block);
     if (ev.toolUseId) this.toolBlocks.set(ev.toolUseId, block);
-    this.appendToWrap(this.ensureMessageWrap(ev.msgId), block, true);
+    this.appendToWrap(this.ensureMessageWrap(ev.msgId), block, !result);
     // The broker's HTTP hook can beat the CLI's stdout line that starts the card.
     if (ev.toolUseId) this.root.claimLooseHookContexts(ev.toolUseId, block);
   }
