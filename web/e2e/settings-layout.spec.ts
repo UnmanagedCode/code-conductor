@@ -224,21 +224,22 @@ test.describe('Settings layout', () => {
           const bar = await page.locator('[data-server-bar]').evaluate((e) => Math.round(e.getBoundingClientRect().width));
           expect(await page.locator('aside[data-sidebar]').evaluate((e) => Math.round(e.getBoundingClientRect().width)), `${at(p)}: the sidebar's width`).toBe(Math.min(p.sidebar, Math.max(...SIDEBARS) - bar));
         }
-        // Plugins is two lists behind tabs; the selected tab persists across points, so each is clicked explicitly.
-        const views = id === 'plugins' ? [{ label: 'plugins (installed)', tab: 'Installed' }, { label: 'plugins (library)', tab: 'Library' }] : [{ label: id, tab: null }];
-        for (const v of views) {
-          if (v.tab) {
-            await page.locator('[data-section="plugins"]').getByRole('tab', { name: new RegExp(`^${v.tab}`) }).click();
-            if (v.tab === 'Library') {
-              const toggle = page.locator('[data-section="plugins"]').getByRole('switch', { name: 'Show installed' });
-              if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
-            }
-            await settle(page, inFlight);
-          }
+        const look = async (label: string) => {
           const r = await page.evaluate(measure, { id, eps: EPS });
-          expect(r.width, `${v.label} at ${at(p)}: the section's width`).toBeGreaterThan(0);
-          seen.add(id);
-          for (const m of r.violations) violations.push(`${v.label} @ ${at(p)}: ${m}`);
+          expect(r.width, `${label} at ${at(p)}: the section's width`).toBeGreaterThan(0);
+          for (const m of r.violations) violations.push(`${label} @ ${at(p)}: ${m}`);
+        };
+        await look(id);
+        seen.add(id);
+        if (id === 'plugins') {
+          // The worst-case plugin's details, beside the list or in its place.
+          const details = page.getByRole('article', { name: LONG, exact: true });
+          await page.locator('[data-section="plugins"]').getByRole('button', { name: LONG, exact: true }).click();
+          await expect(details).toBeVisible();
+          await settle(page, inFlight);
+          await look('plugins (details)');
+          const back = page.getByRole('button', { name: 'All plugins', exact: true });
+          if (await back.isVisible()) await back.click();
         }
       }
     }

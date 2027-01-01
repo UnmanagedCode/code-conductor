@@ -3,7 +3,7 @@ import {
   describeBinding, defaultClaudeModel, envFromText, envToText, firstModelForBackend, fmtCtxTokens, launchFromText, modelsForBackend,
   parseCtxTokens, type ModelsPayload,
 } from './models/logic';
-import { availableCount, contributions, exitSummary, restartSkippedRows, restartableRows, rowEntry, setupEntry, setupLine, setupWarning, hookWarning, infoImageName, libraryEntryShown, libraryLine, localOnlyParts, matchesInstalledQuery, matchesLibraryQuery, metaBits, repoHref, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow, type PluginSetup } from './pluginLogic';
+import { contributions, exitSummary, restartSkippedRows, restartableRows, rowEntry, setupEntry, setupLine, setupWarning, hookWarning, infoImageName, localOnlyParts, repoHref, updateChange, updateWarning, type LibraryEntry, type PluginRow, type PluginSetup } from './pluginLogic';
 import { playbookOptions, ENFORCEMENT_LABELS } from './ConventionsSection';
 import { describeAuth } from './ClaudeLogin';
 import { describeUpdate } from './AboutSection';
@@ -71,11 +71,6 @@ describe('plugin logic', () => {
     { id: 'p3', name: 'P3', project: 'other', state: 'ready' },
   ];
 
-  it('the meta line names version, running checkout, staleness and port', () => {
-    expect(metaBits(rows[0])).toEqual(['project proj', 'v1.2.0', 'running main @ abcdef1', 'restart to use newer code', 'port 4000']);
-    expect(metaBits(rows[1])).toEqual(['project proj', 'version wt']);
-  });
-
   it('a contributions-only row badges its playbooks beside its roles', () => {
     expect(contributions({ ...rows[2], roles: [1, 2], playbooks: [1] })).toEqual(['2 roles', '1 playbook']);
   });
@@ -87,13 +82,13 @@ describe('plugin logic', () => {
   it('a failed post-update hook wins over a failed restart; a skipped restart says the old version still runs', () => {
     expect(updateWarning('X', { project: 'p' })).toBeNull();
     expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { ok: false, error: 'e' } }))
-      .toEqual({ text: 'Updated X, but its setup failed (run setup again under Installed)', tail: 't' });
-    expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { skipped: true } })!.text).toBe('Updated X, but its setup failed, so it is still running the old version (run setup again under Installed)');
+      .toEqual({ text: 'Updated X, but its setup failed (use Run setup again)', tail: 't' });
+    expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { skipped: true } })!.text).toBe('Updated X, but its setup failed, so it is still running the old version (use Run setup again)');
     expect(updateWarning('X', { project: 'p', restarted: { ok: false, error: 'boom' } })!.text).toBe('Updated X, but restarting it failed: boom');
   });
 
   it('a failed postClone after a good clone is a warning', () => {
-    expect(hookWarning('X', 'Installed', { ran: true, ok: false, tail: 'oops' })).toEqual({ text: 'Installed X, but its setup failed (run setup again under Installed)', tail: 'oops' });
+    expect(hookWarning('X', 'Installed', { ran: true, ok: false, tail: 'oops' })).toEqual({ text: 'Installed X, but its setup failed (use Run setup again)', tail: 'oops' });
     expect(hookWarning('X', 'Installed', { ran: false })).toBeNull();
   });
 });
@@ -227,74 +222,6 @@ describe('exitSummary', () => {
 
   it('says a stopped adopted backend was stopped by cc', () => {
     expect(exitSummary({ ...base, how: 'stopped', stopRequested: true })).toMatch(/stopped/i);
-  });
-});
-
-describe('library filter logic', () => {
-  const E = (over: Partial<LibraryEntry>): LibraryEntry => ({ id: 'e', name: 'E', repo: 'r', installed: false, installedAs: null, updateAvailable: false, ...over });
-
-  // The text filter's fields and normalization.
-  it('matchesLibraryQuery matches name, description and id, ignores case and surrounding space, and an empty query matches all', () => {
-    const e = E({ id: 'code-share', name: 'Shared Snippets', description: 'Paste bin for code' });
-    expect(matchesLibraryQuery(e, 'snippets')).toBe(true);
-    expect(matchesLibraryQuery(e, 'PASTE')).toBe(true);
-    expect(matchesLibraryQuery(e, '  code-sh  ')).toBe(true);
-    expect(matchesLibraryQuery(e, 'nothing')).toBe(false);
-    expect(matchesLibraryQuery(e, '')).toBe(true);
-    expect(matchesLibraryQuery(e, '   ')).toBe(true);
-    expect(matchesLibraryQuery(E({ id: 'x', name: 'X' }), 'x')).toBe(true);
-    expect(matchesLibraryQuery(E({ id: 'x', name: 'X' }), 'desc')).toBe(false);
-  });
-
-  // The agreed hidden set: only installed entries that are up to date and not the busy one.
-  it('libraryEntryShown hides only up-to-date installed entries, unless the toggle is on or the entry is busy', () => {
-    const fresh = E({ id: 'a' });
-    const current = E({ id: 'b', installed: true });
-    const behind = E({ id: 'c', installed: true, updateAvailable: true });
-    expect([fresh, current, behind].map((e) => libraryEntryShown(e, false, null))).toEqual([true, false, true]);
-    expect([fresh, current, behind].map((e) => libraryEntryShown(e, true, null))).toEqual([true, true, true]);
-    expect(libraryEntryShown(current, false, 'b')).toBe(true);
-    expect(libraryEntryShown(current, false, 'other')).toBe(false);
-  });
-
-  it('visibleLibrary applies the query and the installed rule together, in list order', () => {
-    const list = [E({ id: 'a', name: 'Alpha' }), E({ id: 'b', name: 'Beta', installed: true }), E({ id: 'c', name: 'Alpine', installed: true, updateAvailable: true })];
-    expect(visibleLibrary(list, { query: '', showInstalled: false }, null).map((e) => e.id)).toEqual(['a', 'c']);
-    expect(visibleLibrary(list, { query: 'al', showInstalled: true }, null).map((e) => e.id)).toEqual(['a', 'c']);
-    expect(visibleLibrary(list, { query: 'beta', showInstalled: false }, null)).toEqual([]);
-    expect(visibleLibrary(list, { query: 'beta', showInstalled: false }, 'b').map((e) => e.id)).toEqual(['b']);
-    expect(visibleLibrary(null, { query: '', showInstalled: true }, null)).toEqual([]);
-  });
-
-  // Truthful status wording: starts with the total, and names the filter only while it hides something.
-  it('libraryLine starts with the total, names the installed count, and adds "showing X of N" only when X < N', () => {
-    const list = [E({ id: 'a' }), E({ id: 'b', installed: true }), E({ id: 'c', installed: true })];
-    expect(libraryLine(list, 3)).toBe('3 in library · 2 installed');
-    expect(libraryLine(list, 1)).toBe('3 in library · 2 installed · showing 1 of 3');
-    expect(libraryLine(list, 0)).toMatch(/showing 0 of 3$/);
-  });
-
-  it('matchesInstalledQuery matches name and id, ignores case and surrounding space; an empty query matches all', () => {
-    const r = (id: string, name: string): PluginRow => ({ id, name, project: 'other', state: 'stopped', enabled: true, hasBackend: true, localOnly: [] });
-    const w = r('tool-x', 'Widget');
-    expect(matchesInstalledQuery(w, 'WID')).toBe(true);
-    expect(matchesInstalledQuery(w, '  tool-x  ')).toBe(true);
-    expect(matchesInstalledQuery(w, 'nothing')).toBe(false);
-    expect(matchesInstalledQuery(w, 'other')).toBe(false); // project is not searched
-    expect(matchesInstalledQuery(w, '')).toBe(true);
-    expect(matchesInstalledQuery(w, '   ')).toBe(true);
-    expect(visibleRows([r('a', 'Alpha x'), r('b', 'Beta'), r('c-x', 'Gamma')], 'x').map((x) => x.id)).toEqual(['a', 'c-x']);
-    expect(visibleRows(null, '')).toEqual([]);
-  });
-
-  it("withShowing adds 'showing X of N' only when X < N", () => {
-    expect(withShowing('3 plugins', 3, 3)).toBe('3 plugins');
-    expect(withShowing('3 plugins', 1, 3)).toBe('3 plugins · showing 1 of 3');
-  });
-
-  it('availableCount counts the entries not yet installed', () => {
-    expect(availableCount([E({ id: 'a' }), E({ id: 'b', installed: true }), E({ id: 'c' })])).toBe(2);
-    expect(availableCount([])).toBe(0);
   });
 });
 

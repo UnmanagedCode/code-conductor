@@ -5,7 +5,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
-import { closeView, replaceHash, useRoute } from '@/state/route';
+import { closeView, replaceHash, replaceView, useRoute } from '@/state/route';
 import { MenuButton } from '@/components/MenuButton';
 import { loadCapabilities } from '@shared/capabilities';
 import { useSessionColumn } from '@/app/sessionWidth';
@@ -19,6 +19,7 @@ import { AccountSection, discardOverageDraft } from './AccountSection';
 import { VoiceSection } from './VoiceSection';
 import { ConventionsSection, clearConventionsListErrors } from './ConventionsSection';
 import { PluginsSection } from './PluginsSection';
+import { SettingsHostProvider, type SettingsHost } from './settingsHost';
 import { resetPluginNotes } from './pluginsStore';
 import { ArchivedSection } from './ArchivedSection';
 import { AboutSection } from './AboutSection';
@@ -58,6 +59,11 @@ export function SettingsView() {
   React.useState(discardOverageDraft);
   const column = useSessionColumn({ gutter: false });
   const navRef = React.useRef<HTMLElement>(null);
+  const scroller = React.useRef<HTMLDivElement>(null);
+  const back = React.useRef<(() => void) | null>(null);
+  const [host] = React.useState<SettingsHost>({ scroller, back });
+  /** Up to the section's own list while it shows one item alone, else out of Settings. */
+  const goBack = React.useCallback(() => { if (back.current) back.current(); else closeView(activeSid); }, [activeSid]);
 
   React.useEffect(() => {
     void loadModelsSettings();
@@ -75,11 +81,11 @@ export function SettingsView() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (document.querySelector('[role="dialog"][data-state="open"], [role="menu"]')) return;
-      closeView(activeSid);
+      goBack();
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [activeSid]);
+  }, [goBack]);
 
   // Keep the active pill in view in the phone scroller.
   React.useEffect(() => {
@@ -94,15 +100,16 @@ export function SettingsView() {
       <header className="flex h-(--header-height) shrink-0 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur md:hidden">
         <MenuButton />
         <h1 className="flex-1 text-sm font-semibold">Settings</h1>
-        <Button variant="ghost" size="sm" onClick={() => closeView(activeSid)}><ArrowLeftIcon /> Back</Button>
+        <Button variant="ghost" size="sm" onClick={goBack}><ArrowLeftIcon /> Back</Button>
       </header>
       {/* Positioned: an absolutely positioned descendant (Radix's hidden form input) stays in this pane and scrolls with it instead of extending the page. */}
-      <div className="relative min-h-0 flex-1 overflow-y-auto">
+      {/* A size container: --section-height is the height a section has to itself, under and over the column's padding. */}
+      <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto [container-type:size]">
         <div {...column} className="@container mx-auto w-full">
-          <div className="flex flex-col gap-6 px-4 py-5 @2xl:flex-row @2xl:gap-8 @2xl:px-8 @2xl:py-10">
+          <div className="flex flex-col gap-6 px-4 py-5 [--section-height:calc(100cqh-7.5rem)] @2xl:flex-row @2xl:gap-8 @2xl:px-8 @2xl:py-10">
             <div className="@2xl:sticky @2xl:top-10 @2xl:w-48 @2xl:shrink-0 @2xl:self-start">
               <div className="mb-4 hidden items-center gap-1 md:flex">
-                <Button variant="ghost" size="icon-sm" aria-label="Back" title="Back (Esc)" onClick={() => closeView(activeSid)}><ArrowLeftIcon /></Button>
+                <Button variant="ghost" size="icon-sm" aria-label="Back" title="Back (Esc)" onClick={goBack}><ArrowLeftIcon /></Button>
                 <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
               </div>
               <nav
@@ -115,7 +122,7 @@ export function SettingsView() {
                     key={s.id}
                     href={`#settings/${s.id}`}
                     aria-current={s.id === current.id ? 'page' : undefined}
-                    onClick={(e) => { e.preventDefault(); replaceHash(`#settings/${s.id}`); }}
+                    onClick={(e) => { e.preventDefault(); if (s.id === current.id && back.current) back.current(); else replaceView(`#settings/${s.id}`); }}
                     className={cn(
                       'flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors',
                       s.id === current.id
@@ -129,7 +136,7 @@ export function SettingsView() {
               </nav>
             </div>
             <div className="min-w-0 flex-1 pb-10" data-section={current.id}>
-              {showBody && <React.Fragment key={current.id}>{current.render()}</React.Fragment>}
+              {showBody && <SettingsHostProvider value={host}><React.Fragment key={current.id}>{current.render()}</React.Fragment></SettingsHostProvider>}
             </div>
           </div>
         </div>

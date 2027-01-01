@@ -1,3 +1,4 @@
+import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
@@ -26,7 +27,8 @@ import { ModelsSection, EffortPicker, modelsDraftStore } from './models/ModelsSe
 import { ArchivedSection } from './ArchivedSection';
 import { PluginsSection } from './PluginsSection';
 import { pluginsStore } from './pluginsStore';
-import { showTab } from './test/pluginsHarness';
+import { openPlugin } from './test/pluginsHarness';
+import { syncRoute } from '@/state/route';
 import { pluginsChangeStore, pluginsChangedSignal } from './pluginsSignal';
 import { on } from '@/app/events';
 import { ConfirmHost, toast } from '@/ui/feedback';
@@ -1005,8 +1007,12 @@ describe('Archived', () => {
 describe('Plugins', () => {
   const lib = { entries: [] };
   const row = (over: object) => ({ id: 'pl', name: 'Pl', project: 'pl', state: 'stopped', enabled: true, hasBackend: true, ...over });
-  const VIEW0 = pluginsStore.get().view;
-  beforeEach(() => pluginsStore.set({ view: VIEW0 }));
+  const PLUGINS0 = pluginsStore.get();
+  beforeEach(() => {
+    pluginsStore.set(PLUGINS0);
+    history.replaceState(null, '', '/#settings/plugins');
+    syncRoute();
+  });
 
   it('a plugin whose backend is local-only on a system hides Start and says so', async () => {
     mockFetch({
@@ -1015,6 +1021,7 @@ describe('Plugins', () => {
     });
     wrap(<PluginsSection />);
     await screen.findByText('Pl');
+    openPlugin('Pl');
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
     expect(screen.getByText("This plugin's project is on box, so these don't work: its app and tools")).toBeTruthy();
   });
@@ -1027,6 +1034,8 @@ describe('Plugins', () => {
       'POST /api/plugins/pl/restart': () => ({ ok: true }), 'POST /api/plugins/pl/stop': () => ({ ok: true }),
     });
     wrap(<PluginsSection />);
+    await screen.findByText('Pl');
+    openPlugin('Pl');
     fireEvent.click(await screen.findByRole('button', { name: 'Restart' }));
     await waitFor(() => expect(pluginsChangeStore.get().lastChange).toEqual({ action: 'restart', ids: ['pl'] }));
     await waitFor(() => expect((screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(false));
@@ -1035,8 +1044,8 @@ describe('Plugins', () => {
     expect(pluginsChangeStore.get().lastChange).toBeUndefined();
   });
 
-  it('library: Update all is disabled with nothing to update and counts updatable entries otherwise', async () => {
-    // With no entry both installed and behind its origin, Update all is offered disabled.
+  it('Update all is hidden with nothing to update and counts updatable entries otherwise', async () => {
+    // With no entry both installed and behind its origin there is no Update all.
     // b is behind but not installed, a shape the server never sends: it pins the client's own conjunction, not the server's invariant.
     mockFetch({
       'GET /api/plugins': () => ({ rows: [] }), 'GET /api/projects': () => [],
@@ -1046,10 +1055,8 @@ describe('Plugins', () => {
       ] }),
     });
     const empty = wrap(<PluginsSection />);
-    showTab('library');
-    // Read Update all only once this load's library line has replaced the previous store's.
-    await waitFor(() => expect(screen.getByText(/^2 in library/)).toBeTruthy());
-    expect(screen.getByRole('button', { name: 'Update all' })).toHaveProperty('disabled', true);
+    await waitFor(() => expect(screen.getByText('1 installed · 1 not installed')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /^Update all/ })).toBeNull();
     empty.unmount();
     mockFetch({
       'GET /api/plugins': () => ({ rows: [] }), 'GET /api/projects': () => [],
@@ -1059,9 +1066,8 @@ describe('Plugins', () => {
       ] }),
     });
     wrap(<PluginsSection />);
-    showTab('library');
     expect(await screen.findByRole('button', { name: 'Update all (1)' })).toHaveProperty('disabled', false);
-    expect(screen.getByRole('button', { name: 'Install' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Install B' })).toBeTruthy();
   });
 
   it('a corrupt-registry notice is surfaced in the status line', async () => {

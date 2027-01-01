@@ -443,9 +443,10 @@ test('Conventions: enabling a plugin from the Plugins section brings its conduct
   await expect(ui.conventionStatus(page, 'conductor')).toContainText('still in use');
   // The plugin change lands while Conventions is not shown: the refusal must still be cleared on return.
   await ui.switchSettingsSection(page, 'plugins');
-  await ui.settingsView(page).getByRole('button', { name: 'Enable', exact: true }).click();
+  const demo = await ui.openPluginDetails(page, 'Demo');
+  await ui.pluginAction(demo, 'Enable').click();
   await expect.poll(() => enables).toBe(1);
-  await expect(ui.settingsView(page).getByRole('button', { name: 'Disable', exact: true })).toBeVisible();
+  await expect(ui.pluginAction(demo, 'Disable')).toBeVisible();
   await ui.switchSettingsSection(page, 'conventions');
   await ui.expandConventionsBlock(page, 'conductor');
   await expect(ui.conventionRow(page, 'conductor', 'demo/rule')).toBeVisible();
@@ -453,7 +454,6 @@ test('Conventions: enabling a plugin from the Plugins section brings its conduct
   await expect(page.getByText('Delete failed: still in use')).toHaveCount(0);
 });
 
-// Settings part 3b (card 2026-0646)
 // The library is served and every install and update fulfilled page-locally:
 // nothing is cloned or pulled on the shared cc.
 type LibraryEntry = { id: string; name: string; description: string; repo: string; installed: boolean; installedAs: string | null; updateAvailable: boolean };
@@ -469,10 +469,11 @@ async function routeLibrary(page: Page, entries: () => LibraryEntry[]): Promise<
   await page.route('**/api/plugins/library', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { entries: entries(), skipped: [] } }) : r.fallback()));
 }
 
-test('Plugins: an update whose post-update command failed relabels the entry up to date and warns that the old version is still running, with the command output', async ({ page, ui, uniq }) => {
+test('Plugins: an update whose post-update command failed leaves the plugin up to date and warns that the old version is still running, with the command output', async ({ page, ui, uniq }) => {
   const id = uniq('share');
   let updated = false;
   const updates: string[] = [];
+  await routePlugins(page, [rowJson(id, `Share ${id}`, { state: 'ready' })]);
   await routeLibrary(page, () => [libraryEntry(id, { installed: true, installedAs: id, updateAvailable: !updated })]);
   await page.route(`**/api/plugins/library/${id}/update`, (r) => {
     if (r.request().method() !== 'POST') return r.fallback();
@@ -485,26 +486,26 @@ test('Plugins: an update whose post-update command failed relabels the entry up 
   });
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
-  await ui.pluginsTab(page, 'library');
-  await ui.libraryShowInstalled(page, true);
-  const entry = ui.libraryEntry(page, `Share ${id}`);
-  await ui.libraryAction(entry, 'Update').click();
+  const share = await ui.openPluginDetails(page, `Share ${id}`);
+  await ui.pluginAction(share, 'Update').click();
   // The sentence is the contract here: it is the only text telling the user the old version is still running.
-  await expect(ui.libraryStatus(page)).toContainText(`Share ${id}`);
-  await expect(ui.libraryStatus(page)).toContainText('old version');
-  await expect(ui.libraryInstalledAs(entry)).toHaveText(`installed as ${id} · up to date`);
-  await expect(ui.libraryAction(entry, 'Update')).toHaveCount(0);
-  await expect(ui.libraryTail(page)).toHaveText('npm ERR! boom');
+  await expect(ui.pluginOutcome(share)).toContainText(`Share ${id}`);
+  await expect(ui.pluginOutcome(share)).toContainText('old version');
+  await expect(ui.pluginOutput(share)).toHaveText('npm ERR! boom');
+  await expect(ui.pluginFact(share, 'Version')).toContainText('Up to date');
+  await expect(ui.pluginAction(share, 'Update')).toHaveCount(0);
   expect(updates).toEqual([id]);
 });
 
-test('Plugins: Install shows its progress in the entry and the status line, both survive a section switch, and the entry then relabels installed', async ({ page, ui, uniq }) => {
+test('Plugins: Install from the list opens the plugin with its progress, which survives a section switch, and the plugin is then installed', async ({ page, ui, uniq }) => {
   const id = uniq('share');
+  const name = `Share ${id}`;
   let installed = false;
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const installs: string[] = [];
-  await routeLibrary(page, () => [libraryEntry(id, installed ? { installed: true, installedAs: id, updateAvailable: true } : {})]);
+  await page.route('**/api/plugins', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { rows: installed ? [rowJson(id, name)] : [], notices: [] } }) : r.fallback()));
+  await routeLibrary(page, () => [libraryEntry(id, installed ? { installed: true, installedAs: id } : {})]);
   await page.route(`**/api/plugins/library/${id}/install`, async (r) => {
     if (r.request().method() !== 'POST') return r.fallback();
     installs.push(id);
@@ -517,25 +518,27 @@ test('Plugins: Install shows its progress in the entry and the status line, both
   });
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
-  await ui.pluginsTab(page, 'library');
-  const entry = ui.libraryEntry(page, `Share ${id}`);
-  await ui.libraryAction(entry, 'Install').click();
-  await expect(ui.libraryAction(entry, 'Installing…')).toBeDisabled();
-  await expect(ui.libraryStatus(page)).toContainText(`Installing Share ${id}`);
+  await ui.pluginRow(page, name).getByRole('button', { name: `Install ${name}`, exact: true }).click();
+  const details = page.getByRole('article', { name, exact: true });
+  await expect(ui.pluginAction(details, 'Installing…')).toBeDisabled();
+  await expect(ui.pluginOutcome(details)).toContainText(`Installing ${name}`);
   await ui.switchSettingsSection(page, 'archived');
   await ui.switchSettingsSection(page, 'plugins');
-  await expect(ui.libraryAction(entry, 'Installing…')).toBeDisabled();
-  await expect(ui.libraryStatus(page)).toContainText(`Installing Share ${id}`);
+  await ui.openPluginDetails(page, name);
+  await expect(ui.pluginAction(details, 'Installing…')).toBeDisabled();
+  await expect(ui.pluginOutcome(details)).toContainText(`Installing ${name}`);
   release();
-  await expect(ui.libraryInstalledAs(entry)).toHaveText(`installed as ${id}`);
-  await expect(ui.libraryAction(entry, 'Update')).toBeEnabled();
-  await expect(ui.libraryStatus(page)).toHaveText(`Installed Share ${id}; it is now under Installed`);
+  await expect(ui.pluginOutcome(details)).toHaveText(`Installed ${name}`);
+  await expect(ui.pluginAction(details, 'Start')).toBeEnabled();
+  await expect(ui.pluginAction(details, 'Install')).toHaveCount(0);
   expect(installs).toEqual([id]);
 });
 
-test('Plugins: a failed update keeps Update offered with the error, the pull output and the live log; all survive a section switch, and reopening Settings keeps only the output', async ({ page, ui, uniq }) => {
+test('Plugins: a failed update keeps Update offered with the error and the pull output, across a section switch and reopening Settings', async ({ page, ui, uniq }) => {
   const id = uniq('share');
+  const name = `Share ${id}`;
   const updates: string[] = [];
+  await routePlugins(page, [rowJson(id, name)]);
   await routeLibrary(page, () => [libraryEntry(id, { installed: true, installedAs: id, updateAvailable: true })]);
   await page.route(`**/api/plugins/library/${id}/update`, (r) => {
     if (r.request().method() !== 'POST') return r.fallback();
@@ -547,35 +550,30 @@ test('Plugins: a failed update keeps Update offered with the error, the pull out
   });
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
-  await ui.pluginsTab(page, 'library');
-  await ui.libraryShowInstalled(page, true);
-  const entry = ui.libraryEntry(page, `Share ${id}`);
-  const refused = 'git pull failed';
-  await ui.libraryAction(entry, 'Update').click();
-  await expect(ui.libraryStatus(page)).toContainText(refused);
-  await expect(ui.libraryTail(page)).toHaveText('fatal: diverged');
-  await expect(ui.libraryLive(entry)).toContainText(`Updating ${id}...`);
-  await expect(ui.libraryAction(entry, 'Update')).toBeEnabled();
+  const details = await ui.openPluginDetails(page, name);
+  const refused = async () => {
+    await expect(ui.pluginOutcome(details)).toContainText('git pull failed');
+    await expect(ui.pluginOutput(details)).toHaveText('fatal: diverged');
+    await expect(ui.pluginAction(details, 'Update')).toBeEnabled();
+  };
+  await ui.pluginAction(details, 'Update').click();
+  await refused();
 
   await ui.switchSettingsSection(page, 'archived');
   await ui.switchSettingsSection(page, 'plugins');
-  // Positive control: the section shown after the switch has rendered its entry.
-  await expect(ui.libraryAction(entry, 'Update')).toBeEnabled();
-  await expect(ui.libraryStatus(page)).toContainText(refused);
-  await expect(ui.libraryTail(page)).toHaveText('fatal: diverged');
-  await expect(ui.libraryLive(entry)).toContainText(`Updating ${id}...`);
+  await ui.openPluginDetails(page, name);
+  await refused();
 
+  await ui.backToPlugins(page);
   await noDialog(page);
   await page.keyboard.press('Escape');
   await expect(ui.settingsView(page)).toBeHidden();
   await ui.openSettingsSection(page, 'plugins');
-  await expect(ui.libraryStatus(page)).toHaveText(/^1\b/);
-  await expect(ui.libraryTail(page)).toHaveText('fatal: diverged');
-  await expect(ui.libraryLive(entry)).toHaveCount(0);
+  await ui.openPluginDetails(page, name);
+  await refused();
   expect(updates).toEqual([id]);
 });
 
-// Settings part 3c (card 2026-0654)
 // Every plugin row, library list and update is served page-locally: nothing is
 // pulled, started or enabled on the shared cc.
 type PluginRowJson = {
@@ -593,7 +591,7 @@ async function routePlugins(page: Page, rows: PluginRowJson[]): Promise<void> {
   await page.route('**/api/plugins', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { rows, notices: [] } }) : r.fallback()));
 }
 
-test('Plugins: Update all updates one behind entry at a time with its progress in the header, and a section switch or a reopened Settings re-arms nothing until both are updated', async ({ page, ui, uniq }) => {
+test('Plugins: Update all updates one plugin at a time with its progress in the header, and a section switch or a reopened Settings re-arms nothing until both are updated', async ({ page, ui, uniq }) => {
   const a = uniq('ua-a');
   const b = uniq('ua-b');
   const c = uniq('ua-c');
@@ -602,6 +600,7 @@ test('Plugins: Update all updates one behind entry at a time with its progress i
   let withC = false;
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
+  await routePlugins(page, [a, b].map((id) => rowJson(id, `Share ${id}`)));
   await routeLibrary(page, () => [
     ...[a, b].map((id) => libraryEntry(id, { installed: true, installedAs: id, updateAvailable: !updated.has(id) })),
     ...(withC ? [libraryEntry(c)] : []),
@@ -620,60 +619,51 @@ test('Plugins: Update all updates one behind entry at a time with its progress i
   }
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
-  await ui.pluginsTab(page, 'library');
-  await ui.libraryShowInstalled(page, true);
-  const entryA = ui.libraryEntry(page, `Share ${a}`);
-  const entryB = ui.libraryEntry(page, `Share ${b}`);
-  const entryC = ui.libraryEntry(page, `Share ${c}`);
-  const updateAll = ui.libraryUpdateAll(page);
+  const updateAll = ui.updateAll(page);
   await expect(updateAll).toHaveText(/\(2\)/);
   await expect(updateAll).toBeEnabled();
   await updateAll.click();
-  await expect(updateAll).toHaveText(/1\/2/);
-  await expect(updateAll).toBeDisabled();
-  await expect(ui.libraryStatus(page)).toContainText(`Updating Share ${a}`);
-  await expect(ui.libraryStatus(page)).toContainText('1/2');
-  await expect(ui.libraryAction(entryA, 'Updating…')).toBeDisabled();
-  await expect(ui.libraryAction(entryB, 'Update')).toBeDisabled();
-  expect(updates).toEqual([a]);
+  /** The run is on its first plugin, and the other one is locked. */
+  const running = async () => {
+    await expect(updateAll).toHaveText(/1\/2/);
+    await expect(updateAll).toBeDisabled();
+    await expect(ui.pluginsLine(page)).toContainText(`Updating Share ${a}`);
+    await expect(ui.pluginsLine(page)).toContainText('1/2');
+    await expect(ui.pluginAction(await ui.openPluginDetails(page, `Share ${a}`), 'Updating…')).toBeDisabled();
+    await expect(ui.pluginAction(await ui.openPluginDetails(page, `Share ${b}`), 'Update')).toBeDisabled();
+    await ui.backToPlugins(page);
+    expect(updates).toEqual([a]);
+  };
+  await running();
 
   await ui.switchSettingsSection(page, 'archived');
   await ui.switchSettingsSection(page, 'plugins');
-  // Positive control: the section shown after the switch has rendered the running entry.
-  await expect(ui.libraryAction(entryA, 'Updating…')).toBeDisabled();
-  await expect(updateAll).toHaveText(/1\/2/);
-  await expect(updateAll).toBeDisabled();
-  await expect(ui.libraryStatus(page)).toContainText(`Updating Share ${a}`);
-  await expect(ui.libraryStatus(page)).toContainText('1/2');
-  await expect(ui.libraryAction(entryB, 'Update')).toBeDisabled();
+  await running();
 
   withC = true;
   await noDialog(page);
   await page.keyboard.press('Escape');
   await expect(ui.settingsView(page)).toBeHidden();
   await ui.openSettingsSection(page, 'plugins');
-  // Positive control: only the reopened Settings' own reload can list the third entry.
-  await expect(ui.libraryAction(entryC, 'Install')).toBeDisabled();
-  await expect(updateAll).toHaveText(/1\/2/);
-  await expect(updateAll).toBeDisabled();
-  await expect(ui.libraryAction(entryB, 'Update')).toBeDisabled();
-  expect(updates).toEqual([a]);
+  // Positive control: only the reopened Settings' own reload can list the third plugin.
+  const installC = ui.pluginRow(page, `Share ${c}`).getByRole('button', { name: `Install Share ${c}`, exact: true });
+  await expect(installC).toBeDisabled();
+  await running();
 
   release();
-  await expect(ui.libraryStatus(page)).toContainText('Updated 2 of 2');
-  await expect(ui.libraryInstalledAs(entryA)).toHaveText(`installed as ${a} · up to date`);
-  await expect(ui.libraryInstalledAs(entryB)).toHaveText(`installed as ${b} · up to date`);
-  await expect(updateAll).toHaveText(/^Update all\D*$/);
-  await expect(updateAll).toBeDisabled();
-  await expect(ui.libraryAction(entryC, 'Install')).toBeEnabled();
+  await expect(ui.pluginsLine(page)).toContainText('Updated 2 of 2');
+  await expect(updateAll).toHaveCount(0);
+  await expect(installC).toBeEnabled();
+  for (const id of [a, b]) await expect(ui.pluginFact(await ui.openPluginDetails(page, `Share ${id}`), 'Version')).toContainText('Up to date');
   expect(updates).toEqual([a, b]);
 });
 
-test('Plugins: Update all continues past a failed update, names it in the summary with its output, and stays armed for the entry still behind', async ({ page, ui, uniq }) => {
+test('Plugins: Update all continues past a failed update, names it in the summary with its output at the plugin, and stays armed for the one still behind', async ({ page, ui, uniq }) => {
   const a = uniq('uf-a');
   const b = uniq('uf-b');
   const updated = new Set<string>();
   const updates: string[] = [];
+  await routePlugins(page, [a, b].map((id) => rowJson(id, `Share ${id}`)));
   await routeLibrary(page, () => [a, b].map((id) => libraryEntry(id, { installed: true, installedAs: id, updateAvailable: !updated.has(id) })));
   for (const id of [a, b]) {
     await page.route(`**/api/plugins/library/${id}/update`, (r) => {
@@ -694,21 +684,16 @@ test('Plugins: Update all continues past a failed update, names it in the summar
   }
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
-  await ui.pluginsTab(page, 'library');
-  await ui.libraryShowInstalled(page, true);
-  const entryA = ui.libraryEntry(page, `Share ${a}`);
-  const entryB = ui.libraryEntry(page, `Share ${b}`);
-  const updateAll = ui.libraryUpdateAll(page);
+  const updateAll = ui.updateAll(page);
   await expect(updateAll).toHaveText(/\(2\)/);
   await updateAll.click();
-  await expect(ui.libraryStatus(page)).toContainText('Updated 1 of 2');
-  await expect(ui.libraryStatus(page)).toContainText(`Share ${a}`);
-  await expect(ui.libraryStatus(page)).toContainText('git pull failed');
-  await expect(ui.libraryTail(page)).toContainText(`fatal: ${a} diverged`);
+  for (const part of ['Updated 1 of 2', `Share ${a}`, 'git pull failed']) await expect(ui.pluginsLine(page)).toContainText(part);
   await expect(updateAll).toHaveText(/\(1\)/);
   await expect(updateAll).toBeEnabled();
-  await expect(ui.libraryAction(entryA, 'Update')).toBeEnabled();
-  await expect(ui.libraryInstalledAs(entryB)).toHaveText(`installed as ${b} · up to date`);
+  const behind = await ui.openPluginDetails(page, `Share ${a}`);
+  await expect(ui.pluginOutput(behind)).toHaveText(`fatal: ${a} diverged`);
+  await expect(ui.pluginAction(behind, 'Update')).toBeEnabled();
+  await expect(ui.pluginFact(await ui.openPluginDetails(page, `Share ${b}`), 'Version')).toContainText('Up to date');
   expect(updates).toEqual([a, b]);
 });
 
@@ -721,30 +706,32 @@ test('Plugins: local-only capabilities: a plugin on this machine offers Start, o
   await routeLibrary(page, () => []);
   await ui.open(page);
   await ui.openSettingsSection(page, 'plugins');
-  const here = ui.pluginRow(page, 'Here Plug');
-  const both = ui.pluginRow(page, 'Both Plug');
-  const conv = ui.pluginRow(page, 'Conv Plug');
+  const here = await ui.openPluginDetails(page, 'Here Plug');
   await expect(ui.pluginAction(here, 'Start')).toBeVisible();
   await expect(ui.pluginLocalOnly(here)).toHaveCount(0);
+  const both = await ui.openPluginDetails(page, 'Both Plug');
   for (const part of ['prod-box', 'its app and tools', 'its skills']) await expect(ui.pluginLocalOnly(both)).toContainText(part);
   await expect(ui.pluginAction(both, 'Disable')).toBeVisible();
   await expect(ui.pluginAction(both, 'Start')).toHaveCount(0);
   await expect(ui.pluginVersionSelect(both)).toHaveCount(0);
+  const conv = await ui.openPluginDetails(page, 'Conv Plug');
   await expect(ui.pluginAction(conv, 'Disable')).toBeVisible();
   await expect(ui.pluginLocalOnly(conv)).toHaveCount(0);
 });
 
 const LONG_PROJECT = 'a-very-long-project-name-for-worktree-testing';
 const LONG_WORKTREE = 'a-very-long-worktree-name-for-width-testing';
-type VersionGeometry = { width: number; rowWidth: number; textOverflow: string; focused: boolean; longestOption: number };
+type VersionGeometry = { width: number; factWidth: number; textOverflow: string; focused: boolean; longestOption: number };
 
-async function versionGeometry(page: Page, ui: Ui, name: string): Promise<VersionGeometry> {
-  const row = ui.pluginRow(page, name);
-  const select = ui.pluginVersionSelect(row);
+async function versionGeometry(page: Page, ui: Ui, name: string, options: number): Promise<VersionGeometry> {
+  const details = await ui.openPluginDetails(page, name);
+  const select = ui.pluginVersionSelect(details);
+  // Positive control: the long worktree reached the running plugin's select, and only its.
+  await expect(select.locator('option'), `${name}: its versions`).toHaveCount(options);
   const box = await select.boundingBox();
-  const rowBox = await ui.pluginActionRow(row).boundingBox();
+  const factBox = await ui.pluginFact(details, 'Runs from').boundingBox();
   expect(box, `${name}: the version select has a box`).not.toBeNull();
-  expect(rowBox, `${name}: its action row has a box`).not.toBeNull();
+  expect(factBox, `${name}: its fact has a box`).not.toBeNull();
   const facts = await select.evaluate((e) => {
     const sel = e as HTMLSelectElement;
     return {
@@ -753,10 +740,10 @@ async function versionGeometry(page: Page, ui: Ui, name: string): Promise<Versio
       longestOption: Math.max(...Array.from(sel.options).map((o) => (o.textContent ?? '').length)),
     };
   });
-  return { width: box!.width, rowWidth: rowBox!.width, ...facts };
+  return { width: box!.width, factWidth: factBox!.width, ...facts };
 }
 
-test('Plugins: the version select stays inside its action row and the page whatever its options say: a stopped plugin on main beside a running one with a long worktree name', async ({ page, ui }) => {
+test('Plugins: the version select stays inside its fact and the page whatever its options say: a stopped plugin on main beside a running one with a long worktree name', async ({ page, ui }) => {
   await routePlugins(page, [
     rowJson('shortplug', 'Short Plug'),
     rowJson('longplug', 'Long Plug', { project: LONG_PROJECT, state: 'ready' }),
@@ -772,18 +759,15 @@ test('Plugins: the version select stays inside its action row and the page whate
   };
   await page.route('**/api/projects', withLongWorktree);
   await ui.openSettingsSection(page, 'plugins');
-  // Positive control: the long worktree reached the running plugin's select, and only its.
-  await expect(ui.pluginVersionSelect(ui.pluginRow(page, 'Long Plug')).locator('option')).toHaveCount(2);
-  await expect(ui.pluginVersionSelect(ui.pluginRow(page, 'Short Plug')).locator('option')).toHaveCount(1);
-  const short = await versionGeometry(page, ui, 'Short Plug');
-  const long = await versionGeometry(page, ui, 'Long Plug');
+  const short = await versionGeometry(page, ui, 'Short Plug', 1);
+  const long = await versionGeometry(page, ui, 'Long Plug', 2);
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
   await page.unroute('**/api/projects', withLongWorktree);
   const viewport = page.viewportSize();
   expect(viewport, 'the page has a viewport').not.toBeNull();
   for (const [name, d] of Object.entries({ 'Short Plug': short, 'Long Plug': long })) {
     expect(d.focused, `${name}'s select is not focused at capture`).toBe(false);
-    expect(d.width, `${name}'s select (${d.width}px) stays inside its action row (${d.rowWidth}px)`).toBeLessThanOrEqual(d.rowWidth + 1);
+    expect(d.width, `${name}'s select (${d.width}px) stays inside its fact (${d.factWidth}px)`).toBeLessThanOrEqual(d.factWidth + 1);
     expect(d.textOverflow, `${name}'s select truncates with an ellipsis`).toBe('ellipsis');
   }
   expect(long.longestOption - short.longestOption, 'sanity: the running plugin really has the longer option').toBeGreaterThan(15);

@@ -308,45 +308,34 @@ export interface Ui {
   /** Selects the Projects lens and reads what `project`'s entry holds below its row. */
   projectParts(page: Page, project: string): Promise<ProjectParts>;
 
-  // Settings part 3b (card 2026-0646)
-  /** A Plugin Library entry, found by its display name. */
-  libraryEntry(page: Page, name: string): Locator;
-  /** An entry's action button by its exact label: `Install`, `Update`, or the in-flight `Installing…` / `Updating…`. */
-  libraryAction(entry: Locator, label: string): Locator;
-  /** The entry's `installed as …` line. */
-  libraryInstalledAs(entry: Locator): Locator;
-  /** The entry's live install/update output. */
-  libraryLive(entry: Locator): Locator;
-  /** The Plugin Library's status line. */
-  libraryStatus(page: Page): Locator;
-  /** The Plugin Library's install/update output: a failure's or a warning's tail. */
-  libraryTail(page: Page): Locator;
-
   // Conversation part 3b (card 2026-0652)
   /** A prompt bubble's Rewind or Fork button. */
   bubbleAction(bubble: Locator, which: 'rewind' | 'fork'): Locator;
   /** Clicks the bubble's Fork, accepts the confirmation, and returns the refusal the UI then shows. */
   forkRefused(page: Page, bubble: Locator): Promise<string>;
 
-  // Settings part 3c (card 2026-0654)
-  /** The Plugin Library's Update all button, whatever its label: `Update all`, `Update all (N)` or `Updating i/n…`. */
-  libraryUpdateAll(page: Page): Locator;
-  /** An installed plugin's row in Settings → Plugins, found by its display name. */
+  // Settings → Plugins
+  /** A plugin's row in the list, found by its display name; on the details of one plugin alone there is no list. */
   pluginRow(page: Page, name: string): Locator;
-  /** A plugin row's action button by its exact label: `Start`, `Stop`, `Enable`, `Disable`, … */
-  pluginAction(row: Locator, label: string): Locator;
-  /** A plugin row's local-only note: the capabilities that run only on the machine cc runs on. */
-  pluginLocalOnly(row: Locator): Locator;
-  /** A plugin row's active-version select. */
-  pluginVersionSelect(row: Locator): Locator;
-  /** The row of controls the version select sits in: the width it must stay within. */
-  pluginActionRow(row: Locator): Locator;
-  /** Selects Settings → Plugins' `Installed` or `Library` tab and waits until it is the selected one. */
-  pluginsTab(page: Page, tab: 'installed' | 'library'): Promise<void>;
-  /** Sets the Plugin Library's Show installed switch (off by default: up-to-date installed entries are hidden). */
-  libraryShowInstalled(page: Page, on: boolean): Promise<void>;
-  /** The Plugin Library's text filter. */
-  libraryFilter(page: Page): Locator;
+  /** Selects a plugin in the list, going back to the list first where a plugin's details stand in its place, and returns its details. */
+  openPluginDetails(page: Page, name: string): Promise<Locator>;
+  /** Goes back to the list where a plugin's details stand in its place; a no-op with the two side by side. */
+  backToPlugins(page: Page): Promise<void>;
+  /** An action button in a plugin's details by its exact label: `Install`, `Start`, … or the in-flight `Installing…`. */
+  pluginAction(details: Locator, label: string): Locator;
+  /** What the action running on a plugin, or the last one, has to say in its details; its output is `pluginOutput`. */
+  pluginOutcome(details: Locator): Locator;
+  pluginOutput(details: Locator): Locator;
+  /** A plugin's fact by its name: `Version`, `Runs from`, `Project`, … */
+  pluginFact(details: Locator, name: string): Locator;
+  /** A plugin's local-only note: the capabilities that run only on the machine cc runs on. */
+  pluginLocalOnly(details: Locator): Locator;
+  /** A plugin's active-version select. */
+  pluginVersionSelect(details: Locator): Locator;
+  /** The line above the list: the count, or the progress and summary of an action on all plugins. */
+  pluginsLine(page: Page): Locator;
+  /** The Update all button, whatever its label: `Update all (N)` or `Updating i/n…`. */
+  updateAll(page: Page): Locator;
 
   // Sidebar B4 (card 2026-0643)
   /** Selects the Projects lens and reads whether workspace `name`'s group is open. */
@@ -1080,15 +1069,6 @@ export const next: Ui = {
     }), project);
   },
 
-  // Settings part 3b (card 2026-0646)
-  libraryEntry: (page, name) => page.locator('[data-testid="library-list"] [data-entry]').filter({ has: page.getByText(name, { exact: true }) }),
-  libraryAction: (entry, label) => entry.getByRole('button', { name: label, exact: true }),
-  libraryInstalledAs: (entry) => entry.getByText(/^installed as /),
-  libraryLive: (entry) => entry.locator('pre'),
-  // The library's own status line is a direct child of its card content, beside the list.
-  libraryStatus: (page) => page.locator('[data-testid="library-list"]').locator('xpath=../div[@role="status"]'),
-  libraryTail: (page) => page.locator('details').filter({ has: page.locator('summary', { hasText: 'Install output' }) }).locator('pre'),
-
   // Conversation part 3b (card 2026-0652)
   bubbleAction: (bubble, which) => bubble.getByRole('button', {
     name: which === 'rewind' ? 'Rewind to before this message' : 'Fork a new session from here', exact: true,
@@ -1103,25 +1083,30 @@ export const next: Ui = {
     return toast.innerText();
   },
 
-  // Settings part 3c (card 2026-0654)
-  libraryUpdateAll: (page) => next.settingsView(page).locator('button[title="Update every installed plugin that has a newer version, one at a time"]'),
-  pluginRow: (page, name) => page.locator('[data-testid="plugin-list"] [data-plugin]').filter({ has: page.getByText(name, { exact: true }) }),
-  pluginAction: (row, label) => row.getByRole('button', { name: label, exact: true }),
-  pluginLocalOnly: (row) => row.locator('[data-local-only]'),
-  pluginVersionSelect: (row) => row.locator('select[aria-label^="Active version of "]'),
-  // The flex row holding Start/Stop, the select's wrapper and Disable.
-  pluginActionRow: (row) => row.locator('div:has(> [data-slot="native-select-wrapper"])'),
-  async pluginsTab(page, tab) {
-    const trigger = next.settingsView(page).getByRole('tab', { name: tab === 'library' ? /^Library/ : /^Installed/ });
-    await trigger.click();
-    await expect(trigger).toHaveAttribute('aria-selected', 'true');
+  // Settings → Plugins
+  pluginRow: (page, name) => page.getByRole('region', { name: 'Plugins', exact: true }).getByRole('listitem').filter({ has: page.getByRole('button', { name, exact: true }) }),
+  async openPluginDetails(page, name) {
+    await next.backToPlugins(page);
+    await next.pluginRow(page, name).getByRole('button', { name, exact: true }).click();
+    const details = page.getByRole('article', { name, exact: true });
+    await expect(details).toBeVisible();
+    return details;
   },
-  async libraryShowInstalled(page, on) {
-    const toggle = next.settingsView(page).getByRole('switch', { name: 'Show installed' });
-    if ((await toggle.getAttribute('aria-checked')) !== String(on)) await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', String(on));
+  async backToPlugins(page) {
+    const list = page.getByRole('region', { name: 'Plugins', exact: true });
+    const back = page.getByRole('button', { name: 'All plugins', exact: true });
+    await expect(list.or(back)).toBeVisible();
+    if (await back.isVisible()) await back.click();
+    await expect(list).toBeVisible();
   },
-  libraryFilter: (page) => next.settingsView(page).getByRole('searchbox', { name: 'Filter library' }),
+  pluginAction: (details, label) => details.getByRole('button', { name: label, exact: true }),
+  pluginOutcome: (details) => details.locator('[data-plugin-strip] [role="status"]'),
+  pluginOutput: (details) => details.locator('[data-plugin-strip] pre'),
+  pluginFact: (details, name) => details.locator('dt').filter({ hasText: new RegExp(`^${escapeRe(name)}$`) }).locator('xpath=following-sibling::dd'),
+  pluginLocalOnly: (details) => details.locator('[data-local-only]'),
+  pluginVersionSelect: (details) => details.locator('select[aria-label^="Active version of "]'),
+  pluginsLine: (page) => page.locator('[data-plugins-lines] > [role="status"]').first(),
+  updateAll: (page) => next.settingsView(page).locator('button[title="Update every installed plugin that has a newer version, one at a time"]'),
 
   // Sidebar B4 (card 2026-0643)
   async workspaceOpen(page, name) {

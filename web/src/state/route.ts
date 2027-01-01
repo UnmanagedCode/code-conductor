@@ -142,6 +142,9 @@ function entryFrom(state: unknown): string | null {
 /** `from` is the plugin whose page a link left to push the current entry; null when the entry remembers none. */
 export const routeStore = createStore<{ route: Route; from: string | null }>({ route: parseHash(place.hash()), from: entryFrom(place.state()) });
 
+/** What runs once the Back from an item to its list has landed, in place of showing the list. */
+let onList: (() => void) | null = null;
+
 function sync() {
   const next = parseHash(place.hash());
   const from = entryFrom(place.state());
@@ -149,7 +152,11 @@ function sync() {
   else if (from !== routeStore.get().from) routeStore.set({ from });
 }
 onPlace('hashchange', sync);
-onPlace('popstate', sync);
+onPlace('popstate', () => {
+  const then = onList;
+  onList = null;
+  if (then) then(); else sync();
+});
 
 export function useRoute(): Route {
   return useStore(routeStore, (s) => s.route);
@@ -186,6 +193,7 @@ export function replaceHash(hash: string) {
  * opened it, else (a deep link) to the active session's anchor.
  */
 export function closeView(activeSessionId: string | null) {
+  if (passList(() => closeView(activeSessionId))) return;
   if (place.state()?.ccView === VIEW_ENTRY.ccView) {
     place.back();
     return;
@@ -208,6 +216,20 @@ export function openListItem(hash: string) {
 export function closeListItem(listHash: string) {
   if (place.state()?.ccList === LIST_ENTRY.ccList) place.back();
   else replaceHash(listHash);
+}
+
+/** From an item opened from its list, step back onto the list and run `then` there, so that the list's entry does not stay below what comes next. False, and nothing done, anywhere else. */
+function passList(then: () => void): boolean {
+  if (place.state()?.ccList !== LIST_ENTRY.ccList) return false;
+  const stepping = onList !== null;
+  onList = then;
+  if (!stepping) place.back();
+  return true;
+}
+
+/** Replace the view with another one of the same kind (a Settings section with another): the current entry, or from an item the entry of its list. */
+export function replaceView(hash: string) {
+  if (!passList(() => replaceHash(hash))) replaceHash(hash);
 }
 
 /** Called after the anchor is rewritten programmatically (writeSessionAnchor / pushSessionAnchor). */

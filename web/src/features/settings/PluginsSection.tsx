@@ -1,359 +1,221 @@
 import * as React from 'react';
-import { DownloadIcon, InfoIcon, LoaderCircleIcon, PlayIcon, PlugIcon, PowerIcon, RefreshCwIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
+import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { NativeSelect } from '@/components/ui/native-select';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import { Input } from '@/components/ui/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { cn } from '@/lib/utils';
-import { SectionIntro, SettingsCard, Status, LogBox } from './ui';
-import { json, post, errText } from './api';
-import {
-  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hasSetup, isUsable, libraryLine, localOnlyParts, matchesLibraryQuery, metaBits, restartableRows, rowEntry, setupEntry, setupFailed, setupLine, visibleLibrary, visibleRows, withShowing,
-  type LibraryEntry, type PluginSetup,
-} from './pluginLogic';
-import { act, install, loadPlugins, PENDING_LABEL, pluginsStore, restartAll, runSetup, setView, update, useUpdateAllPlugins, type PluginAction, type PluginsState } from './pluginsStore';
-import { PluginDetailsDialog } from './PluginDetails';
+import { localStore } from '@shared/pageScope';
 import { useStore } from '@/state/createStore';
+import { closeListItem, openListItem, replaceHash, useRoute } from '@/state/route';
+import { Status } from './ui';
+import { restartableRows } from './pluginLogic';
+import { PLUGINS_ADDRESS, groupItems, isInstalled, isLibraryPath, itemAddress, itemAt, matchesSearch, pluginItems, type GroupBy, type PluginItem } from './pluginItems';
+import { PENDING_LABEL, loadPlugins, pluginsStore, rescan, restartAll, stillLoading, useUpdateAllPlugins, type PluginsState } from './pluginsStore';
+import { PluginList, rowName } from './PluginList';
+import { AllPlugins, PluginPane } from './PluginPane';
+import { useSettingsHost } from './settingsHost';
 
-const STATE_VARIANT: Record<string, 'success' | 'warning' | 'destructive' | 'secondary' | 'info'> = {
-  ready: 'success', starting: 'info', stopped: 'secondary', disabled: 'secondary', crashed: 'destructive', failed: 'destructive',
-  invalid: 'destructive', incompatible: 'warning', conflict: 'warning',
-};
+/** The section width from which the list and the details stand side by side. */
+export const TWO_PANES_MIN_PX = 768;
 
-type LogView = { text: string; exists: boolean } | { error: string } | null;
-
-/** A backend's stdout+stderr file: the current run's tail, or the previous run's, fetched when asked for. */
-function BackendLog({ id }: { id: string }) {
-  const [open, setOpen] = React.useState(false);
-  const [view, setView] = React.useState<LogView>(null);
-  const seq = React.useRef(0);
-  const load = async (file: 'current' | 'previous') => {
-    const mine = ++seq.current;
-    setView(null);
-    let next: LogView;
-    try { next = await json<{ text: string; exists: boolean }>(`/api/plugins/${id}/log${file === 'previous' ? '?file=previous' : ''}`); }
-    catch (e) { next = { error: errText(e) }; }
-    if (mine === seq.current) setView(next);
+const GROUP_BY_KEY = 'code-conductor:plugins-group-by';
+function readGroupBy(): GroupBy {
+  try { return localStore()?.getItem(GROUP_BY_KEY) === 'status' ? 'status' : 'category'; } catch { return 'category'; }
+}
+function useGroupBy() {
+  const [by, setBy] = React.useState(readGroupBy);
+  const change = (next: GroupBy) => {
+    try { localStore()?.setItem(GROUP_BY_KEY, next); } catch { /* storage unavailable */ }
+    setBy(next);
   };
-  return (
-    <div className="mt-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" aria-expanded={open} onClick={() => { const next = !open; setOpen(next); if (next) void load('current'); else seq.current++; }}>Log</Button>
-        {open && <Button size="sm" variant="outline" onClick={() => void load('previous')}>Previous run</Button>}
-      </div>
-      {open && view && ('error' in view
-        ? <Status className="mt-1" text={view.error} tone="error" />
-        : view.text ? <LogBox text={view.text} className="mt-1" /> : <div className="mt-1 text-xs text-muted-foreground">No output</div>)}
-    </div>
-  );
+  return [by, change] as const;
 }
 
-// The setup labels are wider than a card in the narrowest layout, so these buttons wrap.
-const WRAPPING = 'h-auto min-h-8 max-w-full whitespace-normal';
+/** The element's width, known before the first paint; null until it is measured. */
+function useWidth(ref: React.RefObject<HTMLElement | null>): number | null {
+  const [width, setWidth] = React.useState<number | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current!;
+    setWidth(el.clientWidth);
+    const observer = new ResizeObserver((entries) => setWidth(entries[entries.length - 1].contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
 
-/**
- * A setup that is not complete, with its output and the way to run it again. `entry` is null when the library has no command for the row,
- * or has never loaded (`libraryLoaded` false), which the status line reports.
- * `running`: this page's own re-run of the project is in progress, so the loaded `setup` may be the previous run's.
- */
-function SetupNotice({ setup, entry, libraryLoaded, running, liveText, locked }: { setup: PluginSetup; entry: LibraryEntry | null; libraryLoaded: boolean; running: boolean; liveText: string; locked: boolean }) {
-  const inProgress = running || setup.state === 'running';
-  // Only a loaded 'running' record carries the command and start time of the run under way.
-  const text = running && setup.state !== 'running' ? 'Setup is running' : setupLine(setup)!;
+/** Why the plugin an address names is not among the items. */
+function whyMissing(path: string, { loadError, rows }: PluginsState): string {
+  if (isLibraryPath(path) && loadError.library) return 'The library could not be loaded, so this plugin can\'t be shown.';
+  if (!isLibraryPath(path) && loadError.rows && !rows) return 'The plugins could not be loaded, so this one can\'t be shown.';
+  return 'That plugin is no longer here.';
+}
+
+function PageHeader() {
+  const { updatable, progress: updating, locked, run: runUpdateAll } = useUpdateAllPlugins();
+  const restartable = useStore(pluginsStore, (s) => restartableRows(s.rows).length);
+  const restarting = useStore(pluginsStore, (s) => s.restartingAll);
+  const rescanning = useStore(pluginsStore, (s) => s.running?.action === 'rescan');
   return (
-    <div className="mt-2 space-y-2 break-words [overflow-wrap:anywhere]" data-setup={inProgress ? 'running' : setup.state}>
-      {inProgress
-        ? <div className="text-xs text-muted-foreground">{text}</div>
-        : <Status text={text} tone="error" />}
-      {!inProgress && setup.tail && (
-        <details><summary className="cursor-pointer text-xs text-destructive">Setup output</summary><LogBox text={setup.tail} className="mt-1" /></details>
-      )}
-      {running && <LogBox text={liveText} className="max-h-40" />}
-      {(running || setup.state !== 'running') && (entry
-        ? (
-          <Button size="sm" className={WRAPPING} disabled={locked} onClick={() => void runSetup(entry)}>
-            {running ? <><LoaderCircleIcon className="animate-spin" /> Running setup…</> : <><RotateCwIcon /> Run setup again</>}
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="text-lg font-semibold tracking-tight">Plugins</h2>
+        <div className="flex flex-wrap gap-2">
+          {(restartable > 0 || restarting !== null) && (
+            <Button variant="outline" size="sm" disabled={locked} onClick={() => void restartAll()} title="Restart every running plugin that has newer code, one at a time">{restarting ?? `Restart all (${restartable})`}</Button>
+          )}
+          {(updatable > 0 || updating !== null) && (
+            <Button variant="outline" size="sm" disabled={locked} onClick={runUpdateAll} title="Update every installed plugin that has a newer version, one at a time">{updating ?? `Update all (${updatable})`}</Button>
+          )}
+          <Button variant="outline" size="sm" disabled={locked} onClick={() => void rescan()} title="Look for new or changed plugins in your projects">
+            {rescanning ? <><LoaderCircleIcon className="animate-spin" /> {PENDING_LABEL.rescan}</> : <><RefreshCwIcon /> Rescan</>}
           </Button>
-        )
-        : libraryLoaded && <div className="text-xs text-muted-foreground">The library no longer has a setup command for this plugin, so you can't run it here.</div>)}
+        </div>
+      </div>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        Plugins add apps to the sidebar and tools, skills and conventions to your sessions. They have the same access as cc itself, so only install ones you trust.
+      </p>
     </div>
   );
 }
 
-// One column per 24rem of the Settings column; auto-fill (not auto-fit) keeps a lone card at one track's width.
-const CARD_GRID = 'grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,24rem),1fr))]';
-
-function CountChip({ n, title }: { n: number | null; title?: string }) {
-  return n === null ? null : <span className="rounded-full bg-background/60 px-1.5 text-xs text-muted-foreground tabular-nums" title={title}>{n}</span>;
-}
-
-function FilterInput({ label, placeholder, value, onChange }: { label: string; placeholder: string; value: string; onChange: (v: string) => void }) {
-  return <Input type="search" aria-label={label} placeholder={placeholder} className="min-w-0 flex-1 basis-48" value={value} onChange={(e) => onChange(e.target.value)} />;
-}
-
-/** A dashed notice under a list. Carries no `role="status"`: the card's `Status` is the list's status line. */
-function EmptyNotice({ text, children, ...data }: { text: string; children?: React.ReactNode; [k: `data-${string}`]: string | null }) {
-  return (
-    <div {...data} className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
-      <span className="min-w-0 break-words">{text}</span>
-      {children}
-    </div>
-  );
-}
-
-/** A library entry's install, update and setup controls, as its card and its Details dialog show them. */
-function LibraryActions({ entry: e, busyEntry, locked }: { entry: LibraryEntry; busyEntry: PluginsState['busyEntry']; locked: boolean }) {
-  if (busyEntry?.id === e.id) return <Button size="sm" className={WRAPPING} disabled><LoaderCircleIcon className="animate-spin" /> {busyEntry.label}</Button>;
-  if (!e.installed) return <Button size="sm" disabled={locked} onClick={() => void install(e)}><DownloadIcon /> Install</Button>;
-  return (
-    <>
-      <span className="min-w-0 text-xs break-words text-muted-foreground">installed as {e.installedAs}{!e.updateAvailable && ' · up to date'}</span>
-      {e.updateAvailable && <Button size="sm" disabled={locked} onClick={() => void update(e)}><RefreshCwIcon /> Update</Button>}
-      {hasSetup(e) && <Button size="sm" variant="ghost" className={cn(WRAPPING, 'text-muted-foreground')} disabled={locked} onClick={() => void runSetup(e)}>Run setup again</Button>}
-    </>
-  );
-}
-
-/** Opens an entry's Details, from its Library card or its Installed row. Only reads, so it stays available while an action holds the guard. */
-function DetailsButton({ entry, onOpen }: { entry: LibraryEntry; onOpen: (id: string, opener: HTMLElement) => void }) {
-  return <Button size="sm" variant="outline" className="ml-auto" aria-label={`Details of ${entry.name}`} onClick={(e) => onOpen(entry.id, e.currentTarget)}><InfoIcon /> Details</Button>;
+/** What the list line says when no action has something to say. */
+function countLine(state: PluginsState, items: PluginItem[], shown: number): string | null {
+  if (stillLoading(state)) return 'Loading…';
+  if (!items.length) return state.loadError.rows || state.loadError.library ? null : 'No plugins found.';
+  const installed = items.filter(isInstalled).length;
+  return [
+    `${installed} installed`,
+    ...(state.library ? [`${items.length - installed} not installed`] : []),
+    ...(state.library && !state.library.length ? ['No library entries.'] : []),
+    ...(shown < items.length ? [`showing ${shown} of ${items.length}`] : []),
+  ].join(' · ');
 }
 
 export function PluginsSection() {
-  const { rows, worktrees, library, loaded, libLoaded, loadError, note, libNote, libTail, live, acting, busyEntry, view } = useStore(pluginsStore, (s) => s);
-  const { updatable, progress: updatingAll, locked, run: runUpdateAll } = useUpdateAllPlugins();
-  const restartable = useStore(pluginsStore, (s) => restartableRows(s.rows).length);
-  const restartingAll = useStore(pluginsStore, (s) => s.restartingAll);
-  const [detailsId, setDetailsId] = React.useState<string | null>(null);
-  const detailsOpener = React.useRef<HTMLElement | null>(null);
-  const showInstalledRef = React.useRef<HTMLButtonElement>(null);
-  const installedTabRef = React.useRef<HTMLButtonElement>(null);
-  const openDetails = (id: string, opener: HTMLElement) => { detailsOpener.current = opener; setDetailsId(id); };
-  React.useEffect(() => { void loadPlugins(false); }, []);
-  // From the whole library: an install can drop the entry out of the filtered list while its dialog is open.
-  const details = library?.find((e) => e.id === detailsId) ?? null;
-  // The library no longer has the entry, so its dialog closes; kept, the id would open it again once a load brings the entry back.
-  if (detailsId !== null && !details) setDetailsId(null);
-  const shownRows = visibleRows(rows, view.installedQuery);
-  // A load error stands in for a plain count or Loading…; a loaded line that is itself an error stays beside it.
-  const installedError = [loadError.rows, loadError.library].filter(Boolean).join(' · ');
-  const status = note ?? (installedError && !loaded?.error ? null : loaded && !loaded.error && rows && shownRows.length < rows.length ? { text: withShowing(loaded.text, shownRows.length, rows.length) } : loaded);
-  const installedEmpty = !!rows?.length && !shownRows.length;
-  const shown = visibleLibrary(library, view, busyEntry?.id ?? null);
-  const libStatus = libNote ?? (loadError.library && !libLoaded?.error ? null : libLoaded ?? (library ? { text: libraryLine(library, shown.length) } : null));
-  // A hidden installed entry the query matches: what Show installed would add to a no-match list.
-  const hiddenMatch = !view.showInstalled && (library || []).some((e) => e.installed && matchesLibraryQuery(e, view.query));
-  const emptyKind = !library?.length || shown.length ? null : view.query.trim() ? 'no-match' : !view.showInstalled ? 'all-installed' : null;
-  const isActing = (id: string | null, a: PluginAction) => acting?.id === id && acting.action === a;
-  const label = (id: string | null, a: PluginAction, icon: React.ReactNode, idle: string) =>
-    isActing(id, a) ? <><LoaderCircleIcon className="animate-spin" /> {PENDING_LABEL[a]}</> : <>{icon}{icon ? ' ' : ''}{idle}</>;
+  const state = useStore(pluginsStore, (s) => s);
+  const { rows, library, query, notices, loadError, line, busy } = state;
+  const route = useRoute();
+  const path = route.view === 'settings' && route.section === 'plugins' ? route.settingsPath : null;
+  const host = useSettingsHost();
+  const root = React.useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  const measured = width !== null;
+  const twoPanes = measured && width >= TWO_PANES_MIN_PX;
+  const [by, setBy] = useGroupBy();
 
+  /** The mount's own load has ended, so an address that names nothing will stay that way. */
+  const [settled, setSettled] = React.useState(false);
+  React.useEffect(() => {
+    let mounted = true;
+    void loadPlugins().then(() => { if (mounted) setSettled(true); });
+    return () => { mounted = false; };
+  }, []);
+
+  const items = React.useMemo(() => pluginItems(rows, library), [rows, library]);
+  const found = items.filter((i) => matchesSearch(i, query));
+
+  // With nothing chosen, two panes show the plugin that was first when they opened: an action can reorder the list, which
+  // must not change what is beside it.
+  const [first, setFirst] = React.useState<string | null>(null);
+  const addressed = path === null ? null : itemAt(path, items);
+  let selected = addressed;
+  if (path === null && twoPanes) {
+    selected = items.find((i) => i.ident === first) ?? groupItems(items, by)[0]?.items[0] ?? null;
+    if (selected && selected.ident !== first) setFirst(selected.ident);
+  }
+  /** The details stand in place of the list. */
+  const alone = measured && !twoPanes && path !== null;
+  const missing = path !== null && !addressed && settled ? whyMissing(path, state) : null;
+
+  // An install, a repaired manifest: the address becomes the one the plugin has now.
+  const ownAddress = addressed && itemAddress(addressed);
+  React.useEffect(() => { if (ownAddress && ownAddress !== route.hash) replaceHash(ownAddress); }, [ownAddress, route.hash]);
+
+  const [gone, setGone] = React.useState<string | null>(null);
+  const goBack = React.useCallback(() => closeListItem(PLUGINS_ADDRESS), []);
+  React.useEffect(() => {
+    if (!alone || missing === null) return;
+    setGone(missing);
+    goBack();
+  }, [alone, missing, goBack]);
+  React.useEffect(() => { if (busy) setGone(null); }, [busy]);
+
+  React.useLayoutEffect(() => {
+    if (!alone) return;
+    const { back } = host;
+    back.current = goBack;
+    return () => { back.current = null; };
+  }, [alone, goBack, host]);
+
+  /** Where the list was, and on which plugin, when a plugin's page took its place. */
+  const left = React.useRef<{ top: number; ident: string | null }>({ top: 0, ident: null });
+  const select = (item: PluginItem) => {
+    setGone(null);
+    left.current.ident = item.ident;
+    (twoPanes ? replaceHash : openListItem)(itemAddress(item));
+  };
+
+  // Only while the list shows: the page that replaces it scrolls the same element.
+  React.useLayoutEffect(() => {
+    const scroller = host.scroller.current;
+    if (!measured || twoPanes || alone || !scroller) return;
+    const record = () => { left.current.top = scroller.scrollTop; };
+    scroller.addEventListener('scroll', record, { passive: true });
+    return () => scroller.removeEventListener('scroll', record);
+  }, [measured, twoPanes, alone, host]);
+
+  /** What one pane last showed; null before the first measure and while there are two. */
+  const was = React.useRef<'list' | 'details' | null>(null);
+  React.useLayoutEffect(() => {
+    const before = was.current;
+    was.current = !measured || twoPanes ? null : alone ? 'details' : 'list';
+    if (!before || !was.current || before === was.current) return;
+    const scroller = host.scroller.current;
+    if (alone) {
+      if (scroller) scroller.scrollTop = 0;
+      root.current?.querySelector<HTMLElement>('[data-plugin-heading]')?.focus({ preventScroll: true });
+    } else {
+      if (scroller) scroller.scrollTop = left.current.top;
+      if (left.current.ident) rowName(root.current, left.current.ident)?.focus({ preventScroll: true });
+    }
+  }, [measured, twoPanes, alone, host]);
+
+  // The list line and its errors are not on screen beside a plugin that shows alone.
+  const errors = [loadError.rows, loadError.library].filter((e): e is string => !!e);
+  const paneErrors = alone ? errors : loadError.library && (!library || (path !== null && isLibraryPath(path))) ? [loadError.library] : [];
+  const pane = selected
+    ? <PluginPane key={selected.ident} item={selected} onBack={alone ? goBack : null} missing={paneErrors} />
+    : path !== null && (
+      <div className="space-y-3">
+        {alone && <AllPlugins onClick={goBack} />}
+        <Status text={missing ?? 'Loading…'} />
+      </div>
+    );
+
+  const counts = line ? null : gone ?? countLine(state, items, found.length);
+  const list = (
+    <PluginList groups={groupItems(found, by)} selected={selected?.ident ?? null} by={by} framed={twoPanes} empty={!items.length} onBy={setBy} onSelect={select} />
+  );
   return (
-    <div className="space-y-6">
-      <SectionIntro title="Plugins">
-        Plugins add apps to the sidebar and tools, skills and conventions to your sessions. They have the same access as cc itself, so only install ones you trust.
-      </SectionIntro>
-      <Tabs value={view.tab} onValueChange={(t) => setView({ tab: t === 'library' ? 'library' : 'installed' })} data-plugins-tabs>
-        <TabsList aria-label="Plugin lists" className="h-auto max-w-full flex-wrap justify-start">
-          <TabsTrigger ref={installedTabRef} value="installed" className="h-8 min-w-0">Installed <CountChip n={rows ? rows.length : null} /></TabsTrigger>
-          <TabsTrigger value="library" className="h-8 min-w-0">
-            Library <CountChip n={library ? availableCount(library) : null} title={library ? `${availableCount(library)} not installed of ${library.length}` : undefined} />
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="installed">
-      <SettingsCard
-        title="Installed"
-        action={
-          <div className="flex flex-wrap justify-end gap-2">
-            {(restartable > 0 || restartingAll !== null) && (
-              <Button variant="outline" size="sm" disabled={locked} onClick={() => void restartAll()} title="Restart every running plugin that has newer code, one at a time">
-                {restartingAll ?? `Restart all (${restartable})`}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" disabled={locked} onClick={() => void act('Rescanning', { id: null, action: 'rescan' }, () => post('/api/plugins/rescan'))} title="Look for new or changed plugins in your projects">{label(null, 'rescan', <RefreshCwIcon />, 'Rescan')}</Button>
+    <div ref={root} className={twoPanes ? 'flex h-(--section-height) min-h-[28rem] min-w-0 flex-col gap-4' : 'min-w-0 space-y-4'} data-plugins-page>
+      {alone ? <div className="@container/details min-w-0">{pane}</div> : (
+        <>
+          <PageHeader />
+          <div className="space-y-1 [overflow-wrap:anywhere] empty:hidden" data-plugins-lines>
+            <Status text={line?.text ?? counts} tone={line?.tone} />
+            <Status text={notices.rows} tone="error" />
+            <Status text={notices.library} tone="error" />
+            {errors.map((text) => <Status key={text} text={text} tone="error" />)}
           </div>
-        }
-      >
-        <Status text={status?.text} tone={status?.error ? 'error' : 'muted'} />
-        <Status text={installedError} tone="error" />
-        <div className="flex flex-wrap items-center gap-3" data-installed-filter>
-          <FilterInput label="Filter installed" placeholder="Search name" value={view.installedQuery} onChange={(installedQuery) => setView({ installedQuery })} />
-        </div>
-        <div className={CARD_GRID} data-testid="plugin-list">
-          {shownRows.map((row) => {
-            const localOnly = Array.isArray(row.localOnly) ? row.localOnly : [];
-            const contribs = contributions(row);
-            const entry = setupEntry(row, library);
-            const catalogEntry = rowEntry(row, library);
-            // Matched by the running entry's project, not the row id (two rows can share one) nor `entry` (the run may be another entry's).
-            const settingUp = !!busyEntry?.setup && !!library?.some((e) => e.id === busyEntry.id && e.installedAs === row.project);
-            return (
-              <div key={`${row.project}/${row.id}`} data-plugin={row.id} className="min-w-0 rounded-xl border px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <PlugIcon className="size-4 text-muted-foreground" />
-                  <span className="min-w-0 font-medium break-words">{row.name}</span>
-                  <Badge variant={STATE_VARIANT[row.state] ?? 'secondary'}>{row.state}</Badge>
-                </div>
-                <div className="mt-1 text-xs break-words [overflow-wrap:anywhere] text-muted-foreground">{metaBits(row).join(' · ')}</div>
-                {contribs.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">{contribs.map((c) => <Badge key={c} variant="outline" className="max-w-full min-w-0 shrink text-left font-normal whitespace-normal [overflow-wrap:anywhere]">{c}</Badge>)}</div>
-                )}
-                {!!row.conventions?.length && (
-                  <ul className="mt-2 space-y-0.5 text-xs">
-                    {row.conventions.map((c) => (
-                      <li key={c.name} className="break-words"><span className="font-medium">{c.hasScaffold ? `${c.name} · setup steps` : c.name}</span> <span className="text-muted-foreground">{c.description}</span></li>
-                    ))}
-                  </ul>
-                )}
-                {!!row.errors?.length && <Status className="mt-2" text={row.errors.join('; ')} tone="error" />}
-                {!!row.warnings?.length && <Status className="mt-2" text={row.warnings.join('; ')} tone="muted" />}
-                {row.hasBackend && !backendLocalOnly(row) && !!row.exits?.length && (
-                  <div className="mt-1 text-xs break-words [overflow-wrap:anywhere] text-muted-foreground">Last exit: {exitSummary(row.exits[0])}</div>
-                )}
-                {row.crashTail && (
-                  <details className="mt-2"><summary className="cursor-pointer text-xs text-destructive">Crash output</summary><LogBox text={row.crashTail} className="mt-1" /></details>
-                )}
-                {row.hasBackend && !backendLocalOnly(row) && isUsable(row) && <BackendLog id={row.id} />}
-                {row.setup && (setupFailed(row) || row.setup.state === 'running') && (
-                  <SetupNotice setup={row.setup} entry={entry} libraryLoaded={!!library} running={settingUp} liveText={settingUp ? live[busyEntry!.id] ?? '' : ''} locked={locked} />
-                )}
-                {(isUsable(row) || catalogEntry) && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {isUsable(row) && (!row.enabled ? (
-                      <Button size="sm" disabled={locked} onClick={() => void act(`Enabling ${row.id}`, { id: row.id, action: 'enable' }, () => post(`/api/plugins/${row.id}/enable`))}>{label(row.id, 'enable', <PowerIcon />, 'Enable')}</Button>
-                    ) : (
-                      <>
-                        {row.hasBackend && !backendLocalOnly(row) && (
-                          <>
-                            {row.state === 'ready' || row.state === 'starting' ? (
-                              <>
-                                <Button size="sm" variant="outline" disabled={locked} onClick={() => void act(`Stopping ${row.id}`, { id: row.id, action: 'stop' }, () => post(`/api/plugins/${row.id}/stop`))}>{label(row.id, 'stop', <SquareIcon />, 'Stop')}</Button>
-                                {canRestart(row) && (
-                                  <Button size="sm" variant="outline" disabled={locked} onClick={() => void act(`Restarting ${row.id}`, { id: row.id, action: 'restart' }, () => post(`/api/plugins/${row.id}/restart`), { action: 'restart', ids: [row.id] })}>{label(row.id, 'restart', <RotateCwIcon />, 'Restart')}</Button>
-                                )}
-                              </>
-                            ) : (
-                              <Button size="sm" variant="outline" disabled={locked} onClick={() => void act(`Starting ${row.id}`, { id: row.id, action: 'start' }, () => post(`/api/plugins/${row.id}/start`))}>{label(row.id, 'start', <PlayIcon />, 'Start')}</Button>
-                            )}
-                            <NativeSelect
-                              size="sm"
-                              aria-label={`Active version of ${row.name}`}
-                              title="Run the plugin from main or from one of its worktrees"
-                              disabled={locked}
-                              value={row.activeVersion?.type === 'worktree' && (worktrees[row.project] || []).includes(row.activeVersion.name) ? `worktree:${row.activeVersion.name}` : 'main'}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                const body = v === 'main' ? { type: 'main' } : { type: 'worktree', name: v.slice('worktree:'.length) };
-                                void act(`Switching ${row.id} to ${v}`, { id: row.id, action: 'version' }, () => post(`/api/plugins/${row.id}/version`, body), { action: 'version', ids: [row.id] });
-                              }}
-                            >
-                              <option value="main">main</option>
-                              {(worktrees[row.project] || []).map((w) => <option key={w} value={`worktree:${w}`}>worktree {w}</option>)}
-                            </NativeSelect>
-                            {isActing(row.id, 'version') && (
-                              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><LoaderCircleIcon className="size-3.5 animate-spin" /> {PENDING_LABEL.version}</span>
-                            )}
-                            <Label className="text-xs font-normal text-muted-foreground" title="Start this plugin when cc starts">
-                              <Switch
-                                checked={row.autoStart === true}
-                                disabled={locked}
-                                aria-label={`Auto-start ${row.name}`}
-                                onCheckedChange={(v) => void act(`Turning auto-start ${v ? 'on' : 'off'} for ${row.id}`, { id: row.id, action: 'autostart' }, () => post(`/api/plugins/${row.id}/autostart`, { autoStart: v }))}
-                              />
-                              Auto-start
-                            </Label>
-                            {isActing(row.id, 'autostart') && (
-                              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><LoaderCircleIcon className="size-3.5 animate-spin" /> {PENDING_LABEL.autostart}</span>
-                            )}
-                          </>
-                        )}
-                        <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={locked} onClick={() => void act(`Disabling ${row.id}`, { id: row.id, action: 'disable' }, () => post(`/api/plugins/${row.id}/disable`))}>{label(row.id, 'disable', null, 'Disable')}</Button>
-                      </>
-                    ))}
-                    {catalogEntry && <DetailsButton entry={catalogEntry} onOpen={openDetails} />}
-                  </div>
-                )}
-                {row.enabled && localOnly.length > 0 && (
-                  <div className="mt-2 text-xs text-warning" title="These parts only work on the machine cc runs on" data-local-only>
-                    This plugin's project is on {row.system}, so these don't work: {localOnlyParts(localOnly).join(', ')}
-                  </div>
-                )}
+          {twoPanes ? (
+            <div className="grid min-h-0 flex-1 grid-cols-[21rem_minmax(0,1fr)] overflow-hidden rounded-xl border">
+              {list}
+              {/* Keyed so that each plugin opens at its top. */}
+              <div key={selected?.ident} data-plugin-frame role="region" aria-label={selected ? `Details of ${selected.name}` : 'Details'} tabIndex={0} className="@container/details min-h-0 min-w-0 overflow-y-auto px-5 pb-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>*]:pt-5">
+                {pane}
               </div>
-            );
-          })}
-        </div>
-        {installedEmpty && (
-          <EmptyNotice data-installed-empty="no-match" text={`No installed plugins match "${view.installedQuery.trim()}".`}>
-            <Button size="sm" variant="outline" onClick={() => setView({ installedQuery: '' })}>Clear search</Button>
-          </EmptyNotice>
-        )}
-      </SettingsCard>
-        </TabsContent>
-
-        <TabsContent value="library">
-      <SettingsCard
-        title="Plugin Library"
-        description="Plugins you can install. A plugin is enabled as soon as it is installed."
-        action={
-          <Button variant="outline" size="sm" disabled={!updatable || locked} onClick={runUpdateAll} title="Update every installed plugin that has a newer version, one at a time">
-            {updatingAll ?? (updatable ? `Update all (${updatable})` : 'Update all')}
-          </Button>
-        }
-      >
-        <Status text={libStatus?.text} tone={libStatus?.error ? 'error' : 'muted'} />
-        <Status text={loadError.library} tone="error" />
-        <div className="flex flex-wrap items-center gap-3" data-library-filter>
-          <FilterInput label="Filter library" placeholder="Search name or description" value={view.query} onChange={(query) => setView({ query })} />
-          <Label className="text-xs font-normal text-muted-foreground">
-            <Switch ref={showInstalledRef} checked={view.showInstalled} aria-label="Show installed" data-library-show-installed onCheckedChange={(v) => setView({ showInstalled: v })} />
-            Show installed
-          </Label>
-        </div>
-        <div className={CARD_GRID} data-testid="library-list">
-          {shown.map((e) => (
-            <div key={e.id} data-entry={e.id} className={cn('flex min-w-0 flex-col rounded-xl border px-4 py-3', e.installed && 'bg-muted/30')}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="min-w-0 font-medium break-words">{e.name}</span>
-                {e.installed && <Badge variant="success">installed</Badge>}
-              </div>
-              {e.description && <p className="mt-1 text-sm break-words text-muted-foreground">{e.description}</p>}
-              <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={e.repo}>{e.repo}</div>
-              <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
-                <LibraryActions entry={e} busyEntry={busyEntry} locked={locked} />
-                <DetailsButton entry={e} onOpen={openDetails} />
-              </div>
-              <LogBox text={live[e.id] ?? ''} className="mt-2 max-h-40" />
             </div>
-          ))}
-        </div>
-        {emptyKind && (
-          <EmptyNotice
-            data-library-empty={emptyKind}
-            text={emptyKind === 'all-installed' ? 'Every library plugin is installed and up to date.' : `No library plugins match "${view.query.trim()}".`}
-          >
-            {emptyKind === 'no-match' && <Button size="sm" variant="outline" onClick={() => setView({ query: '' })}>Clear search</Button>}
-            {(emptyKind === 'all-installed' || hiddenMatch) && <Button size="sm" variant="outline" onClick={() => setView({ showInstalled: true })}>Show installed</Button>}
-          </EmptyNotice>
-        )}
-        {libTail && (
-          <details open className="rounded-lg border"><summary className="cursor-pointer px-3 py-2 text-xs font-medium">Install output</summary><LogBox text={libTail} className="rounded-none" /></details>
-        )}
-      </SettingsCard>
-        </TabsContent>
-      </Tabs>
-      <PluginDetailsDialog
-        entry={details}
-        onClose={() => setDetailsId(null)}
-        // The opening button can be gone: an install takes its card out of the Library, where Show installed brings it back.
-        returnFocus={() => (detailsOpener.current?.isConnected ? detailsOpener.current : showInstalledRef.current ?? installedTabRef.current)}
-        actions={details && <LibraryActions entry={details} busyEntry={busyEntry} locked={locked} />}
-        log={details ? live[details.id] ?? '' : ''}
-        note={libNote}
-        loadError={loadError.library}
-      />
+          ) : list}
+        </>
+      )}
     </div>
   );
 }

@@ -6,86 +6,110 @@ import { ApiError } from '@shared/http';
 import { createStore, useStore } from '@/state/createStore';
 import { json, post, errText, streamAction, capLog } from './api';
 import { notifyPluginsChanged, type PluginsChange } from './pluginsSignal';
+import { entryKey, pluginItems, rowKey, stateStatus, type PluginAction, type PluginItem } from './pluginItems';
 import {
   hookWarning, restartableRows, restartSkippedRows, setupWarning, updatableEntries, updateChange, updateWarning,
   type LibraryEntry, type PluginRow, type SetupResult, type UpdateResult,
 } from './pluginLogic';
 
-export type PluginAction = 'rescan' | 'enable' | 'start' | 'stop' | 'restart' | 'disable' | 'version' | 'autostart';
-type Acting = { id: string | null; action: PluginAction };
-export const PENDING_LABEL: Record<PluginAction, string> = {
-  rescan: 'Rescanning…', enable: 'Enabling…', start: 'Starting…', stop: 'Stopping…',
-  restart: 'Restarting…', disable: 'Disabling…', version: 'Switching…', autostart: 'Saving…',
+/** An action in progress: a button's, the version select's, the auto-start switch's, or Rescan. */
+export type RunningAction = PluginAction | 'rescan' | 'version' | 'autostart';
+export const PENDING_LABEL: Record<RunningAction, string> = {
+  rescan: 'Rescanning…', enable: 'Enabling…', start: 'Starting…', stop: 'Stopping…', restart: 'Restarting…', disable: 'Disabling…',
+  version: 'Switching…', autostart: 'Saving…', install: 'Installing…', update: 'Updating…', setup: 'Running setup…',
 };
 
-type PluginsView = { tab: 'installed' | 'library'; query: string; showInstalled: boolean; installedQuery: string };
-type Line = { text: string; error?: boolean } | null;
+/** What an action left to say about its plugin; `tail` is its output. */
+export type Outcome = { text: string; tone: 'ok' | 'muted' | 'error'; tail?: string };
+type Line = { text: string; tone: 'muted' | 'error' } | null;
 type ProjectWorktrees = { name: string; worktrees?: { worktreeName?: string }[] };
 export type PluginsState = {
   rows: PluginRow[] | null;
   worktrees: Record<string, string[]>;
   library: LibraryEntry[] | null;
-  /** Each status line as the last load of its list that succeeded left it. */
-  loaded: Line;
-  libLoaded: Line;
-  /** Why the last load of each list failed. Only a load sets or clears it; it shows beside an action's note and in place of a plain load line. */
+  /** What the last load of each list that succeeded had to report. */
+  notices: { rows: string | null; library: string | null };
+  /** Why the last load of each list failed. Only a load sets or clears it. */
   loadError: { rows: string | null; library: string | null };
-  /** An action's progress, warning or refusal; shown over the loaded line until the next reload that resets. */
-  note: Line;
-  libNote: Line;
-  libTail: string;
+  /** The progress or result of an action on the whole list: Rescan, Restart all or Update all. */
+  line: Line;
+  /** Each action's result, under the item key it ran on (`PluginItem.keys`). */
+  outcomes: Record<string, Outcome>;
+  /** The output of an install, update or setup still running, under its item key. */
   live: Record<string, string>;
   /** The one-action-at-a-time guard; while held, every plugin control is disabled. */
   busy: boolean;
-  /** The control whose action holds the guard: a plugin row's (`id`) or Rescan (`id: null`). */
-  acting: Acting | null;
-  /** The library entry whose install, update or setup run holds the guard. */
-  busyEntry: { id: string; label: string; setup?: boolean } | null;
+  /** The action holding the guard and the item key it runs on, null for Rescan; `what` names it ("Updating Code Share"). */
+  running: { key: string | null; action: RunningAction; what: string } | null;
   updatingAll: string | null;
   restartingAll: string | null;
-  /** The selected tab, the Library filter and the Installed filter; kept for the page's lifetime, never touched by a load or a reset. */
-  view: PluginsView;
+  /** The search text; kept for the page's lifetime. */
+  query: string;
 };
 const PLUGINS0: PluginsState = {
-  rows: null, worktrees: {}, library: null, loaded: { text: 'Loading…' }, libLoaded: { text: 'Loading…' }, loadError: { rows: null, library: null },
-  note: null, libNote: null, libTail: '', live: {}, busy: false, acting: null, busyEntry: null, updatingAll: null, restartingAll: null,
-  view: { tab: 'installed', query: '', showInstalled: false, installedQuery: '' },
+  rows: null, worktrees: {}, library: null, notices: { rows: null, library: null }, loadError: { rows: null, library: null },
+  line: null, outcomes: {}, live: {}, busy: false, running: null, updatingAll: null, restartingAll: null, query: '',
 };
 
 export const pluginsStore = createStore<PluginsState>(PLUGINS0);
 
-/** Takes the one-action-at-a-time guard; false while another action holds it. */
-function claim(): boolean {
-  if (pluginsStore.get().busy) return false;
-  pluginsStore.set({ busy: true });
+/** Whether no load has ended yet, so nothing is known about either list. */
+export const stillLoading = (s: PluginsState): boolean => !s.rows && !s.library && !s.loadError.rows && !s.loadError.library;
+
+export const setQuery = (query: string) => pluginsStore.set({ query });
+
+const without = <T>(record: Record<string, T>, keys: string[]) => Object.fromEntries(Object.entries(record).filter(([k]) => !keys.includes(k)));
+
+/**
+ * Takes the one-action-at-a-time guard for an action on the plugins stored under `targets`; false while another action
+ * holds it. Drops what earlier actions left to say about them, and every result that is not an error.
+ */
+function begin(targets: string[], running: PluginsState['running'] = null): boolean {
+  const state = pluginsStore.get();
+  if (state.busy) return false;
+  const items = pluginItems(state.rows, state.library);
+  const keys = targets.flatMap((t) => items.find((i) => i.keys.includes(t))?.keys ?? [t]);
+  pluginsStore.set({
+    busy: true, running,
+    line: state.line?.tone === 'error' ? state.line : null,
+    outcomes: without(Object.fromEntries(Object.entries(state.outcomes).filter(([, o]) => o.tone === 'error')), keys),
+    live: without(state.live, keys),
+  });
   return true;
 }
+const end = () => pluginsStore.set({ busy: false, running: null, updatingAll: null, restartingAll: null });
+
+/** Ends the live output of `key` and says `outcome` there. */
+const settle = (key: string, outcome: Outcome | null) => pluginsStore.set((s) => ({
+  live: without(s.live, [key]), outcomes: outcome ? { ...s.outcomes, [key]: outcome } : without(s.outcomes, [key]),
+}));
+/** A failure keeps the output the server sent with it, else what had streamed. */
+const failure = (key: string, what: string, e: unknown): Outcome => {
+  const tail = (e instanceof ApiError && e.tail) || pluginsStore.get().live[key];
+  return { text: `${what} failed: ${errText(e)}`, tone: 'error', ...(tail ? { tail } : {}) };
+};
+const warning = ({ text, tail }: { text: string; tail?: string }): Outcome => ({ text, tone: 'error', ...(tail ? { tail } : {}) });
 
 type Failed = { failed: string };
 
-async function fetchRows(): Promise<{ rows: PluginRow[]; loaded: Line } | Failed> {
+async function fetchRows(): Promise<{ rows: PluginRow[]; notice: string | null } | Failed> {
   try {
     const { rows, notices } = await json<{ rows: PluginRow[]; notices?: { file: string; reason: string; backup?: string }[] }>('/api/plugins');
-    const loaded: Line = notices?.length
-      ? { error: true, text: notices.map((n) => `${n.file} couldn't be read (${n.reason})${n.backup ? ` and was reset, so check which plugins are on and which version they run. The old file was kept as ${n.backup}` : ''}`).join(' · ') }
-      : { text: rows.length ? `${rows.length} plugin${rows.length === 1 ? '' : 's'}` : 'No plugins found. Install one from the Library tab.' };
-    return { rows, loaded };
+    const notice = (notices ?? []).map((n) => `${n.file} couldn't be read (${n.reason})${n.backup ? ` and was reset, so check which plugins are on and which version they run. The old file was kept as ${n.backup}` : ''}`).join(' · ');
+    return { rows, notice: notice || null };
   } catch (e) {
     return { failed: `Failed to load plugins: ${errText(e)}` };
   }
 }
 
-async function fetchLibrary(): Promise<{ library: LibraryEntry[]; libLoaded: Line } | Failed> {
+async function fetchLibrary(): Promise<{ library: LibraryEntry[]; notice: string | null } | Failed> {
   try {
     const { entries, skipped, notices } = await json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[]; notices?: string[] }>('/api/plugins/library');
     const problems = [
       ...(skipped?.length ? [`Skipped ${skipped.length} item(s) in your library folders: ${skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}`] : []),
       ...(notices ?? []),
     ];
-    const libLoaded: Line = problems.length
-      ? { error: true, text: problems.join(' · ') }
-      : entries.length ? null : { text: 'No library entries.' };
-    return { library: entries, libLoaded };
+    return { library: entries, notice: problems.join(' · ') || null };
   } catch (e) {
     return { failed: `Failed to load the Plugin Library: ${errText(e)}` };
   }
@@ -96,209 +120,242 @@ let started = 0;
 let applied = 0;
 
 /**
- * Reloads both lists and the load-owned status lines. `reset` also drops both
- * action notes and every live log; a remount's load keeps them. Each list loads
- * without the other, and one that fails keeps what it last loaded. Of two loads
- * that overlap the one started last decides: an older answer landing after it is
- * dropped. Null when the rows failed.
+ * Reloads both lists and what they report. Each list loads without the other, and one that fails keeps what it last
+ * loaded. Of two loads that overlap the one started last decides: an older answer landing after it is dropped. Null when
+ * the rows failed.
  */
-export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
+export async function loadPlugins(): Promise<PluginRow[] | null> {
   const mine = ++started;
   const [plugins, projects, lib] = await Promise.all([
     fetchRows(),
     json<ProjectWorktrees[]>('/api/projects').catch((): ProjectWorktrees[] => []),
     fetchLibrary(),
   ]);
-  const notes = reset ? { note: null, libNote: null, live: {} } : {};
-  if (mine < applied) {
-    pluginsStore.set(notes);
-    return pluginsStore.get().rows;
-  }
+  if (mine < applied) return pluginsStore.get().rows;
   applied = mine;
   const worktrees: Record<string, string[]> = {};
   for (const p of projects) worktrees[p.name] = (p.worktrees || []).map((w) => w.worktreeName).filter((n): n is string => !!n);
   const rowsFailed = 'failed' in plugins;
   const libraryFailed = 'failed' in lib;
-  pluginsStore.set({
-    ...(rowsFailed ? {} : { ...plugins, worktrees }),
-    ...(libraryFailed ? {} : lib),
+  pluginsStore.set((s) => ({
+    ...(rowsFailed ? {} : { rows: plugins.rows, worktrees }),
+    ...(libraryFailed ? {} : { library: lib.library }),
+    notices: { rows: rowsFailed ? s.notices.rows : plugins.notice, library: libraryFailed ? s.notices.library : lib.notice },
     loadError: { rows: rowsFailed ? plugins.failed : null, library: libraryFailed ? lib.failed : null },
-    ...notes,
-  });
+  }));
   return rowsFailed ? null : plugins.rows;
 }
 
-/** For an action that can be started from either tab: its progress and outcome go on both lines. */
-const showOnBoth = (line: Line) => pluginsStore.set({ note: line, libNote: line });
-
 /**
- * Opening Settings drops the action notes and live logs. While an action is
- * running it keeps them, so its progress line and log stay on screen, as About's
- * running update does.
+ * Opening Settings drops the list line and the results that carry no output. While an action is running it keeps them,
+ * so its progress and log stay on screen, as About's running update does.
  */
 export function resetPluginNotes() {
-  if (!pluginsStore.get().busy) pluginsStore.set({ note: null, libNote: null, live: {} });
+  if (pluginsStore.get().busy) return;
+  pluginsStore.set((s) => ({ line: null, outcomes: Object.fromEntries(Object.entries(s.outcomes).filter(([, o]) => o.tail)), live: {} }));
 }
 
-export const setView = (v: Partial<PluginsView>) => pluginsStore.set((s) => ({ view: { ...s.view, ...v } }));
+const appendLive = (key: string) => (text: string) => pluginsStore.set((s) => ({ live: { ...s.live, [key]: capLog(s.live[key] ?? '', text) } }));
 
-const appendLive = (id: string) => (text: string) => pluginsStore.set((s) => ({ live: { ...s.live, [id]: capLog(s.live[id] ?? '', text) } }));
-
-export async function act(label: string, acting: Acting, fn: () => Promise<unknown>, change?: PluginsChange) {
-  if (!claim()) return;
-  pluginsStore.set({ note: { text: `${label}…` }, acting });
+/** Runs an action on a plugin's row, then reloads; `outcome` reads the reloaded row. */
+async function actOnRow(row: PluginRow, action: RunningAction, what: string, call: () => Promise<unknown>, outcome: (fresh: PluginRow | undefined) => Outcome, change?: PluginsChange) {
+  const key = rowKey(row);
+  if (!begin([key], { key, action, what })) return;
   try {
-    await fn();
-    await loadPlugins(true);
-    // A failed reload leaves its own message on the line, never the progress note.
-    pluginsStore.set({ note: null });
+    await call();
+    const fresh = await loadPlugins();
+    settle(key, fresh ? outcome(fresh.find((r) => rowKey(r) === key)) : { text: 'Done, but the list could not be reloaded', tone: 'muted' });
     notifyPluginsChanged(change);
   } catch (e) {
-    pluginsStore.set({ note: { error: true, text: `${label} failed: ${errText(e)}` } });
+    settle(key, failure(key, what, e));
   } finally {
-    pluginsStore.set({ busy: false, acting: null });
+    end();
   }
 }
 
-export async function install(entry: LibraryEntry) {
-  if (!claim()) return;
-  pluginsStore.set({ busyEntry: { id: entry.id, label: 'Installing…' }, libNote: { text: `Installing ${entry.name}…` }, libTail: '' });
+const done = (text: string) => (): Outcome => ({ text, tone: 'ok' });
+/** A start that the reloaded row confirms, else what the plugin is instead. */
+const came = (text: string) => (fresh: PluginRow | undefined): Outcome => {
+  if (!fresh || fresh.state === 'ready') return { text, tone: 'ok' };
+  const now = stateStatus(fresh.state);
+  return { text: `Now ${now.label}`, tone: now.kind === 'problem' ? 'error' : 'muted' };
+};
+const ROW_ACTIONS: Record<'enable' | 'start' | 'stop' | 'restart' | 'disable', { doing: string; outcome: (fresh: PluginRow | undefined) => Outcome }> = {
+  enable: { doing: 'Enabling', outcome: done('Enabled') },
+  start: { doing: 'Starting', outcome: came('Started') },
+  stop: { doing: 'Stopping', outcome: done('Stopped') },
+  restart: { doing: 'Restarting', outcome: came('Restarted') },
+  disable: { doing: 'Disabling', outcome: done('Disabled') },
+};
+
+/** Runs what one of the plugin's buttons says. */
+export function runAction(item: PluginItem, action: PluginAction): void {
+  if (action === 'install') { if (item.entry) void install(item.entry); return; }
+  if (action === 'update') { if (item.entry) void update(item.entry); return; }
+  if (action === 'setup') { if (item.setup) void runSetup(item.setup); return; }
+  const { row } = item;
+  if (!row) return;
+  const { doing, outcome } = ROW_ACTIONS[action];
+  void actOnRow(row, action, `${doing} ${row.name}`, () => post(`/api/plugins/${row.id}/${action}`), outcome, action === 'restart' ? { action, ids: [row.id] } : undefined);
+}
+
+/** Runs the plugin from main (`worktree` null) or from one of its project's worktrees. */
+export function switchVersion(row: PluginRow, worktree: string | null): void {
+  const to = worktree === null ? 'main' : `worktree ${worktree}`;
+  void actOnRow(row, 'version', `Switching ${row.name} to ${to}`, () => post(`/api/plugins/${row.id}/version`, worktree === null ? { type: 'main' } : { type: 'worktree', name: worktree }),
+    done(`Now runs from ${to}`), { action: 'version', ids: [row.id] });
+}
+
+export function setAutoStart(row: PluginRow, on: boolean): void {
+  void actOnRow(row, 'autostart', `Turning auto-start ${on ? 'on' : 'off'} for ${row.name}`, () => post(`/api/plugins/${row.id}/autostart`, { autoStart: on }), done(`Auto-start is ${on ? 'on' : 'off'}`));
+}
+
+export async function rescan() {
+  const what = 'Rescanning';
+  if (!begin([], { key: null, action: 'rescan', what })) return;
+  pluginsStore.set({ line: { text: `${what}…`, tone: 'muted' } });
   try {
-    const result = await streamAction(`/api/plugins/library/${entry.id}/install`, appendLive(entry.id));
-    await loadPlugins(true);
+    await post('/api/plugins/rescan');
+    await loadPlugins();
+    pluginsStore.set({ line: null });
+    notifyPluginsChanged(undefined);
+  } catch (e) {
+    pluginsStore.set({ line: { text: `${what} failed: ${errText(e)}`, tone: 'error' } });
+  } finally {
+    end();
+  }
+}
+
+async function install(entry: LibraryEntry) {
+  const key = entryKey(entry.id);
+  const what = `Installing ${entry.name}`;
+  if (!begin([key], { key, action: 'install', what })) return;
+  try {
+    const result = await streamAction(`/api/plugins/library/${entry.id}/install`, appendLive(key));
+    await loadPlugins();
     notifyPluginsChanged(undefined);
     const w = hookWarning(entry.name, 'Installed', result?.postClone);
-    pluginsStore.set(w ? { libNote: { error: true, text: w.text }, libTail: w.tail ?? '' } : { libNote: { text: `Installed ${entry.name}; it is now under Installed` } });
+    settle(key, w ? warning(w) : { text: `Installed ${entry.name}`, tone: 'ok' });
   } catch (e) {
-    const tail = e instanceof ApiError ? e.tail : undefined;
-    pluginsStore.set({ libNote: { error: true, text: `Installing ${entry.name} failed: ${errText(e)}` }, ...(tail ? { libTail: tail } : {}) });
+    settle(key, failure(key, what, e));
   } finally {
-    pluginsStore.set({ busyEntry: null, busy: false });
+    end();
   }
 }
 
-async function runUpdate(entry: LibraryEntry): Promise<{ ok: true; result: UpdateResult } | { ok: false; error: string; tail?: string }> {
+/** One update's POST: its result, or the failure to show. */
+async function runUpdate(entry: LibraryEntry): Promise<{ result: UpdateResult } | { error: string; outcome: Outcome }> {
+  const key = entryKey(entry.id);
   try {
-    return { ok: true, result: await streamAction(`/api/plugins/library/${entry.id}/update`, appendLive(entry.id)) };
+    return { result: await streamAction(`/api/plugins/library/${entry.id}/update`, appendLive(key)) };
   } catch (e) {
-    return { ok: false, error: errText(e), tail: e instanceof ApiError ? e.tail : undefined };
+    return { error: errText(e), outcome: failure(key, `Updating ${entry.name}`, e) };
   }
 }
 
-export async function update(entry: LibraryEntry) {
-  if (!claim()) return;
-  pluginsStore.set({ busyEntry: { id: entry.id, label: 'Updating…' }, libTail: '' });
-  showOnBoth({ text: `Updating ${entry.name}…` });
+async function update(entry: LibraryEntry) {
+  const key = entryKey(entry.id);
+  if (!begin([key], { key, action: 'update', what: `Updating ${entry.name}` })) return;
   try {
     const out = await runUpdate(entry);
-    if (out.ok) {
-      const fresh = (await loadPlugins(true)) ?? pluginsStore.get().rows ?? [];
-      notifyPluginsChanged(updateChange([out.result], fresh));
-      const w = updateWarning(entry.name, out.result);
-      // The reloaded entry shows a clean update; when the library did not reload, the line has to.
-      showOnBoth(w ? { error: true, text: w.text } : pluginsStore.get().loadError.library ? { text: `Updated ${entry.name}` } : null);
-      if (w) pluginsStore.set({ libTail: w.tail ?? '' });
-    } else {
-      showOnBoth({ error: true, text: `Updating ${entry.name} failed: ${out.error}` });
-      if (out.tail) pluginsStore.set({ libTail: out.tail });
-    }
+    if ('error' in out) { settle(key, out.outcome); return; }
+    const fresh = (await loadPlugins()) ?? pluginsStore.get().rows ?? [];
+    notifyPluginsChanged(updateChange([out.result], fresh));
+    const w = updateWarning(entry.name, out.result);
+    settle(key, w ? warning(w) : { text: `Updated ${entry.name}`, tone: 'ok' });
   } finally {
-    pluginsStore.set({ busyEntry: null, busy: false });
+    end();
   }
 }
 
-export async function runSetup(entry: LibraryEntry) {
-  if (!claim()) return;
-  pluginsStore.set((s) => ({ busyEntry: { id: entry.id, label: 'Running setup…', setup: true }, live: { ...s.live, [entry.id]: '' }, libTail: '' }));
-  showOnBoth({ text: `Running setup for ${entry.name}…` });
+async function runSetup(entry: LibraryEntry) {
+  const key = entryKey(entry.id);
+  const what = `Running setup for ${entry.name}`;
+  if (!begin([key], { key, action: 'setup', what })) return;
   try {
-    const result: SetupResult = await streamAction(`/api/plugins/library/${entry.id}/setup`, appendLive(entry.id));
-    await loadPlugins(true);
+    const result: SetupResult = await streamAction(`/api/plugins/library/${entry.id}/setup`, appendLive(key));
+    await loadPlugins();
     if (result.setup.ok) {
       const ids = result.restarted?.ids;
       notifyPluginsChanged(ids?.length ? { action: 'restart', ids } : undefined);
     }
     const w = setupWarning(entry.name, result);
-    showOnBoth(w ? { error: true, text: w.text } : { text: `Setup of ${entry.name} finished` });
-    if (w?.tail) pluginsStore.set({ libTail: w.tail });
+    settle(key, w ? warning(w) : { text: `Setup of ${entry.name} finished`, tone: 'ok' });
   } catch (e) {
-    const tail = e instanceof ApiError ? e.tail : undefined;
-    showOnBoth({ error: true, text: `Running setup for ${entry.name} failed: ${errText(e)}` });
-    if (tail) pluginsStore.set({ libTail: tail });
+    settle(key, failure(key, what, e));
   } finally {
-    pluginsStore.set({ busyEntry: null, busy: false });
+    end();
   }
 }
 
+const plugins = (n: number) => `${n} plugin${n === 1 ? '' : 's'}`;
+
 async function updateAll() {
   const targets = updatableEntries(pluginsStore.get().library);
-  if (!targets.length || !claim()) return;
-  pluginsStore.set({ libTail: '' });
-  const outcomes: ({ name: string } & Awaited<ReturnType<typeof runUpdate>>)[] = [];
+  if (!targets.length || !begin(targets.map((e) => entryKey(e.id)))) return;
+  const results: UpdateResult[] = [];
+  const problems: string[] = [];
   try {
     for (const [i, entry] of targets.entries()) {
+      const key = entryKey(entry.id);
+      const what = `Updating ${entry.name}`;
       pluginsStore.set({
         updatingAll: `Updating ${i + 1}/${targets.length}…`,
-        busyEntry: { id: entry.id, label: 'Updating…' },
-        libNote: { text: `Updating ${entry.name} (${i + 1}/${targets.length})…` },
+        running: { key, action: 'update', what },
+        line: { text: `${what} (${i + 1}/${targets.length})…`, tone: 'muted' },
       });
-      outcomes.push({ name: entry.name, ...(await runUpdate(entry)) });
-    }
-    pluginsStore.set({ busyEntry: null });
-    const fresh = (await loadPlugins(true)) ?? pluginsStore.get().rows ?? [];
-    const ok = outcomes.filter((o): o is { name: string; ok: true; result: UpdateResult } => o.ok);
-    if (ok.length) notifyPluginsChanged(updateChange(ok.map((o) => o.result), fresh));
-    const problems: { name: string; text: string; tail?: string }[] = [];
-    for (const o of outcomes) {
-      if (!o.ok) problems.push({ name: o.name, text: `${o.name} failed: ${o.error}`, tail: o.tail });
-      else {
-        const w = updateWarning(o.name, o.result);
-        if (w) problems.push({ name: o.name, ...w });
+      const out = await runUpdate(entry);
+      if ('error' in out) {
+        settle(key, out.outcome);
+        problems.push(`${entry.name} failed: ${out.error}`);
+        continue;
       }
+      results.push(out.result);
+      const w = updateWarning(entry.name, out.result);
+      settle(key, w && warning(w));
+      if (w) problems.push(w.text);
     }
-    const tails = problems.filter((p) => p.tail);
+    pluginsStore.set({ running: null });
+    const fresh = (await loadPlugins()) ?? pluginsStore.get().rows ?? [];
+    if (results.length) notifyPluginsChanged(updateChange(results, fresh));
     pluginsStore.set({
-      libNote: {
-        error: problems.length > 0,
-        text: `Updated ${ok.length} of ${targets.length} plugin${targets.length === 1 ? '' : 's'}${problems.length ? ` — ${problems.map((p) => p.text).join('; ')}` : ''}`,
-      },
-      ...(tails.length ? { libTail: tails.map((p) => `── ${p.name} ──\n${p.tail}`).join('\n\n') } : {}),
+      line: { tone: problems.length ? 'error' : 'muted', text: `Updated ${results.length} of ${plugins(targets.length)}${problems.length ? ` — ${problems.join('; ')}` : ''}` },
     });
   } finally {
-    pluginsStore.set({ updatingAll: null, busyEntry: null, busy: false });
+    end();
   }
 }
 
 export async function restartAll() {
   const targets = restartableRows(pluginsStore.get().rows);
   const skipped = restartSkippedRows(pluginsStore.get().rows).map((r) => r.id);
-  if (!targets.length || !claim()) return;
-  const outcomes: { id: string; error?: string }[] = [];
+  if (!targets.length || !begin(targets.map(rowKey))) return;
+  const restarted: string[] = [];
+  const notes: string[] = [];
   try {
     for (const [i, row] of targets.entries()) {
+      const key = rowKey(row);
       pluginsStore.set({
         restartingAll: `Restarting ${i + 1}/${targets.length}…`,
-        acting: { id: row.id, action: 'restart' },
-        note: { text: `Restarting ${row.id} (${i + 1}/${targets.length})…` },
+        running: { key, action: 'restart', what: `Restarting ${row.name}` },
+        line: { text: `Restarting ${row.id} (${i + 1}/${targets.length})…`, tone: 'muted' },
       });
       try {
         await post(`/api/plugins/${row.id}/restart`);
-        outcomes.push({ id: row.id });
+        restarted.push(row.id);
       } catch (e) {
-        outcomes.push({ id: row.id, error: errText(e) });
+        settle(key, failure(key, `Restarting ${row.name}`, e));
+        notes.push(`${row.id} failed: ${errText(e)}`);
       }
     }
-    pluginsStore.set({ acting: null });
-    await loadPlugins(true);
-    const okIds = outcomes.filter((o) => !o.error).map((o) => o.id);
-    if (okIds.length) notifyPluginsChanged({ action: 'restart', ids: okIds });
-    const failures = outcomes.filter((o) => o.error);
-    const notes = failures.map((f) => `${f.id} failed: ${f.error}`);
+    pluginsStore.set({ running: null });
+    await loadPlugins();
+    if (restarted.length) notifyPluginsChanged({ action: 'restart', ids: restarted });
+    const tone = notes.length ? 'error' : 'muted';
     if (skipped.length) notes.push(`skipped, setup not complete: ${skipped.join(', ')}`);
-    const text = `Restarted ${okIds.length} of ${targets.length} plugin${targets.length === 1 ? '' : 's'}${notes.length ? ` — ${notes.join('; ')}` : ''}`;
-    pluginsStore.set({ note: { text, error: failures.length > 0 } });
+    pluginsStore.set({ line: { tone, text: `Restarted ${restarted.length} of ${plugins(targets.length)}${notes.length ? ` — ${notes.join('; ')}` : ''}` } });
   } finally {
-    pluginsStore.set({ restartingAll: null, acting: null, busy: false });
+    end();
   }
 }
 

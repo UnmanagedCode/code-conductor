@@ -1,0 +1,306 @@
+// Settings → Plugins' geometry: the list beside the details where there is room and one of them at a time where there is
+// not, with unbreakable names and every notice on. Rows, entries and info pages are served page-locally; nothing on the
+// shared cc is written.
+import type { Locator, Page } from '@playwright/test';
+import { test, expect } from './harness/fixtures.ts';
+import { SESSION_WIDTH_DEFAULT, SESSION_WIDTH_MIN } from '../src/app/sessionWidthScale.ts';
+
+// Underscores and dots, not hyphens: CSS breaks a word at a hyphen, so only this form is unbreakable.
+const LONG = 'Extremely_Long_Unbreakable_Token_For_Layout_Testing.v2';
+const EPS = 0.5;
+// The storage keys the sidebar width and the session column are persisted under (e2e cannot import them).
+const SIDEBAR_KEY = 'code-conductor:sidebar-width';
+const COLUMN_KEY = 'code-conductor:session-column';
+const FULL = { width: SESSION_WIDTH_MIN, full: true };
+const AT = new Date(0).toISOString();
+
+const row = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `pane-plug-${n}`, name: `Pane Plug ${n}`, project: `pane-proj-${n}`, state: 'stopped', enabled: true, hasBackend: true, localOnly: [], ...over,
+});
+const entry = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `pane-lib-${n}`, name: `Pane Lib ${n}`, description: 'A page-local library entry.', repo: `https://example.test/pane-lib-${n}`,
+  installed: false, installedAs: null, updateAvailable: false, ...over,
+});
+// Everything a plugin can have to say at once.
+const LONG_ROW = row(0, {
+  id: 'pane-plug-long', name: LONG, project: LONG, state: 'ready', stale: true, version: LONG, gitHead: 'abcdef012345', port: 65535, system: LONG, localOnly: ['PLUGIN_DIR_LOCAL_ONLY'],
+  manifestSource: { type: 'worktree', name: LONG }, errors: [`${LONG} ${LONG}`], warnings: [LONG], crashTail: `${LONG}${LONG}`, roles: [{}], conventions: [{ name: LONG, description: LONG, hasScaffold: true }],
+  exits: [{ pid: 1, startedAt: AT, at: AT, how: 'exit', code: 1, signal: null, stopRequested: false, lastAliveAt: null }],
+  setup: { entryId: 'pane-lib-long', hook: 'postPull', command: LONG, state: 'failed', startedAt: AT, finishedAt: AT, code: 1, tail: `${LONG} ${LONG}` },
+});
+const LONG_ENTRY = entry(0, {
+  id: 'pane-lib-long', name: LONG, description: `${LONG} ${'A description that goes on. '.repeat(6)}`, repo: `https://example.test/${LONG}/${LONG}/${LONG}`,
+  installed: true, installedAs: LONG, updateAvailable: true, postPull: LONG, infoBranch: 'info',
+});
+const many = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i + 1));
+
+const svg = (w: number, h: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="teal"/></svg>`;
+const IMAGES: Record<string, string> = { wide: svg(1600, 900), tall: svg(780, 1688), other: svg(1200, 600) };
+const PAGE = [
+  `# ${LONG}${LONG}`, LONG.repeat(4), '![wide](images/wide.png)',
+  '## Beside', 'Text that stands beside its screenshot.', '![tall](images/tall.png)',
+  '## Two', 'First words.', '![wide](images/wide.png)', 'Middle words.', '![other](images/other.png)', 'Last words.',
+  '## Plain', ...many(25, (i) => `Paragraph ${i}`), 'The last line',
+].join('\n\n');
+
+type Setup = { viewport: { width: number; height: number }; sidebar?: number; column?: { width: number; full: boolean }; rows?: unknown[]; entries?: unknown[] };
+
+async function openPlugins(page: Page, { viewport, sidebar = 220, column = FULL, rows = [LONG_ROW, ...many(30, (n) => row(n))], entries = [LONG_ENTRY, ...many(4, (n) => entry(n))] }: Setup): Promise<void> {
+  await page.route('**/api/plugins', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { rows, notices: [] } }) : r.fallback()));
+  await page.route('**/api/plugins/library', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { entries, skipped: [], notices: [] } }) : r.fallback()));
+  await page.route('**/api/plugins/library/*/info', (r) => r.fulfill({ json: { commit: 'c1', markdown: PAGE, images: Object.keys(IMAGES).map((n) => `${n}.png`) } }));
+  await page.route('**/api/plugins/library/*/info/images/*', (r) => r.fulfill({ contentType: 'image/svg+xml', body: IMAGES[/images\/(\w+)\.png/.exec(r.request().url())![1]] }));
+  await page.setViewportSize(viewport);
+  await page.goto('/#settings/plugins');
+  await page.evaluate(([sk, w, ck, c]) => { localStorage.setItem(sk, w); localStorage.setItem(ck, c); }, [SIDEBAR_KEY, String(sidebar), COLUMN_KEY, JSON.stringify(column)] as const);
+  await page.reload();
+  await expect(listOf(page).getByRole('heading', { level: 3 }).first()).toBeVisible();
+}
+
+const listOf = (page: Page) => page.getByRole('region', { name: 'Plugins', exact: true });
+const nameOf = (page: Page, name: string) => listOf(page).getByRole('button', { name, exact: true });
+const rowOf = (page: Page, name: string) => listOf(page).getByRole('listitem').filter({ has: page.getByRole('button', { name, exact: true }) });
+const detailsOf = (page: Page, name: string) => page.getByRole('article', { name, exact: true });
+/** The element that scrolls `inner`. */
+const scrollerOf = (inner: Locator) => inner.evaluateHandle((e) => {
+  let s: Element | null = e;
+  while (s && !/auto|scroll/.test(getComputedStyle(s).overflowY)) s = s.parentElement;
+  return s!;
+});
+
+async function loadImages(scope: Locator): Promise<void> {
+  for (const img of await scope.getByRole('img').all()) {
+    await img.scrollIntoViewIfNeeded();
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  }
+}
+
+/** Nothing on the page scrolls sideways, and no visible part of `scope` leaves the box that scrolls it. */
+async function noSidewaysScroll(scope: Locator, label: string): Promise<void> {
+  const found = await scope.evaluate((root, eps) => {
+    const out: string[] = [];
+    const de = document.documentElement;
+    if (de.scrollWidth > de.clientWidth) out.push(`the page by ${de.scrollWidth - de.clientWidth}px`);
+    for (let e: Element | null = root; e; e = e.parentElement) if (e.scrollWidth - e.clientWidth > eps) out.push(`${e.tagName.toLowerCase()}.${e.className.slice(0, 60)} by ${e.scrollWidth - e.clientWidth}px`);
+    const box = root.getBoundingClientRect();
+    for (const d of Array.from(root.querySelectorAll('*'))) {
+      const b = d.getBoundingClientRect();
+      // Screen-reader text is a 1px box; text inside a box that cuts or scrolls it is judged by that box.
+      if (b.width <= 1 || b.height <= 1 || d.parentElement!.closest('pre, .truncate, table')) continue;
+      if (b.left < box.left - eps || b.right > box.right + eps) out.push(`${d.tagName.toLowerCase()} "${(d.textContent ?? '').trim().slice(0, 30)}" [${Math.round(b.left)}..${Math.round(b.right)}] outside [${Math.round(box.left)}..${Math.round(box.right)}]`);
+    }
+    return out;
+  }, EPS);
+  expect(found, `${label}: sideways overflow`).toEqual([]);
+}
+
+test.describe('Settings → Plugins on a desktop', () => {
+  test.beforeEach(({}, testInfo) => { test.skip(testInfo.project.name !== 'desktop', 'desktop-only point'); });
+
+  test('the list and the details stand side by side at 1440 and 1920, and each scrolls alone', async ({ page }) => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+      const at = `at ${viewport.width}px`;
+      await openPlugins(page, { viewport });
+      await nameOf(page, LONG).click();
+      const details = detailsOf(page, LONG);
+      await expect(details, at).toBeVisible();
+      await expect(details.getByText('The last line')).toBeAttached();
+      const [l, d] = [(await listOf(page).boundingBox())!, (await details.boundingBox())!];
+      expect(l.x + l.width, `the list is left of the details ${at}`).toBeLessThanOrEqual(d.x + 1);
+      await noSidewaysScroll(listOf(page), `list ${at}`);
+      await noSidewaysScroll(details, `details ${at}`);
+
+      const list = await scrollerOf(nameOf(page, 'Pane Plug 30'));
+      const pane = await scrollerOf(details.getByText('The last line'));
+      const settings = page.locator('[data-settings-view] > .overflow-y-auto');
+      const tops = async () => [await list.evaluate((e) => e.scrollTop), await pane.evaluate((e) => e.scrollTop), await settings.evaluate((e) => e.scrollTop)];
+      expect(await settings.evaluate((e) => e.scrollHeight - e.clientHeight), `the page itself has nothing to scroll ${at}`).toBeLessThanOrEqual(1);
+      await nameOf(page, 'Pane Plug 30').scrollIntoViewIfNeeded();
+      const [listTop, , pageTop] = await tops();
+      expect(listTop, `the list scrolled ${at}`).toBeGreaterThan(0);
+      expect(pageTop, `the page did not ${at}`).toBe(0);
+      expect((await tops())[1], `nor did the details ${at}`).toBe(0);
+      await details.getByText('The last line').scrollIntoViewIfNeeded();
+      expect((await tops())[1], `the details scrolled ${at}`).toBeGreaterThan(0);
+      expect((await tops())[0], `the list stayed ${at}`).toBe(listTop);
+    }
+  });
+
+  test("a row's action shows on hover and on focus without changing the row's height", async ({ page }) => {
+    await openPlugins(page, { viewport: { width: 1440, height: 900 } });
+    // The longest label, which a name has to make room for.
+    const long = rowOf(page, LONG);
+    const action = long.getByRole('button').nth(1);
+    await expect(action).toHaveCSS('opacity', '0');
+    const height = (await long.boundingBox())!.height;
+    for (const show of [() => long.hover(), async () => { await page.mouse.move(0, 0); await nameOf(page, LONG).focus(); }]) {
+      await show();
+      await expect(action).toHaveCSS('opacity', '1');
+      expect((await long.boundingBox())!.height).toBe(height);
+      const [n, a, r] = [(await nameOf(page, LONG).boundingBox())!, (await action.boundingBox())!, (await long.boundingBox())!];
+      expect(n.x + n.width, 'the name ends before the action').toBeLessThanOrEqual(a.x + 1);
+      expect(a.x + a.width, 'the action is inside the row').toBeLessThanOrEqual(r.x + r.width);
+    }
+  });
+
+  test("the other rows' actions stay hidden while an action runs", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route('**/api/plugins/library/*/install', async (r) => { await held; await r.fulfill({ status: 409, json: { error: 'busy elsewhere' } }); });
+    await openPlugins(page, { viewport: { width: 1440, height: 900 } });
+    await rowOf(page, 'Pane Lib 1').getByRole('button', { name: 'Install Pane Lib 1' }).click();
+    const other = rowOf(page, 'Pane Plug 1').getByRole('button').nth(1);
+    await expect(other).toBeDisabled();
+    await expect(other).toHaveCSS('opacity', '0');
+    release();
+    await expect(other).toBeEnabled();
+  });
+
+  test('a narrow session column on a wide window shows one pane at a time', async ({ page }) => {
+    await openPlugins(page, { viewport: { width: 1920, height: 1080 }, column: { width: SESSION_WIDTH_DEFAULT, full: false } });
+    await nameOf(page, 'Pane Plug 1').click();
+    await expect(detailsOf(page, 'Pane Plug 1')).toBeVisible();
+    await expect(listOf(page)).toHaveCount(0);
+    await page.getByRole('button', { name: 'All plugins' }).click();
+    await expect(nameOf(page, 'Pane Plug 1')).toBeFocused();
+  });
+
+  test('beside the widest sidebar at 768px nothing scrolls sideways, and the row action fits', async ({ page }) => {
+    await openPlugins(page, { viewport: { width: 768, height: 900 }, sidebar: 560 });
+    await noSidewaysScroll(listOf(page), 'list @ 768');
+    // Without room for it beside the name, the action stands under it and shows at once: a hover moves no row.
+    const long = rowOf(page, LONG);
+    await long.scrollIntoViewIfNeeded();
+    const action = long.getByRole('button').nth(1);
+    await expect(action).toHaveCSS('opacity', '1');
+    await expect(action).toBeInViewport({ ratio: 1 });
+    const before = (await long.boundingBox())!;
+    await long.hover();
+    expect((await long.boundingBox())!.height).toBe(before.height);
+    await nameOf(page, LONG).click();
+    await expect(detailsOf(page, LONG).getByText('The last line')).toBeAttached();
+    await loadImages(detailsOf(page, LONG));
+    await noSidewaysScroll(detailsOf(page, LONG), 'details @ 768');
+  });
+
+  test('a section has its text beside its screenshot where the pane is wide, and above it where it is not; two images keep their order', async ({ page }) => {
+    await openPlugins(page, { viewport: { width: 1920, height: 1080 } });
+    await nameOf(page, LONG).click();
+    const details = detailsOf(page, LONG);
+    await expect(details.getByText('The last line')).toBeAttached();
+    const boxes = async () => {
+      await loadImages(details);
+      const [text, image] = [(await details.getByText('Text that stands beside').boundingBox())!, (await details.getByRole('img', { name: 'tall' }).boundingBox())!];
+      return { text, image };
+    };
+    const order = async () => details.evaluate((d) => {
+      const y = (e: Element) => e.getBoundingClientRect().top;
+      const p = (t: string) => Array.from(d.querySelectorAll('p')).find((e) => e.textContent === t)!;
+      const images = Array.from(d.querySelectorAll('img'));
+      return [p('First words.'), images[2], p('Middle words.'), images[3], p('Last words.')].map(y);
+    });
+    await page.setViewportSize({ width: 2200, height: 1080 });
+    const wide = await boxes();
+    expect(wide.text.x + wide.text.width, 'the text is left of the screenshot').toBeLessThanOrEqual(wide.image.x);
+    expect(Math.abs(wide.text.y - wide.image.y), 'and starts beside its top').toBeLessThan(120);
+    expect(await order()).toEqual([...(await order())].sort((a, b) => a - b));
+
+    await page.setViewportSize({ width: 1300, height: 1080 });
+    const narrow = await boxes();
+    expect(narrow.text.y + narrow.text.height, 'the text is above the screenshot').toBeLessThanOrEqual(narrow.image.y);
+    expect(await order()).toEqual([...(await order())].sort((a, b) => a - b));
+  });
+
+  test('a phone screenshot is seen whole, in its own proportions', async ({ page }) => {
+    for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 900 }]) {
+      await openPlugins(page, { viewport });
+      await nameOf(page, LONG).click();
+      const tall = detailsOf(page, LONG).getByRole('img', { name: 'tall' });
+      await loadImages(detailsOf(page, LONG));
+      await tall.evaluate((i) => i.scrollIntoView({ block: 'center' }));
+      await expect(tall, `at ${viewport.width}px`).toBeInViewport({ ratio: 1 });
+      const box = (await tall.boundingBox())!;
+      expect(box.width / box.height, `proportions at ${viewport.width}px`).toBeCloseTo(780 / 1688, 2);
+    }
+  });
+});
+
+test.describe('Settings → Plugins on a phone', () => {
+  test.beforeEach(({}, testInfo) => { test.skip(testInfo.project.name !== 'phone', 'phone-only point'); });
+
+  test('the list and the details stay inside the screen at its width and at 320px', async ({ page }) => {
+    const size = page.viewportSize()!;
+    await openPlugins(page, { viewport: size });
+    for (const width of [size.width, 320]) {
+      await page.setViewportSize({ width, height: size.height });
+      await noSidewaysScroll(listOf(page), `list @ ${width}`);
+      await nameOf(page, LONG).tap();
+      const details = detailsOf(page, LONG);
+      await expect(details.getByText('The last line')).toBeAttached();
+      await loadImages(details);
+      await noSidewaysScroll(details, `details @ ${width}`);
+      await page.getByRole('button', { name: 'All plugins' }).tap();
+      await expect(listOf(page)).toBeVisible();
+    }
+  });
+
+  test('a row shows no action but Install, and its rows and buttons are big enough to tap', async ({ page }) => {
+    await openPlugins(page, { viewport: page.viewportSize()! });
+    await expect(rowOf(page, 'Pane Plug 1').getByRole('button')).toHaveCount(1);
+    const install = rowOf(page, 'Pane Lib 1').getByRole('button', { name: 'Install Pane Lib 1' });
+    await install.scrollIntoViewIfNeeded();
+    expect((await install.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+    for (const name of ['Pane Plug 1', 'Pane Lib 1']) expect((await rowOf(page, name).boundingBox())!.height, name).toBeGreaterThanOrEqual(44);
+
+    // A tap near a row's edge, away from its name, opens that row.
+    const r = rowOf(page, 'Pane Plug 2');
+    await r.scrollIntoViewIfNeeded();
+    const box = (await r.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width - 24, box.y + box.height - 8);
+    const details = detailsOf(page, 'Pane Plug 2');
+    await expect(details).toBeVisible();
+    for (const name of ['Start', 'Disable', 'Log']) expect((await details.getByRole('button', { name, exact: true }).boundingBox())!.height, name).toBeGreaterThanOrEqual(32);
+  });
+});
+
+test.describe('Settings → Plugins on either', () => {
+  test.beforeEach(({}, testInfo) => { test.skip(testInfo.project.name === 'android', 'desktop and phone are enough'); });
+
+  test('an action started at the bottom of the details shows its progress without scrolling', async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route('**/api/plugins/library/pane-lib-long/setup', async (r) => {
+      await held;
+      await r.fulfill({ status: 409, json: { error: 'busy elsewhere', tail: many(60, (n) => `line ${n}`).join('\n') } });
+    });
+    const healthy = { ...LONG_ROW, setup: null };
+    await openPlugins(page, { viewport: page.viewportSize()!, rows: [healthy, ...many(3, (n) => row(n))] });
+    await nameOf(page, LONG).click();
+    const details = detailsOf(page, LONG);
+    await expect(details.getByText('The last line')).toBeAttached();
+    await loadImages(details);
+    const again = details.getByRole('button', { name: 'Run setup again' });
+    await again.scrollIntoViewIfNeeded();
+    await again.click();
+    await expect(details.getByText(`Running setup for ${LONG}…`)).toBeInViewport({ ratio: 1 });
+    release();
+    await expect(details.getByText(/busy elsewhere/)).toBeInViewport({ ratio: 1 });
+  });
+
+  test("Back returns to the list where it was", async ({ page }) => {
+    // One pane at a time on either project.
+    await openPlugins(page, { viewport: page.viewportSize()!, column: { width: SESSION_WIDTH_DEFAULT, full: false } });
+    const settings = page.locator('[data-settings-view] > .overflow-y-auto');
+    await nameOf(page, 'Pane Plug 30').scrollIntoViewIfNeeded();
+    const before = await settings.evaluate((e) => e.scrollTop);
+    expect(before, 'fixture check: the list is scrolled').toBeGreaterThan(100);
+    for (const back of [() => page.goBack(), () => page.getByRole('button', { name: 'All plugins' }).click()]) {
+      await nameOf(page, 'Pane Plug 30').click();
+      await expect(detailsOf(page, 'Pane Plug 30')).toBeVisible();
+      expect(await settings.evaluate((e) => e.scrollTop), 'the details open at their top').toBe(0);
+      await back();
+      await expect(nameOf(page, 'Pane Plug 30')).toBeFocused();
+      expect(Math.abs((await settings.evaluate((e) => e.scrollTop)) - before)).toBeLessThanOrEqual(1);
+    }
+  });
+});

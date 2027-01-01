@@ -42,7 +42,7 @@ export function AboutSection() {
   const showPlugins = plugins.updatable > 0 || plugins.progress !== null;
   const incompleteSetups = useStore(pluginsStore, (s) => (s.rows || []).filter(setupFailed).length);
 
-  React.useEffect(() => { void loadPlugins(false); }, []);
+  React.useEffect(() => { void loadPlugins(); }, []);
 
   React.useEffect(() => {
     if (selfUpdateStore.get().updating) return;

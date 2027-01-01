@@ -45,6 +45,7 @@ Key names here and in the rest of the docs are the unscoped names. "Own" is one 
 | `sidebar-width`, `plugin-dock-width` | `web/src/lib/useResizableWidth.ts`; named in `web/src/features/sidebar/derive.ts` and `web/src/features/views/dock.ts` | own |
 | `plugin-dock`, `plugin-dock-collapsed` | `web/src/features/views/dock.ts` | own |
 | `session-column` | `web/src/app/sessionWidth.ts` | own |
+| `plugins-group-by` | `web/src/features/settings/PluginsSection.tsx` | own |
 | `diff-mode` | `web/src/features/views/diffMode.ts` | own |
 | `workers-show-ended` | `web/src/features/session/endedWorkers.ts` | own |
 | `worker-send-ack` | `web/src/features/composer/workerSendAck.ts` | own |
