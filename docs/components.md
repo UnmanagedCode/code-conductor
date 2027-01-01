@@ -136,6 +136,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 ## [servers-ui.md](components/servers-ui.md) — other ccs shown in one page: places, frames, the bar
 
 - [Page kinds](components/servers-ui.md#page-kinds)
+- [Boundary](components/servers-ui.md#boundary)
 - [Modules](components/servers-ui.md#modules)
 - [Place and history](components/servers-ui.md#place-and-history)
 - [Frames](components/servers-ui.md#frames)

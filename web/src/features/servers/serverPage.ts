@@ -8,7 +8,7 @@ import { ccPageStore } from '@/state/ccPage';
 import { syncRoute } from '@/state/route';
 import { onHostMessage, postToHost } from '@/app/hostChannel';
 import { closeForSwitch, openAtOnce } from '@/app/ui';
-import { placeFields, placeState, type ServerBarModel } from '@/app/serverMessages';
+import { placeFields, placeState, type ServerBarModel } from '@shared/serverMessages';
 
 export const serverPageStore = createStore<{ bar: ServerBarModel | null }>({ bar: null });
 

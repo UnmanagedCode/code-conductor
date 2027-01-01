@@ -8,6 +8,7 @@ import { appStore } from '@/state/app';
 import { uiStore } from '@/app/ui';
 import { serversStore } from '@/features/servers/store';
 import { SERVER_BAR_WIDTH } from '@/features/servers/bar';
+import { ServerShell } from '@/features/servers/ServerShell';
 import { A, row, setServers } from '@/features/servers/test/servers';
 
 vi.mock('@/app/controller', () => ({
@@ -28,7 +29,7 @@ const widthPx = () => parseInt(aside().style.width, 10);
 /** Renders the desktop column over `stored` and returns its separator, asserted present. */
 function mount(stored: number | null) {
   if (stored !== null) localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(stored));
-  render(<TooltipProvider><AppSidebar /></TooltipProvider>);
+  render(<TooltipProvider><ServerShell><AppSidebar /></ServerShell></TooltipProvider>);
   const handle = screen.queryByRole('separator', { name: 'Resize sidebar' });
   expect(handle, 'the resize separator').not.toBeNull();
   return handle!;

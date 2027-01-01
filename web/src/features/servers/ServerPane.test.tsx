@@ -6,7 +6,7 @@ import { setUiMode } from '@shared/viewOnly';
 import { held, routeFetch } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
-import { closeServerForm, serversDraftStore } from '@/features/settings/serversDraft';
+import { closeServerForm, serversDraftStore } from './serversDraft';
 import type { PaneState } from './frames';
 import { selectServer, selectedStore, startServerPlaces } from './places';
 import { OPENING_WAIT_MS, ServerPane } from './ServerPane';

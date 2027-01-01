@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
 import { closeView, replaceHash, useRoute } from '@/state/route';
-import { MenuButton } from '@/features/servers/MenuBar';
+import { MenuButton } from '@/components/MenuButton';
 import { loadCapabilities } from '@shared/capabilities';
 import { useSessionColumn } from '@/app/sessionWidth';
 import { cn } from '@/lib/utils';

@@ -3,12 +3,12 @@
 import * as React from 'react';
 import { PlusIcon } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { MAIN, type ServerBarModel } from '@/app/serverMessages';
+import { MAIN, type ServerBarModel } from '@shared/serverMessages';
 import { cn } from '@/lib/utils';
 import { SERVER_BAR_WIDTH } from './bar';
 import { ServerTile } from './ServerTile';
 import { iconLabel, MAIN_NAME } from './texts';
-import { WaitingBadge } from './WaitingBadge';
+import { WaitingBadge } from '@/components/WaitingBadge';
 
 const BUTTON = 'relative shrink-0 rounded-[11px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar';
 

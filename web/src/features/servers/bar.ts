@@ -10,7 +10,7 @@ import type { Instance } from '@/state/types';
 import { useViewOnly } from '@/state/viewOnly';
 import type { ServerRow } from '@shared/wireRows';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
-import { MAIN, type ServerBarModel } from '@/app/serverMessages';
+import { MAIN, type ServerBarModel } from '@shared/serverMessages';
 import { selectedStore } from './places';
 import { serverPageStore } from './serverPage';
 import { serversStore } from './store';

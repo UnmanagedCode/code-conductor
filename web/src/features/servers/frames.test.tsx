@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { setFocus } from '@shared/focus';
 import { setUiMode } from '@shared/viewOnly';
+import { frameAs, unframe } from '@/test/embedHost';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { appStore } from '@/state/app';
+import { ccPageStore } from '@/state/ccPage';
 import { selectFromMenu } from './actions';
 import { openAgain, openMenuOf, startServerFrames } from './frames';
 import { openServerAt, selectServer, selectedStore, startServerPlaces } from './places';
 import { ServerFrames } from './ServerFrames';
+import { startServerPage } from './serverPage';
 import { serversStore } from './store';
 import { A, B, frameOf, row, setServers, standIn, type StandIn } from './test/servers';
 
@@ -238,6 +241,34 @@ describe('whether the page shows', () => {
   it('list unread: a URL naming a server shows neither a message nor Main as reachable', () => {
     mount(`#server/${A}`);
     expect([pane(), frameOf(A), selectedStore.get().id]).toEqual([null, null, A]);
+  });
+});
+
+describe('this cc\'s own page', () => {
+  const own = () => screen.getByText('own').parentElement as HTMLElement;
+  const ownPage = () => render(<ServerFrames><p>own</p></ServerFrames>);
+
+  // Invariant: it gives way exactly while a server is selected here, whatever covers that server's own page.
+  it('cannot be reached while a server is selected, up or away, and can again once Main is', () => {
+    history.replaceState(null, '', '/');
+    stops = [startServerPlaces(), startServerFrames(actions)];
+    ownPage();
+    setServers(row(A), row(B, { state: 'unreachable' }));
+    const inert = [own().inert];
+    for (const id of [A, B, null]) { pick(id); inert.push(own().inert); }
+    expect(inert).toEqual([false, true, true, false]);
+  });
+
+  // Invariant: being hidden by a host is the host's doing. A server page that made itself inert would drop its own focus.
+  it('on a server page it stays as it is before the host speaks and while the host hides it', () => {
+    const host = frameAs('?view=server');
+    stops = [startServerPage(), unframe];
+    ownPage();
+    expect([ccPageStore.get().shown, own().inert], 'before the host speaks').toEqual([false, false]);
+    for (const shown of [true, false]) {
+      host.deliver({ cc: 1, type: 'serverView', shown, name: 'Lab', menu: false, bar: null });
+      expect([ccPageStore.get().shown, own().inert]).toEqual([shown, false]);
+    }
   });
 });
 

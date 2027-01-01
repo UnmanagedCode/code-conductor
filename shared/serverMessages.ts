@@ -1,9 +1,9 @@
 // The messages between the page that shows several ccs (the host) and each server
 // page it frames (`?view=server`): their shapes, and the validation each side runs
 // on what it receives. Contract: docs/embedding.md → Server page.
-import type { PlaceState } from '@shared/place';
-import { isServerId } from '@shared/servers';
-import type { ServerState } from '@shared/wireRows';
+import type { PlaceState } from './place.ts';
+import { isServerId } from './servers.ts';
+import type { ServerState } from './wireRows.ts';
 
 /** The host's own cc, where a server id could stand. */
 export const MAIN = 'main';
@@ -13,7 +13,7 @@ export interface ServerIcon { id: string; name: string; letters: string; color: 
 export interface ServerBarModel { selected: string; canManage: boolean; mainWaiting: number; servers: ServerIcon[] }
 
 /** A page's place as a message carries it: the hash and what its history entry remembers. */
-export interface PlaceFields { hash: string; view: boolean; from: string | null }
+interface PlaceFields { hash: string; view: boolean; from: string | null }
 
 export type ServerViewMessage = { type: 'serverView'; shown: boolean; name: string; menu: boolean; bar: ServerBarModel | null };
 export type ServerPlaceMessage = { type: 'serverPlace' } & PlaceFields;
@@ -27,7 +27,7 @@ export interface ServerPageMessages {
   serverManage: object;
   serverShow: object;
 }
-export type ServerPageMessageType = keyof ServerPageMessages;
+type ServerPageMessageType = keyof ServerPageMessages;
 export type ServerPageMessage = { [T in ServerPageMessageType]: { type: T } & ServerPageMessages[T] }[ServerPageMessageType];
 
 export const placeFields = (hash: string, state: PlaceState): PlaceFields =>

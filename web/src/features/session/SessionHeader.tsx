@@ -33,7 +33,7 @@ import { isBackToOwnerKey, openOwner, useWorkerOwner, type WorkerOwner } from '.
 import { cn } from '@/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { useSessionViewOnly, useViewOnly } from '@/state/viewOnly';
-import { MenuButton } from '@/features/servers/MenuBar';
+import { MenuButton } from '@/components/MenuButton';
 import { SessionTitleSwitcher } from '@/features/views/AppSwitcher';
 
 const BETWEEN_TURNS_TITLE = 'Model can only be changed between turns';

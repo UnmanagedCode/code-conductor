@@ -11,7 +11,7 @@ import { setPageEmbed } from '@/state/embed';
 import { serversStore } from '@/features/servers/store';
 import { manageServers } from '@/features/servers/actions';
 import { A, B, row } from '@/features/servers/test/servers';
-import { closeServerForm } from './serversDraft';
+import { closeServerForm } from '@/features/servers/serversDraft';
 import { ServersSection } from './ServersSection';
 
 const OK = { result: { state: 'ok', detail: null } };

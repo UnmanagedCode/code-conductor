@@ -3,7 +3,7 @@
 // first use, so a server's own message can open the form on it.
 import type { ServerRow } from '@shared/wireRows';
 import { createStore } from '@/state/createStore';
-import type { TestResult } from '@/features/servers/api';
+import type { TestResult } from './api';
 import { toast } from '@/ui/feedback';
 
 /** What saving does with a stored login. */

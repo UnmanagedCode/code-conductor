@@ -1,5 +1,5 @@
 // The server pages this page frames: which exist, which answered, and the messages
-// to and from them (app/serverMessages.ts, docs/embedding.md → Server page).
+// to and from them (shared/serverMessages.ts, docs/embedding.md → Server page).
 import { appUrl } from '@shared/appUrl';
 import { subscribeFocus } from '@shared/focus';
 import { samePlaceState, type PlaceState } from '@shared/place';
@@ -9,7 +9,7 @@ import type { ServerRow, ServerState } from '@shared/wireRows';
 import { appStore } from '@/state/app';
 import { createStore } from '@/state/createStore';
 import { EMBED_VIEW_PARAM, hostPage, SERVER_VIEW } from '@/state/embed';
-import { parseServerPageMessage, placeFields, placeState, type ServerPageMessage, type ServerPlaceMessage, type ServerViewMessage } from '@/app/serverMessages';
+import { parseServerPageMessage, placeFields, placeState, type ServerPageMessage, type ServerPlaceMessage, type ServerViewMessage } from '@shared/serverMessages';
 import { WIDE_QUERY } from '@/lib/useMediaQuery';
 import { hostBar } from './bar';
 import { placeOf, placesSignal, selectedStore, selectServer, serverBack, serverMoved } from './places';

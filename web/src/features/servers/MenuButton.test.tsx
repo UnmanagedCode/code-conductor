@@ -8,14 +8,16 @@ import { frameAs, unframe } from '@/test/embedHost';
 import { stubMediaFeatures } from '@/test/mediaFeatures';
 import { appStore } from '@/state/app';
 import { closeSidebarOnRestore, uiStore } from '@/app/ui';
-import { MenuBar, MenuButton } from './MenuBar';
+import { MenuButton } from '@/components/MenuButton';
+import { MenuBar } from './MenuBar';
+import { ServerShell } from './ServerShell';
 import { selectServer, selectedStore, startServerPlaces } from './places';
 import { startServerPage } from './serverPage';
 import { serversStore } from './store';
 import { A, B, row, setServers } from './test/servers';
 
 const waiting = (id: string) => ({ id, project: 'p', sessionId: `s-${id}`, status: 'idle', mode: 'x', attention: 'asking', awaitingUser: 'question' }) as any;
-const show = () => render(<TooltipProvider><MenuButton /><MenuBar /></TooltipProvider>);
+const show = () => render(<TooltipProvider><ServerShell><MenuButton /><MenuBar /></ServerShell></TooltipProvider>);
 const button = () => screen.getByRole('button', { name: /^Open sidebar/ });
 const bar = () => screen.queryByRole('navigation', { name: 'Servers' });
 let stop = () => {};

@@ -1,5 +1,5 @@
-// The servers' pages, over this cc's own: one iframe per server opened, kept
-// mounted while hidden, and a message where the selected one cannot show.
+// This cc's own page and the servers' pages over it: one iframe per server opened,
+// every page kept mounted while hidden, and a message where the selected one cannot show.
 import * as React from 'react';
 import { LoaderCircleIcon } from 'lucide-react';
 import { useStore } from '@/state/createStore';
@@ -10,9 +10,10 @@ import { ServerPane } from './ServerPane';
 import { serversStore } from './store';
 
 /** Hidden, a page keeps its layout, scroll and focus, and nothing in it can be reached. `display: none` would report its content as zero-sized. */
-export const HIDDEN_PAGE = 'invisible';
+const HIDDEN_PAGE = 'invisible';
 
-export function ServerFrames() {
+/** `children`: this cc's own page. */
+export function ServerFrames({ children }: { children?: React.ReactNode }) {
   const selected = useStore(selectedStore, (s) => s.id);
   const servers = useStore(serversStore, (s) => s.servers);
   const { frames, ready } = useStore(framesStore, (s) => s);
@@ -29,6 +30,7 @@ export function ServerFrames() {
 
   return (
     <>
+      <div className={cn('flex min-w-0 flex-1', selected !== null && HIDDEN_PAGE)} inert={selected !== null} data-own-page>{children}</div>
       {/* In the order they were opened: moving an iframe in the DOM reloads it. */}
       {frames.map((f) => {
         const shown = server !== null && pane === null && f.key === keyOf(server);

@@ -7,7 +7,7 @@ import { parseProjectsScope, type ProjectsScope } from '@shared/projectsScope';
 import type { FileTarget, LinkKind, LinkVerb } from '@shared/linkKinds';
 import { PROJECTS_SCOPE_PARAM, hostOpensKinds, parseEmbedOptions, parseHostOpens, parseServerView, serverPage, setPageEmbed, sidebarPage } from '@/state/embed';
 import { uiStore } from '@/app/ui';
-import { parseServerPlaceMessage, parseServerViewMessage, type ServerPageMessages, type ServerPlaceMessage, type ServerViewMessage } from '@/app/serverMessages';
+import { parseServerPlaceMessage, parseServerViewMessage, type ServerPageMessages, type ServerPlaceMessage, type ServerViewMessage } from '@shared/serverMessages';
 
 /** The messages a host sends cc; the page that accepts each is in `acceptedNow`. */
 export type HostMessage =

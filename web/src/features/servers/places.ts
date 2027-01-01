@@ -11,7 +11,7 @@ import { hostPage } from '@/state/embed';
 import { ccPageStore } from '@/state/ccPage';
 import { syncRoute } from '@/state/route';
 import { closeForSwitch } from '@/app/ui';
-import { MAIN } from '@/app/serverMessages';
+import { MAIN } from '@shared/serverMessages';
 import { serversStore } from './store';
 
 const PLACES_KEY = 'code-conductor:server-places';

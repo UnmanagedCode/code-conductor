@@ -17,7 +17,7 @@ import { ServerTile, isAway } from '@/features/servers/ServerTile';
 import { refreshServers, serversStore } from '@/features/servers/store';
 import { SectionIntro, SettingsCard, Status, Field } from './ui';
 import { errText } from './api';
-import { closeServerForm, editServerForm, openServerForm, serversDraftStore, type LoginChoice, type ServersDraft } from './serversDraft';
+import { closeServerForm, editServerForm, openServerForm, serversDraftStore, type LoginChoice, type ServersDraft } from '@/features/servers/serversDraft';
 
 const STATE_LABELS: Record<ServerState, string> = {
   ok: 'Connected', checking: 'Connecting…', unreachable: 'Offline', login_refused: 'Login refused', not_cc: 'Not a cc', outdated: 'Too old: update that cc', self: 'This cc itself',

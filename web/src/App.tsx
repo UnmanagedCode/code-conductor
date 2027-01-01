@@ -14,10 +14,10 @@ import { ErrorBoundary, RegionFallback } from '@/ui/ErrorBoundary';
 import { TOAST_EDGE_GAP } from '@/ui/toastLayout';
 import { useSidebarless } from '@/state/focus';
 import { useSidebarPage } from '@/state/embed';
-import { selectedStore } from '@/features/servers/places';
-import { useMenuBar } from '@/features/servers/bar';
+import { useShell } from '@/app/shell';
 import { MenuBar, ServerColumn } from '@/features/servers/MenuBar';
-import { HIDDEN_PAGE, ServerFrames } from '@/features/servers/ServerFrames';
+import { ServerFrames } from '@/features/servers/ServerFrames';
+import { ServerShell } from '@/features/servers/ServerShell';
 import { AppSidebar } from '@/features/sidebar/AppSidebar';
 import { SidebarPage } from '@/features/sidebar/SidebarPage';
 import { keepFilterEscape } from '@/features/sidebar/FilterBar';
@@ -27,7 +27,6 @@ import { dockModeStore } from '@/features/views/dock';
 import { LazyDialogsHost } from '@/features/dialogs/LazyDialogsHost';
 import { ResumeBanner } from '@/features/resume/ResumeBanner';
 import { focusContent } from '@/lib/modalFocus';
-import { cn } from '@/lib/utils';
 
 // Full-page views load on first use; the session view is the app's landing page.
 const SettingsView = lazy(() => import('@/features/settings/SettingsView').then((m) => ({ default: m.SettingsView })));
@@ -97,7 +96,7 @@ export function App() {
 function MenuDrawer() {
   const open = useStore(uiStore, (s) => s.sidebarOpen);
   const instant = useStore(uiStore, (s) => s.sidebarInstant);
-  const withBar = useMenuBar() !== null;
+  const withBar = useShell().menuBar !== null;
   const sidebarless = useSidebarless();
   if (sidebarless && !withBar) return null;
   const list = sidebarless ? <p className="px-4 pt-14 text-sm text-muted-foreground">This cc shows one session, so it has no list.</p> : (
@@ -120,13 +119,12 @@ function MenuDrawer() {
   );
 }
 
-/** This cc's own page: its sidebar, the routed view and the plugin column. Hidden, still laid out, while another cc is shown over it. */
+/** This cc's own page: its sidebar, the routed view and the plugin column. */
 function OwnPage() {
-  const hidden = useStore(selectedStore, (s) => s.id !== null);
   const columnFull = useStore(dockModeStore, (s) => s.mode === 'full');
   const sidebarless = useSidebarless();
   return (
-    <div className={cn('flex min-w-0 flex-1', hidden && HIDDEN_PAGE)} inert={hidden} data-own-page>
+    <>
       {/* Focus mode (a headless run, a `--replay`, or a `?focus=<sid>` page): one session, no sidebar to pick another. */}
       {!sidebarless && (
         <div className="hidden shrink-0 md:flex">
@@ -146,7 +144,7 @@ function OwnPage() {
           <PluginView />
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -158,14 +156,13 @@ function AppShell() {
       {/* Positioned: the backstop clip for an absolutely positioned box that no positioned pane or wrapper captures, so none can lengthen the page. */}
       <div className={`relative flex ${SHELL_BOX} overflow-hidden bg-background`}>
         {sidebarPage ? <SidebarPage /> : (
-          <>
+          <ServerShell>
             <ServerColumn />
             {/* Positioned: the servers' pages fill it, over this cc's own. */}
             <div className="relative flex min-w-0 flex-1">
-              <OwnPage />
-              <ServerFrames />
+              <ServerFrames><OwnPage /></ServerFrames>
             </div>
-          </>
+          </ServerShell>
         )}
       </div>
       <LazyDialogsHost />

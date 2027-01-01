@@ -6,7 +6,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { appStore, activeInstance } from '@/state/app';
 import { closeView, syncRoute } from '@/state/route';
 import { writeSessionAnchor } from '@shared/anchor';
-import { MenuButton } from '@/features/servers/MenuBar';
+import { MenuButton } from '@/components/MenuButton';
 import { useSessionColumn } from '@/app/sessionWidth';
 import { cn } from '@/lib/utils';
 

@@ -17,8 +17,20 @@ Main is the host page itself, not a frame.
 
 A cc that holds one session names its focus after boot (`GET /api/health`):
 
-- **A server page** stays one, because the host wired itself to it. Only what it shows changes: no list, and on a phone a menu that holds the bar alone (`MenuButton`, `MenuDrawer` in `web/src/App.tsx`).
+- **A server page** stays one, because the host wired itself to it. Only what it shows changes: no list, and on a phone a menu that holds the bar alone (`MenuButton` in `web/src/components/MenuButton.tsx`, `MenuDrawer` in `web/src/App.tsx`).
 - **A host page** stops being one. Its wiring stays and asks `hostPage()`: the server shown gives way to Main, every frame closes (`reconcile`), and `selectServer` / `openServerAt` do nothing. Gate any new way to show a server the same way.
+
+## Boundary
+
+The rest of the client does not know this feature. `web/src/serversGuard.test.ts` fails when a file off its `IMPORTERS` list imports `web/src/features/servers/`, types included, and when the feature imports `web/src/features/settings/`. Before adding a file to that list, look for a general value the feature can supply instead:
+
+| What others need | General seam | Supplied by |
+|---|---|---|
+| what stands beside the sidebar: the width taken to its left, whether the phone menu holds a bar, and how much waits there | `useShell()`, `web/src/app/shell.ts` | `ServerShell`, around the shell in `web/src/App.tsx`; without it there is nothing |
+| whether the user can see this cc, and its name | `web/src/state/ccPage.ts` | `places.ts`, `serverPage.ts`, `index.ts` |
+| a clicked notification's cc | `showPage`, `web/src/app/events.ts` | `index.ts` listens |
+
+`ServerFrames` wraps this cc's own page and hides it while a server is selected. **Do not decide that by `ccPageStore.shown`:** on a server page it is also false before the host speaks and while the host hides the frame, and a page made `inert` by that would lose its focus.
 
 ## Modules
 
@@ -27,16 +39,18 @@ A cc that holds one session names its focus after boot (`GET /api/health`):
 | `shared/place.ts` | `place` (`hash`, `state`, `replace`, `push`, `back`), `onPlace`, `emitPlace`, `setPlaceBackend`: where this page is. `browserPlace` is the browser's own history |
 | `shared/servers.ts` | `serverHash` / `parseServerHash`: `#server/<id>/<its place>` |
 | `web/src/state/ccPage.ts` | `ccPageStore` (`shown`, `name`), `isPageShown`, `onPageShown` |
-| `web/src/app/serverMessages.ts` | the message shapes and their validation, both directions |
+| `shared/serverMessages.ts` | the message shapes and their validation, both directions |
 | `web/src/features/servers/store.ts` | `serversStore`, read on every WebSocket open and every `servers` hint |
 | `web/src/features/servers/places.ts` | `selectedStore`, each cc's held place, the host's history writes |
 | `web/src/features/servers/frames.ts` | `framesStore`, which page is ready, `paneOf`, the host's side of the messages |
 | `web/src/features/servers/serverPage.ts` | the server page's side: its place backend and `serverView` |
 | `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu. It carries everything the bar draws, Main's `canManage` included: a server page draws it, so `ServerBar` never asks the page it is in |
 | `web/src/features/servers/actions.ts` | `selectFromMenu`, `manageServers`, `editServer`, `removeServer` |
+| `web/src/features/servers/serversDraft.ts` | the unsaved form of Settings → Servers, which a server's message can open |
 | `web/src/features/servers/index.ts` | `startServers`: wiring per page kind, notification clicks |
-| `ServerFrames.tsx`, `ServerPane.tsx`, `ServerBar.tsx`, `ServerTile.tsx`, `WaitingBadge.tsx`, `MenuBar.tsx` (`ServerColumn`, `MenuBar`, `MenuButton`), same directory | rendering |
-| `web/src/features/settings/ServersSection.tsx`, `serversDraft.ts` | Settings → Servers and its unsaved form |
+| `ServerFrames.tsx`, `ServerPane.tsx`, `ServerBar.tsx`, `ServerTile.tsx`, `MenuBar.tsx` (`ServerColumn`, `MenuBar`), same directory | rendering |
+| `ServerShell.tsx`, same directory | what the rest of the page is told about the bar |
+| `web/src/features/settings/ServersSection.tsx` | Settings → Servers |
 
 ## Place and history
 
@@ -79,9 +93,10 @@ A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, 
 | File | Pins |
 |---|---|
 | `tests/place.test.mjs`, `web/src/placeGuard.test.ts` | `place` and that nothing bypasses it |
+| `web/src/serversGuard.test.ts` | who may import the feature, and that it does not import Settings |
 | `tests/servers-hash.test.mjs`, `tests/needs-you-waiting.test.mjs` | the address form, the waiting count |
 | `web/src/features/servers/places.test.ts` | one entry per switch, Back, a hidden cc never writes history, unknown ids, held places |
-| `web/src/features/servers/frames.test.tsx`, `serverPage.test.ts` | frame lifetime, readiness, what each side is told, the trust rules |
+| `web/src/features/servers/frames.test.tsx`, `serverPage.test.ts` | frame lifetime, readiness, when this cc's own page is hidden, what each side is told, the trust rules |
 | `web/src/features/servers/store.test.tsx` | list answers in order, removal |
 | `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, names and clicks |
 | `web/src/features/settings/servers.test.tsx` | the section and its form |

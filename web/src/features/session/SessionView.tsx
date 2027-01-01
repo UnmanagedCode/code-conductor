@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { LogoMark } from '@/components/logo/Logo';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
-import { MenuButton } from '@/features/servers/MenuBar';
+import { MenuButton } from '@/components/MenuButton';
 import { useSessionColumn } from '@/app/sessionWidth';
 import { on } from '@/app/events';
 import { ConversationView } from '@/conversation/ConversationView';

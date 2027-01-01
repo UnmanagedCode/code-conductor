@@ -13,7 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useStore } from '@/state/createStore';
 import { useRoute, useViewOrigin } from '@/state/route';
 import { closeSidebarOnMobile } from '@/app/ui';
-import { MenuButton } from '@/features/servers/MenuBar';
+import { MenuButton } from '@/components/MenuButton';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { RESIZE_HANDLE_CLASS, useResizableWidth } from '@/lib/useResizableWidth';
 import { leaveView, useEscapeToClose } from './ViewShell';

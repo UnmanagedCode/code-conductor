@@ -1,5 +1,5 @@
 // The client sources as syntax trees, for the tests that pin which module may
-// touch a browser global (storageGuard.test.ts, placeGuard.test.ts).
+// touch a browser global or import a feature (the *Guard.test.ts files of web/src).
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseSync } from 'vite';

@@ -142,7 +142,7 @@ Same envelope as above. A **place** is `hash: string` (`''` or `#…`), `view: b
 | `serverPlace` | host → server | a place | The page must go there: Back, Forward, an address, a notification |
 | `serverView` | host → server | `shown: boolean`, `name: string`, `menu: boolean`, `bar: ServerBarModel \| null` | Whether the user sees the page, the name its notifications carry, whether to open its phone menu now, and the bar that menu draws (`null` on a wide screen), which also says whether the host's cc can manage its servers (`canManage`). Sent on every change |
 
-**Trust.** The rules above hold on the server page's side. The host acts on a message only when the browser delivered it (`event.isTrusted`), its origin is the host's own, its `source` is the window of a frame the host opened, and its fields are well-formed (`parseServerPageMessage`, `web/src/app/serverMessages.ts`); the server it concerns is the frame's, never one the message names. This validates shapes and is no boundary: every server's page runs on this cc's origin ([protocol/servers.md](protocol/servers.md#limits-and-exposures)).
+**Trust.** The rules above hold on the server page's side. The host acts on a message only when the browser delivered it (`event.isTrusted`), its origin is the host's own, its `source` is the window of a frame the host opened, and its fields are well-formed (`parseServerPageMessage`, `shared/serverMessages.ts`); the server it concerns is the frame's, never one the message names. This validates shapes and is no boundary: every server's page runs on this cc's origin ([protocol/servers.md](protocol/servers.md#limits-and-exposures)).
 
 ## Where it lives
 
@@ -153,7 +153,7 @@ Same envelope as above. A **place** is `hash: string` (`''` or `#…`), `view: b
 | `shared/projectsScope.ts` | `ProjectsScope`, `parseProjectsScope` (the URL option's and the message's validator), `projectInScope` (the matching rule) |
 | `web/src/state/embed.ts` | `parseEmbedOptions`, `sidebarPage()` (framed, `view=sidebar`, no focus), `lensAllowed`, `hostViewsShown` and their hooks; `projectsScope()`, `setProjectsScope`, `inProjectsScope`, `useProjectsScope` (the host scope, null outside the sidebar page); `parseHostOpens` and `hostOpensKinds()` (the declared kinds while framed in either mode, else none); `subscribeEmbed` |
 | `web/src/app/hostChannel.ts` | `readPageEmbed`, `resolveParentOrigin`, `postToHost`, `parseHostMessage`, `onHostMessage`, `startHostChannel`; imports no controller |
-| `web/src/app/serverMessages.ts`, `web/src/features/servers/` | the server page: shapes and validation, and both sides ([components/servers-ui.md](components/servers-ui.md)) |
+| `shared/serverMessages.ts`, `web/src/features/servers/` | the server page: shapes and validation, and both sides ([components/servers-ui.md](components/servers-ui.md)) |
 | `web/src/app/sessionRoot.ts` | `resolveRootSessionId`: a listed instance's root, else `GET /api/sessions/:sid/spawner` |
 | `web/src/app/sessionHandoff.ts` | `handOffInstance` / `handOffSession`: the `openSession` post, a later hand-off overtaking an earlier one |
 | `web/src/app/controller.ts`, `web/src/app/sessionActions.ts` | the chokepoint: `selectInstance`, `openEndedSession`, `resumeSessionByAnchor` and `resumeSession` hand a user's pick to the host in the sidebar page and do nothing else there; `resumeSessionByAnchor` takes `push` |
