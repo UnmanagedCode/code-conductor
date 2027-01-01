@@ -12,32 +12,50 @@ import {
   diallerEnd, portalEnd, LINK_BOOT_HEADER, LINK_KEY_HEADER, LINK_PATH, LINK_PROTOCOL, LINK_WS_OPTIONS,
 } from '../src/servers/linkSession.ts';
 
+/** The line's own clock, which a test that mocks performance.now leaves alone. */
+const clock = performance.now.bind(performance);
+
 /**
  * A TCP proxy to `target`, a port, which may be changed while it runs.
  * `delayMs` is one way. `inFlight` is how many bytes one connection may have
  * under way per direction, as TCP's congestion and send windows limit it;
  * without it a userspace proxy is faster than any real line with that delay.
+ * `bytesPerSecond` is per connection and direction, and what comes faster queues.
  */
-export async function startNetwork({ target, delayMs = 0, inFlight = Infinity }) {
+export async function startNetwork({ target, delayMs = 0, inFlight = Infinity, bytesPerSecond = Infinity }) {
   const pairs = new Set();
   let frozen = false;
 
   function carry(from, to, pair) {
     let open = 0;
-    from.on('data', (chunk) => {
-      if (pair.lost) return;
+    // When the line has sent all it was given.
+    let free = 0;
+    // Each timer takes the oldest, since timers of different lengths can fire out of order.
+    const due = [];
+    const arrive = (bytes, fn) => {
+      free = Math.max(free, clock()) + 1000 * bytes / bytesPerSecond;
+      due.push(fn);
+      setTimeout(() => { const next = due.shift(); if (!pair.lost) next(); }, free - clock() + delayMs);
+    };
+    const send = (chunk) => {
       open += chunk.length;
       if (open >= inFlight) from.pause();
-      setTimeout(() => {
-        if (pair.lost || to.destroyed) return;
+      arrive(chunk.length, () => {
+        if (to.destroyed) return;
         to.write(chunk, () => setTimeout(() => {
           open -= chunk.length;
           if (open < inFlight) from.resume();
         }, delayMs));
-      }, delayMs);
+      });
+    };
+    const piece = bytesPerSecond === Infinity ? Infinity : 1400;
+    from.on('data', (chunk) => {
+      if (pair.lost) return;
+      if (chunk.length <= piece) { send(chunk); return; }
+      for (let at = 0; at < chunk.length; at += piece) send(chunk.subarray(at, at + piece));
     });
-    from.on('end', () => setTimeout(() => { if (!pair.lost) to.end(); }, delayMs));
-    from.on('close', () => setTimeout(() => { if (!pair.lost) to.destroy(); }, delayMs));
+    from.on('end', () => arrive(0, () => to.end()));
+    from.on('close', () => arrive(0, () => to.destroy()));
     from.on('error', () => {});
   }
 

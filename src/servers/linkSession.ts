@@ -38,8 +38,12 @@ const LINK_SESSION_MEMORY_MB = 128;
 // A message below this is no bulk data. Measured on those too, the two ends'
 // pings would answer each other for ever on an idle link.
 const MEASURED_MESSAGE_MIN = 1024;
-/** The lowest round trip of this and the previous period counts as the line's own. */
-const RTT_PERIOD_MS = 30_000;
+// What the window is while the bare line is measured: a queue of nothing, and a
+// frame that fills it is no bulk message. Never 0: nghttp2 announces a window it
+// gives back only when more data arrives, and a sender with no window sends none.
+const BARE_WINDOW = 512;
+/** How long a measurement of the bare line stands while bulk data flows. */
+const BASE_PERIOD_MS = 30_000;
 
 export interface LinkEnd {
   session: http2.Http2Session;
@@ -47,20 +51,30 @@ export interface LinkEnd {
   destroy(): void;
 }
 
+/** The part of a session `tuneWindows` drives. */
+export type TunedSession = Pick<http2.Http2Session, 'destroyed' | 'ping' | 'setLocalWindowSize' | 'settings'>;
+
 // The window has to follow the line: Node's default of 64 KB carries about
 // 1 MB/s at 50 ms, and a fixed large one queues seconds of data on a slow line,
 // which every small answer then waits behind. So it doubles while a round trip
-// brings at least a third of it without getting slower, and halves once round
-// trips say that a queue builds up. Node gives the session window back on
+// brings at least a third of it in about the bare line's time, and halves once
+// round trips say that a queue builds up. Node gives the session window back on
 // receipt, so an unread stream holds up only itself; the per-stream window
 // shrinks with the number of those, which bounds the memory they hold.
-function tuneWindows(ws: WebSocket, session: http2.Http2Session, streams: Set<http2.Http2Stream>): void {
+//
+// The bare line's round trip cannot be read off a busy one: on a slow line even
+// the smallest window is a queue, so every sample of a download contains it.
+// So when bulk data flows and the last bare measurement is missing or old, this
+// end grants next to nothing until what is under way has arrived, and measures then.
+export function tuneWindows(
+  ws: Pick<WebSocket, 'on'>, session: TunedSession, streams: ReadonlySet<Pick<http2.Http2Stream, 'readableLength'>>, now: () => number = () => performance.now(),
+): void {
   let window = LINK_WINDOW_MIN;
+  /** Bulk bytes since the ping under way was sent. */
   let received = 0;
   let pinging = false;
-  let periodStart = performance.now();
-  let lowest = Infinity;
-  let previousLowest = Infinity;
+  let base = Infinity;
+  let baseAt = -Infinity;
   let appliedPerStream = 0;
   let settling = false;
 
@@ -79,14 +93,26 @@ function tuneWindows(ws: WebSocket, session: http2.Http2Session, streams: Set<ht
     session.settings({ initialWindowSize: size }, () => { settling = false; });
   }
 
+  function roundTrip(done: (rtt: number) => void): void {
+    received = 0;
+    pinging = session.ping((err, rtt) => {
+      pinging = false;
+      if (!err && !session.destroyed) done(rtt);
+    });
+  }
+
+  function measureBase(): void {
+    roundTrip((rtt) => {
+      // The sender still had some of the window to use.
+      if (received > 0) { measureBase(); return; }
+      base = rtt;
+      baseAt = now();
+      session.setLocalWindowSize(window);
+    });
+  }
+
   function measured(rtt: number): void {
-    if (performance.now() - periodStart > RTT_PERIOD_MS) {
-      previousLowest = lowest;
-      lowest = Infinity;
-      periodStart = performance.now();
-    }
-    lowest = Math.min(lowest, rtt);
-    const base = Math.min(lowest, previousLowest);
+    base = Math.min(base, rtt);
     const before = window;
     if (rtt > 2 * base + 100) window = Math.max(LINK_WINDOW_MIN, window / 2);
     else if (received >= window / 3 && rtt <= 1.25 * base + 10) window = Math.min(LINK_WINDOW_MAX, window * 2);
@@ -95,13 +121,12 @@ function tuneWindows(ws: WebSocket, session: http2.Http2Session, streams: Set<ht
   }
 
   ws.on('message', (data: Buffer) => {
+    if (data.length < MEASURED_MESSAGE_MIN) return;
     received += data.length;
-    if (pinging || data.length < MEASURED_MESSAGE_MIN || session.destroyed) return;
-    received = 0;
-    pinging = session.ping((err, rtt) => {
-      pinging = false;
-      if (!err && !session.destroyed) measured(rtt);
-    });
+    if (pinging || session.destroyed) return;
+    if (now() - baseAt < BASE_PERIOD_MS) { roundTrip(measured); return; }
+    session.setLocalWindowSize(BARE_WINDOW);
+    measureBase();
   });
 }
 

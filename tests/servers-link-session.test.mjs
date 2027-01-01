@@ -150,6 +150,32 @@ test('the window per stream grows while data flows, shrinks while streams are le
   await reaches((n) => n >= LINK_WINDOW_MAX / 2, 'it grew again');
 });
 
+// tests/servers-link-window.test.mjs has the rule in full; this is that a real session follows it.
+test('over a slow line the window stays the smallest beside a download, which goes on after each new measurement of the line', async (t) => {
+  let skipped = 0;
+  const real = performance.now.bind(performance);
+  t.mock.method(performance, 'now', () => real() + skipped);
+  const network = await startNetwork({ target: wss.address().port, delayMs: 25, bytesPerSecond: 250_000 });
+  t.after(() => network.close());
+  disconnect();
+  await connect(network.port);
+  const res = await response(open('/blocks?n=100'));
+  res.on('error', () => {});
+  let bytes = 0;
+  res.on('data', (c) => { bytes += c.length; });
+  const sizes = [];
+  const session = link.portal.session;
+  t.mock.method(session, 'setLocalWindowSize', (size) => { sizes.push(size); Object.getPrototypeOf(session).setLocalWindowSize.call(session, size); });
+  for (let round = 0; round < 3; round++) {
+    const before = bytes, measured = sizes.length;
+    await waitFor(() => bytes > before + 4 * LINK_WINDOW_MIN, { label: 'the download goes on' });
+    await small(round);
+    if (round > 0) assert.ok(sizes.length > measured, 'fixture check: the line was measured anew');
+    skipped += 60_000;
+  }
+  assert.ok(Math.max(...sizes) <= LINK_WINDOW_MIN, `${sizes}`);
+});
+
 test('an idle link sends nothing by itself', async () => {
   await small();
   for await (const _ of await response(open('/blocks?n=4'))) { /* read */ }
