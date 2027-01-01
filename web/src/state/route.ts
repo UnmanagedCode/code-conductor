@@ -1,5 +1,5 @@
 // Hash routing. The hash names the main view: a session (`#session=<sid>`, the
-// anchor a reload restores), or a full-page view — `#settings[/<section>]`,
+// anchor a reload restores), or a full-page view — `#settings[/<section>[/<item>]]`,
 // `#costs`, `#commits`, `#review`, `#plugin/<id>/<subpath>`. Full-page views are
 // opened with a history push and closed with history.back(), so the browser's
 // back button and Escape behave alike. A link from a plugin page to another plugin
@@ -17,6 +17,8 @@ export type Route = {
   sessionId: string | null;
   /** Settings section, or the plugin id + subpath. */
   section: string | null;
+  /** What a settings hash holds after its section, undecoded (Settings → Plugins names a plugin there); null for none. */
+  settingsPath: string | null;
   pluginId: string | null;
   pluginPath: string;
   /** The commit history a `#commits/<project>[/<worktree>]` route names; null for plain `#commits` (its params ride in viewStore). */
@@ -32,8 +34,11 @@ function decode(segment: string): string | null {
 /** The route a hash names; a hash with a malformed escape names no view, so it reads as the session view. */
 export function parseHash(hash: string): Route {
   const h = hash.startsWith('#') ? hash.slice(1) : hash;
-  const base: Route = { view: 'session', sessionId: null, section: null, pluginId: null, pluginPath: '', commits: null, hash };
-  if (h === 'settings' || h.startsWith('settings/')) return { ...base, view: 'settings', section: h.slice('settings/'.length) || null };
+  const base: Route = { view: 'session', sessionId: null, section: null, settingsPath: null, pluginId: null, pluginPath: '', commits: null, hash };
+  if (h === 'settings' || h.startsWith('settings/')) {
+    const [, section, rest] = /^([^/]*)\/?(.*)$/s.exec(h.slice('settings/'.length))!;
+    return { ...base, view: 'settings', section: section || null, settingsPath: rest || null };
+  }
   if (h === 'costs') return { ...base, view: 'costs' };
   if (h === 'commits') return { ...base, view: 'commits' };
   if (h.startsWith('commits/')) {
@@ -137,6 +142,9 @@ function entryFrom(state: unknown): string | null {
 /** `from` is the plugin whose page a link left to push the current entry; null when the entry remembers none. */
 export const routeStore = createStore<{ route: Route; from: string | null }>({ route: parseHash(place.hash()), from: entryFrom(place.state()) });
 
+/** What runs once the Back from an item to its list has landed, in place of showing the list. */
+let onList: (() => void) | null = null;
+
 function sync() {
   const next = parseHash(place.hash());
   const from = entryFrom(place.state());
@@ -144,7 +152,11 @@ function sync() {
   else if (from !== routeStore.get().from) routeStore.set({ from });
 }
 onPlace('hashchange', sync);
-onPlace('popstate', sync);
+onPlace('popstate', () => {
+  const then = onList;
+  onList = null;
+  if (then) then(); else sync();
+});
 
 export function useRoute(): Route {
   return useStore(routeStore, (s) => s.route);
@@ -181,12 +193,43 @@ export function replaceHash(hash: string) {
  * opened it, else (a deep link) to the active session's anchor.
  */
 export function closeView(activeSessionId: string | null) {
+  if (passList(() => closeView(activeSessionId))) return;
   if (place.state()?.ccView === VIEW_ENTRY.ccView) {
     place.back();
     return;
   }
   writeSessionAnchor(activeSessionId);
   sync();
+}
+
+/** An entry on top of the list its item was opened from, so going up to the list is a history.back(). */
+const LIST_ENTRY = { ...VIEW_ENTRY, ccList: 1 } as const;
+
+/** Open an item of a list as the page's only content, one history entry above the list. */
+export function openListItem(hash: string) {
+  if (place.hash() === hash) return;
+  place.push(hash, LIST_ENTRY);
+  sync();
+}
+
+/** Go from an item up to its list at `listHash`: back where the item was opened from it, else (a deep link) written over the item's address. */
+export function closeListItem(listHash: string) {
+  if (place.state()?.ccList === LIST_ENTRY.ccList) place.back();
+  else replaceHash(listHash);
+}
+
+/** From an item opened from its list, step back onto the list and run `then` there, so that the list's entry does not stay below what comes next. False, and nothing done, anywhere else. */
+function passList(then: () => void): boolean {
+  if (place.state()?.ccList !== LIST_ENTRY.ccList) return false;
+  const stepping = onList !== null;
+  onList = then;
+  if (!stepping) place.back();
+  return true;
+}
+
+/** Replace the view with another one of the same kind (a Settings section with another): the current entry, or from an item the entry of its list. */
+export function replaceView(hash: string) {
+  if (!passList(() => replaceHash(hash))) replaceHash(hash);
 }
 
 /** Called after the anchor is rewritten programmatically (writeSessionAnchor / pushSessionAnchor). */

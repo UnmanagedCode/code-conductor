@@ -3,10 +3,10 @@
 // history is the default backend; on an address several ccs share, one page writes
 // for all of them and swaps in its own (docs/components/servers-ui.md).
 
-/** What a history entry remembers: a full-page view this app pushed, and the plugin whose link opened it. */
-export type PlaceState = { ccView?: 1; ccFrom?: string } | null;
+/** What a history entry remembers: a full-page view this app pushed, the plugin whose link opened it, and that the entry beneath it is the list its item was opened from. */
+export type PlaceState = { ccView?: 1; ccFrom?: string; ccList?: 1 } | null;
 export const samePlaceState = (a: PlaceState, b: PlaceState): boolean =>
-  a?.ccView === b?.ccView && a?.ccFrom === b?.ccFrom;
+  a?.ccView === b?.ccView && a?.ccFrom === b?.ccFrom && a?.ccList === b?.ccList;
 export type PlaceEvent = 'popstate' | 'hashchange';
 
 /** A hash is `''` or starts with `#`. Writing never fires an event by itself. */

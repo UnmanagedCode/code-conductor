@@ -164,7 +164,7 @@ What cc runs on Library **Install** and **Update**:
 
 | Step | What runs |
 |---|---|
-| **Install** (Settings → Plugins → Library) | `git clone`, then the catalog entry's `postClone`, before the plugin's first start |
+| **Install** (Settings → Plugins) | `git clone`, then the catalog entry's `postClone`, before the plugin's first start |
 | **Update** | `git pull --ff-only`, then the entry's `postPull`, then a restart of the plugin's backend if it is running (a stopped one picks the pull up when it next starts) |
 | **Run setup again** (Settings → Plugins) | the entry's command for the failed or unfinished step, else `postPull`, else `postClone`, with no `git` step; then a restart of the backend if it is running |
 
@@ -196,7 +196,7 @@ What cc runs on Library **Install** and **Update**:
 - [ ] Content width uses `var(--cc-session-width, <fallback>)` if the page caps its width.
 - [ ] Navigation adds no history entry beyond cc's one: Back from the plugin returns to cc.
 - [ ] A fresh `git clone` plus the Library entry's hook, with no other step, leaves a servable checkout; `git status` is clean afterwards.
-- [ ] In cc, Settings → Plugins → Library → **Install** reports the `postClone` hook ok; **Update** rebuilds, and restarts the backend if it is running (a stopped one picks the pull up when it next starts).
+- [ ] In cc, Settings → Plugins → **Install** reports the `postClone` hook ok; **Update** rebuilds, and restarts the backend if it is running (a stopped one picks the pull up when it next starts).
 - [ ] Outside cc the UI is legible; the only console errors concern the two host URLs: their 404, and, when the plugin sends `X-Content-Type-Options: nosniff`, the browser refusing the 404 response as a script or stylesheet because of its MIME type (whatever the body is). Chromium logs the `/pluginTheme.css` refusal twice.
 
 **Trying an unmerged plugin branch in a scratch cc** (leaves your own cc and its plugins alone). Use clones of both repos, never a working checkout:

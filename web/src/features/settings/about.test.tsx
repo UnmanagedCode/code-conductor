@@ -1,3 +1,4 @@
+import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { mockFetch } from './test/fetchMock';
@@ -10,10 +11,11 @@ vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () =>
 
 import { performRestart } from '@/features/sidebar/restart';
 import { appStore } from '@/state/app';
+import { syncRoute } from '@/state/route';
 import { AboutSection, selfUpdateStore } from './AboutSection';
 import { LogoMark, Wordmark } from '@/components/logo/Logo';
-import { PluginsSection, pluginsStore } from './PluginsSection';
-import { showTab } from './test/pluginsHarness';
+import { PluginsSection } from './PluginsSection';
+import { pluginsStore } from './pluginsStore';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { LibraryEntry, PluginRow, PluginSetup } from './pluginLogic';
 import { settle } from '@/test/settle';
@@ -45,6 +47,8 @@ const buttons = () => within(versionCard()).queryAllByRole('button') as HTMLButt
 beforeEach(() => {
   selfUpdateStore.set(INITIAL);
   pluginsStore.set(PLUGINS0);
+  history.replaceState(null, '', '/');
+  syncRoute();
   library = [];
   rows = [];
   vi.mocked(performRestart).mockClear();
@@ -342,8 +346,7 @@ describe('About: Update plugins', () => {
       [UPDATE('a')]: () => held.response,
     });
     const plugins = render(<TooltipProvider><PluginsSection /></TooltipProvider>);
-    showTab('library');
-    fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Update a' }));
     plugins.unmount();
     render(<AboutSection />);
     await waitFor(() => expect(pluginButtons()).toEqual([['Update plugins (1)', true]]));
@@ -352,17 +355,16 @@ describe('About: Update plugins', () => {
     await waitFor(() => expect(pluginsStore.get().busy).toBe(false));
   });
 
-  // Invariant: a run started from About is the Plugins page's run, so its Library button shows the same progress.
+  // Invariant: a run started from About is the Plugins page's run, so its Update all shows the same progress.
   it('shares the run state with the Plugins page', async () => {
     const s1 = ndjsonStream(); const s2 = ndjsonStream();
     const { view } = await startRun({ a: s1, b: s2 });
     await waitFor(() => expect(pluginButtons()).toEqual([['Updating 1/2…', true]]));
     view.unmount();
     render(<TooltipProvider><PluginsSection /></TooltipProvider>);
-    showTab('library');
-    const libraryButton = await screen.findByTitle(/Update every installed plugin that has a newer version/);
-    expect(libraryButton.textContent).toBe('Updating 1/2…');
-    expect((libraryButton as HTMLButtonElement).disabled).toBe(true);
+    const updateAll = await screen.findByTitle(/Update every installed plugin that has a newer version/);
+    expect(updateAll.textContent).toBe('Updating 1/2…');
+    expect((updateAll as HTMLButtonElement).disabled).toBe(true);
     library = upToDate();
     act(() => { s1.push(OK); s1.end(); });
     act(() => { s2.push(OK); s2.end(); });
@@ -414,8 +416,7 @@ describe('About: Update plugins', () => {
       [UPDATE('a')]: () => held.response,
     });
     render(<TooltipProvider><PluginsSection /></TooltipProvider>);
-    showTab('library');
-    fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Update a' }));
     act(() => held.push({ type: 'chunk', text: 'pulling a\n' }));
     await screen.findByText(/pulling a/);
     expect(screen.getByText('Updating a…')).toBeTruthy();

@@ -35,9 +35,9 @@ export function startServerPage(): () => void {
   ccPageStore.set({ shown: false, name: null });
   setPlaceBackend(frameBackend);
   const offs = [
-    onHostMessage('serverPlace', ({ hash, view, from }) => {
-      const moved = hash !== browserPlace.hash();
-      browserPlace.replace(hash, placeState({ view, from }));
+    onHostMessage('serverPlace', (to) => {
+      const moved = to.hash !== browserPlace.hash();
+      browserPlace.replace(to.hash, placeState(to));
       // An entry that only changed what it remembers is no move: nothing re-selects.
       if (moved) emitPlace('popstate');
       else syncRoute();

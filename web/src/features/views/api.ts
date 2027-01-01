@@ -4,7 +4,7 @@
 import { createStore } from '@/state/createStore';
 import { tabStore } from '@shared/pageScope';
 import { place } from '@shared/place';
-import { openView, replaceHash } from '@/state/route';
+import { openView, replaceHash, replaceView } from '@/state/route';
 import { hostViewsShown, sidebarPage } from '@/state/embed';
 import { postToHost } from '@/app/hostChannel';
 
@@ -57,7 +57,7 @@ export function openCosts() {
 export function openSettings(section?: string) {
   const hash = section ? `#settings/${section}` : '#settings';
   if (handedToHost(hash)) return;
-  if (place.hash().startsWith('#settings')) replaceHash(hash);
+  if (place.hash().startsWith('#settings')) replaceView(hash);
   else openView(hash);
 }
 

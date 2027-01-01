@@ -1,5 +1,5 @@
 // `#open/<kind>/` links (ccLinkIntent): accepted on the same link hosts as a view link, parsed by the fragment grammar,
-// and never a route.
+// and never a route. And what a `#settings/…` hash names.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ccLinkIntent, parseHash, viewLinkHash } from './route';
 
@@ -49,5 +49,16 @@ describe('ccLinkIntent', () => {
   it('#open is never a route', () => {
     for (const href of ['#open/file/?path=/a', 'http://cc.internal/#open/file/?path=/a']) expect(viewLinkHash(href)).toBeNull();
     expect(parseHash('#open/file/?path=/a').view).toBe('session');
+  });
+});
+
+describe('parseHash: settings', () => {
+  it('a section ends at the first slash, and the rest names an item in it, as written', () => {
+    expect(parseHash('#settings/plugins/a/b')).toMatchObject({ view: 'settings', section: 'plugins', settingsPath: 'a/b' });
+    expect(parseHash('#settings/plugins/project/a%2Fb')).toMatchObject({ section: 'plugins', settingsPath: 'project/a%2Fb' });
+  });
+
+  it.each([['#settings/plugins', 'plugins'], ['#settings/plugins/', 'plugins'], ['#settings', null], ['#settings/', null], ['#costs', null]])('%s names no item', (hash, section) => {
+    expect(parseHash(hash)).toMatchObject({ section, settingsPath: null });
   });
 });

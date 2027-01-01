@@ -8,6 +8,7 @@ import { classifyLink, followViewLink } from './viewLinks';
 import { safeUrl } from './markdown/safeUrl';
 import { rehypeBlockWhitespace } from './markdown/rehypeBlockWhitespace';
 import { rehypeInlineEnd } from './markdown/inlineEnd';
+import { rehypeInfoSections } from './markdown/rehypeInfoSections';
 import { CodeBlock } from './markdown/CodeBlock';
 import { listItem } from './markdown/listItem';
 import { parseable } from './markdown/guard';
@@ -21,6 +22,7 @@ const REMARK: Options['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]];
 const REMARK_REHYPE: Options['remarkRehypeOptions'] = { handlers: { listItem } };
 const REHYPE: Options['rehypePlugins'] = [rehypeBlockWhitespace];
 const REHYPE_INLINE_END: Options['rehypePlugins'] = [rehypeBlockWhitespace, rehypeInlineEnd];
+const REHYPE_SECTIONS: Options['rehypePlugins'] = [rehypeBlockWhitespace, rehypeInfoSections];
 
 function SpeakSlot() {
   return <span data-speak-slot="">{React.useContext(MarkdownInlineEnd)}</span>;
@@ -62,20 +64,22 @@ function RawSource({ text }: { text: string }) {
  * rules in index.css. Links to cc (`http://cc.internal/#…`, cc's own page) follow the app's policy (viewLinks.ts): a cc
  * view or an `#open/` link opens in the same tab, any other renders as literal text. `inlineEnd` adds a slot at the
  * inline end of the last line of prose holding the nearest MarkdownInlineEnd value. `imageSrc`, memoised by the caller,
- * decides every image instead of the allow-list; a refused image shows its source text either way. Never throws: a failed render shows
+ * decides every image instead of the allow-list; a refused image shows its source text either way. `sections` groups the
+ * document by heading for a wide page (markdown/rehypeInfoSections.ts); not together with `inlineEnd`. Never throws: a failed render shows
  * the raw source, as does a document past MAX_SIZE or MAX_NESTING (markdown/guard.ts), which is never parsed.
  */
 export const Markdown = React.memo(function Markdown({
-  text, className, inlineEnd = false, imageSrc,
-}: { text: string; className?: string; inlineEnd?: boolean; imageSrc?: ImageSrc }) {
+  text, className, inlineEnd = false, imageSrc, sections = false,
+}: { text: string; className?: string; inlineEnd?: boolean; imageSrc?: ImageSrc; sections?: boolean }) {
   const overrides = React.useMemo(() => components(text), [text]);
   const refused = React.useMemo(() => !parseable(text), [text]);
   const urlTransform = imageSrc ? (url: string, key: string) => (key === 'src' ? imageSrc(url) : safeUrl(url, key)) : safeUrl;
+  const rehype = sections ? REHYPE_SECTIONS : inlineEnd ? REHYPE_INLINE_END : REHYPE;
   return (
     <div className={cn('md', className)} onClick={followViewLink}>
       {refused ? <RawSource text={text} /> : (
         <ErrorBoundary resetKey={text} fallback={() => <RawSource text={text} />}>
-          <ReactMarkdown remarkPlugins={REMARK} remarkRehypeOptions={REMARK_REHYPE} rehypePlugins={inlineEnd ? REHYPE_INLINE_END : REHYPE} urlTransform={urlTransform} components={overrides}>
+          <ReactMarkdown remarkPlugins={REMARK} remarkRehypeOptions={REMARK_REHYPE} rehypePlugins={rehype} urlTransform={urlTransform} components={overrides}>
             {text}
           </ReactMarkdown>
         </ErrorBoundary>

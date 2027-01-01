@@ -8,7 +8,7 @@ import { claudePluginPaths, type PluginManifest, type ManifestSource } from './m
 export const TOOLS_PENDING_WARNING = 'Start this plugin once to load its tools';
 
 // The PluginRow view-model: the projection GET /api/plugins serializes verbatim
-// and web/src/features/settings/PluginsSection.tsx + the app switcher
+// and Settings → Plugins (web/src/features/settings/) + the app switcher
 // (web/src/features/views/plugins.ts) read field by field.
 //
 // A pure projection — it writes nothing, and every input is passed in by the

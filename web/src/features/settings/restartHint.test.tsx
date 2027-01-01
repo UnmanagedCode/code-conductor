@@ -9,7 +9,7 @@ vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () =>
 
 import { performRestart } from '@/features/sidebar/restart';
 import { AboutSection, selfUpdateStore } from './AboutSection';
-import { pluginsStore } from './PluginsSection';
+import { pluginsStore } from './pluginsStore';
 import { settle } from '@/test/settle';
 import type { ServerRestartState } from '@shared/wireRows';
 

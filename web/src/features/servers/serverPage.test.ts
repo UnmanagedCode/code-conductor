@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setFocus } from '@shared/focus';
 import { onPlace, place } from '@shared/place';
 import { writeSessionAnchor } from '@shared/anchor';
+import { parseServerPageMessage, placeState } from '@shared/serverMessages';
 import { closeView, openView, routeStore } from '@/state/route';
 import { ccPageStore, isPageShown } from '@/state/ccPage';
 import { uiStore } from '@/app/ui';
@@ -71,6 +72,25 @@ describe('its place', () => {
     closeView('s1');
     expect(host.of('serverBack')).toEqual([]);
     expect(location.hash).toBe('#session=s1');
+  });
+
+  it('an entry on top of a list stays one through the host: reported, and written back when the host returns to it', () => {
+    const state = { ccView: 1, ccList: 1 } as const;
+    place.push('#settings/plugins/library/a', state);
+    const [moved] = host.of('serverMoved');
+    const read = parseServerPageMessage(moved);
+    expect(read?.type === 'serverMoved' && placeState(read)).toEqual(state);
+
+    history.replaceState(null, '', '/?view=server');
+    host.deliver({ ...moved, type: 'serverPlace' });
+    expect([location.hash, history.state]).toEqual(['#settings/plugins/library/a', state]);
+  });
+
+  it('a place without `list`, as a cc of another version sends it, is one that is not on top of a list', () => {
+    host.deliver({ cc: 1, type: 'serverPlace', hash: '#costs', view: true, from: null });
+    expect([location.hash, history.state]).toEqual(['#costs', { ccView: 1 }]);
+    host.deliver({ cc: 1, type: 'serverPlace', hash: '#commits', view: true, from: null, list: 'yes' });
+    expect(location.hash, 'a malformed one is no message').toBe('#costs');
   });
 
   it('serverReady carries where the page opened', () => {

@@ -479,6 +479,57 @@ describe('imageSrc', () => {
   });
 });
 
+describe('sections', () => {
+  const IMG = '![shot](https://example.com/a.png)';
+  function sections(text: string) {
+    const { container } = render(<><Markdown text={text} sections /><Markdown text={text} /></>);
+    const [laid, plain] = container.querySelectorAll<HTMLElement>('.md');
+    // Invariant: laying out drops nothing.
+    expect(laid.textContent).toBe(plain.textContent);
+    expect(laid.querySelectorAll('img').length).toBe(plain.querySelectorAll('img').length);
+    return [...laid.querySelectorAll<HTMLElement>('[data-info-section]')];
+  }
+  const kinds = (els: HTMLElement[]) => els.map((e) => e.dataset.infoSection);
+  /** The text of each column of a split section: the prose, then the picture's. */
+  const columns = (el: HTMLElement) => [...el.children].map((c) => ({ text: c.textContent, images: c.querySelectorAll('img').length }));
+
+  // Pins: a section with one image on its own is split; text on either side of the image goes in the text column, in its order.
+  it('one image on its own: the text in one column, the image in the other', () => {
+    const els = sections(`Intro.\n\n${IMG}\n\n## Board\n\nBefore.\n\n${IMG}\n\nAfter.`);
+    expect(kinds(els)).toEqual(['split', 'split']);
+    const [first, second] = els;
+    expect(columns(first)).toEqual([{ text: 'Intro.', images: 0 }, { text: '', images: 1 }]);
+    expect(columns(second)).toEqual([{ text: 'BoardBefore.After.', images: 0 }, { text: '', images: 1 }]);
+  });
+
+  // Pins: sections with no image are plain, and only neighbours share a grid.
+  it('no image: consecutive sections share a grid, across an image they do not', () => {
+    const els = sections(`# Top\n\na\n\n## One\n\nb\n\n## Shot\n\n${IMG}\n\n## Two\n\nc\n\n## Three\n\nd`);
+    expect(kinds(els)).toEqual(['plain', 'plain', 'split', 'plain', 'plain']);
+    const grids = [0, 1, 3, 4].map((i) => els[i].parentElement);
+    expect(grids[0]).toBe(grids[1]);
+    expect(grids[2]).toBe(grids[3]);
+    expect(grids[0]).not.toBe(grids[2]);
+  });
+
+  // Pins: two images, an image inside a sentence and an image with nothing beside it keep the author's order.
+  it('anything else is stacked, in the order written', () => {
+    const two = sections(`## Two\n\na\n\n${IMG}\n\nb\n\n${IMG}\n\nc`);
+    expect(kinds(two)).toEqual(['stacked']);
+    expect([...two[0].children].map((c) => (c.querySelector('img') ? 'image' : c.textContent))).toEqual(['Two', 'a', 'image', 'b', 'image', 'c']);
+    expect(kinds(sections(`## Inline\n\nsee ${IMG} here`))).toEqual(['stacked']);
+    expect(kinds(sections(IMG))).toEqual(['stacked']);
+  });
+
+  // Pins: a page with no heading is one section; only a top-level h1 or h2 starts one, never a line in a fence or a heading in a quote.
+  it('only a top-level h1 or h2 starts a section', () => {
+    expect(kinds(sections('just text\n\nmore text'))).toEqual(['plain']);
+    const fenced = sections('## Install\n\n```sh\n# a comment\n## another\n```\n\n### Detail\n\n> ## quoted\n\nend');
+    expect(kinds(fenced)).toEqual(['plain']);
+    expect(fenced[0].querySelector('pre')?.textContent).toContain('# a comment');
+  });
+});
+
 describe('attribute surface', () => {
   // One fixture exercising every element kind the renderer emits for the common subset.
   const FIXTURE = [

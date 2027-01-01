@@ -15,7 +15,9 @@ import { renameWithRetry } from '../systems/localSystem.ts';
 import { pullPastGeneratedConventions } from '../conventionsCheckout.ts';
 import { getPluginLibrarySettings } from '../appSettings.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
+import type { PluginIconName } from '../../shared/pluginIcons.ts';
 import { createInfoPages, type InfoImage, type InfoPage, type InfoPages, type InfoSource } from './infoPage.ts';
+import { isPluginIcon, normalizeCategory } from './manifest.ts';
 import type { SetupHook, SetupRecord } from './store.ts';
 
 // Plugin Library — a catalog of installable plugins (git repo URLs) offered
@@ -42,9 +44,9 @@ const CLONE_TIMEOUT_MS = 120_000;
 const POST_HOOK_TIMEOUT_MS = 300_000; // longer than clone — installs pull deps (npm, browser binaries, ...)
 const REF_CHECK_TIMEOUT_MS = 10_000;
 
-// `description`/`postClone`/`postPull`/`infoBranch` are optional (a drop-in
-// manifest may omit them). `infoBranch` names the branch of `repo` that holds
-// the entry's info page (./infoPage.ts).
+// Every field but `id`/`name`/`repo` is optional in a drop-in manifest.
+// `infoBranch` names the branch of `repo` that holds the entry's info page
+// (./infoPage.ts). An installed plugin's own category and icon win over these.
 interface LibraryEntry {
   id: string;
   name: string;
@@ -53,14 +55,16 @@ interface LibraryEntry {
   postClone?: string;
   postPull?: string;
   infoBranch?: string;
+  category?: string;
+  icon?: PluginIconName;
 }
 
 // An entry plus the catalog file it was read from — its `dir` is what a
 // catalog: repo resolves against. `null` for a built-in. Internal: list()
 // strips it from the wire row.
 type CatalogEntry = LibraryEntry & { source: { dir: string; file: string } | null };
-// As a layer gave it: `infoBranch` is not checked yet.
-type RawCatalogEntry = Omit<CatalogEntry, 'infoBranch'> & { infoBranch?: unknown };
+// As a layer gave it: these fields are not checked yet.
+type RawCatalogEntry = Omit<CatalogEntry, 'infoBranch' | 'category' | 'icon'> & { infoBranch?: unknown; category?: unknown; icon?: unknown };
 
 // `file` is null when a whole configured directory could not be read.
 export interface LibrarySkip {
@@ -75,6 +79,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Share',
     description: 'Share chosen projects read-only with other people, over your local network or the internet, and pull theirs.',
     repo: 'https://github.com/UnmanagedCode/code-share',
+    category: 'Project',
+    icon: 'share-2',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -83,6 +89,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Playwright',
     description: 'Lets agents check a web app in a real browser, with screenshots.',
     repo: 'https://github.com/UnmanagedCode/code-playwright',
+    category: 'Runtime & systems',
     postClone: 'bash install.sh',
     postPull: 'bash install.sh',
   },
@@ -91,6 +98,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Hub',
     description: 'Launch, monitor, stop, and share the other webapps in your workspace — from your phone.',
     repo: 'https://github.com/UnmanagedCode/code-hub',
+    category: 'Runtime & systems',
+    icon: 'rocket',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -99,6 +108,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Karpathy Wiki',
     description: 'Gives each project and your conductors a wiki where agents record lasting knowledge, with a page to read them.',
     repo: 'https://github.com/UnmanagedCode/code-karpathy-wiki',
+    category: 'Review & knowledge',
+    icon: 'book-open',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -108,6 +119,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Kanban',
     description: 'A private task board for your conductor. Workers can add cards and notes.',
     repo: 'https://github.com/UnmanagedCode/code-kanban',
+    category: 'Plan & track',
+    icon: 'square-kanban',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -117,18 +130,22 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Dialectic',
     description: 'Tests an idea or decision by having two agents argue for and against it, then combining the result.',
     repo: 'https://github.com/UnmanagedCode/code-dialectic',
+    category: 'Agents & messages',
   },
   {
     id: 'code-mutant',
     name: 'Code Mutant',
     description: 'Checks during review that your tests catch bugs: an agent breaks the code on purpose and reports what the tests miss.',
     repo: 'https://github.com/UnmanagedCode/code-mutant',
+    category: 'Review & knowledge',
   },
   {
     id: 'code-system',
     name: 'Code System',
     description: 'Work on projects in Docker containers or on SSH hosts, with nothing to install there.',
     repo: 'https://github.com/UnmanagedCode/code-system',
+    category: 'Runtime & systems',
+    icon: 'server',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -138,6 +155,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Playbook',
     description: 'View the playbooks conductors run under, and author your own in a structured form editor.',
     repo: 'https://github.com/UnmanagedCode/code-playbook',
+    category: 'Agents & messages',
+    icon: 'workflow',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -146,6 +165,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Live',
     description: 'Talk to your conductors by voice, through Google\'s Gemini Live.',
     repo: 'https://github.com/UnmanagedCode/code-live',
+    category: 'Agents & messages',
+    icon: 'audio-lines',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -155,6 +176,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Review',
     description: 'Review changes piece by piece together with agents, and discuss them in threads.',
     repo: 'https://github.com/UnmanagedCode/code-review',
+    category: 'Review & knowledge',
+    icon: 'file-diff',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -164,6 +187,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Git',
     description: 'A full git client for your projects, on this machine or on other systems.',
     repo: 'https://github.com/UnmanagedCode/code-git',
+    category: 'Project',
+    icon: 'git-branch',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -173,6 +198,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Terminal',
     description: 'In-browser terminals grouped by project, on the System each project lives on — this machine or a remote one.',
     repo: 'https://github.com/UnmanagedCode/code-terminal',
+    category: 'Project',
+    icon: 'square-terminal',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -181,6 +208,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Browser',
     description: 'A browser that agents drive while you watch, and that you can take control of.',
     repo: 'https://github.com/UnmanagedCode/code-browser',
+    category: 'Runtime & systems',
+    icon: 'globe',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -190,6 +219,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Artifact',
     description: 'Lets agents publish documents, sites, files and small apps that you open from a link in cc. A published version never changes.',
     repo: 'https://github.com/UnmanagedCode/code-artifact',
+    category: 'Review & knowledge',
+    icon: 'cloud-upload',
     infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -199,12 +230,16 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Gantt',
     description: 'Shows conductor sessions as a Gantt chart: one bar per session, grouped by project, conductor, section lead and worker, with the links between them.',
     repo: 'https://github.com/UnmanagedCode/code-gantt',
+    category: 'Plan & track',
+    icon: 'chart-gantt',
   },
   {
     id: 'code-skill',
     name: 'Code Skill',
     description: 'See which skills your sessions get, what each one costs and which are really used, and write your own.',
     repo: 'https://github.com/UnmanagedCode/code-skill',
+    category: 'Agents & messages',
+    icon: 'wand-sparkles',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -213,12 +248,15 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Library',
     description: 'Lets agents save the scripts they write, so later sessions can run them again.',
     repo: 'https://github.com/UnmanagedCode/code-library',
+    category: 'Agents & messages',
   },
   {
     id: 'code-hindsight',
     name: 'Code Hindsight',
     description: 'Gives your sessions a long-term memory, using the Hindsight server in Docker on the machine cc runs on.',
     repo: 'https://github.com/UnmanagedCode/code-hindsight',
+    category: 'Agents & messages',
+    icon: 'brain',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -227,6 +265,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Inbox',
     description: 'Lets your conductors and agents exchange messages with other cc installs. Messages are signed, so you know who sent them.',
     repo: 'https://github.com/UnmanagedCode/code-inbox',
+    category: 'Agents & messages',
+    icon: 'message-square-code',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -235,6 +275,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Editor',
     description: 'Browse, search and edit the files of any project or worktree, on desktop or phone.',
     repo: 'https://github.com/UnmanagedCode/code-editor',
+    category: 'Project',
+    icon: 'code-xml',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -243,12 +285,16 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code GNS3',
     description: 'Virtual network labs in GNS3 that agents build and use: machines, switches and the links between them.',
     repo: 'https://github.com/UnmanagedCode/code-gns3',
+    category: 'Runtime & systems',
+    icon: 'network',
   },
   {
     id: 'code-protocol',
     name: 'Code Protocol',
     description: 'Define the steps a job must follow. Workers hand in proof for each step and the conductor reviews it.',
     repo: 'https://github.com/UnmanagedCode/code-protocol',
+    category: 'Plan & track',
+    icon: 'clipboard-check',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -257,18 +303,23 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code VS Code',
     description: 'Opens cc conductor sessions in VS Code editor tabs, with the editor selection sent to the session as context.',
     repo: 'https://github.com/UnmanagedCode/code-vscode',
+    category: 'Project',
   },
   {
     id: 'code-focus',
     name: 'Code Focus',
     description: 'Cards for what you are working on, each with a description, to-dos and its sessions.',
     repo: 'https://github.com/UnmanagedCode/code-focus',
+    category: 'Plan & track',
+    icon: 'target',
   },
   {
     id: 'code-atlas',
     name: 'Code Atlas',
     description: 'Maps and diagrams of your code that agents draw and keep up to date.',
     repo: 'https://github.com/UnmanagedCode/code-atlas',
+    category: 'Review & knowledge',
+    icon: 'map',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -277,6 +328,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Together',
     description: 'Pair-programming with an agent on a small change: shape a spec in chat, review the worker\'s proposals in rounds, and land the result.',
     repo: 'https://github.com/UnmanagedCode/code-together',
+    category: 'Review & knowledge',
+    icon: 'message-square-code',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -285,6 +338,8 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
     name: 'Code Surface',
     description: 'Full-screen pages where you answer, comment and approve, instead of in a conductor\'s chat. Useful ones are saved for the next job.',
     repo: 'https://github.com/UnmanagedCode/code-surface',
+    category: 'Plan & track',
+    icon: 'wand-sparkles',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -385,12 +440,26 @@ async function readLibraryEntries(platform: Platform): Promise<{ entries: Catalo
   }
   const notices: string[] = [];
   const entries: CatalogEntry[] = [];
-  for (const { infoBranch, ...entry } of byId.values()) {
-    if (infoBranch === undefined) { entries.push(entry); continue; }
-    if (typeof infoBranch === 'string' && await isBranchName(infoBranch, platform)) { entries.push({ ...entry, infoBranch }); continue; }
+  for (const { infoBranch, category: rawCategory, icon, ...raw } of byId.values()) {
+    const entry: CatalogEntry = raw;
+    const drop = (field: string, value: unknown, why: string) => {
+      const where = raw.source ? path.join(raw.source.dir, raw.source.file) : raw.id;
+      notices.push(`${where}: ${field} ${JSON.stringify(value)} ${why}`);
+    };
+    if (infoBranch !== undefined) {
+      if (typeof infoBranch === 'string' && await isBranchName(infoBranch, platform)) entry.infoBranch = infoBranch;
+      else drop('infoBranch', infoBranch, 'is not a valid branch name, so the entry has no info page');
+    }
+    if (rawCategory !== undefined) {
+      const category = normalizeCategory(rawCategory);
+      if (category !== undefined) entry.category = category;
+      else drop('category', rawCategory, 'is not a non-empty string, so the entry has no category');
+    }
+    if (icon !== undefined) {
+      if (isPluginIcon(icon)) entry.icon = icon;
+      else drop('icon', icon, 'is not a built-in icon of this cc, so the generic plug is shown');
+    }
     entries.push(entry);
-    const where = entry.source ? path.join(entry.source.dir, entry.source.file) : entry.id;
-    notices.push(`${where}: infoBranch ${JSON.stringify(infoBranch)} is not a valid branch name, so the entry has no info page`);
   }
   return { entries, skipped, notices };
 }
@@ -437,7 +506,7 @@ async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreada
       continue;
     }
     const rec = (entry && typeof entry === 'object' && !Array.isArray(entry))
-      ? entry as { id?: unknown; name?: unknown; description?: unknown; repo?: unknown; postClone?: unknown; postPull?: unknown; infoBranch?: unknown }
+      ? entry as { id?: unknown; name?: unknown; description?: unknown; repo?: unknown; postClone?: unknown; postPull?: unknown; infoBranch?: unknown; category?: unknown; icon?: unknown }
       : null;
     if (!rec || typeof rec.id !== 'string' || !rec.id
       || typeof rec.name !== 'string' || !rec.name
@@ -453,6 +522,8 @@ async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreada
       ...(typeof rec.postClone === 'string' ? { postClone: rec.postClone } : {}),
       ...(typeof rec.postPull === 'string' ? { postPull: rec.postPull } : {}),
       infoBranch: rec.infoBranch,
+      category: rec.category,
+      icon: rec.icon,
       source: { dir, file: name },
     });
   }

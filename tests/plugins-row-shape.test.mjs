@@ -7,7 +7,7 @@ import { makePluginRoot, readFixtureManifest, stopHosts } from './plugin-helpers
 
 // Characterization pin for the PluginRow view-model — the projection
 // describeRow() builds, serialized verbatim by GET /api/plugins and consumed
-// field-by-field by web/src/features/settings/PluginsSection.tsx and the app
+// field-by-field by Settings → Plugins (web/src/features/settings/) and the app
 // switcher (web/src/features/views/plugins.ts + AppSwitcher.tsx).
 //
 // Five of these fields (name, version, frontendPath, startedAt, crashTail) have
@@ -63,7 +63,7 @@ test('a discovered (never-enabled) row carries the full PluginRow field set', as
     assert.ok(row, 'the fixture plugin is discovered');
     assert.equal(row.state, 'discovered');
     assert.deepEqual(Object.keys(row).sort(), ROW_FIELDS,
-      'the PluginRow projection changed — web/src/features/settings/PluginsSection.tsx and web/src/features/views/plugins.ts read these by name');
+      'the PluginRow projection changed — web/src/features/settings/pluginLogic.ts and web/src/features/views/plugins.ts read these by name');
   } finally {
     await host.stopAll();
     await env.restore();

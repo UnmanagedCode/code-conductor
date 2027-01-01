@@ -575,7 +575,7 @@ describe('Conventions → plugin changes', () => {
     });
     const loads = (scope: Scope) => rc.filter((c) => c.method === 'GET' && c.url === `/api/settings/conventions/${scope}`).length;
     openAt('#settings/plugins');
-    fireEvent.click(await screen.findByRole('button', { name: 'Enable' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable Demo' }));
     await waitFor(() => expect(rc.some((c) => c.method === 'POST' && c.url === '/api/plugins/demo/enable')).toBe(true));
     await switchTo('conventions');
     await screen.findByTestId('conventions-workspace');
@@ -762,7 +762,7 @@ describe('Conventions → drafts', () => {
 
     await switchTo('plugins');
     const v = pluginsChangedSignal.version();
-    fireEvent.click(await screen.findByRole('button', { name: 'Enable' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable Demo' }));
     await waitFor(() => expect(pluginsChangedSignal.version()).toBe(v + 1));
     expect(screen.queryByTestId('conventions-workspace')).toBeNull();
 

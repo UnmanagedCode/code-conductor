@@ -57,7 +57,7 @@ The rest of the client does not know this feature. `web/src/serversGuard.test.ts
 - **Every read of the hash and every history write in the client goes through `place`.** `web/src/placeGuard.test.ts` fails on any other use of `location.hash` or `history`; the plugin bridge, which runs in the plugin's own frame, is exempt. Listen with `onPlace`, not to the window's `popstate` / `hashchange`: no guard catches that.
 - **Only the host page writes the browser's history.** Frames share the browser's one joint history with the page around them, so an entry pushed inside a frame would be a second, unowned step of Back.
 - A server page replaces its own URL and reports the move (`serverMoved`); the host pushes or replaces `#server/<id>/…` when that server is the one shown, and only holds the place when it is not.
-- A history entry's state belongs to the cc the entry shows.
+- A history entry's state belongs to the cc the entry shows. It crosses to a framed page and back in the place fields (`placeFields` / `placeState`, `shared/serverMessages.ts`), so a new `PlaceState` field needs adding there and to `samePlaceState`, or it is lost in a frame.
 - `onPlace` keeps `popstate` and `hashchange` apart, as the browser does. A write through `place` fires neither.
 - Main returning to the place it was left at hears no event: its listeners would select again, and drop an ended session that no list carries.
 - A native hash change inside a server page (an anchor's own navigation) is not reported. Navigate through `place`.

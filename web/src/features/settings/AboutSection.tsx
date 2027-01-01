@@ -7,7 +7,7 @@ import { createStore, useStore } from '@/state/createStore';
 import { SettingsCard, Status, LogBox, type StatusLine } from './ui';
 import { ClaudeUpdateCard } from './ClaudeUpdateCard';
 import { ApiError } from '@shared/http';
-import { loadPlugins, pluginsStore, useUpdateAllPlugins } from './PluginsSection';
+import { loadPlugins, pluginsStore, useUpdateAllPlugins } from './pluginsStore';
 import { setupFailed } from './pluginLogic';
 import { openSettings } from '@/features/views/api';
 import { json, errText, streamAction, capLog } from './api';
@@ -42,7 +42,7 @@ export function AboutSection() {
   const showPlugins = plugins.updatable > 0 || plugins.progress !== null;
   const incompleteSetups = useStore(pluginsStore, (s) => (s.rows || []).filter(setupFailed).length);
 
-  React.useEffect(() => { void loadPlugins(false); }, []);
+  React.useEffect(() => { void loadPlugins(); }, []);
 
   React.useEffect(() => {
     if (selfUpdateStore.get().updating) return;

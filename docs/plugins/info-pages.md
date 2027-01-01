@@ -1,8 +1,8 @@
 # Plugin system: info pages in the Plugin Library
 
-A Library entry can have an **info page**: Markdown with images, shown by the entry's **Details** button under Library, before anyone installs the plugin, and under Installed afterwards. The page belongs to the plugin. It lives on a branch of the plugin's repo, apart from its code, and the catalog entry names that branch. cc fetches that branch only, checks nothing out and installs nothing.
+A Library entry can have an **info page**: Markdown with images, shown in the plugin's details in Settings → Plugins, before anyone installs the plugin and afterwards. The page belongs to the plugin. It lives on a branch of the plugin's repo, apart from its code, and the catalog entry names that branch. cc fetches that branch only, checks nothing out and installs nothing.
 
-Server: `src/plugins/infoPage.ts` (fetch, cache, limits), `src/plugins/library.ts` (`info`, `infoImage`). Client: `web/src/features/settings/PluginDetails.tsx`.
+Server: `src/plugins/infoPage.ts` (fetch, cache, limits), `src/plugins/library.ts` (`info`, `infoImage`). Client: `web/src/features/settings/PluginInfo.tsx`.
 
 ## The catalog field
 
@@ -10,9 +10,9 @@ Server: `src/plugins/infoPage.ts` (fetch, cache, limits), `src/plugins/library.t
 { "id": "my-plugin", "name": "My Plugin", "repo": "https://github.com/org/my-plugin", "infoBranch": "info" }
 ```
 
-- `infoBranch` is optional and has no default. Without it, Details says "No info page yet" and nothing is fetched.
+- `infoBranch` is optional and has no default. Without it, the details say "No info page yet" and nothing is fetched.
 - It works with every form of [`repo`](rest.md#local--offline-catalogs), installed or not. The page always comes from the entry's own `repo`, never from the installed checkout or its `conductor.plugin.json`.
-- A value that `git check-ref-format refs/heads/<value>` refuses, or that is not a string, is dropped: the entry stays installable, and `GET /api/plugins/library` reports it in `notices`, which the Library status line shows.
+- A value that `git check-ref-format refs/heads/<value>` refuses, or that is not a string, is dropped: the entry stays installable, and `GET /api/plugins/library` reports it in `notices`, which Settings → Plugins shows under its list line.
 
 ## The branch
 
@@ -43,10 +43,24 @@ git push -u origin info
 ```
 
 - **Theme pairs.** Name two versions of an image `<name>.light.<ext>` and `<name>.dark.<ext>` and link either one: the page shows the version for the current theme, and swaps it when the theme changes. With only one of the two, that one shows in both themes.
-- **Images** are the types in `IMAGE_TYPES` (`src/plugins/infoPage.ts`): PNG, JPEG, GIF and WebP. The page limits their height on all but phone-width windows, so a phone screenshot is seen whole. Link them as `images/<file>`; subdirectories of `images/` are not served. Any other image, one on another site included, shows as its Markdown source.
+- **Images** are the types in `IMAGE_TYPES` (`src/plugins/infoPage.ts`): PNG, JPEG, GIF and WebP. Except in a phone-width pane, the page limits their height to part of the pane's, so a phone screenshot is seen whole. Link them as `images/<file>`; subdirectories of `images/` are not served. Any other image, one on another site included, shows as its Markdown source.
 - **No Git LFS.** cc reads the pointer file, not the image.
 - **Write links in full** (`https://…`, or `mailto:`). A relative link without a leading `/` shows as its Markdown source. A link that starts with `/` or `#` is cc's own, never a file in the repo or a heading on the page: `/…` opens that path on the cc server, and `#…` opens a cc view, or shows as its source when it names none.
 - **Raw HTML** shows as text, as in all Markdown in cc.
+
+## How a page is laid out
+
+A section starts at each `#` or `##` heading outside quotes, lists and code; what comes before the first heading is a section of its own. With room, a section is laid out by what it holds (`web/src/components/markdown/rehypeInfoSections.ts`):
+
+| The section holds | On a wide page |
+|---|---|
+| one image in a paragraph of its own, and anything else | the text, the part after the image included, beside the image |
+| no image | two columns with the plain sections next to it |
+| anything else: several images, an image inside a sentence, only an image | one column, in the order you wrote it |
+
+A narrow page is one column throughout. Sections keep their order and nothing is left out, so any page works; heading, a short text and one screenshot per section gives the best result.
+
+## Limits
 
 | Limit | Constant in `src/plugins/infoPage.ts` |
 |---|---|
@@ -68,7 +82,7 @@ A remote repo is fetched with `--depth=1`. A local one is not: git ignores a dep
 
 ## When a page cannot be shown
 
-The dialog shows the message; the plugin can still be installed from it.
+The details show the message in the page's place; the plugin can still be installed from them.
 
 | Status and code | Meaning |
 |---|---|
