@@ -69,6 +69,11 @@ export async function startFakeOtherCc({ port = 0 } = {}) {
     } else if (route === '/stream') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       req.pipe(res);
+    } else if (route === '/endless') {
+      const block = Buffer.alloc(64 * 1024);
+      const more = () => { while (!res.destroyed && res.write(block)) { /* until it is full */ } };
+      res.on('drain', more);
+      more();
     } else if (route === '/answer') {
       // Each ?h=name:value is a response header, repeatable; ?status sets the status.
       const headers = {};

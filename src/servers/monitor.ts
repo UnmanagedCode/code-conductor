@@ -189,7 +189,7 @@ export function createServerMonitor({ timing = SERVER_TIMING, log = console, che
       for (const w of [...watches.values()]) end(w);
     },
     row({ id, name, letters, color, url, login }) {
-      return { id, name, letters, color, url, hasLogin: login !== null, status: { ...(watches.get(id)?.status ?? (url === null ? NOT_CONNECTED : UNCHECKED)) } };
+      return { id, name, letters, color, url, hasLogin: login !== null, status: { ...(watches.get(id)?.status ?? UNCHECKED) } };
     },
     async admit(id) {
       for (;;) {

@@ -134,6 +134,19 @@ test('a new key and a removal end the link at once; that cc is then told its key
   await refused(403, 'LINK_KEY_REFUSED');
 });
 
+test('a new key and a removal each end a download that runs over the link', async () => {
+  for (const change of [() => renewServerKey(id), () => removeServer(id)]) {
+    await linked();
+    const res = await fetch(`${portal.baseUrl}/servers/${id}/endless`);
+    const reader = res.body.getReader();
+    assert.ok((await reader.read()).value.length > 0);
+    const cut = assert.rejects(async () => { while (!(await reader.read()).done) { /* more */ } }, 'cut, not ended as if complete');
+    const next = await change();
+    await cut;
+    if (next) key = next;
+  }
+});
+
 test('a headless-family portal and one that stops take no links', async () => {
   const headless = await bootServer({ home: portal.tmpHome, keepHome: true, focus: { sessionId: null }, serverTiming: TIMING });
   try { await refused(503, 'LINK_OFF', {}, headless.baseUrl); } finally { await headless.close(); }

@@ -228,7 +228,10 @@ test('a headless-family server lists its servers without checking them', async (
     // A check would have been opened before this request.
     await fetch(`${fake.url}/echo`);
     assert.deepEqual(fake.requests.map(q => q.url), ['/api/health', '/echo'], 'only the probe of the save');
-    await removeServer(r.body.server.id);
+    await api(headless.baseUrl, 'POST', '/api/servers', look({ dialsIn: true }));
+    const { servers } = (await api(headless.baseUrl, 'GET', '/api/servers')).body;
+    assert.deepEqual(servers.map(s => [s.name, s.status]), ['Studio', 'Laptop'].map(name => [name, { state: 'checking', waiting: null, detail: null }]));
+    for (const s of servers) await removeServer(s.id);
   } finally {
     await headless.close();
     portal.serverMonitor.start();
