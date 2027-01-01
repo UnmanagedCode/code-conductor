@@ -48,6 +48,20 @@ git push -u origin info
 - **Write links in full** (`https://…`, or `mailto:`). A relative link without a leading `/` shows as its Markdown source. A link that starts with `/` or `#` is cc's own, never a file in the repo or a heading on the page: `/…` opens that path on the cc server, and `#…` opens a cc view, or shows as its source when it names none.
 - **Raw HTML** shows as text, as in all Markdown in cc.
 
+## How a page is laid out
+
+A section starts at each `#` or `##` heading outside quotes, lists and code; what comes before the first heading is a section of its own. With room, a section is laid out by what it holds (`web/src/components/markdown/rehypeInfoSections.ts`):
+
+| The section holds | On a wide page |
+|---|---|
+| one image in a paragraph of its own, and anything else | the text, the part after the image included, beside the image |
+| no image | two columns with the plain sections next to it |
+| anything else: several images, an image inside a sentence, only an image | one column, in the order you wrote it |
+
+A narrow page is one column throughout. Sections keep their order and nothing is left out, so any page works; heading, a short text and one screenshot per section gives the best result.
+
+## Limits
+
 | Limit | Constant in `src/plugins/infoPage.ts` |
 |---|---|
 | all files on the branch together, 5 MiB | `MAX_BRANCH_BYTES` |

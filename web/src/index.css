@@ -114,6 +114,19 @@
   .md .task-list-item input { @apply mr-1.5 -ml-5 align-middle; }
   .md del { @apply text-muted-foreground; }
   .md a { @apply text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary; }
+  /* An info page by section (markdown/rehypeInfoSections.ts); `info` is the container PluginInfo makes around it. */
+  .md :is([data-info-section], [data-info-section='split'] > div) > :first-child { margin-top: 0; }
+  .md :is([data-info-section], [data-info-section='split'] > div) > :last-child { margin-bottom: 0; }
+  .md:has(> [data-info-section], > [data-info-grid]) { @apply grid grid-cols-1 gap-10; }
+  .md [data-info-section] { @apply min-w-0; }
+  .md [data-info-section='stacked'] > :not(:has(img)) { max-width: 70ch; }
+  .md [data-info-section='split'] { @apply grid grid-cols-1 gap-4; }
+  .md [data-info-grid] { @apply grid grid-cols-1 gap-8; }
+  .md [data-info-grid] > :only-child { max-width: 70ch; }
+  @container info (min-width: 48rem) {
+    .md [data-info-section='split'] { grid-template-columns: minmax(14rem, 2fr) minmax(0, 5fr); column-gap: 2rem; }
+    .md [data-info-grid]:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2.5rem; }
+  }
   .md blockquote { @apply my-3 border-l-2 border-primary/40 pl-3 text-muted-foreground italic; }
   .md hr { @apply my-4 border-border; }
   .md strong { @apply font-semibold; }

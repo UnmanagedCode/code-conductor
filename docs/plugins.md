@@ -9,6 +9,8 @@ Building a plugin's UI (the host contract, security advisories, an optional refe
 
 - [The catalog field](plugins/info-pages.md#the-catalog-field)
 - [The branch](plugins/info-pages.md#the-branch)
+- [How a page is laid out](plugins/info-pages.md#how-a-page-is-laid-out)
+- [Limits](plugins/info-pages.md#limits)
 - [When changes appear](plugins/info-pages.md#when-changes-appear)
 - [When a page cannot be shown](plugins/info-pages.md#when-a-page-cannot-be-shown)
 - [Offline catalogs](plugins/info-pages.md#offline-catalogs)
