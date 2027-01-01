@@ -95,7 +95,11 @@ Whoever answers at the address is sent the key and gets full control of the dial
 
 - **The key admits a server to the portal's origin.** Whoever has it can appear as that server, whose pages can drive the portal and every other server ([servers.md](servers.md#limits-and-exposures)). It is 256 random bits; the portal stores its SHA-256 hash and shows the key once.
 - The dialling cc gives the portal full control, as a server with an address does to whoever reaches it.
-- The receive window follows the line between `LINK_WINDOW_MIN` and `LINK_WINDOW_MAX` (`src/servers/linkSession.ts`), so a transfer starts slowly and grows with it. On a slow line a small answer beside a large transfer waits for about the smallest window, 64 KB: a quarter of a second at 2 Mbit/s, over a second at 400 kbit/s, and that in each direction that is busy. All connections share one TCP connection: on a lossy line one lost packet delays all of them.
+- The receive window follows the line between `LINK_WINDOW_MIN` and `LINK_WINDOW_MAX` (`src/servers/linkSession.ts`), so a transfer starts slowly and grows with it. All connections share one TCP connection: on a lossy line one lost packet delays all of them.
+- **On a slow line a small answer waits behind a large transfer**, for as long as the line needs for the window under way.
+  - One direction busy: the window stays at `LINK_WINDOW_MIN`, 64 KB, so about a quarter of a second at 2 Mbit/s and about a second at 400 kbit/s. About every 30 s the line is measured anew, and an answer waits longer then ([window rule](../components/servers.md#srcservers)).
+  - Both directions busy: a small request waits in both queues, and the window can also grow above the smallest, since each end's measurement of the line contains the queue of the other direction.
+  - Small answers at 2 Mbit/s with a 50 ms round trip, beside a download alone: median 254 ms, longest 433 ms. Beside a download and an upload: median 387 ms, longest 1,021 ms, with one window at up to 256 KB.
 - A portal that freezes for the time of the silent ticks loses its links; they return by themselves.
 - A front that takes longer than `UPLINK_ANSWER_MS` to answer an upgrade never connects.
 - After a login or certificate is put right on the portal's side alone, up to `UPLINK_REFUSED_RETRY_MS` pass before the next attempt.

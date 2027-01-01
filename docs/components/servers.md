@@ -20,7 +20,17 @@ The contract (REST, states, headers, failures) is [protocol/servers.md](../proto
 - **uplinkStore.ts** — the cc this one dials: `<store>/server-uplink.json`. `readUplink`, `setUplink`, `acceptCertificate`, `removeUplink`.
 - **linkSession.ts** — what both ends of a link share: HTTP/2 inside one `ws` WebSocket, the names on the wire, the limits.
   - `portalEnd(ws)` → `connect(name)` opens a stream as a `Duplex`. `diallerEnd(ws, accept)` joins each stream to where `accept` says. Both must be called in the WebSocket's `open` event, or the first frames are lost.
-  - **Window rule** (`tuneWindows`): the receive window starts at `LINK_WINDOW_MIN`, doubles while a round trip brings at least a third of it in about the bare line's time, and halves once round trips show a queue. The bare line's round trip is measured apart, since every sample of a download contains its own queue: when bulk data flows and the last such measurement is missing or older than `BASE_PERIOD_MS`, this end narrows the window to `BARE_WINDOW` until what is under way has arrived, and measures then. That costs a busy link one or two round trips per period. The window per stream is also capped by `LINK_BUFFER_BUDGET` shared among the streams nobody reads. Only messages that can be bulk data are measured, or the two ends' pings would answer each other for ever.
+  - **Window rule** (`tuneWindows`): the receive window starts at `LINK_WINDOW_MIN`, doubles while a round trip brings at least a third of it in about the bare line's time, and halves once round trips show a queue. The bare line's round trip is measured apart, since every sample of a download contains its own queue: when bulk data flows and the last such measurement is missing or older than `BASE_PERIOD_MS`, this end narrows the window to `BARE_WINDOW` until what is under way has arrived, and measures then. The window per stream is also capped by `LINK_BUFFER_BUDGET` shared among the streams nobody reads. Only messages that can be bulk data are measured, or the two ends' pings would answer each other for ever.
+  - **Cost of measuring the bare line**, once per `BASE_PERIOD_MS` of bulk data. Meanwhile the link carries next to nothing new, small answers included:
+    1. Draining: what is under way arrives first. On a slow line this is the longest part, up to a full window at the line's speed.
+    2. Measuring: a round trip during which no bulk data arrived. With the one that found the line still busy, about two round trips or more.
+    3. Growing back: this end sets the former window again, which reaches the sender only as data arrives. With a large window on a fast line that takes several more round trips.
+
+    | Line, one download running | At `BARE_WINDOW` (1 and 2) | Growing back (3) |
+    |---|---|---|
+    | fast, 50 ms round trip | 163 ms | about 740 ms, to a window of 8 MB |
+    | fast, 250 ms round trip | 545 ms | not measured |
+    | 400 kbit/s, 50 ms round trip | about 1.4 s | none: the window is the smallest |
   - The portal resets a stream it gives up with CANCEL. Without a code the dialling end would keep the stream and its TCP connection.
 - **links.ts** — the portal's end: `createServerLinks` answers upgrades at `LINK_PATH`, holds one link per server and ends those whose server was removed or got a new key.
 - **uplink.ts** — the dialling end: `createServerUplink` dials what `uplinkStore.ts` holds, tells failures apart, tries again, watches for silence. Every connection comes from `openChecked`, which lets none through before its certificate passed. `ownAddress` is where streams are joined to: what the server listens on, a wildcard bind over loopback.
