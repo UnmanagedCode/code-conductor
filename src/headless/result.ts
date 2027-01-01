@@ -37,7 +37,7 @@ export interface HeadlessResult {
   costUsd: number | null;
   durationMs: number | null;
   error: string | null;
-  // The parsed final message when `reason` is `completed` under `--json-schema`, else null.
+  // The submitted value when `reason` is `completed` under `--json-schema`, else null.
   structured: unknown;
 }
 
@@ -56,14 +56,16 @@ export function formatResult(r: HeadlessResult): string {
 // The result as `format` prints it: stdout's bytes, plus a stderr line where the
 // format has no room for the error. `stream-json`'s is the stream's last line,
 // marked `cc_result` so it never reads as a CLI's per-turn `result`.
-export function renderResult(r: HeadlessResult, format: OutputFormat): { stdout: string; stderr: string | null } {
+// `schemaRun`: the run was given `--json-schema`, so a completed one's `text`
+// output is its value, which may be `null`.
+export function renderResult(r: HeadlessResult, format: OutputFormat, schemaRun = false): { stdout: string; stderr: string | null } {
   if (format === 'json') return { stdout: formatResult(r), stderr: null };
   if (format === 'stream-json') {
     const { reason, exitCode, sessionId, text, costUsd, durationMs, error, structured } = r;
     return { stdout: `${JSON.stringify({ type: 'cc_result', reason, exitCode, sessionId, text, costUsd, durationMs, error, structured })}\n`, stderr: null };
   }
   return {
-    stdout: r.structured !== null ? `${JSON.stringify(r.structured)}\n` : r.text === null ? '' : `${r.text}\n`,
+    stdout: schemaRun && r.reason === 'completed' ? `${JSON.stringify(r.structured)}\n` : r.text === null ? '' : `${r.text}\n`,
     stderr: r.error === null ? null : `headless: ${r.reason}: ${r.error}\n`,
   };
 }

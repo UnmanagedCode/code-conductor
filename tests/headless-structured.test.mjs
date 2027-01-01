@@ -1,10 +1,10 @@
 // The --json-schema contract's code (src/headless/structured.ts): reading the
-// schema, extracting the root's final message as JSON, capping the errors.
+// schema and capping the errors.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  readJsonSchema, checkStructuredOutput, capSchemaErrors, SCHEMA_ERROR_LINES, SCHEMA_ERROR_LINE_CHARS,
+  readJsonSchema, capSchemaErrors, SCHEMA_ERROR_LINES, SCHEMA_ERROR_LINE_CHARS,
 } from '../src/headless/structured.ts';
 
 const SCHEMA = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false };
@@ -36,31 +36,6 @@ for (const [name, source, opts, detail] of BAD) {
     assert.equal(r.kind, 'usage', JSON.stringify(r));
     assert.match(r.message, /--json-schema/);
     if (detail) assert.match(r.message, detail);
-  });
-}
-
-// Invariant: the message is bare JSON, or exactly one json fence filling it.
-test('checkStructuredOutput accepts bare JSON and one json fence filling the message', () => {
-  assert.deepEqual(checkStructuredOutput(SCHEMA, '  {"answer":"42"}\n'), { ok: true, value: { answer: '42' } });
-  assert.deepEqual(checkStructuredOutput(SCHEMA, '```json\n{"answer":"42"}\n```'), { ok: true, value: { answer: '42' } });
-  assert.deepEqual(checkStructuredOutput({ type: 'integer' }, '42'), { ok: true, value: 42 });
-});
-
-const REFUSED = [
-  ['null text', null],
-  ['whitespace', '  \n '],
-  ['prose', 'The answer is 42.'],
-  ['prose before a fence', 'Here:\n```json\n{"answer":"42"}\n```'],
-  ['two fences', '```json\n{"answer":"42"}\n```\n```json\n{"answer":"43"}\n```'],
-  ['a plain fence', '```\n{"answer":"42"}\n```'],
-  ['valid JSON that fails the schema', '{"answer":42}'],
-];
-for (const [name, text] of REFUSED) {
-  test(`checkStructuredOutput refuses ${name}`, () => {
-    const r = checkStructuredOutput(SCHEMA, text);
-    assert.equal(r.ok, false);
-    assert.ok(r.errors.length > 0);
-    if (name.startsWith('valid')) assert.deepEqual(r.errors, ['$.answer: expected string, got integer']);
   });
 }
 

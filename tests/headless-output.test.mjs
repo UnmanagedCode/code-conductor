@@ -46,18 +46,21 @@ test('text renders the result text alone, and an error line on stderr only when 
 
 // Invariant: a structured value is the last key of both JSON formats and round-trips.
 test('json and stream-json carry a structured value as the last key', () => {
-  const r = { ...RESULT, text: '```json\n{"answer":"42"}\n```', structured: { answer: '42' } };
+  const r = { ...RESULT, text: 'Done.', structured: { answer: '42' } };
   for (const format of ['json', 'stream-json']) {
-    const parsed = JSON.parse(renderResult(r, format).stdout);
+    const parsed = JSON.parse(renderResult(r, format, true).stdout);
     assert.deepEqual(parsed.structured, { answer: '42' });
+    assert.equal(parsed.text, 'Done.');
     assert.equal(Object.keys(parsed).at(-1), 'structured');
   }
 });
 
-// Invariant: text prints the structured value as one JSON line when present, else the text.
-test('text prints the structured value as one JSON line when present, else the text', () => {
-  assert.deepEqual(renderResult({ ...RESULT, text: '```json\n{"a":1}\n```', structured: { a: 1 } }, 'text'), { stdout: '{"a":1}\n', stderr: null });
-  const mismatch = renderResult({ ...RESULT, reason: 'schema_mismatch', exitCode: 5, text: 'prose', error: 'no match', structured: null }, 'text');
+// Invariant: a completed schema run's text output is the value alone, `null` included.
+test('text prints a completed schema run\'s value as one JSON line, null included', () => {
+  for (const structured of [{ a: 1 }, null, 0, '']) {
+    assert.deepEqual(renderResult({ ...RESULT, text: 'prose', structured }, 'text', true), { stdout: `${JSON.stringify(structured)}\n`, stderr: null });
+  }
+  const mismatch = renderResult({ ...RESULT, reason: 'schema_mismatch', exitCode: 5, text: 'prose', error: 'no match' }, 'text', true);
   assert.equal(mismatch.stdout, 'prose\n');
   assert.equal(mismatch.stderr, 'headless: schema_mismatch: no match\n');
 });

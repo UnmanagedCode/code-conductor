@@ -9,7 +9,7 @@ import { newConductorSpawnBody } from '../../shared/newConductor.ts';
 import { spawnFromBody } from '../spawnRequest.ts';
 import { flushCostWrites, getSessionStats } from '../costTracking.ts';
 import { lastText, watchSession, type SessionOutcome, type SessionWatch } from '../sessionWatch.ts';
-import { HEADLESS_FRAGMENT, structuredOutputFragment } from './fragment.ts';
+import { headlessFragment, structuredOutputFragment } from './fragment.ts';
 import type { StructuredOutput } from './structured.ts';
 import { forceInterrupt, rootAskAnswerer } from './rootPolicy.ts';
 import { EXIT_CODES, signalExitCode, type HeadlessReason, type HeadlessResult } from './result.ts';
@@ -35,7 +35,7 @@ export interface RunHeadlessInput {
   expose?: (handle: RunHandle) => void;
   // Handed the root synchronously once it is spawned, before its first prompt.
   onRoot?: (root: InstanceLike) => void;
-  // `--json-schema`: the root's final message is checked against it before the run completes.
+  // `--json-schema`: the root submits its result against it before the run completes.
   structured?: StructuredOutput;
 }
 
@@ -140,7 +140,7 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
         structuredValue = o.value;
         return end('completed', null);
       case 'schema_mismatch':
-        return end('schema_mismatch', `the root conductor's last message did not match --json-schema after ${o.retries} ${o.retries === 1 ? 'retry' : 'retries'}: ${o.errors.join('; ')}`);
+        return end('schema_mismatch', `the root conductor submitted no output matching the schema after ${o.retries} ${o.retries === 1 ? 'retry' : 'retries'}: ${o.errors.join('; ')}`);
       case 'send_failed':
         return end('conductor_error', `re-prompting the root conductor failed: ${o.message}`);
       case 'exited':
@@ -198,11 +198,11 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
     answerAsk = rootAskAnswerer(spawned, (message) => { end('conductor_error', message).catch(failRun); });
     onRoot?.(spawned);
     instances.on('status', onStatus);
-    watch = watchSession({ instances, inst: spawned, send, structured });
+    watch = watchSession({ instances, inst: spawned, send, schemaRetries: structured?.retries });
     watch.outcome.then(onOutcome).catch(failRun);
     if (isDeadStatus(spawned.status)) return;
     try {
-      await send(`${HEADLESS_FRAGMENT}\n\n${prompt}${structured ? `\n\n${structuredOutputFragment(structured.schema)}` : ''}`);
+      await send(`${headlessFragment(!!structured)}\n\n${prompt}${structured ? `\n\n${structuredOutputFragment()}` : ''}`);
     } catch (e) {
       await end('conductor_error', `prompting the root conductor failed: ${errMsg(e)}`);
       return;

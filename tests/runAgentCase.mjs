@@ -43,6 +43,17 @@ export function apiError(inst, status, text) {
 export function interrupted(inst) {
   say(inst.proc, { type: 'result', subtype: 'error_during_execution', is_error: true, duration_ms: 1, total_cost_usd: 0 });
 }
+// The agent's CLI calls one of its MCP tools, on the connection cc gave it: the result.
+async function mcp(r, inst, method, params) {
+  const res = await fetch(`${r.baseUrl}/mcp/${encodeURIComponent(inst.sessionId)}?format=text`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  return (await res.json()).result;
+}
+export const submit = (r, inst, args) => mcp(r, inst, 'tools/call', { name: 'submit_output', arguments: args });
+export const toolNames = async (r, inst) => (await mcp(r, inst, 'tools/list')).tools.map((t) => t.name);
 // The user texts cc wrote to a session's CLI.
 export const prompts = (inst) => inst.proc.sent.filter((m) => m.type === 'user').map(textOf);
 // The running background Bash jobs, as the CLI lists them.

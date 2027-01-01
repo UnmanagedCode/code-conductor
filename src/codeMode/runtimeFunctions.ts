@@ -19,7 +19,7 @@ export const RUNTIME_FUNCTIONS: readonly RuntimeFunction[] = [
     name: 'agent',
     needs: 'spawn_instance',
     description: 'Run a worker to its final message and retire it. Background programs only. '
-      + 'Resolves once the worker and everything it started have finished: the message, or with `schema` the parsed value. '
+      + 'Resolves once the worker and everything it started have finished: the message, or with `schema` the value. '
       + 'Throws an AgentError otherwise. The worker cannot ask you anything, so the prompt must be complete. '
       + `At most ${RUN_AGENTS_MAX} agents run at once; the rest wait their turn. `
       + 'A worktree it was given stays.',
@@ -28,7 +28,7 @@ export const RUNTIME_FUNCTIONS: readonly RuntimeFunction[] = [
 /** spawn_instance's arguments (\`cc.describe_tools({names: ['spawn_instance'], detail: 'full'})\`) plus these. \`mode: 'plan'\` and \`resume\` are refused. */
 interface AgentOptions extends Partial<Omit<SpawnInstanceArgs, 'resume'>> {
   project: string;
-  /** JSON Schema of the final message; every object needs \`additionalProperties\`. A mismatch is re-prompted up to ${DEFAULT_JSON_SCHEMA_RETRIES} times. */
+  /** JSON Schema of the value to return; every object needs \`additionalProperties\`. Without a valid submission the agent is re-prompted up to ${DEFAULT_JSON_SCHEMA_RETRIES} times. */
   schema?: object;
   /** Names the agent in errors, and in the session list when there is no \`title\`. */
   label?: string;

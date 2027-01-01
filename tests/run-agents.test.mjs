@@ -8,13 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { waitFor } from './poll.mjs';
-import { boot, answer, apiError, prompts, startTurn, write } from './runAgentCase.mjs';
+import { boot, answer, apiError, jobs, prompts, startTurn, submit, toolNames, write } from './runAgentCase.mjs';
 import { callTool } from './backgroundRunCase.mjs';
 import { runCodeRest } from './codeModeClient.mjs';
 import { say, textOf } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { addBackend, addCustomModel } from '../src/appSettings.ts';
-import { HEADLESS_QUESTION_ANSWER } from '../src/headless/fragment.ts';
+import { HEADLESS_QUESTION_ANSWER, structuredOutputFragment, schemaRetryPrompt } from '../src/headless/fragment.ts';
 import { DEFAULT_JSON_SCHEMA_RETRIES } from '../src/headless/args.ts';
 import { isArchived } from '../src/sessionStore.ts';
 
@@ -93,16 +93,53 @@ test('what an agent cannot be is refused with nothing spawned', async (t) => {
 
 const SCHEMA = `{ type: 'object', additionalProperties: false, required: ['n'], properties: { n: { type: 'integer' } } }`;
 
-test('with a schema the agent gets one re-prompt per mismatch and the parsed value comes back', async (t) => {
+// Invariant: the agent is offered the tool, is re-prompted while nothing valid
+// is submitted, and the program gets the submitted value.
+test('with a schema the agent is re-prompted until it submits, and the submitted value comes back', async (t) => {
   const r = await boot(t);
   await r.run(`return await cc.agent('count', { project: 'p', schema: ${SCHEMA} });`);
   const a = await r.agent('count');
-  assert.match(prompts(a)[0], /JSON Schema/);
-  answer(a, 'I counted three');
-  await waitFor(() => prompts(a).length === 2);
-  await waitFor(() => a.status === 'turn');
+  assert.ok((await toolNames(r, a)).includes('submit_output'));
+  assert.ok(prompts(a)[0].startsWith(`count\n\n${structuredOutputFragment()}`), prompts(a)[0]);
   answer(a, '{"n": 3}');
+  await waitFor(() => prompts(a).length === 2);
+  assert.ok(prompts(a)[1].startsWith(schemaRetryPrompt(['no `submit_output` call was made'], 1, DEFAULT_JSON_SCHEMA_RETRIES)), prompts(a)[1]);
+  await waitFor(() => a.status === 'turn');
+  await submit(r, a, { n: 3 });
+  answer(a, 'I counted three.');
   assert.deepEqual((await r.report()).value, { n: 3 });
+});
+
+// Invariant: a schema that cannot be a tool's input still gives the program the bare value.
+test('a list schema comes back as the list', async (t) => {
+  const r = await boot(t);
+  await r.run(`return await cc.agent('list', { project: 'p', schema: { type: 'array', items: { type: 'integer' } } });`);
+  const a = await r.agent('list');
+  await submit(r, a, { value: [1, 2] });
+  answer(a, 'Two of them.');
+  assert.deepEqual((await r.report()).value, [1, 2]);
+});
+
+// Invariant: the last valid call wins, and nothing is returned while a job still runs.
+test('the last valid submission is returned, and only once the agent\'s jobs are done', async (t) => {
+  const r = await boot(t);
+  await r.run(`return await cc.agent('watch', { project: 'p', schema: ${SCHEMA} });`);
+  const a = await r.agent('watch');
+  await submit(r, a, { n: 1 });
+  jobs(a, 'build');
+  answer(a, 'waiting on the build');
+  await new Promise((res) => setTimeout(res, 120)); // three settle windows
+  assert.equal(r.calls[0].reply, null, 'no reply while the job runs');
+  startTurn(a);
+  await waitFor(() => a.status === 'turn');
+  await submit(r, a, { n: 2 });
+  assert.equal((await submit(r, a, { n: 'x' })).isError, true);
+  jobs(a);
+  // Read off the process, which the retired agent no longer holds.
+  const { sent } = a.proc;
+  answer(a, 'It is two.');
+  assert.deepEqual((await r.report()).value, { n: 2 });
+  assert.equal(sent.filter((m) => m.type === 'user').length, 1, 'no re-prompt');
 });
 
 // One row per way an agent gives no result: how the test brings it about, and
