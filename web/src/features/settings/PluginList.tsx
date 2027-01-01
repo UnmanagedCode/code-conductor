@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { TriangleAlertIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useStore } from '@/state/createStore';
@@ -134,8 +135,8 @@ export function PluginList({ groups, selected, by, framed, empty, onBy, onSelect
         )}
         {groups.map((g) => (
           <div key={g.key}>
-            <h3 className={cn('flex flex-wrap items-baseline gap-x-2 px-2 pb-1 text-xs font-semibold text-muted-foreground', g.key === ATTENTION_KEY && 'text-warning')}>
-              <span className="min-w-0 [overflow-wrap:anywhere]">{g.label}</span>
+            <h3 className={cn('flex flex-wrap items-baseline gap-x-2 px-2 pb-1 text-xs font-semibold text-muted-foreground', g.key === ATTENTION_KEY && 'text-foreground')}>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{g.key === ATTENTION_KEY && <TriangleAlertIcon aria-hidden className="mr-1 inline size-3.5 -translate-y-px text-warning" />}{g.label}</span>
               <span className="font-normal tabular-nums">{g.items.length}</span>
               {g.note && <span className="font-normal">{g.note}</span>}
             </h3>

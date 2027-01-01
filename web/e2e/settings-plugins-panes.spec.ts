@@ -43,12 +43,12 @@ const PAGE = [
   '## Plain', ...many(25, (i) => `Paragraph ${i}`), 'The last line',
 ].join('\n\n');
 
-type Setup = { viewport: { width: number; height: number }; sidebar?: number; column?: { width: number; full: boolean }; rows?: unknown[]; entries?: unknown[] };
+type Setup = { viewport: { width: number; height: number }; sidebar?: number; column?: { width: number; full: boolean }; rows?: unknown[]; entries?: unknown[]; info?: string };
 
-async function openPlugins(page: Page, { viewport, sidebar = 220, column = FULL, rows = [LONG_ROW, ...many(30, (n) => row(n))], entries = [LONG_ENTRY, ...many(4, (n) => entry(n))] }: Setup): Promise<void> {
+async function openPlugins(page: Page, { viewport, sidebar = 220, column = FULL, rows = [LONG_ROW, ...many(30, (n) => row(n))], entries = [LONG_ENTRY, ...many(4, (n) => entry(n))], info = PAGE }: Setup): Promise<void> {
   await page.route('**/api/plugins', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { rows, notices: [] } }) : r.fallback()));
   await page.route('**/api/plugins/library', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { entries, skipped: [], notices: [] } }) : r.fallback()));
-  await page.route('**/api/plugins/library/*/info', (r) => r.fulfill({ json: { commit: 'c1', markdown: PAGE, images: Object.keys(IMAGES).map((n) => `${n}.png`) } }));
+  await page.route('**/api/plugins/library/*/info', (r) => r.fulfill({ json: { commit: 'c1', markdown: info, images: Object.keys(IMAGES).map((n) => `${n}.png`) } }));
   await page.route('**/api/plugins/library/*/info/images/*', (r) => r.fulfill({ contentType: 'image/svg+xml', body: IMAGES[/images\/(\w+)\.png/.exec(r.request().url())![1]] }));
   await page.setViewportSize(viewport);
   await page.goto('/#settings/plugins');
@@ -74,6 +74,21 @@ async function loadImages(scope: Locator): Promise<void> {
     await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   }
 }
+
+/** The contrast of an element's text with what is painted behind it. */
+const contrastOf = (text: Locator) => text.evaluate((el) => {
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  const over = (colors: string[]) => {
+    ctx.clearRect(0, 0, 1, 1);
+    for (const c of colors) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); }
+    const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const behind: string[] = [];
+  for (let e: Element | null = el; e; e = e.parentElement) behind.unshift(getComputedStyle(e).backgroundColor);
+  const [a, b] = [over(behind), over([...behind, getComputedStyle(el).color])].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+});
 
 /** Nothing on the page scrolls sideways, and no visible part of `scope` leaves the box that scrolls it. */
 async function noSidewaysScroll(scope: Locator, label: string): Promise<void> {
@@ -287,6 +302,24 @@ test.describe('Settings → Plugins on a phone', () => {
     await expect(details).toBeVisible();
     for (const name of ['Start', 'Disable', 'Log']) expect((await details.getByRole('button', { name, exact: true }).boundingBox())!.height, name).toBeGreaterThanOrEqual(32);
   });
+
+  test('the outputs that open and the repository link are big enough to tap', async ({ page }) => {
+    await page.route('**/api/plugins/library/pane-lib-long/setup', (r) => r.fulfill({ status: 409, json: { error: 'busy elsewhere', tail: 'a line' } }));
+    await openPlugins(page, { viewport: page.viewportSize()!, entries: [{ ...LONG_ENTRY, repo: 'https://example.test/r' }] });
+    await nameOf(page, LONG).tap();
+    const details = detailsOf(page, LONG);
+    await details.getByRole('button', { name: 'Run setup again' }).tap();
+    await expect(details.getByText(/busy elsewhere/)).toBeVisible();
+    const short: string[] = [];
+    for (const [name, el] of [
+      ...['Setup output', 'Crash output', 'Install output'].map((t) => [t, details.locator('summary', { hasText: t })] as const),
+      ['Repository', details.getByRole('link', { name: 'https://example.test/r' })] as const,
+    ]) {
+      const { height } = (await el.boundingBox())!;
+      if (height < 32) short.push(`${name}: ${height}px`);
+    }
+    expect(short).toEqual([]);
+  });
 });
 
 test.describe('Settings → Plugins on either', () => {
@@ -311,6 +344,70 @@ test.describe('Settings → Plugins on either', () => {
     await expect(details.getByText(`Running setup for ${LONG}…`)).toBeInViewport({ ratio: 1 });
     release();
     await expect(details.getByText(/busy elsewhere/)).toBeInViewport({ ratio: 1 });
+  });
+
+  test('what gets the focus by the keyboard is never behind the strip with a result', async ({ page }, testInfo) => {
+    const links = ['# Links', ...many(14, (n) => `Paragraph ${n} with [link ${n}](https://example.test/${n}) in it.`)].join('\n\n');
+    await page.route('**/api/plugins/library/pane-lib-long/setup', (r) => r.fulfill({ status: 409, json: { error: 'busy elsewhere', tail: many(60, (n) => `line ${n}`).join('\n') } }));
+    const plain = { ...row(1), project: 'pane-strip', setup: null };
+    const source = { ...LONG_ENTRY, name: 'Pane Plug 1', repo: 'https://example.test/r', description: 'Short.', installedAs: 'pane-strip' };
+    const points = testInfo.project.name === 'phone' ? [{ width: 390, height: 844 }] : [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }, { width: 1000, height: 900 }];
+    for (const viewport of points) {
+      const at = `at ${viewport.width}px`;
+      await openPlugins(page, { viewport, rows: [plain], entries: [source], info: links });
+      await nameOf(page, 'Pane Plug 1').click();
+      const details = detailsOf(page, 'Pane Plug 1');
+      await details.getByRole('button', { name: 'Run setup again' }).click();
+      await expect(details.getByText(/busy elsewhere/)).toBeVisible();
+      expect((await details.locator('[data-plugin-strip]').boundingBox())!.height, `fixture check: a tall strip ${at}`).toBeGreaterThan(150);
+      await details.getByRole('button', { name: 'Log', exact: true }).focus();
+      const passed: string[] = [];
+      const behind: string[] = [];
+      // Up through the page and the header, then down again.
+      for (const key of ['Shift+Tab', 'Tab']) {
+        for (let n = 0; n < 40; n++) {
+          await page.keyboard.press(key);
+          const found = await details.evaluate((d) => {
+            const el = document.activeElement!;
+            const strip = d.querySelector('[data-plugin-strip]')!;
+            if (!d.contains(el)) return null;
+            if (strip.contains(el)) return { name: 'strip', hidden: false, at: '' };
+            const [e, s] = [el.getBoundingClientRect(), strip.getBoundingClientRect()];
+            return { name: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim(), hidden: (e.top < s.bottom && e.bottom > s.top) || e.bottom > innerHeight + 1 || e.top < -1, at: `${Math.round(e.top)}..${Math.round(e.bottom)}, strip to ${Math.round(s.bottom)}, view to ${innerHeight}` };
+          });
+          if (!found) break;
+          passed.push(found.name);
+          if (found.hidden) behind.push(`${key}: ${found.name} (${found.at})`);
+        }
+        if (key === 'Shift+Tab') await details.getByRole('button', { name: 'Disable', exact: true }).focus();
+      }
+      expect(passed.filter((n) => n.startsWith('link ')), `fixture check: every link was passed twice ${at}`).toHaveLength(28);
+      expect(behind, `behind the strip or out of view ${at}`).toEqual([]);
+    }
+  });
+
+  test('the warnings are as readable as other text, in light and dark, and have an icon', async ({ page }) => {
+    await openPlugins(page, { viewport: page.viewportSize()! });
+    const faint: string[] = [];
+    const icons: boolean[] = [];
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((t) => localStorage.setItem('code-conductor:theme', t), theme);
+      await page.reload();
+      const heading = listOf(page).getByRole('heading', { name: /Needs attention/ });
+      await expect(heading).toBeVisible();
+      await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+      const ratio = await contrastOf(heading.getByText('Needs attention'));
+      const headed = await heading.locator('svg').isVisible();
+      if (ratio < 4.5) faint.push(`${theme} heading ${ratio.toFixed(2)}`);
+      await nameOf(page, LONG).click();
+      const notice = page.locator('[data-local-only]');
+      const text = await contrastOf(notice.getByText(/these don't work/));
+      if (text < 4.5) faint.push(`${theme} notice ${text.toFixed(2)}`);
+      icons.push(headed, await notice.locator('svg').isVisible());
+      await page.goto('/#settings/plugins');
+    }
+    expect(faint).toEqual([]);
+    expect(icons, 'an icon in front of each').toEqual([true, true, true, true]);
   });
 
   test("Back returns to the list where it was", async ({ page }) => {

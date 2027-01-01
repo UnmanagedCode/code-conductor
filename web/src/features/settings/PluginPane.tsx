@@ -1,10 +1,11 @@
 import * as React from 'react';
-import { ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
+import { ExternalLinkIcon, LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Switch } from '@/components/ui/switch';
+import { cn } from '@/lib/utils';
 import { useStore } from '@/state/createStore';
 import { json, errText } from './api';
 import { LogBox, Status } from './ui';
@@ -18,6 +19,9 @@ import { useKeepFocus } from './useKeepFocus';
 
 const BADGE: Record<PluginStatus['tone'], 'success' | 'info' | 'secondary' | 'warning' | 'destructive'> = { success: 'success', info: 'info', muted: 'secondary', warning: 'warning', destructive: 'destructive' };
 const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
+const OUTPUT = 'cursor-pointer text-xs text-destructive pointer-coarse:py-2';
+// What takes the focus is scrolled clear of the strip, whichever element scrolls. Not in the strip: it would scroll away from itself.
+const CLEAR_OF_STRIP = '[&_:is(a,button,input,select,summary,[tabindex]):not([data-plugin-strip]_*)]:scroll-mt-[calc(var(--strip-height,0px)+0.5rem)]';
 
 const Pending = ({ text }: { text: string }) => <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><LoaderCircleIcon className="size-3.5 animate-spin" /> {text}</span>;
 
@@ -68,7 +72,7 @@ function SetupNotice({ item, setup, libraryLoaded }: { item: PluginItem; setup: 
         ? <div className="text-sm text-muted-foreground">{text}</div>
         : <Status text={text} tone="error" />}
       {!inProgress && setup.tail && (
-        <details><summary className="cursor-pointer text-xs text-destructive">Setup output</summary><LogBox text={setup.tail} className="mt-1" /></details>
+        <details><summary className={OUTPUT}>Setup output</summary><LogBox text={setup.tail} className="mt-1" /></details>
       )}
       {item.owner && (running || setup.state !== 'running') && (item.setup
         ? <ActionButton item={item} action="setup" />
@@ -88,13 +92,14 @@ function Notices({ item, libraryLoaded }: { item: PluginItem; libraryLoaded: boo
     !!row.errors?.length && <Status key="errors" text={row.errors.join('; ')} tone="error" />,
     !!row.warnings?.length && <Status key="warnings" text={row.warnings.join('; ')} tone="muted" />,
     row.enabled && localOnly.length > 0 && (
-      <div key="local" className="text-sm text-warning" title="These parts only work on the machine cc runs on" data-local-only>
-        This plugin's project is on {row.system}, so these don't work: {localOnlyParts(localOnly).join(', ')}
+      <div key="local" className="flex items-start gap-1.5 text-sm" title="These parts only work on the machine cc runs on" data-local-only>
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+        <span className="min-w-0">This plugin's project is on {row.system}, so these don't work: {localOnlyParts(localOnly).join(', ')}</span>
       </div>
     ),
     row.setup && (setupFailed(row) || row.setup.state === 'running') && <SetupNotice key="setup" item={item} setup={row.setup} libraryLoaded={libraryLoaded} />,
     row.crashTail && (
-      <details key="crash"><summary className="cursor-pointer text-xs text-destructive">Crash output</summary><LogBox text={row.crashTail} className="mt-1" /></details>
+      <details key="crash"><summary className={OUTPUT}>Crash output</summary><LogBox text={row.crashTail} className="mt-1" /></details>
     ),
   ].filter(Boolean);
   return parts.length ? <div className={`space-y-3 ${WRAP}`} data-plugin-notices>{parts}</div> : null;
@@ -104,11 +109,24 @@ function Notices({ item, libraryLoaded }: { item: PluginItem; libraryLoaded: boo
 function Strip({ item }: { item: PluginItem }) {
   const { running, outcomes, live } = useStore(pluginsStore, (s) => s);
   const key = item.keys.find((k) => k === running?.key) ?? item.keys.find((k) => outcomes[k]);
-  if (key === undefined) return null;
+  const ref = React.useRef<HTMLDivElement>(null);
+  const shown = key !== undefined;
+  // Its height grows with the output, and CLEAR_OF_STRIP needs it on an element around what it covers.
+  React.useLayoutEffect(() => {
+    const strip = ref.current;
+    const around = strip?.parentElement;
+    if (!strip || !around) return;
+    const measure = () => around.style.setProperty('--strip-height', `${strip.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(strip);
+    return () => { observer.disconnect(); around.style.removeProperty('--strip-height'); };
+  }, [shown]);
+  if (!shown) return null;
   const inProgress = key === running?.key;
   const outcome = outcomes[key];
   return (
-    <div className="sticky top-0 z-10 mb-4 space-y-2 border-b bg-background pb-4 pt-1" data-plugin-strip>
+    <div ref={ref} className="sticky top-0 z-10 mb-4 space-y-2 border-b bg-background pb-4 pt-1" data-plugin-strip>
       <Status className={WRAP} text={inProgress ? `${running!.what}…` : outcome.text} tone={inProgress ? 'muted' : outcome.tone} />
       {inProgress
         ? <LogBox text={live[key] ?? ''} className="max-h-40" />
@@ -222,7 +240,7 @@ function Facts({ item }: { item: PluginItem }) {
           {entry && (
             <Fact name="Repository">
               {href
-                ? <a className="inline-flex max-w-full items-start gap-1 text-primary hover:underline" href={href} target="_blank" rel="noopener noreferrer"><span className={WRAP}><RepoText repo={entry.repo} /></span> <ExternalLinkIcon className="mt-1 size-3 shrink-0" /></a>
+                ? <a className="inline-flex max-w-full items-start gap-1 text-primary hover:underline pointer-coarse:py-1.5" href={href} target="_blank" rel="noopener noreferrer"><span className={WRAP}><RepoText repo={entry.repo} /></span> <ExternalLinkIcon className="mt-1 size-3 shrink-0" /></a>
                 : <RepoText repo={entry.repo} />}
             </Fact>
           )}
@@ -250,7 +268,7 @@ export function PluginPane({ item, missing }: { item: PluginItem; missing: strin
   );
   const known = libraryLoaded || !!entry;
   return (
-    <article ref={ref} aria-labelledby={headingId} className="min-w-0 @4xl/details:px-3 @4xl/details:py-2" data-plugin-details {...keep}>
+    <article ref={ref} aria-labelledby={headingId} className={cn('min-w-0 @4xl/details:px-3 @4xl/details:py-2', CLEAR_OF_STRIP)} data-plugin-details {...keep}>
       <header className="pb-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <PluginTile item={item} large />
