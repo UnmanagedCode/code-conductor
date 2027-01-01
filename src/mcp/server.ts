@@ -26,6 +26,9 @@ import { toolUseIdOf } from '../toolResultNudges.ts';
 import { sessionKindOf } from '../conduct.ts';
 import { audienceAdmits, type CallerKind, type ToolAudience } from '../toolAudience.ts';
 import { errCode, isRecord, asRecord } from '../../shared/basics.ts';
+import { SUBMIT_OUTPUT_TOOL } from '../../shared/toolName.ts';
+import type { Submission } from '../submittedOutput.ts';
+import type { JsonSchema } from '../headless/structured.ts';
 
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_NAME = 'code-conductor';
@@ -58,6 +61,9 @@ interface McpCtx extends CodeModeCtx {
   barredTools: ReadonlyMap<string, ToolAudience>;
   callerKind: CallerKind;
   callerId: string | null;
+  // The calling session's output schema tool, on the connection its own CLI
+  // uses. Not one of `tools`, so nothing but tools/list and tools/call sees it.
+  submission?: Submission | null;
   playbookGate: PlaybookGate;
   capabilities: PlatformCapabilities;
   // The output format this request asked for (`?format=`), and its caps
@@ -621,10 +627,19 @@ async function dispatch(msg: unknown, ctx: McpCtx): Promise<JsonRpcResponse | nu
         ...(json && t.outputSchema ? { outputSchema: t.outputSchema } : {}),
         ...(t.annotations ? { annotations: t.annotations } : {}),
       }));
-      return rpcResult(id, { tools });
+      return rpcResult(id, { tools: ctx.submission ? [...tools, ctx.submission.tool] : tools });
     }
     if (method === 'tools/call') {
       const p = asRecord(params);
+      // Answered ahead of runTool, whose steps rewrite or refuse arguments
+      // named `sessionId`, `provenance`, `resume` and `forward` and report only
+      // the first fault: a caller's schema may use any of those names.
+      if (ctx.submission && p.name === SUBMIT_OUTPUT_TOOL) {
+        const errors = ctx.submission.submit(p.arguments ?? {});
+        return rpcResult(id, errors === null
+          ? { content: [{ type: 'text', text: 'Accepted.' }] }
+          : { content: [{ type: 'text', text: errors.join('\n') }], isError: true });
+      }
       const outcome = await runTool(p.name, p.arguments, { ...ctx, toolUseId: toolUseIdOf(p) });
       if (outcome.kind === 'internal') return isNotification ? null : internalReply(id, errMessage(outcome.error) ?? 'internal error', ctx);
       return json ? serializeJson(id, outcome, ctx) : rpcResult(id, serializeText(outcome, ctx));
@@ -841,8 +856,9 @@ export function buildMcpRouter(
     if (isUrlFault(callerId)) { res.json(urlFaultReply(req.body, callerId)); return; }
     const callerKind = callerKindOf(instances, callerId);
     const { tools, coreTools, textOnly, barred, runCodeMembers } = await composeTools(format, callerKind, callerId);
+    const submission = format === 'text' && callerId ? instances?.liveForSession(callerId)?.submission : null;
     const ctx: McpCtx = {
-      instances, tools, coreTools, textOnlyTools: textOnly, barredTools: barred, runCodeMembers, callerKind, callerId, playbookGate, capabilities,
+      submission, instances, tools, coreTools, textOnlyTools: textOnly, barredTools: barred, runCodeMembers, callerKind, callerId, playbookGate, capabilities,
       format, limits: limitsFor(format), runs, selfUrl: selfUrlOf(req), codeModeTiming,
       cancel: callerId ? (requestId) => { inflight.get(inflightKey(callerId, requestId))?.abort(); } : undefined,
     };
@@ -1054,7 +1070,7 @@ export function buildMcpRouter(
       if (signal.aborted) return { code: 'RUN_CANCELLED', reason: 'stopped before its worker started' };
       const callerId = resolveCaller(instances, sid);
       if (isUrlFault(callerId)) return { code: callerId.code, reason: callerId.reason };
-      const ctx: McpCtx = { ...await restCtx(req, { ...pre, callerId, callerKind: callerKindOf(instances, callerId) }, signal), agentRunId: runId as string };
+      const ctx: McpCtx = { ...await restCtx(req, { ...pre, callerId, callerKind: callerKindOf(instances, callerId) }, signal), agentRunId: runId as string, agentSchema: opts.schema as JsonSchema | undefined };
       const outcome = await runTool('spawn_instance', args, ctx);
       if (outcome.kind === 'fault') return { code: outcome.code, reason: outcome.reason };
       if (outcome.kind === 'internal') return { code: 'INTERNAL', reason: errMessage(outcome.error) ?? 'internal error' };

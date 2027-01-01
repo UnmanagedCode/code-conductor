@@ -8,7 +8,7 @@
 // The interactive tools (AskUserQuestion / ExitPlanMode / EnterPlanMode) have no
 // deny hook of their own here: Instance._handleStdoutLine denies their
 // `can_use_tool` request with AWAITING_INPUT_MESSAGE. The worker-tools entry
-// still matches them, and never denies those in WORKER_TOOLS_EXEMPT
+// still matches them, and never denies a tool in WORKER_TOOLS_EXEMPT
 // (src/playbooks.ts).
 
 import { READ_NUDGE_MATCHER } from './conductorReadNudge.ts';

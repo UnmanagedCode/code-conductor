@@ -1,5 +1,5 @@
-// Waits until one prompted session has really finished, and judges its final
-// message: the loop behind the headless run's root (src/headless/runner.ts) and
+// Waits until one prompted session has really finished, and judges how it ended
+// (under an output schema, by its submission, src/submittedOutput.ts): the loop behind the headless run's root (src/headless/runner.ts) and
 // the agents of a background program (src/codeMode/runAgents.ts).
 //
 // "Finished" is InstanceManager.isTreeQuiescent held for IDLE_DRAIN_SETTLE_MS.
@@ -8,12 +8,11 @@
 import { IDLE_DRAIN_SETTLE_MS } from './idleSubscriptions.ts';
 import { reconstructMessages } from './reconstructMessages.ts';
 import { schemaRetryPrompt } from './headless/fragment.ts';
-import { capSchemaErrors, checkStructuredOutput, type StructuredOutput } from './headless/structured.ts';
 import type { InstanceLike, InstanceManagerLike, InstanceSummary } from './instanceTypes.ts';
 import { errMsg } from '../shared/basics.ts';
 
 export type SessionOutcome =
-  // `value` is the parsed final message under a schema, else null.
+  // `value` is the submitted result under a schema, else null.
   | { kind: 'completed'; text: string | null; value: unknown }
   | { kind: 'schema_mismatch'; errors: string[]; retries: number }
   | { kind: 'turn_error' }
@@ -27,7 +26,8 @@ export interface SessionWatchInput {
   inst: InstanceLike;
   // Sends a schema re-prompt to the session.
   send(text: string): Promise<unknown>;
-  structured?: StructuredOutput;
+  // Re-prompts allowed while a session with a submission has none accepted.
+  schemaRetries?: number;
   // A stop requested during the last turn is `interrupted`. Without it such a
   // turn is judged as the CLI reported it.
   failOnStop?: boolean;
@@ -58,7 +58,7 @@ export function exitDetail(instances: Pick<InstanceManagerLike, 'exitCauseFor'>,
 }
 
 // Start it before the session's first prompt; a session with no turn behind it is not finished.
-export function watchSession({ instances, inst, send, structured, failOnStop = false, paused = () => false }: SessionWatchInput): SessionWatch {
+export function watchSession({ instances, inst, send, schemaRetries = 0, failOnStop = false, paused = () => false }: SessionWatchInput): SessionWatch {
   let over = false;
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
   // Schema re-prompts sent so far; `awaitingRetryTurn` holds from a re-prompt's send until the tree is next seen busy.
@@ -97,20 +97,20 @@ export function watchSession({ instances, inst, send, structured, failOnStop = f
     if (failOnStop && inst.stopRequestedThisTurn) { finish({ kind: 'interrupted' }); return; }
     if (inst.summary().lastTurnError === true) { finish({ kind: 'turn_error' }); return; }
     const text = lastText(inst);
-    if (!structured) { finish({ kind: 'completed', text, value: null }); return; }
-    const check = checkStructuredOutput(structured.schema, text);
-    if (check.ok) { finish({ kind: 'completed', text, value: check.value }); return; }
-    const errors = capSchemaErrors(check.errors);
-    if (retriesUsed < structured.retries) retrySchema(structured, errors);
-    else finish({ kind: 'schema_mismatch', errors, retries: structured.retries });
+    const { submission } = inst;
+    if (!submission) { finish({ kind: 'completed', text, value: null }); return; }
+    const { accepted, errors } = submission;
+    if (accepted) finish({ kind: 'completed', text, value: accepted.value });
+    else if (retriesUsed < schemaRetries) retrySchema(errors);
+    else finish({ kind: 'schema_mismatch', errors, retries: schemaRetries });
   }
 
   // Sends the schema re-prompt. The flag is set before the send: the send's own
   // status event may re-arm the settle timer.
-  function retrySchema(s: StructuredOutput, errors: string[]): void {
+  function retrySchema(errors: readonly string[]): void {
     retriesUsed += 1;
     awaitingRetryTurn = true;
-    send(schemaRetryPrompt(errors, retriesUsed, s.retries, s.schema))
+    send(schemaRetryPrompt(errors, retriesUsed, schemaRetries))
       .catch((e: unknown) => { finish({ kind: 'send_failed', message: errMsg(e) }); });
   }
 

@@ -32,6 +32,8 @@ import type { RunAgents } from './codeMode/runAgents.ts';
 import type { InstanceSummary, InstanceListRow, ModelSwitchState } from '../shared/wireRows.ts';
 import type { ResetSnapshotPayload } from '../shared/wsFrames.ts';
 import type { Usage } from '../shared/usage.ts';
+import type { Submission } from './submittedOutput.ts';
+import type { JsonSchema } from './headless/structured.ts';
 
 export type { Actor, ResumeCause };
 export type { InstanceSummary, ModelSwitchState };
@@ -91,6 +93,8 @@ export interface CreateInstanceInput {
   callerInstanceId?: string | null;
   // The background program starting this worker with `cc.agent` (Instance.runId).
   runId?: string | null;
+  // The session submits its result against this (Instance.submission).
+  outputSchema?: JsonSchema;
   prefill?: string;
   // Who asked for this create (the event log's `session` row actor; default
   // system) and why its launch happens, when not a plain spawn or resume.
@@ -111,6 +115,8 @@ export interface InstanceLike {
   readonly callerInstanceId: string | null;
   // The background program that started this worker with `cc.agent`, else null.
   readonly runId: string | null;
+  // The result of a session started with an output schema, else null.
+  readonly submission: Submission | null;
   // The public sessionId of the conductor that spawned or resumed this session.
   readonly parentSessionId: string | null;
   // The public sessionId of the run root this conducted session is attributed to (fixed at create).

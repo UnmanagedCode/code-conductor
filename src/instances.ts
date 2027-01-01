@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { createSubmission, type Submission } from './submittedOutput.ts';
+import type { JsonSchema } from './headless/structured.ts';
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
 import { promises as fsp, mkdirSync, createWriteStream, writeFileSync } from 'node:fs';
@@ -225,6 +227,7 @@ interface InstanceConstructorInput {
   conducted?: boolean;
   callerInstanceId?: string | null;
   runId?: string | null;
+  outputSchema?: JsonSchema | null;
   parentSessionId?: string | null;
   rootSessionId?: string | null;
   debug?: boolean;
@@ -561,6 +564,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   // (IdleSubscriptionHub.ownersOf). Set at create only, never persisted: a later
   // resume of the session is an ordinary worker.
   readonly runId: string | null;
+  // Set for a session started with an output schema (src/submittedOutput.ts).
+  // Built with the instance, so the CLI's first tools/list carries the tool, and
+  // never persisted.
+  readonly submission: Submission | null;
   // Public sessionId of the conductor that spawned this worker, resolved once at
   // create: from the caller, or on a caller-less resume from the stored chain.
   // Recorded on the session as `parent` at spawn.
@@ -939,7 +946,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   _spawnEnv: NodeJS.ProcessEnv = {};
   _overageGate: (() => { active: boolean; resetsAt: number | null }) | null = null;
 
-  constructor({ id, project, cwd, transcriptPlace, mode, effort, thinking, model, contextWindowTokens = null, backend = CLAUDE_BACKEND_ID, hookCallbackUrl = null, mcpServerUrl = null, conductorUrl = null, worktree = null, persistent = false, pristine = false, conducted = false, callerInstanceId = null, runId = null, parentSessionId = null, rootSessionId = null, debug = false, claudePluginDirs = [], conventionSkillsDir = null, launcher = defaultClaudeLauncher, platform = hostPlatform }: InstanceConstructorInput) {
+  constructor({ id, project, cwd, transcriptPlace, mode, effort, thinking, model, contextWindowTokens = null, backend = CLAUDE_BACKEND_ID, hookCallbackUrl = null, mcpServerUrl = null, conductorUrl = null, worktree = null, persistent = false, pristine = false, conducted = false, callerInstanceId = null, runId = null, outputSchema = null, parentSessionId = null, rootSessionId = null, debug = false, claudePluginDirs = [], conventionSkillsDir = null, launcher = defaultClaudeLauncher, platform = hostPlatform }: InstanceConstructorInput) {
     super();
     this.id = id;
     this._platform = platform;
@@ -996,6 +1003,7 @@ export class Instance extends EventEmitter implements InstanceLike {
     // null for sessions created by the browser UI / HTTP path.
     this.callerInstanceId = callerInstanceId ?? null;
     this.runId = runId ?? null;
+    this.submission = outputSchema ? createSubmission(outputSchema) : null;
     this.parentSessionId = parentSessionId ?? null;
     this.rootSessionId = rootSessionId ?? null;
     this._liveAsk = new LiveAskFacts(() => this._planAutoApproves());
@@ -4262,7 +4270,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     }
   }
 
-  async _doCreateResolved({ project, resume, mode, effort, tier, role, thinking, model, contextWindowTokens: carriedContextWindowTokens, backend: explicitBackend, worktree, baseWorktree, name, persistent, pristine, conducted, callerInstanceId, runId, debug, autoApprovePlan, playbookEnforcement, prefill, actor, launchCause }: CreateInstanceInput = {}, publicId: string | null = null): Promise<Instance> {
+  async _doCreateResolved({ project, resume, mode, effort, tier, role, thinking, model, contextWindowTokens: carriedContextWindowTokens, backend: explicitBackend, worktree, baseWorktree, name, persistent, pristine, conducted, callerInstanceId, runId, outputSchema, debug, autoApprovePlan, playbookEnforcement, prefill, actor, launchCause }: CreateInstanceInput = {}, publicId: string | null = null): Promise<Instance> {
     // On a resume with no explicit worktree, recover the session's recorded
     // project + worktree, so a caller that knows only the sessionId can resume.
     // The cwd must be right: the CLI derives the transcript path from it, so a
@@ -4658,6 +4666,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       conducted: conductedFlag,
       callerInstanceId: effectiveCaller,
       runId: runId ?? null,
+      outputSchema: outputSchema ?? null,
       parentSessionId,
       rootSessionId,
       debug: !!(debug ?? getDebugByDefault()),

@@ -25,6 +25,7 @@ import {
   type Projection, type WorkerState, hasEverBeen, liveSessionsInStage, runMembers, runRootOf, sameRun,
 } from './playbookState.ts';
 import { errCode, errMsg, isRecord, asRecord } from '../shared/basics.ts';
+import { SUBMIT_OUTPUT_WIRE_NAME } from '../shared/toolName.ts';
 
 // Exported so tests/playbook-schema.test.mjs enumerates this same directory to
 // check its files against SEED_PLAYBOOK_IDS, not a second copy of the path that
@@ -606,7 +607,7 @@ function validateWorkerTools(
     }
     if (policy === 'deny' && WORKER_TOOLS_EXEMPT.includes(key)) {
       err(`stage '${stage}': workerTools cannot deny '${key}' — ${WORKER_TOOLS_EXEMPT.join(' and ')} are always ` +
-          'allowed, so the worker can present a plan and ask a question in any stage');
+          'allowed, in any stage');
       return null;
     }
     out[key] = policy;
@@ -690,8 +691,9 @@ export function resolvePolicy(stage: Stage, toolName: string): ToolPolicy {
 export const WORKER_TOOL_DENIED_IN_STAGE = 'WORKER_TOOL_DENIED_IN_STAGE';
 
 // Tools `workerTools` can never deny: without them a stage with `"*": "deny"`
-// leaves a plan-mode worker unable to present its plan or escalate.
-export const WORKER_TOOLS_EXEMPT: readonly string[] = ['AskUserQuestion', 'ExitPlanMode'];
+// leaves a plan-mode worker unable to present its plan or escalate, or a session
+// with an output schema unable to submit its result.
+export const WORKER_TOOLS_EXEMPT: readonly string[] = ['AskUserQuestion', 'ExitPlanMode', SUBMIT_OUTPUT_WIRE_NAME];
 
 // A stage's answer for one of its worker's own calls, and the `workerTools`
 // key that decided it (null when no entry did). `toolName` is the RAW name the

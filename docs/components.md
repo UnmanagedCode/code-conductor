@@ -232,11 +232,12 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/projectsCache.ts`](components/project-list.md#srcprojectscachets)
 - [`src/projectsChanged.ts`](components/project-list.md#srcprojectschangedts)
 
-## [headless.md](components/headless.md) — the projects-root lock and headless mode
+## [headless.md](components/headless.md) — the projects-root lock, headless mode and submitted output
 
 - [The projects-root lock](components/headless.md#the-projects-root-lock)
 - [Headless mode](components/headless.md#headless-mode) (modules include `src/headless/rootPolicy.ts`, the root's no-person policy)
 - [Replay](components/headless.md#replay) — a pointer to headless-replay.md
+- [`src/submittedOutput.ts`](components/headless.md#srcsubmittedoutputts)
 
 ## [headless-replay.md](components/headless-replay.md) — the `--replay` process
 

@@ -18,7 +18,7 @@ import { splitForwardedMessages } from '@shared/forwardFrame';
 import { pluginAuthor } from '@shared/promptOrigin';
 import { parseLeadingChip } from '@shared/contextChip';
 import { ConversationModel, type AssistantNode, type CompactionNode, type DividerNode, type NarrationNode, type QueuedNode, type RootItem, type SystemNode, type TaskCompletionNode, type TextNode, type TextView, type TurnEndNode, type UserNode } from './model';
-import { ActionGroup, CallUsageLine, type RenderCtx } from './tools';
+import { ActionGroup, CallUsageLine, GroupChildView, type RenderCtx } from './tools';
 import { fieldText, PlanCard, QuestionCard } from './cards';
 import { ActionRow, Folded, FoldedBody, HookContextFold, MD_TEXT, ViewToggle } from './folds';
 import { clockTime, compactionLabel, systemLine, taskNotificationHeadline, turnEndParts } from './format';
@@ -412,6 +412,7 @@ function AssistantBubble({ node, ctx, controlsBelow, afterAssistant }: { node: A
           if (c.type === 'narration') return <NarrationBlock key={c.id} node={c} view={node.view} />;
           if (c.type === 'group') return <ActionGroup key={c.id} node={c} rev={c.rev} ctx={ctx} />;
           if (c.type === 'widget') return <WidgetView key={c.id} node={c} rev={c.rev} model={ctx.model} />;
+          if (c.type === 'tool') return <div key={c.id} className="overflow-hidden rounded-xl border bg-card/60" data-submit-output><GroupChildView node={c} rev={c.rev} ctx={ctx} /></div>;
           return <CallUsageLine key={c.id} node={c} />;
         })}
         {assistantHasText(node) && !controlsBelow && (

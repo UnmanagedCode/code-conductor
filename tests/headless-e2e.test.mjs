@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HEADLESS_FRAGMENT } from '../src/headless/fragment.ts';
+import { headlessFragment } from '../src/headless/fragment.ts';
 import { freshHome as scratchHome, spawnServer, until, onlyJson, fx, BANNER } from './headlessProcess.mjs';
 
 const freshHome = (t) => scratchHome(t, 'headless-e2e-');
@@ -36,7 +36,7 @@ test('a completed run: exit 0, the one result object on stdout, every log line o
   assert.match(run.out.stderr, /headless: UI at http:\/\/127\.0\.0\.1:\d+\n/);
   assert.doesNotMatch(run.out.stdout, /listening on/);
   const sent = fs.readFileSync(path.join(home, 'root-stdin.jsonl'), 'utf8');
-  assert.ok(sent.includes(JSON.stringify(`${HEADLESS_FRAGMENT}\n\nsay hi and finish`).slice(1, -1)), 'the root got the fragment then the prompt');
+  assert.ok(sent.includes(JSON.stringify(`${headlessFragment(false)}\n\nsay hi and finish`).slice(1, -1)), 'the root got the fragment then the prompt');
   // Invariant: the run records its root's session for a later `--replay`.
   const marker = JSON.parse(fs.readFileSync(path.join(home, 'project', '.code-conductor', 'headless-last-run.json'), 'utf8'));
   assert.deepEqual(marker, { sessionId: res.sessionId });
@@ -163,9 +163,9 @@ test('--output-format json prints the default\'s object, same key order', async 
 
 const ANSWER_SCHEMA = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}';
 
-// Invariant: a prose first answer is re-prompted once with the errors; the fenced
-// reply then matches, and the run completes with the parsed value.
-test('--json-schema: a prose answer is re-prompted once, then the run completes with structured set', async (t) => {
+// Invariant: a turn with no submission is re-prompted once; after the call the run
+// completes with the submitted value and the prose.
+test('--json-schema: a turn without a submission is re-prompted, then the call sets structured', async (t) => {
   const home = await freshHome(t);
   const run = headless(t, home, fx('scenario-headless-root-json-retry.json'), ['--prompt', 'answer', '--json-schema', ANSWER_SCHEMA]);
   const { code } = await run.closed;
@@ -173,11 +173,20 @@ test('--json-schema: a prose answer is re-prompted once, then the run completes 
   const res = onlyJson(run.out.stdout);
   assert.equal(res.reason, 'completed');
   assert.deepEqual(res.structured, { answer: '42' });
-  assert.equal(res.text, '```json\n{"answer": "42"}\n```');
+  assert.equal(res.text, 'Submitted the answer.');
   const lines = fs.readFileSync(path.join(home, 'root-stdin.jsonl'), 'utf8').split('\n').filter(Boolean);
   assert.equal(lines.length, 2);
   assert.ok(lines[0].includes('[Structured output]'));
   assert.ok(lines[1].includes('retry 1 of 2'));
+});
+
+// Invariant: a completed schema run's text output is the submitted value alone, as one line.
+test('--json-schema with --output-format text prints the value as one JSON line', async (t) => {
+  const home = await freshHome(t);
+  const run = headless(t, home, fx('scenario-headless-root-json-retry.json'), ['--prompt', 'answer', '--json-schema', ANSWER_SCHEMA, '--output-format', 'text']);
+  const { code } = await run.closed;
+  assert.equal(code, 0, run.out.stderr);
+  assert.equal(run.out.stdout, '{"answer":"42"}\n');
 });
 
 // Invariant: with no retries a non-matching answer ends the run schema_mismatch, exit 5.
@@ -190,7 +199,7 @@ test('--json-schema-retries 0 with a non-matching answer: exit 5, schema_mismatc
   assert.equal(res.reason, 'schema_mismatch');
   assert.equal(res.structured, null);
   assert.equal(res.text, 'Hello, world!');
-  assert.match(res.error, /not valid JSON/);
+  assert.match(res.error, /submit_output/);
 });
 
 // Invariant (spec 3 framing, final-line ordering): stream-json is the root

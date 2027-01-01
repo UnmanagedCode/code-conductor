@@ -83,6 +83,7 @@ import type { InstanceLike, InstanceManagerLike, InstanceSummary } from '../inst
 import type { InstanceListRow } from '../../shared/wireRows.ts';
 import type { UiEvent } from '../../shared/uiEvent.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
+import type { JsonSchema } from '../headless/structured.ts';
 export { projectDiff } from './handlers/projectDiff.ts';
 export { projectStatus, projectRead } from './handlers/projectStatus.ts';
 export { clampBashTimeoutMs, bashProject, enumerateRemotes, bashSystem, systemTransfer } from './handlers/systemTools.ts';
@@ -105,6 +106,7 @@ export interface McpCtx {
   format?: McpFormat;
   // The background program whose `cc.agent` this spawn is (src/codeMode/ctx.ts).
   agentRunId?: string;
+  agentSchema?: JsonSchema;
 }
 
 // Loose type for handlers that don't destructure their args (schema-validated
@@ -914,6 +916,7 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
       // conductedSubtreeOf match on instanceId.
       callerInstanceId: callerInst?.id ?? null,
       runId: ctx.agentRunId ?? null,
+      outputSchema: ctx.agentSchema,
       actor: callerId ? { type: 'conductor' as const, sessionId: callerId } : { type: 'system' as const },
     };
     inst = await instances.create(createArgs);

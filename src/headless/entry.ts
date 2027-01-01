@@ -65,7 +65,7 @@ export async function headlessMain(args: Exclude<EntryArgs, { kind: 'server' | '
     for (const s of ['SIGINT', 'SIGTERM'] as const) { process.off(s, recordSignal); process.off(s, onEarlySignal); }
     resultExitCode = r.exitCode;
     stream?.close();
-    const o = renderResult(r, format);
+    const o = renderResult(r, format, args.kind !== 'usage' && !!args.jsonSchema);
     if (o.stderr) process.stderr.write(o.stderr);
     // Writes are ordered, so every streamed line is flushed before the result,
     // and the exit waits for the result's own flush. On a closed or destroyed

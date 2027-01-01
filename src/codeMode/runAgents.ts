@@ -215,12 +215,12 @@ export class RunAgents {
     };
     const watch = task.watch = watchSession({
       instances: this.#instances, inst, send, failOnStop: true, paused: () => this.#suspended,
-      ...(schema ? { structured: { schema, retries: DEFAULT_JSON_SCHEMA_RETRIES } } : {}),
+      schemaRetries: DEFAULT_JSON_SCHEMA_RETRIES,
     });
     const stopAnswering = this.#answerAsks(task, inst);
     try {
       const stopped = new Promise<null>((r) => { signal.addEventListener('abort', () => r(null), { once: true }); });
-      const sent = send(schema ? `${task.prompt}\n\n${structuredOutputFragment(schema)}` : task.prompt)
+      const sent = send(schema ? `${task.prompt}\n\n${structuredOutputFragment()}` : task.prompt)
         .then(() => { watch.evaluate(); return watch.outcome; }, (e: unknown): SessionOutcome => ({ kind: 'send_failed', message: errMsg(e) }));
       return this.#replyFor(task, inst, await Promise.race([stopped, sent, watch.outcome]));
     } finally {
@@ -244,7 +244,7 @@ export class RunAgents {
       switch (outcome.kind) {
         case 'schema_mismatch': return {
           code: 'AGENT_SCHEMA_MISMATCH', schemaErrors: outcome.errors,
-          message: `the final message did not match the schema after ${outcome.retries} retries: ${outcome.errors.join('; ')}`,
+          message: `the agent submitted no output matching the schema after ${outcome.retries} retries: ${outcome.errors.join('; ')}`,
         };
         case 'turn_error': return { code: 'AGENT_TURN_ERROR', message: text ?? 'its last turn ended in an error', ...(status === null ? {} : { apiStatus: status }) };
         case 'interrupted': return { code: 'AGENT_INTERRUPTED', message: 'its turn was stopped and nobody prompted it again' };

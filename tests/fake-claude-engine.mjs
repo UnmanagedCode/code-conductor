@@ -26,6 +26,10 @@
 //                   "delay_ms"?: number } ]
 //   }
 //
+// An emit entry `{ "type": "mcp_call", "name", "arguments" }` is no event: the
+// fake POSTs that tools/call to the server in its --mcp-config, as the CLI would,
+// and waits for the answer before the next entry.
+//
 // Inbound control_request messages get a synthetic control_response unless the
 // scenario lists their subtype in `swallow_control` — the ONLY way to stage a
 // request the CLI never answers, i.e. a real _controlRequest timeout
@@ -56,7 +60,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 
 function parseArgv(argv) {
-  const out = { sessionId: null, resumeId: null, mode: 'default', pluginDirs: [], otherFlags: [] };
+  const out = { sessionId: null, resumeId: null, mode: 'default', pluginDirs: [], mcpConfig: null, otherFlags: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -64,6 +68,7 @@ function parseArgv(argv) {
     else if (a === '--resume') out.resumeId = next();
     else if (a === '--permission-mode') out.mode = next();
     else if (a === '--plugin-dir') out.pluginDirs.push(next());
+    else if (a === '--mcp-config') out.mcpConfig = next();
     else out.otherFlags.push(a);
   }
   return out;
@@ -197,9 +202,21 @@ export async function runFakeClaude({ argv, env, cwd, stdin, stdout, stderr, onR
     stdout.write(JSON.stringify(out) + '\n');
   }
 
+  async function mcpCall({ name, arguments: input }) {
+    const { url } = JSON.parse(args.mcpConfig).mcpServers['code-conductor'];
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }),
+    });
+    const body = await res.json();
+    if (!body.result || body.result.isError) stderr.write(`fake-claude: mcp_call ${name} failed: ${JSON.stringify(body)}\n`);
+  }
+
   async function emitMany(events, delay = 0) {
     for (const e of events) {
-      emit(e);
+      if (e.type === 'mcp_call') await mcpCall(e);
+      else emit(e);
       if (delay > 0) await new Promise(r => setTimeout(r, delay));
     }
   }

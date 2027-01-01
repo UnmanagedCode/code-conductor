@@ -1,5 +1,5 @@
 {
- "_comment": "Headless root answering a --json-schema run: the first turn is prose, the re-prompt's turn is the value in a json fence.",
+ "_comment": "Headless root answering a --json-schema run: the first turn is prose with no submission; the re-prompt's turn submits the value and ends in prose.",
  "events": [
   {
    "type": "system",
@@ -95,6 +95,13 @@
    },
    "emit": [
     {
+     "type": "mcp_call",
+     "name": "submit_output",
+     "arguments": {
+      "answer": "42"
+     }
+    },
+    {
      "type": "stream_event",
      "event": {
       "type": "message_start",
@@ -122,7 +129,7 @@
       "index": 0,
       "delta": {
        "type": "text_delta",
-       "text": "```json\n{\"answer\": \"42\"}\n```"
+       "text": "Submitted the answer."
       }
      }
     },
@@ -147,7 +154,7 @@
       "content": [
        {
         "type": "text",
-        "text": "```json\n{\"answer\": \"42\"}\n```"
+        "text": "Submitted the answer."
        }
       ]
      }

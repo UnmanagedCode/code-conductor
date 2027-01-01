@@ -732,6 +732,7 @@ test('workerTools rejects `pin` and any object value, saying it takes allow/deny
 test('an explicit deny of an exempt tool is rejected at load; a covering wildcard is not', () => {
   expectErr(withWorkerTools({ AskUserQuestion: 'deny' }), /^stage 'a': workerTools cannot deny 'AskUserQuestion'/);
   expectErr(withWorkerTools({ ExitPlanMode: 'deny' }), /^stage 'a': workerTools cannot deny 'ExitPlanMode'/);
+  expectErr(withWorkerTools({ 'mcp__code-conductor__submit_output': 'deny' }), /^stage 'a': workerTools cannot deny 'mcp__code-conductor__submit_output'/);
   expectOk(withWorkerTools({ AskUserQuestion: 'allow' }));
   expectOk(withWorkerTools({ '*': 'deny', 'Ask*': 'deny' }));
 });

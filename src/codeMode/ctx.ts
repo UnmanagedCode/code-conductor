@@ -3,6 +3,7 @@
 
 import type { RunRegistry } from './runs.ts';
 import type { CallerKind } from '../toolAudience.ts';
+import type { JsonSchema } from '../headless/structured.ts';
 
 // The part of a registered tool code mode lists and signs.
 export interface ToolView {
@@ -32,6 +33,8 @@ export interface CodeModeCtx {
   run?: { callerId: string } | null;
   // Set on the one spawn_instance call `cc.agent` makes: the program it belongs to.
   agentRunId?: string;
+  // Set with it: the schema `cc.agent` was given, already checked.
+  agentSchema?: JsonSchema;
   // The CLI's id for this call (`params._meta["claudecode/toolUseId"]` on a
   // JSON-RPC tools/call; src/toolResultNudges.ts), or null when the call
   // carried none — every REST-alias call included.

@@ -39,7 +39,7 @@ A worktree from `list_projects` is `worktrees[i].worktreeName`, passed as `workt
 
 - **Several steps per item:** `cc.pipeline`, because no item waits for the slowest one. Use two `cc.parallel` steps only when the second needs all results of the first.
 - **Slots:** both return one per item, in order: `{ok: true, value}` or `{ok: false, error}`. A failed slot is not null: filter on `ok`, not with `filter(Boolean)`. Report the failed ones with `error.output`, the agent's last text, which usually says why.
-- **Answers your program reads** need a `schema`; the value is then the parsed object.
+- **Answers your program reads** need a `schema`; the value is then the object it describes.
 - **Each agent takes its own `model`**; without one it runs on the default tier.
 - **Agents share a checkout** unless given a worktree: one that edits gets `createWorktree: true`. The worktree outlives the program, so land or delete it afterwards.
 
