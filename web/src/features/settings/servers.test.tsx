@@ -330,7 +330,7 @@ describe('the list', () => {
 
   it('a server page says that this list is not the bar\'s', () => {
     const { unmount } = mount([]);
-    const intro = () => screen.getByText(/Other cc installs/).textContent;
+    const intro = () => screen.getByText(/other ccs that you can open/).textContent;
     expect(intro()).not.toContain('not this list');
     unmount();
     act(() => setPageEmbed(null, true, [], true));

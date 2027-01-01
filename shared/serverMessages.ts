@@ -1,6 +1,7 @@
 // The messages between the page that shows several ccs (the host) and each server
 // page it frames (`?view=server`): their shapes, and the validation each side runs
 // on what it receives. Contract: docs/embedding.md → Server page.
+import { isRecord } from './basics.ts';
 import type { PlaceState } from './place.ts';
 import { isServerId } from './servers.ts';
 import type { ServerState } from './wireRows.ts';
@@ -41,7 +42,6 @@ const isHash = (v: unknown): v is string => typeof v === 'string' && (v === '' |
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 const isText = (v: unknown): v is string => typeof v === 'string';
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
-const isRecord = (v: unknown): v is Fields => typeof v === 'object' && v !== null;
 
 const STATES: Record<ServerState, true> = { checking: true, ok: true, outdated: true, login_refused: true, unreachable: true, not_cc: true, self: true };
 
