@@ -10,11 +10,13 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { api, waitFor, instForSession, seedSessionJsonl } from './helpers.mjs';
 import { boot } from './relaunchCase.mjs';
+import { boot as bootAgents } from './runAgentCase.mjs';
 import { endTurn, say } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { installUsageSeamTripwire, assertUsageSeamsInstalled } from './overageUsageSeam.mjs';
 import { Instance } from '../src/instances.ts';
 import { setOnOverageAction } from '../src/appSettings.ts';
+import { DEFAULT_SUBSCRIBE_TIMEOUT_MS } from '../src/idleSubscriptions.ts';
 import { localPlace } from '../src/projects.ts';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 
@@ -80,9 +82,20 @@ async function wokenOnceAbout(r, cond, w) {
   return text;
 }
 
+// Every wake written is about `w`, and they went to `procs` in this order.
+function wokenAbout(r, w, procs) {
+  assert.equal(r.wakes().length, wakesAbout(r, w).length, 'no wake about anything else');
+  const names = r.launcher.children;
+  assert.deepEqual(wakesAbout(r, w).map(({ child }) => names.indexOf(child)), procs.map((p) => names.indexOf(p)));
+}
+
 async function neverWoken(r, cond) {
   await quiesceHub(r.hub);
   assert.equal(r.wakes().length, 0, 'no wake');
+  waitsOnNothing(r, cond);
+}
+
+function waitsOnNothing(r, cond) {
   assert.equal(cond.status, 'idle', 'no turn was started');
   assert.equal(r.instances.isIdleCaller(cond.id), false, 'the conductor waits on nothing');
 }
@@ -377,9 +390,9 @@ test('a turn that ended while the conductor was down and one that ends during it
   assert.ok(text.includes('> first'), text);
 });
 
-// Invariant: only the spawner's own wake covers what it was not told: another
-// conductor waiting on the same worker leaves that owed.
-test('a turn that ended while the spawner was down stays owed to it while another conductor waits on the worker', async (t) => {
+// Invariant: a report owed to the returned spawner is deferred like any wake while
+// the worker has a live subagent, and each of the two conductors then gets one.
+test('a report owed while the worker has a live subagent waits for it, and the spawner and another waiting conductor get one wake each', async (t) => {
   const r = await boot(t);
   const c = await r.conductor();
   const other = await r.conductor();
@@ -400,6 +413,171 @@ test('a turn that ended while the spawner was down stays owed to it while anothe
   await userTurn(r, w, 'wrap up');
   const count = (inst) => wakesAbout(r, w).filter(({ child }) => child === inst.proc).length;
   assert.deepEqual([count(back), count(other)], [1, 1]);
+});
+
+// Invariant: only the spawner's own wake settles what the spawner is owed.
+test('a turn that ended while the spawner was down wakes the other conductor then, and the spawner once it is back', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const other = await r.conductor();
+  const w = await worker(r, c);
+  await stop(r, c);
+  await r.dispatch(other, w);
+  await r.finish(w);
+  wokenAbout(r, w, [other.proc]);
+  await r.finish(other);
+  const back = await start(r, c);
+  await waitFor(() => r.wakes().length > 1, { timeout: 3000, label: 'the wake of the spawner' });
+  await r.finish(back);
+  wokenAbout(r, w, [other.proc, back.proc]);
+  assert.match(wakesAbout(r, w)[1].text, /finished its turn/);
+});
+
+// Invariant: a wake still armed on an idle worker when its conductor is stopped is
+// not lost.
+test('a wake held for the live subagent of an idle worker when the conductor is stopped is reported once after the resume', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await worker(r, c);
+  await w.prompt('the held turn', [], { author: 'human' });
+  say(w.proc, { type: 'system', subtype: 'task_started', task_id: 'bg1', task_type: 'local_agent', tool_use_id: 'tu1' });
+  await r.finish(w);
+  assert.equal(w.activeAgentTaskCount, 1, 'premise: the subagent is live');
+  assert.equal(r.instances.hasArmedWake(w.id), true, 'premise: the wake is armed on the idle worker');
+  assert.equal(r.hub._deferredWakes.has(c.id), false, 'premise: and not queued for the conductor');
+  await stop(r, c);
+  say(w.proc, { type: 'system', subtype: 'task_updated', task_id: 'bg1', patch: { status: 'completed' } });
+  await waitFor(() => w.activeAgentTaskCount === 0);
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'premise: nobody was told');
+  const back = await start(r, c);
+  const text = await wokenOnceAbout(r, back, w);
+  assert.match(text, /finished its turn/);
+  assert.ok(text.includes('> the held turn'), text);
+});
+
+// Invariant: a returning conductor waits on its own workers only.
+test('a conductor resumed while another one\'s worker is mid-turn neither waits on that worker nor is woken by it', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const other = await r.conductor();
+  const theirs = await worker(r, other);
+  await stop(r, c);
+  await theirs.prompt('a long job');
+  const back = await start(r, c);
+  assert.equal(theirs.status, 'turn', 'premise: still running');
+  waitsOnNothing(r, back);
+  await r.finish(theirs);
+  wokenAbout(r, theirs, [other.proc]);
+  await r.finish(other);
+  wokenAbout(r, theirs, [other.proc]);
+  waitsOnNothing(r, back);
+});
+
+// ── what leaves nothing owed ─────────────────────────────────────────────────
+
+const failedSend = (c) => c.ringSnapshot().some((e) => e.data?.line?.startsWith('idle-callback delivery failed'));
+
+// Invariant: only a lost turn report is owed. A message or a heartbeat that the
+// conductor's stop loses is not, so a turn reported before the stop is not
+// reported again. `sendMidTurn` has the running worker's message or heartbeat sent.
+// It is lost on its way to the stopped conductor or, with `queued`, out of the
+// queue a failed send put it in.
+async function losesNoReport(t, { queued, sendMidTurn }) {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await worker(r, c);
+  const first = c.proc;
+  const send = r.holdNext(c, 'prompt', queued ? { fail: 'not now' } : {});
+  await sendMidTurn(r, w, t);
+  await send.entered();
+  endTurn(w);
+  await waitFor(() => r.wakes().length > 0, { timeout: 3000, label: 'the report of the turn' });
+  assert.match(r.wakes()[0].text, /finished its turn/, 'premise: the turn was reported');
+  if (queued) {
+    send.open();
+    await waitFor(() => r.hub._deferredWakes.get(c.id)?.length === 1, { label: 'the failed send to be queued' });
+  }
+  await stop(r, c);
+  if (!queued) {
+    send.open();
+    await waitFor(() => failedSend(c), { label: 'the send to fail' });
+    assert.equal(r.hub._deferredWakes.has(c.id), false, 'premise: dropped, not queued');
+  }
+  const back = await start(r, c);
+  await quiesceHub(r.hub);
+  wokenAbout(r, w, [first]);
+  waitsOnNothing(r, back);
+}
+const message = async (r, w) => {
+  await w.prompt('go');
+  void r.track(callAs(r, w, 'notify_conductor', { message: 'halfway there' }));
+};
+const heartbeat = async (r, w, t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  await w.prompt('go');
+  t.mock.timers.tick(DEFAULT_SUBSCRIBE_TIMEOUT_MS);
+  t.mock.timers.reset(); // one beat only
+};
+test('a notify_conductor message dropped because the conductor was stopped reports no turn after the resume', (t) => losesNoReport(t, { queued: false, sendMidTurn: message }));
+test('a notify_conductor message still queued when the conductor is stopped reports no turn after the resume', (t) => losesNoReport(t, { queued: true, sendMidTurn: message }));
+test('a heartbeat dropped because the conductor was stopped reports no turn after the resume', (t) => losesNoReport(t, { queued: false, sendMidTurn: heartbeat }));
+test('a heartbeat still queued when the conductor is stopped reports no turn after the resume', (t) => losesNoReport(t, { queued: true, sendMidTurn: heartbeat }));
+
+// Invariant: the prompts a lost wake carried are quoted with, and before, those
+// the user gave the worker since.
+test('the user\'s prompt in a lost wake and one given while the conductor was down are quoted in one wake, oldest first', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await worker(r, c);
+  await w.prompt('the older prompt', [], { author: 'human' });
+  const stub = r.holdNext(r.hub, '_buildFoldedStub');
+  endTurn(w);
+  await stub.entered();
+  await stop(r, c);
+  await userTurn(r, w, 'the newer prompt');
+  stub.open();
+  await waitFor(() => failedSend(c), { label: 'the wake to be lost' });
+  assert.equal(r.wakes().length, 0, 'premise: never sent');
+  const text = await wokenOnceAbout(r, await start(r, c), w);
+  const at = ['> the older prompt', '> the newer prompt'].map((q) => text.indexOf(q));
+  assert.ok(at[0] >= 0 && at[0] < at[1], text);
+});
+
+// A background program's agent, in its turn, whose CLI outlives the stop signals:
+// its conductor can then be back before the agent has left the registry.
+async function lingeringAgent(t) {
+  const r = await bootAgents(t);
+  await r.run(`return await cc.agent('go', { project: 'p' });`);
+  const agent = await r.agent('go');
+  agent.proc.kill = () => true;
+  return { r, c: r.c, agent };
+}
+async function agentNeverReported(r, c, agent) {
+  const back = await start(r, c);
+  assert.ok(r.instances.byId.has(agent.id) && agent.proc && agent.status === 'idle', 'premise: the agent is still there, its turn over');
+  assert.equal(agent.callerInstanceId, back.id, 'premise: and is the returned conductor\'s');
+  await neverWoken(r, back);
+}
+
+// Invariant: a background program's agent reports to its program only, so its
+// conductor is never owed a turn of it.
+test('a program\'s agent that ends its turn while its stopped conductor is away wakes nobody after the resume', async (t) => {
+  const { r, c, agent } = await lingeringAgent(t);
+  await stop(r, c);
+  await r.finish(agent);
+  await agentNeverReported(r, c, agent);
+});
+test('a wake about a program\'s agent its conductor had prompted, lost with the stop, is not reported after the resume', async (t) => {
+  const { r, c, agent } = await lingeringAgent(t);
+  await r.dispatch(c, agent);
+  const stub = r.holdNext(r.hub, '_buildFoldedStub');
+  endTurn(agent);
+  await stub.entered();
+  await stop(r, c);
+  stub.open();
+  await waitFor(() => failedSend(c), { label: 'the wake to be lost' });
+  await agentNeverReported(r, c, agent);
 });
 
 // Invariant: a report the conductor is owed when the usage-limit lock is on waits
