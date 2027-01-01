@@ -14,7 +14,7 @@ import path from 'node:path';
 import { api, registerLocalProject, waitFor } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { bootWithSession, runCodeRest } from './codeModeClient.mjs';
-import { boot, answer, apiError, write } from './runAgentCase.mjs';
+import { boot, answer, apiError, submit, write } from './runAgentCase.mjs';
 import * as projects from '../src/projects.ts';
 
 const SKILL = path.join(import.meta.dirname, '..', 'claude-plugin', 'skills', 'scripting', 'SKILL.md');
@@ -66,11 +66,15 @@ test("the skill's fan-out sample brings one report with every project's outcome"
     return waitFor(() => r.agents().find((i) => i.status === 'turn' && i.summary().title === label), { label });
   };
   const [p, q, broken] = await Promise.all(['p', 'q', 'r'].map((name) => at(name, 'check')));
-  answer(p, '{"problems": ["step 1 is gone", "step 2 is gone"]}');
-  answer(q, '{"problems": []}');
+  const deliver = async (agent, value) => {
+    await submit(r, agent, value);
+    answer(agent, 'Checked.');
+  };
+  await deliver(p, { problems: ['step 1 is gone', 'step 2 is gone'] });
+  await deliver(q, { problems: [] });
   write(broken, 'README.md names no setup steps');
   apiError(broken, 429, 'quota exhausted');
-  answer(await at('p', 'verify'), '{"problems": ["step 2 is gone"]}');
+  await deliver(await at('p', 'verify'), { problems: ['step 2 is gone'] });
   const { value, left } = await r.report();
   assert.deepEqual(value.done, [{ project: 'p', problems: ['step 2 is gone'] }, { project: 'q', problems: [] }]);
   assert.deepEqual(value.failed.map(({ project, code, output }) => [project, code, output]), [['r', 'AGENT_TURN_ERROR', 'README.md names no setup steps']]);
