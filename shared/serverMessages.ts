@@ -13,8 +13,8 @@ export interface ServerIcon { id: string; name: string; letters: string; color: 
 /** Everything the server bar draws. `selected` is MAIN or a server id; `canManage`: the host's own cc has a Settings to manage its servers in. */
 export interface ServerBarModel { selected: string; canManage: boolean; mainWaiting: number; servers: ServerIcon[] }
 
-/** A page's place as a message carries it: the hash and what its history entry remembers. */
-interface PlaceFields { hash: string; view: boolean; from: string | null }
+/** A page's place as a message carries it: the hash and what its history entry remembers. `list` is sent only when it holds: the other cc may be a version that does not know it. */
+interface PlaceFields { hash: string; view: boolean; from: string | null; list?: true }
 
 export type ServerViewMessage = { type: 'serverView'; shown: boolean; name: string; menu: boolean; bar: ServerBarModel | null };
 export type ServerPlaceMessage = { type: 'serverPlace' } & PlaceFields;
@@ -31,11 +31,15 @@ export interface ServerPageMessages {
 type ServerPageMessageType = keyof ServerPageMessages;
 export type ServerPageMessage = { [T in ServerPageMessageType]: { type: T } & ServerPageMessages[T] }[ServerPageMessageType];
 
-export const placeFields = (hash: string, state: PlaceState): PlaceFields =>
-  ({ hash, view: state?.ccView === 1, from: state?.ccView === 1 && typeof state.ccFrom === 'string' ? state.ccFrom : null });
+export const placeFields = (hash: string, state: PlaceState): PlaceFields => ({
+  hash,
+  view: state?.ccView === 1,
+  from: state?.ccView === 1 && typeof state.ccFrom === 'string' ? state.ccFrom : null,
+  ...(state?.ccView === 1 && state.ccList === 1 ? { list: true } : {}),
+});
 
-export const placeState = ({ view, from }: Pick<PlaceFields, 'view' | 'from'>): PlaceState =>
-  (view ? { ccView: 1, ...(from === null ? {} : { ccFrom: from }) } : null);
+export const placeState = ({ view, from, list }: Omit<PlaceFields, 'hash'>): PlaceState =>
+  (view ? { ccView: 1, ...(from === null ? {} : { ccFrom: from }), ...(list ? { ccList: 1 } : {}) } : null);
 
 type Fields = Record<string, unknown>;
 const isHash = (v: unknown): v is string => typeof v === 'string' && (v === '' || v.startsWith('#'));
@@ -46,8 +50,9 @@ const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const STATES: Record<ServerState, true> = { checking: true, ok: true, outdated: true, login_refused: true, unreachable: true, not_cc: true, self: true };
 
 function parsePlace(d: Fields): PlaceFields | null {
-  const { hash, view, from } = d;
-  return isHash(hash) && isBool(view) && (from === null || isText(from)) ? { hash, view, from } : null;
+  const { hash, view, from, list } = d;
+  if (!isHash(hash) || !isBool(view) || !(from === null || isText(from)) || !(list === undefined || isBool(list))) return null;
+  return { hash, view, from, ...(list ? { list } : {}) };
 }
 
 function parseIcon(v: unknown): ServerIcon | null {

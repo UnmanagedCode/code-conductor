@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
-import { browserPlace, emitPlace, onPlace, place, setPlaceBackend } from '../shared/place.ts';
+import { browserPlace, emitPlace, onPlace, place, samePlaceState, setPlaceBackend } from '../shared/place.ts';
 import { pushSessionAnchor, readSessionAnchor, writeSessionAnchor } from '../shared/anchor.ts';
 
 // A page at `href` whose history calls are recorded; the module reads its globals per call.
@@ -106,4 +106,12 @@ test('another backend: it gets every write, and listeners hear its events and ne
   setPlaceBackend(null);
   fire('popstate');
   assert.deepEqual(heard, ['#session=mine', '#session=browser']);
+});
+
+test('two entry states are the same only when they remember the same things', () => {
+  const list = { ccView: 1, ccList: 1 };
+  assert.equal(samePlaceState({ ccView: 1 }, list), false, 'a host posts the change to the page it frames');
+  assert.equal(samePlaceState(list, { ...list }), true);
+  assert.equal(samePlaceState({ ccView: 1 }, { ccView: 1, ccFrom: 'q' }), false);
+  assert.equal(samePlaceState(null, null), true);
 });

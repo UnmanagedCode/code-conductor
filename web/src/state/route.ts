@@ -1,5 +1,5 @@
 // Hash routing. The hash names the main view: a session (`#session=<sid>`, the
-// anchor a reload restores), or a full-page view — `#settings[/<section>]`,
+// anchor a reload restores), or a full-page view — `#settings[/<section>[/<item>]]`,
 // `#costs`, `#commits`, `#review`, `#plugin/<id>/<subpath>`. Full-page views are
 // opened with a history push and closed with history.back(), so the browser's
 // back button and Escape behave alike. A link from a plugin page to another plugin
@@ -17,6 +17,8 @@ export type Route = {
   sessionId: string | null;
   /** Settings section, or the plugin id + subpath. */
   section: string | null;
+  /** What a settings hash holds after its section, undecoded (Settings → Plugins names a plugin there); null for none. */
+  settingsPath: string | null;
   pluginId: string | null;
   pluginPath: string;
   /** The commit history a `#commits/<project>[/<worktree>]` route names; null for plain `#commits` (its params ride in viewStore). */
@@ -32,8 +34,11 @@ function decode(segment: string): string | null {
 /** The route a hash names; a hash with a malformed escape names no view, so it reads as the session view. */
 export function parseHash(hash: string): Route {
   const h = hash.startsWith('#') ? hash.slice(1) : hash;
-  const base: Route = { view: 'session', sessionId: null, section: null, pluginId: null, pluginPath: '', commits: null, hash };
-  if (h === 'settings' || h.startsWith('settings/')) return { ...base, view: 'settings', section: h.slice('settings/'.length) || null };
+  const base: Route = { view: 'session', sessionId: null, section: null, settingsPath: null, pluginId: null, pluginPath: '', commits: null, hash };
+  if (h === 'settings' || h.startsWith('settings/')) {
+    const [, section, rest] = /^([^/]*)\/?(.*)$/s.exec(h.slice('settings/'.length))!;
+    return { ...base, view: 'settings', section: section || null, settingsPath: rest || null };
+  }
   if (h === 'costs') return { ...base, view: 'costs' };
   if (h === 'commits') return { ...base, view: 'commits' };
   if (h.startsWith('commits/')) {
@@ -187,6 +192,22 @@ export function closeView(activeSessionId: string | null) {
   }
   writeSessionAnchor(activeSessionId);
   sync();
+}
+
+/** An entry on top of the list its item was opened from, so going up to the list is a history.back(). */
+const LIST_ENTRY = { ...VIEW_ENTRY, ccList: 1 } as const;
+
+/** Open an item of a list as the page's only content, one history entry above the list. */
+export function openListItem(hash: string) {
+  if (place.hash() === hash) return;
+  place.push(hash, LIST_ENTRY);
+  sync();
+}
+
+/** Go from an item up to its list at `listHash`: back where the item was opened from it, else (a deep link) written over the item's address. */
+export function closeListItem(listHash: string) {
+  if (place.state()?.ccList === LIST_ENTRY.ccList) place.back();
+  else replaceHash(listHash);
 }
 
 /** Called after the anchor is rewritten programmatically (writeSessionAnchor / pushSessionAnchor). */
