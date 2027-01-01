@@ -96,6 +96,17 @@ describe('Plugins → one pane', () => {
     expect(elsewhere()).not.toBeNull();
   });
 
+  it('a plugin opened by its address from the list also leaves the list where it was', async () => {
+    await openFromSession();
+    scroller().scrollTop = 120;
+    fireEvent.scroll(scroller());
+    act(() => { history.pushState({ ccView: 1, ccList: 1 }, '', `/${LIST}/project/bb-project/bb`); syncRoute(); });
+    expect(details('Bb')).toBeTruthy();
+    expect(scroller().scrollTop).toBe(0);
+    backToList();
+    expect(scroller().scrollTop).toBe(120);
+  });
+
   it("a row's action opens its plugin's page", async () => {
     await openFromSession();
     fireEvent.click(rowAction('Bb')!);
@@ -112,6 +123,40 @@ describe('Plugins → one pane', () => {
     expect(location.hash).toBe(LIST);
     expect(history.length).toBe(entries);
     expect(listed()).toHaveLength(3);
+  });
+});
+
+describe('Plugins → one pane, opened by its address', () => {
+  const heading = () => within(details('Wiki')).getByRole('heading', { name: 'Wiki' });
+  /** Opens the address while the library is still on its way; returns what lets it in. */
+  function openLoading() {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const held = new ReadableStream<Uint8Array>({ start: (c) => { body = c; } });
+    servePlugins(() => ({ rows, library, skipped: [], projects: [] }), { 'GET /api/plugins/library': () => new Response(held) });
+    openAt(`${LIST}/library/wiki`);
+    return () => { body.enqueue(new TextEncoder().encode(JSON.stringify({ entries: library, skipped: [] }))); body.close(); };
+  }
+
+  it('the name heading gets the focus once the plugin is found', async () => {
+    const arrive = openLoading();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'All plugins' })).not.toBeNull());
+    expect(queryDetails()).toBeNull();
+    arrive();
+    await waitFor(() => expect(queryDetails('Wiki')).not.toBeNull());
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it.each<[string, () => HTMLElement]>([
+    ['outside the page', () => within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('link', { name: 'Archived' })],
+    ['on "All plugins"', () => screen.getByRole('button', { name: 'All plugins' })],
+  ])('the focus stays where the user put it while the plugin loaded: %s', async (_name, where) => {
+    const arrive = openLoading();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'All plugins' })).not.toBeNull());
+    const el = where();
+    el.focus();
+    arrive();
+    await waitFor(() => expect(queryDetails('Wiki')).not.toBeNull());
+    expect(document.activeElement).toBe(el);
   });
 });
 
@@ -160,6 +205,12 @@ describe('Plugins → addresses', () => {
     ['a bad escape', `${LIST}/project/%E0%A4%A/x`],
     ['an unknown plugin', `${LIST}/library/nope`],
     ['a form that names nothing', `${LIST}/whatever`],
+    ['a project form without a project', `${LIST}/project`],
+    ['a project form with an empty project', `${LIST}/project/`],
+    ['a project form with an empty id', `${LIST}/project/bb-project/`],
+    ['a library form without an entry', `${LIST}/library`],
+    ['a library form with an empty entry', `${LIST}/library/`],
+    ['an empty first segment', `${LIST}//project/bb-project/bb`],
   ])('%s shows the list and says the plugin is not there', async (_name, address) => {
     openAt(address);
     await waitFor(() => expect(screen.queryByText('That plugin is no longer here.')).not.toBeNull());

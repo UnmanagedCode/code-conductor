@@ -176,6 +176,7 @@ export const isLibraryPath = (path: string): boolean => path.startsWith('library
 export function itemAt(path: string, items: PluginItem[]): PluginItem | null {
   let segments: string[];
   try { segments = path.split('/').map(decodeURIComponent); } catch { return null; }
+  if (segments.length < 2 || segments.includes('')) return null;
   const [kind, name, id = null] = segments;
   if (kind === 'library' && segments.length === 2) return items.find((i) => i.entryIds.includes(name)) ?? null;
   if (kind !== 'project' || segments.length > 3) return null;

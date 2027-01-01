@@ -165,6 +165,32 @@ test.describe('Settings → Plugins on a desktop', () => {
     await expect(nameOf(page, 'Pane Plug 1')).toBeFocused();
   });
 
+  test('a width that crosses the two-pane limit keeps what is read, what has the focus and the place in the list', async ({ page }) => {
+    let reads = 0;
+    page.on('request', (r) => { if (r.url().endsWith('/pane-lib-long/info')) reads++; });
+    await openPlugins(page, { viewport: { width: 1440, height: 900 } });
+    await nameOf(page, LONG).click();
+    const details = detailsOf(page, LONG);
+    await expect(details.getByText('The last line')).toBeAttached();
+    await loadImages(details);
+    await nameOf(page, 'Pane Plug 20').scrollIntoViewIfNeeded();
+    const top = () => scrollerOf(nameOf(page, LONG)).then((s) => s.evaluate((e) => e.scrollTop));
+    const before = await top();
+    expect(before, 'fixture check: the list is scrolled').toBeGreaterThan(100);
+    const log = details.getByRole('button', { name: 'Log', exact: true });
+    await log.focus();
+    const read = details.getByText('Paragraph 12', { exact: true });
+    await read.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    for (const width of [900, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(listOf(page)).toHaveCount(width === 900 ? 0 : 1);
+      await expect(log, `the focus at ${width}px`).toBeFocused();
+      await expect(read, `what was read at ${width}px`).toBeInViewport();
+    }
+    expect(Math.abs((await top()) - before), 'the list is where it was').toBeLessThanOrEqual(1);
+    expect(reads, 'the info page was read once').toBe(1);
+  });
+
   test('beside the widest sidebar at 768px nothing scrolls sideways, and the row action fits', async ({ page }) => {
     await openPlugins(page, { viewport: { width: 768, height: 900 }, sidebar: 560 });
     await noSidewaysScroll(listOf(page), 'list @ 768');

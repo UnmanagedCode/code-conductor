@@ -1,16 +1,18 @@
 import * as React from 'react';
-import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
+import { ArrowLeftIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { localStore } from '@shared/pageScope';
+import { cn } from '@/lib/utils';
 import { useStore } from '@/state/createStore';
 import { closeListItem, openListItem, replaceHash, useRoute } from '@/state/route';
 import { Status } from './ui';
 import { restartableRows } from './pluginLogic';
 import { PLUGINS_ADDRESS, groupItems, isInstalled, isLibraryPath, itemAddress, itemAt, matchesSearch, pluginItems, type GroupBy, type PluginItem } from './pluginItems';
 import { PENDING_LABEL, loadPlugins, pluginsStore, rescan, restartAll, stillLoading, useUpdateAllPlugins, type PluginsState } from './pluginsStore';
-import { PluginList, rowName } from './PluginList';
-import { AllPlugins, PluginPane } from './PluginPane';
+import { PluginList, ROW, rowName } from './PluginList';
+import { PluginPane } from './PluginPane';
 import { useSettingsHost } from './settingsHost';
+import { placeIn, showPlace, type ViewPlace } from './viewPlace';
 
 /** The section width from which the list and the details stand side by side. */
 export const TWO_PANES_MIN_PX = 768;
@@ -28,13 +30,19 @@ function useGroupBy() {
   return [by, change] as const;
 }
 
-/** The element's width, known before the first paint; null until it is measured. */
-function useWidth(ref: React.RefObject<HTMLElement | null>): number | null {
+/** The element's width, known before the first paint; null until it is measured. `beforeChange` runs while the page is still laid out for the old one. */
+function useWidth(ref: React.RefObject<HTMLElement | null>, beforeChange: (next: number) => void): number | null {
   const [width, setWidth] = React.useState<number | null>(null);
+  const before = React.useRef(beforeChange);
+  React.useLayoutEffect(() => { before.current = beforeChange; });
   React.useLayoutEffect(() => {
     const el = ref.current!;
     setWidth(el.clientWidth);
-    const observer = new ResizeObserver((entries) => setWidth(entries[entries.length - 1].contentRect.width));
+    const observer = new ResizeObserver((entries) => {
+      const next = entries[entries.length - 1].contentRect.width;
+      before.current(next);
+      setWidth(next);
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, [ref]);
@@ -89,6 +97,15 @@ function countLine(state: PluginsState, items: PluginItem[], shown: number): str
   ].join(' · ');
 }
 
+const fits = (width: number) => width >= TWO_PANES_MIN_PX;
+/** Both panes, or the one that shows. */
+type Layout = 'two' | 'list' | 'details';
+/** A list's scroll position and the plugin that was selected there when it was left. */
+type Left = { top: number; ident: string | null };
+
+// The parts of the details that can hold the place in a scrolled view. The strip sticks to its top, so it cannot.
+const READ = ['h1', 'h2', 'h3', 'h4', 'p', 'li', 'img', 'pre', 'dt', 'button'].map((t) => `${t}:not([data-plugin-strip] *)`).join();
+
 export function PluginsSection() {
   const state = useStore(pluginsStore, (s) => s);
   const { rows, library, query, notices, loadError, line, busy } = state;
@@ -96,9 +113,25 @@ export function PluginsSection() {
   const path = route.view === 'settings' && route.section === 'plugins' ? route.settingsPath : null;
   const host = useSettingsHost();
   const root = React.useRef<HTMLDivElement>(null);
-  const width = useWidth(root);
+  const frame = React.useRef<HTMLDivElement>(null);
+  const listBox = () => root.current!.querySelector<HTMLElement>('[data-plugin-list]');
+  /** What the last render showed, and the plugin last shown in any. */
+  const was = React.useRef<{ layout: Layout | null; ident: string | null; last: string | null }>({ layout: null, ident: null, last: null });
+  /** Taken as the width crosses the limit: the place in the pane that both layouts show, and whether the focus was in the page. */
+  const crossing = React.useRef<{ place: ViewPlace; focused: boolean }>({ place: null, focused: false });
+  /** Where the list was left, as the page's own content and as a pane. */
+  const left = React.useRef<{ page: Left | null; pane: Left | null }>({ page: null, pane: null });
+  const width = useWidth(root, (next) => {
+    const { layout, ident } = was.current;
+    if (!layout || fits(next) === (layout === 'two')) return;
+    const list = listBox();
+    const scroller = layout !== 'two' ? host.scroller.current : path !== null ? frame.current : list;
+    const blocks = path !== null ? frame.current!.querySelectorAll(READ) : list!.querySelectorAll(`[${ROW}]`);
+    crossing.current = { place: scroller && placeIn(scroller, Array.from(blocks)), focused: root.current!.contains(document.activeElement) };
+    if (layout === 'two') left.current.pane = { top: list!.scrollTop, ident };
+  });
   const measured = width !== null;
-  const twoPanes = measured && width >= TWO_PANES_MIN_PX;
+  const twoPanes = measured && fits(width);
   const [by, setBy] = useGroupBy();
 
   /** The mount's own load has ended, so an address that names nothing will stay that way. */
@@ -145,77 +178,95 @@ export function PluginsSection() {
     return () => { back.current = null; };
   }, [alone, goBack, host]);
 
-  /** Where the list was, and on which plugin, when a plugin's page took its place. */
-  const left = React.useRef<{ top: number; ident: string | null }>({ top: 0, ident: null });
   const select = (item: PluginItem) => {
     setGone(null);
-    left.current.ident = item.ident;
+    if (!twoPanes) left.current.page = { top: host.scroller.current?.scrollTop ?? 0, ident: item.ident };
     (twoPanes ? replaceHash : openListItem)(itemAddress(item));
   };
 
-  // Only while the list shows: the page that replaces it scrolls the same element.
+  const layout: Layout | null = !measured ? null : twoPanes ? 'two' : alone ? 'details' : 'list';
+  const ident = selected?.ident ?? null;
+  // Only while the list shows: the details that replace it scroll the same element.
   React.useLayoutEffect(() => {
     const scroller = host.scroller.current;
-    if (!measured || twoPanes || alone || !scroller) return;
-    const record = () => { left.current.top = scroller.scrollTop; };
+    if (layout !== 'list' || !scroller) return;
+    const record = () => { left.current.page = { top: scroller.scrollTop, ident: left.current.page?.ident ?? null }; };
     scroller.addEventListener('scroll', record, { passive: true });
     return () => scroller.removeEventListener('scroll', record);
-  }, [measured, twoPanes, alone, host]);
+  }, [layout, host]);
 
-  /** What one pane last showed; null before the first measure and while there are two. */
-  const was = React.useRef<'list' | 'details' | null>(null);
   React.useLayoutEffect(() => {
     const before = was.current;
-    was.current = !measured || twoPanes ? null : alone ? 'details' : 'list';
-    if (!before || !was.current || before === was.current) return;
-    const scroller = host.scroller.current;
-    if (alone) {
-      if (scroller) scroller.scrollTop = 0;
-      root.current?.querySelector<HTMLElement>('[data-plugin-heading]')?.focus({ preventScroll: true });
-    } else {
-      if (scroller) scroller.scrollTop = left.current.top;
-      if (left.current.ident) rowName(root.current, left.current.ident)?.focus({ preventScroll: true });
+    const last = ident ?? before.last;
+    was.current = { layout, ident, last };
+    if (!layout || (before.layout === layout && before.ident === ident)) return;
+    const page = host.scroller.current;
+    // The frame takes the focus only as a pane.
+    const unfocused = () => !document.activeElement || document.activeElement === document.body || (!twoPanes && document.activeElement === frame.current);
+    const focusHeading = () => frame.current?.querySelector<HTMLElement>('[data-plugin-heading]')?.focus({ preventScroll: true });
+    const row = () => (last ? rowName(root.current, last) : null);
+    /** Puts the list back where it was left; the plugin selected since then is brought into view. */
+    const returnTo = (scroller: HTMLElement | null, place: Left | null) => {
+      if (scroller) scroller.scrollTop = place?.top ?? 0;
+      if (place?.ident !== last) row()?.closest(`[${ROW}]`)?.scrollIntoView({ block: 'nearest' });
+    };
+
+    if (before.layout && (before.layout === 'two') !== twoPanes) {
+      const { place, focused } = crossing.current;
+      if (twoPanes && page) page.scrollTop = 0;
+      const scroller = !twoPanes ? page : path !== null ? frame.current : listBox();
+      if (scroller) showPlace(scroller, place);
+      if (before.layout === 'details') returnTo(listBox(), left.current.pane);
+      if (focused && unfocused()) {
+        const target = layout === 'details' ? null : row();
+        if (target) target.focus({ preventScroll: true }); else focusHeading();
+      }
+    } else if (layout === 'two') {
+      if (frame.current) frame.current.scrollTop = 0;
+    } else if (layout === 'details') {
+      if (page) page.scrollTop = 0;
+      if (unfocused()) focusHeading();
+    } else if (before.layout === 'details') {
+      returnTo(page, left.current.page);
+      row()?.focus({ preventScroll: true });
     }
-  }, [measured, twoPanes, alone, host]);
+  }, [layout, ident, twoPanes, path, host]);
 
   // The list line and its errors are not on screen beside a plugin that shows alone.
   const errors = [loadError.rows, loadError.library].filter((e): e is string => !!e);
   const paneErrors = alone ? errors : loadError.library && (!library || (path !== null && isLibraryPath(path))) ? [loadError.library] : [];
-  const pane = selected
-    ? <PluginPane key={selected.ident} item={selected} onBack={alone ? goBack : null} missing={paneErrors} />
-    : path !== null && (
-      <div className="space-y-3">
-        {alone && <AllPlugins onClick={goBack} />}
-        <Status text={missing ?? 'Loading…'} />
-      </div>
-    );
-
   const counts = line ? null : gone ?? countLine(state, items, found.length);
-  const list = (
-    <PluginList groups={groupItems(found, by)} selected={selected?.ident ?? null} by={by} framed={twoPanes} empty={!items.length} onBy={setBy} onSelect={select} />
-  );
   return (
     <div ref={root} className={twoPanes ? 'flex h-(--section-height) min-h-[28rem] min-w-0 flex-col gap-4' : 'min-w-0 space-y-4'} data-plugins-page>
-      {alone ? <div className="@container/details min-w-0">{pane}</div> : (
-        <>
-          <PageHeader />
-          <div className="space-y-1 [overflow-wrap:anywhere] empty:hidden" data-plugins-lines>
-            <Status text={line?.text ?? counts} tone={line?.tone} />
-            <Status text={notices.rows} tone="error" />
-            <Status text={notices.library} tone="error" />
-            {errors.map((text) => <Status key={text} text={text} tone="error" />)}
-          </div>
-          {twoPanes ? (
-            <div className="grid min-h-0 flex-1 grid-cols-[21rem_minmax(0,1fr)] overflow-hidden rounded-xl border">
-              {list}
-              {/* Keyed so that each plugin opens at its top. */}
-              <div key={selected?.ident} data-plugin-frame role="region" aria-label={selected ? `Details of ${selected.name}` : 'Details'} tabIndex={0} className="@container/details min-h-0 min-w-0 overflow-y-auto px-5 pb-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>*]:pt-5">
-                {pane}
-              </div>
-            </div>
-          ) : list}
-        </>
+      {!alone && <PageHeader />}
+      {!alone && (
+        <div className="space-y-1 [overflow-wrap:anywhere] empty:hidden" data-plugins-lines>
+          <Status text={line?.text ?? counts} tone={line?.tone} />
+          <Status text={notices.rows} tone="error" />
+          <Status text={notices.library} tone="error" />
+          {errors.map((text) => <Status key={text} text={text} tone="error" />)}
+        </div>
       )}
+      {/* One tree for every width: a pane that shows before and after the width crosses the limit stays mounted, with what is loaded, open and focused in it. */}
+      <div className={twoPanes ? 'grid min-h-0 flex-1 grid-cols-[21rem_minmax(0,1fr)] overflow-hidden rounded-xl border' : 'min-w-0'}>
+        {!alone && <PluginList groups={groupItems(found, by)} selected={ident} by={by} framed={twoPanes} empty={!items.length} onBy={setBy} onSelect={select} />}
+        {(twoPanes || alone) && (
+          <div
+            ref={frame}
+            {...(twoPanes ? { 'data-plugin-frame': true, role: 'region', 'aria-label': selected ? `Details of ${selected.name}` : 'Details', tabIndex: 0 } : {})}
+            className={cn('@container/details min-w-0', twoPanes && 'min-h-0 overflow-y-auto px-5 pb-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>*]:pt-5')}
+          >
+            {alone && (
+              <div className="mb-3">
+                <Button size="sm" variant="link" className="px-0 text-foreground has-[>svg]:px-0" onClick={goBack}><ArrowLeftIcon /> All plugins</Button>
+              </div>
+            )}
+            {selected
+              ? <PluginPane key={selected.ident} item={selected} missing={paneErrors} />
+              : path !== null && <div><Status text={missing ?? 'Loading…'} /></div>}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

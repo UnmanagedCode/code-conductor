@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowLeftIcon, ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
+import { ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -134,11 +134,6 @@ function AutoStart({ row, item }: { row: PluginRow; item: PluginItem }) {
   );
 }
 
-/** Goes from a plugin that shows alone back to the list. */
-export const AllPlugins = ({ onClick }: { onClick: () => void }) => (
-  <Button size="sm" variant="link" className="px-0 text-foreground has-[>svg]:px-0" onClick={onClick}><ArrowLeftIcon /> All plugins</Button>
-);
-
 const MAIN = 'main';
 function Actions({ item }: { item: PluginItem }) {
   const main = mainAction(item);
@@ -241,10 +236,10 @@ function Facts({ item }: { item: PluginItem }) {
 }
 
 /**
- * One plugin's details, laid out by the width of the `@container/details` around it. `onBack` is there when they show in
- * place of the list. `missing` says why the library's part is not there.
+ * One plugin's details, laid out by the width of the `@container/details` around it. `missing` says why the library's
+ * part is not there.
  */
-export function PluginPane({ item, onBack, missing }: { item: PluginItem; onBack: (() => void) | null; missing: string[] }) {
+export function PluginPane({ item, missing }: { item: PluginItem; missing: string[] }) {
   const headingId = React.useId();
   const ref = React.useRef<HTMLElement>(null);
   const libraryLoaded = useStore(pluginsStore, (s) => !!s.library);
@@ -257,7 +252,6 @@ export function PluginPane({ item, onBack, missing }: { item: PluginItem; onBack
   return (
     <article ref={ref} aria-labelledby={headingId} className="min-w-0 @4xl/details:px-3 @4xl/details:py-2" data-plugin-details {...keep}>
       <header className="pb-4">
-        {onBack && <div className="mb-3"><AllPlugins onClick={onBack} /></div>}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <PluginTile item={item} large />
           <div className="min-w-0 flex-1 basis-40 space-y-1">

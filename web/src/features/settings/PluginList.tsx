@@ -9,7 +9,7 @@ import { ActionButton, useRunningOn } from './PluginControls';
 import { PluginTile, StatusIcon } from './PluginMark';
 import { useKeepFocus } from './useKeepFocus';
 
-const ROW = 'data-plugin-row';
+export const ROW = 'data-plugin-row';
 // Where the list has room a row's action shows on hover and focus. Until then it is out of the flow, so the name has the
 // whole row, and hidden by opacity, so it can still be focused. Without room it stands under the name and always shows:
 // a row that grew on hover would move the ones below it.
@@ -120,6 +120,7 @@ export function PluginList({ groups, selected, by, framed, empty, onBy, onSelect
       </div>
       <div
         ref={listRef}
+        data-plugin-list
         className={cn('@container/list space-y-4', framed && 'min-h-0 overflow-y-auto p-3')}
         onKeyDown={onKeyDown}
         onFocus={(e) => { keep.onFocus(e); const ident = rowOf(e.target)?.getAttribute(ROW); if (ident) setCurrent(ident); }}

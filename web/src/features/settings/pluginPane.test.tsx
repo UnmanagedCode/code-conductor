@@ -444,3 +444,84 @@ describe('Plugins → two panes', () => {
     expect(listed()).toHaveLength(2);
   });
 });
+
+describe('Plugins → the width crosses the two-pane limit', () => {
+  const LOG = 'listening on 41000';
+  const FAILED = { entryId: 'paged', hook: 'postPull', command: 'npm ci', state: 'failed', startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z', code: 7, tail: 'npm ERR!' } as const;
+  const heading = (name: string) => within(details(name)).getByRole('heading', { name });
+  const listScroller = () => screen.getByRole('region', { name: 'Plugins' }).querySelector<HTMLElement>('.overflow-y-auto')!;
+  const NAME = 'paged-project row';
+  beforeEach(async () => {
+    stubSectionWidth(1000);
+    library = [installed(PAGED), PLAIN];
+    rows = [pluginRow('aa'), pluginRow('paged-project', { setup: FAILED })];
+    serve({ 'GET /api/plugins/paged-project-plugin/log': () => ({ text: LOG, exists: true }) });
+    await show();
+    openPlugin(NAME);
+    await waitFor(() => expect(within(details()).queryByRole('heading', { name: 'Welcome' })).not.toBeNull());
+  });
+
+  it('the details stay as they are both ways: the loaded page, what is open and the focus', async () => {
+    const log = control('Log');
+    fireEvent.click(log);
+    await waitFor(() => expect(details().textContent).toContain(LOG));
+    const setup = within(details()).getByText('Setup output').closest('details')!;
+    setup.open = true;
+    log.focus();
+    for (const width of [700, 1000]) {
+      resizeSection(width);
+      expect(document.activeElement, `the focus at ${width}px`).toBe(log);
+      expect(details().textContent, `the log at ${width}px`).toContain(LOG);
+      expect(within(details()).getByText('Setup output').closest('details')!.open, `the setup output at ${width}px`).toBe(true);
+      expect(within(details()).queryByRole('heading', { name: 'Welcome' }), `the info page at ${width}px`).not.toBeNull();
+    }
+    expect(infoGets()).toEqual([INFO]);
+  });
+
+  it.each<[string, () => HTMLElement]>([
+    ['the list', () => nameButton('aa row')],
+    ['the page header', () => screen.getByRole('button', { name: 'Rescan' })],
+    ['the details as a whole', () => screen.getByRole('region', { name: `Details of ${NAME}` })],
+  ])('narrower, the name heading takes over the focus from %s', (_name, where) => {
+    where().focus();
+    resizeSection(700);
+    expect(document.activeElement).toBe(heading(NAME));
+  });
+
+  it("wider, the plugin's row takes over the focus from \"All plugins\"", () => {
+    resizeSection(700);
+    screen.getByRole('button', { name: 'All plugins' }).focus();
+    resizeSection(1000);
+    expect(document.activeElement).toBe(nameButton(NAME));
+  });
+
+  it('a focus that is nowhere in the page is left alone', () => {
+    expect(document.activeElement).toBe(document.body);
+    resizeSection(700);
+    expect(document.activeElement).toBe(document.body);
+    resizeSection(1000);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('the list comes back beside the details where it was scrolled', () => {
+    listScroller().scrollTop = 120;
+    resizeSection(700);
+    expect(screen.queryByRole('region', { name: 'Plugins' })).toBeNull();
+    resizeSection(1000);
+    expect(listScroller().scrollTop).toBe(120);
+  });
+});
+
+describe('Plugins → the width crosses the two-pane limit with nothing chosen', () => {
+  it("the list stays, and takes over the focus from the first plugin's details on that plugin's row", async () => {
+    stubSectionWidth(1000);
+    await show();
+    const row = nameButton('Paged');
+    control('Install').focus();
+    resizeSection(700);
+    expect(nameButton('Paged')).toBe(row);
+    expect(document.activeElement).toBe(row);
+    resizeSection(1000);
+    expect(document.activeElement).toBe(row);
+  });
+});
