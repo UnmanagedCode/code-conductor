@@ -2,7 +2,7 @@
 // prompt and nowhere else: the role doc is shared by every conductor, section
 // leads included, so the root's first turn is the only channel that reaches the
 // root alone (docs/features/conduct.md → Headless mode). The question answer and
-// the structured-output texts (src/headless/structured.ts) also go to the agents of
+// the structured-output texts below also go to the agents of
 // a background program (src/codeMode/runAgents.ts), so they name neither user.
 
 import { SUBMIT_OUTPUT_TOOL } from '../../shared/toolName.ts';
