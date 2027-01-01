@@ -17,6 +17,11 @@
 // browser can't import src/.
 const CC_MCP_SERVER = 'code-conductor';
 
+// The tool a session started with an output schema submits its result through
+// (src/submittedOutput.ts), and the name the CLI reports for it.
+export const SUBMIT_OUTPUT_TOOL = 'submit_output';
+export const SUBMIT_OUTPUT_WIRE_NAME = `mcp__${CC_MCP_SERVER}__${SUBMIT_OUTPUT_TOOL}`;
+
 const PLUGIN_TOOL = new RegExp(`^mcp__${CC_MCP_SERVER}__([a-z][a-z0-9-]*)__(.+)$`, 's');
 
 function sentence(s: string): string | null {
