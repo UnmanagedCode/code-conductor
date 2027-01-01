@@ -82,7 +82,7 @@ test('a tool named like an Object.prototype member is decided by own keys only',
 });
 
 test('the exempt tools pass whatever the map says', () => {
-  assert.deepEqual([...WORKER_TOOLS_EXEMPT].sort(), ['AskUserQuestion', 'ExitPlanMode']);
+  assert.deepEqual([...WORKER_TOOLS_EXEMPT].sort(), ['AskUserQuestion', 'ExitPlanMode', 'mcp__code-conductor__submit_output']);
   for (const tool of WORKER_TOOLS_EXEMPT) {
     assert.deepEqual(decide({ '*': 'deny' }, tool), { decision: 'allow', key: null }, `${tool} under "*": "deny"`);
     assert.deepEqual(decide({ [`${tool.slice(0, 3)}*`]: 'deny' }, tool).decision, 'allow', `${tool} under a covering pattern`);

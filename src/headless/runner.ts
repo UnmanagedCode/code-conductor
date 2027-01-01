@@ -187,7 +187,7 @@ export function runHeadless({ instances, prompt, mode, clock = Date, signals = p
       spawned = await spawnFromBody(instances, {
         ...newConductorSpawnBody(mode),
         ...(mode === 'plan' ? { autoApprovePlan: true } : {}),
-      });
+      }, { outputSchema: structured?.schema });
     } catch (e) {
       await end('conductor_error', `spawning the root conductor failed: ${errMsg(e)}`);
       return;

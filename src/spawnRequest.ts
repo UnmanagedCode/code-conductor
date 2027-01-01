@@ -12,8 +12,14 @@ import {
 } from './appSettings.ts';
 import type { InstanceLike, InstanceManagerLike } from './instanceTypes.ts';
 import { readTopics, setTopicMember } from './topics.ts';
+import type { JsonSchema } from './headless/structured.ts';
 
-export async function spawnFromBody(instances: InstanceManagerLike, body: Record<string, unknown>): Promise<InstanceLike> {
+// `outputSchema` is an argument and never a body field: POST /api/instances
+// passes its body here.
+export async function spawnFromBody(
+  instances: InstanceManagerLike, body: Record<string, unknown>,
+  { outputSchema }: { outputSchema?: JsonSchema } = {},
+): Promise<InstanceLike> {
   // No context-window input: capacity is resolved server-side from
   // {backend, model} (see resolveContextWindowTokens), never accepted
   // from the client.
@@ -121,6 +127,7 @@ export async function spawnFromBody(instances: InstanceManagerLike, body: Record
     debug: debug as boolean | undefined,
     autoApprovePlan: autoApprovePlan as boolean | undefined,
     playbookEnforcement,
+    outputSchema,
   });
   if (typeof topic === 'string') {
     // A fresh launch mints the public id before create() resolves.
