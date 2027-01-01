@@ -298,6 +298,24 @@ test('saving an uplink that is refused tries at once, also when nothing changed'
   await inState('connected');
 });
 
+test('saving an unchanged uplink during an attempt dials at once and drops that attempt; what was found before stays shown', async () => {
+  portal.upgrade = json(403, { code: 'LINK_KEY_REFUSED' });
+  await setUplink({ url: portal.url, key: KEY });
+  begin();
+  await inState('key_refused');
+  portal.upgrade = 'hang';
+  uplink.sync();
+  await waitFor(() => portal.upgrades().length === 2);
+  uplink.sync();
+  await waitFor(() => portal.upgrades().length === 3, { label: 'dialled while the other attempt hangs' });
+  await waitFor(() => portal.connections() === 1, { label: 'the attempt before it is dropped' });
+  assert.equal(status().state, 'key_refused');
+  portal.upgrade = 'accept';
+  uplink.sync();
+  await inState('connected');
+  assert.deepEqual(logs.map(l => l.split(' ')[2]), ['key_refused', 'connected']);
+});
+
 test('an attempt for an uplink that is changed or removed meanwhile reports nothing', async () => {
   portal.upgrade = 'hang';
   await setUplink({ url: portal.url, key: KEY });

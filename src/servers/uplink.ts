@@ -24,7 +24,7 @@ export interface ServerUplink {
   start(): void;
   /** Dials no more; an open link takes no new connection and ends UPLINK_LINGER_MS later. */
   stop(): void;
-  /** Takes up what is stored now: a changed uplink is dialled at once, and so is an unchanged one that has no link. */
+  /** Takes up what is stored now and dials it at once, also when nothing changed; an unchanged one whose link is open keeps it. */
   sync(): void;
   row(): UplinkRow | null;
   /** Calls `fn` after every change of the status. */
@@ -116,8 +116,8 @@ export function ownAddress({ address, port }: net.AddressInfo): { host: string; 
   return { host: address === '0.0.0.0' ? '127.0.0.1' : address === '::' ? '::1' : address, port };
 }
 
-// One stored uplink being kept connected. A change gets a new Dial, so an
-// attempt still running for the old one reports nothing.
+// One stored uplink being kept connected. A change, and a save without a link,
+// gets a new Dial, so an attempt still running for the old one reports nothing.
 interface Dial {
   uplink: Uplink;
   status: UplinkStatus;
@@ -148,8 +148,8 @@ export function createServerUplink({ own, timing = SERVER_TIMING, log = console 
     if (state !== prev.state || name !== prev.name || detail !== prev.detail || fingerprint !== prev.fingerprint) for (const fn of listeners) fn();
   }
 
-  function begin(uplink: Uplink): void {
-    dial = { uplink, status: { state: 'connecting', name: null, detail: null, fingerprint: null }, abort: new AbortController(), retry: null, cut: null };
+  function begin(uplink: Uplink, status: UplinkStatus = { state: 'connecting', name: null, detail: null, fingerprint: null }): void {
+    dial = { uplink, status, abort: new AbortController(), retry: null, cut: null };
     void attempt(dial);
   }
 
@@ -259,10 +259,10 @@ export function createServerUplink({ own, timing = SERVER_TIMING, log = console 
     if (!running) return;
     const uplink = readUplink();
     if (dial && uplink && sameUplink(dial.uplink, uplink)) {
-      if (!dial.retry) return;
-      clearTimeout(dial.retry);
-      dial.retry = null;
-      void attempt(dial);
+      if (dial.cut) return;
+      // An attempt under way may end in what the user has just put right, so it starts over. What the last one found stays shown.
+      end(dial);
+      begin(uplink, dial.status);
       return;
     }
     if (dial) end(dial);

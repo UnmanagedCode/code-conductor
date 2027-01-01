@@ -17,7 +17,7 @@ On the dialling cc. `UplinkRow` (`shared/wireRows.ts`) = `{url, hasLogin, certif
 | `PUT /api/servers/uplink/certificate` | `{fingerprint}`, as `status.fingerprint` reported it | `{uplink}` | **404** `UPLINK_NOT_SET`, **400** `UPLINK_FINGERPRINT_INVALID` |
 | `DELETE /api/servers/uplink` | — | `{ok: true}`; the link is cut | — |
 
-- Each write dials at once, also one that changed nothing: the user may have resolved a refusal on the portal.
+- Each write dials at once, also one that changed nothing: the user may have resolved a refusal on the portal. An attempt under way is dropped for it. Only an open link is kept when nothing changed.
 - A changed origin (scheme, host or port) in `url` drops the accepted certificate.
 - `{t:'servers'}` ([websocket.md](websocket.md)) goes to every client after each change of the uplink and of its `state`, `name`, `detail` or `fingerprint`.
 - Stored in `<store>/server-uplink.json` (`src/servers/uplinkStore.ts`), key and login in plain text.
@@ -95,9 +95,9 @@ Whoever answers at the address is sent the key and gets full control of the dial
 
 - **The key admits a server to the portal's origin.** Whoever has it can appear as that server, whose pages can drive the portal and every other server ([servers.md](servers.md#limits-and-exposures)). It is 256 random bits; the portal stores its SHA-256 hash and shows the key once.
 - The dialling cc gives the portal full control, as a server with an address does to whoever reaches it.
-- The receive window follows the line between `LINK_WINDOW_MIN` and `LINK_WINDOW_MAX` (`src/servers/linkSession.ts`), so a transfer starts slowly and grows with it. All connections share one TCP connection: on a lossy line one lost packet delays all of them.
+- The receive window follows the line between `LINK_WINDOW_MIN` and `LINK_WINDOW_MAX` (`src/servers/linkSession.ts`), so a transfer starts slowly and grows with it. On a slow line a small answer beside a large transfer waits for about the smallest window, 64 KB: a quarter of a second at 2 Mbit/s, over a second at 400 kbit/s, and that in each direction that is busy. All connections share one TCP connection: on a lossy line one lost packet delays all of them.
 - A portal that freezes for the time of the silent ticks loses its links; they return by themselves.
 - A front that takes longer than `UPLINK_ANSWER_MS` to answer an upgrade never connects.
 - After a login or certificate is put right on the portal's side alone, up to `UPLINK_REFUSED_RETRY_MS` pass before the next attempt.
 
-**Pins:** `tests/servers-store.test.mjs`, `tests/servers-uplink-store.test.mjs`, `tests/servers-link-session.test.mjs`, `tests/servers-link-endpoint.test.mjs`, `tests/servers-uplink.test.mjs`, `tests/servers-uplink-tls.test.mjs`, `tests/servers-link-real-cc.test.mjs`, `tests/servers-link-network.test.mjs`, `tests/servers-routes.test.mjs`, `tests/servers-monitor.test.mjs`.
+**Pins:** `tests/servers-store.test.mjs`, `tests/servers-uplink-store.test.mjs`, `tests/servers-link-session.test.mjs`, `tests/servers-link-window.test.mjs`, `tests/servers-link-endpoint.test.mjs`, `tests/servers-uplink.test.mjs`, `tests/servers-uplink-tls.test.mjs`, `tests/servers-link-real-cc.test.mjs`, `tests/servers-link-network.test.mjs`, `tests/servers-routes.test.mjs`, `tests/servers-monitor.test.mjs`.
