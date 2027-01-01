@@ -18,7 +18,7 @@ import { ServerTile, isAway } from '@/features/servers/ServerTile';
 import { refreshServers, serversStore } from '@/features/servers/store';
 import { SectionIntro, SettingsCard, Status, Field } from './ui';
 import { errText } from './api';
-import { closeServerForm, editServerForm, openServerForm, serversDraftStore, type LoginChoice, type ServersDraft } from '@/features/servers/serversDraft';
+import { closeServerForm, editServerForm, hasAddress, openServerForm, serversDraftStore, type LoginChoice, type ServersDraft } from '@/features/servers/serversDraft';
 
 const STATE_LABELS: Record<Exclude<ServerState, 'self'>, string> = {
   ok: 'Connected', checking: 'Connecting…', unreachable: 'Offline', login_refused: 'Login refused', not_cc: 'Not a cc', outdated: 'Too old, needs an update',
@@ -216,13 +216,13 @@ function ServerItem({ server, own, first, last, onMove, onRemove }: { server: Se
             <Name>{stateLabel(state, own)}</Name>
           </span>
         </div>
-        <div className="font-mono text-xs [overflow-wrap:anywhere] text-muted-foreground">{url}</div>
+        {url !== null && <div className="font-mono text-xs [overflow-wrap:anywhere] text-muted-foreground">{url}</div>}
         {hasLogin && <div className="text-xs text-muted-foreground">Login stored</div>}
       </div>
       <div className="ml-auto flex flex-wrap gap-1">
         <Button variant="ghost" size="icon-sm" disabled={first} onClick={() => onMove(-1)} aria-label={`Move ${name} up`}><ArrowUpIcon /></Button>
         <Button variant="ghost" size="icon-sm" disabled={last} onClick={() => onMove(1)} aria-label={`Move ${name} down`}><ArrowDownIcon /></Button>
-        <Button variant="ghost" size="sm" onClick={() => openServerForm(server)} aria-label={`Edit ${name}`}><PencilIcon /> Edit</Button>
+        {hasAddress(server) && <Button variant="ghost" size="sm" onClick={() => openServerForm(server)} aria-label={`Edit ${name}`}><PencilIcon /> Edit</Button>}
         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove} aria-label={`Remove ${name}`}><Trash2Icon /> Remove</Button>
       </div>
     </li>

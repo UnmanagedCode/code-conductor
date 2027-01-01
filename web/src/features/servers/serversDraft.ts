@@ -28,8 +28,12 @@ export const serversDraftStore = createStore<ServersDraft>(empty());
 
 export const closeServerForm = (): void => { serversDraftStore.set(empty()); };
 
+export type AddressedRow = ServerRow & { url: string };
+/** Whether a server has an address to edit: one that dials in has none. */
+export const hasAddress = (server: ServerRow): server is AddressedRow => server.url !== null;
+
 /** Refused while a test or save runs: what was typed for it would be lost before its answer is known. */
-export function openServerForm({ id, name, letters, url, color, hasLogin }: ServerRow): void {
+export function openServerForm({ id, name, letters, url, color, hasLogin }: AddressedRow): void {
   if (serversDraftStore.get().busy) { toast.info('A test or save is still running', 'Try again when it has its result.'); return; }
   const { form, ...rest } = empty();
   serversDraftStore.set({ ...rest, editing: { id, name, hasLogin }, form: { ...form, name, letters, url, color } });

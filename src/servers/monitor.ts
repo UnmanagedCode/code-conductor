@@ -7,7 +7,7 @@
 import type http from 'node:http';
 import { SERVER_TIMEOUTS_TO_CUT, SERVER_TIMING, type ServerTiming } from './timing.ts';
 import { ccName, listServers, onServersChanged } from './store.ts';
-import type { ServerAddress, ServerRecord } from './store.ts';
+import type { AddressedServer, DialInServer, ServerAddress, ServerRecord } from './store.ts';
 import { openServerRequest, serverAgent } from './outbound.ts';
 import { checkServer, probeServer, type CheckResult, type ProbeResult } from './probe.ts';
 import type { ServerRow, ServerState, ServerStatus } from '../../shared/wireRows.ts';
@@ -34,7 +34,7 @@ export interface ServerMonitor {
   /** Whether to forward to `id`; null for an unknown id. Waits for the first check of a server that has had none. */
   admit(id: string): Promise<Admission | null>;
   /** What answers at an address that need not be on the list; changes nothing. */
-  probe(address: ServerAddress): Promise<ProbeResult>;
+  probe(server: ServerAddress | DialInServer): Promise<ProbeResult>;
   /** Calls `fn` after every change of a server's state, waiting count or detail that a check found. */
   onStatus(fn: () => void): void;
 }
@@ -42,7 +42,7 @@ export interface ServerMonitor {
 // One server at one address. An edited address or login gets a new Watch, so a
 // check still running for the old one cannot report into it.
 interface Watch {
-  server: ServerRecord;
+  server: AddressedServer;
   agent: http.Agent;
   status: ServerStatus;
   /** Timed-out checks in a row. */
@@ -56,6 +56,8 @@ interface Watch {
 }
 
 const UNCHECKED: ServerStatus = { state: 'checking', waiting: null, detail: null };
+/** A server that dials in, while it does not. */
+const NOT_CONNECTED = { state: 'unreachable', waiting: null, detail: 'it is not connected' } as const;
 
 const sameAddress = (a: ServerAddress, b: ServerAddress): boolean =>
   a.url === b.url && a.login?.user === b.login?.user && a.login?.password === b.login?.password;
@@ -124,7 +126,7 @@ export function createServerMonitor({ timing = SERVER_TIMING, log = console, che
 
   // The watches follow the list: a new or re-addressed server is checked at once.
   function sync(): void {
-    const servers = listServers();
+    const servers = listServers().filter(s => s.url !== null);
     const listed = new Set(servers.map(s => s.id));
     for (const w of [...watches.values()]) if (!listed.has(w.server.id)) end(w);
     for (const server of servers) {
@@ -167,14 +169,15 @@ export function createServerMonitor({ timing = SERVER_TIMING, log = console, che
       for (const w of [...watches.values()]) end(w);
     },
     row({ id, name, letters, color, url, login }) {
-      return { id, name, letters, color, url, hasLogin: login !== null, status: { ...(watches.get(id)?.status ?? UNCHECKED) } };
+      return { id, name, letters, color, url, hasLogin: login !== null, status: { ...(watches.get(id)?.status ?? (url === null ? NOT_CONNECTED : UNCHECKED)) } };
     },
     async admit(id) {
       for (;;) {
         const w = watches.get(id);
         if (!w) {
           // Listed but not watched: this monitor is not running (a headless run), so nothing would bound a hang.
-          const server = unsubscribe ? undefined : listServers().find(s => s.id === id);
+          const server = listServers().find(s => s.id === id);
+          if (server && unsubscribe) return { refused: { name: server.name, ...NOT_CONNECTED } };
           return server ? { refused: { name: server.name, state: 'unreachable', detail: `${ccName()} is not forwarding to servers` } } : null;
         }
         const { state, detail } = w.status;
@@ -183,7 +186,7 @@ export function createServerMonitor({ timing = SERVER_TIMING, log = console, che
         await new Promise<void>((resolve) => { w.waiters.add(resolve); });
       }
     },
-    probe: (address) => probeServer(address, { timing }),
+    probe: async (server) => (server.url === null ? { state: NOT_CONNECTED.state, detail: NOT_CONNECTED.detail, timedOut: false } : probeServer(server, { timing })),
     onStatus(fn) { listeners.push(fn); },
   };
 }

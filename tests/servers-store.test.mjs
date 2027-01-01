@@ -1,6 +1,7 @@
-// The servers store (src/servers/store.ts): `<store>/servers.json`, its field
-// rules and refusals, what counts as the same address, this cc's own name, and
-// the change signal.
+// The servers store (src/servers/store.ts): `<store>/servers.json` and
+// `<store>/servers-dialin.json`, the field rules and refusals, what counts as
+// the same address, the servers that dial in and their keys, this cc's own
+// name, and the change signal.
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { freshProjectsRoot, rmrf } from './helpers.mjs';
 import {
   listServers, addServer, updateServer, removeServer, reorderServers, previewServerAddress,
-  ccName, setCcName, onServersChanged, _resetServersCacheForTest,
+  addDialInServer, renewServerKey, serverByKey, previewServer, ccName, setCcName, onServersChanged, _resetServersCacheForTest,
 } from '../src/servers/store.ts';
 import { orchStoreRoot } from '../src/projects.ts';
 import { isServerId } from '../shared/servers.ts';
@@ -193,4 +194,117 @@ test('a file that is not a servers document is moved aside, never deleted', asyn
   assert.deepEqual(reload(), []);
   const aside = (await fs.readdir(orchStoreRoot())).filter(n => n.startsWith('servers.json.corrupt-'));
   assert.equal(aside.length, 1);
+});
+
+const dialInFile = () => path.join(orchStoreRoot(), 'servers-dialin.json');
+const dialIn = (over = {}) => ({ name: 'Laptop', letters: 'LA', color: 'blue', ...over });
+const exists = (f) => fs.access(f).then(() => true, () => false);
+
+test('both kinds of server share one order through add, remove, reorder and reload', async () => {
+  const a = await addServer(input());
+  const { server: b } = await addDialInServer(dialIn());
+  const c = await addServer(input({ url: 'http://c' }));
+  const { server: d } = await addDialInServer(dialIn({ name: 'Phone' }));
+  const ids = () => listServers().map(s => s.id);
+  assert.deepEqual(ids(), [a.id, b.id, c.id, d.id], 'each added last');
+  assert.deepEqual(reload(), [a, b, c, d]);
+  await reorderServers([d.id, c.id, b.id, a.id]);
+  assert.deepEqual(reload().map(s => s.id), [d.id, c.id, b.id, a.id]);
+  await removeServer(c.id);
+  await removeServer(d.id);
+  assert.deepEqual(reload().map(s => s.id), [b.id, a.id]);
+  await assert.rejects(reorderServers([a.id]), refusal(400, 'SERVER_ORDER_MISMATCH'), 'an order needs both kinds');
+  await removeServer(b.id);
+  assert.deepEqual(reload(), [a]);
+  assert.equal(await exists(dialInFile()), false, 'no server that dials in: no file');
+});
+
+// Invariant: a cc that knows only servers.json reads, changes and saves it as if no server dialled in.
+test('a server that dials in leaves servers.json as it is, and both lists survive that file being changed by an older cc', async () => {
+  await setCcName('Desk');
+  const a = await addServer(input({ login: { user: 'me', password: 'pw' } }));
+  const b = await addServer(input({ url: 'http://b' }));
+  const before = await fs.readFile(file(), 'utf8');
+  const { server } = await addDialInServer(dialIn());
+  await updateServer(server.id, { name: 'Renamed' });
+  await renewServerKey(server.id);
+  assert.equal(await fs.readFile(file(), 'utf8'), before);
+  await reorderServers([server.id, b.id, a.id]);
+  const text = JSON.parse(await fs.readFile(file(), 'utf8'));
+  assert.deepEqual(text, { version: 1, name: 'Desk', servers: [b, a] }, 'the order of its own servers lands there too');
+  // What an older cc saves: one of its servers gone and a new one added.
+  const added = { ...a, id: 's_0lder000', url: 'http://added' };
+  await fs.writeFile(file(), JSON.stringify({ ...text, servers: [a, added] }));
+  assert.deepEqual(reload().map(s => s.id), [server.id, a.id, added.id], 'the gone one is ignored, the new one goes last');
+});
+
+test('a server that dials in takes the common changes, and keeps its key through them', async () => {
+  const { server, key } = await addDialInServer(dialIn());
+  assert.deepEqual([server.url, server.login], [null, null]);
+  await updateServer(server.id, { name: ' My  laptop ', letters: 'ML', color: 'teal' });
+  const [s] = reload();
+  assert.deepEqual([s.name, s.letters, s.color, s.url], ['My laptop', 'ML', 'teal', null]);
+  assert.equal(serverByKey(key).id, server.id);
+  for (const bad of [{ name: '' }, { letters: 'ABC' }, { color: 'mauve' }]) await assert.rejects(addDialInServer(dialIn(bad)), (e) => e.statusCode === 400);
+});
+
+test('a key is known by its hash alone, is replaced by a new one, and goes with its server', async () => {
+  const one = await addDialInServer(dialIn());
+  const two = await addDialInServer(dialIn());
+  assert.notEqual(one.key, two.key);
+  assert.doesNotMatch(await fs.readFile(dialInFile(), 'utf8'), new RegExp(`${one.key}|${two.key}`));
+  reload();
+  assert.equal(serverByKey(one.key).id, one.server.id);
+  assert.equal(serverByKey(two.key).id, two.server.id);
+  const renewed = await renewServerKey(one.server.id);
+  assert.equal(serverByKey(one.key), null, 'the old key');
+  assert.equal(serverByKey(renewed).id, one.server.id);
+  await removeServer(one.server.id);
+  assert.equal(serverByKey(renewed), null);
+  for (const bad of [undefined, null, '', 'cck_', one.server.keyHash, two.key.slice(0, -1)]) assert.equal(serverByKey(bad), null);
+});
+
+test("each kind refuses the other's fields, by change, preview and add", async () => {
+  const a = await addServer(input());
+  const { server: d } = await addDialInServer(dialIn());
+  const fixed = refusal(409, 'SERVER_KIND_FIXED');
+  for (const field of [{ url: 'http://x' }, { login: null }, { login: { user: 'u', password: 'p' } }]) {
+    await assert.rejects(updateServer(d.id, field), fixed, JSON.stringify(field));
+    assert.throws(() => previewServer(d.id, field), fixed);
+    assert.throws(() => previewServerAddress(d.id, field), fixed);
+    await assert.rejects(addDialInServer(dialIn(field)), fixed);
+  }
+  await assert.rejects(renewServerKey(a.id), fixed);
+  await assert.rejects(renewServerKey('s_00000000'), refusal(404, 'SERVER_NOT_FOUND'));
+  assert.deepEqual(reload(), [a, d]);
+});
+
+test('a write of both files signals once', async () => {
+  const a = await addServer(input());
+  const b = await addServer(input({ url: 'http://b' }));
+  const { server: d } = await addDialInServer(dialIn());
+  signals = 0;
+  await reorderServers([d.id, b.id, a.id]);
+  assert.equal(signals, 1);
+});
+
+test('a list that cannot be read refuses every change, so neither file is written over a list without its servers', async () => {
+  const a = await addServer(input());
+  const { server: d } = await addDialInServer(dialIn());
+  const before = await fs.readFile(file(), 'utf8');
+  await fs.rm(dialInFile());
+  await fs.mkdir(dialInFile());
+  reload();
+  for (const change of [() => addServer(input({ url: 'http://x' })), () => reorderServers([a.id]), () => removeServer(d.id)]) {
+    await assert.rejects(change(), refusal(503, 'STORE_UNREADABLE'));
+  }
+  assert.equal(await fs.readFile(file(), 'utf8'), before);
+});
+
+test('changes asked for together each see the list the one before left', async () => {
+  const made = await Promise.all([addServer(input()), addDialInServer(dialIn()), addServer(input({ url: 'http://b' })), addDialInServer(dialIn())]);
+  const ids = made.map(m => (m.server ?? m).id);
+  assert.deepEqual(reload().map(s => s.id), ids);
+  await Promise.all([removeServer(ids[0]), removeServer(ids[1])]);
+  assert.deepEqual(reload().map(s => s.id), ids.slice(2));
 });

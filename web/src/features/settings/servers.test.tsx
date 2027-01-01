@@ -296,6 +296,16 @@ describe('the list', () => {
     expect(rows()[1].textContent).not.toContain('Login stored');
   });
 
+  it('a server without an address has its name and state, and can be moved and removed but not edited', () => {
+    mount([row(A, { name: 'Lab', url: null, state: 'unreachable', detail: 'it is not connected' }), row(B, { name: 'Pi' })]);
+    const item = within(screen.getAllByRole('listitem')[0]!);
+    expect(item.getByText('Lab')).toBeTruthy();
+    expect(item.getByText('Offline')).toBeTruthy();
+    expect(screen.getAllByRole('listitem')[0]!.textContent).not.toMatch(/null|http/);
+    expect(item.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Move Lab up', 'Move Lab down', 'Remove Lab']);
+    expect(screen.getByRole('button', { name: 'Edit Pi' })).toBeTruthy();
+  });
+
   it('order: a move sends the whole new order; the ends go no further', async () => {
     mount([row(A, { name: 'Lab' }), row(B, { name: 'Pi' })]);
     const off = (name: string) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled;

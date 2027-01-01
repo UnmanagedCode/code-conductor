@@ -318,9 +318,19 @@ export type ServerState = 'checking' | 'ok' | 'outdated' | 'login_refused' | 'un
 // `detail`: a short cause for a state other than `ok`.
 export interface ServerStatus { state: ServerState; waiting: number | null; detail: string | null }
 // `color` is one of TOPIC_COLOR_IDS (shared/topics.ts). The stored login is
-// never in a row: `hasLogin` says only whether there is one.
+// never in a row: `hasLogin` says only whether there is one. `url` is null for a
+// server that dials in, which has no login either.
 export interface ServerRow {
-  id: string; name: string; letters: string; color: string; url: string;
+  id: string; name: string; letters: string; color: string; url: string | null;
   hasLogin: boolean;
   status: ServerStatus;
 }
+
+// GET /api/servers/uplink (src/servers/uplink.ts): the cc this one dials, so
+// that one can show it. What each state means: docs/protocol/servers-link.md.
+export type UplinkState = 'connecting' | 'connected' | 'unreachable' | 'login_refused' | 'certificate' | 'key_refused' | 'in_use' | 'self' | 'outdated' | 'not_cc';
+// `name`: the other cc's own, once a link was up. `fingerprint`: the SHA-256 of
+// the certificate to accept, in state `certificate` alone.
+export interface UplinkStatus { state: UplinkState; name: string | null; detail: string | null; fingerprint: string | null }
+// The stored login and key are never in it. `certificate`: the fingerprint the user accepted.
+export interface UplinkRow { url: string; hasLogin: boolean; certificate: string | null; status: UplinkStatus }

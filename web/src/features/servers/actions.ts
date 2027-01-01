@@ -3,8 +3,7 @@ import { flushSync } from 'react-dom';
 import { forgetServer } from '@shared/pageScope';
 import { closeSidebarOnMobile, openAtOnce } from '@/app/ui';
 import { openSettings } from '@/features/views/api';
-import { openServerForm } from './serversDraft';
-import type { ServerRow } from '@shared/wireRows';
+import { openServerForm, type AddressedRow } from './serversDraft';
 import { deleteServer } from './api';
 import { openMenuOf } from './frames';
 import { dropPlace, selectServer, selectedStore } from './places';
@@ -27,7 +26,7 @@ export function manageServers(): void {
 }
 
 /** This cc's Settings → Servers with `server` in the form. */
-export function editServer(server: ServerRow): void {
+export function editServer(server: AddressedRow): void {
   openServerForm(server);
   manageServers();
 }
