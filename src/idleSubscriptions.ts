@@ -664,7 +664,7 @@ export class IdleSubscriptionHub {
   // ._reclaimWorkers). Those mid-turn are armed here, since onTurnStart has been
   // and gone for that turn.
   onOwnerBack(ownerInstanceId: string): void {
-    for (const [targetId, target] of this.manager.byId) {
+    for (const [targetId, target] of this.manager.byId.entries()) {
       if (target.status !== 'turn' || !this.ownersOf(targetId).includes(ownerInstanceId)) continue;
       if (this._arm(targetId, ownerInstanceId)) this.manager.emit('subscription_changed', { targetId });
     }
