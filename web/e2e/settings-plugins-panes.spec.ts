@@ -420,7 +420,7 @@ test.describe('Settings → Plugins on either', () => {
   test('stacked, short facts share a line down to 320px, and in their own column each has one', async ({ page }, testInfo) => {
     const points = testInfo.project.name === 'phone' ? [[390, true], [320, true]] as const : [[1440, true], [2200, false]] as const;
     const found: string[] = [];
-    await openPlugins(page, { viewport: { width: points[0][0], height: 900 }, rows: [row(1, { state: 'ready', port: 41001, version: '1.2.3' })], entries: [entry(1, { installed: true, installedAs: 'pane-proj-1', postPull: 'npm ci' })] });
+    await openPlugins(page, { viewport: { width: points[0][0], height: 900 }, rows: [row(1, { version: '1.2.3' })], entries: [entry(1, { installed: true, installedAs: 'pane-proj-1', postPull: 'npm ci' })] });
     await nameOf(page, 'Pane Plug 1').click();
     const button = (name: string) => detailsOf(page, 'Pane Plug 1').getByRole('button', { name, exact: true });
     const fact = (name: string) => detailsOf(page, 'Pane Plug 1').locator('dt', { hasText: name });
@@ -428,12 +428,51 @@ test.describe('Settings → Plugins on either', () => {
       await page.setViewportSize({ width, height: 900 });
       await expect(fact('Version')).toBeVisible();
       const top = async (name: string) => (await fact(name).boundingBox())!.y;
-      if (((await top('Version')) === (await top('Runs from'))) !== share) found.push(`${width}px`);
+      // Beside the version stands what has the room: Runs from in three columns, the project in two.
+      if ([await top('Runs from'), await top('Project')].includes(await top('Version')) !== share) found.push(`${width}px`);
       const [setup, log] = [(await button('Run setup again').boundingBox())!, (await button('Log').boundingBox())!];
       if (setup.height > 33) found.push(`${width}px: the setup button is broken over lines`);
       if (width === 1440 && setup.y !== log.y) found.push(`${width}px: Log is not beside the setup button`);
     }
     expect(found, 'wrong at').toEqual([]);
+  });
+
+  test('stacked, Runs from shows the whole name of a worktree, with no gap beside it', async ({ page }, testInfo) => {
+    const widths = testInfo.project.name === 'phone' ? [390, 320] : [1440];
+    const wrong: string[] = [];
+    await page.route('**/api/projects', async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const real = await r.fetch();
+      const projects = await real.json() as Record<string, unknown>[];
+      return r.fulfill({ response: real, json: [...projects, { ...projects[0], name: 'pane-proj-1', worktrees: [{ worktreeName: 'add-previews' }] }] });
+    });
+    await openPlugins(page, {
+      viewport: { width: widths[0], height: 900 }, entries: [entry(1, { installed: true, installedAs: 'pane-proj-1', postPull: 'npm ci' })],
+      rows: [row(1, { state: 'ready', port: 41001, version: '1.2.3', activeVersion: { type: 'worktree', name: 'add-previews' } })],
+    });
+    await nameOf(page, 'Pane Plug 1').click();
+    const select = detailsOf(page, 'Pane Plug 1').getByRole('combobox', { name: 'Active version of Pane Plug 1' });
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(select.locator('option:checked')).toHaveText('worktree add-previews');
+      const { text, room, gap } = await select.evaluate((e: HTMLSelectElement) => {
+        const style = getComputedStyle(e);
+        const canvas = document.createElement('canvas').getContext('2d')!;
+        // `style.font` is empty here, and the canvas would then measure in its own font.
+        canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const facts = Array.from(e.closest('aside')!.querySelectorAll('dl > div'), (f) => f.getBoundingClientRect());
+        const own = e.closest('dl > div')!.getBoundingClientRect();
+        const beside = facts.filter((f) => f.top < own.bottom && f.bottom > own.top);
+        return {
+          text: canvas.measureText(e.selectedOptions[0].text).width,
+          room: e.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+          gap: e.closest('aside')!.getBoundingClientRect().right - Math.max(...beside.map((f) => f.right)),
+        };
+      });
+      if (room < text - EPS) wrong.push(`${width}px: ${Math.round(text)}px of text in ${Math.round(room)}px`);
+      if (gap > EPS) wrong.push(`${width}px: ${Math.round(gap)}px empty beside it`);
+    }
+    expect(wrong).toEqual([]);
   });
 
   test('opening the log does not move the button that was pressed', async ({ page }, testInfo) => {

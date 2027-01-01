@@ -392,6 +392,7 @@ describe('Plugins → library', () => {
     await waitFor(() => expect(strip()).toMatchObject({ text: 'Now runs from worktree wt', tone: 'ok' }));
     expect(pluginsChangeStore.get().lastChange).toEqual({ action: 'version', ids: ['ka'] });
     expect(versionSelect('KA')!.value).toBe('worktree:wt');
+    expect(versionSelect('KA')!.title, 'the whole name, which a narrow select cuts off').toContain('worktree wt');
     await idle();
 
     rows = [{ ...KA, activeVersion: { type: 'main' } }];

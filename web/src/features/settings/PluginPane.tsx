@@ -188,7 +188,7 @@ function RunsFrom({ row, item }: { row: PluginRow; item: PluginItem }) {
   const busy = useStore(pluginsStore, (s) => s.busy);
   const worktrees = useStore(pluginsStore, (s) => s.worktrees[row.project]) ?? [];
   const switching = useRunningOn(item) === 'version';
-  const active = row.activeVersion?.type === 'worktree' ? row.activeVersion.name : null;
+  const active = row.activeVersion?.type === 'worktree' && worktrees.includes(row.activeVersion.name) ? row.activeVersion.name : null;
   return (
     <div className="space-y-1">
       {isManaged(row) ? (
@@ -196,9 +196,9 @@ function RunsFrom({ row, item }: { row: PluginRow; item: PluginItem }) {
           size="sm"
           className="pointer-coarse:h-9"
           aria-label={`Active version of ${row.name}`}
-          title="Run the plugin from main or from one of its worktrees"
+          title={`Runs from ${active === null ? 'main' : `worktree ${active}`}. Choose main or one of the project's worktrees.`}
           disabled={busy}
-          value={active !== null && worktrees.includes(active) ? `worktree:${active}` : 'main'}
+          value={active === null ? 'main' : `worktree:${active}`}
           onChange={(e) => switchVersion(row, e.target.value === 'main' ? null : e.target.value.slice('worktree:'.length))}
         >
           <option value="main">main</option>
@@ -219,6 +219,14 @@ function Facts({ item, column }: { item: PluginItem; column: boolean }) {
   const project = row?.project ?? (entry?.installed ? entry.installedAs : null);
   // A setup that is not complete offers its run in its own notice.
   const setupHere = item.setup && !(row && (setupFailed(row) || row.setup?.state === 'running'));
+  const version = isInstalled(item) && (
+    <Fact key="version" name="Version">{row?.version || 'unknown'}{entry?.installed && !entry.updateAvailable && <Under>Up to date</Under>}</Fact>
+  );
+  const runsFrom = row && <Fact key="runs-from" name="Runs from" long={!column}><RunsFrom row={row} item={item} /></Fact>;
+  const projectFact = project && (
+    <Fact key="project" name="Project">{project}{row?.manifestSource?.type === 'worktree' && <Under>found in worktree {row.manifestSource.name}</Under>}</Fact>
+  );
+  const port = row?.state === 'ready' && !!row.port && <Fact key="port" name="Port">{row.port}</Fact>;
   return (
     <aside className="min-w-0 space-y-6" aria-label={`Facts about ${item.name}`}>
       {(contribs.length > 0 || !!row?.conventions?.length) && (
@@ -239,14 +247,8 @@ function Facts({ item, column }: { item: PluginItem; column: boolean }) {
         {/* The log's buttons are cells of the facts' grid, beside the last fact where there is room. */}
         <div className={cn('grid grid-cols-1 gap-3', !column && '@min-[17rem]/details:grid-cols-2 @min-[29rem]/details:grid-cols-3 @min-[42rem]/details:grid-cols-4')}>
           <dl className="contents">
-            {isInstalled(item) && (
-              <Fact name="Version">{row?.version || 'unknown'}{entry?.installed && !entry.updateAvailable && <Under>Up to date</Under>}</Fact>
-            )}
-            {row && <Fact name="Runs from"><RunsFrom row={row} item={item} /></Fact>}
-            {project && (
-              <Fact name="Project">{project}{row?.manifestSource?.type === 'worktree' && <Under>found in worktree {row.manifestSource.name}</Under>}</Fact>
-            )}
-            {row?.state === 'ready' && !!row.port && <Fact name="Port">{row.port}</Fact>}
+            {/* Stacked, the order is one in which facts of one and of two columns fill the lines of two, three and four. */}
+            {column ? [version, runsFrom, projectFact, port] : [runsFrom, version, projectFact]}
             {entry && (
               <Fact name="Repository" long={!column}>
                 {href
@@ -255,6 +257,7 @@ function Facts({ item, column }: { item: PluginItem; column: boolean }) {
               </Fact>
             )}
             {row && hasLocalBackend(row) && !!row.exits?.length && <Fact name="Last exit" long={!column}>{exitSummary(row.exits[0])}</Fact>}
+            {!column && port}
             {setupHere && <Fact name="Setup" className={column ? undefined : '@min-[17rem]/details:@max-[21rem]/details:col-span-2'}><ActionButton item={item} action="setup" variant="outline" className="mt-1" /></Fact>}
           </dl>
           {row && hasLocalBackend(row) && isUsable(row) && <BackendLog id={row.id} column={column} />}
