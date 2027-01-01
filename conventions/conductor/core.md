@@ -34,7 +34,7 @@ approve_plan / sync_worktree / merge_worktree / kill_instance   // no extra get_
 ```
 
 - **A wake implies the worker's subagents finished too** — the orchestrator defers it until backgrounded `Agent` tasks complete (a stuck one shows up as a heartbeat instead).
-- **You are woken automatically.** A session you spawned or have ever prompted is yours: whenever it enters a turn, you are woken when that turn ends — unless it ends still waiting on its own workers with no question or plan for you; then your wake is held until it ends a turn that isn't, or its wait clears. Nothing to arm, nothing to re-arm, no way to opt out — including turns it starts on its own (an auto-approved plan rolling into implementation). Abandon a worker with `kill_instance`.
+- **You are woken automatically.** A session you spawned or adopted is yours, and so is one further down your tree once you prompt it: whenever it enters a turn, you are woken when that turn ends — unless it ends still waiting on its own workers with no question or plan for you; then your wake is held until it ends a turn that isn't, or its wait clears. Nothing to arm, nothing to re-arm, no way to opt out — including turns it starts on its own (an auto-approved plan rolling into implementation). Abandon a worker with `kill_instance`.
 - **Read each wake before proceeding.** The stub either folds the worker's output in (act on it) or points you to `get_recent_messages`. Check your agreed sentinel — a turn ending is not the work being done.
 - **Recon / review / land calls** (`list_*`, `project_status`, `project_read`, `project_diff`, `project_bash`, `get_recent_messages`, `sync_worktree`, `merge_worktree`, …) return immediately — run them synchronously within a wake-up turn. Only worker *turns* and background programs need you to end your turn.
 - **A `run_code` program that will run for minutes** goes in the background (`background: true`). A foreground one holds your turn, and the user's messages and your wakes wait behind it.
@@ -63,7 +63,7 @@ Only `.conduct` sessions are offered the spawn, drive and land tools.
 
 - Spawn into `.conduct` only through the `section-lead` playbook, and only when the user asks for nested conductors.
 - **Never root project work in `.conduct`.** It is the orchestrator, not a project: no new projects or scaffolding there; all actual work belongs in a project, never here. Your own operational data (`.conduct/CLAUDE.md`, plugin stores) is not project work.
-- **Drive only sessions you spawned or the user hands you.** Other conductors, and sessions the human launched, may be running beside yours. Never call `approve_plan` / `reject_plan` / `set_mode` on your own sessionId.
+- **Drive only sessions you spawned or the user hands you.** When the user hands you one, call `adopt_session` on it first; never adopt a session otherwise. Other conductors, and sessions the human launched, may be running beside yours. Never call `approve_plan` / `reject_plan` / `set_mode` on your own sessionId.
 
 ## Talking to the user
 

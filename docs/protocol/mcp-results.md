@@ -124,6 +124,8 @@ On success the result gains `forwarded:<int>` (the forwarded message count); eve
 
 **`humanPrompts` and `pluginPrompts` (send-time).** `send_prompt` (forwarded or not), `approve_plan`, `reject_plan` and `answer_question` add `humanPrompts:[<string>]` to their success result when the target's pending wake holds human prompts — the human prompted it directly since its owners' last wake, so the send joins or follows a turn they started. Read with `InstanceManager.pendingOutsidePrompts(target, caller)` just before the send — a peek: the wake still carries the notice — covering both the target's pending prompts and those already taken into a wake held for the mid-turn calling conductor (a non-steerable model, see Idle wake), quoted as the notice quotes them (cut, the most recent `HUMAN_PROMPT_QUOTE_MAX_COUNT`, oldest first, led by a `(K earlier …)` entry when older ones were dropped; `outsidePromptFields`, `src/promptAuthor.ts`) but without the `> ` prefixes. `pluginPrompts:[<string>]` is the same for plugins' prompts, each entry `<id>: <text>`, cut and counted on its own. Each key is **absent** when it has none. `renew_session` never carries them: its targeted form refuses a live target.
 
+**`noCallback`.** A success result of `send_prompt`, `approve_plan`, `reject_plan`, `answer_question`, `set_idle_timeout` and the targeted `renew_session` carries `noCallback:<string>` (`NO_CALLBACK`, `src/mcp/workerSend.ts`) when the target is not in the caller's tree: the call did its work, and the caller is not woken by that session. **Absent** in the tree, and always for an anonymous caller.
+
 **Platform capabilities.** A tool that needs a capability the host platform lacks is omitted from `tools/list` and answers `unknown tool` when called: `system_bash`, `system_transfer`, `set_project_remote` and `enumerate_remotes` need `remoteSystems`. `create_project` / `adopt_project` with a non-local `system` refuse `SYSTEMS_UNAVAILABLE` (an error / a soft refusal, respectively) when it is off.
 
 **Annotations.** `tools/list` entries carry `annotations`: `readOnlyHint` (all `list_*`, `describe_*`, `project_read`, `project_status`, `get_*`, `enumerate_remotes`), `destructiveHint` (`kill_instance`, `delete_worktree`, `merge_worktree`, `prune_session`, `system_transfer`), `idempotentHint` (`set_mode`, `set_project_workspace`, `set_project_remote`, `set_idle_timeout`, `set_session_title`, `create_workspace`, `delete_workspace`, `rename_workspace`, `kill_instance`).
@@ -160,6 +162,8 @@ All returned rather than thrown, because every blocker here is a code the caller
 `INVALID_RENEW_FORM` (`renew_session`, any illegal combination of its two forms' arguments — `summary` with a `sessionId`, `directive`/`followUp` without one, or a `sessionId` naming the caller itself;
 `reason` names which);
 `SESSION_BUSY` (`renew_session` targeted form, when the target is not free; carries `status` + `busy`);
+`INVALID_ADOPT_TARGET` (`adopt_session`, when the `sessionId` names the caller itself or a session above it in the spawn tree; `reason` says which);
+`SESSION_HAS_CONDUCTOR` (`adopt_session`, while the session's own conductor is running; `reason` names that conductor);
 `INVALID_PRUNE_TARGET` (`prune_session`, when the `sessionId` names the caller itself — a prune respawns its target, so self-pruning would kill the calling process mid-call;
 `reason` routes to `renew_session`);
 `SESSION_BUSY` also from `prune_session` when the target is mid-turn (`reason` names `interrupt_turn`);

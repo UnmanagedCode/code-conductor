@@ -82,7 +82,7 @@ Under `--output-format text` a completed schema run prints the value as one JSON
 - **Consumers ignore unknown `type`s**: the CLI's own line types are not cc's to fix.
 
 **`--include-workers`** (only with `stream-json`) streams every session in the run's tree, each line labelled.
-- **Membership:** the tree `InstanceManager.isTreeQuiescent` judges (`runTreeIds`, `inRunTree`): the root, every conducted session attributed to the root at create (`rootSessionId`, so a grandchild whose section lead has left still counts), and everything those own transitively. A session admitted once streams for the rest of the run, even after it leaves the tree. A session found outside is re-checked on its next line after any manager `status` or `subscription_changed` event (a dispatch from a tree member brings one in before its turn's lines).
+- **Membership:** the tree `InstanceManager.isTreeQuiescent` judges (`runTreeIds`, `inRunTree`): the root, every conducted session attributed to the root (`rootSessionId`, so a grandchild whose section lead has left still counts), and everything those own transitively. A session admitted once streams for the rest of the run, even after it leaves the tree. A session found outside is re-checked on its next line after any manager `status` or `subscription_changed` event (a spawn or an `adopt_session` by a tree member brings one in). A session outside the spawn tree that a member merely prompts is neither waited for nor streamed.
 - **Labels** — read from the instance when the line arrives, never from the line. Every key in the table is always present; a missing value is JSON `null`, never an absent key.
 
 | Field | Value |

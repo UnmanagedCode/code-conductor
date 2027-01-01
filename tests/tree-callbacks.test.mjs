@@ -93,8 +93,9 @@ for (const [what, between] of [
   ['is stopped', stop],
   ['is stopped and the store is read again', async (r, lead) => {
     await stop(r, lead);
-    const doc = await fs.readFile(sessionsFile());
-    await fs.writeFile(sessionsFile(), doc);
+    // A new file, so that the store's cache does not answer for it.
+    await fs.copyFile(sessionsFile(), `${sessionsFile()}.copy`);
+    await fs.rename(`${sessionsFile()}.copy`, sessionsFile());
     await loadSessions();
   }],
 ]) {
