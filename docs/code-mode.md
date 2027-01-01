@@ -69,14 +69,14 @@ In a background program `cc.agent` starts a worker, waits until it has really fi
 
 | Option | Meaning |
 |---|---|
-| `schema` | a JSON Schema in the subset of `src/jsonSchemaSubset.ts`. The prompt then ends with the structured-output instruction, a final message that does not match is re-prompted up to `DEFAULT_JSON_SCHEMA_RETRIES` times (`src/headless/args.ts`), and the parsed value is returned |
+| `schema` | a JSON Schema in the subset of `src/jsonSchemaSubset.ts`. The agent gets a `submit_output` tool for it ([protocol/headless.md](protocol/headless.md#structured-output)), the prompt ends with the structured-output instruction, an agent with no accepted submission is re-prompted up to `DEFAULT_JSON_SCHEMA_RETRIES` times (`src/headless/args.ts`), and the submitted value is returned |
 | `label` | names the agent in its error and, cut at `MAX_TITLE_LEN`, is its session title when `title` is absent |
 | `timeoutMs` | the agent's own limit; default `AGENT_DEFAULT_TIMEOUT_MS`, clamped to `RUN_CODE_BACKGROUND_MAX_TIMEOUT_MS`. It counts from the agent's start, not its wait in line |
 | any `spawn_instance` argument | passed on. Defaults: `mode: 'bypassPermissions'`; `playbook` and `stage` `freeform` when none of `playbook`, `stage`, `provenance` is given |
 
 - **The spawn is a `spawn_instance` call of the session**: the same argument check, prefix resolution, playbook gate and event log, and the same refusal codes. There is no fallback to another model or stage.
 - **Refused `ARGS_INVALID`, with nothing started:** an empty prompt, `mode: 'plan'` (nobody approves the plan), `resume`, the `.conduct` project, a `schema` outside the subset.
-- **Finished** means the agent is idle and nothing it started is still to come: no subagent, background job or worker of its own, held for the settle window ([components/instances.md](components/instances.md) → `src/sessionWatch.ts`). The final message is the one that stands then; without one the result is `''`.
+- **Finished** means the agent is idle and nothing it started is still to come: no subagent, background job or worker of its own, held for the settle window ([components/instances.md](components/instances.md) → `src/sessionWatch.ts`). The result is what stands then: the final message, or with `schema` the last accepted submission; without a final message the result is `''`.
 - **An agent wakes nobody.** The spawner is not told of its turn ends ([components/idle-wake.md](components/idle-wake.md) → `src/idleSubscriptions.ts`); a session that prompts it with `send_prompt` is, as for any worker.
 - **Its questions** (`AskUserQuestion`) are answered at once with `HEADLESS_QUESTION_ANSWER` (`src/headless/fragment.ts`): nobody is there, it decides itself.
 - **The limit.** At most `RUN_AGENTS_MAX` agents are live at once, over all programs of this cc. The rest wait in one line, first in first out. An agent's place is free again once its worker is retired.
@@ -103,7 +103,7 @@ In a background program `cc.agent` starts a worker, waits until it has really fi
 | Cause | `code` |
 |---|---|
 | the spawn was refused | the refusal's own code (`PLAYBOOK_UNKNOWN`, `BAD_MODEL`, `MODEL_AMBIGUOUS`, `PROJECT_UNKNOWN`, …) |
-| the final message still did not match after the last retry | `AGENT_SCHEMA_MISMATCH`, with `schemaErrors` |
+| nothing valid was submitted, even after the last retry | `AGENT_SCHEMA_MISMATCH`, with `schemaErrors` |
 | its own time limit | `AGENT_TIMEOUT`; `message` names background jobs still running |
 | its process ended: a crash, a kill, an archive, or a rewind, prune or model switch by the user | `AGENT_EXITED`; `message` has the exit code, signal and stderr tail of a crash |
 | its last turn ended in a model or provider error, after the CLI's own retries | `AGENT_TURN_ERROR`; `message` is the CLI's text, `apiStatus` the provider's HTTP status when there was one (429 for a rate limit or an exhausted quota) |

@@ -12,11 +12,11 @@ A headless run (`node server.ts --prompt …`, [features/conduct.md](../features
 | `reason` | string | `completed` \| `conductor_error` \| `signal` \| `usage_error` \| `root_held` \| `boot_failed` \| `schema_mismatch` (`--json-schema` only); a `--replay` also `stopped` \| `no_session` |
 | `exitCode` | number | The process's exit code (table below). |
 | `sessionId` | string \| null | The root conductor's public session id; null when the root was never spawned. |
-| `text` | string \| null | The root's last top-level assistant text (the last message with text in its event ring); null when it has none. |
+| `text` | string \| null | The root's last top-level assistant text (the last message with text in its event ring); null when it has none. Always prose for a person: under `--json-schema` the value to parse is `structured`. |
 | `costUsd` | number \| null | `getSessionStats(sessionId).rolled.cost_usd` (`src/costTracking.ts`) after the pending cost appends flush: the root plus its spawned tree, claude-backend turns only. Null when the root was never spawned, when the read fails (logged to stderr), and in a result written by the entry's catch-all for an unexpected failure. On a second signal: the cost as read when the first signal arrived if that read has finished, else null. |
 | `durationMs` | number \| null | From the root's spawn to the result; null when the root was never spawned. |
 | `error` | string \| null | Why, for every reason but `completed`: the usage message, the lock refusal (naming the holder pid, or the unreadable record), the boot error, the root's exit or failed step, the signal, the schema mismatch with its errors. |
-| `structured` | any | The root's parsed final message when `reason` is `completed` under `--json-schema`; `null` otherwise, always present, last key ([Structured output](#structured-output)). |
+| `structured` | any | The value the root submitted, when `reason` is `completed` under `--json-schema`; `null` otherwise, always present, last key ([Structured output](#structured-output)). |
 
 Exit codes — `EXIT_CODES` and `signalExitCode` (`src/headless/result.ts`):
 
@@ -27,7 +27,7 @@ Exit codes — `EXIT_CODES` and `signalExitCode` (`src/headless/result.ts`):
 | 2 | `usage_error` — nothing booted, no lock taken; includes a refused `--ui` (repeated, no or an empty value, or not `full`/`view`/`interact`) |
 | 3 | `conductor_error` — the root exited, crashed, failed to spawn or take its prompt, or its last turn ended in an error |
 | 4 | `no_session` — `--replay` only: no session to show |
-| 5 | `schema_mismatch` — `--json-schema` only: the root's last message still did not match after the retries |
+| 5 | `schema_mismatch` — `--json-schema` only: the root submitted nothing matching the schema, even after the retries |
 | 7 | `root_held` — `RootLockHeldError` or `RootLockUnreadableError` (`ROOT_LOCK_HELD_EXIT`, the ordinary server's refusal code too) |
 | 128 + n | `signal` — `SIGINT` 130, `SIGTERM` 143 |
 
@@ -43,23 +43,27 @@ Exit codes — `EXIT_CODES` and `signalExitCode` (`src/headless/result.ts`):
 `make headless` (docker) collapses every failure to make's own exit 2; `docker/headless.sh` passes the code through ([docker/README.md](../../docker/README.md) → Headless runs).
 
 ## Structured output
-`--json-schema <json|@file> [--json-schema-retries <n>]` ([features/conduct.md](../features/conduct.md) → Headless mode) makes the run's output machine-readable. The contract lives in `src/headless/structured.ts`; `watchSession` applies it (`src/sessionWatch.ts`).
+`--json-schema <json|@file> [--json-schema-retries <n>]` ([features/conduct.md](../features/conduct.md) → Headless mode) makes the run's output machine-readable: the root submits its result through a tool and ends in prose. **`text` is prose; `structured` is the value to parse.** `cc.agent`'s `schema` works the same way ([code-mode.md](../code-mode.md) → Agents).
 
 - **Flags.** `--json-schema` takes inline JSON or `@<path>` (read relative to the cwd, as `--prompt-file`). `--json-schema-retries` defaults to `DEFAULT_JSON_SCHEMA_RETRIES` (`src/headless/args.ts`) and takes a non-negative integer.
 - **Usage errors** (exit 2, nothing booted): `--json-schema-retries` without `--json-schema`; a retries value that is not a non-negative integer; an unreadable `@file`; a schema that is not valid JSON; a schema outside the supported subset; either flag with `--replay`.
 - **Schema subset.** The one of `src/jsonSchemaSubset.ts` (`checkSchema`, `validate`): `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `anyOf`, `description`. An object schema must state `additionalProperties`. Other keywords (`$schema`, `title`, `minLength`, …) are a usage error.
-- **Extraction** (`checkStructuredOutput`). The root's last message, trimmed, is bare JSON or exactly one ` ```json ` fenced block filling the whole message. Prose around the JSON, two fences or an untagged fence is a mismatch.
-- **When it is checked.** At settle, once the tree is quiescent, after the `lastTurnError` check (an errored last turn is a `conductor_error`, never a retry). Only that last message is judged.
-- **Retry.** A mismatch re-prompts the root (`schemaRetryPrompt`: the errors, capped at `SCHEMA_ERROR_LINES` lines of `SCHEMA_ERROR_LINE_CHARS` characters, and the schema again) up to the retries count. Only these re-prompts count. The run judges nothing again until it has seen the tree busy after the re-prompt. When the retries run out the run ends `schema_mismatch`.
-- **First prompt.** `structuredOutputFragment` follows the user's prompt in the root's first message.
+- **The tool** (`createSubmission`, `src/submittedOutput.ts`). `submit_output` (`mcp__code-conductor__submit_output`) exists only in a session started with a schema: it is in that session's own `tools/list` at `/mcp/<sessionId>?format=text`, marked `anthropic/alwaysLoad` (never deferred) and `readOnlyHint` (callable in plan mode). The caller's schema reaches the agent as the tool's input schema, not in a prompt.
+- **Wrapping.** A schema is the input schema as given when its `type` is exactly `"object"` and every key of its `properties` matches `^[a-zA-Z0-9_.-]{1,64}$`; the CLI leaves out a tool with any other. Otherwise it sits under one required property, `value`, and `structured` is the bare value.
+- **A call** is validated against the input schema. Accepted (`Accepted.`) replaces any earlier value. Rejected is an `isError` result listing the errors, capped at `SCHEMA_ERROR_LINES` lines of `SCHEMA_ERROR_LINE_CHARS` characters, and keeps the earlier accepted value. Error paths are into the arguments sent, so a wrapped value's start at `$.value`.
+- **When it is judged.** At settle, once the tree is quiescent, after the `lastTurnError` check (an errored last turn is a `conductor_error`, never a retry): an accepted value completes the run. No message is parsed.
+- **Retry.** With nothing accepted the root is re-prompted (`schemaRetryPrompt`: the errors of the last rejected call, or that no call was made) up to the retries count. Only these re-prompts count. The run judges nothing again until it has seen the tree busy after the re-prompt. When the retries run out the run ends `schema_mismatch`.
+- **First prompt.** `structuredOutputFragment` follows the user's prompt in the root's first message, and `headlessFragment` drops its instruction on what the last message must carry.
+- **State** is held on the live instance: it outlives a context renewal, not the process. A resumed, forked or replayed session has no schema, so no tool.
+- `ORCH_DISABLE_MCP_AUTOREGISTER=1` leaves the session without cc's MCP server, so a schema run ends `schema_mismatch`.
 
 | `reason` | `text` | `error` | `structured` |
 |---|---|---|---|
-| `completed` | the raw last message, fence included | null | the parsed value |
-| `schema_mismatch` | the raw last (failing) message, or null | the retry count and the capped errors | null |
+| `completed` | the last message's prose | null | the submitted value |
+| `schema_mismatch` | the last message, or null | the retry count and the capped errors | null |
 | `conductor_error`, `signal`, `usage_error`, `boot_failed`, `root_held` | as without a schema | as without a schema | null |
 
-Under `text` a completed schema run prints the value as one JSON line; a mismatch prints the raw text on stdout and `headless: schema_mismatch: <error>` on stderr. **Ambiguity:** when the schema admits a top-level `null`, a matching `null` also reports `structured: null`; read `reason`.
+Under `--output-format text` a completed schema run prints the value as one JSON line; a mismatch prints the last message on stdout and `headless: schema_mismatch: <error>` on stderr. **Ambiguity:** when the schema admits a top-level `null`, a submitted `null` also reports `structured: null`; read `reason`.
 
 ## Output formats
 `--output-format` picks what stdout carries; `renderResult` (`src/headless/result.ts`) renders the result, `OUTPUT_FORMATS` lists the values.
@@ -67,7 +71,7 @@ Under `text` a completed schema run prints the value as one JSON line; a mismatc
 | Format | Stdout | Stderr extra |
 |---|---|---|
 | `json` (default) | The one result object above, byte for byte. | — |
-| `text` | The `structured` value as one JSON line when it is non-null, else the result's `text` and a newline; nothing at all when `text` is null. | `headless: <reason>: <error>` when `error` is non-null. |
+| `text` | A completed `--json-schema` run: the `structured` value as one JSON line. Otherwise the result's `text` and a newline; nothing at all when `text` is null. | `headless: <reason>: <error>` when `error` is non-null. |
 | `stream-json` | The root CLI's stdout lines as they arrive, then one `cc_result` line. | — |
 
 **`stream-json`** (`src/headless/stream.ts`)

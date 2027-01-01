@@ -315,7 +315,7 @@ code mode, the `run_code` tool ([code-mode.md](../code-mode.md)). `runCode.ts` (
 
 ## `src/jsonSchemaSubset.ts`
 
-the strict output-schema subset: `checkSchema(schema, at?)` throws on the first keyword outside `type` (incl. unions), `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `anyOf`, `description`, and on an object schema that does not state `additionalProperties`; `validate(schema, value, at?)` returns every validation error (empty when valid). Core `outputSchemas.ts` is written in it (held there by `tests/mcp-json-conformance.test.mjs`); a plugin manifest's `outputSchema` is checked by it at load (`plugins/manifest.ts`), and every typed json reply is validated by it (`plugins/mcpBridge.ts`). Imports nothing.
+the strict output-schema subset: `checkSchema(schema, at?)` throws on the first keyword outside `type` (incl. unions), `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `anyOf`, `description`, and on an object schema that does not state `additionalProperties`; `validate(schema, value, at?)` returns every validation error (empty when valid). Core `outputSchemas.ts` is written in it (held there by `tests/mcp-json-conformance.test.mjs`); a plugin manifest's `outputSchema` is checked by it at load (`plugins/manifest.ts`), and every typed json reply is validated by it (`plugins/mcpBridge.ts`). Imports nothing. `--json-schema` and `cc.agent`'s `schema` are held to it (`headless/structured.ts`, `codeMode/runAgents.ts`), and `submit_output` calls are validated by it (`submittedOutput.ts`).
 
 ## `src/sessionOneShot.ts`
 
