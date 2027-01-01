@@ -12,11 +12,11 @@ test('commanded kill with a pending MCP task wakes nobody and leaves no agent co
   const out = await replayCell(cell, async (c) => {
     await c.dispatch(firstPrompt(cell));
     await turnEnded(c); await c.idle(); await pause(3000);
-    premise = c.worker.activeAgentTaskCount;
+    premise = { agents: c.worker.activeAgentTaskCount, wakeArmed: c.hub.hasArmedWake(c.worker.id) };
     await c.worker.kill({ graceMs: 4000 });
     await c.gone(); await pause(SETTLE_WAIT_MS);
   });
-  assert.equal(premise, 1, 'premise: the MCP task was still counted when cc killed the worker');
+  assert.deepEqual(premise, { agents: 1, wakeArmed: true }, 'premise: the MCP task was still counted, and the owner still waiting, when cc killed the worker');
   assert.equal(out.wakes.length, 0, 'a commanded kill wakes nobody');
   assert.equal(out.final.status, 'exited');
   assert.equal(out.final.activeAgentTasks, 0);

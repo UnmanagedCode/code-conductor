@@ -7,8 +7,8 @@
 //     with a snapshot of status / displayStatus / agent count / armed wake;
 //   - every hub.deliver to the worker's owner (src 'WAKE'), with its opts and
 //     how many task_notifications the worker had emitted by then.
-// The owner is the ordinary in-process fake; it dispatches with send_prompt, so
-// the wake is armed exactly as in production.
+// The owner is the ordinary in-process fake, with the worker placed below it; it
+// dispatches with send_prompt, so the wake is armed exactly as in production.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { bootServer, api, waitFor, instForSession, sleep } from './helpers.mjs';
 import { InProcessClaudeLauncher } from './inProcessLauncher.mjs';
 import { ReplayLauncher } from './replayLauncher.mjs';
+import { placeUnder } from './placeUnder.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO_WS = path.join(HERE, 'fixtures', 'scenario-ws.json');
@@ -69,6 +70,7 @@ export async function replayCell(cell, script) {
     const workerSid = await spawn(fixture(cell));
     const owner = instForSession(instances, ownerSid);
     const worker = instForSession(instances, workerSid);
+    placeUnder(worker, owner);
     const child = launcher.children.at(-1);
 
     const log = [];
