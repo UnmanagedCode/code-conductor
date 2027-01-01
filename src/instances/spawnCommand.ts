@@ -129,7 +129,7 @@ export function buildSpawnEnvironment(this: Instance, backendEnvVars: Record<str
   // only on its own model allowlist (Claude ≤4.x) unless this is truthy. Why not
   // `--tools`/`--allowedTools`: docs/protocol/subprocess.md → Task tools.
   if (getTaskToolsEnabled()) spawnEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
-  // Settings → Models → MCP auto-background, WORKERS ONLY. Both variables are
+  // Settings → Models → Background slow MCP calls, WORKERS ONLY. Both variables are
   // deleted on every launch, the conductor's too, so only the setting decides,
   // never a host value or a backend pair. When it is on, a slow MCP call (or
   // Agent call with run_in_background:false) moves to the background

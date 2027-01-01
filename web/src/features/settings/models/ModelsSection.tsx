@@ -180,7 +180,7 @@ function TiersCard({ data }: { data: ModelsPayload }) {
                     className="size-4 accent-primary"
                     checked={isDefault}
                     disabled={!isEnabled}
-                    aria-label={`Default spawn tier: ${t.label}`}
+                    aria-label={`Default tier: ${t.label}`}
                     onChange={() => void savePrefs({ defaultSpawnTier: t.tier })}
                   />
                   <span className="@min-[39rem]:hidden">Default</span>

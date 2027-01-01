@@ -262,7 +262,7 @@ export function ConventionsPanel({ scope, hasToggle, hasCoreRow, noun, bodyPlace
           <Field label="Body (Markdown)" htmlFor={`${base}-body`} className="@xl:col-span-2" hint={<>To keep prompts short, add a line <code>{'<!-- cc:skill <description> -->'}</code>: everything below it becomes a skill that Claude loads only when it needs it.</>}>
             <Textarea id={`${base}-body`} className="min-h-32 font-mono text-[13px]" value={form.body} placeholder={bodyPlaceholder} onChange={(e) => setField({ body: e.target.value })} />
           </Field>
-          <SkillPreview body={form.body} scope={scope} slug={form.slug.trim() || '<slug>'} />
+          <SkillPreview body={form.body} scope={scope} slug={form.slug.trim() || '<id>'} />
           {scope === 'project' && (
             <Field label="One-time setup steps (optional)" htmlFor={`${base}-scaffold`} className="@xl:col-span-2" hint="Used once, when a project is created or added with this convention. A conductor passes them to the project's first worker; if you create the project yourself, cc shows them for you to paste into your first prompt.">
               <Textarea id={`${base}-scaffold`} className="min-h-20 text-[13px]" value={form.scaffold} onChange={(e) => setField({ scaffold: e.target.value })} />
