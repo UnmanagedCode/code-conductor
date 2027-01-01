@@ -4,15 +4,18 @@ import {
 } from '../servers/store.ts';
 import type { DialInServer, ServerAddress } from '../servers/store.ts';
 import type { ServerMonitor } from '../servers/monitor.ts';
+import type { ServerUplink } from '../servers/uplink.ts';
+import { acceptCertificate, removeUplink, setUplink } from '../servers/uplinkStore.ts';
 import type { ProbeResult } from '../servers/probe.ts';
 import { httpError } from '../httpError.ts';
 import { jsonBody } from './shared.ts';
 
-// The list of other ccs (src/servers/store.ts), each one's status, and this cc's own name. A login
+// The list of other ccs (src/servers/store.ts), each one's status, this cc's own name, and the cc it
+// dials itself so that one can show it (src/servers/uplink.ts). A login
 // goes in and never comes out: every answer is a ServerRow. The key of a server
 // that dials in comes out once, in the answer that made it. Literal paths ahead
 // of the `:id` twins. Contract: docs/protocol/servers.md.
-export function mountServers(r: express.Router, { monitor }: { monitor: ServerMonitor }): void {
+export function mountServers(r: express.Router, { monitor, uplink }: { monitor: ServerMonitor; uplink: Pick<ServerUplink, 'row' | 'sync'> }): void {
   const rows = () => listServers().map(monitor.row);
 
   // Refuses an address that reaches this cc itself, by whatever name or front.
@@ -61,6 +64,21 @@ export function mountServers(r: express.Router, { monitor }: { monitor: ServerMo
       res.json({ name: ccName() });
     } catch (e) { next(e); }
   });
+
+  const uplinkRow = () => ({ uplink: uplink.row() });
+  r.get('/servers/uplink', (_req, res) => { res.json(uplinkRow()); });
+
+  // Each write dials at once, one that changed nothing included: the user may have resolved a refusal on the other cc.
+  const uplinkWrite = (write: (body: Record<string, unknown>) => Promise<void>, answer: () => unknown = uplinkRow): express.RequestHandler => async (req, res, next) => {
+    try {
+      await write(jsonBody(req));
+      uplink.sync();
+      res.json(answer());
+    } catch (e) { next(e); }
+  };
+  r.put('/servers/uplink', uplinkWrite(setUplink));
+  r.put('/servers/uplink/certificate', uplinkWrite(({ fingerprint }) => acceptCertificate(fingerprint)));
+  r.delete('/servers/uplink', uplinkWrite(removeUplink, () => ({ ok: true })));
 
   r.patch('/servers/:id', async (req, res, next) => {
     try {

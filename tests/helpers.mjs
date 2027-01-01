@@ -88,7 +88,7 @@ export async function bootServer({ scenarioPath, useRealClaude = false, realProc
   // subprocess is spawned, but swaps the launcher itself).
   if (claudeLauncherOverride) claudeLauncher = claudeLauncherOverride;
 
-  const { server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, serverLinks, stopServers } = createServer({ claudeLauncher, platform, webDistDir, eventLogLease, relaunch, codeModeTiming, serverTiming, basePath, uiMode, focus, launchless });
+  const { server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, serverLinks, serverUplink, stopServers } = createServer({ claudeLauncher, platform, webDistDir, eventLogLease, relaunch, codeModeTiming, serverTiming, basePath, uiMode, focus, launchless });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, host, resolve);
@@ -139,7 +139,7 @@ export async function bootServer({ scenarioPath, useRealClaude = false, realProc
     if (!keep) await rmrf(tmpHome);
   }
 
-  return { baseUrl, wsUrl, server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, serverLinks, tmpHome, projectsRoot, claudeProjectsRoot, close };
+  return { baseUrl, wsUrl, server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, serverLinks, serverUplink, tmpHome, projectsRoot, claudeProjectsRoot, close };
 }
 
 // MCP returns no longer carry the instanceId — resolve a live instance from
