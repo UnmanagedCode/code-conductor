@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createPluginLibrary, resolveRepoUrl } from '../src/plugins/library.ts';
+import { PLUGIN_ICONS } from '../shared/pluginIcons.ts';
 import { getPluginLibrarySettings } from '../src/appSettings.ts';
 import { orchStoreRoot, adoptProject, listProjects, readProjectRecord } from '../src/projects.ts';
 import { ensureProjectConventionsMd } from '../src/projectClaudeMd.ts';
@@ -99,6 +100,21 @@ test('list(): the built-in entries that ship an info page name the cc-info branc
       assert.equal(row.infoBranch, 'cc-info', `${id} names its info branch`);
     }
     assert.deepEqual(notices, [], 'a built-in infoBranch is valid, so no notice');
+  } finally {
+    await env.restore();
+  }
+});
+
+test('list(): every built-in entry has a category, and an icon only where cc can draw it', async () => {
+  const env = await makePluginRoot();
+  try {
+    const { entries, notices } = await createPluginLibrary().list();
+    for (const row of entries) {
+      assert.ok(typeof row.category === 'string' && row.category.trim(), `${row.id} has a category`);
+      if (row.icon !== undefined) assert.ok(PLUGIN_ICONS.includes(row.icon), `${row.id}'s icon ${row.icon} is one cc can draw`);
+    }
+    assert.ok(entries.some(r => r.icon !== undefined), 'the built-in icons reach the rows');
+    assert.deepEqual(notices, []);
   } finally {
     await env.restore();
   }
@@ -2114,6 +2130,60 @@ test('list(): the infoBranch of an overridden entry is not reported', async () =
     const { entries, notices } = await createPluginLibrary().list();
     assert.equal(ownRow(entries).name, 'New');
     assert.deepEqual(notices, []);
+  } finally {
+    await env.restore();
+  }
+});
+
+test('list(): a drop-in\'s category and icon reach the row, the category with its whitespace normalised', async () => {
+  const env = await makePluginRoot();
+  try {
+    await dropOwnEntry({ category: '  Plan  &\n track ', icon: 'rocket' });
+    await dropLibraryEntry('bare.json', { id: 'bare', name: 'Bare', repo: 'https://example.com/org/bare' });
+    const { entries, skipped, notices } = await createPluginLibrary().list();
+    assert.equal(ownRow(entries).category, 'Plan & track');
+    assert.equal(ownRow(entries).icon, 'rocket');
+    const bare = entries.find(r => r.id === 'bare');
+    assert.ok(bare, 'a file without the fields still loads');
+    assert.equal('category' in bare, false);
+    assert.equal('icon' in bare, false);
+    assert.deepEqual(skipped, []);
+    assert.deepEqual(notices, []);
+  } finally {
+    await env.restore();
+  }
+});
+
+test('list(): an unusable category or icon is a notice, and the entry stays without it', async () => {
+  const env = await makePluginRoot();
+  try {
+    const unusable = { blankcat: { category: '  ' }, numcat: { category: 7 }, nocat: { category: null }, noicon: { icon: 'rocket-ship' }, numicon: { icon: 7 } };
+    for (const [id, over] of Object.entries(unusable)) await dropLibraryEntry(`${id}.json`, { id, name: id, repo: `https://example.com/org/${id}`, ...over });
+    const { entries, skipped, notices } = await createPluginLibrary().list();
+    assert.equal(notices.length, Object.keys(unusable).length);
+    for (const [id, over] of Object.entries(unusable)) {
+      const [field] = Object.keys(over);
+      const row = entries.find(r => r.id === id);
+      assert.ok(row, `${id} keeps its row`);
+      assert.equal(field in row, false, `${id} carries no ${field}`);
+      assert.ok(notices.some(n => n.startsWith(`${path.join(libraryDir(), `${id}.json`)}: ${field} `)), `${id}'s file and field are named`);
+    }
+    assert.deepEqual(skipped, []);
+  } finally {
+    await env.restore();
+  }
+});
+
+test('list(): the unusable category and icon of an overridden entry are not reported', async () => {
+  const env = await makePluginRoot();
+  try {
+    await dropLibraryEntry('1.json', { id: OWN_ID, name: 'Old', repo: OWN_REPO, category: '', icon: 'nope' });
+    await dropLibraryEntry('2.json', { id: 'other', name: 'Other', repo: 'https://example.com/org/other', category: '' });
+    await dropLibraryEntry('3.json', { id: OWN_ID, name: 'New', repo: OWN_REPO });
+    const { entries, notices } = await createPluginLibrary().list();
+    assert.equal(ownRow(entries).name, 'New');
+    assert.equal(notices.length, 1, 'only the entry that is offered is reported');
+    assert.ok(notices[0].startsWith(path.join(libraryDir(), '2.json')));
   } finally {
     await env.restore();
   }

@@ -748,6 +748,13 @@ function validateBackend(b: unknown, errors: string[]): PluginBackend | null {
   };
 }
 
+/** A category as cc keeps it: trimmed, each run of whitespace one space; undefined when it is no usable one. */
+export function normalizeCategory(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim().replace(/\s+/g, ' ') : undefined;
+}
+
+export const isPluginIcon = (value: unknown): value is PluginIconName => (PLUGIN_ICONS as readonly unknown[]).includes(value);
+
 function validateFrontend(f: unknown, backend: PluginBackend | null, name: unknown, errors: string[], warnings: string[]): PluginFrontend | null {
   if (f === undefined) return null;
   if (typeof f !== 'object' || f === null || Array.isArray(f)) {
@@ -771,13 +778,13 @@ function validateFrontend(f: unknown, backend: PluginBackend | null, name: unkno
   let icon: PluginIconName | undefined;
   if (rec.icon !== undefined) {
     if (typeof rec.icon !== 'string' || rec.icon.trim() === '') errors.push("'frontend.icon' must be a non-empty string");
-    else if ((PLUGIN_ICONS as readonly string[]).includes(rec.icon)) icon = rec.icon as PluginIconName;
+    else if (isPluginIcon(rec.icon)) icon = rec.icon;
     else warnings.push(`'frontend.icon' "${rec.icon}" is not a built-in icon of this cc; the generic plug is shown`);
   }
   let category: string | undefined;
   if (rec.category !== undefined) {
-    if (typeof rec.category !== 'string' || rec.category.trim() === '') errors.push("'frontend.category' must be a non-empty string");
-    else category = rec.category.trim().replace(/\s+/g, ' ');
+    category = normalizeCategory(rec.category);
+    if (category === undefined) errors.push("'frontend.category' must be a non-empty string");
   }
   return {
     path: typeof rec.path === 'string' ? rec.path : '/',
