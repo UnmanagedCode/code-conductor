@@ -350,7 +350,6 @@ export interface InstanceManagerLike {
   // The caller segment of an `/mcp/<sessionId>` URL: the id when it is the exact
   // public sessionId of a live session, else null.
   liveCallerForPublicId(id: string): string | null;
-  sessionIdForInstance(instanceId: string): string | null;
   emit(event: 'status', summary: InstanceSummary): void;
   // IdleSubscriptionHub notifies watchers of graph changes; the server listens
   // for it to re-render the watcher count. Emitted with no payload shape beyond

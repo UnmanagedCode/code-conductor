@@ -188,9 +188,18 @@ test('no armed wake: a human turn a commanded stop interrupts keeps no human pro
   assert.deepEqual(instances.pendingOutsidePrompts(wInst.id), {});
 });
 
-test('no armed wake: a human turn that completes normally keeps no human prompts', async () => {
-  const { w, wInst } = await orphaned();
-  wInst.persistent = true; // made persistent, as in the crash case
+// A conducted worker spawned anonymously: no conductor owns it, and none is
+// recorded that could come back for its turns.
+async function spawnerless() {
+  await createProject('p');
+  const w = await spawnWorker('p', null, stdinFile());
+  const wInst = instForSession(instances, w);
+  assert.equal(wInst.parentSessionId, null, 'precondition: no recorded spawner');
+  return { w, wInst };
+}
+
+test('no armed wake and no spawner: a human turn that completes normally keeps no human prompts', async () => {
+  const { w, wInst } = await spawnerless();
   assert.deepEqual(instances._idleHub.ownersOf(wInst.id), [], 'precondition: no owner to arm');
   await driveTurn(instances, w, () => wsPrompt(w, 'nobody is watching this one'));
   const echo = wInst.ringSnapshot().filter(e => e.kind === 'user_echo').at(-1);
@@ -233,9 +242,8 @@ test('a plugin\'s message is reported to the next wake only', async () => {
   assert.ok(summaryOf(await nthCompletion(c, w, 1)).startsWith(finished(w)));
 });
 
-test('no armed wake: a turn a plugin prompted keeps nothing to report', async () => {
-  const { w, wInst } = await orphaned();
-  wInst.persistent = true;
+test('no armed wake and no spawner: a turn a plugin prompted keeps nothing to report', async () => {
+  const { w, wInst } = await spawnerless();
   await driveTurn(instances, w, () => pluginPrompt(w, 'nobody is watching'));
   assert.deepEqual(instances.pendingOutsidePrompts(wInst.id), {});
 });

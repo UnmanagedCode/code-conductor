@@ -82,6 +82,14 @@ describe('workers panel', () => {
     expect(within(document.body).getByText('1')).toBeTruthy();
   });
 
+  it('a worker whose row changes to this conductor\'s instance appears without a remount', () => {
+    // Invariant: the list follows the live rows, so a resumed conductor's worker shows as soon as its row names the new instance.
+    mount([worker('w-back', { callerInstanceId: 'cond-before-restart' })]);
+    expect(screen.queryByRole('button', { name: /job w-back/ })).toBeNull();
+    act(() => appStore.set({ instances: [conductor, worker('w-back')] }));
+    expect(screen.queryByRole('button', { name: /job w-back/ })).toBeTruthy();
+  });
+
   it('an idle worker waiting on a worker or a job is marked, with different hints; plain idle and running rows are unmarked', () => {
     // Invariant: only an idle worker that is awaiting a wake or on a job is marked (hint on the row, distinct for worker vs job); a running worker with a job stays plain.
     mount([

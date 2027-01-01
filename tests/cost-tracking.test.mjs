@@ -23,8 +23,8 @@ async function makeTmpDir() {
 }
 
 // Build a minimal fake instance object.
-function fakeInst({ project = 'proj-a', model = 'claude-opus-4-8', sessionId = 'sess-1', callerInstanceId = null, backend = 'claude' } = {}) {
-  return { project, model, sessionId, callerInstanceId, backend };
+function fakeInst({ project = 'proj-a', model = 'claude-opus-4-8', sessionId = 'sess-1', parentSessionId = null, backend = 'claude' } = {}) {
+  return { project, model, sessionId, parentSessionId, backend };
 }
 
 // Build a synthetic turn_end event. The cacheMiss / firstReq* fields mirror
@@ -696,7 +696,7 @@ test('GET /api/costs/summary returns 200 with correct shape (no data)', async ()
 
 // ── 6. Timing persistence + parent-session resolution ────────────────────────
 
-test('cost-tracking: turn_end persists timing + resolves parentSessionId', async () => {
+test('cost-tracking: turn_end persists timing + the parentSessionId of a worker whose conductor is not running', async () => {
   const dir = await makeTmpDir();
   const prevRoot = process.env.PROJECTS_ROOT;
   process.env.PROJECTS_ROOT = dir;
@@ -704,12 +704,11 @@ test('cost-tracking: turn_end persists timing + resolves parentSessionId', async
   try {
     const { initCostTracking, costsPath, flushCostWrites } = await import('../src/costTracking.ts');
 
-    // Emitter doubling as InstanceManager: a worker whose callerInstanceId
-    // (the conductor's stable instanceId) resolves live to its current sessionId.
-    const worker = fakeInst({ sessionId: 'worker-1', callerInstanceId: 'cond-inst' });
+    // Emitter doubling as InstanceManager: it knows the worker and no running
+    // conductor, as while a stopped conductor's workers keep going.
+    const worker = fakeInst({ sessionId: 'worker-1', parentSessionId: 'conductor-1' });
     const emitter = new EventEmitter();
-    emitter.get = () => worker;
-    emitter.sessionIdForInstance = (handle) => (handle === 'cond-inst' ? 'conductor-1' : null);
+    emitter.get = (id) => (id === 'inst-1' ? worker : undefined);
     initCostTracking(emitter);
 
     // Turn with timing fields.
@@ -727,7 +726,7 @@ test('cost-tracking: turn_end persists timing + resolves parentSessionId', async
     const row = JSON.parse(lines[0]);
     assert.equal(row.duration_ms, 8000);
     assert.equal(row.duration_api_ms, 3200);
-    assert.equal(row.parentSessionId, 'conductor-1', 'callerInstanceId resolved to conductor sessionId');
+    assert.equal(row.parentSessionId, 'conductor-1', 'attributed to the conductor that spawned it, though that is not running');
 
     const row2 = JSON.parse(lines[1]);
     assert.equal(row2.duration_ms, null, 'missing timing defaults to null');
