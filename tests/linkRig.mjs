@@ -1,10 +1,16 @@
 // What the link tests put between two ccs: a network that delays, limits,
-// freezes and breaks, and the fronts a portal can stand behind.
+// freezes and breaks, and the fronts a portal can stand behind. And a stand-in
+// for either end of a link.
 
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  diallerEnd, portalEnd, LINK_BOOT_HEADER, LINK_KEY_HEADER, LINK_PATH, LINK_PROTOCOL, LINK_WS_OPTIONS,
+} from '../src/servers/linkSession.ts';
 
 /**
  * A TCP proxy to `target`, a port, which may be changed while it runs.
@@ -125,4 +131,78 @@ export async function startFront({ target, login = null, tls = null, webSockets 
     async close() { front.cut(); server.close(); await once(server, 'close'); },
   });
   return front;
+}
+
+/** A cc's end of a link, dialled by hand: a key and a boot id of the test's choosing, joined to the cc at `port`. Answers {ws} once open, else {status, body}. */
+export function dialLink(baseUrl, { key, bootId = randomUUID(), protocol = LINK_PROTOCOL, headers = {}, port = null, onName = () => {}, autoPong = true } = {}) {
+  const ws = new WebSocket(`${baseUrl.replace(/^http/, 'ws')}${LINK_PATH}`, [protocol], {
+    ...LINK_WS_OPTIONS, autoPong, headers: { ...(key === undefined ? {} : { [LINK_KEY_HEADER]: key }), [LINK_BOOT_HEADER]: bootId, ...headers },
+  });
+  return new Promise((resolve, reject) => {
+    ws.on('error', reject);
+    ws.on('open', () => {
+      const end = diallerEnd(ws, (name) => { onName(name); return port === null ? null : { host: '127.0.0.1', port }; });
+      const closed = once(ws, 'close');
+      resolve({ ws, end, closed, isOpen: () => ws.readyState === WebSocket.OPEN });
+    });
+    ws.on('unexpected-response', (_req, res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }));
+    });
+  });
+}
+
+/**
+ * A stand-in for the cc an uplink dials. `upgrade` decides what the link's
+ * upgrade gets: 'accept', 'hang', 'drop' (closed unanswered, as a cc that knows
+ * no links does), or {status, headers, body}. Every request it sees is in
+ * `seen` as [method, url, headers], `accepted` counts its connections, and
+ * `links` holds the portal end of each link.
+ */
+export async function startFakePortal({ tls = null, port = 0, autoPong = true } = {}) {
+  const wss = new WebSocketServer({ noServer: true, autoPong, ...LINK_WS_OPTIONS });
+  const sockets = new Set();
+  const portal = { upgrade: 'accept', health: { acceptsLinks: true }, onHealth: null, seen: [], accepted: 0, links: [], name: 'Workstation' };
+  const bootId = randomUUID();
+  const server = (tls ? https : http).createServer(tls ?? {}, (req, res) => {
+    portal.seen.push([req.method, req.url, req.headers]);
+    if (portal.onHealth) { portal.onHealth(req, res); return; }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, app: 'code-conductor', bootId, canBeServer: true, ...portal.health }));
+  });
+  server.on('connection', (s) => { portal.accepted++; sockets.add(s); s.on('error', () => {}); s.on('close', () => sockets.delete(s)); });
+  server.on('tlsClientError', () => {});
+  server.on('upgrade', (req, socket, head) => {
+    portal.seen.push([req.method, req.url, req.headers]);
+    socket.on('error', () => {});
+    // An unread socket never tells that the other side left.
+    const wait = () => { socket.on('end', () => socket.destroy()); socket.resume(); };
+    const how = portal.upgrade;
+    if (how === 'hang') { wait(); return; }
+    if (how === 'drop') { socket.destroy(); return; }
+    if (how !== 'accept') {
+      const { status, headers = {}, body = '', open = false } = how;
+      socket.write(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\n${Object.entries({ 'content-length': Buffer.byteLength(body), ...headers }).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n${body}`);
+      if (open) wait(); else socket.end();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      const end = portalEnd(ws);
+      const link = { ws, end, connect: (name = portal.name) => end.connect(name) };
+      portal.links.push(link);
+      // As a portal's first check does.
+      link.first = link.connect();
+    });
+  });
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  return Object.assign(portal, {
+    port: server.address().port,
+    url: `${tls ? 'https' : 'http'}://127.0.0.1:${server.address().port}`,
+    upgrades: () => portal.seen.filter(([, url]) => url.endsWith(LINK_PATH)),
+    connections: () => sockets.size,
+    setCertificate: (next) => server.setSecureContext(next),
+    async close() { for (const s of sockets) s.destroy(); server.close(); await once(server, 'close'); },
+  });
 }

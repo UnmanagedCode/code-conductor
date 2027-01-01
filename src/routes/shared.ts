@@ -87,4 +87,6 @@ export function jsonBody(req: express.Request): Record<string, unknown> {
 export interface ServerCtx {
   server?: Server | null;
   wss?: WebSocketServer | null;
+  /** Ends the links to other ccs, in both directions (src/servers/). */
+  stopServers?: () => void;
 }

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { freshProjectsRoot, rmrf, waitFor } from './helpers.mjs';
 import { createServerMonitor } from '../src/servers/monitor.ts';
 import { SERVER_TIMING, SERVER_POLL_MS, SERVER_RETRY_MS } from '../src/servers/timing.ts';
-import { addServer, updateServer, removeServer, listServers, _resetServersCacheForTest } from '../src/servers/store.ts';
+import { addDialInServer, addServer, updateServer, removeServer, listServers, _resetServersCacheForTest } from '../src/servers/store.ts';
 import { stripCounts } from '../shared/needsYou.ts';
 import { deriveConductors } from '../shared/conductors.ts';
 import { startFakeOtherCc, instanceRow } from './fakeOtherCc.mjs';
@@ -42,9 +42,21 @@ function rig(t) {
     },
     async tick(ms) { t.mock.timers.tick(ms); await flush(); },
   };
+  // The open links by server id, and what the monitor did to them.
+  const open = new Map();
+  const changed = [];
+  r.terminated = [];
+  r.link = (id) => {
+    const link = { target: { url: 'http://localhost', login: null, dial: () => { throw new Error('not dialled here'); } }, terminate: () => { r.terminated.push(link); r.unlink(id); } };
+    open.set(id, link);
+    for (const fn of changed) fn();
+    return link;
+  };
+  r.unlink = (id) => { open.delete(id); for (const fn of changed) fn(); };
   monitor = createServerMonitor({
     log: { log: (line) => r.logs.push(line) },
-    check: ({ url }) => { r.checks++; return new Promise((resolve) => { pending.push({ url, resolve }); }); },
+    links: { get: (id) => open.get(id) ?? null, onChange: (fn) => changed.push(fn) },
+    check: (target) => { r.checks++; return new Promise((resolve) => { pending.push({ url: target.url, target, resolve }); }); },
   });
   monitor.onStatus(() => { r.hints++; });
   return r;
@@ -367,4 +379,102 @@ test('against a real server: a hanging one is cut after its second timed-out che
     await waitFor(() => statusOf(s.id).state === 'ok');
     assert.ok(await route(s.id));
   } finally { await fake.close(); }
+});
+
+const dialIn = async () => (await addDialInServer({ name: 'Laptop', letters: 'LA', color: 'teal' })).server;
+const AWAY = { state: 'unreachable', waiting: null, detail: 'it is not connected' };
+
+test('a server that dials in and has no link is unreachable at once: no check, no timer, and a request for it does not wait', async (t) => {
+  const r = rig(t);
+  const s = await dialIn();
+  const armed = t.mock.method(globalThis, 'setTimeout');
+  monitor.start();
+  assert.deepEqual(statusOf(s.id), AWAY);
+  assert.deepEqual((await monitor.admit(s.id)).refused, { name: 'Laptop', state: 'unreachable', detail: 'it is not connected' });
+  assert.deepEqual(await monitor.probe(s), { state: 'unreachable', detail: 'it is not connected', timedOut: false });
+  assert.deepEqual([r.checks, armed.mock.callCount(), r.hints, r.logs.length], [0, 0, 0, 0]);
+});
+
+test('its link is checked at once, over the link, and a request waits for that check; then it is polled as any server', async (t) => {
+  const r = rig(t);
+  const s = await dialIn();
+  monitor.start();
+  const link = r.link(s.id);
+  assert.equal(statusOf(s.id).state, 'checking');
+  assert.equal(r.pending[0].target, link.target);
+  assert.deepEqual([r.hints, r.logs.length], [1, 1], 'the change is told');
+  let admitted = null;
+  void monitor.admit(s.id).then((a) => { admitted = a; });
+  await flush();
+  assert.equal(admitted, null);
+  await r.answer({ ...OK, waiting: 2 });
+  assert.equal(admitted.route.address, link.target);
+  assert.deepEqual(statusOf(s.id), { state: 'ok', waiting: 2, detail: null });
+  await r.tick(SERVER_POLL_MS);
+  assert.equal(r.checks, 2);
+});
+
+test('a link that ends cuts its traffic at once, and its check still under way reports nothing', async (t) => {
+  const r = rig(t);
+  const s = await dialIn();
+  monitor.start();
+  r.link(s.id);
+  await r.answer(OK);
+  let cut = 0;
+  const first = await route(s.id);
+  first.track(() => { cut++; });
+  await r.tick(SERVER_POLL_MS);
+  const [stale] = r.pending.splice(0);
+  r.unlink(s.id);
+  assert.deepEqual([cut, statusOf(s.id)], [1, AWAY]);
+  const before = [r.logs.length, r.hints, r.checks];
+  stale.resolve(OK);
+  first.failed();
+  await flush();
+  await r.tick(SERVER_POLL_MS * 3);
+  assert.deepEqual([r.logs.length, r.hints, r.checks], before);
+  assert.deepEqual(statusOf(s.id), AWAY);
+});
+
+test('another link in place of the first cuts the traffic of the first and is checked anew', async (t) => {
+  const r = rig(t);
+  const s = await dialIn();
+  monitor.start();
+  r.link(s.id);
+  await r.answer(OK);
+  let cut = 0;
+  (await route(s.id)).track(() => { cut++; });
+  const second = r.link(s.id);
+  assert.deepEqual([cut, statusOf(s.id).state, r.pending[0].target], [1, 'checking', second.target]);
+});
+
+test('two timed-out checks in a row end the link itself; one, or a definite failure, does not', async (t) => {
+  const r = rig(t);
+  const s = await dialIn();
+  monitor.start();
+  const link = r.link(s.id);
+  await r.answer(TIMEOUT);
+  await r.tick(SERVER_RETRY_MS);
+  await r.answer(REFUSED);
+  assert.deepEqual([statusOf(s.id).state, r.terminated], ['unreachable', []]);
+  await r.tick(SERVER_RETRY_MS);
+  await r.answer(OK);
+  await r.tick(SERVER_POLL_MS);
+  await r.answer(TIMEOUT);
+  assert.deepEqual([statusOf(s.id).state, r.terminated], ['ok', []]);
+  await r.tick(SERVER_RETRY_MS);
+  await r.answer(TIMEOUT);
+  assert.deepEqual([statusOf(s.id), r.terminated], [AWAY, [link]]);
+});
+
+test('renaming or moving a server that dials in leaves its link and its traffic alone', async (t) => {
+  const r = rig(t);
+  const s = await dialIn();
+  monitor.start();
+  r.link(s.id);
+  await r.answer(OK);
+  let cut = 0;
+  (await route(s.id)).track(() => { cut++; });
+  await updateServer(s.id, { name: 'Other' });
+  assert.deepEqual([cut, statusOf(s.id).state, r.checks], [0, 'ok', 1]);
 });

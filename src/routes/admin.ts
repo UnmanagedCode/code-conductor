@@ -43,7 +43,7 @@ export function mountAdmin(r: express.Router, { instances, serverCtx, relaunch, 
   // this for a CHANGED bootId to confirm it's talking to the replacement
   // process, not the old one still up during a resume drain (see bootId.ts).
   r.get('/health', (_req, res) => {
-    res.json({ ok: true, app: 'code-conductor', pid: process.pid, bootId: BOOT_ID, capabilities, uiMode, canBeServer: canBeServer(), ...(focus ? { focus: { sessionId: focus.sessionId } } : {}) });
+    res.json({ ok: true, app: 'code-conductor', pid: process.pid, bootId: BOOT_ID, capabilities, uiMode, canBeServer: canBeServer(), acceptsLinks: true, ...(focus ? { focus: { sessionId: focus.sessionId } } : {}) });
   });
 
   // The power menu's Restart and Shut down (runRestart, src/restart.ts). The
@@ -70,7 +70,7 @@ export function mountAdmin(r: express.Router, { instances, serverCtx, relaunch, 
       return runRestart({
         action,
         deliver,
-        ctx: { server: serverCtx.server, wss: serverCtx.wss, instances },
+        ctx: { server: serverCtx.server, wss: serverCtx.wss, stopServers: serverCtx.stopServers, instances },
         flags: relaunch.flags,
         prep: relaunch.prep,
         spawnAndExit: relaunch.spawnAndExit,

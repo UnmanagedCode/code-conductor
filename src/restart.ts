@@ -24,7 +24,10 @@ interface RestartLog {
 // Close the WebSocket server (terminating held-open sockets) and stop accepting
 // HTTP connections. Not awaited: server.close() would wait on the very
 // connections being terminated.
-function teardownNetworking({ server, wss }: { server?: Server | null; wss?: WebSocketServer | null } = {}): void {
+// The links go too: this process lingers while its replacement starts, which
+// would be refused as long as an old link holds its place on the other cc.
+function teardownNetworking({ server, wss, stopServers }: Pick<RestartCtx, 'server' | 'wss' | 'stopServers'> = {}): void {
+  try { stopServers?.(); } catch { /* ignore */ }
   if (wss) {
     for (const ws of wss.clients) { try { ws.terminate(); } catch { /* ignore */ } }
     try { wss.close(); } catch { /* ignore */ }
@@ -37,6 +40,7 @@ export type RestartPhase = 'deps' | 'npm' | 'build' | 'drain';
 export interface RestartCtx {
   server?: Server | null;
   wss?: WebSocketServer | null;
+  stopServers?: () => void;
   instances?: InstanceManagerLike | null;
   log?: RestartLog;
   graceMs?: number;
