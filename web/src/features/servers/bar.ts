@@ -10,7 +10,7 @@ import type { Instance } from '@/state/types';
 import { useViewOnly } from '@/state/viewOnly';
 import type { ServerRow } from '@shared/wireRows';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
-import { MAIN, type ServerBarModel } from '@shared/serverMessages';
+import type { ServerBarModel } from '@shared/serverMessages';
 import { selectedStore } from './places';
 import { serverPageStore } from './serverPage';
 import { serversStore } from './store';
@@ -19,18 +19,18 @@ import { serversStore } from './store';
 export const SERVER_BAR_WIDTH = 54;
 
 let counted: { instances: readonly Instance[]; waiting: number } | null = null;
-/** Main's own waiting count, computed once per instance list. */
-function mainWaiting(instances: readonly Instance[]): number {
+/** This cc's own waiting count, computed once per instance list. */
+function ownWaiting(instances: readonly Instance[]): number {
   if (counted?.instances !== instances) counted = { instances, waiting: waitingCount(instances) };
   return counted.waiting;
 }
 
 const barOf = (servers: readonly ServerRow[], selected: string | null, instances: readonly Instance[], viewOnly: boolean): ServerBarModel | null =>
   (servers.length === 0 ? null : {
-    selected: selected ?? MAIN,
+    selected,
     // The read-only UI modes have no Settings.
     canManage: !viewOnly,
-    mainWaiting: mainWaiting(instances),
+    portalWaiting: ownWaiting(instances),
     servers: servers.map(({ id, name, letters, color, status }) => ({ id, name, letters, color, state: status.state, waiting: status.waiting })),
   });
 
@@ -63,4 +63,4 @@ export function useMenuBar(): ServerBarModel | null {
 }
 
 /** What waits on the user across every cc on the bar. */
-export const barWaiting = (bar: ServerBarModel): number => bar.servers.reduce((n, s) => n + (s.waiting ?? 0), bar.mainWaiting);
+export const barWaiting = (bar: ServerBarModel): number => bar.servers.reduce((n, s) => n + (s.waiting ?? 0), bar.portalWaiting);

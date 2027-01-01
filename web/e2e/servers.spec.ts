@@ -2,7 +2,7 @@ import { test, expect } from './harness/fixtures.ts';
 import { bootCc } from './harness/boot.ts';
 import { addServer, installFakePlugin, spawnSession } from './harness/api.ts';
 
-// Another cc forwarded by this one, framed same-origin the way a page of main frames it. Invariant: that cc's UI,
+// Another cc forwarded by this one, framed same-origin the way a page of the portal frames it. Invariant: that cc's UI,
 // its WebSockets and its plugin pages all work under /servers/<id>/, and nothing the frame asks for leaves that path.
 test.use({ ccOptions: { server: 'servers' } });
 

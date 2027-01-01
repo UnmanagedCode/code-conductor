@@ -1,9 +1,9 @@
-// The narrow bar of ccs: Main, each server in display order, and the way to manage
+// The narrow bar of ccs: the portal, each server in display order, and the way to manage
 // them. Beside the page on a wide host, beside the list in a phone menu.
 import * as React from 'react';
 import { PlusIcon } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { MAIN, type ServerBarModel } from '@shared/serverMessages';
+import type { ServerBarModel } from '@shared/serverMessages';
 import { cn } from '@/lib/utils';
 import { SERVER_BAR_WIDTH } from './bar';
 import { ServerTile } from './ServerTile';
@@ -39,7 +39,7 @@ export function ServerBar({ bar, onSelect, onManage, className }: { bar: ServerB
         className,
       )}
     >
-      <BarButton label={iconLabel(MAIN_NAME, bar.mainWaiting)} waiting={bar.mainWaiting} current={bar.selected === MAIN} onClick={() => onSelect(null)}>
+      <BarButton label={iconLabel(MAIN_NAME, bar.portalWaiting)} waiting={bar.portalWaiting} current={bar.selected === null} onClick={() => onSelect(null)}>
         <ServerTile server={null} />
       </BarButton>
       <span aria-hidden className="h-px w-6 shrink-0 bg-border" />

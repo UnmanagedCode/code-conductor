@@ -157,7 +157,7 @@ describe('which pages of a shared address a click reaches', () => {
   });
 
   it('separation: with no page of its own cc open, a click opens the cc\'s own path instead of using another page', async () => {
-    const other = makeClient({ id: 'main', url: 'http://h/', visible: true });
+    const other = makeClient({ id: 'portal', url: 'http://h/', visible: true });
     const { handlers, opened } = await loadFakeSw([other], A);
     await fireClick(handlers, data);
     expect(other.postedMessages).toEqual([]);
@@ -180,20 +180,20 @@ describe('a server whose own page is not open', () => {
   const data = { project: 'p', instanceId: 'i-7', sessionId: 's-7' };
   const click = { type: 'cc-notification-click', server: ID, instanceId: 'i-7', sessionId: 's-7' };
 
-  it.each([['at the root', 'http://h/'], ['under a base path', 'http://h/p/']])('the forwarding cc\'s page gets the click, told which server it is (%s)', async (_name, main) => {
-    const page = makeClient({ id: 'main', url: `${main}#session=m1` });
-    const { handlers, opened } = await loadFakeSw([page], `${main}servers/${ID}/`);
+  it.each([['at the root', 'http://h/'], ['under a base path', 'http://h/p/']])('the portal\'s page gets the click, told which server it is (%s)', async (_name, portal) => {
+    const page = makeClient({ id: 'portal', url: `${portal}#session=m1` });
+    const { handlers, opened } = await loadFakeSw([page], `${portal}servers/${ID}/`);
     await fireClick(handlers, data);
     expect(page.postedMessages).toEqual([click]);
     expect(opened).toEqual([]);
   });
 
-  it('its own page wins over the forwarding cc\'s, even when that one is visible', async () => {
-    const main = makeClient({ id: 'main', url: 'http://h/', visible: true });
+  it('its own page wins over the portal\'s, even when that one is visible', async () => {
+    const portal = makeClient({ id: 'portal', url: 'http://h/', visible: true });
     const own = makeClient({ id: 'own', url: `http://h/servers/${ID}/?view=server` });
-    const { handlers } = await loadFakeSw([main, own], `http://h/servers/${ID}/`);
+    const { handlers } = await loadFakeSw([portal, own], `http://h/servers/${ID}/`);
     await fireClick(handlers, data);
-    expect(main.postedMessages).toEqual([]);
+    expect(portal.postedMessages).toEqual([]);
     expect(own.postedMessages).toEqual([{ type: 'cc-notification-click', instanceId: 'i-7', sessionId: 's-7' }]);
   });
 
@@ -215,9 +215,9 @@ describe('a server whose own page is not open', () => {
   });
 
   it('a path that only looks like a server\'s keeps its own rule', async () => {
-    const main = makeClient({ id: 'main', url: 'http://h/x/', visible: true });
-    const { handlers, opened } = await loadFakeSw([main], 'http://h/x/servers/s_AB/');
+    const portal = makeClient({ id: 'portal', url: 'http://h/x/', visible: true });
+    const { handlers, opened } = await loadFakeSw([portal], 'http://h/x/servers/s_AB/');
     await fireClick(handlers, data);
-    expect([main.postedMessages, opened]).toEqual([[], ['./#session=s-7']]);
+    expect([portal.postedMessages, opened]).toEqual([[], ['./#session=s-7']]);
   });
 });

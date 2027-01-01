@@ -42,7 +42,7 @@ describe('on the page that shows the ccs', () => {
     expect(ccPageStore.get().name).toBeNull();
   });
 
-  it('a click on its own notification brings Main into view', async () => {
+  it('a click on its own notification brings the portal into view', async () => {
     setServers(row(A));
     act(() => selectServer(A));
     await click({ instanceId: 'i1' });

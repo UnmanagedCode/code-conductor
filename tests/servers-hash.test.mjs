@@ -1,4 +1,4 @@
-// The hash main's page uses for a server's place (shared/servers.ts).
+// The hash the portal's page uses for a server's place (shared/servers.ts).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { parseServerHash, serverHash } from '../shared/servers.ts';
 
 const ID = 's_ab12cd34';
 
-test('round trip: any place of a server survives the hash main shows it under', () => {
+test('round trip: any place of a server survives the hash the portal shows it under', () => {
   for (const hash of ['', '#session=8f1c-2', '#settings', '#settings/servers', '#plugin/code-editor/?ccPath=a/b#x', '#commits/a%20b/w%2Ft', '#/', '#server/s_00000000/session=x']) {
     assert.deepEqual(parseServerHash(serverHash(ID, hash)), { id: ID, hash }, JSON.stringify(hash));
   }

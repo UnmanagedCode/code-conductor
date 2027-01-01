@@ -1,4 +1,4 @@
-// The list of other ccs this one forwards to, `servers.json` under
+// The list of other ccs this one (the portal) forwards to, `servers.json` under
 // `orchStoreRoot()`, in display order. A record holds the server's login in
 // plain text: only src/servers/ reads records, and every other surface gets a
 // ServerRow, which has none.

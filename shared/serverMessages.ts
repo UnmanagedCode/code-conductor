@@ -6,17 +6,23 @@ import type { PlaceState } from './place.ts';
 import { isServerId } from './servers.ts';
 import type { ServerState } from './wireRows.ts';
 
-/** The host's own cc, where a server id could stand. */
-export const MAIN = 'main';
-
 export interface ServerIcon { id: string; name: string; letters: string; color: string; state: ServerState; waiting: number | null }
-/** Everything the server bar draws. `selected` is MAIN or a server id; `canManage`: the host's own cc has a Settings to manage its servers in. */
-export interface ServerBarModel { selected: string; canManage: boolean; mainWaiting: number; servers: ServerIcon[] }
+/** Everything the server bar draws. `selected`: a server id, or null for the portal, the cc whose page is the host; `canManage`: the portal has a Settings to manage its servers in. */
+export interface ServerBarModel { selected: string | null; canManage: boolean; portalWaiting: number; servers: ServerIcon[] }
+
+/**
+ * The bar as a message carries it. Keep these two spellings of the portal, `'main'` and `mainWaiting`: the other cc may be
+ * a version that knows no others, and it drops a message whose bar it cannot read, so its page would count as hidden.
+ */
+const WIRE_PORTAL = 'main';
+interface BarFields { selected: string; canManage: boolean; mainWaiting: number; servers: ServerIcon[] }
 
 /** A page's place as a message carries it: the hash and what its history entry remembers. `list` is sent only when it holds: the other cc may be a version that does not know it. */
 interface PlaceFields { hash: string; view: boolean; from: string | null; list?: true }
 
 export type ServerViewMessage = { type: 'serverView'; shown: boolean; name: string; menu: boolean; bar: ServerBarModel | null };
+/** `ServerViewMessage` as it is posted. */
+export type ServerViewFields = Omit<ServerViewMessage, 'bar'> & { bar: BarFields | null };
 export type ServerPlaceMessage = { type: 'serverPlace' } & PlaceFields;
 
 /** What a server page sends its host, by type. */
@@ -40,6 +46,9 @@ export const placeFields = (hash: string, state: PlaceState): PlaceFields => ({
 
 export const placeState = ({ view, from, list }: Omit<PlaceFields, 'hash'>): PlaceState =>
   (view ? { ccView: 1, ...(from === null ? {} : { ccFrom: from }), ...(list ? { ccList: 1 } : {}) } : null);
+
+export const barFields = ({ selected, canManage, portalWaiting, servers }: ServerBarModel): BarFields =>
+  ({ selected: selected ?? WIRE_PORTAL, canManage, mainWaiting: portalWaiting, servers });
 
 type Fields = Record<string, unknown>;
 const isHash = (v: unknown): v is string => typeof v === 'string' && (v === '' || v.startsWith('#'));
@@ -66,8 +75,8 @@ function parseIcon(v: unknown): ServerIcon | null {
 function parseBar(v: unknown): ServerBarModel | null {
   if (!isRecord(v) || !Array.isArray(v.servers) || !isBool(v.canManage) || !isCount(v.mainWaiting)) return null;
   const servers = v.servers.map(parseIcon);
-  if (servers.some((s) => s === null) || !(v.selected === MAIN || isServerId(v.selected))) return null;
-  return { selected: v.selected, canManage: v.canManage, mainWaiting: v.mainWaiting, servers: servers as ServerIcon[] };
+  if (servers.some((s) => s === null) || !(v.selected === WIRE_PORTAL || isServerId(v.selected))) return null;
+  return { selected: v.selected === WIRE_PORTAL ? null : v.selected, canManage: v.canManage, portalWaiting: v.mainWaiting, servers: servers as ServerIcon[] };
 }
 
 export function parseServerViewMessage(d: Fields): ServerViewMessage | null {

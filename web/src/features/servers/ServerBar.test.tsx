@@ -75,7 +75,7 @@ describe('the bar', () => {
     expect(current()).toEqual(['Main']);
   });
 
-  it('+ shows Main and opens its servers page', () => {
+  it('+ shows the portal and opens its servers page', () => {
     show();
     setServers(row(A));
     act(() => selectServer(A));
@@ -102,7 +102,7 @@ describe('the bar', () => {
   });
 });
 
-describe('Main while a server is shown', () => {
+describe('the portal while a server is shown', () => {
   it('its page-wide keys do nothing, and work again when it shows', () => {
     const onKey = vi.fn();
     const ac = new AbortController();

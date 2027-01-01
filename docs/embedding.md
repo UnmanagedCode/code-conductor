@@ -136,11 +136,13 @@ Same envelope as above. A **place** is `hash: string` (`''` or `#…`), `view: b
 | `serverReady` | server → host | `hash` | Once per page load, when the page listens. Until then the host covers the frame |
 | `serverMoved` | server → host | a place, `push: boolean` | The page moved. The host writes the history entry if that server is shown, and holds the place if not |
 | `serverBack` | server → host | — | The page wants one step back; ignored unless it is the one shown |
-| `serverSelect` | server → host | `server: string \| null` | An icon in the page's phone menu (`null`: Main). An id not on the list is ignored |
+| `serverSelect` | server → host | `server: string \| null` | An icon in the page's phone menu (`null`: the portal, the cc whose page is the host). An id not on the list is ignored |
 | `serverManage` | server → host | — | The `+` in the page's phone menu |
 | `serverShow` | server → host | — | The user clicked one of the page's notifications |
 | `serverPlace` | host → server | a place | The page must go there: Back, Forward, an address, a notification |
 | `serverView` | host → server | `shown: boolean`, `name: string`, `menu: boolean`, `bar: ServerBarModel \| null` | Whether the user sees the page, the name its notifications carry, whether to open its phone menu now, and the bar that menu draws (`null` on a wide screen), which also says whether the host's cc can manage its servers (`canManage`). Sent on every change |
+
+**The bar's two old spellings.** In the message, `bar.selected` names the portal as `'main'` and `bar.mainWaiting` is its waiting count; in code they are `null` and `portalWaiting` (`ServerBarModel`; `barFields` and `parseBar` in `shared/serverMessages.ts` translate). Keep them: the two ccs can run different versions, and a page drops a `serverView` whose bar it cannot read, so it would count as hidden and its phone menu would have no bar until both are updated.
 
 **Trust.** The rules above hold on the server page's side. The host acts on a message only when the browser delivered it (`event.isTrusted`), its origin is the host's own, its `source` is the window of a frame the host opened, and its fields are well-formed (`parseServerPageMessage`, `shared/serverMessages.ts`); the server it concerns is the frame's, never one the message names. This validates shapes and is no boundary: every server's page runs on this cc's origin ([protocol/servers.md](protocol/servers.md#limits-and-exposures)).
 

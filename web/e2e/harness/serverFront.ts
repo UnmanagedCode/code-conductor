@@ -1,4 +1,4 @@
-// An address in front of a cc that a test can take down, or make answer as a server main cannot show: the states of
+// An address in front of a cc that a test can take down, or make answer as a server the portal cannot show: the states of
 // docs/protocol/servers.md. While `up` every request and WebSocket goes to the cc behind it.
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
@@ -71,7 +71,7 @@ export async function startServerFront(cc: Pick<Cc, 'port'>, first: FrontMode = 
     url: `http://127.0.0.1:${port}`,
     async set(next) {
       mode = next;
-      // Main keeps connections open; a changed answer must not wait for one to end.
+      // The portal keeps connections open; a changed answer must not wait for one to end.
       await shut();
       if (next !== 'down') await listen(port);
     },

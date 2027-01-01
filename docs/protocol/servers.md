@@ -1,8 +1,8 @@
 # Protocol: servers (forwarding to other ccs)
 
-One cc ("main") keeps a list of the user's other ccs ("servers") and forwards each under `/servers/<id>/`, so a browser that reaches only main can use them all. Modules: [components/servers.md](../components/servers.md). The UI that shows them: [features/servers.md](../features/servers.md), [components/servers-ui.md](../components/servers-ui.md).
+One cc (the **portal**) keeps a list of the user's other ccs ("servers") and forwards each under `/servers/<id>/`, so a browser that reaches only the portal can use them all. Modules: [components/servers.md](../components/servers.md). The UI that shows them: [features/servers.md](../features/servers.md), [components/servers-ui.md](../components/servers-ui.md).
 
-The other cc needs no setup: its client derives its base from the page's directory (`shared/appUrl.ts`), and main names the mount in one request header. It must be new enough to say `canBeServer: true` ([States](#states)).
+The other cc needs no setup: its client derives its base from the page's directory (`shared/appUrl.ts`), and the portal names the mount in one request header. It must be new enough to say `canBeServer: true` ([States](#states)).
 
 ## REST: `/api/servers`
 
@@ -15,7 +15,7 @@ The other cc needs no setup: its client derives its base from the page's directo
 | `PATCH /api/servers/:id` | any of the same; an omitted field keeps its value, `login: null` removes the login, `{user, password}` replaces it | `{server}` | as POST, `SERVER_NOT_FOUND` |
 | `PUT /api/servers/order` | `{ids}` | `{servers}` | **400** `SERVER_ORDER_MISMATCH` (not every current id exactly once) |
 | `DELETE /api/servers/:id` | — | `{ok: true}` | `SERVER_NOT_FOUND` |
-| `POST /api/servers/test` | `{url?, login?, id?}`; with `id`, an omitted field is the stored one | **200** `{result: {state, detail}}`; nothing is saved | the codes saving that address would answer, and `SERVER_IS_SELF` for any address of main's |
+| `POST /api/servers/test` | `{url?, login?, id?}`; with `id`, an omitted field is the stored one | **200** `{result: {state, detail}}`; nothing is saved | the codes saving that address would answer, and `SERVER_IS_SELF` for any address of the portal's |
 
 | Field | Rule | Code (400) |
 |---|---|---|
@@ -26,27 +26,27 @@ The other cc needs no setup: its client derives its base from the page's directo
 | `login` | `null` or `{user, password}`: `user` not empty and without `:`, neither with control characters | `SERVER_LOGIN_INVALID` |
 
 - **409** `SERVER_URL_TAKEN`: another entry has the same address. Host case, a default port and trailing slashes do not make a different one; another port does, and so does another name for the same computer.
-- **409** `SERVER_IS_SELF`: POST, and PATCH with a changed `url`, check the address first; a health answer with main's own `BOOT_ID` (`src/bootId.ts`) is main, by whatever name or front it was reached.
-- An address that does not answer is saved. If it turns out to be main's own, it shows as `self`.
+- **409** `SERVER_IS_SELF`: POST, and PATCH with a changed `url`, check the address first; a health answer with the portal's own `BOOT_ID` (`src/bootId.ts`) is the portal, by whatever name or front it was reached.
+- An address that does not answer is saved. If it turns out to be the portal's own, it shows as `self`.
 - **404** `SERVER_NOT_FOUND`.
 
 `{t:'servers'}` ([websocket.md](websocket.md)) goes to every client after each write that changed the list and after each change of a server's `state`, `waiting` or `detail`.
 
 ## States
 
-Main checks each server with `GET /api/health`. The first matching row wins; redirects are never followed.
+The portal checks each server with `GET /api/health`. The first matching row wins; redirects are never followed.
 
 | `state` | When | Forwarded to |
 |---|---|---|
-| `checking` | no result yet: just added, address or login edited, main just started | the request waits for the first result |
+| `checking` | no result yet: just added, address or login edited, the portal just started | the request waits for the first result |
 | `login_refused` | 401 or 403 | no |
 | `unreachable` | DNS, connect or TLS error (a self-signed certificate included), a timeout, or 502/503/504 | no |
 | `not_cc` | any other answer that is not a cc's (200 JSON with `app: 'code-conductor'` and a string `bootId`) | no |
-| `self` | a cc with main's own `bootId` | no |
+| `self` | a cc with the portal's own `bootId` | no |
 | `outdated` | a cc whose `canBeServer` is not exactly `true` ([rest.md](rest.md)) | no |
 | `ok` | a cc whose `canBeServer` is `true` | yes |
 
-- An older cc shown under main's address would overwrite main's own settings in the browser, so `outdated` is never forwarded. One that is `ok` keeps its browser state and notifications apart from main's ([browser-state.md](../components/browser-state.md)). It turns `ok` by itself once it says so.
+- An older cc shown under the portal's address would overwrite the portal's own settings in the browser, so `outdated` is never forwarded. One that is `ok` keeps its browser state and notifications apart from the portal's ([browser-state.md](../components/browser-state.md)). It turns `ok` by itself once it says so.
 - `detail` is a short cause for a state other than `ok`, such as `HTTP 404`.
 - `waiting` is read from the server's `GET /api/instances` when it is `ok`: the number its own sidebar header shows as waiting on the user (`waitingCount`, `shared/needsYou.ts`). A failed or malformed read leaves it `null` and does not change the state.
 
@@ -63,13 +63,13 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 
 `/servers/<id>/<path>` reaches the server as `<address path>/<path>`, query kept. `/servers/<id>` answers 301 to `<prefix>/`. `<prefix>` is the request's base (`requestBase`, `src/basePath.ts`) + `/servers/<id>`, so a cc nested in another works too. Bodies are streamed, never parsed or buffered.
 
-**Request, main → server**
+**Request, portal → server**
 
 | Header | Sent |
 |---|---|
 | `Host` | the address's `host[:port]`, so a front that routes by it finds the server |
-| `Origin` | absent stays absent. One that passes `upgradeOriginAllowed` against main's `Host` becomes the address's origin. Any other passes unchanged, so a foreign site stays recognisable |
-| `Authorization` | the stored login as Basic. With none stored, an inbound `Basic` is dropped (it is for main's own front) and any other scheme passes |
+| `Origin` | absent stays absent. One that passes `upgradeOriginAllowed` against the portal's `Host` becomes the address's origin. Any other passes unchanged, so a foreign site stays recognisable |
+| `Authorization` | the stored login as Basic. With none stored, an inbound `Basic` is dropped (it is for the portal's own front) and any other scheme passes |
 | `Cookie` | only cookies named `<id>.<name>`, sent as `<name>` |
 | `X-CC-Forwarded-Base` | `<prefix>` |
 | `Connection`, `Keep-Alive`, `Proxy-*`, `TE`, `Trailer`, `Upgrade` | dropped; an upgrade sets `Connection` and `Upgrade` again |
@@ -78,16 +78,16 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 
 | Header | Becomes |
 |---|---|
-| main's own security headers | removed; the server's stay (`proxiedHeaders`, `src/securityHeaders.ts`) |
-| `WWW-Authenticate` | dropped, or the browser would ask for a password for main's address |
+| the portal's own security headers | removed; the server's stay (`proxiedHeaders`, `src/securityHeaders.ts`) |
+| `WWW-Authenticate` | dropped, or the browser would ask for a password for the portal's address |
 | `Set-Cookie` | the name becomes `<id>.<name>`, `Path` is mapped like `Location`, `Domain` is dropped. A script reading `document.cookie` sees the prefixed name |
 | `Location` | root-relative or on the server's own host: the address path is removed and `<prefix>` added, unless it is under `<prefix>` already. Relative, or on another host: unchanged |
-| the hop-by-hop headers above and `Transfer-Encoding` | dropped; main sets its own |
+| the hop-by-hop headers above and `Transfer-Encoding` | dropped; the portal sets its own |
 | any other | the bytes the server sent; `Content-Length` goes last (`writeHead`, `src/httpRelay.ts`) |
 
 **`X-CC-Forwarded-Base` on the receiving cc**: used in place of its `CC_BASE_PATH` when it is a clean path prefix (the segment rule of `parseBasePath`), for what its plugin proxy tells plugins and browsers ([plugins/runtime.md](../plugins/runtime.md)). Anything else is ignored.
 
-**WebSockets.** Main's own [Origin check](websocket.md#websocket-protocol) comes first, so a foreign page is refused before a server is contacted. The upgrade then carries the headers above, so the server's own check passes on its own terms. A browser's upgrade keeps an `Origin`, so `/api/terminal` still refuses it. An answer other than 101 is relayed with its status and body.
+**WebSockets.** The portal's own [Origin check](websocket.md#websocket-protocol) comes first, so a foreign page is refused before a server is contacted. The upgrade then carries the headers above, so the server's own check passes on its own terms. A browser's upgrade keeps an `Origin`, so `/api/terminal` still refuses it. An answer other than 101 is relayed with its status and body.
 
 ## Failures
 
@@ -101,14 +101,14 @@ Main checks each server with `GET /api/health`. The first matching row wins; red
 | the server drops mid-response | the browser's response is destroyed, never ended as if complete |
 | the browser leaves | the request to the server is destroyed |
 
-- Body: `{error, code}`. A request whose `Accept` names `text/html` gets a small page instead. Every `SERVER_PAGE_REFRESH_S` seconds it asks main for its own address and, on any answer, loads itself again; without one it keeps asking. So a frame or a tab that holds it opens the server by itself once that is back, at the address it has, `#…` included. It needs JavaScript, as the UI does.
+- Body: `{error, code}`. A request whose `Accept` names `text/html` gets a small page instead. Every `SERVER_PAGE_REFRESH_S` seconds it asks the portal for its own address and, on any answer, loads itself again; without one it keeps asking. So a frame or a tab that holds it opens the server by itself once that is back, at the address it has, `#…` included. It needs JavaScript, as the UI does.
 - A forwarded request has no answer timeout, since some cc routes take minutes; the checks bound a hang instead.
 
 ## Limits and exposures
 
-- Over plain HTTP/1.1 a browser opens about six connections per origin, and all servers share main's. A hanging server can hold them until it is cut ([above](#when-a-result-takes-effect)). HTTP/2 has no such limit.
-- Every server's pages run on main's origin: one compromised server, or whatever later answers at its address, can drive main and every other server.
-- Main has no login and supplies the stored ones: whoever reaches main can use every server on the list.
+- Over plain HTTP/1.1 a browser opens about six connections per origin, and all servers share the portal's. A hanging server can hold them until it is cut ([above](#when-a-result-takes-effect)). HTTP/2 has no such limit.
+- Every server's pages run on the portal's origin: one compromised server, or whatever later answers at its address, can drive the portal and every other server.
+- The portal has no login and supplies the stored ones: whoever reaches the portal can use every server on the list.
 - Logins are stored in plain text in `<store>/servers.json`. Only HTTP Basic is supported; a front with a login form or single sign-on reads as `not_cc`.
 
 **Pins:** `tests/servers-store.test.mjs`, `tests/servers-routes.test.mjs`, `tests/servers-probe.test.mjs`, `tests/servers-monitor.test.mjs`, `tests/servers-proxy.test.mjs`, `tests/servers-ws.test.mjs`, `tests/servers-real-cc.test.mjs`, `web/e2e/servers.spec.ts`.

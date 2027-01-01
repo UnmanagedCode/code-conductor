@@ -67,7 +67,7 @@ describe('switching', () => {
     expect(push).toHaveBeenCalledTimes(1);
   });
 
-  it('Back right after a switch shows the cc the user came from, at its place, from server to server and to Main', () => {
+  it('Back right after a switch shows the cc the user came from, at its place, from server to server and to the portal', () => {
     selectServer(A);
     serverMoved(A, '#session=a1', null, false);
     selectServer(B);
@@ -79,14 +79,14 @@ describe('switching', () => {
     expect([selected(), place.hash()]).toEqual([null, '#session=m1']);
   });
 
-  it('Back to Main as it was left tells Main\'s listeners nothing, so a read-only session it shows stays', () => {
+  it('Back to the portal as it was left tells the portal\'s listeners nothing, so a read-only session it shows stays', () => {
     selectServer(A);
     history.back();
     expect(selected()).toBeNull();
     expect(heard).toEqual([]);
   });
 
-  it('Back within Main still reaches Main\'s listeners, as without servers', () => {
+  it('Back within the portal still reaches the portal\'s listeners, as without servers', () => {
     openView('#settings');
     history.back();
     expect(heard).toEqual(['#session=m1']);
@@ -103,7 +103,7 @@ describe('switching', () => {
 });
 
 describe('a hidden cc', () => {
-  it('one writer: Main\'s moves while a server is shown never touch the browser\'s history, and hold for its return', () => {
+  it('one writer: the portal\'s moves while a server is shown never touch the browser\'s history, and hold for its return', () => {
     selectServer(A);
     push.mockClear(); replace.mockClear();
     writeSessionAnchor('m2');
@@ -126,7 +126,7 @@ describe('a hidden cc', () => {
     expect(placeOf(A)).toEqual({ hash: '#session=a9', state: null });
   });
 
-  it('demoted: closing a view Main had open before a switch writes Main\'s session and never steps into a server', () => {
+  it('demoted: closing a view the portal had open before a switch writes the portal\'s session and never steps into a server', () => {
     openView('#settings');
     selectServer(A);
     selectServer(null);
@@ -151,19 +151,19 @@ describe('a hidden cc', () => {
 
   it('entry state: only the cc shown has one, its own; a hidden cc has none, whatever the entry of the cc shown carries', () => {
     const FROM = { ccView: 1, ccFrom: 'q' } as const;
-    const states = () => ({ main: place.state(), a: placeOf(A).state, b: placeOf(B).state });
+    const states = () => ({ portal: place.state(), a: placeOf(A).state, b: placeOf(B).state });
     openView('#settings');
-    expect(states(), 'Main shown').toEqual({ main: VIEW, a: null, b: null });
+    expect(states(), 'the portal shown').toEqual({ portal: VIEW, a: null, b: null });
     selectServer(A);
     serverMoved(A, '#plugin/p/', FROM, true);
     expect(history.state, 'fixture check: the entry carries a state').toEqual(FROM);
-    expect(states(), 'Main and B hidden behind A').toEqual({ main: null, a: FROM, b: null });
+    expect(states(), 'the portal and B hidden behind A').toEqual({ portal: null, a: FROM, b: null });
     selectServer(B);
     serverMoved(B, '#settings', VIEW, true);
-    expect(states(), 'Main and A hidden behind B').toEqual({ main: null, a: null, b: VIEW });
+    expect(states(), 'the portal and A hidden behind B').toEqual({ portal: null, a: null, b: VIEW });
     selectServer(null);
     openView('#costs');
-    expect(states(), 'A and B hidden behind Main').toEqual({ main: VIEW, a: null, b: null });
+    expect(states(), 'A and B hidden behind the portal').toEqual({ portal: VIEW, a: null, b: null });
   });
 });
 
@@ -195,7 +195,7 @@ describe('the URL', () => {
     expect(location.hash).toBe(`#server/${A}/settings/voice`);
   });
 
-  it('unknown server: a URL naming one off the list falls back to Main\'s place without a new entry, once the list is read', () => {
+  it('unknown server: a URL naming one off the list falls back to the portal\'s place without a new entry, once the list is read', () => {
     boot('#server/s_00000000/session=x');
     expect(selected(), 'the list is known, but the check waits for its next word').toBe('s_00000000');
     setServers(row(A));
@@ -210,7 +210,7 @@ describe('the URL', () => {
     expect(selected()).toBe(A);
   });
 
-  it('unknown server: Back onto the entry of a server that left the list lands on Main as it was, silently', () => {
+  it('unknown server: Back onto the entry of a server that left the list lands on the portal as it was, silently', () => {
     selectServer(A);
     selectServer(null);
     setServers(row(B));
@@ -218,7 +218,7 @@ describe('the URL', () => {
     expect([selected(), location.hash, heard]).toEqual([null, '#session=m1', []]);
   });
 
-  it('leaves the list: Main takes the place of a server shown when it goes, and the server\'s own place is kept', () => {
+  it('leaves the list: the portal takes the place of a server shown when it goes, and the server\'s own place is kept', () => {
     selectServer(A);
     serverMoved(A, '#session=a1', null, false);
     setServers(row(B));
@@ -244,7 +244,7 @@ describe('the URL', () => {
   });
 
   it('a damaged store of places is ignored', () => {
-    for (const bad of ['{', 'null', '[1]', JSON.stringify({ [A]: 5, main: 'x', '../x': '#a' })]) {
+    for (const bad of ['{', 'null', '[1]', JSON.stringify({ [A]: 5, portal: 'x', '../x': '#a' })]) {
       sessionStorage.setItem(KEY, bad);
       reload();
       expect(placeOf(A).hash, bad).toBe('');

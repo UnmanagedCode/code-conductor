@@ -9,7 +9,7 @@ import type { ServerRow, ServerState } from '@shared/wireRows';
 import { appStore } from '@/state/app';
 import { createStore } from '@/state/createStore';
 import { EMBED_VIEW_PARAM, hostPage, SERVER_VIEW } from '@/state/embed';
-import { parseServerPageMessage, placeFields, placeState, type ServerPageMessage, type ServerPlaceMessage, type ServerViewMessage } from '@shared/serverMessages';
+import { barFields, parseServerPageMessage, placeFields, placeState, type ServerPageMessage, type ServerPlaceMessage, type ServerViewFields } from '@shared/serverMessages';
 import { WIDE_QUERY } from '@/lib/useMediaQuery';
 import { hostBar } from './bar';
 import { placeOf, placesSignal, selectedStore, selectServer, serverBack, serverMoved } from './places';
@@ -78,7 +78,7 @@ function reconcile(): void {
   framesStore.set({ frames: kept, ready: new Set([...ready].filter((k) => listed.has(k))) });
 }
 
-function post(key: string, msg: ServerViewMessage | ServerPlaceMessage): void {
+function post(key: string, msg: ServerViewFields | ServerPlaceMessage): void {
   live.get(key)?.el?.contentWindow?.postMessage({ cc: 1, ...msg }, location.origin);
 }
 
@@ -101,7 +101,7 @@ function publish(): void {
       post(key, { type: 'serverPlace', ...placeFields(place.hash, place.state) });
     }
     const name = serversStore.get().servers.find((s) => s.id === id)!.name;
-    const view = { type: 'serverView', shown: key === shown, name, bar } as const;
+    const view = { type: 'serverView', shown: key === shown, name, bar: bar && barFields(bar) } as const;
     const text = JSON.stringify(view);
     const menu = key === shown && id === menuFor;
     if (text === page.view && !menu) continue;

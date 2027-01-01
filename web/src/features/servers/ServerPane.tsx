@@ -28,7 +28,7 @@ export function ServerPane({ server, state }: { server: ServerRow; state: PaneSt
   const [result, setResult] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
-  // Only tells the user: main checks by itself and the page opens on what it finds.
+  // Only tells the user: the portal checks by itself and the page opens on what it finds.
   async function check() {
     setBusy(true);
     setResult('Checking…');

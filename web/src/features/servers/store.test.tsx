@@ -77,14 +77,14 @@ async function openPage(routes: Parameters<typeof routeFetch>[0]) {
     standIn(frameOf(id)).load();
   }
   act(() => serverMoved(A, '#session=a1', null, false));
-  for (const s of [localStorage, sessionStorage]) { s.setItem(DRAFT_A, 'unsent A'); s.setItem(DRAFT_B, 'unsent B'); s.setItem('code-conductor:draft:s1', 'unsent Main'); }
+  for (const s of [localStorage, sessionStorage]) { s.setItem(DRAFT_A, 'unsent A'); s.setItem(DRAFT_B, 'unsent B'); s.setItem('code-conductor:draft:s1', 'unsent the portal'); }
   return calls;
 }
 const snapshot = () => JSON.stringify([localStorage, sessionStorage].map((s) => Object.fromEntries(Array.from({ length: s.length }, (_, i) => [s.key(i)!, s.getItem(s.key(i)!)] as const).sort())));
 
 describe('a server that leaves the list by itself', () => {
   it.each([['without it', () => list(row(B))], ['empty', () => list()]])(
-    'deletes nothing: a list that comes back %s closes its page and shows Main, with every stored entry and its place kept', async (_name, answer) => {
+    'deletes nothing: a list that comes back %s closes its page and shows the portal, with every stored entry and its place kept', async (_name, answer) => {
       await openPage({ 'GET /api/servers': answer });
       const before = snapshot();
       await act(() => refreshServers());
@@ -107,7 +107,7 @@ describe('a removal the user confirmed', () => {
     await act(() => removeServer(A));
     expect(saved, 'fixture check').toHaveBeenCalledTimes(1);
     for (const s of [localStorage, sessionStorage]) {
-      expect([s.getItem(DRAFT_A), s.getItem(DRAFT_B), s.getItem('code-conductor:draft:s1')]).toEqual([null, 'unsent B', 'unsent Main']);
+      expect([s.getItem(DRAFT_A), s.getItem(DRAFT_B), s.getItem('code-conductor:draft:s1')]).toEqual([null, 'unsent B', 'unsent the portal']);
     }
     expect([placeOf(A).hash, ids(), selectedStore.get().id]).toEqual(['', [B], null]);
   });

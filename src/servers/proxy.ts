@@ -1,11 +1,11 @@
-// Forwards `<main base>/servers/<id>/…` to another cc's `/…`. The prefix is
+// Forwards `<portal base>/servers/<id>/…` to another cc's `/…`. The prefix is
 // stripped, so that cc sees plain root paths; it learns where it is mounted
 // from one request header (FORWARDED_BASE_HEADER). Bodies stream through
 // unparsed. What each hop sends, and why: docs/protocol/servers.md → Forwarding.
 //
 // `handler` is express-mounted at /servers, so its req.url has that part
 // stripped already; `handleUpgrade` is dispatched raw from server.on('upgrade'),
-// after main's own Origin check, and sees the full path.
+// after the portal's own Origin check, and sees the full path.
 
 import http from 'node:http';
 import type net from 'node:net';
@@ -44,7 +44,7 @@ const HOP_BY_HOP = /^(?:connection|keep-alive|proxy-.*|te|trailer|upgrade)$/;
 
 const isUnder = (target: string, base: string): boolean => target.startsWith(base) && /^(?:$|[/?#])/.test(target.slice(base.length));
 
-// A path on the server as the browser must ask main for it. One the server
+// A path on the server as the browser must ask the portal for it. One the server
 // already built from FORWARDED_BASE_HEADER is left alone.
 function outwardPath(target: string, { prefix, address }: Mount): string {
   if (isUnder(target, prefix)) return target;
@@ -61,7 +61,7 @@ function outwardLocation(location: string, mount: Mount): string {
   return location.startsWith('/') ? outwardPath(location, mount) : location;
 }
 
-// All servers share main's origin, so each one's cookies carry its id: two
+// All servers share the portal's origin, so each one's cookies carry its id: two
 // behind the same kind of front would otherwise overwrite each other's login.
 function outwardCookie(line: string, mount: Mount): string {
   const [pair, ...attrs] = line.split(';');
@@ -82,7 +82,7 @@ function inwardHeaders(headers: http.IncomingHttpHeaders, { id, prefix, address 
   // like. A foreign one stays foreign, and none is never invented or removed:
   // `/api/terminal` tells a browser by its Origin alone.
   if (headers.origin !== undefined && upgradeOriginAllowed(headers)) out.origin = address.origin;
-  // The browser's Basic login is for main's own front, never the server's.
+  // The browser's Basic login is for the portal's own front, never the server's.
   if (/^basic(?:\s|$)/i.test(headers.authorization ?? '')) delete out.authorization;
   const cookie = inwardCookies(headers.cookie, id);
   if (cookie === undefined) delete out.cookie; else out.cookie = cookie;
@@ -93,7 +93,7 @@ function inwardHeaders(headers: http.IncomingHttpHeaders, { id, prefix, address 
 function outwardHeaders(headers: http.IncomingHttpHeaders, mount: Mount): http.IncomingHttpHeaders {
   const out: http.IncomingHttpHeaders = {};
   for (const [name, value] of Object.entries(headers)) if (!HOP_BY_HOP.test(name) && name !== 'transfer-encoding') out[name] = value;
-  // The browser would ask for a password for main's address.
+  // The browser would ask for a password for the portal's address.
   delete out['www-authenticate'];
   if (out['set-cookie']) out['set-cookie'] = out['set-cookie'].map(line => outwardCookie(line, mount));
   if (out.location !== undefined) out.location = outwardLocation(out.location, mount);
@@ -103,8 +103,8 @@ function outwardHeaders(headers: http.IncomingHttpHeaders, mount: Mount): http.I
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 // The refusal page loads itself again, so a frame or tab that holds it opens the server alone once it is back, at the
-// same address. By script: a meta refresh of an address with a `#…` fetches nothing. It asks main first, because a
-// reload while main cannot be reached would put the browser's own error page here, which never tries again.
+// same address. By script: a meta refresh of an address with a `#…` fetches nothing. It asks the portal first, because a
+// reload while the portal cannot be reached would put the browser's own error page here, which never tries again.
 const LOAD_AGAIN = `(function again() {
   setTimeout(() => { fetch(location.href, { method: 'HEAD' }).then(() => location.reload(), again); }, ${SERVER_PAGE_REFRESH_S * 1000});
 })();`;

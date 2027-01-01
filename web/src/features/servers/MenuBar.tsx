@@ -1,7 +1,6 @@
 // The bars a page mounts: the host's own column, and the one inside the phone menu.
 import { serverPage } from '@/state/embed';
 import { postToHost } from '@/app/hostChannel';
-import { MAIN } from '@shared/serverMessages';
 import { manageServers, selectFromMenu } from './actions';
 import { useHostBar, useMenuBar } from './bar';
 import { selectServer } from './places';
@@ -21,7 +20,7 @@ export function MenuBar({ className }: { className?: string }) {
   return (
     <ServerBar
       bar={bar}
-      onSelect={framed ? (server) => { if ((server ?? MAIN) !== bar.selected) postToHost('serverSelect', { server }); } : selectFromMenu}
+      onSelect={framed ? (server) => { if (server !== bar.selected) postToHost('serverSelect', { server }); } : selectFromMenu}
       onManage={framed ? () => postToHost('serverManage', {}) : manageServers}
       className={className}
     />

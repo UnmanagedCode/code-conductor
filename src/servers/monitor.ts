@@ -1,5 +1,5 @@
 // Watches every server on the list: checks each on its own timer, holds what
-// the last check found, and decides whether main forwards to it at all. It
+// the last check found, and decides whether the portal forwards to it at all. It
 // also holds each server's connections, so a server that goes down is cut and
 // a hanging one cannot keep the browser's connections. When a result takes
 // effect: docs/protocol/servers.md.
@@ -12,7 +12,7 @@ import { openServerRequest, serverAgent } from './outbound.ts';
 import { checkServer, probeServer, type CheckResult, type ProbeResult } from './probe.ts';
 import type { ServerRow, ServerState, ServerStatus } from '../../shared/wireRows.ts';
 
-/** A server main may forward to right now. */
+/** A server the portal may forward to right now. */
 export interface ServerRoute {
   name: string;
   address: ServerAddress;

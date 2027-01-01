@@ -228,7 +228,7 @@ test('a confirmed removal deletes exactly that server\'s entries in this browser
     const context = await browser.newContext({ baseURL: cc.url });
     try {
       const { sessionId } = await spawnSession(other, `remove-${test.info().project.name}`);
-      const mine = await spawnSession(cc, `remove-main-${test.info().project.name}`);
+      const mine = await spawnSession(cc, `remove-portal-${test.info().project.name}`);
       const lab = await addServer(cc, other, { name: 'Lab' });
       const pi = await addServer(cc, front, { name: 'Pi', color: 'pink' });
       const second = await context.newPage();
@@ -237,7 +237,7 @@ test('a confirmed removal deletes exactly that server\'s entries in this browser
       const draftsSaved = async (p: Page, mount: string) => expect.poll(async () => Object.keys(await stored(p)).some((k) => k.startsWith(`local cc@${mount}/`) && k.includes('draft')), `the draft under ${mount}`).toBe(true);
       for (const p of [page, second]) {
         await p.goto(`/#session=${mine.sessionId}`);
-        await composer(p).fill('unsent in Main');
+        await composer(p).fill('unsent in the portal');
         for (const s of [pi, lab]) {
           await p.goto(`/#server/${s.id}/session=${sessionId}`);
           await composer(serverUi(p, s.id)).fill('unsent there');
@@ -258,7 +258,7 @@ test('a confirmed removal deletes exactly that server\'s entries in this browser
       expect(rest(after), 'every other entry is untouched').toEqual(rest(before));
 
       await expect(frameEl(second, lab.id), 'the other browser closed the page').toHaveCount(0);
-      await expect(second.locator('[data-own-page]'), 'and shows Main').not.toHaveAttribute('inert', '');
+      await expect(second.locator('[data-own-page]'), 'and shows the portal').not.toHaveAttribute('inert', '');
       const secondAfter = await stored(second);
       expect(ofLab(secondAfter)).toEqual(ofLab(secondBefore));
     } finally { await context.close(); await front.close(); }

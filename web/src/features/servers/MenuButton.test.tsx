@@ -1,4 +1,4 @@
-// The phone menu's button and the bar inside that menu, on Main and on a server page.
+// The phone menu's button and the bar inside that menu, on the portal and on a server page.
 import '@/test/browserHash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -60,7 +60,7 @@ describe('on a phone', () => {
     expect(button().textContent).toBe('');
   });
 
-  it('it opens the menu with its slide; picking Main in the bar leaves Main\'s menu open in place', () => {
+  it('it opens the menu with its slide; picking the portal in the bar leaves the portal\'s menu open in place', () => {
     show();
     setServers(row(A, { name: 'Lab' }));
     fireEvent.click(button());
@@ -113,7 +113,7 @@ describe('on a server page', () => {
     expect(screen.getByRole('button', { name: 'Lab, 1 waiting' }).getAttribute('aria-current')).toBe('true');
   });
 
-  it.each([['full', true], ['view', true], ['full', false], ['view', false]] as const)('+ follows Main, which it leads to: this cc %s, Main able to manage servers: %s', (mode, canManage) => {
+  it.each([['full', true], ['view', true], ['full', false], ['view', false]] as const)('+ follows the portal, which it leads to: this cc %s, the portal able to manage servers: %s', (mode, canManage) => {
     stubMediaFeatures({ width: 390 });
     const host = frameAs('?view=server');
     stop = startServerPage();
@@ -123,7 +123,7 @@ describe('on a server page', () => {
     expect(screen.queryByRole('button', { name: 'Manage servers' }) !== null).toBe(canManage);
   });
 
-  it('it asks the host: another icon, Main and + are messages; its own icon is none', () => {
+  it('it asks the host: another icon, the portal and + are messages; its own icon is none', () => {
     stubMediaFeatures({ width: 390 });
     const host = frameAs('?view=server');
     stop = startServerPage();

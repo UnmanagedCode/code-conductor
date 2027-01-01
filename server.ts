@@ -168,7 +168,7 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   const pendingContinue = instances ? createPendingContinue({
     onChange: () => broadcast({ t: 'resume_notices' }),
   }) : null;
-  // The user's other ccs: their status (/api/servers) and whether main forwards to them (/servers/<id>/).
+  // The user's other ccs: their status (/api/servers) and whether this cc, the portal, forwards to them (/servers/<id>/).
   const serverMonitor = createServerMonitor({ timing: serverTiming });
   serverMonitor.onStatus(() => broadcast({ t: 'servers' }));
   // ONE gate, shared by the MCP and REST routers: it holds the folded playbook

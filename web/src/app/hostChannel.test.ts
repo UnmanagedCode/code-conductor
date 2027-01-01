@@ -301,9 +301,9 @@ describe('a server page (?view=server)', () => {
     host.deliver({ ...view, extra: 1, bar: { ...view.bar, servers: [{ ...icon, url: 'http://x' }] } });
     host.deliver(placeMsg);
     off();
-    const { cc: _v, ...viewFields } = view;
+    const { cc: _v, bar: { mainWaiting, ...bar }, ...viewFields } = view;
     const { cc: _p, ...placeOnly } = placeMsg;
-    expect(seen).toEqual([viewFields, placeOnly]);
+    expect(seen).toEqual([{ ...viewFields, bar: { ...bar, portalWaiting: mainWaiting } }, placeOnly]);
   });
 
   it('modes: it hears nothing meant for a sidebar or focus page, and those hear nothing meant for it', () => {

@@ -46,16 +46,16 @@ export async function spawnSession(
 }
 
 type Listed = { id: string; name: string; url: string; status: { state: string; waiting: number | null; detail: string | null } };
-export const listServers = async (main: Pick<Cc, 'url'>): Promise<Listed[]> => (await api(main, 'GET', '/api/servers')).body.servers;
+export const listServers = async (portal: Pick<Cc, 'url'>): Promise<Listed[]> => (await api(portal, 'GET', '/api/servers')).body.servers;
 
-/** Adds the address `other` to the list of `main`, waits until main finds it in `state`, and returns its id and the path its page is under (no trailing slash). */
+/** Adds the address `other` to the list of `portal`, waits until the portal finds it in `state`, and returns its id and the path its page is under (no trailing slash). */
 export async function addServer(
-  main: Pick<Cc, 'url'>, other: Pick<Cc, 'url'>, { state = 'ok', ...body }: { name?: string; letters?: string; color?: string; state?: string } = {},
+  portal: Pick<Cc, 'url'>, other: Pick<Cc, 'url'>, { state = 'ok', ...body }: { name?: string; letters?: string; color?: string; state?: string } = {},
 ): Promise<{ id: string; mount: string }> {
-  const added = await api(main, 'POST', '/api/servers', { name: 'Other', letters: 'OT', color: 'teal', url: other.url, ...body });
+  const added = await api(portal, 'POST', '/api/servers', { name: 'Other', letters: 'OT', color: 'teal', url: other.url, ...body });
   expect(added.status, `POST /api/servers: ${JSON.stringify(added.body)}`).toBe(201);
   const id: string = added.body.server.id;
-  await expect.poll(async () => (await listServers(main)).find((s) => s.id === id)?.status.state, `the other cc is ${state}`).toBe(state);
+  await expect.poll(async () => (await listServers(portal)).find((s) => s.id === id)?.status.state, `the other cc is ${state}`).toBe(state);
   return { id, mount: serverPath(id) };
 }
 

@@ -238,7 +238,7 @@ describe('whether the page shows', () => {
     expect([pane(), reachable(A)]).toEqual([null, true]);
   });
 
-  it('list unread: a URL naming a server shows neither a message nor Main as reachable', () => {
+  it('list unread: a URL naming a server shows neither a message nor the portal as reachable', () => {
     mount(`#server/${A}`);
     expect([pane(), frameOf(A), selectedStore.get().id]).toEqual([null, null, A]);
   });
@@ -249,7 +249,7 @@ describe('this cc\'s own page', () => {
   const ownPage = () => render(<ServerFrames><p>own</p></ServerFrames>);
 
   // Invariant: it gives way exactly while a server is selected here, whatever covers that server's own page.
-  it('cannot be reached while a server is selected, up or away, and can again once Main is', () => {
+  it('cannot be reached while a server is selected, up or away, and can again once the portal is', () => {
     history.replaceState(null, '', '/');
     stops = [startServerPlaces(), startServerFrames(actions)];
     ownPage();
@@ -318,6 +318,18 @@ describe('what a page is told', () => {
     });
     act(() => media.set({ width: 1280 }));
     expect(last(page.of('serverView')).bar).toBeNull();
+  });
+
+  // Invariant: a page of a cc of another version reads this message, and it knows the portal by these two spellings only.
+  it('bar: the portal is spelled `main` and its count `mainWaiting` in the message, also while it is the cc shown', () => {
+    media.set({ width: 390 });
+    mount();
+    setServers(row(A));
+    pick(A);
+    const page = open(A);
+    act(() => selectServer(null));
+    const { bar } = last(page.of('serverView'));
+    expect([bar.selected, bar.mainWaiting, 'portalWaiting' in bar]).toEqual(['main', 0, false]);
   });
 
   it('bar: it says whether this cc can manage servers, and says so again when its mode is learned', () => {
@@ -438,7 +450,7 @@ describe('whose messages count', () => {
     expect([location.hash, selectedStore.get().id]).toEqual([`#server/${B}`, B]);
   });
 
-  it('serverSelect: an id on the list, or Main; anything else is ignored', () => {
+  it('serverSelect: an id on the list, or the portal; anything else is ignored', () => {
     mount();
     setServers(row(A), row(B));
     const page = open(A);

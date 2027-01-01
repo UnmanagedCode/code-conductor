@@ -111,7 +111,7 @@ describe('Retry', () => {
   });
 });
 
-it('Edit server shows Main\'s servers page with that server in the form', () => {
+it('Edit server shows the portal\'s servers page with that server in the form', () => {
   setServers(lab({ hasLogin: true }));
   act(() => selectServer(A));
   render(<ServerPane server={lab({ hasLogin: true })} state="not_cc" />);

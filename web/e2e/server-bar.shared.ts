@@ -15,7 +15,7 @@ export const narrow = () => test.info().project.name !== 'desktop';
 export const bar = (ui: Ui) => ui.getByRole('navigation', { name: 'Servers' });
 export const frameEl = (page: Page, id: string) => page.locator(`iframe[data-server-frame="${id}"]`);
 export const serverUi = (page: Page, id: string): FrameLocator => frameEl(page, id).contentFrame();
-const mainUi = (page: Page) => page.locator('[data-own-page]');
+const portalUi = (page: Page) => page.locator('[data-own-page]');
 export const composer = (ui: Ui) => ui.locator('#composer-input');
 const menuButton = (ui: Ui) => ui.getByRole('button', { name: /^Open sidebar/ }).filter({ visible: true });
 /** The bar as the user finds it: beside the page, or in the menu of the cc `ui`, which it opens. */
@@ -63,10 +63,10 @@ const setMode = (cc: Cc, sessionId: string, mode: string) => mcpCall(cc, 'set_mo
 
 export async function keepsEverythingFlow({ page, cc }: Args): Promise<void> {
   await withTwo(cc, async ({ other, lab }) => {
-    const mine = await spawnSession(cc, label('keep-main'));
+    const mine = await spawnSession(cc, label('keep-portal'));
     const theirs = await spawnSession(other, label('keep-lab'));
     await page.goto(`/#session=${mine.sessionId}`);
-    await composer(page).fill('unsent in Main');
+    await composer(page).fill('unsent in the portal');
     await mark(page);
     const ui = serverUi(page, lab.id);
     await switchTo(page, page, /^Lab/, ui);
@@ -87,7 +87,7 @@ export async function keepsEverythingFlow({ page, cc }: Args): Promise<void> {
     await mark(ui);
 
     await switchTo(page, ui, /^Main/, page);
-    await expect(composer(page), 'Main\'s unsent text').toHaveValue('unsent in Main');
+    await expect(composer(page), 'the portal\'s unsent text').toHaveValue('unsent in the portal');
     await expect(frameEl(page, lab.id), 'the server is out of reach').toHaveAttribute('inert', '');
     // Its turn goes on while it is hidden.
     await setMode(other, theirs.sessionId, 'plan');
@@ -104,7 +104,7 @@ export async function keepsEverythingFlow({ page, cc }: Args): Promise<void> {
 
 export async function backFlow({ page, cc }: Args): Promise<void> {
   await withTwo(cc, async ({ other, lab, pi }) => {
-    const mine = await spawnSession(cc, label('back-main'));
+    const mine = await spawnSession(cc, label('back-portal'));
     const theirs = await spawnSession(other, label('back-lab'));
     const inLab = `#server/${lab.id}/session=${theirs.sessionId}`;
     await page.goto(`/#session=${mine.sessionId}`);
@@ -142,7 +142,7 @@ export async function backFlow({ page, cc }: Args): Promise<void> {
 
 export async function reloadFlow({ page, cc }: Args): Promise<void> {
   await withTwo(cc, async ({ other, lab }) => {
-    const mine = await spawnSession(cc, label('reload-main'));
+    const mine = await spawnSession(cc, label('reload-portal'));
     const theirs = await spawnSession(other, label('reload-lab'));
     await page.goto(`/#session=${mine.sessionId}`);
     await expect(composer(page)).toBeVisible();
@@ -161,7 +161,7 @@ export async function reloadFlow({ page, cc }: Args): Promise<void> {
     await page.reload();
     await expect(ui.locator('main[data-settings-view]'), 'the server and its Settings').toBeVisible();
 
-    // Main is where it was before the reloads.
+    // The portal is where it was before the reloads.
     await switchTo(page, ui, /^Main/, page);
     await expect.poll(() => hashOf(page)).toBe(`#session=${mine.sessionId}`);
     await expect(composer(page)).toBeVisible();
@@ -194,7 +194,7 @@ async function reachable(page: Page, ui: Ui, scope: ReturnType<typeof bar>): Pro
 }
 
 export async function placementFlow({ page, cc }: Args): Promise<void> {
-  const mine = await spawnSession(cc, label('place-main'));
+  const mine = await spawnSession(cc, label('place-portal'));
   await page.goto(`/#session=${mine.sessionId}`);
   await expect(composer(page)).toBeVisible();
   await expect.poll(() => page.evaluate(() => fetch('/api/servers').then((r) => r.json()).then((d) => d.servers.length))).toBe(0);
@@ -207,7 +207,7 @@ export async function placementFlow({ page, cc }: Args): Promise<void> {
       await reachable(page, page, bar(page));
       const box = (await bar(page).boundingBox())!;
       expect(box.x).toBe(0);
-      expect((await mainUi(page).boundingBox())!.x, 'the page starts where the bar ends').toBeCloseTo(box.width, 0);
+      expect((await portalUi(page).boundingBox())!.x, 'the page starts where the bar ends').toBeCloseTo(box.width, 0);
       await bar(page).getByRole('button', { name: /^Lab/ }).click();
       await expect(ui.locator('[data-sidebar-footer]')).toBeVisible();
       await expect(bar(ui), 'a server draws no bar of its own').toHaveCount(0);
@@ -215,12 +215,12 @@ export async function placementFlow({ page, cc }: Args): Promise<void> {
     }
     await expect.poll(async () => (await listServers(cc)).length).toBe(2);
     await expect(bar(page), 'at rest a phone shows no bar').toHaveCount(0);
-    const inMain = await openBar(page, page);
-    await reachable(page, page, inMain);
+    const inPortal = await openBar(page, page);
+    await reachable(page, page, inPortal);
     const list = page.getByRole('dialog').locator('[data-sidebar-footer]');
     await expect(list, 'the list is beside it').toBeVisible();
-    const x = (await inMain.boundingBox())!;
-    await inMain.getByRole('button', { name: /^Lab/ }).click();
+    const x = (await inPortal.boundingBox())!;
+    await inPortal.getByRole('button', { name: /^Lab/ }).click();
 
     const inLab = bar(ui).filter({ visible: true });
     await expect(inLab, 'the server\'s own menu opens with the bar').toBeVisible();
@@ -242,7 +242,7 @@ export async function totalFlow({ page, cc }: Args): Promise<void> {
     await mcpCall(cc, 'send_prompt', { sessionId: asks.sessionId, text: 'QA-ASK' });
     await page.goto('/');
     const waiting = async () => Number(/(\d+) waiting/.exec((await (narrow() ? menuButton(page).first() : bar(page).getByRole('button', { name: /^Main/ })).getAttribute('aria-label')) ?? '')?.[1] ?? 0);
-    await expect.poll(waiting, 'what waits in Main is counted').toBeGreaterThan(0);
+    await expect.poll(waiting, 'what waits in the portal is counted').toBeGreaterThan(0);
     await api(cc, 'DELETE', `/api/instances/${asks.id}`);
     await expect.poll(waiting, 'and no longer once it is gone').toBe(0);
   });
@@ -258,7 +258,7 @@ const focusHealth = (page: Page, path: string, sessionId: string, after: Promise
 
 export async function focusedServerFlow({ page, cc }: Args): Promise<void> {
   await withTwo(cc, async ({ other, lab }) => {
-    const mine = await spawnSession(cc, label('focus-main'));
+    const mine = await spawnSession(cc, label('focus-portal'));
     const theirs = await spawnSession(other, label('focus-lab'));
     await focusHealth(page, `${lab.mount}/api/health`, theirs.sessionId);
     await page.goto(`/#session=${mine.sessionId}`);
@@ -270,7 +270,7 @@ export async function focusedServerFlow({ page, cc }: Args): Promise<void> {
     await expect.poll(() => hashOf(page), 'its place reaches the address').toBe(`#server/${lab.id}/session=${theirs.sessionId}`);
     await expect(ui.locator('[data-sidebar]'), 'no list').toHaveCount(0);
 
-    // On a phone the switch leaves its menu open: the bar is there, with Main's own +, though this cc is read-only.
+    // On a phone the switch leaves its menu open: the bar is there, with the portal's own +, though this cc is read-only.
     if (narrow()) expect(await ui.getByRole('dialog').getAttribute('data-state'), 'the menu stays open, and is not closing').toBe('open');
     const inLab = narrow() ? bar(ui).filter({ visible: true }) : bar(page);
     await reachable(page, ui, inLab);
@@ -284,7 +284,7 @@ export async function focusedServerFlow({ page, cc }: Args): Promise<void> {
   });
 }
 
-export async function focusedMainFlow({ page, cc }: Args): Promise<void> {
+export async function focusedPortalFlow({ page, cc }: Args): Promise<void> {
   await withTwo(cc, async ({ lab }) => {
     const mine = await spawnSession(cc, label('focus-own'));
     let learn = () => {};
@@ -294,7 +294,7 @@ export async function focusedMainFlow({ page, cc }: Args): Promise<void> {
     learn();
     await expect(page.locator('iframe[data-server-frame]')).toHaveCount(0);
     await expect(bar(page)).toHaveCount(0);
-    await expect(mainUi(page).locator('[data-session-header]'), 'the one session it holds').toBeVisible();
+    await expect(portalUi(page).locator('[data-session-header]'), 'the one session it holds').toBeVisible();
     await expect(menuButton(page)).toHaveCount(0);
     expect(hashOf(page)).not.toContain('#server/');
     await goTo(page, `#server/${lab.id}`);
