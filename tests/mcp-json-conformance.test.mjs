@@ -320,6 +320,12 @@ test('a session in its turn notifies its conductor', async () => {
   assert.deepEqual(await ok('notify_conductor', { message: 'news' }, { caller: sender }), { delivered: 1, held: 0 });
 });
 
+test('a conductor takes over a session started by hand', async () => {
+  const hand = await spawnRest('demo');
+  assert.deepEqual(await ok('adopt_session', { sessionId: hand }, { caller: callerSid }), { sessionId: hand, adopted: true });
+  await refused('adopt_session', { sessionId: callerSid }, 'INVALID_ADOPT_TARGET', { caller: callerSid });
+});
+
 test('a playbook-tracked worker reports the tracked playbook_state', async () => {
   const solo = await ok('describe_playbook', { id: 'solo' });
   const tracked = await ok('spawn_instance', { project: 'demo', playbook: 'solo', stage: solo.entryStages[0] }, { caller: conductorSid });

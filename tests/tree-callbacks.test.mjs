@@ -1,6 +1,6 @@
 // A conductor is woken by the sessions below it in the spawn tree, and by no
 // other. Sessions that are not below each other can prompt each other without
-// either being woken.
+// either being woken, and adopt_session puts a session below the one that calls it.
 //
 // The rig: tests/relaunchCase.mjs — a real server, the test playing every CLI, so
 // a turn ends when the test says so and a callback loop cannot run away.
@@ -16,7 +16,7 @@ import { say, textOf } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { localPlace } from '../src/projects.ts';
-import { loadSessions, sessionsFile } from '../src/sessionStore.ts';
+import { isPersistent, loadSessions, sessionsFile } from '../src/sessionStore.ts';
 import { WAKE_CALLBACK_MARKER } from '../shared/wakeCallback.ts';
 
 // Ends turns, in the order the sessions are given, until none is in one. The cap
@@ -201,4 +201,230 @@ for (const [tool, args] of Object.entries({ ...SENDS, set_idle_timeout: { timeou
       assert.equal(r.instances.isIdleCaller(c.id), false, 'the caller waits on nothing more');
     });
   }
+}
+
+// ── adopt_session ────────────────────────────────────────────────────────────
+
+const adopt = (r, caller, target) => result(r, caller, 'adopt_session', { sessionId: target.sessionId });
+const recordOf = async (inst) => structuredClone((await loadSessions()).byPublic.get(inst.sessionId));
+
+// The user's resume of a session that has no process.
+async function resume(r, inst) {
+  const res = await api(r.baseUrl, 'POST', '/api/instances', {
+    project: inst.project, resume: inst.sessionId, playbookEnforcement: 'warn', mode: 'bypassPermissions',
+  });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const back = r.instances.get(res.body.id);
+  await waitFor(() => back.proc && !back.replayPending && back.status === 'idle');
+  return back;
+}
+
+// What `fn` changes about `inst`, on the instance, in the store and as events.
+async function changesDuring(r, inst, fn) {
+  const state = async () => ({ summary: structuredClone(inst.summary()), record: await recordOf(inst) });
+  const events = [];
+  const onStatus = (s) => events.push(['status', s.id]);
+  const onList = () => events.push(['list_changed']);
+  const before = await state();
+  r.instances.on('status', onStatus);
+  r.instances.on('list_changed', onList);
+  try { await fn(); } finally {
+    r.instances.off('status', onStatus);
+    r.instances.off('list_changed', onList);
+  }
+  return { before, after: await state(), events };
+}
+
+// Invariant: after the adoption every turn of the session wakes the conductor,
+// whoever started the turn.
+test('an adopted session wakes its conductor on its next turns', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const h = await r.session();
+  await userTurn(r, h);
+  assert.equal(r.wakes().length, 0, 'premise: no conductor yet');
+  assert.deepEqual(await adopt(r, c, h), { sessionId: h.sessionId, adopted: true });
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'a turn from before the adoption is not reported');
+  await userTurn(r, h);
+  await r.finish(c);
+  await r.dispatch(c, h);
+  await r.finish(h);
+  assert.deepEqual(wakesAbout(r, h).map(({ child }) => child === c.proc), [true, true]);
+});
+
+// Invariant: an adopted session can reach its conductor like any worker.
+test('notify_conductor from an adopted session reaches the conductor', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const h = await r.session();
+  await adopt(r, c, h);
+  await r.dispatch(c, h);
+  assert.deepEqual(await result(r, h, 'notify_conductor', { message: 'found it' }), { delivered: 1, held: 0 });
+  await waitFor(() => r.wakes().length >= 1);
+  assert.equal(r.wakes()[0].child, c.proc);
+  assert.match(r.wakes()[0].text, /found it/);
+});
+
+// Invariant: the store carries the adoption across a cc restart, so a resume of the
+// session puts it below its conductor again.
+test('after a cc restart an adopted session belongs to its conductor again', async (t) => {
+  const first = await boot(t, { keepHome: true });
+  const c = await first.conductor();
+  const h = await first.session();
+  await adopt(first, c, h);
+  for (const child of first.launcher.children) if (!child._exited) child.crash('cc stops');
+  await first.close();
+
+  const r = await boot(t, { home: first.tmpHome });
+  const cBack = await resume(r, c);
+  const hBack = await resume(r, h);
+  assert.equal(hBack.callerInstanceId, cBack.id);
+  assert.deepEqual([hBack.parentSessionId, hBack.rootSessionId], [c.sessionId, c.sessionId]);
+  await r.dispatch(cBack, hBack);
+  await r.finish(hBack);
+  assert.equal(wakesAbout(r, hBack).length, 1);
+});
+
+// Invariant: lists show the session, and what runs below it, under the conductor at
+// once.
+test('an adopted session reports its new parent and root, and so do its own workers', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const h = await r.conductor();
+  const x = await worker(r, h, freeform);
+  assert.equal(x.summary().rootSessionId, h.sessionId, 'premise');
+  const { events } = await changesDuring(r, h, () => adopt(r, c, h));
+  const rows = (await api(r.baseUrl, 'GET', '/api/instances')).body;
+  const view = (inst) => {
+    const { conducted, callerInstanceId, parentSessionId, rootSessionId } = rows.find((row) => row.id === inst.id);
+    return { conducted, callerInstanceId, parentSessionId, rootSessionId };
+  };
+  assert.deepEqual(view(h), { conducted: true, callerInstanceId: c.id, parentSessionId: c.sessionId, rootSessionId: c.sessionId });
+  assert.deepEqual(view(x), { conducted: true, callerInstanceId: h.id, parentSessionId: h.sessionId, rootSessionId: c.sessionId });
+  for (const inst of [h, x]) assert.ok(events.some(([kind, id]) => kind === 'status' && id === inst.id), 'the live row is announced');
+  assert.ok(events.some(([kind]) => kind === 'list_changed'), 'the stored rows are announced');
+});
+
+// Invariant: a question of an adopted session is its conductor's to answer, so it
+// leaves the user's list.
+test('an adopted session no longer waits on the user', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const h = await r.session();
+  await ask(h);
+  assert.equal(h.summary().awaitingUser, 'question', 'premise');
+  await adopt(r, c, h);
+  assert.equal(h.summary().awaitingUser, null);
+});
+
+// Invariant: the turn under way at the adoption is reported like a later one.
+test('a session adopted mid-turn wakes the conductor at the end of that turn', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const h = await r.session();
+  await h.prompt('from the user', [], { author: 'human' });
+  await waitFor(() => h.status === 'turn');
+  await adopt(r, c, h);
+  assert.equal(r.instances.isIdleCaller(c.id), true, 'the conductor waits on it at once');
+  await r.finish(h);
+  assert.deepEqual(wakesAbout(r, h).map(({ child }) => child === c.proc), [true]);
+});
+
+// Invariant: a refused adoption changes nothing about the session. `place` returns
+// the caller and the target.
+for (const [who, code, place] of [
+  ['the caller itself', 'INVALID_ADOPT_TARGET', async (r) => { const c = await r.conductor(); return [c, c]; }],
+  ['the caller\'s conductor', 'INVALID_ADOPT_TARGET', async (r) => { const c = await r.conductor(); return [await sectionLead(r, c), c]; }],
+  ['a session two levels above the caller', 'INVALID_ADOPT_TARGET', async (r) => {
+    const [top, lead, c] = [await r.conductor(), await r.conductor(), await r.conductor()];
+    placeUnder(c, lead, top);
+    return [c, top];
+  }],
+  ['a session with a running conductor', 'SESSION_HAS_CONDUCTOR', async (r) => {
+    const other = await r.conductor();
+    return [await r.conductor(), await worker(r, other)];
+  }],
+]) {
+  test(`${who} cannot be adopted`, async (t) => {
+    const r = await boot(t);
+    const [caller, target] = await place(r);
+    let res;
+    const { before, after, events } = await changesDuring(r, target, async () => { res = await adopt(r, caller, target); });
+    assert.deepEqual([res.ok, res.code, res.sessionId], [false, code, target.sessionId]);
+    assert.ok(res.reason);
+    assert.deepEqual(after, before);
+    assert.deepEqual(events, []);
+  });
+}
+
+// Invariant: two conductors never both hold a session.
+test('of two conductors that adopt a session at once, one gets it', async (t) => {
+  const r = await boot(t);
+  const [a, b] = [await r.conductor(), await r.conductor()];
+  const h = await r.session();
+  const [forA, forB] = await Promise.all([adopt(r, a, h), adopt(r, b, h)]);
+  const [won, lost, winner] = forA.adopted ? [forA, forB, a] : [forB, forA, b];
+  assert.deepEqual([won.adopted, lost.code], [true, 'SESSION_HAS_CONDUCTOR']);
+  assert.equal(h.callerInstanceId, winner.id);
+  assert.equal((await recordOf(h)).parent, winner.sessionId);
+});
+
+// Invariant: adoption moves the session for good: the stored parent is replaced, and
+// the old conductor does not take the session back when it is resumed.
+test('a session whose conductor has stopped can be adopted', async (t) => {
+  const r = await boot(t);
+  const [old, c] = [await r.conductor(), await r.conductor()];
+  const w = await worker(r, old);
+  await stop(r, old);
+  assert.equal((await recordOf(w)).parent, old.sessionId, 'premise');
+  assert.equal((await adopt(r, c, w)).adopted, true);
+  assert.equal((await recordOf(w)).parent, c.sessionId);
+  const back = await resume(r, old);
+  assert.equal(w.callerInstanceId, c.id, 'the old conductor does not take it back');
+  await userTurn(r, w);
+  assert.deepEqual(wakesAbout(r, w).map(({ child }) => child === c.proc), [true]);
+  assert.equal(back.status, 'idle');
+});
+
+// Invariant: a turn end the stopped conductor never heard of is reported to the one
+// that takes the session over, once.
+test('a turn that ended while its conductor was stopped is reported to the conductor that adopts the session', async (t) => {
+  const r = await boot(t);
+  const [old, c] = [await r.conductor(), await r.conductor()];
+  const w = await worker(r, old);
+  await stop(r, old);
+  await userTurn(r, w);
+  assert.equal(r.wakes().length, 0, 'premise: nobody was there to be told');
+  await adopt(r, c, w);
+  await waitFor(() => r.wakes().length >= 1, { label: 'the wake' });
+  await quiesceHub(r.hub);
+  assert.deepEqual(wakesAbout(r, w).map(({ child }) => child === c.proc), [true]);
+});
+
+// Invariant: a repeated adoption is a success that does nothing.
+test('adopting your own worker succeeds and changes nothing', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await worker(r, c);
+  let res;
+  const { before, after, events } = await changesDuring(r, w, async () => { res = await adopt(r, c, w); });
+  assert.deepEqual(res, { sessionId: w.sessionId, adopted: false });
+  assert.deepEqual(after, before);
+  assert.deepEqual(events, []);
+});
+
+// Invariant: whether a session outlives its process is the user's choice, which an
+// adoption does not touch.
+for (const persistent of [true, false]) {
+  test(`adoption leaves the persistent mark as it was: ${persistent ? 'persistent' : 'normal'}`, async (t) => {
+    const r = await boot(t);
+    const c = await r.conductor();
+    const h = await r.session({ persistent });
+    const marks = async () => [h.persistent, await isPersistent(h.backingSessionId)];
+    const before = await marks();
+    assert.equal(before[0], persistent, 'premise');
+    await adopt(r, c, h);
+    assert.deepEqual(await marks(), before);
+  });
 }

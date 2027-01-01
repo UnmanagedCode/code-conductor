@@ -185,7 +185,7 @@ function coreTools(format: McpFormat, remote = false): Array<Omit<Tool, 'outputS
         'Their sessionIds still resume. ' +
         '`playbook`/`stage` say where the session sits in its playbook graph, or null when it is not ' +
         'playbook-tracked; playbook_state gives the full run picture. ' +
-        '`conducted:true` marks a session spawned via this `spawn_instance` tool. ' +
+        '`conducted:true` marks a session spawned via `spawn_instance` or taken over with `adopt_session`. ' +
         '`displayStatus` reads `running` while an idle worker still has background subagents, and ' +
         '`backgroundJobs` lists the background Bash jobs it still has running (each one\'s exit re-invokes it) — ' +
         'read both, not `status`, to decide whether work is actually finished. ' +
@@ -197,7 +197,7 @@ function coreTools(format: McpFormat, remote = false): Array<Omit<Tool, 'outputS
         'rotated has a fresh context, not a stalled one. `segmentCount` is how many times over. ' +
         '`agentName` is a live session\'s `SendMessage` address: the name `ListAgents` prints before its `[ref]`. A prune or resume changes it. Null means none was confirmed; do not guess one. ' +
         '`rootSessionId` is the sessionId of the conductor at the root of a live worker\'s spawn chain; ' +
-        '`parentSessionId` is the session that spawned or last resumed it — for a section lead\'s worker, the ' +
+        '`parentSessionId` is the session that spawned, adopted or last resumed it — for a section lead\'s worker, the ' +
         'section lead — and still names that session after it exits. Both are null for a hand-spawned ' +
         'session and for any session that is not live. ' +
         '`awaitingUser` (`question` | `plan` | null) says the session asked the user something and no ' +
@@ -405,6 +405,24 @@ function coreTools(format: McpFormat, remote = false): Array<Omit<Tool, 'outputS
       },
       audience: 'conductor',
       handler: h.spawnInstance,
+    },
+    {
+      name: 'adopt_session',
+      description:
+        'Take over a live session as your worker, as if you had spawned it: you are woken when its turns end, ' +
+        'including one already running. Use it only when the user hands you the session. From then on cc no ' +
+        'longer brings the session back by itself after a cc restart or a usage limit: it stays stopped, with ' +
+        'its transcript kept, until you or the user resume it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', description: 'The live session to take over.' },
+        },
+        required: ['sessionId'],
+      },
+      audience: 'conductor',
+      handler: h.adoptSession,
+      annotations: { idempotentHint: true },
     },
     {
       name: 'send_prompt',

@@ -674,11 +674,22 @@ export class IdleSubscriptionHub {
   // ._reclaimWorkers). Those mid-turn are armed here, since onTurnStart has been
   // and gone for that turn.
   onOwnerBack(ownerInstanceId: string): void {
-    for (const [targetId, target] of this.manager.byId.entries()) {
-      if (target.status !== 'turn' || !this.ownersOf(targetId).includes(ownerInstanceId)) continue;
-      if (this._arm(targetId, ownerInstanceId)) this.manager.emit('subscription_changed', { targetId });
+    for (const targetId of this.manager.byId.keys()) {
+      if (this.ownersOf(targetId).includes(ownerInstanceId)) this._armRunningTurn(targetId, ownerInstanceId);
     }
     this._reportUnreported(ownerInstanceId);
+  }
+
+  // A conductor took a running session over (InstanceManager.adoptSession): it is
+  // owed the turn under way, and a turn end the stopped conductor before it missed.
+  onAdopted(ownerInstanceId: string, targetInstanceId: string): void {
+    this._armRunningTurn(targetInstanceId, ownerInstanceId);
+    this._reportUnreported(ownerInstanceId);
+  }
+
+  _armRunningTurn(targetId: string, ownerInstanceId: string): void {
+    if (this.manager.byId.get(targetId)?.status !== 'turn') return;
+    if (this._arm(targetId, ownerInstanceId)) this.manager.emit('subscription_changed', { targetId });
   }
 
   // Send the owner one wake for each worker it spawned whose last turn end never

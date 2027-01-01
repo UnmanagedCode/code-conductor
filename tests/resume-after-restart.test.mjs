@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { bootServer, api, waitFor, freshProjectsRoot, rmrf, seedSessionJsonl } from './helpers.mjs';
 import { encodeCwd, orchStoreRoot } from '../src/projects.ts';
 import { setTitle, getTitle, isArchived } from '../src/sessionStore.ts';
 import { SOFT_INTERRUPT_MARKER } from '../src/parser.ts';
@@ -506,6 +506,34 @@ test('a restart restore relaunches each session as a resume with cause restore, 
     assert.equal(restored, 1);
   } finally { instances.off('session_launched', onLaunch); }
   assert.deepEqual(launched.map(a => [a.event, a.cause, a.actor]), [['resume', 'restore', { type: 'system' }]]);
+  clearResumeManifest();
+});
+
+// Invariant: a conducted session is its conductor's to bring back, so once adopted a
+// hand-started one is not restored by cc, and its conductor's worker list names it.
+test('a cc restart does not bring an adopted hand-started session back', async () => {
+  await api(baseUrl, 'POST', '/api/projects', { name: 'adopted' });
+  await ensureConductProject();
+  const start = async (project) => {
+    const res = await api(baseUrl, 'POST', '/api/instances', { project, mode: 'bypassPermissions', persistent: true });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const inst = instances.get(res.body.id);
+    await waitFor(() => inst.status === 'idle' && inst.sessionId);
+    await seedSessionJsonl(inst.transcriptPlace, inst.backingSessionId);
+    return inst;
+  };
+  const [conductor, adopted, untouched] = [await start(CONDUCT_PROJECT_NAME), await start('adopted'), await start('adopted')];
+  assert.equal((await instances.adoptSession(adopted, conductor)).adopted, true);
+
+  const entries = await drainToManifest({ server: null, wss: null, instances, log: { warn() {}, log() {}, error() {} }, graceMs: 100 });
+  const mine = entries.find((e) => e.sessionId === conductor.sessionId);
+  assert.deepEqual(mine.workers.map((w) => w.sessionId), [adopted.sessionId]);
+  await waitFor(() => [conductor, adopted, untouched].every((i) => i.proc === null), { timeout: 20000 });
+  const before = new Set(instances.byId.keys());
+  const { restored } = await restoreFromResumeManifest({ instances, log: { log() {}, warn() {} }, staggerMs: 0 });
+  assert.equal(restored, 2);
+  const back = [...instances.byId.values()].filter((i) => !before.has(i.id)).map((i) => i.sessionId);
+  assert.deepEqual(back.sort(), [conductor.sessionId, untouched.sessionId].sort());
   clearResumeManifest();
 });
 

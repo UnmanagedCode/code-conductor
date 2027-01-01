@@ -117,7 +117,7 @@ export interface InstanceLike {
   readonly runId: string | null;
   // The result of a session started with an output schema, else null.
   readonly submission: Submission | null;
-  // The public sessionId of the conductor that spawned or resumed this session.
+  // The public sessionId of the conductor that spawned, adopted or resumed this session.
   readonly parentSessionId: string | null;
   // The public sessionId of the run root this conducted session is attributed to.
   readonly rootSessionId: string | null;
@@ -301,6 +301,15 @@ export interface InstanceLike {
   readonly contextChip: ContextChipSlot;
 }
 
+export interface AdoptRefusal {
+  ok: false;
+  code: 'INVALID_ADOPT_TARGET' | 'SESSION_HAS_CONDUCTOR';
+  sessionId: string;
+  reason: string;
+}
+// `adopted` is false for a session that was the caller's own worker already.
+export type AdoptResult = { sessionId: string; adopted: boolean } | AdoptRefusal;
+
 // One session spawned (transitively) under a root, as the resume manifest
 // carries it — see InstanceManager.conductedSubtreeOf.
 export interface SubtreeRow {
@@ -451,6 +460,8 @@ export interface InstanceManagerLike {
   pristine: PristineTracker;
   pristineFor(sessionId: string): InstanceLike | null;
   liveForSession(sessionId: string): InstanceLike | null;
+  // See InstanceManager.adoptSession.
+  adoptSession(inst: InstanceLike, caller: InstanceLike): Promise<AdoptResult>;
   // See InstanceManager.adoptOwnedResume.
   adoptOwnedResume(resume: string, callerInstanceId: string): InstanceLike | null;
   // The last spontaneous exit of a session by its exact PUBLIC id, or null. In

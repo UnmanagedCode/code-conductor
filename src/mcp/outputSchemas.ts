@@ -273,6 +273,7 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
     lastSeq: int, trimmedBefore: int, hasMore: bool, nextFrom: int,
   }),
   spawn_instance: CONDUCTOR_VIEW,
+  adopt_session: obj({ sessionId: str, adopted: bool }),
   send_prompt: obj({ sessionId: nullable(str), status: str, forwarded: int, ...SEND_NOTES }, { optional: ['forwarded', ...Object.keys(SEND_NOTES)] }),
   set_mode: obj({ sessionId: nullable(str), mode: str }),
   approve_plan: SENT,

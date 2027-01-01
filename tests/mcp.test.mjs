@@ -168,7 +168,7 @@ test('tools/list returns the full expected tool catalog', async () => {
   assert.ok(Array.isArray(body.result.tools));
   const names = body.result.tools.map(t => t.name).sort();
   const expected = [
-    'adopt_project',
+    'adopt_project', 'adopt_session',
     'answer_question',
     'approve_plan',
     'cancel_run',

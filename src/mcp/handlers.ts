@@ -907,9 +907,9 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
       // create()'s store recovery (isPersistent(resume)) decides, so a
       // session the human made persistent stays persistent.
       debug: args.debug,
-      // Marks a "conducted" session (a worker an orchestrator conducts). This
-      // is the ONLY place a session is first marked; the browser UI / HTTP
-      // spawn path leaves it false.
+      // Marks a "conducted" session (a worker an orchestrator conducts). Only
+      // this and adopt_session first mark one; the browser UI / HTTP spawn path
+      // leaves it false.
       conducted: true,
       // Which conductor spawned this worker, for the frontend's sub-agent
       // panel. An instanceId, not a sessionId: SubagentPanel and
@@ -1075,6 +1075,23 @@ export async function setIdleTimeout({ sessionId, timeoutSeconds }: { sessionId:
   if ('soft' in r) return r.soft;
   const res = instances.setIdleTimeout(callerId, sessionId, timeoutSeconds * 1000);
   return { sessionId, armed: res.armed, ...(res.owned ? {} : { noCallback: NO_CALLBACK }) };
+}
+
+// Take a running session over as the caller's worker. The rules are
+// InstanceManager.adoptSession's.
+export async function adoptSession({ sessionId }: { sessionId: string }, { instances, callerId }: McpCtx) {
+  if (!instances) throw new Error('orchestrator has no InstanceManager');
+  if (!callerId) {
+    throw new Error(
+      'caller identity missing — call the MCP URL as `/mcp/<sessionId>`. ' +
+      'Spawn this instance through the orchestrator so its MCP config carries the caller sessionId.',
+    );
+  }
+  const r = await getInst(instances, sessionId);
+  if ('soft' in r) return r.soft;
+  const caller = instances.liveForSession(callerId);
+  if (!caller) throw new Error(`caller session not live: ${callerId}`);
+  return instances.adoptSession(r.inst, caller);
 }
 
 // Title the CALLING session. There is no target argument: callerId is the

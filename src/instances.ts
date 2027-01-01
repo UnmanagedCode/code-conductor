@@ -112,7 +112,7 @@ import { segmentsOf } from './instances/segments.ts';
 export { sessionTmpDir, sweepSessionTmpDirs } from './instances/sessionTmp.ts';
 import { defaultClaudeLauncher, RealClaudeLauncher, resolveClaudeBin, resolveBackendLaunch } from './claudeLauncher.ts';
 import { hostPlatform, type Platform } from './platform/index.ts';
-import type { Actor, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
+import type { Actor, AdoptRefusal, AdoptResult, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../shared/uiEvent.ts';
 import { formatWidgetReplyBlock, promptTextBlock, type WidgetReply } from '../shared/widget.ts';
 import { authorMarkerBlock, outsidePromptFields, type HumanPromptQuote, type OutsidePromptFields } from './promptAuthor.ts';
@@ -555,7 +555,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   draftTitle: string | null = null;
   conducted: boolean;
   // The live form of parentSessionId: the instance of the conductor that spawned
-  // or resumed this session. Resolved at create, re-formed through
+  // adopted or resumed this session. Resolved at create, re-formed through
   // _linkToSpawner. While that conductor is stopped it names an instance that is no
   // longer registered.
   callerInstanceId: string | null;
@@ -570,7 +570,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   readonly submission: Submission | null;
   // Public sessionId of the conductor directly above this worker in the spawn
   // tree, resolved at create: from the caller, or on a caller-less resume from the
-  // stored chain. Recorded on the session as `parent`.
+  // stored chain. Replaced by adoptSession. Recorded on the session as `parent`.
   parentSessionId: string | null;
   // Public sessionId of the root of this instance's live spawn chain, resolved at
   // create (_doCreateResolved), re-formed when this session or one above it gets
@@ -4075,6 +4075,36 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
       x.emit('status', x.summary());
     }
     return true;
+  }
+
+  // `adopt_session`: `caller` takes a running session over as its worker, whoever
+  // started it. A session with a running conductor, and one above the caller, are
+  // refused. No await before the store write: two conductors adopting at once must
+  // not both win.
+  async adoptSession(inst: Instance, caller: Instance): Promise<AdoptResult> {
+    const callerSid = caller.sessionId as string;
+    const sid = inst.sessionId as string;
+    const refuse = (code: AdoptRefusal['code'], reason: string): AdoptResult => ({ ok: false, code, sessionId: sid, reason });
+    if (inst === caller) return refuse('INVALID_ADOPT_TARGET', 'that sessionId is your own.');
+    const adopted = inst.callerInstanceId !== caller.id;
+    if (adopted) {
+      if (this.ancestorsOf(callerSid).has(sid)) {
+        return refuse('INVALID_ADOPT_TARGET', 'that session is above you in the spawn tree, so it cannot become your worker.');
+      }
+      const parent = inst.parentSessionId;
+      if (parent && parent !== callerSid && this.isSessionLive(parent)) {
+        return refuse('SESSION_HAS_CONDUCTOR',
+          `session \`${parent}\` is running and conducts it. It can be adopted once that session has stopped.`);
+      }
+      inst.conducted = true;
+      inst.parentSessionId = callerSid;
+      inst._setAwaitingUser(null);
+      this._linkToSpawner(inst, caller);
+      this._idleHub.onAdopted(caller.id, inst.id);
+    }
+    await markConducted(sid, { parent: callerSid });
+    if (adopted) this.emit('list_changed');
+    return { sessionId: sid, adopted };
   }
 
   // A resumed session takes back the registered workers that record it as their
