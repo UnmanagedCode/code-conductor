@@ -77,11 +77,12 @@ test('over a line with 50 ms round trips and 1 MB in flight, a 20 MB download is
   const line = { delayMs: 25, inFlight: MB };
   const direct = await startNetwork({ target: own.address().port, ...line });
   const linked = await startNetwork({ target: wss.address().port, ...line });
+  // Attached in the event itself: a moment later its first frames are gone.
+  const attached = new Promise(resolve => { wss.once('connection', (c) => resolve(portalEnd(c))); });
   const ws = new WebSocket(linked.url.replace('http', 'ws'), LINK_WS_OPTIONS);
   ws.once('open', () => diallerEnd(ws, () => ({ host: '127.0.0.1', port: own.address().port })));
   try {
-    const [portalWs] = await once(wss, 'connection');
-    const end = portalEnd(portalWs);
+    const end = await attached;
     const agent = new http.Agent({ keepAlive: true });
     const seconds = async (target, opts) => {
       const started = performance.now();

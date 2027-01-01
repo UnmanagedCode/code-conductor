@@ -129,7 +129,7 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/plugins/`](components/plugin-host.md#srcplugins)
 - [`src/links/`](components/plugin-host.md#srclinks) — the `#open/<kind>/` link dispatch, with `shared/linkKinds.ts` and `web/src/features/links/`
 
-## [servers.md](components/servers.md) — the list of other ccs, their checks and the forwarding
+## [servers.md](components/servers.md) — the list of other ccs, their checks, the forwarding, the links some dial in with
 
 - [`src/servers/`](components/servers.md#srcservers)
 - [`src/routes/servers.ts`](components/servers.md#srcroutesserversts)

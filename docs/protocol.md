@@ -52,6 +52,14 @@
 - [Failures](protocol/servers.md#failures)
 - [Limits and exposures](protocol/servers.md#limits-and-exposures)
 
+## [servers-link.md](protocol/servers-link.md) — a server that dials in: the uplink, the endpoint, dead links
+
+- [REST: `/api/servers/uplink`](protocol/servers-link.md#rest-apiserversuplink)
+- [The endpoint](protocol/servers-link.md#the-endpoint)
+- [Certificates](protocol/servers-link.md#certificates)
+- [Dead links and retries](protocol/servers-link.md#dead-links-and-retries)
+- [Limits and exposures](protocol/servers-link.md#limits-and-exposures)
+
 ## [subprocess.md](protocol/subprocess.md) — the CLI stream, its hooks and the session env
 
 - [Subprocess protocol](protocol/subprocess.md#subprocess-protocol)

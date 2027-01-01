@@ -2,7 +2,7 @@
 
 ## Servers
 
-One cc can show the user's other ccs (**servers**) in its own page, so one address, one tab or one installed app reaches them all. Only that cc has to reach a server; the browser does not. These docs call it the **portal**; the UI never does: it uses the cc's [own name](#settings--servers).
+One cc can show the user's other ccs (**servers**) in its own page, so one address, one tab or one installed app reaches them all. Only that cc has to reach a server, or be reached by it; the browser does not. These docs call it the **portal**; the UI never does: it uses the cc's [own name](#settings--servers).
 
 A **server** is a whole cc with its own projects and sessions. A **system** is a machine or container where a project's files, git repo and commands live ([settings.md](settings.md#settings-page-and-app-controls) → Systems).
 
@@ -37,7 +37,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 |---|---|---|
 | `checking` | connecting | — |
 | (page loading) | opening; after `OPENING_WAIT_MS` (`web/src/features/servers/ServerPane.tsx`), that it takes long | **Open again**, after that wait |
-| `unreachable` | offline, with the cause, and that the portal (by its name) cannot reach it; it opens by itself once it answers | **Retry** |
+| `unreachable` | offline, with the cause, and that the portal (by its name) cannot reach it; it opens by itself once it answers. For a server that connects by itself: that it is not connected to the portal, and opens by itself once it is | **Retry** |
 | `login_refused`, a login stored | the login was refused | **Retry**, **Edit server** |
 | `login_refused`, none stored | it asks for a login | **Edit server** |
 | `not_cc` | something else answers there | **Retry**, **Edit server** |
@@ -46,6 +46,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 
 - **Retry** tests the address now and says what it found. The portal keeps checking by itself either way.
 - **Open again** loads that server's page anew, at its place. The portal never does that by itself, however slow a page is.
+- A server that connects by itself has no address, so none is named and no **Edit server** is offered.
 - **Edit server** opens the portal's Settings → Servers with that server in the form, or with the form whose test or save is still running.
 - A page that was open stays loaded behind the message and shows again where it was. One that reloaded itself or was first opened during the outage opens by itself once the server is back, at the same place.
 - On a phone the bar stands beside the message, since there is no list to open.
@@ -57,7 +58,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
 - **Own name:** what this cc is called: on the house icon, in its notifications and in the texts about servers.
   - It starts as the computer's name (the rule: [protocol/servers.md](../protocol/servers.md#this-ccs-own-name)). At most `SERVER_NAME_MAX` characters (`shared/servers.ts`); saved empty, it goes back to that name.
   - A saved name shows at once in every open browser. What is being typed is never overwritten by a change from elsewhere.
-- **The list:** icon, name, state, address, and **Login stored** when one is. Per server: move up, move down, **Edit**, **Remove**.
+- **The list:** icon, name, state, address, and **Login stored** when one is. Per server: move up, move down, **Edit**, **Remove**. One that connects by itself has no address and no **Edit**; it is added over the API only ([protocol/servers-link.md](../protocol/servers-link.md)).
 - **The form:** name, icon letters (blank: taken from the name), address, colour (the first unused one is preselected), user and password.
   - **Test and add** / **Test and save** checks the address first. A finding is shown and nothing is saved; **Add anyway** / **Save anyway** then saves it untested, for a computer that is asleep.
   - A finding or a refusal scrolls into view together with the form's buttons, unless both are visible already. While a test or save runs, the form is dimmed and takes no changes; the focus stays where it was.
