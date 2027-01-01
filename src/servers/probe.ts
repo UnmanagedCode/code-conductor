@@ -11,7 +11,7 @@ import { isServerTimeout, openServerRequest, serverErrorDetail, serverTimeout } 
 import { SERVER_TIMING, type ServerTiming } from './timing.ts';
 import type { ServerAddress } from './store.ts';
 
-const OUTDATED_DETAIL = 'This cc is too old to be shown here, or is still building its interface. Update that cc.';
+const OUTDATED_DETAIL = 'It needs an update, or is still building its interface.';
 
 export interface ProbeResult {
   state: Exclude<ServerState, 'checking'>;

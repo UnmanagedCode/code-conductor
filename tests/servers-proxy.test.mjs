@@ -210,7 +210,7 @@ test('a page request to a server that is down gets a page that names the reason,
   const r = await rawRequest(`${s.url}/`, { headers: { accept: 'text/html,*/*' } });
   assert.equal(r.status, 502);
   assert.match(r.headers['content-type'], /text\/html/);
-  assert.match(r.body.toString(), /Update that cc/);
+  assert.match(r.body.toString(), /needs an update/);
   assert.doesNotMatch(r.body.toString(), /<b>/);
 });
 

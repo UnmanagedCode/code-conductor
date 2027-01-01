@@ -21,7 +21,7 @@ import { errText } from './api';
 import { closeServerForm, editServerForm, openServerForm, serversDraftStore, type LoginChoice, type ServersDraft } from '@/features/servers/serversDraft';
 
 const STATE_LABELS: Record<Exclude<ServerState, 'self'>, string> = {
-  ok: 'Connected', checking: 'Connecting…', unreachable: 'Offline', login_refused: 'Login refused', not_cc: 'Not a cc', outdated: 'Too old: update that cc',
+  ok: 'Connected', checking: 'Connecting…', unreachable: 'Offline', login_refused: 'Login refused', not_cc: 'Not a cc', outdated: 'Too old, needs an update',
 };
 const stateLabel = (state: ServerState, own: string): string => (state === 'self' ? `Leads back to ${own}` : STATE_LABELS[state]);
 
@@ -51,7 +51,7 @@ function findingText({ state, detail }: TestResult): string {
     case 'unreachable': return `Nothing answers at that address${cause}. You can still save it, for example when that computer is asleep.`;
     case 'login_refused': return 'That address refused the login. Check the user name and password.';
     case 'not_cc': return `Something answers there, but it is not a cc${cause}.`;
-    case 'outdated': return 'A cc answers there, but it is too old to be shown here. Update that cc.';
+    case 'outdated': return 'A cc answers there, but it is too old to be shown here and needs an update.';
     case 'self': return leadsBack();
   }
 }
