@@ -33,6 +33,7 @@ const WRAPPED = [
   ['an odd property name', obj({ 'odd key é': { type: 'string' } }), { 'odd key é': 'x' }],
   ['a property name over 64 characters', obj({ ['k'.repeat(65)]: { type: 'string' } }), { ['k'.repeat(65)]: 'x' }],
   ['a bare anyOf', { anyOf: [{ const: 'a' }, { const: 'b' }] }, 'b'],
+  ['an object with one refused property name among accepted ones', obj({ answer: { type: 'string' }, 'my key': { type: 'integer' } }), { answer: '42', 'my key': 1 }],
 ];
 for (const [name, schema, value] of WRAPPED) {
   test(`${name} is wrapped under value and unwrapped again`, () => {

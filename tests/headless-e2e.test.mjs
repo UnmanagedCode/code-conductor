@@ -180,6 +180,15 @@ test('--json-schema: a turn without a submission is re-prompted, then the call s
   assert.ok(lines[1].includes('retry 1 of 2'));
 });
 
+// Invariant: a completed schema run's text output is the submitted value alone, as one line.
+test('--json-schema with --output-format text prints the value as one JSON line', async (t) => {
+  const home = await freshHome(t);
+  const run = headless(t, home, fx('scenario-headless-root-json-retry.json'), ['--prompt', 'answer', '--json-schema', ANSWER_SCHEMA, '--output-format', 'text']);
+  const { code } = await run.closed;
+  assert.equal(code, 0, run.out.stderr);
+  assert.equal(run.out.stdout, '{"answer":"42"}\n');
+});
+
 // Invariant: with no retries a non-matching answer ends the run schema_mismatch, exit 5.
 test('--json-schema-retries 0 with a non-matching answer: exit 5, schema_mismatch', async (t) => {
   const home = await freshHome(t);

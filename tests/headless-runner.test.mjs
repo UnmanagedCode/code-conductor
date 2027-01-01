@@ -125,7 +125,9 @@ test('the first prompt is the headless fragment, a blank line, then the user pro
   const r = await start({ scenario: BASIC, prompt: 'Summarise the repo.' });
   const result = await r.run;
   assert.equal(result.reason, 'completed');
-  assert.deepEqual(await stdinTexts(r.rootLog), [`${headlessFragment(false)}\n\nSummarise the repo.`]);
+  const texts = await stdinTexts(r.rootLog);
+  assert.deepEqual(texts, [`${headlessFragment(false)}\n\nSummarise the repo.`]);
+  assert.match(texts[0], /last message is its output/, 'without a schema the last message is the output');
 });
 
 test('the result carries the root session, its last text, its rolled cost and the clock\'s duration', async () => {
@@ -513,6 +515,7 @@ const reprompted = (f, n = 2) => waitFor(() => f.sent.length === n, { timeout: 2
 test('with a schema, the first prompt is the fragment, the prompt, then the structured-output fragment', async () => {
   const f = await schemaRun();
   assert.equal(f.sent[0], `${headlessFragment(true)}\n\np\n\n${structuredOutputFragment()}`);
+  assert.doesNotMatch(f.sent[0], /last message is its output/, 'with a schema the submission is the output');
   f.submit(GOOD);
   f.answer('Done.');
   await f.run;
@@ -528,6 +531,17 @@ test('an accepted submission completes with structured the value and text the pr
   assert.equal(result.exitCode, 0);
   assert.deepEqual(result.structured, GOOD);
   assert.equal(result.text, 'It went well.');
+  assert.equal(f.sent.length, 1);
+});
+
+// Invariant: a submitted `null` is a result, not a missing one.
+test('a submitted null under a schema that allows it completes with no re-prompt', async () => {
+  const f = await schemaRun({ structured: { schema: { anyOf: [SCHEMA, { type: 'null' }] } } });
+  assert.equal(f.submit({ value: null }), null);
+  f.answer('Nothing to report.');
+  const result = await f.run;
+  assert.equal(result.reason, 'completed');
+  assert.equal(result.structured, null);
   assert.equal(f.sent.length, 1);
 });
 
