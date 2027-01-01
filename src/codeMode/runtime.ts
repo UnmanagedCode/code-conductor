@@ -2,8 +2,9 @@
 // it as an async function body with `cc` in scope, and posts the outcome to
 // cc's /run-result. Anything the program prints is the run's `logs`.
 
+import { registerHooks } from 'node:module';
 import {
-  createCc, serializeOutcome, RUN_TOKEN_HEADER, RUN_URL_ENV, RUN_TOKEN_ENV, RUN_MEMBERS_ENV, type SerializedOutcome,
+  createCc, serializeOutcome, RUN_TOKEN_HEADER, RUN_URL_ENV, RUN_TOKEN_ENV, RUN_MEMBERS_ENV, REMOTE_SESSION_ARG, type SerializedOutcome,
 } from './runtimeApi.ts';
 
 const url = process.env[RUN_URL_ENV];
@@ -67,6 +68,22 @@ async function finish(outcome: SerializedOutcome): Promise<never> {
 
 process.on('uncaughtException', (e) => { void finish(serializeOutcome({ thrown: e })); });
 process.on('unhandledRejection', (e) => { void finish(serializeOutcome({ thrown: e })); });
+
+// A program of a session on another System runs on cc's machine, so its own file
+// and process imports are refused. Its importer is this file; a plugin's module
+// is not. A static import of one of these anywhere in the runtime must stay above
+// this call.
+const REFUSED_REMOTE = new Set(['fs', 'fs/promises', 'child_process']);
+if (process.argv.includes(REMOTE_SESSION_ARG)) {
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === import.meta.url && REFUSED_REMOTE.has(specifier.replace(/^node:/, ''))) {
+        throw Object.assign(new Error(`'${specifier}' is not supported in run_code for a session on another System`), { code: 'MODULE_UNSUPPORTED_REMOTE' });
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...a: string[]) => (cc: unknown) => Promise<unknown>;
 try {

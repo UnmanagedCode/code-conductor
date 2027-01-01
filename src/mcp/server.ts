@@ -17,7 +17,7 @@ import { createCallStream } from './callStream.ts';
 import { createRunRegistry, type RunOutcome } from '../codeMode/runs.ts';
 import { RUN_TOKEN_HEADER } from '../codeMode/runtimeApi.ts';
 import { AGENT_KEEPALIVE_MS, RUN_CALLER_RETURN_WAIT_MS, RUN_RESULT_BODY_LIMIT_BYTES } from '../codeMode/limits.ts';
-import { agentRefusal } from '../codeMode/runCode.ts';
+import { agentRefusal, onAnotherSystem } from '../codeMode/runCode.ts';
 import type { SpawnResult } from '../codeMode/runAgents.ts';
 import { waitFor } from '../waitFor.ts';
 import { describeToolsTool, callSpellingOf } from '../codeMode/describeTools.ts';
@@ -785,8 +785,8 @@ export function buildMcpRouter(
   // own tool objects.
   const CALLER_KINDS: readonly CallerKind[] = ['conductor', 'worker', 'anonymous'];
   type CoreRegistry = { tools: McpTool[]; set: ReadonlySet<McpTool>; barred: ReadonlyMap<string, ToolAudience> };
-  const registry = (format: McpFormat, kind: CallerKind): CoreRegistry => {
-    const tools: McpTool[] = capableTools(format, capabilities, kind);
+  const registry = (format: McpFormat, kind: CallerKind, remote = false): CoreRegistry => {
+    const tools: McpTool[] = capableTools(format, capabilities, kind, remote);
     const offered = new Set(tools.map(t => t.name));
     const barred = new Map(capableTools(format, capabilities, 'anonymous')
       .filter(t => !offered.has(t.name)).map(t => [t.name, t.audience] as const));
@@ -794,6 +794,12 @@ export function buildMcpRouter(
   };
   const byKind = (format: McpFormat) => Object.fromEntries(CALLER_KINDS.map(k => [k, registry(format, k)])) as Record<CallerKind, CoreRegistry>;
   const registries: Record<McpFormat, Record<CallerKind, CoreRegistry>> = { text: byKind('text'), json: byKind('json') };
+  // A worker on another System is offered the same tools, described for it.
+  const remoteWorker: Record<McpFormat, CoreRegistry> = { text: registry('text', 'worker', true), json: registry('json', 'worker', true) };
+  const coreRegistry = (format: McpFormat, kind: CallerKind, callerId: string | null): CoreRegistry => {
+    const inst = kind === 'worker' && callerId ? instances?.liveForSession(callerId) : null;
+    return inst && onAnotherSystem(inst) ? remoteWorker[format] : registries[format][kind];
+  };
 
   // Per-request tool composition: core tools plus plugin tools. Audience is applied
   // before format, so `textOnly` never holds a barred tool. The plugin host
@@ -801,9 +807,9 @@ export function buildMcpRouter(
   // failure must never take the core tools down with it.
   const NONE: ReadonlyMap<string, McpTool> = new Map();
   const NO_MEMBERS: ReadonlyMap<string, readonly RunCodeMember[]> = new Map();
-  async function composeTools(format: McpFormat, callerKind: CallerKind): Promise<{ tools: McpTool[]; textOnly: ReadonlyMap<string, McpTool>; barred: ReadonlyMap<string, ToolAudience>; runCodeMembers: ReadonlyMap<string, readonly RunCodeMember[]> }> {
-    const { tools: core, barred: coreBarred } = registries[format][callerKind];
-    if (!pluginHost) return { tools: core, textOnly: NONE, barred: coreBarred, runCodeMembers: NO_MEMBERS };
+  async function composeTools(format: McpFormat, callerKind: CallerKind, callerId: string | null): Promise<{ tools: McpTool[]; coreTools: ReadonlySet<McpTool>; textOnly: ReadonlyMap<string, McpTool>; barred: ReadonlyMap<string, ToolAudience>; runCodeMembers: ReadonlyMap<string, readonly RunCodeMember[]> }> {
+    const { tools: core, set: coreTools, barred: coreBarred } = coreRegistry(format, callerKind, callerId);
+    if (!pluginHost) return { tools: core, coreTools, textOnly: NONE, barred: coreBarred, runCodeMembers: NO_MEMBERS };
     try {
       await pluginHost.init();
       const all = pluginHost.toolsFor();
@@ -811,16 +817,17 @@ export function buildMcpRouter(
       // Plugin names carry `__`, core names never do, so the maps cannot collide.
       const barred = new Map([...coreBarred, ...all.filter(t => !audienceAdmits(t.audience, callerKind)).map(t => [t.name, t.audience] as const)]);
       const plugin = all.filter(t => audienceAdmits(t.audience, callerKind));
-      if (format === 'text') return { tools: [...core, ...plugin], textOnly: NONE, barred, runCodeMembers };
+      if (format === 'text') return { tools: [...core, ...plugin], coreTools, textOnly: NONE, barred, runCodeMembers };
       return {
         tools: [...core, ...plugin.filter(t => t.outputSchema)],
+        coreTools,
         textOnly: new Map(plugin.filter(t => !t.outputSchema).map(t => [t.name, t])),
         barred,
         runCodeMembers,
       };
     } catch (e) {
       console.warn('mcp: plugin tool composition failed:', errMessage(e) || e);
-      return { tools: core, textOnly: NONE, barred: coreBarred, runCodeMembers: NO_MEMBERS };
+      return { tools: core, coreTools, textOnly: NONE, barred: coreBarred, runCodeMembers: NO_MEMBERS };
     }
   }
 
@@ -833,9 +840,9 @@ export function buildMcpRouter(
     const callerId = resolveCaller(instances, sid);
     if (isUrlFault(callerId)) { res.json(urlFaultReply(req.body, callerId)); return; }
     const callerKind = callerKindOf(instances, callerId);
-    const { tools, textOnly, barred, runCodeMembers } = await composeTools(format, callerKind);
+    const { tools, coreTools, textOnly, barred, runCodeMembers } = await composeTools(format, callerKind, callerId);
     const ctx: McpCtx = {
-      instances, tools, coreTools: registries[format][callerKind].set, textOnlyTools: textOnly, barredTools: barred, runCodeMembers, callerKind, callerId, playbookGate, capabilities,
+      instances, tools, coreTools, textOnlyTools: textOnly, barredTools: barred, runCodeMembers, callerKind, callerId, playbookGate, capabilities,
       format, limits: limitsFor(format), runs, selfUrl: selfUrlOf(req), codeModeTiming,
       cancel: callerId ? (requestId) => { inflight.get(inflightKey(callerId, requestId))?.abort(); } : undefined,
     };
@@ -939,12 +946,12 @@ export function buildMcpRouter(
 
   // The tool context of one alias call.
   async function restCtx(req: express.Request, pre: RestCaller, signal: AbortSignal): Promise<McpCtx> {
-    const composed = await composeTools('json', pre.callerKind);
+    const composed = await composeTools('json', pre.callerKind, pre.callerId);
     // describe_tools is run-scoped: composed in only for a call carrying a run
     // token, so it is in neither tools/list nor the listing.
     const tools = pre.token === null ? composed.tools : [...composed.tools, describeToolsTool];
     return {
-      instances, tools, coreTools: registries.json[pre.callerKind].set, textOnlyTools: composed.textOnly, barredTools: composed.barred, runCodeMembers: composed.runCodeMembers, callerKind: pre.callerKind, callerId: pre.callerId, playbookGate, capabilities,
+      instances, tools, coreTools: composed.coreTools, textOnlyTools: composed.textOnly, barredTools: composed.barred, runCodeMembers: composed.runCodeMembers, callerKind: pre.callerKind, callerId: pre.callerId, playbookGate, capabilities,
       format: 'json', limits: JSON_LIMITS, runs, selfUrl: selfUrlOf(req), codeModeTiming, signal,
       run: pre.token === null ? null : { callerId: pre.callerId as string },
       // The alias reads no `_meta`, so its calls queue no tool-result nudge.
@@ -990,7 +997,7 @@ export function buildMcpRouter(
   async function restListing(req: express.Request, res: express.Response, sid: string | undefined) {
     const pre = await restPreamble(req, res, sid);
     if (!pre) return;
-    const { tools } = await composeTools('json', pre.callerKind);
+    const { tools } = await composeTools('json', pre.callerKind, pre.callerId);
     res.json(tools.map(t => ({
       name: t.name,
       description: t.description,

@@ -4,6 +4,7 @@
 // direct call. And `cancel_run`, which stops one running in the background. The
 // contract is docs/code-mode.md.
 
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { InstanceLike, InstanceManagerLike } from '../instanceTypes.ts';
 import { localSystem } from '../systems/registry.ts';
@@ -16,7 +17,7 @@ import {
 } from './limits.ts';
 import { startProgressPump, type ProgressPump } from './progressPump.ts';
 import { literalPaths, checkPaths } from './precheck.ts';
-import { RUN_URL_ENV, RUN_TOKEN_ENV, RUN_MEMBERS_ENV } from './runtimeApi.ts';
+import { RUN_URL_ENV, RUN_TOKEN_ENV, RUN_MEMBERS_ENV, REMOTE_SESSION_ARG } from './runtimeApi.ts';
 import { capOutcome, type RunOutcome } from './runs.ts';
 
 const RUNTIME_PATH = fileURLToPath(new URL('./runtime.ts', import.meta.url));
@@ -31,6 +32,10 @@ export function childArgv(planMode: boolean, knowsAllowNet = process.allowedNode
     ? ['--permission', '--allow-fs-read=*', ...(knowsAllowNet ? ['--allow-net'] : [])]
     : [];
   return [process.execPath, ...flags, RUNTIME_PATH];
+}
+
+export function onAnotherSystem(inst: InstanceLike): boolean {
+  return inst.transcriptPlace.system !== LOCAL_SYSTEM_ID;
 }
 
 export interface RunCodeCtx extends CodeModeCtx {
@@ -127,10 +132,6 @@ export async function runCode(
     return refusal('SCRIPT_NESTED', 'run_code cannot be called from inside a run_code program — call the tool directly from the program with cc.<tool>(args)');
   }
   const { instances, callerId, inst } = callerOf(ctx, 'run_code');
-  if (inst.transcriptPlace.system !== LOCAL_SYSTEM_ID) {
-    return refusal('SCRIPT_UNAVAILABLE_REMOTE',
-      "run_code runs on cc's own machine, and this session's project lives on another system — call the tools directly instead");
-  }
   const names = new Set([...(ctx.tools ?? []).map(t => t.name), ...(ctx.textOnlyTools?.keys() ?? [])]);
   const paths = literalPaths(code);
   const members = ctx.runCodeMembers ?? new Map<string, readonly RunCodeMember[]>();
@@ -177,8 +178,11 @@ export async function runCode(
           minIntervalMs: ctx.codeModeTiming?.minIntervalMs ?? PROGRESS_MIN_INTERVAL_MS,
         })
         : null;
-      result = await localSystem().exec({ argv: childArgv(inst.mode === 'plan') }, {
-        cwd: inst.cwd,
+      // The program runs on this machine, where a checkout on another System is not.
+      const remote = onAnotherSystem(inst);
+      const argv = [...childArgv(inst.mode === 'plan'), ...(remote ? [REMOTE_SESSION_ARG] : [])];
+      result = await localSystem().exec({ argv }, {
+        cwd: remote ? os.tmpdir() : inst.cwd,
         timeoutMs: limitMs,
         stdin: Buffer.from(code),
         headCapBytes: RUN_LOGS_CAP,

@@ -12,6 +12,8 @@ Write a `run_code` program for:
 
 A few small, independent reads need no program: make them as parallel tool calls.
 
+In a session whose project is on another System, a file path a plugin returns (a screenshot, say) is on cc's machine, where your Read and Bash do not reach. Copy the file with `system_transfer`: `from` is `{ system: 'local', path }`, `to` is a path on your project's `system` and `remoteId`, which `list_projects` names.
+
 ```js
 const out = [];
 for (const { name } of (await cc.list_projects()).projects) {

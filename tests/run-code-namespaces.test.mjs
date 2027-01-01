@@ -198,16 +198,6 @@ test('a run token belongs to its session: another session\'s call with it is ref
   assert.deepEqual(JSON.parse(live.result), [403, 'RUN_TOKEN_INVALID']);
 });
 
-test('a session on another system is refused SCRIPT_UNAVAILABLE_REMOTE and nothing runs', async () => {
-  const marker = path.join(cwd, 'ran.txt');
-  for (const extra of [{}, { background: true }]) {
-    const body = await runAs('remote1', `(await import('node:fs')).writeFileSync(${JSON.stringify(marker)}, 'x'); return 1`, extra);
-    assert.equal(body.ok, false);
-    assert.equal(body.code, 'SCRIPT_UNAVAILABLE_REMOTE');
-  }
-  await assert.rejects(fs.stat(marker), { code: 'ENOENT' });
-});
-
 test('a launch that fails reports SpawnError with the message and a null exit code', async () => {
   const body = await runAs('broken1', 'return 1');
   assert.equal(body.error.name, 'SpawnError');

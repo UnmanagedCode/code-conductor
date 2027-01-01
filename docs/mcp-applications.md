@@ -116,7 +116,7 @@ How JSON format differs from text:
 - **Content type:** `content-type: application/json` is required, empty body included, and is checked before anything else.
 - **No Origin or Host check.** `/mcp` has none either. The only cross-site barrier is that a browser's "simple" POST cannot send `application/json`, and the alias refuses anything else with `415` rather than ignoring the body.
 
-**Listing:** `[{name, description, inputSchema, outputSchema}]`. The core tools come from the JSON registry (`capableTools('json', capabilities, callerKind)` in `src/mcp/tools.ts`); the caller's typed plugin tools follow with their own `outputSchema` (only those whose `audience` admits the caller). Every listed tool has one; an untyped plugin tool is not listed.
+**Listing:** `[{name, description, inputSchema, outputSchema}]`. The core tools come from the JSON registry (`capableTools('json', capabilities, callerKind, remote)` in `src/mcp/tools.ts`; `remote` is set for a worker whose project is on another System, and changes only what `run_code`'s description says); the caller's typed plugin tools follow with their own `outputSchema` (only those whose `audience` admits the caller). Every listed tool has one; an untyped plugin tool is not listed.
 
 ## Sending as a plugin
 

@@ -14,6 +14,8 @@ import { parallel, pipeline } from './fanOut.ts';
 export const RUN_TOKEN_HEADER = 'x-cc-run-token';
 export const RUN_URL_ENV = 'CC_RUN_URL';
 export const RUN_TOKEN_ENV = 'CC_RUN_TOKEN';
+// The child's argument for a caller on another System.
+export const REMOTE_SESSION_ARG = '--remote-session';
 
 // Names on `cc` that are not tools: a plugin namespace spelled one of these is
 // reached with `cc.call('<id>__<tool>', args)`.

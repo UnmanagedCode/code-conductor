@@ -83,6 +83,16 @@ test('the run_code description states the real limits and fits 4096 chars in bot
   }
 });
 
+test('the run_code description for a session on another system fits 4096 chars and says where the program runs', () => {
+  for (const format of ['text', 'json']) {
+    const { description } = capableTools(format, hostPlatform.capabilities, 'worker', true).find(t => t.name === 'run_code');
+    assert.ok(description.length <= 4096, `${format}: ${description.length}`);
+    assert.ok(description.includes("cc's own machine"), 'where the program runs');
+    assert.ok(description.includes('`localhost`'), 'what localhost is');
+    assert.ok(!description.includes('the working directory is your checkout'), 'the local sentence is gone');
+  }
+});
+
 test('the run_code description lists every core tool the host serves, except itself', () => {
   const tools = capableTools('text', hostPlatform.capabilities, 'anonymous');
   const description = tools.find(t => t.name === 'run_code').description;

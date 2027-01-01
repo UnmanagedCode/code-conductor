@@ -6,7 +6,9 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { buildMcpRouter } from '../src/mcp/server.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
@@ -52,7 +54,9 @@ before(async () => {
     local1: { mode: 'bypassPermissions', cwd, project: 'projA', transcriptPlace: { system: 'local' } },
     local2: { mode: 'bypassPermissions', cwd, project: null, transcriptPlace: { system: 'local' } },
     plan1: { mode: 'plan', cwd, project: 'projA', transcriptPlace: { system: 'local' } },
-    remote1: { mode: 'bypassPermissions', cwd, project: 'projA', transcriptPlace: { system: 'box' } },
+    // A checkout on another system: its path does not exist on this machine.
+    remote1: { mode: 'bypassPermissions', cwd: path.join(cwd, 'only-there'), project: 'projA', transcriptPlace: { system: 'box' } },
+    remotePlan1: { mode: 'plan', cwd: path.join(cwd, 'only-there'), project: 'projA', transcriptPlace: { system: 'box' } },
   });
   const tool = (name, inputSchema, outputSchema, description = 'Ping.') => ({
     name, description, inputSchema, audience: 'all', outputSchema, handler: async () => ({ pong: true }),
@@ -297,12 +301,115 @@ test('plan mode: a member runs and can open a TCP connection, while a file write
   } finally { await new Promise(resolve => listener.close(resolve)); }
 });
 
-// PINS: a remote caller is refused before anything runs and the host is never asked.
-test('a remote caller is refused SCRIPT_UNAVAILABLE_REMOTE before anything runs; the host is never asked', async () => {
-  lookups.length = 0;
-  const body = await runAs('remote1', 'return await cc.ctxplug.m({})');
-  assert.equal(body.code, 'SCRIPT_UNAVAILABLE_REMOTE');
-  assert.deepEqual(lookups, []);
+// ---- a session on another system: the program's own file and process imports ----
+const REFUSED = ['node:fs', 'fs', 'node:fs/promises', 'fs/promises', 'node:child_process', 'child_process'];
+const refusalText = (spec) => `'${spec}' is not supported in run_code for a session on another System`;
+// Source of an async expression: reads `file` and starts a process, through `fs` and `cp`.
+const useBoth = (file) => `[fs.readFileSync(${JSON.stringify(file)}, 'utf8'), String(cp.execFileSync(process.execPath, ['-e', 'process.stdout.write("ran")']))]`;
+
+// PINS: each spelling of the three modules is refused with its code and a message naming it as written.
+test('another system: every spelling of fs, fs/promises and child_process is refused', async () => {
+  const v = value(await runAs('remote1', `
+    const out = [];
+    for (const s of ${JSON.stringify(REFUSED)}) {
+      try { await import(s); out.push([s, 'imported']); } catch (e) { out.push([s, e.code, e.message]); }
+    }
+    return out;`));
+  assert.deepEqual(v, REFUSED.map(s => [s, 'MODULE_UNSUPPORTED_REMOTE', refusalText(s)]));
+});
+
+// PINS: an uncaught refusal is the run's error, with no result.
+test('another system: an uncaught refused import is the run\'s error and there is no result', async () => {
+  const body = await runAs('remote1', "await import('node:fs'); return 'unreached';");
+  assert.equal(body.result, null);
+  assert.equal(body.error.code, 'MODULE_UNSUPPORTED_REMOTE');
+  assert.equal(body.error.message, refusalText('node:fs'));
+});
+
+// PINS: inside cc.parallel and cc.pipeline the refusal lands in that slot alone.
+test('another system: a refused import in a parallel or pipeline slot fails only that slot', async () => {
+  const v = value(await runAs('remote1', `
+    const shape = (slots) => slots.map(s => s.ok ? s.value : s.error.code);
+    return [
+      shape(await cc.parallel([async () => 1, async () => import('node:fs'), async () => 3])),
+      shape(await cc.pipeline(['a', 'fs', 'c'], async (x) => x === 'fs' ? import(x) : x)),
+    ];`));
+  assert.deepEqual(v, [[1, 'MODULE_UNSUPPORTED_REMOTE', 3], ['a', 'MODULE_UNSUPPORTED_REMOTE', 'c']]);
+});
+
+// PINS: only the three modules are refused.
+test('another system: other built-ins and process.getBuiltinModule still work', async () => {
+  const v = value(await runAs('remote1', `
+    const path = await import('node:path');
+    const { createHash } = await import('node:crypto');
+    return [path.posix.join('a', 'b'), createHash('sha256').digest('hex').length, process.platform, typeof process.getBuiltinModule('node:fs').readFileSync];`));
+  assert.deepEqual(v, ['a/b', 64, process.platform, 'function']);
+});
+
+// PINS: a plugin's module keeps file and process access by every import form, and its tools work.
+test('another system: a plugin member imports fs and child_process statically, dynamically and by require, as a local one does', async () => {
+  const data = path.join(plug, 'member-data');
+  await fs.writeFile(data, 'D');
+  await serve('fsplug', `import fs0 from 'node:fs'; import cp0 from 'child_process';
+    import { createRequire } from 'node:module';
+    export default () => ({ m: async () => {
+      const both = (fs, cp) => ${useBoth(data)};
+      const require = createRequire(import.meta.url);
+      return [
+        both(fs0, cp0),
+        both(await import('fs'), await import('node:child_process')),
+        both(require('fs'), require('node:child_process')),
+        (await (await import('node:fs/promises')).readFile(${JSON.stringify(data)}, 'utf8')),
+      ];
+    } });`);
+  const code = 'return [await cc.fsplug.m({}), await cc.modplug.ping({})]';
+  const want = [[['D', 'ran'], ['D', 'ran'], ['D', 'ran'], 'D'], { pong: true }];
+  assert.deepEqual(value(await runAs('remote1', code)), want);
+  assert.deepEqual(value(await runAs('local1', code)), want);
+});
+
+// PINS: a module loaded from disk is not limited, whether the program or a plugin member imports it.
+test('another system: a module imported by path reads files and starts processes', async () => {
+  const data = path.join(plug, 'saved-data');
+  await fs.writeFile(data, 'S');
+  const saved = path.join(plug, 'saved.mjs');
+  await fs.writeFile(saved, `import fs from 'node:fs'; import cp from 'node:child_process';
+    export default () => ${useBoth(data)};`);
+  await serve('handout', `export default () => ({
+    path: async () => ${JSON.stringify(pathToFileURL(saved).href)},
+    run: async () => (await import(${JSON.stringify(pathToFileURL(saved).href)})).default(),
+  });`, { members: ['path', 'run'] });
+  const v = value(await runAs('remote1', `
+    const mod = await import(await cc.handout.path({}));
+    return [mod.default(), await cc.handout.run({})];`));
+  assert.deepEqual(v, [['S', 'ran'], ['S', 'ran']]);
+});
+
+// PINS: the run starts, on this machine's temp directory, though the session's own directory is not here.
+test('another system: the program starts in the temp directory', async () => {
+  assert.equal(value(await runAs('remote1', 'return process.cwd()')), await fs.realpath(os.tmpdir()));
+});
+
+// PINS: plan mode applies on top of the import refusal.
+test('another system, plan mode: a member can neither write nor start a process, and the program\'s own fs import is still refused', async () => {
+  const target = path.join(plug, 'remote-plan-write');
+  await serve('planremote', `import fs from 'node:fs'; import cp from 'node:child_process';
+    const attempt = (f) => { try { f(); return 'done'; } catch (e) { return e.code; } };
+    export default () => ({ m: async () => [
+      attempt(() => fs.writeFileSync(${JSON.stringify(target)}, 'x')),
+      attempt(() => cp.execFileSync(process.execPath, ['-e', ''])),
+    ] });`);
+  const v = value(await runAs('remotePlan1', `
+    const denied = await cc.planremote.m({});
+    try { await import('node:fs'); } catch (e) { return [...denied, e.code]; }`));
+  assert.deepEqual(v, ['ERR_ACCESS_DENIED', 'ERR_ACCESS_DENIED', 'MODULE_UNSUPPORTED_REMOTE']);
+  await assert.rejects(fs.access(target));
+});
+
+// PINS: a local session's program imports both.
+test('a local session\'s program imports node:fs and node:child_process', async () => {
+  const v = value(await run("return [typeof (await import('node:fs')).readFileSync, typeof (await import('node:child_process')).spawn]"));
+  assert.deepEqual(v, ['function', 'function']);
 });
 
 // PINS: a program's own dynamic import resolves from cc's install, not the session cwd.

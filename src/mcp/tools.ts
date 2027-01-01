@@ -111,8 +111,8 @@ interface Tool {
 // its `fmt` clauses set each description's result clause, and every tool gets
 // its outputSchema (in both formats; tools/list shows it in JSON only) — a core
 // tool without one is a build-time failure.
-export function buildTools(format: McpFormat = 'text'): Tool[] {
-  return coreTools(format).map(t => {
+export function buildTools(format: McpFormat = 'text', remote = false): Tool[] {
+  return coreTools(format, remote).map(t => {
     const outputSchema = OUTPUT_SCHEMAS[t.name];
     if (!outputSchema) throw new Error(`mcp: core tool '${t.name}' has no outputSchema (src/mcp/outputSchemas.ts)`);
     return { ...t, outputSchema };
@@ -130,16 +130,18 @@ const RUN_CODE_WORKERS =
 //
 // run_code's description ends with what depends on the caller: how to wait for
 // a worker, where it may start one, and the core methods it is offered,
-// generated here so the list cannot drift from the registry.
-export function capableTools(format: McpFormat, capabilities: PlatformCapabilities, callerKind: CallerKind): Tool[] {
-  const tools = buildTools(format).filter(t => (!t.requires || capabilities[t.requires]) && audienceAdmits(t.audience, callerKind));
+// generated here so the list cannot drift from the registry. `remote`: the
+// caller's project is on another System, which changes what run_code says of
+// where its program runs.
+export function capableTools(format: McpFormat, capabilities: PlatformCapabilities, callerKind: CallerKind, remote = false): Tool[] {
+  const tools = buildTools(format, remote).filter(t => (!t.requires || capabilities[t.requires]) && audienceAdmits(t.audience, callerKind));
   const methods = tools.map(t => t.name).filter(n => n !== 'run_code');
   return tools.map(t => t.name === 'run_code'
     ? { ...t, description: `${t.description}${methods.includes('spawn_instance') ? ` ${RUN_CODE_WORKERS}` : ''} Core methods (cc.<name>): ${methods.join(', ')}.` }
     : t);
 }
 
-function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
+function coreTools(format: McpFormat, remote = false): Array<Omit<Tool, 'outputSchema'>> {
   const limits = limitsFor(format);
   // A description's one per-format span. The purpose around it is written once;
   // `text` is the agent view's result clause (renderings, content blocks, the
@@ -1406,9 +1408,13 @@ function coreTools(format: McpFormat): Array<Omit<Tool, 'outputSchema'>> {
         'result type. A literal call to an unknown tool refuses the whole program before any of it runs. ' +
         `The \`return\` value is the result, a string as is and any other value as JSON, capped at ${RUN_RESULT_CAP} chars — when it is cut, return ` +
         `less; console output comes back separately as logs, capped at ${RUN_LOGS_CAP} bytes. An uncaught throw ` +
-        'is reported in `error` (name, message, code), not as a failed call. Node built-ins load by dynamic ' +
-        'import of a `node:` specifier; the working directory is your checkout, and in plan mode the program can ' +
-        'read but not write files or start processes. ' +
+        'is reported in `error` (name, message, code), not as a failed call. ' +
+        (remote
+          ? 'Your project is on another System, but the program runs on cc\'s own machine: your files are not there, ' +
+            'and `localhost` is cc\'s machine. Node built-ins load by dynamic import of a `node:` specifier, except ' +
+            '`fs`, `fs/promises` and `child_process`, which are not supported here. '
+          : 'Node built-ins load by dynamic import of a `node:` specifier; the working directory is your checkout, ' +
+            'and in plan mode the program can read but not write files or start processes. ') +
         'The call holds your turn until the program ends. For a long program pass `background: true`: the call ' +
         'returns a `runId` at once, and one message brings you the result and logs when the program ends, also ' +
         'when it failed, timed out or was cancelled. ' +
