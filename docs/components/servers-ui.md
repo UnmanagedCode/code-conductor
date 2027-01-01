@@ -39,12 +39,12 @@ The rest of the client does not know this feature. `web/src/serversGuard.test.ts
 | `shared/place.ts` | `place` (`hash`, `state`, `replace`, `push`, `back`), `onPlace`, `emitPlace`, `setPlaceBackend`: where this page is. `browserPlace` is the browser's own history |
 | `shared/servers.ts` | `serverHash` / `parseServerHash`: `#server/<id>/<its place>` |
 | `web/src/state/ccPage.ts` | `ccPageStore` (`shown`, `name`), `isPageShown`, `onPageShown` |
-| `shared/serverMessages.ts` | the message shapes and their validation, both directions |
-| `web/src/features/servers/store.ts` | `serversStore`, read on every WebSocket open and every `servers` hint |
+| `shared/serverMessages.ts` | the message shapes and their validation, both directions. `barFields` writes the bar as a message spells it ([why](../embedding.md#server-page)) |
+| `web/src/features/servers/store.ts` | `serversStore`: the list and this cc's own name, read on every WebSocket open and every `servers` hint |
 | `web/src/features/servers/places.ts` | `selectedStore`, each cc's held place, the host's history writes |
 | `web/src/features/servers/frames.ts` | `framesStore`, which page is ready, `paneOf`, the host's side of the messages |
-| `web/src/features/servers/serverPage.ts` | the server page's side: its place backend and `serverView` |
-| `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu. It carries everything the bar draws, the portal's `canManage` included: a server page draws it, so `ServerBar` never asks the page it is in |
+| `web/src/features/servers/serverPage.ts` | the server page's side: its place backend and `serverView`; `serverPageStore` holds the bar and the portal's name it was sent |
+| `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu. It carries everything the bar draws, the portal's `canManage` included: a server page draws it, so `ServerBar` never asks the page it is in. `usePortalName()` is the portal's name on any page: a server page uses the one it was sent, and the address without one |
 | `web/src/features/servers/actions.ts` | `selectFromMenu`, `manageServers`, `editServer`, `removeServer` |
 | `web/src/features/servers/serversDraft.ts` | the unsaved form of Settings → Servers, which a server's message can open |
 | `web/src/features/servers/index.ts` | `startServers`: wiring per page kind, notification clicks |
@@ -98,10 +98,10 @@ A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, 
 | `web/src/features/servers/places.test.ts` | one entry per switch, Back, a hidden cc never writes history, unknown ids, held places |
 | `web/src/features/servers/frames.test.tsx`, `serverPage.test.ts` | frame lifetime, readiness, when this cc's own page is hidden, what each side is told, the trust rules |
 | `web/src/features/servers/store.test.tsx` | list answers in order, removal |
-| `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, names and clicks |
-| `web/src/features/settings/servers.test.tsx` | the section and its form |
+| `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, the portal's name in them, notification names and clicks |
+| `web/src/features/settings/servers.test.tsx` | the section, the own name and the form |
 | `web/src/appFocus.test.tsx` | the phone menu of a server that holds one session |
-| `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser; a focus learned after boot, in a server and in the portal |
+| `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser; a focus learned after boot, in a server and in the portal; a full-length name in the tooltip |
 | `tests/servers-proxy.test.mjs` | the refusal page and when it loads itself again |
 | `web/e2e/server-states.spec.ts`, `server-settings.spec.ts`, `server-attention.spec.ts` | each state, the section, notifications and unread |
 

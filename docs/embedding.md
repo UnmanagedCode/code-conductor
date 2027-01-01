@@ -140,7 +140,7 @@ Same envelope as above. A **place** is `hash: string` (`''` or `#…`), `view: b
 | `serverManage` | server → host | — | The `+` in the page's phone menu |
 | `serverShow` | server → host | — | The user clicked one of the page's notifications |
 | `serverPlace` | host → server | a place | The page must go there: Back, Forward, an address, a notification |
-| `serverView` | host → server | `shown: boolean`, `name: string`, `menu: boolean`, `bar: ServerBarModel \| null` | Whether the user sees the page, the name its notifications carry, whether to open its phone menu now, and the bar that menu draws (`null` on a wide screen), which also says whether the host's cc can manage its servers (`canManage`). Sent on every change |
+| `serverView` | host → server | `shown: boolean`, `name: string`, `portal?: string`, `menu: boolean`, `bar: ServerBarModel \| null` | Whether the user sees the page, the name its notifications carry, the portal's own name (for the house icon and Settings → Servers, so it is sent on a wide screen too; absent from an older cc, and the page then shows the portal's `host:port`), whether to open its phone menu now, and the bar that menu draws (`null` on a wide screen), which also says whether the host's cc can manage its servers (`canManage`). Sent on every change |
 
 **The bar's two old spellings.** In the message, `bar.selected` names the portal as `'main'` and `bar.mainWaiting` is its waiting count; in code they are `null` and `portalWaiting` (`ServerBarModel`; `barFields` and `parseBar` in `shared/serverMessages.ts` translate). Keep them: the two ccs can run different versions, and a page drops a `serverView` whose bar it cannot read, so it would count as hidden and its phone menu would have no bar until both are updated.
 

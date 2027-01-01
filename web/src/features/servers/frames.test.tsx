@@ -16,7 +16,7 @@ import { openServerAt, selectServer, selectedStore, startServerPlaces } from './
 import { ServerFrames } from './ServerFrames';
 import { startServerPage } from './serverPage';
 import { serversStore } from './store';
-import { A, B, frameOf, row, setServers, standIn, type StandIn } from './test/servers';
+import { A, B, frameOf, OWN, renameOwn, row, setServers, standIn, type StandIn } from './test/servers';
 
 const actions = { select: vi.fn(), manage: vi.fn() };
 let stops: (() => void)[] = [];
@@ -356,6 +356,16 @@ describe('what a page is told', () => {
     const page = open(A);
     setServers(row(A, { name: 'Renamed' }));
     expect(last(page.of('serverView')).name).toBe('Renamed');
+  });
+
+  it.each([['a phone', 390], ['a wide screen', 1280]])('the portal\'s name: every open page has it, and hears a change of it (%s)', (_name, width) => {
+    media.set({ width });
+    mount();
+    setServers(row(A));
+    const page = open(A);
+    expect(last(page.of('serverView')).portal).toBe(OWN);
+    renameOwn('Desk');
+    expect(last(page.of('serverView')).portal).toBe('Desk');
   });
 
   it('Back within a server sends its page there; the page\'s own moves are not sent back to it', () => {

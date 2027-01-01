@@ -7,7 +7,7 @@ import type { ServerBarModel } from '@shared/serverMessages';
 import { cn } from '@/lib/utils';
 import { SERVER_BAR_WIDTH } from './bar';
 import { ServerTile } from './ServerTile';
-import { iconLabel, MAIN_NAME } from './texts';
+import { iconLabel } from './texts';
 import { WaitingBadge } from '@/components/WaitingBadge';
 
 const BUTTON = 'relative shrink-0 rounded-[11px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar';
@@ -22,12 +22,13 @@ function BarButton({ label, current = false, waiting = null, onClick, children }
           {!!waiting && <WaitingBadge count={waiting} />}
         </button>
       </TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
+      {/* A name can be one long word. */}
+      <TooltipContent side="right" className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))] [overflow-wrap:anywhere]">{label}</TooltipContent>
     </Tooltip>
   );
 }
 
-export function ServerBar({ bar, onSelect, onManage, className }: { bar: ServerBarModel; onSelect: (id: string | null) => void; onManage: () => void; className?: string }) {
+export function ServerBar({ bar, portalName, onSelect, onManage, className }: { bar: ServerBarModel; portalName: string; onSelect: (id: string | null) => void; onManage: () => void; className?: string }) {
   return (
     <nav
       aria-label="Servers"
@@ -39,12 +40,12 @@ export function ServerBar({ bar, onSelect, onManage, className }: { bar: ServerB
         className,
       )}
     >
-      <BarButton label={iconLabel(MAIN_NAME, bar.portalWaiting)} waiting={bar.portalWaiting} current={bar.selected === null} onClick={() => onSelect(null)}>
+      <BarButton label={iconLabel(portalName, { name: portalName, waiting: bar.portalWaiting })} waiting={bar.portalWaiting} current={bar.selected === null} onClick={() => onSelect(null)}>
         <ServerTile server={null} />
       </BarButton>
       <span aria-hidden className="h-px w-6 shrink-0 bg-border" />
       {bar.servers.map((s) => (
-        <BarButton key={s.id} label={iconLabel(s.name, s.waiting, s.state)} waiting={s.waiting} current={bar.selected === s.id} onClick={() => onSelect(s.id)}>
+        <BarButton key={s.id} label={iconLabel(portalName, s)} waiting={s.waiting} current={bar.selected === s.id} onClick={() => onSelect(s.id)}>
           <ServerTile server={s} />
         </BarButton>
       ))}

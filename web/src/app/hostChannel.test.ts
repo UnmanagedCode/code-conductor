@@ -286,7 +286,7 @@ describe('projectsScope host message', () => {
 describe('a server page (?view=server)', () => {
   const ID = 's_aaaaaaaa';
   const icon = { id: ID, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: 2 };
-  const view = { cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar: { selected: ID, canManage: true, mainWaiting: 0, servers: [icon] } };
+  const view = { cc: 1, type: 'serverView', shown: true, name: 'Lab', portal: 'Desk', menu: false, bar: { selected: ID, canManage: true, mainWaiting: 0, servers: [icon] } };
   const placeMsg = { cc: 1, type: 'serverPlace', hash: '#session=s1', view: true, from: 'plugin' };
   /** Every message the page acted on, whatever its type. */
   function hear(search: string) {
@@ -304,6 +304,14 @@ describe('a server page (?view=server)', () => {
     const { cc: _v, bar: { mainWaiting, ...bar }, ...viewFields } = view;
     const { cc: _p, ...placeOnly } = placeMsg;
     expect(seen).toEqual([{ ...viewFields, bar: { ...bar, portalWaiting: mainWaiting } }, placeOnly]);
+  });
+
+  it('a host of an older version names no portal: its message counts, without that name', () => {
+    const { host, seen, off } = hear('?view=server');
+    const { portal: _, ...older } = view;
+    host.deliver(older);
+    off();
+    expect(seen).toEqual([expect.objectContaining({ type: 'serverView', name: 'Lab', portal: null })]);
   });
 
   it('modes: it hears nothing meant for a sidebar or focus page, and those hear nothing meant for it', () => {
@@ -355,6 +363,7 @@ describe('a server page (?view=server)', () => {
     ['another origin', view, { origin: 'https://evil.example' }],
     ['shown that is no boolean', { ...view, shown: 1 }, {}],
     ['a missing name', { ...view, name: undefined }, {}],
+    ['a portal name that is no text', { ...view, portal: 5 }, {}],
     ['a missing menu', { ...view, menu: undefined }, {}],
     ['a missing bar', { ...view, bar: undefined }, {}],
     ['a bar whose selection is no server', { ...view, bar: { ...view.bar, selected: 'x' } }, {}],

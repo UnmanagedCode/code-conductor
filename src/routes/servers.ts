@@ -1,6 +1,6 @@
 import express from 'express';
 import {
-  addServer, listServers, previewServer, previewServerAddress, removeServer, reorderServers, updateServer,
+  addServer, ccName, listServers, previewServer, previewServerAddress, removeServer, reorderServers, setCcName, updateServer,
 } from '../servers/store.ts';
 import type { ServerAddress } from '../servers/store.ts';
 import type { ServerMonitor } from '../servers/monitor.ts';
@@ -8,7 +8,7 @@ import type { ProbeResult } from '../servers/probe.ts';
 import { httpError } from '../httpError.ts';
 import { jsonBody } from './shared.ts';
 
-// The list of other ccs (src/servers/store.ts) and each one's status. A login
+// The list of other ccs (src/servers/store.ts), each one's status, and this cc's own name. A login
 // goes in and never comes out: every answer is a ServerRow. Literal paths
 // ahead of the `:id` twins. Contract: docs/protocol/servers.md.
 export function mountServers(r: express.Router, { monitor }: { monitor: ServerMonitor }): void {
@@ -18,12 +18,12 @@ export function mountServers(r: express.Router, { monitor }: { monitor: ServerMo
   // One that does not answer passes: a sleeping computer can be added.
   async function probeOther(address: ServerAddress): Promise<ProbeResult> {
     const result = await monitor.probe(address);
-    if (result.state === 'self') throw httpError(409, 'this address is this cc itself', { code: 'SERVER_IS_SELF' });
+    if (result.state === 'self') throw httpError(409, 'this address leads back here', { code: 'SERVER_IS_SELF' });
     return result;
   }
 
   r.get('/servers', (_req, res) => {
-    res.json({ servers: rows() });
+    res.json({ name: ccName(), servers: rows() });
   });
 
   r.post('/servers', async (req, res, next) => {
@@ -46,6 +46,13 @@ export function mountServers(r: express.Router, { monitor }: { monitor: ServerMo
     try {
       await reorderServers(jsonBody(req).ids);
       res.json({ servers: rows() });
+    } catch (e) { next(e); }
+  });
+
+  r.put('/servers/name', async (req, res, next) => {
+    try {
+      await setCcName(jsonBody(req).name);
+      res.json({ name: ccName() });
     } catch (e) { next(e); }
   });
 

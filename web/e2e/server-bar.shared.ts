@@ -5,11 +5,15 @@ import type { FrameLocator, Page } from '@playwright/test';
 import { test, expect, type Cc } from './harness/fixtures.ts';
 import { addServer, api, listServers, mcpCall, spawnSession } from './harness/api.ts';
 import { bootCc, FIXTURES } from './harness/boot.ts';
+import { OWN_NAME } from './harness/env.ts';
 import { startServerFront } from './harness/serverFront.ts';
 import path from 'node:path';
+import { SERVER_NAME_MAX } from '../../shared/servers.ts';
 
 type Args = { page: Page; cc: Cc };
 type Ui = Page | FrameLocator;
+/** The portal's icon, by the name the harness gives it. */
+const HOUSE = new RegExp(`^${OWN_NAME}`);
 export const narrow = () => test.info().project.name !== 'desktop';
 
 export const bar = (ui: Ui) => ui.getByRole('navigation', { name: 'Servers' });
@@ -86,7 +90,7 @@ export async function keepsEverythingFlow({ page, cc }: Args): Promise<void> {
     expect(await transcript.evaluate((s) => s.scrollHeight - s.clientHeight - s.scrollTop)).toBeGreaterThan(100);
     await mark(ui);
 
-    await switchTo(page, ui, /^Main/, page);
+    await switchTo(page, ui, HOUSE, page);
     await expect(composer(page), 'the portal\'s unsent text').toHaveValue('unsent in the portal');
     await expect(frameEl(page, lab.id), 'the server is out of reach').toHaveAttribute('inert', '');
     // Its turn goes on while it is hidden.
@@ -162,7 +166,7 @@ export async function reloadFlow({ page, cc }: Args): Promise<void> {
     await expect(ui.locator('main[data-settings-view]'), 'the server and its Settings').toBeVisible();
 
     // The portal is where it was before the reloads.
-    await switchTo(page, ui, /^Main/, page);
+    await switchTo(page, ui, HOUSE, page);
     await expect.poll(() => hashOf(page)).toBe(`#session=${mine.sessionId}`);
     await expect(composer(page)).toBeVisible();
 
@@ -170,7 +174,7 @@ export async function reloadFlow({ page, cc }: Args): Promise<void> {
     // The server's page is new after this reload and opens its session by itself, under the menu the switch left open.
     await goTo(page, `#server/${lab.id}/session=${theirs.sessionId}`);
     await expect(composer(ui)).toBeVisible();
-    await switchTo(page, ui, /^Main/, page);
+    await switchTo(page, ui, HOUSE, page);
     await page.reload();
     await expect(composer(page)).toBeVisible();
     await (await openBar(page, page)).getByRole('button', { name: /^Lab/ }).click();
@@ -187,7 +191,7 @@ async function reachable(page: Page, ui: Ui, scope: ReturnType<typeof bar>): Pro
     const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     return !(hit && e.contains(hit)) || r.left < 0 || r.right > innerWidth || r.width < 32 || r.height < 32;
   }).map((e) => e.getAttribute('aria-label')));
-  await expect(scope.getByRole('button', { name: /^Main/ }), 'the bar has icons').toBeVisible();
+  await expect(scope.getByRole('button', { name: HOUSE }), 'the bar has icons').toBeVisible();
   // The menu slides in.
   await expect.poll(missed, 'icons that cannot be tapped').toEqual([]);
   for (const at of [page, ui]) expect(await at.locator('html').evaluate((h) => h.scrollWidth - h.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(0);
@@ -241,7 +245,7 @@ export async function totalFlow({ page, cc }: Args): Promise<void> {
     const asks = await spawnSession(cc, label('total'));
     await mcpCall(cc, 'send_prompt', { sessionId: asks.sessionId, text: 'QA-ASK' });
     await page.goto('/');
-    const waiting = async () => Number(/(\d+) waiting/.exec((await (narrow() ? menuButton(page).first() : bar(page).getByRole('button', { name: /^Main/ })).getAttribute('aria-label')) ?? '')?.[1] ?? 0);
+    const waiting = async () => Number(/(\d+) waiting/.exec((await (narrow() ? menuButton(page).first() : bar(page).getByRole('button', { name: HOUSE })).getAttribute('aria-label')) ?? '')?.[1] ?? 0);
     await expect.poll(waiting, 'what waits in the portal is counted').toBeGreaterThan(0);
     await api(cc, 'DELETE', `/api/instances/${asks.id}`);
     await expect.poll(waiting, 'and no longer once it is gone').toBe(0);
@@ -275,7 +279,7 @@ export async function focusedServerFlow({ page, cc }: Args): Promise<void> {
     const inLab = narrow() ? bar(ui).filter({ visible: true }) : bar(page);
     await reachable(page, ui, inLab);
     await expect(inLab.getByRole('button', { name: 'Manage servers' })).toBeVisible();
-    await inLab.getByRole('button', { name: /^Main/ }).click();
+    await inLab.getByRole('button', { name: HOUSE }).click();
     await expect(frameEl(page, lab.id)).toHaveAttribute('inert', '');
     expect(hashOf(page)).toBe(`#session=${mine.sessionId}`);
     await page.goBack();
@@ -300,5 +304,33 @@ export async function focusedPortalFlow({ page, cc }: Args): Promise<void> {
     await goTo(page, `#server/${lab.id}`);
     await expect.poll(() => hashOf(page), 'an address opens no server').not.toContain('#server/');
     await expect(page.locator('iframe[data-server-frame]')).toHaveCount(0);
+  });
+}
+
+/** A name can be one unbroken word of the full length. Invariant: it can be read, whole, wherever the bar stands. */
+export async function longNameFlow({ page, cc }: Args): Promise<void> {
+  const name = 'W'.repeat(SERVER_NAME_MAX);
+  await withTwo(cc, async () => {
+    try {
+      expect((await api(cc, 'PUT', '/api/servers/name', { name })).status, 'fixture check').toBe(200);
+      await page.goto('/');
+      const house = (await openBar(page, page)).getByRole('button', { name });
+      await expect(house).toBeVisible();
+      for (let i = 0; i < 60 && !(await house.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press('Tab');
+      await expect(house, 'reached with the keyboard').toBeFocused();
+      const tip = page.locator('[data-slot="tooltip-content"]');
+      await expect(tip).toBeVisible();
+      await expect(tip).toContainText(name);
+      await expect.poll(() => tip.evaluate((e) => e.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').length)).toBe(0);
+      const cut = await tip.evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(e.firstChild!);
+        const t = text.getBoundingClientRect();
+        return { left: Math.min(0, r.left), right: Math.max(0, r.right - innerWidth), text: Math.max(0, t.right - r.right, r.left - t.left) };
+      });
+      expect(cut, 'the tooltip sticks out of the window, or its text out of it').toEqual({ left: 0, right: 0, text: 0 });
+      await test.info().attach('long-name-tooltip', { body: await page.screenshot(), contentType: 'image/png' });
+    } finally { await api(cc, 'PUT', '/api/servers/name', { name: '' }); }
   });
 }

@@ -12,7 +12,7 @@ import { ServerColumn } from './MenuBar';
 import { selectServer, selectedStore, startServerPlaces } from './places';
 import { ServerFrames } from './ServerFrames';
 import { serversStore } from './store';
-import { A, B, row, setServers } from './test/servers';
+import { A, B, OWN, renameOwn, row, setServers } from './test/servers';
 
 vi.mock('@/features/views/api', () => ({ openSettings: vi.fn() }));
 import { openSettings } from '@/features/views/api';
@@ -61,18 +61,27 @@ describe('the bar', () => {
       row(B, { name: 'Cloud node', state: 'unreachable', waiting: null }),
       row('s_cccccccc', { name: 'Old', state: 'outdated', waiting: null }),
       row('s_dddddddd', { name: 'New', state: 'checking', waiting: null }),
+      row('s_eeeeeeee', { name: 'Loop', state: 'self', waiting: null }),
     );
-    expect(names()).toEqual(['Main, 1 waiting', 'Workstation, 2 waiting', 'Cloud node, offline', 'Old, too old', 'New, connecting', 'Manage servers']);
+    expect(names()).toEqual([`${OWN}, 1 waiting`, 'Workstation, 2 waiting', 'Cloud node, offline', 'Old, too old', 'New, connecting', `Loop, leads back to ${OWN}`, 'Manage servers']);
+  });
+
+  it('the house goes by this cc\'s own name, and follows a change of it', () => {
+    show();
+    setServers(row(A, { name: 'Lab' }));
+    expect(names()[0]).toBe(OWN);
+    renameOwn('Desk');
+    expect(names()[0]).toBe('Desk');
   });
 
   it('current: exactly the cc shown is marked, and a click shows another', () => {
     show();
     setServers(row(A, { name: 'Lab' }), row(B, { name: 'Pi' }));
-    expect(current()).toEqual(['Main']);
+    expect(current()).toEqual([OWN]);
     fireEvent.click(screen.getByRole('button', { name: 'Pi' }));
     expect([current(), selectedStore.get().id]).toEqual([['Pi'], B]);
-    fireEvent.click(screen.getByRole('button', { name: 'Main' }));
-    expect(current()).toEqual(['Main']);
+    fireEvent.click(screen.getByRole('button', { name: OWN }));
+    expect(current()).toEqual([OWN]);
   });
 
   it('+ shows the portal and opens its servers page', () => {
@@ -88,7 +97,7 @@ describe('the bar', () => {
     setUiMode(mode);
     show();
     setServers(row(A, { name: 'Lab' }));
-    expect(names()).toEqual(['Main', 'Lab']);
+    expect(names()).toEqual([OWN, 'Lab']);
   });
 
   it.each([

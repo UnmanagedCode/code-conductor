@@ -11,7 +11,7 @@ import type { PaneState } from './frames';
 import { selectServer, selectedStore, startServerPlaces } from './places';
 import { OPENING_WAIT_MS, ServerPane } from './ServerPane';
 import { serversStore } from './store';
-import { A, row, setServers } from './test/servers';
+import { A, OWN, row, setServers } from './test/servers';
 
 vi.mock('@/features/views/api', () => ({ openSettings: vi.fn() }));
 import { openSettings } from '@/features/views/api';
@@ -21,7 +21,7 @@ const lab = (over: Parameters<typeof row>[1] = {}) => row(A, { name: 'Lab', url:
 const buttons = () => screen.queryAllByRole('button').map((b) => b.textContent!.trim());
 let stop = () => {};
 
-beforeEach(() => { stubMediaFeatures({ width: 1280 }); history.replaceState(null, '', '/'); stop = startServerPlaces(); });
+beforeEach(() => { stubMediaFeatures({ width: 1280 }); history.replaceState(null, '', '/'); stop = startServerPlaces(); setServers(); });
 afterEach(() => {
   act(() => stop());
   setUiMode('full');
@@ -36,12 +36,12 @@ describe('per state: the message names the server and the cause, and offers what
   it.each<[PaneState, Parameters<typeof row>[1], string, RegExp | null, string[]]>([
     ['checking', {}, 'Connecting to Lab…', null, []],
     ['opening', {}, 'Opening Lab…', null, []],
-    ['unreachable', { detail: 'connection refused' }, 'Lab is offline', /cannot reach http:\/\/box\.example:8787 \(connection refused\)/, ['Retry']],
+    ['unreachable', { detail: 'connection refused' }, 'Lab is offline', /Workbench cannot reach http:\/\/box\.example:8787 \(connection refused\)/, ['Retry']],
     ['login_refused', { hasLogin: true }, 'Lab refused the login', /does not accept the stored/, ['Retry', 'Edit server']],
     ['login_refused', { hasLogin: false }, 'Lab asks for a login', /none is stored/, ['Edit server']],
     ['not_cc', { detail: 'answered 404' }, 'Lab is not a cc', /not a cc \(answered 404\)/, ['Retry', 'Edit server']],
-    ['outdated', {}, 'Lab is too old to show here', /Update that cc/, ['Retry']],
-    ['self', {}, 'Lab is this cc itself', /leads back to Main/, ['Edit server']],
+    ['outdated', {}, 'Lab is too old to show here', /Update Lab/, ['Retry']],
+    ['self', {}, `Lab leads back to ${OWN}`, /http:\/\/box\.example:8787 is the address of Workbench/, ['Edit server']],
   ])('%s', (state, over, title, text, actions) => {
     render(<ServerPane server={lab(over)} state={state} />);
     expect(screen.getByRole('heading').textContent).toBe(title);

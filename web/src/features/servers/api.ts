@@ -13,7 +13,10 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 const path = (id: string) => `/api/servers/${encodeURIComponent(id)}`;
 
-export const fetchServers = () => apiFetch<{ servers: ServerRow[] }>('/api/servers').then((d) => d.servers);
+/** This cc's own name and its list. */
+export const fetchServers = () => apiFetch<{ name: string; servers: ServerRow[] }>('/api/servers');
+/** Gives this cc a name; an empty one goes back to the one it started with. Answers the name in effect. */
+export const putCcName = (name: string) => apiFetch<{ name: string }>('/api/servers/name', json('PUT', { name }));
 export const postServer = (body: ServerPatch) => apiFetch<{ server: ServerRow }>('/api/servers', json('POST', body));
 export const patchServer = (id: string, body: ServerPatch) => apiFetch<{ server: ServerRow }>(path(id), json('PATCH', body));
 export const deleteServer = (id: string) => apiFetch<{ ok: true }>(path(id), { method: 'DELETE' });

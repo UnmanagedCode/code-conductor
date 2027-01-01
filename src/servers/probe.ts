@@ -74,7 +74,7 @@ export async function probeServer(address: ServerAddress, opts: ReadOptions = {}
   if (status !== 200) return result('not_cc', `HTTP ${status}`);
   const health = parseJson(body);
   if (!isRecord(health) || health.app !== 'code-conductor' || typeof health.bootId !== 'string') return result('not_cc', "the answer is not a cc's");
-  if (health.bootId === BOOT_ID) return result('self', 'this address is this cc itself');
+  if (health.bootId === BOOT_ID) return result('self', 'this address leads back here');
   if (health.canBeServer !== true) return result('outdated', OUTDATED_DETAIL);
   return result('ok', null);
 }

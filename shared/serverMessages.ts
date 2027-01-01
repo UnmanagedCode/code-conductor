@@ -20,9 +20,10 @@ interface BarFields { selected: string; canManage: boolean; mainWaiting: number;
 /** A page's place as a message carries it: the hash and what its history entry remembers. `list` is sent only when it holds: the other cc may be a version that does not know it. */
 interface PlaceFields { hash: string; view: boolean; from: string | null; list?: true }
 
-export type ServerViewMessage = { type: 'serverView'; shown: boolean; name: string; menu: boolean; bar: ServerBarModel | null };
+/** `name`: the page's own cc on the portal's list; `portal`: the portal's name, null from a version that sends none. */
+export type ServerViewMessage = { type: 'serverView'; shown: boolean; name: string; portal: string | null; menu: boolean; bar: ServerBarModel | null };
 /** `ServerViewMessage` as it is posted. */
-export type ServerViewFields = Omit<ServerViewMessage, 'bar'> & { bar: BarFields | null };
+export type ServerViewFields = Omit<ServerViewMessage, 'bar' | 'portal'> & { portal: string; bar: BarFields | null };
 export type ServerPlaceMessage = { type: 'serverPlace' } & PlaceFields;
 
 /** What a server page sends its host, by type. */
@@ -80,10 +81,11 @@ function parseBar(v: unknown): ServerBarModel | null {
 }
 
 export function parseServerViewMessage(d: Fields): ServerViewMessage | null {
-  const { shown, name, menu } = d;
+  const { shown, name, portal = null, menu } = d;
   const bar = d.bar === null ? null : parseBar(d.bar);
   if (!isBool(shown) || !isText(name) || !isBool(menu) || (bar === null && d.bar !== null)) return null;
-  return { type: 'serverView', shown, name, menu, bar };
+  if (portal !== null && !isText(portal)) return null;
+  return { type: 'serverView', shown, name, portal, menu, bar };
 }
 
 export function parseServerPlaceMessage(d: Fields): ServerPlaceMessage | null {

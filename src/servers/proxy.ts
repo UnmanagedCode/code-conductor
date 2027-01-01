@@ -17,7 +17,7 @@ import { upgradeOriginAllowed } from '../upgradeOrigin.ts';
 import { isServerId, serverPath } from '../../shared/servers.ts';
 import type { Admission, ServerMonitor } from './monitor.ts';
 import { addressPath, serverErrorDetail } from './outbound.ts';
-import { listServers } from './store.ts';
+import { ccName, listServers } from './store.ts';
 import { SERVER_KEEPALIVE_MS, SERVER_PAGE_REFRESH_S } from './timing.ts';
 
 // One server as this request sees it.
@@ -31,12 +31,12 @@ interface Mount {
 
 type RefusedState = Extract<Admission, { refused: unknown }>['refused']['state'];
 
-const REFUSALS: Record<RefusedState, { status: number; code: string; says: string }> = {
-  unreachable: { status: 503, code: 'SERVER_UNREACHABLE', says: 'is not reachable' },
-  outdated: { status: 502, code: 'SERVER_OUTDATED', says: 'cannot be shown here yet' },
-  login_refused: { status: 502, code: 'SERVER_LOGIN_REFUSED', says: 'refused the login' },
-  not_cc: { status: 502, code: 'SERVER_NOT_CC', says: 'is not a cc' },
-  self: { status: 502, code: 'SERVER_IS_SELF', says: 'is this cc itself' },
+const REFUSALS: Record<RefusedState, { status: number; code: string; says: () => string }> = {
+  unreachable: { status: 503, code: 'SERVER_UNREACHABLE', says: () => 'is not reachable' },
+  outdated: { status: 502, code: 'SERVER_OUTDATED', says: () => 'cannot be shown here yet' },
+  login_refused: { status: 502, code: 'SERVER_LOGIN_REFUSED', says: () => 'refused the login' },
+  not_cc: { status: 502, code: 'SERVER_NOT_CC', says: () => 'is not a cc' },
+  self: { status: 502, code: 'SERVER_IS_SELF', says: () => `leads back to ${ccName()}` },
 };
 
 // Transfer-Encoding is the caller's to decide: a request needs it to say it has a body.
@@ -116,7 +116,7 @@ const refusalPage = (title: string, detail: string | null): string => `<!doctype
 
 function refuse(req: http.IncomingMessage, res: http.ServerResponse, { name, state, detail }: { name: string; state: RefusedState; detail: string | null }): void {
   const { status, code, says } = REFUSALS[state];
-  const title = `${name} ${says}`;
+  const title = `${name} ${says()}`;
   // A body still arriving is drained, or the browser's connection stalls behind it.
   req.unpipe();
   req.resume();

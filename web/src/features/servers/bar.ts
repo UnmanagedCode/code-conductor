@@ -5,7 +5,7 @@ import { waitingCount } from '@shared/needsYou';
 import { isViewOnly } from '@shared/viewOnly';
 import { appStore } from '@/state/app';
 import { useStore } from '@/state/createStore';
-import { useHostPage } from '@/state/embed';
+import { useHostPage, useServerPage } from '@/state/embed';
 import type { Instance } from '@/state/types';
 import { useViewOnly } from '@/state/viewOnly';
 import type { ServerRow } from '@shared/wireRows';
@@ -60,6 +60,13 @@ export function useMenuBar(): ServerBarModel | null {
   const wide = useMediaQuery(WIDE_QUERY);
   const sent = useStore(serverPageStore, (s) => s.bar);
   return sent ?? (wide ? null : own);
+}
+
+/** The name of the cc that shows the others: this one's own, or on a server page the one its host sent. A host of a version that sends none goes by its address. */
+export function usePortalName(): string {
+  const own = useStore(serversStore, (s) => s.name);
+  const sent = useStore(serverPageStore, (s) => s.portal);
+  return useServerPage() ? sent ?? location.host : own;
 }
 
 /** What waits on the user across every cc on the bar. */

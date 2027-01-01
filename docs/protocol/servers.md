@@ -10,7 +10,8 @@ The other cc needs no setup: its client derives its base from the page's directo
 
 | Route | Body | Answer | Refusals |
 |---|---|---|---|
-| `GET /api/servers` | — | `{servers: ServerRow[]}` in display order | — |
+| `GET /api/servers` | — | `{name, servers: ServerRow[]}`: this cc's own name, and the list in display order | — |
+| `PUT /api/servers/name` | `{name}` | `{name}`, the one now in effect | `SERVER_NAME_INVALID` |
 | `POST /api/servers` | `{name, letters, color, url, login?}` | **201** `{server}` (appended last) | the field codes, `SERVER_URL_TAKEN`, `SERVER_IS_SELF` |
 | `PATCH /api/servers/:id` | any of the same; an omitted field keeps its value, `login: null` removes the login, `{user, password}` replaces it | `{server}` | as POST, `SERVER_NOT_FOUND` |
 | `PUT /api/servers/order` | `{ids}` | `{servers}` | **400** `SERVER_ORDER_MISMATCH` (not every current id exactly once) |
@@ -30,7 +31,18 @@ The other cc needs no setup: its client derives its base from the page's directo
 - An address that does not answer is saved. If it turns out to be the portal's own, it shows as `self`.
 - **404** `SERVER_NOT_FOUND`.
 
-`{t:'servers'}` ([websocket.md](websocket.md)) goes to every client after each write that changed the list and after each change of a server's `state`, `waiting` or `detail`.
+### This cc's own name
+
+Every cc has one. The portal shows it on the house icon, in its notifications and in the texts about servers.
+
+- **Saved:** the rule of a server's `name` above, kept as `name` in `<store>/servers.json`. A blank string removes it, and the default applies again; anything that is not a string is refused.
+- **Default** (`defaultCcName`, `src/servers/defaultName.ts`), read anew each time and never stored: `CC_DEFAULT_NAME` if set, else the computer's name up to its first dot, else `Code Conductor` when that is empty or `localhost`. Tidied like a saved one and cut to `SERVER_NAME_MAX`.
+- **Docker:** `docker/compose.yaml` sets `CC_DEFAULT_NAME` to `CC_HOSTNAME`, else the compose project name, since a container's hostname is its id.
+- It is separate from the name a portal's list gives this cc.
+
+### The hint
+
+`{t:'servers'}` ([websocket.md](websocket.md)) goes to every client after each write that changed the list or this cc's own name and after each change of a server's `state`, `waiting` or `detail`.
 
 ## States
 
@@ -111,4 +123,4 @@ The portal checks each server with `GET /api/health`. The first matching row win
 - The portal has no login and supplies the stored ones: whoever reaches the portal can use every server on the list.
 - Logins are stored in plain text in `<store>/servers.json`. Only HTTP Basic is supported; a front with a login form or single sign-on reads as `not_cc`.
 
-**Pins:** `tests/servers-store.test.mjs`, `tests/servers-routes.test.mjs`, `tests/servers-probe.test.mjs`, `tests/servers-monitor.test.mjs`, `tests/servers-proxy.test.mjs`, `tests/servers-ws.test.mjs`, `tests/servers-real-cc.test.mjs`, `web/e2e/servers.spec.ts`.
+**Pins:** `tests/servers-default-name.test.mjs`, `tests/servers-store.test.mjs`, `tests/servers-routes.test.mjs`, `tests/servers-probe.test.mjs`, `tests/servers-monitor.test.mjs`, `tests/servers-proxy.test.mjs`, `tests/servers-ws.test.mjs`, `tests/servers-real-cc.test.mjs`, `web/e2e/servers.spec.ts`.

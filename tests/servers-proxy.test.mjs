@@ -10,6 +10,7 @@ import { waitFor } from './helpers.mjs';
 import { rawRequest } from './rawRequest.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { bootPortal, NO_POLL } from './serversRig.mjs';
+import { setCcName } from '../src/servers/store.ts';
 import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
 import { assertPassedOn, fileNameAnswers, socketAnswer } from './fileNameAnswers.mjs';
 
@@ -211,6 +212,16 @@ test('a page request to a server that is down gets a page that names the reason,
   assert.match(r.headers['content-type'], /text\/html/);
   assert.match(r.body.toString(), /Update that cc/);
   assert.doesNotMatch(r.body.toString(), /<b>/);
+});
+
+test('the page for an address that leads back here names the server and this cc, by the name it has now', async () => {
+  const self = await portal.add({ url: portal.baseUrl, name: 'Lab' }, 'self');
+  for (const name of ['Desk', 'Attic']) {
+    await setCcName(name);
+    const r = await rawRequest(`${self.url}/`, { headers: { accept: 'text/html' } });
+    assert.match(r.body.toString(), new RegExp(`Lab [^<]*${name}<`));
+  }
+  await setCcName('');
 });
 
 // Invariant: that page loads itself again by `location.reload()`, the one way that also fetches when the address has a

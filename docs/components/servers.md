@@ -4,7 +4,8 @@ The contract (REST, states, headers, failures) is [protocol/servers.md](../proto
 
 ## `src/servers/`
 
-- **store.ts** — the list, `<store>/servers.json` through `jsonDocument` (`cached`), validation and refusals. `listServers`, `addServer`, `updateServer`, `removeServer`, `reorderServers`; `previewServer` / `previewServerAddress` throw what a save would without writing. `onServersChanged(fn)` fires once per landed write and returns the unsubscribe. A `ServerRecord` holds the login; only `src/servers/` and `src/routes/servers.ts` read one.
+- **defaultName.ts** — `defaultCcName`: the name this cc goes by until one is saved.
+- **store.ts** — the list and this cc's own name, `<store>/servers.json` through `jsonDocument` (`cached`), validation and refusals. `listServers`, `addServer`, `updateServer`, `removeServer`, `reorderServers`; `ccName()` (the saved name, else the default) and `setCcName` (blank removes it); `previewServer` / `previewServerAddress` throw what a save would without writing. `onServersChanged(fn)` fires once per landed write and returns the unsubscribe. A `ServerRecord` holds the login; only `src/servers/` and `src/routes/servers.ts` read one.
 - **timing.ts** — every limit, and `ServerTiming`, the part a test shortens through `createServer({serverTiming})`.
 - **outbound.ts** — `openServerRequest`, the one place that opens a request to a server: http or https, the address path joined, `Host`, the login, the connect timeout. Also what counts as a timeout (`isServerTimeout`) and the shown cause (`serverErrorDetail`).
 - **probe.ts** — one check: `probeServer` (the state), `readWaiting` (the count, `waitingCount` of `shared/needsYou.ts`), `checkServer` (both under one deadline). None throws.
@@ -18,7 +19,7 @@ The contract (REST, states, headers, failures) is [protocol/servers.md](../proto
 
 ## `src/routes/servers.ts`
 
-`mountServers(r, {monitor})`, beside `mountTopics`: the `/api/servers` routes and the self check before a save.
+`mountServers(r, {monitor})`, beside `mountTopics`: the `/api/servers` routes, this cc's own name included, and the self check before a save.
 
 ## `src/httpRelay.ts`
 
@@ -26,4 +27,4 @@ What this proxy and the plugin proxy share: `relayResponse(up, res, {headersOf, 
 
 ## `shared/servers.ts`
 
-`SERVER_NAME_MAX`, `SERVER_LETTERS_MAX`, `isServerId`, `serverPath(id)`; `serverHash(id, hash)` and `parseServerHash(hash)`, the place `#server/<id>/…` of the page that shows a server.
+`SERVER_NAME_MAX`, `tidyName` (a name as it is stored), `SERVER_LETTERS_MAX`, `isServerId`, `serverPath(id)`; `serverHash(id, hash)` and `parseServerHash(hash)`, the place `#server/<id>/…` of the page that shows a server.

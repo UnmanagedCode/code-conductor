@@ -7,14 +7,18 @@ import { serversStore } from '../store';
 
 export const A = 's_aaaaaaaa';
 export const B = 's_bbbbbbbb';
+/** This cc's own name in every list `setServers` brings. */
+export const OWN = 'Workbench';
 
 export function row(id: string, over: Partial<Omit<ServerRow, 'status'>> & { state?: ServerState; waiting?: number | null; detail?: string | null } = {}): ServerRow {
   const { state = 'ok', waiting = 0, detail = null, ...rest } = over;
   return { id, name: `cc ${id.slice(2, 3).toUpperCase()}`, letters: id.slice(2, 4), color: 'teal', url: `http://${id}.example`, hasLogin: false, status: { state, waiting, detail }, ...rest };
 }
 
-/** The list as an answer brings it. */
-export const setServers = (...servers: ServerRow[]): void => { act(() => { serversStore.set({ servers, loaded: true }); }); };
+/** The list as an answer brings it, with this cc's own name. */
+export const setServers = (...servers: ServerRow[]): void => { act(() => { serversStore.set({ name: OWN, servers, loaded: true }); }); };
+/** Another browser gave this cc a name. */
+export const renameOwn = (name: string): void => { act(() => { serversStore.set({ name }); }); };
 
 export const frameOf = (id: string): HTMLIFrameElement | null => document.querySelector(`[data-server-frame="${id}"]`);
 

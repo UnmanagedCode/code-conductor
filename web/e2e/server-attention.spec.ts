@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
 import { bootCc, type Cc } from './harness/boot.ts';
+import { OWN_NAME } from './harness/env.ts';
 import { addServer, api, mcpCall, spawnSession } from './harness/api.ts';
 import { bar, composer, frameEl, serverUi } from './server-bar.shared.ts';
 
@@ -61,7 +62,7 @@ test('seen, named and clicked: a turn that ends in the open session of a hidden 
 
     // The portal is hidden, on its own open session.
     await finish(cc, mine.sessionId);
-    await expect.poll(() => titles(page, '/')).toEqual(['✓ Main: api — finished']);
+    await expect.poll(() => titles(page, '/')).toEqual([`✓ ${OWN_NAME}: api — finished`]);
     expect(await unread(cc, mine.sessionId)).toBe(true);
     await clickIn(context, cc.url, '/');
     await expect(page.locator('[data-own-page]')).not.toHaveAttribute('inert', '');

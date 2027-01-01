@@ -100,8 +100,9 @@ function publish(): void {
       page.known = place;
       post(key, { type: 'serverPlace', ...placeFields(place.hash, place.state) });
     }
-    const name = serversStore.get().servers.find((s) => s.id === id)!.name;
-    const view = { type: 'serverView', shown: key === shown, name, bar: bar && barFields(bar) } as const;
+    const { name: portal, servers } = serversStore.get();
+    const { name } = servers.find((s) => s.id === id)!;
+    const view = { type: 'serverView', shown: key === shown, name, portal, bar: bar && barFields(bar) } as const;
     const text = JSON.stringify(view);
     const menu = key === shown && id === menuFor;
     if (text === page.view && !menu) continue;

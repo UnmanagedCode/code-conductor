@@ -54,6 +54,10 @@ services:
       # passwd entry otherwise, which would persist credentials to the
       # container's ephemeral layer instead of the host bind.
       HOME: ${CC_HOME_DIR:-/workspaces/projects/.cc-home}
+      # What this cc is called beside the other ccs in its page, until a name is
+      # saved in Settings → Servers. Without CC_HOSTNAME the container's
+      # hostname is its id, which changes on every recreate.
+      CC_DEFAULT_NAME: ${CC_HOSTNAME:-${COMPOSE_PROJECT_NAME:-code-conductor}}
       CC_HOME_DIR: ${CC_HOME_DIR:-}             # entrypoint defaults it to <root>/.cc-home
       CLAUDE_BIN: ${CLAUDE_BIN:-}
       # Flag passthroughs the entrypoint acts on (the build args above do not

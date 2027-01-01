@@ -4,29 +4,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ServerRow } from '@shared/wireRows';
 import { TOPIC_COLORS } from '@shared/topics';
+import { bus } from '@shared/ws';
 import { ConfirmHost, ToastHost } from '@/ui/feedback';
 import { held, routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
+import { frameAs, unframe } from '@/test/embedHost';
 import { setPageEmbed } from '@/state/embed';
-import { serversStore } from '@/features/servers/store';
+import { startServerPage } from '@/features/servers/serverPage';
+import { serversStore, startServerList } from '@/features/servers/store';
 import { manageServers } from '@/features/servers/actions';
-import { A, B, row } from '@/features/servers/test/servers';
+import { A, B, OWN, row } from '@/features/servers/test/servers';
 import { closeServerForm } from '@/features/servers/serversDraft';
 import { ServersSection } from './ServersSection';
 
 const OK = { result: { state: 'ok', detail: null } };
 let calls: RoutedCall[];
 let listed: ServerRow[];
+let named: string;
 
 function mount(servers: ServerRow[], routes: Record<string, Route> = {}) {
   listed = servers;
+  named = OWN;
   calls = routeFetch({
     'POST /api/servers/test': () => ({ json: OK }),
     'PUT /api/servers/order': ({ ids }) => { listed = ids.map((id: string) => listed.find((s) => s.id === id)!); return { json: { servers: listed } }; },
+    'PUT /api/servers/name': ({ name }) => { named = name.trim() || OWN; return { json: { name: named } }; },
     ...routes,
-    'GET /api/servers': () => ({ json: { servers: listed } }),
+    'GET /api/servers': () => ({ json: { name: named, servers: listed } }),
   });
-  serversStore.set({ servers, loaded: true });
+  serversStore.set({ name: named, servers, loaded: true });
   return render(<><ServersSection /><ConfirmHost /></>);
 }
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -328,13 +334,88 @@ describe('the list', () => {
     expect(rows()).toHaveLength(1);
   });
 
-  it('a server page says that this list is not the bar\'s', () => {
-    const { unmount } = mount([]);
-    const intro = () => screen.getByText(/another cc that you can open/).textContent;
-    expect(intro()).not.toContain('not this list');
-    unmount();
-    act(() => setPageEmbed(null, true, [], true));
+  it('an address that leads back here is said so by this cc\'s name, on its row and when it is tested', async () => {
+    mount([row(A, { name: 'Loop', state: 'self' })], { 'POST /api/servers/test': () => ({ status: 409, json: { error: 'raw text', code: 'SERVER_IS_SELF' } }) });
+    expect(rows()[0].textContent).toContain(`Leads back to ${OWN}`);
+    fill();
+    await press('Test and add');
+    expect(statuses()).toContain(`leads back to ${OWN}`);
+  });
+});
+
+describe('the own name', () => {
+  const field = () => screen.getByRole('textbox', { name: 'Own name' }) as HTMLInputElement;
+  const save = () => screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+  const write = (value: string) => fireEvent.change(field(), { target: { value } });
+
+  it('the field holds the name; Save sends what was typed, and waits for a change', async () => {
+    mount([]);
+    expect([field().value, save().disabled]).toEqual([OWN, true]);
+    write('Desk');
+    await press('Save');
+    expect(bodyOf('PUT /api/servers/name')).toEqual({ name: 'Desk' });
+    expect([field().value, save().disabled, serversStore.get().name]).toEqual(['Desk', true, 'Desk']);
+  });
+
+  it('emptied, it is saved as empty and comes back as the name it started with', async () => {
+    mount([]);
+    write('Desk');
+    await press('Save');
+    write('');
+    await press('Save');
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ name: 'Desk' }, { name: '' }]);
+    expect(field().value).toBe(OWN);
+  });
+
+  it('a change from another browser shows at once, but never over what is being typed', async () => {
+    mount([]);
+    const stop = startServerList();
+    await settle();
+    const elsewhere = async (name: string) => { named = name; act(() => { bus.dispatchEvent(new CustomEvent('servers')); }); await settle(); };
+    await elsewhere('Attic');
+    expect(field().value).toBe('Attic');
+    write('Des');
+    await elsewhere('Cellar');
+    expect(field().value).toBe('Des');
+    stop();
+  });
+
+  it('while it saves the field takes no change and keeps the focus; a refusal keeps the text and says why', async () => {
+    const answer = held();
+    mount([], { 'PUT /api/servers/name': () => answer.answer });
+    write('Desk');
+    field().focus();
+    await press('Save');
+    fireEvent.submit(screen.getByRole('form', { name: 'Own name' }));
+    expect([field().readOnly, document.activeElement, writes()]).toEqual([true, field(), ['PUT /api/servers/name']]);
+    answer.release({ status: 400, json: { error: 'raw text', code: 'SERVER_NAME_INVALID' } });
+    await settle();
+    expect([field().value, field().readOnly, save().disabled]).toEqual(['Desk', false, false]);
+    expect(statuses()).toContain('Enter a name');
+  });
+
+  it('nothing to fill in before the list is read', () => {
+    serversStore.set({ servers: [], loaded: false });
     render(<ServersSection />);
-    expect(intro()).toContain('not this list');
+    expect(screen.queryByRole('textbox', { name: 'Own name' })).toBeNull();
+  });
+
+  it('inside another cc\'s page it is this cc\'s own name, and the text names both: the bar is the other\'s', async () => {
+    const view = mount([]);
+    const intro = () => screen.getByText(/one of your other ccs/).textContent;
+    expect(intro()).toContain(`opened from ${OWN}`);
+    expect(intro()).not.toContain('not this list');
+    view.unmount();
+    const host = frameAs('?view=server');
+    const stop = startServerPage();
+    host.deliver({ cc: 1, type: 'serverView', shown: true, name: 'Lab', portal: 'Desk', menu: false, bar: null });
+    render(<ServersSection />);
+    expect(intro()).toMatch(new RegExp(`servers of Desk, not this list. Open ${OWN} `));
+    expect(field().value).toBe(OWN);
+    write('Attic');
+    await press('Save');
+    expect(writes()).toEqual(['PUT /api/servers/name']);
+    act(() => stop());
+    unframe();
   });
 });

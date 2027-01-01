@@ -34,8 +34,8 @@ Older setups: `make DOCKER_COMPOSE=docker-compose up` (or an exported `DOCKER_CO
 | Variable | Default | Meaning |
 |---|---|---|
 | `CC_PROJECTS_DIR` | *(required)* | Absolute host projects root. Must exist, be outside the cc repo, and be writable by `CC_UID`/`CC_GID`. |
-| `COMPOSE_PROJECT_NAME` | `code-conductor` | Read by compose itself (not a `CC_` var). Sets the container/volume/network prefix, e.g. `mybox` → `mybox-conductor-1`. Changing it after containers/volumes exist orphans the old-named ones. |
-| `CC_HOSTNAME` | *(empty — docker's default)* | The container's own hostname (compose `hostname:`). Empty/unset leaves docker's default unchanged — compose drops the key entirely rather than setting an empty one. |
+| `COMPOSE_PROJECT_NAME` | `code-conductor` | Read by compose itself (not a `CC_` var). Sets the container/volume/network prefix, e.g. `mybox` → `mybox-conductor-1`. Changing it after containers/volumes exist orphans the old-named ones. Without `CC_HOSTNAME` it is also the name cc starts with in Settings → Servers. |
+| `CC_HOSTNAME` | *(empty — docker's default)* | The container's own hostname (compose `hostname:`). Empty/unset leaves docker's default unchanged — compose drops the key entirely rather than setting an empty one. When set, it is also the name cc starts with in Settings → Servers (`CC_DEFAULT_NAME`). |
 | `CC_PORT` | `8787` | Host port (container side is fixed 8787). |
 | `CC_BIND` | `127.0.0.1` | Host IP the port publishes on. Loopback by default on purpose — widen deliberately. |
 | `CC_USER` | `node` | The **account** the container runs as (compose `user:`). A name, so docker resolves it through the image's passwd/group files at container creation and loads the account's supplementary groups — an all-digit value is refused at build. Changing it needs a **rebuild**: `docker compose start` against the old image fails with a raw `unable to find user`; `make up` always rebuilds. |

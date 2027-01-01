@@ -10,6 +10,8 @@ import { SERVER_TIMING } from '../src/servers/timing.ts';
 import { listServers, removeServer, _resetServersCacheForTest } from '../src/servers/store.ts';
 import { startFakeOtherCc, instanceRow } from './fakeOtherCc.mjs';
 
+process.env.CC_DEFAULT_NAME = 'Workbench';
+
 let portal, fake;
 before(async () => {
   _resetServersCacheForTest();
@@ -54,7 +56,7 @@ async function connect() {
 }
 
 test('POST adds (201), GET lists with status, PATCH edits, PUT order reorders, DELETE removes', async () => {
-  assert.deepEqual((await call('GET', '')).body, { servers: [] });
+  assert.deepEqual((await call('GET', '')).body, { name: 'Workbench', servers: [] });
   fake.instances = [instanceRow({ awaitingUser: 'question' })];
   const added = await call('POST', '', input());
   assert.equal(added.status, 201);
@@ -70,6 +72,22 @@ test('POST adds (201), GET lists with status, PATCH edits, PUT order reorders, D
   assert.deepEqual(order.body.servers.map(s => s.id), [other.id, id]);
   assert.deepEqual(await call('DELETE', `/${other.id}`), { status: 200, body: { ok: true } });
   assert.deepEqual((await call('GET', '')).body.servers.map(s => s.id), [id]);
+});
+
+test('PUT name gives this cc a name, answers the one in effect, and sends every client one hint per change', async () => {
+  const client = await connect();
+  try {
+    assert.deepEqual(await call('PUT', '/name', { name: ' Desk ' }), { status: 200, body: { name: 'Desk' } });
+    assert.equal((await call('GET', '')).body.name, 'Desk');
+    assert.equal(await client.hints(), 1);
+    for (const body of [{}, { name: 7 }, { name: 'x'.repeat(41) }]) {
+      const r = await call('PUT', '/name', body);
+      assert.deepEqual([r.status, r.body.code], [400, 'SERVER_NAME_INVALID'], JSON.stringify(body));
+    }
+    assert.equal(await client.hints(), 1);
+    assert.deepEqual(await call('PUT', '/name', { name: '' }), { status: 200, body: { name: 'Workbench' } }, 'emptied, it is the default again');
+    assert.equal(await client.hints(), 2);
+  } finally { client.close(); }
 });
 
 test('each refusal reaches the body with its status and code', async () => {

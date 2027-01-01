@@ -1,5 +1,5 @@
 import { test } from './harness/fixtures.ts';
-import { backFlow, focusedPortalFlow, focusedServerFlow, keepsEverythingFlow, placementFlow, reloadFlow, totalFlow } from './server-bar.shared.ts';
+import { backFlow, focusedPortalFlow, focusedServerFlow, keepsEverythingFlow, longNameFlow, placementFlow, reloadFlow, totalFlow } from './server-bar.shared.ts';
 
 // Its own cc: every test adds servers to it and takes them off again.
 test.use({ ccOptions: { server: 'server-bar' } });
@@ -11,3 +11,4 @@ test('reload: the server and its session, or its Settings, come back, and so doe
 test('waiting: what waits in this cc is counted on its icon, or on the phone\'s menu button', totalFlow);
 test('a server that holds one session: it shows that session at its place, and the user can switch away and come back, on a phone too', focusedServerFlow);
 test('a cc that turns out to hold one session itself drops the server it was showing, its bar and its menu, and opens none again', focusedPortalFlow);
+test('a name of the full length without a space: the house\'s tooltip, opened with the keyboard, shows it whole inside the window', longNameFlow);

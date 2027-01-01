@@ -17,7 +17,7 @@ const SERVERS = [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok'
 /** A bar as a message carries it, and as the page holds it. */
 const BAR = { selected: A, canManage: true, mainWaiting: 1, servers: SERVERS };
 const HELD_BAR = { selected: A, canManage: true, portalWaiting: 1, servers: SERVERS };
-const VIEW = { cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar: null };
+const VIEW = { cc: 1, type: 'serverView', shown: true, name: 'Lab', portal: 'Desk', menu: false, bar: null };
 let host: HostStub;
 let stop = () => {};
 let push: ReturnType<typeof vi.spyOn>;
@@ -132,6 +132,15 @@ describe('what the host says', () => {
     host.deliver(VIEW);
     expect(serverPageStore.get().bar).toBeNull();
   });
+});
+
+it('the host\'s name: held also where the host draws the bar itself, and forgotten when the page stops', () => {
+  host.deliver(VIEW);
+  expect(serverPageStore.get().portal).toBe('Desk');
+  host.deliver({ ...VIEW, portal: 'Attic' });
+  expect(serverPageStore.get().portal).toBe('Attic');
+  stop(); stop = () => {};
+  expect(serverPageStore.get()).toEqual({ bar: null, portal: null });
 });
 
 it('a cc that names its focus only after the page said it listens is still that server: both sides\' messages work', () => {

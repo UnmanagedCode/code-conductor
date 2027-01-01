@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
 import { bootCc, type Cc } from './harness/boot.ts';
+import { OWN_NAME } from './harness/env.ts';
 import { addServer, api, listServers, spawnSession } from './harness/api.ts';
 import { FRONT_LOGIN, startServerFront } from './harness/serverFront.ts';
 import { bar, composer, frameEl, openBar, serverUi } from './server-bar.shared.ts';
@@ -40,16 +41,16 @@ test('add, edit, reorder and remove show at once in a second browser, and the la
       await add('Lab', other.url);
       await expect(bar(second)).toBeVisible();
       await add('Pi', front.url);
-      await expect.poll(seen).toEqual(['Main', 'Lab', 'Pi', 'Manage servers']);
+      await expect.poll(seen).toEqual([OWN_NAME, 'Lab', 'Pi', 'Manage servers']);
 
       await page.getByRole('button', { name: 'Move Pi up' }).click();
-      await expect.poll(seen).toEqual(['Main', 'Pi', 'Lab', 'Manage servers']);
+      await expect.poll(seen).toEqual([OWN_NAME, 'Pi', 'Lab', 'Manage servers']);
       await page.getByRole('button', { name: 'Edit Lab' }).click();
       const edit = page.getByRole('form', { name: 'Edit server' });
       await expect(edit, 'the form came into view').toBeInViewport();
       await edit.getByLabel('Name').fill('Workshop');
       await edit.getByRole('button', { name: 'Test and save' }).click();
-      await expect.poll(seen).toEqual(['Main', 'Pi', 'Workshop', 'Manage servers']);
+      await expect.poll(seen).toEqual([OWN_NAME, 'Pi', 'Workshop', 'Manage servers']);
       expect(await icons(page)).toEqual(['Pi', 'Workshop']);
       await closeBar(page);
 
@@ -61,6 +62,34 @@ test('add, edit, reorder and remove show at once in a second browser, and the la
       await expect(bar(second)).toHaveCount(0);
       await expect(bar(page)).toHaveCount(0);
     } finally { await context.close(); await front.close(); }
+  });
+});
+
+test('this cc\'s own name, saved in one browser, is on the house icon of another without a reload; emptied, the one it started with is back', async ({ page, cc, browser }) => {
+  await withOther(cc, async (other) => {
+    const context = await browser.newContext({ baseURL: cc.url, viewport: { width: 1280, height: 800 } });
+    try {
+      await addServer(cc, other, { name: 'Lab' });
+      const second = await context.newPage();
+      await second.goto('/');
+      const house = bar(second).getByRole('button').first();
+      await expect(house).toHaveAccessibleName(OWN_NAME);
+      await second.locator('html').evaluate(() => { (window as any).__mark = true; });
+      await page.goto('/#settings/servers');
+      const form = page.getByRole('form', { name: 'Own name' });
+      const field = form.getByRole('textbox');
+      await expect(field).toHaveValue(OWN_NAME);
+      for (const [typed, name] of [['Desk', 'Desk'], ['', OWN_NAME]] as const) {
+        await field.fill(typed);
+        await form.getByRole('button', { name: 'Save' }).click();
+        await expect(house).toHaveAccessibleName(name);
+        await expect(field).toHaveValue(name);
+      }
+      expect(await second.locator('html').evaluate(() => (window as any).__mark), 'the page never reloaded').toBe(true);
+    } finally {
+      await api(cc, 'PUT', '/api/servers/name', { name: '' });
+      await context.close();
+    }
   });
 });
 
