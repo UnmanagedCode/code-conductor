@@ -4,7 +4,7 @@
 
 One cc (**Main**) can show the user's other ccs (**servers**) in its own page, so one address, one tab or one installed app reaches them all. Only Main has to reach a server; the browser does not.
 
-A **server** is a whole cc with its own projects and sessions. A **System** is where a project's files and commands live ([settings.md](settings.md#settings-page-and-app-controls) → Systems).
+A **server** is a whole cc with its own projects and sessions. A **system** is a machine or container where a project's files, git repo and commands live ([settings.md](settings.md#settings-page-and-app-controls) → Systems).
 
 Without a server on the list nothing of this shows: no bar, no name in notifications, no counts on the menu button.
 

@@ -226,7 +226,7 @@ export function ServersSection() {
   return (
     <div className="space-y-6">
       <SectionIntro title="Servers">
-        <strong>Servers</strong> are other ccs that you can open from this one; only this cc needs to reach them, not your browser. A <strong>System</strong> is where a project's files and commands live.
+        A server is another cc that you can open from this one; only this cc needs to reach it, not your browser. A system is a machine or container where a project's files, git repo and commands live.
         {framed && ' The bar shows Main\'s servers, not this list. Open this cc directly to use its own.'}
       </SectionIntro>
       <Status text={error} tone="error" />
