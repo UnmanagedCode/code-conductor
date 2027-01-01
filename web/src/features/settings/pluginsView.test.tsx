@@ -10,7 +10,7 @@ vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () =>
 vi.mock('@shared/capabilities', () => ({ loadCapabilities: vi.fn(), capabilities: vi.fn(() => null) }));
 
 import { loadCapabilities } from '@shared/capabilities';
-import { pluginsStore } from './PluginsSection';
+import { pluginsStore } from './pluginsStore';
 import type { LibraryEntry, PluginRow } from './pluginLogic';
 
 type Stream = ReturnType<typeof ndjsonStream>;

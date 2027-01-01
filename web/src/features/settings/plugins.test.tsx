@@ -11,7 +11,7 @@ vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () =>
 vi.mock('@shared/capabilities', () => ({ loadCapabilities: vi.fn(), capabilities: vi.fn(() => null) }));
 
 import { loadCapabilities } from '@shared/capabilities';
-import { loadPlugins, pluginsStore } from './PluginsSection'; // step 2
+import { loadPlugins, pluginsStore } from './pluginsStore';
 import type { LibraryEntry, PluginRow } from './pluginLogic';
 import { pluginsChangeStore, pluginsChangedSignal } from './pluginsSignal';
 import { leaveAndReenter, openAt, servePlugins, showTab, switchTo, wrap } from './test/pluginsHarness';
@@ -45,7 +45,7 @@ let projects: Project[];
 let calls: Call[];
 let streams: Stream[];
 let helds: Held[];
-const PLUGINS0 = pluginsStore.get(); // step 2
+const PLUGINS0 = pluginsStore.get();
 
 /** A streamed install/update answer the test feeds; recorded in `streams` in POST order. */
 function newStream(): Response {
@@ -119,7 +119,7 @@ beforeEach(() => {
   skipped = [];
   projects = [];
   helds = [];
-  pluginsStore.set(PLUGINS0); // step 2
+  pluginsStore.set(PLUGINS0);
   pluginsStore.set({ view: { ...PLUGINS0.view, showInstalled: true } });
   vi.mocked(loadCapabilities).mockReset().mockResolvedValue({ remoteSystems: false, voice: false });
   serve();

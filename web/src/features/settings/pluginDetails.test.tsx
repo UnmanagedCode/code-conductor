@@ -11,7 +11,7 @@ vi.mock('@/app/models', () => ({ applyModels: vi.fn() }));
 vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () => {}) }));
 
 import { setTheme } from '@/app/theme';
-import { pluginsStore } from './PluginsSection';
+import { pluginsStore } from './pluginsStore';
 import type { InfoPage, LibraryEntry, PluginRow } from './pluginLogic';
 import { servePlugins, showTab, wrap } from './test/pluginsHarness';
 
