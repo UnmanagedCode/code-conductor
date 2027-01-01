@@ -1,19 +1,18 @@
 // The Apps menu's sections, DOM-free: Pinned, Recent, then one group per category
 // (case-folded), then Other. Each app is in exactly one section; the filter narrows
 // every section and drops the empty ones.
+import { compareNames, groupByCategory, OTHER_KEY } from './categoryGroups';
 import { appLabel, type PluginRow } from './plugins';
 
-/** The group of apps with no category; a declared category that folds to it joins it. */
-export const OTHER_CATEGORY = 'Other';
+export { OTHER_CATEGORY } from './categoryGroups';
+
 /** How many recently opened apps the Recent section lists. */
 export const RECENT_APPS_SHOWN = 3;
 
 export type AppMenuSection = { key: string; label: string | null; kind: 'pinned' | 'recent' | 'group'; apps: PluginRow[] };
 export type AppMenu = { sections: AppMenuSection[]; noMatch: boolean };
 
-const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
-const byLabel = (a: PluginRow, b: PluginRow) => collator.compare(appLabel(a), appLabel(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-const OTHER_KEY = OTHER_CATEGORY.toLowerCase();
+const byLabel = (a: PluginRow, b: PluginRow) => compareNames(appLabel(a), appLabel(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function buildAppMenu({ apps, pins, recents, query }: { apps: PluginRow[]; pins: string[]; recents: string[]; query: string }): AppMenu {
   const byId = new Map(apps.map((p) => [p.id, p]));
@@ -27,21 +26,12 @@ export function buildAppMenu({ apps, pins, recents, query }: { apps: PluginRow[]
   recentApps.length = Math.min(recentApps.length, RECENT_APPS_SHOWN);
   const shown = new Set([...pinnedApps, ...recentApps]);
 
-  const groups = new Map<string, { label: string; apps: PluginRow[] }>();
-  for (const p of apps.filter((a) => !shown.has(a)).sort(byLabel)) {
-    const key = (p.category ?? '').toLowerCase() || OTHER_KEY;
-    const g = groups.get(key) ?? { label: key === OTHER_KEY ? OTHER_CATEGORY : p.category!, apps: [] };
-    g.apps.push(p);
-    groups.set(key, g);
-  }
-  const other = groups.get(OTHER_KEY);
-  groups.delete(OTHER_KEY);
-
   const sections: AppMenuSection[] = [];
   if (pinnedApps.length) sections.push({ key: 'pinned', label: 'Pinned', kind: 'pinned', apps: pinnedApps });
   if (recentApps.length) sections.push({ key: 'recent', label: 'Recent', kind: 'recent', apps: recentApps });
-  for (const [key, g] of [...groups].sort((a, b) => collator.compare(a[1].label, b[1].label))) sections.push({ key: `group:${key}`, label: g.label, kind: 'group', apps: g.apps });
-  if (other) sections.push({ key: `group:${OTHER_KEY}`, label: sections.length ? OTHER_CATEGORY : null, kind: 'group', apps: other.apps });
+  const groups = groupByCategory(apps.filter((a) => !shown.has(a)), { category: (p) => p.category, compare: byLabel });
+  // Other alone is every app, so it needs no name.
+  for (const g of groups) sections.push({ key: `group:${g.key}`, label: g.key === OTHER_KEY && !sections.length ? null : g.label, kind: 'group', apps: g.items });
 
   const q = query.trim().toLowerCase();
   if (!q) return { sections, noMatch: false };
