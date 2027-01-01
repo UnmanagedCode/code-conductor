@@ -65,7 +65,7 @@ export function BackendsSection() {
   return (
     <div className="space-y-6">
       <SectionIntro title="Backends">
-        A <strong>backend</strong> is a launch recipe: the command that replaces <code>claude</code>, with <code>{'{model}'}</code> standing in for the model id. An empty template runs <code>claude</code> directly. <strong>Claude</strong> and <strong>Ollama</strong> are built in and can't be changed or removed. Add your own for any wrapper that ends by running the Claude CLI, then add models for it under <strong>Models → Custom models</strong>. A backend can also set <strong>env</strong> variables at spawn. Changes apply to the next spawn.
+        A backend tells cc how to start Claude Code with models from another provider, or through a wrapper of your own. <strong>Claude</strong> and <strong>Ollama</strong> are built in and can't be changed. After adding one, add its models under <strong>Models → Custom models</strong>. Changes apply when a session next starts or resumes.
       </SectionIntro>
       <Status text={error} tone="error" />
       {data && (
@@ -101,10 +101,10 @@ export function BackendsSection() {
         <form className="grid gap-3 @xl:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void save(); }} aria-label={editing ? 'Edit backend' : 'Add backend'}>
           <Field label="Id" htmlFor="sb-id"><Input id="sb-id" value={form.id} disabled={!!editing} onChange={(e) => setForm({ id: e.target.value })} placeholder="e.g. my-proxy" autoComplete="off" /></Field>
           <Field label="Label" htmlFor="sb-label"><Input id="sb-label" value={form.label} onChange={(e) => setForm({ label: e.target.value })} placeholder="e.g. My Proxy" autoComplete="off" /></Field>
-          <Field label="Template" htmlFor="sb-template" className="@xl:col-span-2">
+          <Field label="Template" htmlFor="sb-template" className="@xl:col-span-2" hint={<>The command to run, with <code>{'{model}'}</code> where the model id goes. It must end by running the Claude CLI.</>}>
             <Input id="sb-template" className="font-mono" value={form.template} onChange={(e) => setForm({ template: e.target.value })} placeholder="e.g. myproxy run claude --model {model} --" autoComplete="off" />
           </Field>
-          <Field label="Env (optional)" htmlFor="sb-env" hint="One KEY=VALUE per line." className="@xl:col-span-2">
+          <Field label="Environment variables (optional)" htmlFor="sb-env" hint="One KEY=VALUE per line. Values are stored and shown as plain text." className="@xl:col-span-2">
             <Textarea id="sb-env" className="font-mono" rows={3} value={form.env} onChange={(e) => setForm({ env: e.target.value })} />
           </Field>
           <div className="flex flex-wrap justify-end gap-2 @xl:col-span-2">

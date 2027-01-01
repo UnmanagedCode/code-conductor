@@ -190,12 +190,12 @@ describe('Settings edit drafts', () => {
     await screen.findByRole('button', { name: 'Edit My Proxy' });
     fireEvent.click(screen.getByRole('button', { name: 'Edit My Proxy' }));
     type('Template', 'draft {model}');
-    type('Env (optional)', 'K=v');
+    type('Environment variables (optional)', 'K=v');
     const expectDraft = () => {
       expect(input('Id').value).toBe('px');
       expect(input('Id').disabled).toBe(true);
       expect(input('Template').value).toBe('draft {model}');
-      expect(input('Env (optional)').value).toBe('K=v');
+      expect(input('Environment variables (optional)').value).toBe('K=v');
       expect(hasButton('Save')).toBe(true);
       expect(screen.getByText('Edit My Proxy', { selector: '[data-slot="card-title"]' })).toBeTruthy();
     };
@@ -225,14 +225,14 @@ describe('Settings edit drafts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit My Proxy' }));
     type('Label', 'Typed');
     type('Template', 'typed {model}');
-    type('Env (optional)', 'K=v');
+    type('Environment variables (optional)', 'K=v');
     expect(input('Label').value).toBe('Typed');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     const expectCleared = () => {
       expect(input('Label').value).toBe('');
       expect(input('Id').value).toBe('');
       expect(input('Template').value).toBe('');
-      expect(input('Env (optional)').value).toBe('');
+      expect(input('Environment variables (optional)').value).toBe('');
       expect(hasButton('Add backend')).toBe(true);
     };
     expectCleared();

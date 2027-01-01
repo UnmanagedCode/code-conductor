@@ -235,9 +235,9 @@ describe('Conventions → blocks', () => {
     await screen.findByTestId('conventions-workspace');
     const b = block('Workspace conventions');
     fireEvent.click(within(b).getByRole('button', { name: 'Add custom convention' }));
-    expect(['Slug', 'Name', 'Description', 'Body (Markdown)'].map((l) => field(b, l).value)).toEqual(['', '', '', '']);
-    expect(field(b, 'Slug').disabled).toBe(false);
-    type(b, 'Slug', '  new  ');
+    expect(['Id', 'Name', 'Description', 'Body (Markdown)'].map((l) => field(b, l).value)).toEqual(['', '', '', '']);
+    expect(field(b, 'Id').disabled).toBe(false);
+    type(b, 'Id', '  new  ');
     type(b, 'Name', ' New ');
     type(b, 'Description', ' D ');
     type(b, 'Body (Markdown)', '  raw\n');
@@ -245,7 +245,7 @@ describe('Conventions → blocks', () => {
     fireEvent.click(within(b).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()).toEqual([{ method: 'POST', url: '/api/settings/conventions/workspace', body: { slug: 'new', name: 'New', description: 'D', body: '  raw\n' } }]);
-    await waitFor(() => expect(within(b).queryByLabelText('Slug')).toBeNull());
+    await waitFor(() => expect(within(b).queryByLabelText('Id')).toBeNull());
     expect(within(b).getByRole('button', { name: 'Add custom convention' })).toBeTruthy();
     await waitFor(() => expect(gets('workspace')).toBe(loads + 1));
   });
@@ -258,8 +258,8 @@ describe('Conventions → blocks', () => {
     await screen.findByTestId('conventions-workspace');
     const b = block('Workspace conventions');
     fireEvent.click(within(b).getByRole('button', { name: 'Edit Mine' }));
-    expect(field(b, 'Slug').value).toBe('mine');
-    expect(field(b, 'Slug').disabled).toBe(true);
+    expect(field(b, 'Id').value).toBe('mine');
+    expect(field(b, 'Id').disabled).toBe(true);
     expect(field(b, 'Name').value).toBe('Mine');
     expect(field(b, 'Body (Markdown)').value).toBe('## Mine');
     const form = within(b).getByRole('form', { name: 'Edit workspace convention' });
@@ -312,15 +312,15 @@ describe('Conventions → skill part and scaffold', () => {
     renderSection();
     await screen.findByTestId('conventions-workspace');
     const wsB = await addForm('Workspace conventions');
-    expect(within(wsB).queryByLabelText(/^Scaffold/)).toBeNull();
-    type(wsB, 'Slug', 'w'); type(wsB, 'Name', 'W'); type(wsB, 'Description', 'd'); type(wsB, 'Body (Markdown)', 'b');
+    expect(within(wsB).queryByLabelText(/^One-time setup steps/)).toBeNull();
+    type(wsB, 'Id', 'w'); type(wsB, 'Name', 'W'); type(wsB, 'Description', 'd'); type(wsB, 'Body (Markdown)', 'b');
     fireEvent.click(within(wsB).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(Object.keys(writes()[0].body)).not.toContain('scaffold');
 
     const pjB = await addForm('Project conventions');
-    type(pjB, 'Slug', 'p'); type(pjB, 'Name', 'P'); type(pjB, 'Description', 'd'); type(pjB, 'Body (Markdown)', 'b');
-    type(pjB, 'Scaffold (one-time setup directive)', ' Set it up ');
+    type(pjB, 'Id', 'p'); type(pjB, 'Name', 'P'); type(pjB, 'Description', 'd'); type(pjB, 'Body (Markdown)', 'b');
+    type(pjB, 'One-time setup steps (optional)', ' Set it up ');
     fireEvent.click(within(pjB).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes()).toHaveLength(2));
     expect(writes()[1]).toEqual({ method: 'POST', url: '/api/settings/conventions/project', body: { slug: 'p', name: 'P', description: 'd', body: 'b', scaffold: 'Set it up' } });
@@ -334,7 +334,7 @@ describe('Conventions → skill part and scaffold', () => {
     const b = block('Project conventions');
     fireEvent.click(within(b).getByRole('button', { name: 'Edit P mine' }));
     expect(field(b, 'Body (Markdown)').value).toBe(SRC);
-    expect(field(b, 'Scaffold (one-time setup directive)').value).toBe('Do setup');
+    expect(field(b, 'One-time setup steps (optional)').value).toBe('Do setup');
     fireEvent.click(within(b).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0].body).toEqual({ name: 'P mine', description: 'p', body: SRC, scaffold: 'Do setup' });
@@ -347,7 +347,7 @@ describe('Conventions → skill part and scaffold', () => {
     await expand('Project conventions');
     const b = block('Project conventions');
     fireEvent.click(within(b).getByRole('button', { name: 'Edit P mine' }));
-    type(b, 'Scaffold (one-time setup directive)', '');
+    type(b, 'One-time setup steps (optional)', '');
     fireEvent.click(within(b).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0].body.scaffold).toBe('');
@@ -356,13 +356,13 @@ describe('Conventions → skill part and scaffold', () => {
   it('a body with a marker previews the inline part and the on-demand skill under its invocation name', async () => {
     renderSection();
     const b = await addForm('Conductor conventions');
-    expect(within(b).queryByText(/Stays in the system prompt/)).toBeNull();
-    type(b, 'Slug', 'my-rule');
+    expect(within(b).queryByText(/Always included/)).toBeNull();
+    type(b, 'Id', 'my-rule');
     type(b, 'Body (Markdown)', SRC);
-    const inline = within(b).getByRole('region', { name: 'Stays in the system prompt' });
+    const inline = within(b).getByRole('region', { name: 'Always included' });
     expect(inline.textContent).toContain('Inline.');
     expect(inline.textContent).not.toContain('SKILL-STEPS');
-    const skill = within(b).getByRole('region', { name: 'Skill cc-custom-conductor:my-rule — loads on demand' });
+    const skill = within(b).getByRole('region', { name: 'Skill cc-custom-conductor:my-rule, loaded when needed' });
     expect(skill.textContent).toContain('Use when X.');
     expect(skill.textContent).toContain('SKILL-STEPS');
   });
@@ -376,7 +376,7 @@ describe('Conventions → skill part and scaffold', () => {
     expect(within(b).queryByRole('region')).toBeNull();
   });
 
-  it('rows badge a skill part, a scaffold and a skill error from the payload flags', async () => {
+  it('rows badge a skill part, setup steps and a skill error from the payload flags', async () => {
     pj = {
       ...PJ,
       conventions: [
@@ -389,8 +389,8 @@ describe('Conventions → skill part and scaffold', () => {
     const list = await expand('Project conventions');
     const row = (slug: string) => list.querySelector(`[data-slug="${slug}"]`) as HTMLElement;
     expect(row('both').textContent).toContain('skill');
-    expect(row('both').textContent).toContain('scaffold');
-    expect(row('none').textContent).not.toMatch(/skill|scaffold/);
+    expect(row('both').textContent).toContain('setup steps');
+    expect(row('none').textContent).not.toMatch(/skill|setup steps/);
     const err = within(row('bad')).getByRole('status');
     expect(toneOf(err)).toBe('error');
     expect(err.textContent).toContain('empty description');
@@ -405,7 +405,7 @@ describe('Conventions → conductor pickers', () => {
     await expand('Conductor conventions');
     expect([...select('dpe-select').options].map((o) => [o.value, o.textContent])).toEqual([
       ['lenient', 'lenient'],
-      ['warn', 'Warn — off-graph calls are logged and proceed'],
+      ['warn', 'Warn: allow them, but log them'],
       ['paranoid', 'paranoid'],
     ]);
     expect(select('dpe-select').value).toBe('paranoid');
@@ -599,15 +599,15 @@ describe('Conventions → drafts', () => {
     await expand('Conductor conventions');
     fireEvent.click(within(block('Conductor conventions')).getByRole('button', { name: 'Add custom convention' }));
     const b = () => block('Conductor conventions');
-    type(b(), 'Slug', 'draft');
+    type(b(), 'Id', 'draft');
     type(b(), 'Name', 'Draft');
     type(b(), 'Description', 'D');
     type(b(), 'Body (Markdown)', 'B');
-    const expectDraft = () => expect(['Slug', 'Name', 'Description', 'Body (Markdown)'].map((l) => field(b(), l).value)).toEqual(['draft', 'Draft', 'D', 'B']);
+    const expectDraft = () => expect(['Id', 'Name', 'Description', 'Body (Markdown)'].map((l) => field(b(), l).value)).toEqual(['draft', 'Draft', 'D', 'B']);
 
     fireEvent.click(trigger('Conductor conventions'));
     expect(trigger('Conductor conventions').getAttribute('aria-expanded')).toBe('false');
-    expect(within(b()).queryByLabelText('Slug')).toBeNull();
+    expect(within(b()).queryByLabelText('Id')).toBeNull();
     await expand('Conductor conventions');
     expectDraft();
 
@@ -636,7 +636,7 @@ describe('Conventions → drafts', () => {
     type(wsB(), 'Name', 'Typed');
     await expand('Conductor conventions');
     fireEvent.click(within(cdB()).getByRole('button', { name: 'Add custom convention' }));
-    type(cdB(), 'Slug', 'keep');
+    type(cdB(), 'Id', 'keep');
     const away = async () => {
       await switchTo('archived');
       await switchTo('conventions');
@@ -645,23 +645,23 @@ describe('Conventions → drafts', () => {
     };
 
     await away();
-    expect(field(wsB(), 'Slug').value).toBe('mine');
-    expect(field(wsB(), 'Slug').disabled).toBe(true);
+    expect(field(wsB(), 'Id').value).toBe('mine');
+    expect(field(wsB(), 'Id').disabled).toBe(true);
     expect(field(wsB(), 'Name').value).toBe('Typed');
     expect(within(wsB()).getByRole('form', { name: 'Edit workspace convention' })).toBeTruthy();
-    expect(field(cdB(), 'Slug').value).toBe('keep');
+    expect(field(cdB(), 'Id').value).toBe('keep');
 
     fireEvent.click(within(wsB()).getByRole('button', { name: 'Cancel' }));
     await away();
-    expect(within(wsB()).queryByLabelText('Slug')).toBeNull();
+    expect(within(wsB()).queryByLabelText('Id')).toBeNull();
     expect(within(wsB()).getByRole('button', { name: 'Add custom convention' })).toBeTruthy();
-    expect(field(cdB(), 'Slug').value).toBe('keep');
+    expect(field(cdB(), 'Id').value).toBe('keep');
 
     type(cdB(), 'Name', 'K');
     fireEvent.click(within(cdB()).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(within(cdB()).queryByLabelText('Slug')).toBeNull());
+    await waitFor(() => expect(within(cdB()).queryByLabelText('Id')).toBeNull());
     await away();
-    expect(within(cdB()).queryByLabelText('Slug')).toBeNull();
+    expect(within(cdB()).queryByLabelText('Id')).toBeNull();
     expect(within(cdB()).getByRole('button', { name: 'Add custom convention' })).toBeTruthy();
     expect(writes()).toEqual([{ method: 'POST', url: '/api/settings/conventions/conductor', body: { slug: 'keep', name: 'K', description: '', body: '' } }]);
   });
@@ -673,7 +673,7 @@ describe('Conventions → drafts', () => {
     await screen.findByTestId('conventions-workspace');
     const b = () => block('Workspace conventions');
     fireEvent.click(within(b()).getByRole('button', { name: 'Add custom convention' }));
-    type(b(), 'Slug', 'dup');
+    type(b(), 'Id', 'dup');
     type(b(), 'Name', 'Dup');
     fireEvent.click(within(b()).getByRole('button', { name: 'Save' }));
     const formStatus = () => statusText(within(b()).getByRole('form', { name: 'Add workspace convention' }));
@@ -681,7 +681,7 @@ describe('Conventions → drafts', () => {
     await switchTo('archived');
     await switchTo('conventions');
     await expand('Workspace conventions');
-    expect(field(b(), 'Slug').value).toBe('dup');
+    expect(field(b(), 'Id').value).toBe('dup');
     expect(field(b(), 'Name').value).toBe('Dup');
     expect(formStatus()).toBe("convention 'dup' already exists");
   });
@@ -843,7 +843,7 @@ describe('Conventions → drafts', () => {
 
     const b = block('Workspace conventions');
     fireEvent.click(within(b).getByRole('button', { name: 'Add custom convention' }));
-    type(b, 'Slug', 'dup');
+    type(b, 'Id', 'dup');
     fireEvent.click(within(b).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(statusText(within(b).getByRole('form', { name: 'Add workspace convention' }))).toBe("convention 'dup' already exists"));
 

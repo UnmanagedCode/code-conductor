@@ -159,10 +159,10 @@ export function ClaudeLogin({ onLoginSuccess, pollMs = 1000 }: { onLoginSuccess?
   return (
     <SettingsCard
       title="Claude login"
-      description="Signed in means credentials are present; the CLI does not check them. New sessions use the new login; running sessions keep the previous one until they restart."
+      description={'New sessions use a new login right away; running sessions keep the old one until they restart. "Signed in" means a login is saved, not that it still works.'}
       action={
         <Button variant="outline" size="sm" onClick={() => void login()} disabled={active} data-testid="ca-login">
-          <LogInIcon /> {auth?.loggedIn ? 'Re-log in' : 'Log in'}
+          <LogInIcon /> {auth?.loggedIn ? 'Log in again' : 'Log in'}
         </Button>
       }
     >
@@ -173,7 +173,7 @@ export function ClaudeLogin({ onLoginSuccess, pollMs = 1000 }: { onLoginSuccess?
               <strong className="font-medium">{d.head}</strong>
               {d.details.length > 0 && <span className="text-muted-foreground"> · {d.details.join(' · ')}</span>}
             </div>
-            {d.apiKeyNote && <p className="text-xs text-muted-foreground">cc's environment sets this key and sessions use it; a login here won't change that.</p>}
+            {d.apiKeyNote && <p className="text-xs text-muted-foreground">cc was started with this API key, and sessions use it. Logging in here won't change that.</p>}
             {auth?.configDirectory && <p className="font-mono text-xs text-muted-foreground">Credentials: {auth.configDirectory}</p>}
           </>
         )}

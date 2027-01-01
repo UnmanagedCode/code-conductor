@@ -243,14 +243,14 @@ test('A tier switched off in Settings → Models leaves the New session dialog a
   await ui.cancelDialog(d);
 });
 
-test('Systems: rows show the provider command or a name-only note; Edit keeps the id and resends the command; a refused Remove names the project', async ({ page, ui }) => {
+test('Systems: rows show the provider command or a no-command note; Edit keeps the id and resends the command; a refused Remove names the project', async ({ page, ui }) => {
   const writes = await routeSystems(page, (w) => (w.method === 'PATCH'
     ? { json: { systems: [LOCAL, { ...PROD, label: 'Production' }, NAMED] } }
     : { status: 409, json: { error: "system 'prod-box' is still named by 1 project (shipping) — move or remove it first" } }));
   await ui.open(page);
   await ui.openSettingsSection(page, 'systems');
   await expect(ui.systemRow(page, 'prod-box')).toContainText('ssh prod cc-provider');
-  // The "name only" wording is pinned in vitest.
+  // The rest of the note is pinned in vitest.
   await expect(ui.systemRow(page, 'namedonly')).toContainText(/no provider command/i);
   await ui.editSystem(page, 'prod-box');
   const f = ui.systemForm(page);
@@ -469,7 +469,7 @@ async function routeLibrary(page: Page, entries: () => LibraryEntry[]): Promise<
   await page.route('**/api/plugins/library', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { entries: entries(), skipped: [] } }) : r.fallback()));
 }
 
-test('Plugins: an update whose post-update command failed relabels the entry up to date and warns that its backend still runs the old code, with the command output', async ({ page, ui, uniq }) => {
+test('Plugins: an update whose post-update command failed relabels the entry up to date and warns that the old version is still running, with the command output', async ({ page, ui, uniq }) => {
   const id = uniq('share');
   let updated = false;
   const updates: string[] = [];
@@ -489,9 +489,9 @@ test('Plugins: an update whose post-update command failed relabels the entry up 
   await ui.libraryShowInstalled(page, true);
   const entry = ui.libraryEntry(page, `Share ${id}`);
   await ui.libraryAction(entry, 'Update').click();
-  // The sentence is the contract here: it is the only text telling the user the backend still runs the old code.
+  // The sentence is the contract here: it is the only text telling the user the old version is still running.
   await expect(ui.libraryStatus(page)).toContainText(`Share ${id}`);
-  await expect(ui.libraryStatus(page)).toContainText('old code');
+  await expect(ui.libraryStatus(page)).toContainText('old version');
   await expect(ui.libraryInstalledAs(entry)).toHaveText(`installed as ${id} · up to date`);
   await expect(ui.libraryAction(entry, 'Update')).toHaveCount(0);
   await expect(ui.libraryTail(page)).toHaveText('npm ERR! boom');
@@ -726,7 +726,7 @@ test('Plugins: local-only capabilities: a plugin on this machine offers Start, o
   const conv = ui.pluginRow(page, 'Conv Plug');
   await expect(ui.pluginAction(here, 'Start')).toBeVisible();
   await expect(ui.pluginLocalOnly(here)).toHaveCount(0);
-  for (const part of ['prod-box', 'PLUGIN_BACKEND_LOCAL_ONLY', 'PLUGIN_DIR_LOCAL_ONLY']) await expect(ui.pluginLocalOnly(both)).toContainText(part);
+  for (const part of ['prod-box', 'its app and tools', 'its skills']) await expect(ui.pluginLocalOnly(both)).toContainText(part);
   await expect(ui.pluginAction(both, 'Disable')).toBeVisible();
   await expect(ui.pluginAction(both, 'Start')).toHaveCount(0);
   await expect(ui.pluginVersionSelect(both)).toHaveCount(0);

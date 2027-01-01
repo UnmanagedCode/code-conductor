@@ -95,7 +95,7 @@ describe('About', () => {
     const cases: [object, string[], boolean][] = [
       [{ version: '1.0', restart: CURRENT, canCheck: true }, ['v1.0', 'up to date'], false],
       [{ version: '1.0', restart: CURRENT, canCheck: true, diverged: true, ahead: 1, behind: 2, upstream: 'origin/main' }, ["1 ahead", '2 behind', 'origin/main'], false],
-      [{ version: '1.0', restart: CURRENT, canCheck: false }, ['v1.0', 'upstream'], false],
+      [{ version: '1.0', restart: CURRENT, canCheck: false }, ['v1.0', 'remote branch'], false],
       [available, ['v1.0', '3 commits', 'origin/main'], true],
     ];
     // Invariant: each update state's line carries its own facts (version, counts, upstream), and Update is offered only for an available fast-forward.
@@ -125,7 +125,7 @@ describe('About', () => {
     act(() => stream.push({ type: 'chunk', text: 'and one more\n' }));
     // Each chunk is appended to the log, never replacing it.
     await waitFor(() => expect(log()).toBe('Pulling 3 commits\nand one more\n'));
-    expect(line()).toBe('Updating conductor…');
+    expect(line()).toBe('Updating cc…');
     expect(buttons().map((b) => [b.textContent?.trim(), b.disabled])).toEqual([['Updating…', true]]);
     expect(performRestart).not.toHaveBeenCalled();
     act(() => { stream.push({ type: 'result', ok: true, result: {} }); stream.end(); });
@@ -233,7 +233,7 @@ describe('About', () => {
 
     render(<AboutSection />);
     await act(async () => {});
-    expect(line()).toBe('Updating conductor…');
+    expect(line()).toBe('Updating cc…');
     expect(log()).toContain('Pulling…');
     expect(buttons().map((b) => [b.textContent?.trim(), b.disabled])).toEqual([['Updating…', true]]);
     expect(calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/settings/self-update'))).toHaveLength(1);
@@ -360,7 +360,7 @@ describe('About: Update plugins', () => {
     view.unmount();
     render(<TooltipProvider><PluginsSection /></TooltipProvider>);
     showTab('library');
-    const libraryButton = await screen.findByTitle(/Update every installed library plugin/);
+    const libraryButton = await screen.findByTitle(/Update every installed plugin that has a newer version/);
     expect(libraryButton.textContent).toBe('Updating 1/2…');
     expect((libraryButton as HTMLButtonElement).disabled).toBe(true);
     library = upToDate();

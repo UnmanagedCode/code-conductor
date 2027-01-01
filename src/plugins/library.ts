@@ -73,7 +73,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-share',
     name: 'Code Share',
-    description: 'Peer-to-peer, read-only Git repo sharing: serve selected projects over LAN or a tunnel and pull-only sync from peers.',
+    description: 'Share chosen projects read-only with other people, over your local network or the internet, and pull theirs.',
     repo: 'https://github.com/UnmanagedCode/code-share',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -81,7 +81,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-playwright',
     name: 'Code Playwright',
-    description: 'Playwright + Chromium glue for visual UI debugging.',
+    description: 'Lets agents check a web app in a real browser, with screenshots.',
     repo: 'https://github.com/UnmanagedCode/code-playwright',
     postClone: 'bash install.sh',
     postPull: 'bash install.sh',
@@ -97,7 +97,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-wiki',
     name: 'Code Karpathy Wiki',
-    description: 'Durable-knowledge wiki conventions: a per-project .wiki/ plus the conductor\'s .conduct/wiki/.',
+    description: 'Gives each project and your conductors a wiki where agents record lasting knowledge, with a page to read them.',
     repo: 'https://github.com/UnmanagedCode/code-karpathy-wiki',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -106,7 +106,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-kanban',
     name: 'Code Kanban',
-    description: 'A persistent, file-backed private task board for the conductor and its workers.',
+    description: 'A private task board for your conductor. Workers can add cards and notes.',
     repo: 'https://github.com/UnmanagedCode/code-kanban',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -115,19 +115,19 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-dialectic',
     name: 'Code Dialectic',
-    description: 'Runs a structured dialectic (thesis → antithesis → synthesis) between two Dialectician workers to stress-test an idea or decision.',
+    description: 'Tests an idea or decision by having two agents argue for and against it, then combining the result.',
     repo: 'https://github.com/UnmanagedCode/code-dialectic',
   },
   {
     id: 'code-mutant',
     name: 'Code Mutant',
-    description: 'Mutation-proves test-coverage claims during review: a prover runs real mutants and reports survivors as blocking findings.',
+    description: 'Checks during review that your tests catch bugs: an agent breaks the code on purpose and reports what the tests miss.',
     repo: 'https://github.com/UnmanagedCode/code-mutant',
   },
   {
     id: 'code-system',
     name: 'Code System',
-    description: 'Reach remote dev targets — containers, SSH hosts — via docker/ssh System providers, nothing installed on the target.',
+    description: 'Work on projects in Docker containers or on SSH hosts, with nothing to install there.',
     repo: 'https://github.com/UnmanagedCode/code-system',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -144,7 +144,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-live',
     name: 'Code Live',
-    description: 'A voice console for code-conductor: talk to Gemini Live, which drives conductor sessions.',
+    description: 'Talk to your conductors by voice, through Google\'s Gemini Live.',
     repo: 'https://github.com/UnmanagedCode/code-live',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -153,7 +153,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-review',
     name: 'Code Review',
-    description: 'Review a checkout\'s diff hunk-by-hunk with agents: a review UI, REST/SSE API, MCP tools and a Claude Code skill.',
+    description: 'Review changes piece by piece together with agents, and discuss them in threads.',
     repo: 'https://github.com/UnmanagedCode/code-review',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -162,7 +162,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-git',
     name: 'Code Git',
-    description: 'A GitKraken-class git repository manager for cc projects, local and remote-System: every git command runs through cc\'s /api/exec.',
+    description: 'A full git client for your projects, on this machine or on other systems.',
     repo: 'https://github.com/UnmanagedCode/code-git',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -179,7 +179,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-browser',
     name: 'Code Browser',
-    description: 'A shared headless Chromium that agents drive with Playwright and a person watches and takes control of from a browser panel.',
+    description: 'A browser that agents drive while you watch, and that you can take control of.',
     repo: 'https://github.com/UnmanagedCode/code-browser',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -188,7 +188,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-artifact',
     name: 'Code Artifact',
-    description: 'Publishes versioned, immutable artifacts — documents, static sites, files and runnable apps — and gives the user a link to open them in cc.',
+    description: 'Lets agents publish documents, sites, files and small apps that you open from a link in cc. A published version never changes.',
     repo: 'https://github.com/UnmanagedCode/code-artifact',
     infoBranch: 'cc-info',
     postClone: 'npm install',
@@ -203,7 +203,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-skill',
     name: 'Code Skill',
-    description: 'Inventory, usage analytics and safe authoring of the Claude Code skills your cc sessions get: what each costs in the system prompt and which ones ever fire.',
+    description: 'See which skills your sessions get, what each one costs and which are really used, and write your own.',
     repo: 'https://github.com/UnmanagedCode/code-skill',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -211,13 +211,13 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-library',
     name: 'Code Library',
-    description: 'Save reusable run_code modules and run them from any later program with cc.code_library.run.',
+    description: 'Lets agents save the scripts they write, so later sessions can run them again.',
     repo: 'https://github.com/UnmanagedCode/code-library',
   },
   {
     id: 'code-hindsight',
     name: 'Code Hindsight',
-    description: 'Runs the Hindsight agent-memory server in Docker on the cc host and gives cc sessions memory: hooks recall from and retain into its banks.',
+    description: 'Gives your sessions a long-term memory, using the Hindsight server in Docker on the machine cc runs on.',
     repo: 'https://github.com/UnmanagedCode/code-hindsight',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -225,7 +225,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-inbox',
     name: 'Code Inbox',
-    description: 'Lets your conductors and agents exchange signed messages with other cc installs over a shared folder, the network or a hub, so every sender can be verified.',
+    description: 'Lets your conductors and agents exchange messages with other cc installs. Messages are signed, so you know who sent them.',
     repo: 'https://github.com/UnmanagedCode/code-inbox',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -233,7 +233,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-editor',
     name: 'Code Editor',
-    description: 'Browse, view, edit and search the files of any cc project or worktree from the cc UI, on desktop and on a phone — local and remote-System projects alike.',
+    description: 'Browse, search and edit the files of any project or worktree, on desktop or phone.',
     repo: 'https://github.com/UnmanagedCode/code-editor',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -241,13 +241,13 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-gns3',
     name: 'Code GNS3',
-    description: 'Virtual GNS3 labs that agents build and drive: machines, switches, links, golden-image recipes, and screen, keyboard and serial access to guests.',
+    description: 'Virtual network labs in GNS3 that agents build and use: machines, switches and the links between them.',
     repo: 'https://github.com/UnmanagedCode/code-gns3',
   },
   {
     id: 'code-protocol',
     name: 'Code Protocol',
-    description: 'Protocols of steps the conductor defines, and runs where workers submit proof for each step and the conductor reviews it, with a page to define protocols and follow runs.',
+    description: 'Define the steps a job must follow. Workers hand in proof for each step and the conductor reviews it.',
     repo: 'https://github.com/UnmanagedCode/code-protocol',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -261,13 +261,13 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-focus',
     name: 'Code Focus',
-    description: 'Human-owned focus cards (a title, a description and todos) with attached cc sessions, grouped like cc\'s sidebar.',
+    description: 'Cards for what you are working on, each with a description, to-dos and its sessions.',
     repo: 'https://github.com/UnmanagedCode/code-focus',
   },
   {
     id: 'code-atlas',
     name: 'Code Atlas',
-    description: 'Code-anchored architecture views (element catalogue, maps and flows, Mermaid sketches, HTML canvases) that agents author and keep in sync with the code.',
+    description: 'Maps and diagrams of your code that agents draw and keep up to date.',
     repo: 'https://github.com/UnmanagedCode/code-atlas',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -283,7 +283,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-surface',
     name: 'Code Surface',
-    description: 'Full-screen pages where you answer, comment and approve with a conductor session instead of in its chat; the useful ones are saved to a library for the next job.',
+    description: 'Full-screen pages where you answer, comment and approve, instead of in a conductor\'s chat. Useful ones are saved for the next job.',
     repo: 'https://github.com/UnmanagedCode/code-surface',
     postClone: 'npm install',
     postPull: 'npm install',

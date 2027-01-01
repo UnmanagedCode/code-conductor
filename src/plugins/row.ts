@@ -5,7 +5,7 @@ import { claudePluginPaths, type PluginManifest, type ManifestSource } from './m
 
 // The warning an enabled dynamic-tools plugin carries while cc holds no
 // reported set for it and no start is under way to learn one.
-export const TOOLS_PENDING_WARNING = 'mcp tools are reported by the backend and none have been received yet — start the backend to list them';
+export const TOOLS_PENDING_WARNING = 'Start this plugin once to load its tools';
 
 // The PluginRow view-model: the projection GET /api/plugins serializes verbatim
 // and web/src/features/settings/PluginsSection.tsx + the app switcher

@@ -34,8 +34,8 @@ import { httpError } from './httpError.ts';
 // Always-on core (conventions/conductor/core.md) — surfaced to the settings UI
 // as a non-toggleable row so users see what can't be turned off.
 export const CORE_META = {
-  name: 'Core (always on)',
-  description: 'Role, hard boundary, dispatch-and-wake, your own plan mode, MCP toolbelt, safety, talking to the user',
+  name: 'Core',
+  description: 'What a conductor does, what it leaves to workers, and how it works with you',
 };
 
 // Built-in convention metadata (order = order they appear in the composed doc).

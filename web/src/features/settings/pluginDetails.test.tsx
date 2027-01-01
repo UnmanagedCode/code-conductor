@@ -327,7 +327,7 @@ describe('Plugins → Details on the Installed tab', () => {
 
   it.each([
     ['a failed pull', { type: 'result', ok: false, error: 'git pull failed' }, /^Updating Paged failed: git pull failed$/],
-    ['a failed post-update command', { type: 'result', ok: true, result: { project: 'paged-project', postPull: { ran: true, ok: false, tail: 't' }, restarted: null } }, /^Updated Paged, but its post-update command failed/],
+    ['a failed post-update command', { type: 'result', ok: true, result: { project: 'paged-project', postPull: { ran: true, ok: false, tail: 't' }, restarted: null } }, /^Updated Paged, but its setup failed/],
   ])('an update reports on both tabs after the dialog is closed: %s', async (_name, result, outcome) => {
     library = [installed(PAGED, { updateAvailable: true })];
     await openInstalled();

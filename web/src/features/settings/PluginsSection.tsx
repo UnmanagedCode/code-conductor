@@ -13,7 +13,7 @@ import { ApiError } from '@shared/http';
 import { json, post, errText, streamAction, capLog } from './api';
 import { notifyPluginsChanged, type PluginsChange } from './pluginsSignal';
 import {
-  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hasSetup, hookWarning, isUsable, libraryLine, matchesLibraryQuery, metaBits, restartableRows, restartSkippedRows, rowEntry, setupEntry, setupFailed, setupLine, setupWarning, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
+  availableCount, backendLocalOnly, canRestart, contributions, exitSummary, hasSetup, hookWarning, isUsable, libraryLine, localOnlyParts, matchesLibraryQuery, metaBits, restartableRows, restartSkippedRows, rowEntry, setupEntry, setupFailed, setupLine, setupWarning, updatableEntries, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing,
   type LibraryEntry, type PluginRow, type PluginSetup, type SetupResult, type UpdateResult,
 } from './pluginLogic';
 import { PluginDetailsDialog } from './PluginDetails';
@@ -84,8 +84,8 @@ async function fetchRows(): Promise<{ rows: PluginRow[]; loaded: Line } | Failed
   try {
     const { rows, notices } = await json<{ rows: PluginRow[]; notices?: { file: string; reason: string; backup?: string }[] }>('/api/plugins');
     const loaded: Line = notices?.length
-      ? { error: true, text: notices.map((n) => `${n.file} was unreadable (${n.reason})${n.backup ? ` — moved aside to ${n.backup}; plugin enable/version state was reset` : ''}`).join(' · ') }
-      : { text: rows.length ? `${rows.length} plugin${rows.length === 1 ? '' : 's'}` : 'No plugins found. A plugin is a project with a conductor.plugin.json at its root.' };
+      ? { error: true, text: notices.map((n) => `${n.file} couldn't be read (${n.reason})${n.backup ? ` and was reset, so check which plugins are on and which version they run. The old file was kept as ${n.backup}` : ''}`).join(' · ') }
+      : { text: rows.length ? `${rows.length} plugin${rows.length === 1 ? '' : 's'}` : 'No plugins found. Install one from the Library tab.' };
     return { rows, loaded };
   } catch (e) {
     return { failed: `Failed to load plugins: ${errText(e)}` };
@@ -96,7 +96,7 @@ async function fetchLibrary(): Promise<{ library: LibraryEntry[]; libLoaded: Lin
   try {
     const { entries, skipped, notices } = await json<{ entries: LibraryEntry[]; skipped?: { dir: string; file: string | null; reason: string }[]; notices?: string[] }>('/api/plugins/library');
     const problems = [
-      ...(skipped?.length ? [`Skipped ${skipped.length} library drop-in(s): ${skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}`] : []),
+      ...(skipped?.length ? [`Skipped ${skipped.length} item(s) in your library folders: ${skipped.map((s) => (s.file === null ? `${s.dir} (${s.reason})` : `${s.dir}/${s.file} (${s.reason})`)).join(', ')}`] : []),
       ...(notices ?? []),
     ];
     const libLoaded: Line = problems.length
@@ -172,7 +172,7 @@ async function install(entry: LibraryEntry) {
     const result = await streamAction(`/api/plugins/library/${entry.id}/install`, appendLive(entry.id));
     await loadPlugins(true);
     notifyPluginsChanged(undefined);
-    const w = hookWarning(entry.name, 'Installed', 'post-install', result?.postClone);
+    const w = hookWarning(entry.name, 'Installed', result?.postClone);
     pluginsStore.set(w ? { libNote: { error: true, text: w.text }, libTail: w.tail ?? '' } : { libNote: { text: `Installed ${entry.name}; it is now under Installed` } });
   } catch (e) {
     const tail = e instanceof ApiError ? e.tail : undefined;
@@ -333,7 +333,7 @@ function BackendLog({ id }: { id: string }) {
   return (
     <div className="mt-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" aria-expanded={open} onClick={() => { const next = !open; setOpen(next); if (next) void load('current'); else seq.current++; }}>Backend log</Button>
+        <Button size="sm" variant="outline" aria-expanded={open} onClick={() => { const next = !open; setOpen(next); if (next) void load('current'); else seq.current++; }}>Log</Button>
         {open && <Button size="sm" variant="outline" onClick={() => void load('previous')}>Previous run</Button>}
       </div>
       {open && view && ('error' in view
@@ -370,7 +370,7 @@ function SetupNotice({ setup, entry, libraryLoaded, running, liveText, locked }:
             {running ? <><LoaderCircleIcon className="animate-spin" /> Running setup…</> : <><RotateCwIcon /> Run setup again</>}
           </Button>
         )
-        : libraryLoaded && <div className="text-xs text-muted-foreground">The Plugin Library has no setup command for this plugin any more, so it can't be run from here.</div>)}
+        : libraryLoaded && <div className="text-xs text-muted-foreground">The library no longer has a setup command for this plugin, so you can't run it here.</div>)}
     </div>
   );
 }
@@ -446,7 +446,7 @@ export function PluginsSection() {
   return (
     <div className="space-y-6">
       <SectionIntro title="Plugins">
-        Projects with a <code>conductor.plugin.json</code> run as embedded apps: a proxied backend under <code>/plugins/&lt;id&gt;/</code>, an entry in the sidebar's app switcher, and optionally MCP tools for sessions in the plugin's project. Plugins are trusted code with the same access as this UI.
+        Plugins add apps to the sidebar and tools, skills and conventions to your sessions. They have the same access as cc itself, so only install ones you trust.
       </SectionIntro>
       <Tabs value={view.tab} onValueChange={(t) => setView({ tab: t === 'library' ? 'library' : 'installed' })} data-plugins-tabs>
         <TabsList aria-label="Plugin lists" className="h-auto max-w-full flex-wrap justify-start">
@@ -461,11 +461,11 @@ export function PluginsSection() {
         action={
           <div className="flex flex-wrap justify-end gap-2">
             {(restartable > 0 || restartingAll !== null) && (
-              <Button variant="outline" size="sm" disabled={locked} onClick={() => void restartAll()} title="Restart every running plugin whose code moved past the commit it started at, one at a time">
+              <Button variant="outline" size="sm" disabled={locked} onClick={() => void restartAll()} title="Restart every running plugin that has newer code, one at a time">
                 {restartingAll ?? `Restart all (${restartable})`}
               </Button>
             )}
-            <Button variant="outline" size="sm" disabled={locked} onClick={() => void act('Rescanning', { id: null, action: 'rescan' }, () => post('/api/plugins/rescan'))} title="Re-scan every project for conductor.plugin.json manifests">{label(null, 'rescan', <RefreshCwIcon />, 'Rescan')}</Button>
+            <Button variant="outline" size="sm" disabled={locked} onClick={() => void act('Rescanning', { id: null, action: 'rescan' }, () => post('/api/plugins/rescan'))} title="Look for new or changed plugins in your projects">{label(null, 'rescan', <RefreshCwIcon />, 'Rescan')}</Button>
           </div>
         }
       >
@@ -496,7 +496,7 @@ export function PluginsSection() {
                 {!!row.conventions?.length && (
                   <ul className="mt-2 space-y-0.5 text-xs">
                     {row.conventions.map((c) => (
-                      <li key={c.name} className="break-words"><span className="font-medium">{c.hasScaffold ? `${c.name} · scaffolds` : c.name}</span> <span className="text-muted-foreground">{c.description}</span></li>
+                      <li key={c.name} className="break-words"><span className="font-medium">{c.hasScaffold ? `${c.name} · setup steps` : c.name}</span> <span className="text-muted-foreground">{c.description}</span></li>
                     ))}
                   </ul>
                 )}
@@ -533,7 +533,7 @@ export function PluginsSection() {
                             <NativeSelect
                               size="sm"
                               aria-label={`Active version of ${row.name}`}
-                              title="Active version: which checkout the plugin runs from"
+                              title="Run the plugin from main or from one of its worktrees"
                               disabled={locked}
                               value={row.activeVersion?.type === 'worktree' && (worktrees[row.project] || []).includes(row.activeVersion.name) ? `worktree:${row.activeVersion.name}` : 'main'}
                               onChange={(e) => {
@@ -548,7 +548,7 @@ export function PluginsSection() {
                             {isActing(row.id, 'version') && (
                               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><LoaderCircleIcon className="size-3.5 animate-spin" /> {PENDING_LABEL.version}</span>
                             )}
-                            <Label className="text-xs font-normal text-muted-foreground" title="Start this plugin's backend when code-conductor starts, unless it is already running">
+                            <Label className="text-xs font-normal text-muted-foreground" title="Start this plugin when cc starts">
                               <Switch
                                 checked={row.autoStart === true}
                                 disabled={locked}
@@ -569,8 +569,8 @@ export function PluginsSection() {
                   </div>
                 )}
                 {row.enabled && localOnly.length > 0 && (
-                  <div className="mt-2 text-xs text-warning" title="These plugin capabilities run only on the machine code-conductor runs on" data-local-only>
-                    on system '{row.system}': {localOnly.join(', ')}
+                  <div className="mt-2 text-xs text-warning" title="These parts only work on the machine cc runs on" data-local-only>
+                    This plugin's project is on {row.system}, so these don't work: {localOnlyParts(localOnly).join(', ')}
                   </div>
                 )}
               </div>
@@ -588,9 +588,9 @@ export function PluginsSection() {
         <TabsContent value="library">
       <SettingsCard
         title="Plugin Library"
-        description="Plugins you can clone into your projects root. Once installed, a plugin appears under Installed (rescan if needed); enable it there."
+        description="Plugins you can install. A plugin is enabled as soon as it is installed."
         action={
-          <Button variant="outline" size="sm" disabled={!updatable || locked} onClick={runUpdateAll} title="Update every installed library plugin that is behind its origin, one at a time">
+          <Button variant="outline" size="sm" disabled={!updatable || locked} onClick={runUpdateAll} title="Update every installed plugin that has a newer version, one at a time">
             {updatingAll ?? (updatable ? `Update all (${updatable})` : 'Update all')}
           </Button>
         }

@@ -147,7 +147,7 @@ describe('Plugins → hook warnings', () => {
     await waitFor(() => {
       expect(entryButtons('code-share')).toEqual(['Update']);
       expect(installedAs('code-share')).toBe('installed as code-share');
-      expect(libLine()).toMatch(/Code Share.*post-install/);
+      expect(libLine()).toMatch(/Code Share.*setup failed/);
       expect(libTone()).toBe('error');
       expect(tail()).toBe('npm ERR! boom');
     });
@@ -169,8 +169,8 @@ describe('Plugins → hook warnings', () => {
     expect(tail()).toBe('');
   });
 
-  // A failed post-update command with no restart outcome warns about the command alone, with its output, and never claims the backend kept old code.
-  it('an update whose post-update command failed still updates, and warns with the command output without claiming the backend kept old code', async () => {
+  // A failed post-update command with no restart outcome warns about the command alone, with its output, and never claims the old version is still running.
+  it('an update whose post-update command failed still updates, and warns with the command output without claiming the old version is still running', async () => {
     library = [INSTALLED];
     wrap();
     showTab('library');
@@ -180,13 +180,13 @@ describe('Plugins → hook warnings', () => {
     library = [UP_TO_DATE];
     await finish(s, ok({ project: 'code-share', postPull: { ran: true, ok: false, code: 1, tail: 'npm ERR! boom again' }, restarted: null }));
     await waitFor(() => {
-      expect(libLine()).toMatch(/Code Share.*post-update/);
+      expect(libLine()).toMatch(/Code Share.*setup failed/);
       expect(libTone()).toBe('error');
       expect(tail()).toBe('npm ERR! boom again');
       expect(installedAs('code-share')).toBe('installed as code-share · up to date');
     });
-    // Invariant: a failed command with no restart outcome never claims the backend kept old code. Positive control: the same line was just proven to be the non-empty post-update warning.
-    expect(libLine()).not.toMatch(/old code/);
+    // Invariant: a failed command with no restart outcome never claims the old version is still running. Positive control: the same line was just proven to be the non-empty setup warning.
+    expect(libLine()).not.toMatch(/old version/);
   });
 
   // A failed backend restart after a passing hook warns with the restart error and shows no command output.
@@ -218,15 +218,15 @@ describe('Plugins → hook warnings', () => {
     library = [UP_TO_DATE];
     await finish(s, ok({ project: 'code-share', postPull: { ran: true, ok: false, code: 1, tail: 'npm ERR! boom' }, restarted: { ids: [], ok: false, error: 'restart boom' } }));
     await waitFor(() => {
-      expect(libLine()).toMatch(/Code Share.*post-update/);
+      expect(libLine()).toMatch(/Code Share.*setup failed/);
       expect(tail()).toBe('npm ERR! boom');
     });
-    // Invariant: the command failure is reported, not the restart's. Positive control: the same line was just proven to be the non-empty post-update warning.
+    // Invariant: the command failure is reported, not the restart's. Positive control: the same line was just proven to be the non-empty setup warning.
     expect(libLine()).not.toContain('restart boom');
   });
 
-  // A restart the server skipped (its wire value a string) says the backend still runs the old code, with the command output.
-  it('an update whose restart was skipped after a failed post-update command says the backend still runs the old code, with the command output', async () => {
+  // A restart the server skipped (its wire value a string) says the old version still runs, with the command output.
+  it('an update whose restart was skipped after a failed post-update command says the old version still runs, with the command output', async () => {
     library = [INSTALLED];
     wrap();
     showTab('library');
@@ -236,8 +236,8 @@ describe('Plugins → hook warnings', () => {
     library = [UP_TO_DATE];
     await finish(s, ok({ project: 'code-share', postPull: { ran: true, ok: false, code: 1, tail: 'npm ERR! boom' }, restarted: { skipped: 'postPull-failed' } }));
     await waitFor(() => {
-      // The sentence is the contract here: it is the only text telling the user the backend still runs the old code.
-      expect(libLine()).toBe('Updated Code Share, but its post-update command failed — its backend was left running the old code (run it again under Installed)');
+      // The sentence is the contract here: it is the only text telling the user the old version is still running.
+      expect(libLine()).toBe('Updated Code Share, but its setup failed, so it is still running the old version (run setup again under Installed)');
       expect(libTone()).toBe('error');
       expect(tail()).toBe('npm ERR! boom');
     });
@@ -546,7 +546,7 @@ describe('Plugins → state across remounts', () => {
     library = [INSTALLED];
     await finish(s, ok({ id: 'code-share', name: 'code-share', postClone: { ran: true, ok: false, code: 1, tail: 'npm ERR! boom' } }));
     await waitFor(() => expect(entryButtons('code-share')).toEqual(['Update']));
-    expect(libLine()).toMatch(/Code Share.*post-install/);
+    expect(libLine()).toMatch(/Code Share.*setup failed/);
     expect(libTone()).toBe('error');
     expect(tail()).toBe('npm ERR! boom');
   });
@@ -781,7 +781,7 @@ describe('Plugins → reloads', () => {
     fireEvent.click(entryButton('behind', 'Update'));
     libraryDown = true;
     await finish(await streamAt(0), ok({ project: 'behind', postPull: null, restarted: { ok: false, error: 'port taken' } }));
-    const result = 'Updated Behind, but restarting its backend failed: port taken';
+    const result = 'Updated Behind, but restarting it failed: port taken';
     await waitFor(() => expect(statuses('library-list')).toEqual([result, LIBRARY_DOWN]));
     showTab('installed');
     expect(statuses('plugin-list')).toEqual([result, LIBRARY_DOWN]);
@@ -825,10 +825,10 @@ const CONV: PluginRow = { id: 'conv', name: 'Conv', project: 'conv', state: 'sto
 const OFF_THERE: PluginRow = { ...OFF, id: 'off-there', name: 'Off There', project: 'off-there', system: 'prod-box', localOnly: ['PLUGIN_BACKEND_LOCAL_ONLY'] };
 
 /** Update all, whatever its label: `Update all`, `Update all (N)` or `Updating i/n…`. */
-const updateAllButton = () => screen.getByTitle('Update every installed library plugin that is behind its origin, one at a time') as HTMLButtonElement;
+const updateAllButton = () => screen.getByTitle('Update every installed plugin that has a newer version, one at a time') as HTMLButtonElement;
 const plugin = (id: string) => document.querySelector(`[data-plugin="${id}"]`) as HTMLElement;
 // The row's ACTION buttons: the backend-log viewer's own toggles are not lifecycle controls.
-const pluginButtons = (id: string) => within(plugin(id)).queryAllByRole('button').map((b) => (b.textContent ?? '').trim()).filter((t) => t !== 'Backend log' && t !== 'Previous run');
+const pluginButtons = (id: string) => within(plugin(id)).queryAllByRole('button').map((b) => (b.textContent ?? '').trim()).filter((t) => t !== 'Log' && t !== 'Previous run');
 const localOnlyNote = (id: string) => plugin(id).querySelector('[data-local-only]') as HTMLElement | null;
 /** The index of the first recorded POST to `url`; -1 if none. */
 const postIndex = (url: string) => calls.findIndex((c) => c.method === 'POST' && c.url === url);
@@ -917,7 +917,7 @@ describe('Plugins → Update all', () => {
     await finish(s1, ok({ id: 'behind', name: 'behind', project: 'behind', postPull: { ran: true, ok: false, code: 1, tail: 'npm ERR! behind' }, restarted: null }));
     await waitFor(() => expect(libLine()).toMatch(/Updated 1 of 2/));
     // Invariant: the failure is named with its cause beside the other entry's warning, and each output sits under its own entry's name.
-    for (const part of ['Code Share', 'git pull failed', 'Behind', 'post-update']) expect(libLine()).toContain(part);
+    for (const part of ['Code Share', 'git pull failed', 'Behind', 'setup failed']) expect(libLine()).toContain(part);
     expect(libTone()).toBe('error');
     expect(tail()).toMatch(/Code Share[\s\S]*fatal: diverged[\s\S]*Behind[\s\S]*npm ERR! behind/);
     expect(updateAllButton().textContent).toMatch(/\(1\)/);
@@ -956,7 +956,7 @@ describe('Plugins → Update all', () => {
     await finish(s1, ok({ id: 'behind', name: 'behind', project: 'behind', postPull: { ran: true, ok: true, code: 0, tail: 'added 3 packages' }, restarted: { ids: ['behind-a'], ok: false, error: 'boom' } }));
     await waitFor(() => expect(libLine()).toMatch(/Updated 2 of 2/));
     // Invariant: both updates count (no failure is named), each warning names its plugin and cause, and only the warning that has output adds to the output.
-    expect(libLine()).toMatch(/Code Share.*post-update/);
+    expect(libLine()).toMatch(/Code Share.*setup failed/);
     expect(libLine()).toMatch(/Behind.*restarting.*boom/);
     expect(libLine()).not.toMatch(/failed: git|fatal/);
     expect(libTone()).toBe('error');
@@ -1419,13 +1419,13 @@ describe('Plugins → local-only', () => {
     expect(localOnlyNote('here')).toBeNull();
   });
 
-  // A plugin on a system declaring both local-only capabilities names the system and both codes on one note, and offers neither Start nor a version; a local sibling keeps both and has no note.
-  it('a plugin on a system that declares both local-only capabilities names both codes on its note and hides Start', async () => {
+  // A plugin on a system declaring both local-only capabilities names the system and both parts on one note, and offers neither Start nor a version; a local sibling keeps both and has no note.
+  it('a plugin on a system that declares both local-only capabilities names both parts on its note and hides Start', async () => {
     rows = [HERE, BOTH];
     wrap();
     await waitFor(() => expect(localOnlyNote('both')).not.toBeNull());
-    // Invariant: the note names the system and both capability codes, and carries an explanatory title.
-    for (const part of ['prod-box', 'PLUGIN_BACKEND_LOCAL_ONLY', 'PLUGIN_DIR_LOCAL_ONLY']) expect(localOnlyNote('both')!.textContent).toContain(part);
+    // Invariant: the note names the system and both parts that do not work, and carries an explanatory title.
+    for (const part of ['prod-box', 'its app and tools', 'its skills']) expect(localOnlyNote('both')!.textContent).toContain(part);
     expect(localOnlyNote('both')!.getAttribute('title')).toBeTruthy();
     expect(pluginButtons('both')).toEqual(['Disable']);
     expect(within(plugin('both')).queryByLabelText('Active version of Both')).toBeNull();
@@ -1528,7 +1528,7 @@ const NOBACK: PluginRow = { ...KA, id: 'noback', name: 'Noback', project: 'nbpro
 const LOCAL: PluginRow = { ...KA, id: 'local', name: 'Local', project: 'localproj', localOnly: ['PLUGIN_BACKEND_LOCAL_ONLY'] };
 const DISABLED: PluginRow = { ...KA, id: 'disabled', name: 'Disabled', project: 'disproj', enabled: false };
 const NON_TARGETS = [FRESH, STOPPED_STALE, NOBACK, LOCAL, DISABLED];
-const RESTART_ALL_TITLE = 'Restart every running plugin whose code moved past the commit it started at, one at a time';
+const RESTART_ALL_TITLE = 'Restart every running plugin that has newer code, one at a time';
 const queryRestartAll = () => screen.queryByTitle(RESTART_ALL_TITLE) as HTMLButtonElement | null;
 const restartAllButton = () => screen.getByTitle(RESTART_ALL_TITLE) as HTMLButtonElement;
 const restartPosts = () => calls.filter((c) => c.method === 'POST' && /^\/api\/plugins\/[^/]+\/restart$/.test(c.url)).map((c) => c.url);
@@ -1733,8 +1733,8 @@ describe('Plugins → exit history and backend log', () => {
     expect(within(plugin('clean')).queryByText(/Last exit/)).toBeNull();
   });
 
-  // The call site and its URL: Backend log fetches the current run, Previous run the previous one.
-  it('Backend log fetches the log and shows it; Previous run fetches the previous file', async () => {
+  // The call site and its URL: Log fetches the current run, Previous run the previous one.
+  it('Log fetches the log and shows it; Previous run fetches the previous file', async () => {
     rows = [PL];
     serve({
       'GET /api/plugins/pl/log': (c) => ({ file: c.url.includes('previous') ? 'previous' : 'current', exists: true, size: 9, truncated: false,
@@ -1742,12 +1742,12 @@ describe('Plugins → exit history and backend log', () => {
     });
     wrap();
     await waitFor(() => expect(plugin('pl')).not.toBeNull());
-    const toggle = within(plugin('pl')).getByRole('button', { name: 'Backend log' });
+    const toggle = within(plugin('pl')).getByRole('button', { name: 'Log' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(toggle);
     await waitFor(() => expect(within(plugin('pl')).getByText('current run line', { exact: false })).toBeTruthy());
     expect(calls.filter((c) => c.method === 'GET' && c.url === '/api/plugins/pl/log')).toHaveLength(1);
-    expect(within(plugin('pl')).getByRole('button', { name: 'Backend log' }).getAttribute('aria-expanded')).toBe('true');
+    expect(within(plugin('pl')).getByRole('button', { name: 'Log' }).getAttribute('aria-expanded')).toBe('true');
 
     fireEvent.click(within(plugin('pl')).getByRole('button', { name: 'Previous run' }));
     await waitFor(() => expect(within(plugin('pl')).getByText('older run line', { exact: false })).toBeTruthy());

@@ -22,21 +22,21 @@ export type CatalogKind = {
   pickKey: string;       // model | voice
   listKey: string;       // models | voices
   activeKey: string;     // activeModel | activeVoice
-  okLabel: string;       // Whisper available
-  missingLabel: string;  // Whisper not installed — pick a model…
+  okLabel: string;       // Dictation is ready
+  missingLabel: string;  // Dictation is not installed…
   activeNoun: string;    // model | voice
   buildNote: string;
 };
 
 export const DICTATION: CatalogKind = {
   base: '/api/settings/transcribe', pickPath: '/model', pickKey: 'model', listKey: 'models', activeKey: 'activeModel',
-  okLabel: 'Whisper available', missingLabel: 'Whisper not installed. Pick a model and install it.', activeNoun: 'model',
-  buildNote: 'The first install also builds whisper.cpp from source, which can take several minutes.',
+  okLabel: 'Dictation is ready', missingLabel: 'Dictation is not installed. Pick a model to install it.', activeNoun: 'model',
+  buildNote: 'The first install also installs system packages and can take several minutes.',
 };
 export const SPEECH: CatalogKind = {
   base: '/api/settings/tts', pickPath: '/voice', pickKey: 'voice', listKey: 'voices', activeKey: 'activeVoice',
-  okLabel: 'Speech available', missingLabel: 'Piper not installed. Pick a voice and install it.', activeNoun: 'voice',
-  buildNote: 'The first install also builds Piper from source, which can take several minutes.',
+  okLabel: 'Speech is ready', missingLabel: 'Speech is not installed. Pick a voice to install it.', activeNoun: 'voice',
+  buildNote: 'The first install also installs system packages and can take several minutes.',
 };
 
 function toCatalog(kind: CatalogKind, d: any): Catalog {
@@ -233,11 +233,11 @@ export function VoiceSection() {
   const setTts = React.useCallback((v: boolean) => voiceStore.set({ ttsAvailable: v }), []);
   return (
     <div className="space-y-6">
-      <SectionIntro title="Voice">Dictation and speech both run locally on the server, with no network and no API key.</SectionIntro>
-      <SettingsCard title="Dictation" description="Tap the composer's mic (or hold Send) to dictate. Speech is transcribed by whisper.cpp on the server. Install it and pick a model.">
+      <SectionIntro title="Voice">Dictation and speech run on the machine cc runs on, so no audio goes to an outside service. Only installing needs the internet.</SectionIntro>
+      <SettingsCard title="Dictation" description="Speak instead of typing: tap the mic in the message box, or hold Send.">
         <InstallableCatalog kind={DICTATION} onAvailability={setMic} />
       </SettingsCard>
-      <SettingsCard title="Speech" description="Read assistant replies aloud with Piper, a local neural text-to-speech engine. Use the read-aloud button on a reply, or turn on auto-speak to hear each reply as it finishes.">
+      <SettingsCard title="Speech" description={<>Listen to replies: use <strong>Read aloud</strong> on a reply, or turn on auto-speak to hear each one as it finishes.</>}>
         <InstallableCatalog kind={SPEECH} onAvailability={setTts} onData={setTtsRaw}>
           <SpeechPrefs raw={ttsRaw} />
         </InstallableCatalog>

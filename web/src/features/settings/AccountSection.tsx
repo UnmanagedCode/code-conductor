@@ -53,7 +53,7 @@ export function OverageCard() {
   return (
     <SettingsCard
       title="Overage protection"
-      description="What happens the moment a session starts using paid overage credits. Stop soft-interrupts the turn; the session stays idle and can be resumed by hand. Stop & resume also resumes it a few seconds after the rate-limit window resets. Off by default."
+      description={<>What to do when a session starts using paid overage credits. <strong>Stop</strong> pauses it until you resume it. <strong>Stop &amp; resume</strong> resumes it when the limit resets; until then, messages you send to any Claude session are held, and switching to another option discards them. Off by default.</>}
     >
       <div className="flex w-fit max-w-full flex-wrap items-center rounded-lg bg-muted p-0.5 text-sm" role="group" aria-label="Action on overage">
         {OPTIONS.map(([v, label]) => (
@@ -71,10 +71,10 @@ export function OverageCard() {
       <div className="space-y-2">
         <Label className="font-normal">
           <Switch checked={thEnabled} onCheckedChange={(v) => edit({ thEnabled: v })} aria-label="Also stop at a usage threshold" />
-          Also stop at a usage threshold (any rate-limit window)
+          Also stop at a usage threshold
         </Label>
         <p className="max-w-[70ch] text-xs leading-relaxed text-muted-foreground">
-          The chosen action also fires once utilization crosses this percentage, before paid overage begins. It is checked against the live rate-limit stream and a periodic poll of the 5-hour window, so low thresholds trip too. No effect while the action is Off.
+          Does the same earlier, once you have used this much of your 5-hour limit. Other limits, such as the weekly one, are only noticed from about 90%. No effect while the action is Off.
         </p>
         {thEnabled && (
           <RangeField id="overage-threshold" label="Stop at" min={10} max={99} step={1} value={thValue} format={(v) => `${v}%`} onInput={(v) => edit({ thValue: v })} />
@@ -93,7 +93,7 @@ export function AccountSection() {
   return (
     <div className="space-y-6">
       <SectionIntro title="Account">
-        The Anthropic account cc's <code>claude</code> CLI is signed in to, and how to protect it from paid overage. Overage settings are staged and saved together with <strong>Apply</strong>.
+        The Anthropic account your sessions use, and what happens when it reaches its limits.
       </SectionIntro>
       <ClaudeLogin onLoginSuccess={() => void accountChanged()} />
       <OverageCard />
