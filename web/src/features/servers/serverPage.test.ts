@@ -13,8 +13,11 @@ import { frameAs, unframe, type HostStub } from '@/test/embedHost';
 import { announceServerPage, serverPageStore, startServerPage } from './serverPage';
 import { A } from './test/servers';
 
-const BAR = { selected: A, canManage: true, mainWaiting: 1, servers: [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: null }] };
-const VIEW = { cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar: null };
+const SERVERS = [{ id: A, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: null }];
+/** A bar as a message carries it, and as the page holds it. */
+const BAR = { selected: A, canManage: true, mainWaiting: 1, servers: SERVERS };
+const HELD_BAR = { selected: A, canManage: true, portalWaiting: 1, servers: SERVERS };
+const VIEW = { cc: 1, type: 'serverView', shown: true, name: 'Lab', portal: 'Desk', menu: false, bar: null };
 let host: HostStub;
 let stop = () => {};
 let push: ReturnType<typeof vi.spyOn>;
@@ -123,17 +126,28 @@ describe('what the host says', () => {
 
   it('bar: the phone menu\'s bar is the host\'s, and gone when the host draws it itself', () => {
     host.deliver({ ...VIEW, bar: BAR });
-    expect(serverPageStore.get().bar).toEqual(BAR);
+    expect(serverPageStore.get().bar).toEqual(HELD_BAR);
+    host.deliver({ ...VIEW, bar: { ...BAR, selected: 'main' } });
+    expect(serverPageStore.get().bar, 'the portal is the cc shown').toEqual({ ...HELD_BAR, selected: null });
     host.deliver(VIEW);
     expect(serverPageStore.get().bar).toBeNull();
   });
+});
+
+it('the host\'s name: held also where the host draws the bar itself, and forgotten when the page stops', () => {
+  host.deliver(VIEW);
+  expect(serverPageStore.get().portal).toBe('Desk');
+  host.deliver({ ...VIEW, portal: 'Attic' });
+  expect(serverPageStore.get().portal).toBe('Attic');
+  stop(); stop = () => {};
+  expect(serverPageStore.get()).toEqual({ bar: null, portal: null });
 });
 
 it('a cc that names its focus only after the page said it listens is still that server: both sides\' messages work', () => {
   announceServerPage();
   setFocus({ sessionId: 'root-1' });
   host.deliver({ ...VIEW, bar: BAR });
-  expect([isPageShown(), ccPageStore.get().name, serverPageStore.get().bar]).toEqual([true, 'Lab', BAR]);
+  expect([isPageShown(), ccPageStore.get().name, serverPageStore.get().bar]).toEqual([true, 'Lab', HELD_BAR]);
   host.deliver({ cc: 1, type: 'serverPlace', hash: '#session=root-1', view: false, from: null });
   expect([location.hash, popped]).toEqual(['#session=root-1', ['#session=root-1']]);
   writeSessionAnchor('w1');

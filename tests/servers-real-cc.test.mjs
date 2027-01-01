@@ -1,6 +1,6 @@
 // Forwarding against a REAL second cc (fixtures/otherCc.mjs), which has no
-// CC_BASE_PATH: everything a browser uses works under /servers/<id>/, with main
-// at the root and with main itself under a base path.
+// CC_BASE_PATH: everything a browser uses works under /servers/<id>/, with the portal
+// at the root and with the portal itself under a base path.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { WebSocket } from 'ws';
 import { api, waitFor } from './helpers.mjs';
 import { mkdtemp } from './tmpRegistry.mjs';
 import { CAN_BE_SERVER_MARKER } from '../src/webBuild.ts';
-import { bootMain, FAST } from './serversRig.mjs';
+import { bootPortal, FAST } from './serversRig.mjs';
 
 const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 // A real cc on a loaded machine may take its time to answer a check.
@@ -48,14 +48,14 @@ async function client(url, origin) {
 }
 
 for (const base of ['', '/p/q']) {
-  const at = base ? `with main under ${base}` : 'with main at the root';
+  const at = base ? `with the portal under ${base}` : 'with the portal at the root';
   test(`a real cc is usable under its mount, ${at}`, async (t) => {
-    const main = await bootMain({ basePath: base, serverTiming: timing });
+    const portal = await bootPortal({ basePath: base, serverTiming: timing });
     try {
-      const s = await main.add({ url: otherUrl });
+      const s = await portal.add({ url: otherUrl });
       // As the browser sees them.
       const mount = `${base}${s.path}`;
-      const url = main.baseUrl + mount;
+      const url = portal.baseUrl + mount;
       const wsUrl = url.replace('http://', 'ws://');
 
       await t.test('the page and its asset', async () => {
@@ -72,7 +72,7 @@ for (const base of ['', '/p/q']) {
         assert.equal((await api(url, 'POST', '/api/projects', { name: project })).status, 201);
         const { id } = (await api(url, 'POST', '/api/instances', { project })).body;
         assert.ok(id);
-        const ws = await client(`${wsUrl}/ws`, main.baseUrl);
+        const ws = await client(`${wsUrl}/ws`, portal.baseUrl);
         try {
           ws.send({ t: 'subscribe', id, reqId: 'sub' });
           await ws.next(m => m.t === 'ack' && m.reqId === 'sub', 'the subscription');
@@ -86,11 +86,11 @@ for (const base of ['', '/p/q']) {
         } finally { ws.close(); }
       });
 
-      await t.test('a settings write lands on that cc and not on main', async () => {
+      await t.test('a settings write lands on that cc and not on the portal', async () => {
         const debug = async (b) => (await api(b, 'GET', '/api/settings/spawn')).body.debugByDefault;
-        const before = await debug(main.baseUrl);
+        const before = await debug(portal.baseUrl);
         assert.equal((await api(url, 'POST', '/api/settings/spawn/prefs', { debugByDefault: !before })).status, 200);
-        assert.deepEqual([await debug(otherUrl), await debug(main.baseUrl)], [!before, before]);
+        assert.deepEqual([await debug(otherUrl), await debug(portal.baseUrl)], [!before, before]);
         await api(url, 'POST', '/api/settings/spawn/prefs', { debugByDefault: before });
       });
 
@@ -103,13 +103,13 @@ for (const base of ['', '/p/q']) {
         assert.equal((await get(`${url}/plugins/fake-plugin/redirect`)).headers.get('location'), `${mount}/plugins/fake-plugin/somewhere`);
       });
 
-      await t.test("a plugin's bare address redirects under the mount, not to main's own /plugins/", async () => {
+      await t.test("a plugin's bare address redirects under the mount, not to the portal's own /plugins/", async () => {
         const r = await get(`${url}/plugins/fake-plugin?a=1`);
         assert.deepEqual([r.status, r.headers.get('location')], [301, `${mount}/plugins/fake-plugin/?a=1`]);
       });
 
-      await t.test("a plugin's WebSocket echoes for a browser on main's page", async () => {
-        const ws = new WebSocket(`${wsUrl}/plugins/fake-plugin/ws-echo`, { origin: main.baseUrl });
+      await t.test("a plugin's WebSocket echoes for a browser on the portal's page", async () => {
+        const ws = new WebSocket(`${wsUrl}/plugins/fake-plugin/ws-echo`, { origin: portal.baseUrl });
         const got = await new Promise((resolve, reject) => {
           ws.on('open', () => ws.send('through two ccs'));
           ws.on('message', (d) => resolve(d.toString()));
@@ -118,23 +118,23 @@ for (const base of ['', '/p/q']) {
         ws.close();
         assert.equal(got, 'through two ccs');
       });
-      await main.removeAll();
-    } finally { await main.close(); }
+      await portal.removeAll();
+    } finally { await portal.close(); }
   });
 }
 
 test('the same cc on a build without the marker is outdated and not forwarded, and is again once the marker is back', async () => {
-  const main = await bootMain({ serverTiming: timing });
+  const portal = await bootPortal({ serverTiming: timing });
   const marker = path.join(dist, CAN_BE_SERVER_MARKER);
   try {
-    const s = await main.add({ url: otherUrl });
+    const s = await portal.add({ url: otherUrl });
     await fs.rm(marker);
-    await main.inState(s.id, 'outdated');
+    await portal.inState(s.id, 'outdated');
     const r = await get(`${s.url}/`);
     assert.deepEqual([r.status, (await r.json()).code], [502, 'SERVER_OUTDATED']);
     await fs.writeFile(marker, 'x');
-    await main.inState(s.id, 'ok');
+    await portal.inState(s.id, 'ok');
     assert.equal((await get(`${s.url}/`)).status, 200);
-    await main.removeAll();
-  } finally { await main.close(); }
+    await portal.removeAll();
+  } finally { await portal.close(); }
 });

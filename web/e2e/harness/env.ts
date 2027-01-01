@@ -6,6 +6,9 @@
 
 import path from 'node:path';
 
+/** What every booted cc is called until a test renames it, whatever the machine's name is. */
+export const OWN_NAME = 'Workbench';
+
 export type ScratchDirs = {
   root: string;
   projects: string;
@@ -51,6 +54,7 @@ export function isolatedEnv(
     GIT_CONFIG_GLOBAL: dirs.gitconfig,
     GIT_CONFIG_NOSYSTEM: '1',
     CC_SKIP_WEB_BUILD: '1',
+    CC_DEFAULT_NAME: OWN_NAME,
     FAKE_CLAUDE_ENV_DUMP: dirs.workerEnv,
     ...env,
   };

@@ -10,19 +10,21 @@ import { SERVER_TIMING } from '../src/servers/timing.ts';
 import { listServers, removeServer, _resetServersCacheForTest } from '../src/servers/store.ts';
 import { startFakeOtherCc, instanceRow } from './fakeOtherCc.mjs';
 
-let main, fake;
+process.env.CC_DEFAULT_NAME = 'Workbench';
+
+let portal, fake;
 before(async () => {
   _resetServersCacheForTest();
-  main = await bootServer({ serverTiming: { ...SERVER_TIMING, pollMs: 30, retryMs: 30, probeTimeoutMs: 2000 } });
+  portal = await bootServer({ serverTiming: { ...SERVER_TIMING, pollMs: 30, retryMs: 30, probeTimeoutMs: 2000 } });
 });
-after(async () => { await main.close(); });
+after(async () => { await portal.close(); });
 beforeEach(async () => { fake = await startFakeOtherCc(); });
 afterEach(async () => {
   for (const s of listServers()) await removeServer(s.id);
   await fake.close();
 });
 
-const call = (method, path, body) => api(main.baseUrl, method, `/api/servers${path}`, body);
+const call = (method, path, body) => api(portal.baseUrl, method, `/api/servers${path}`, body);
 const input = (over = {}) => ({ name: 'Studio', letters: 'ST', color: 'teal', url: fake.url, ...over });
 const add = async (over) => (await call('POST', '', input(over))).body.server;
 const rowOf = async (id) => (await call('GET', '')).body.servers.find(s => s.id === id);
@@ -36,7 +38,7 @@ async function deadUrl() {
 
 /** A client counting `servers` hints, read through an ack so every frame sent before it is in. */
 async function connect() {
-  const ws = new WebSocket(main.wsUrl);
+  const ws = new WebSocket(portal.wsUrl);
   const frames = [];
   ws.on('message', (raw) => { frames.push(JSON.parse(raw.toString())); });
   await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
@@ -54,7 +56,7 @@ async function connect() {
 }
 
 test('POST adds (201), GET lists with status, PATCH edits, PUT order reorders, DELETE removes', async () => {
-  assert.deepEqual((await call('GET', '')).body, { servers: [] });
+  assert.deepEqual((await call('GET', '')).body, { name: 'Workbench', servers: [] });
   fake.instances = [instanceRow({ awaitingUser: 'question' })];
   const added = await call('POST', '', input());
   assert.equal(added.status, 201);
@@ -70,6 +72,22 @@ test('POST adds (201), GET lists with status, PATCH edits, PUT order reorders, D
   assert.deepEqual(order.body.servers.map(s => s.id), [other.id, id]);
   assert.deepEqual(await call('DELETE', `/${other.id}`), { status: 200, body: { ok: true } });
   assert.deepEqual((await call('GET', '')).body.servers.map(s => s.id), [id]);
+});
+
+test('PUT name gives this cc a name, answers the one in effect, and sends every client one hint per change', async () => {
+  const client = await connect();
+  try {
+    assert.deepEqual(await call('PUT', '/name', { name: ' Desk ' }), { status: 200, body: { name: 'Desk' } });
+    assert.equal((await call('GET', '')).body.name, 'Desk');
+    assert.equal(await client.hints(), 1);
+    for (const body of [{}, { name: 7 }, { name: 'x'.repeat(41) }]) {
+      const r = await call('PUT', '/name', body);
+      assert.deepEqual([r.status, r.body.code], [400, 'SERVER_NAME_INVALID'], JSON.stringify(body));
+    }
+    assert.equal(await client.hints(), 1);
+    assert.deepEqual(await call('PUT', '/name', { name: '' }), { status: 200, body: { name: 'Workbench' } }, 'emptied, it is the default again');
+    assert.equal(await client.hints(), 2);
+  } finally { client.close(); }
 });
 
 test('each refusal reaches the body with its status and code', async () => {
@@ -95,10 +113,10 @@ test('each refusal reaches the body with its status and code', async () => {
   }
 });
 
-test('main itself is refused as SERVER_IS_SELF by add, by a new address and by test, under any name it is reached by', async () => {
+test('the portal itself is refused as SERVER_IS_SELF by add, by a new address and by test, under any name it is reached by', async () => {
   const s = await add();
-  const port = new URL(main.baseUrl).port;
-  for (const url of [main.baseUrl, `http://localhost:${port}`]) {
+  const port = new URL(portal.baseUrl).port;
+  for (const url of [portal.baseUrl, `http://localhost:${port}`]) {
     for (const r of [await call('POST', '', input({ url })), await call('PATCH', `/${s.id}`, { url }), await call('POST', '/test', { url })]) {
       assert.deepEqual([r.status, r.body.code], [409, 'SERVER_IS_SELF'], url);
     }
@@ -184,7 +202,7 @@ test('no answer, hint or log line carries the user name or the password, through
     await inState(id, 'ok');
     await fake.close();
     for (const accept of ['application/json', 'text/html']) {
-      const r = await fetch(`${main.baseUrl}/servers/${id}/echo`, { headers: { accept } });
+      const r = await fetch(`${portal.baseUrl}/servers/${id}/echo`, { headers: { accept } });
       assert.equal(r.status, 503);
       answers.push([[...r.headers], await r.text()]);
     }
@@ -197,8 +215,8 @@ test('no answer, hint or log line carries the user name or the password, through
 });
 
 test('a headless-family server lists its servers without checking them', async () => {
-  // Both servers of this process hear one store's changes, so main's own monitor stands aside.
-  main.serverMonitor.stop();
+  // Both servers of this process hear one store's changes, so the portal's own monitor stands aside.
+  portal.serverMonitor.stop();
   const headless = await bootServer({ focus: { sessionId: null } });
   try {
     const r = await api(headless.baseUrl, 'POST', '/api/servers', input());
@@ -209,6 +227,6 @@ test('a headless-family server lists its servers without checking them', async (
     await removeServer(r.body.server.id);
   } finally {
     await headless.close();
-    main.serverMonitor.start();
+    portal.serverMonitor.start();
   }
 });

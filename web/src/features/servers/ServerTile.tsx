@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 /** Whether a server in `state` reads as out of reach. */
 export const isAway = (state: ServerState): boolean => state !== 'ok' && state !== 'checking';
 
-/** A cc's square: the house for Main, a server's letters on its colour, greyed while out of reach. */
+/** A cc's square: the house for the portal, a server's letters on its colour, greyed while out of reach. */
 export function ServerTile({ server, className }: { server: { letters: string; color: string; state: ServerState } | null; className?: string }) {
   return (
     <span

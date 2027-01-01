@@ -13,13 +13,13 @@ import { startServers } from './index';
 import { placeOf, selectServer, selectedStore, startServerPlaces } from './places';
 import { startServerPage } from './serverPage';
 import { serversStore } from './store';
-import { A, row, setServers } from './test/servers';
+import { A, OWN, renameOwn, row, setServers } from './test/servers';
 
 let stops: (() => void)[] = [];
 beforeEach(() => {
   sessionStorage.clear();
   history.replaceState(null, '', '/');
-  routeFetch({ 'GET /api/servers': () => ({ json: { servers: serversStore.get().servers } }) });
+  routeFetch({ 'GET /api/servers': () => ({ json: { name: OWN, servers: serversStore.get().servers } }) });
 });
 afterEach(() => {
   act(() => { for (const f of stops) f(); });
@@ -34,15 +34,17 @@ const click = async (data: object) => { await act(() => handleNotificationClick(
 describe('on the page that shows the ccs', () => {
   beforeEach(async () => { stops = [startServerPlaces(), startServers()]; await settle(); });
 
-  it('name: this cc is named while its list holds a server, and has no name without one', () => {
+  it('name: this cc goes by its own name while its list holds a server, follows a change, and has no name without one', () => {
     expect(ccPageStore.get().name).toBeNull();
     setServers(row(A));
-    expect(ccPageStore.get().name).toBe('Main');
+    expect(ccPageStore.get().name).toBe(OWN);
+    renameOwn('Desk');
+    expect(ccPageStore.get().name).toBe('Desk');
     setServers();
     expect(ccPageStore.get().name).toBeNull();
   });
 
-  it('a click on its own notification brings Main into view', async () => {
+  it('a click on its own notification brings the portal into view', async () => {
     setServers(row(A));
     act(() => selectServer(A));
     await click({ instanceId: 'i1' });
@@ -74,6 +76,16 @@ it.each([['', null], [', also once its cc named a focus', { sessionId: 'root-1' 
   expect(ccPageStore.get().name).toBeNull();
   await click({ instanceId: 'i1' });
   expect(host.posted.map((p) => p.msg.type)).toEqual(['serverReady', 'serverShow']);
+});
+
+it('a server page\'s notifications carry the name its host lists it under, whatever its own name is', async () => {
+  const host = frameAs('?view=server');
+  stops = [startServerPage(), startServers()];
+  await settle();
+  setServers(row(A));
+  host.deliver({ cc: 1, type: 'serverView', shown: true, name: 'Lab', portal: 'Desk', menu: false, bar: null });
+  renameOwn('Attic');
+  expect(ccPageStore.get().name).toBe('Lab');
 });
 
 it('an embedded sidebar page reads no list', async () => {

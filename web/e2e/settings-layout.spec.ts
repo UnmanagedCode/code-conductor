@@ -57,6 +57,8 @@ test.beforeAll(async ({ cc }) => {
   await ok('/api/settings/systems', { id: 'prod-box', label: 'Production build box (eu-west)', worktreesDir: `/srv/worktrees/${LONG}` });
   // A server nothing answers at, with a stored login.
   await ok('/api/servers', { name: LONG.slice(0, SERVER_NAME_MAX), letters: 'WW', color: 'teal', url: `http://127.0.0.1:9/${LONG}/${LONG}`, login: { user: 'layout', password: 'layout' } });
+  // This cc's own name, in the field and in the section's texts.
+  expect((await api(cc, 'PUT', '/api/servers/name', { name: LONG.slice(0, SERVER_NAME_MAX) })).status).toBe(200);
 });
 
 // Rows the server cannot be made to hold in a scratch cc are served page-locally, worst-case: an archived group, an installed plugin that carries every optional line, and library entries.
@@ -76,6 +78,14 @@ async function serveWorstCaseRows(page: Page): Promise<void> {
   await page.route('**/api/settings/self-update', (r) => (r.request().method() === 'GET'
     ? r.fulfill({ json: { version: '1.0', restart: { state: 'current', boot: 'c0ffee0000000000000000000000000000000000' }, canCheck: true, updateAvailable: true, behind: 2, upstream: 'origin/main' } })
     : r.abort()));
+  // A second server that leads back to this cc, whose state names it: cc refuses to add one.
+  await page.route('**/api/servers', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = await res.json() as { servers: { id: string; url: string }[] };
+    const self = { ...body.servers[0], id: 's_leadback', url: 'http://127.0.0.1:9/self', status: { state: 'self', waiting: null, detail: null } };
+    return r.fulfill({ response: res, json: { ...body, servers: [...body.servers, self] } });
+  });
   await page.route('**/api/plugins', async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const res = await r.fetch();

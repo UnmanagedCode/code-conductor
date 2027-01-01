@@ -1,7 +1,10 @@
 // The other ccs this one forwards to ("servers"): the limits the server
 // validates with and the path each one is reached under. No DOM.
 
+/** The most characters a server's name, or a cc's own, may have. */
 export const SERVER_NAME_MAX = 40;
+/** A name as it is stored, its length not checked. */
+export const tidyName = (raw: string): string => raw.trim().replace(/\s+/g, ' ');
 /** The most code points a server's icon letters may have. */
 export const SERVER_LETTERS_MAX = 2;
 

@@ -1,4 +1,4 @@
-// What the forwarding tests share: a main cc whose servers are checked fast,
+// What the forwarding tests share: a portal whose servers are checked fast,
 // and a server added to it and waited for.
 import { bootServer, waitFor } from './helpers.mjs';
 import { SERVER_TIMING } from '../src/servers/timing.ts';
@@ -10,18 +10,18 @@ export const FAST = { ...SERVER_TIMING, pollMs: 30, retryMs: 30, probeTimeoutMs:
 /** No check but a server's first ever comes from a timer, so any other was asked for. */
 export const NO_POLL = { ...SERVER_TIMING, pollMs: 3_600_000, retryMs: 3_600_000 };
 
-export async function bootMain(opts = {}) {
+export async function bootPortal(opts = {}) {
   _resetServersCacheForTest();
-  const main = await bootServer({ serverTiming: FAST, ...opts });
-  const stateOf = (id) => main.serverMonitor.row(listServers().find(s => s.id === id)).status.state;
+  const portal = await bootServer({ serverTiming: FAST, ...opts });
+  const stateOf = (id) => portal.serverMonitor.row(listServers().find(s => s.id === id)).status.state;
   return {
-    ...main,
+    ...portal,
     inState: (id, state) => waitFor(() => stateOf(id) === state, { label: `${id} is ${state}` }),
-    /** Adds a server and waits until its first check gave `state`; answers its id and its base on main. */
+    /** Adds a server and waits until its first check gave `state`; answers its id and its base on the portal. */
     async add(input, state = 'ok') {
       const { id } = await addServer({ name: 'Studio', letters: 'ST', color: 'teal', ...input });
       await waitFor(() => stateOf(id) === state, { label: `${id} is ${state}` });
-      return { id, path: `/servers/${id}`, url: `${main.baseUrl}/servers/${id}` };
+      return { id, path: `/servers/${id}`, url: `${portal.baseUrl}/servers/${id}` };
     },
     async removeAll() { for (const s of listServers()) await removeServer(s.id); },
   };

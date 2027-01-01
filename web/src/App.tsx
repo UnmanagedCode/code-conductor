@@ -99,7 +99,7 @@ function MenuDrawer() {
   const withBar = useShell().menuBar !== null;
   const sidebarless = useSidebarless();
   if (sidebarless && !withBar) return null;
-  const list = sidebarless ? <p className="px-4 pt-14 text-sm text-muted-foreground">This cc shows one session, so it has no list.</p> : (
+  const list = sidebarless ? <p className="px-4 pt-14 text-sm text-muted-foreground">Only one session is shown, so there is no list.</p> : (
     <ErrorBoundary fallback={sidebarFallback()}>
       <AppSidebar mobile />
     </ErrorBoundary>

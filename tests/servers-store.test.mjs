@@ -1,5 +1,6 @@
 // The servers store (src/servers/store.ts): `<store>/servers.json`, its field
-// rules and refusals, what counts as the same address, and the change signal.
+// rules and refusals, what counts as the same address, this cc's own name, and
+// the change signal.
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,10 +9,12 @@ import path from 'node:path';
 import { freshProjectsRoot, rmrf } from './helpers.mjs';
 import {
   listServers, addServer, updateServer, removeServer, reorderServers, previewServerAddress,
-  onServersChanged, _resetServersCacheForTest,
+  ccName, setCcName, onServersChanged, _resetServersCacheForTest,
 } from '../src/servers/store.ts';
 import { orchStoreRoot } from '../src/projects.ts';
 import { isServerId } from '../shared/servers.ts';
+
+process.env.CC_DEFAULT_NAME = 'Workbench';
 
 let home;
 let signals = 0;
@@ -129,6 +132,49 @@ test('one landed write signals once; a refused or no-op write signals nothing', 
   await assert.rejects(addServer(input()));
   assert.equal(signals, 1);
   await updateServer(a.id, { name: 'Other' });
+  assert.equal(signals, 2);
+});
+
+test('the own name survives a reload, tidied as a server name is, and leaves the list alone', async () => {
+  const a = await addServer(input());
+  assert.equal(ccName(), 'Workbench', 'the default until one is given');
+  await setCcName('  My \t desk ');
+  assert.deepEqual([reload(), ccName()], [[a], 'My desk']);
+  await updateServer(a.id, { name: 'Attic' });
+  reload();
+  assert.equal(ccName(), 'My desk', 'a write of the list keeps it');
+});
+
+test('a blank own name goes back to the default, which the file never holds', async () => {
+  await setCcName('Desk');
+  await setCcName('  ');
+  assert.equal(ccName(), 'Workbench');
+  assert.deepEqual(JSON.parse(await fs.readFile(file(), 'utf8')), { version: 1, servers: [] });
+});
+
+test('a file without an own name loads its servers', async () => {
+  await fs.mkdir(orchStoreRoot(), { recursive: true });
+  const server = { id: 's_ab12cd34', ...input(), login: null };
+  await fs.writeFile(file(), JSON.stringify({ version: 1, servers: [server] }));
+  assert.deepEqual([reload(), ccName()], [[server], 'Workbench']);
+});
+
+test('an own name out of its rule is refused, and nothing is written', async () => {
+  await setCcName('Desk');
+  const before = await fs.readFile(file(), 'utf8');
+  for (const bad of ['x'.repeat(41), 7, null, undefined]) {
+    await assert.rejects(setCcName(bad), refusal(400, 'SERVER_NAME_INVALID'), JSON.stringify(bad));
+  }
+  assert.deepEqual([ccName(), await fs.readFile(file(), 'utf8'), signals], ['Desk', before, 1]);
+});
+
+test('an own name signals once when it changes, and not when it does not', async () => {
+  await setCcName('');
+  assert.equal(signals, 0, 'it had none');
+  await setCcName('Desk');
+  await setCcName(' Desk ');
+  assert.equal(signals, 1);
+  await setCcName('');
   assert.equal(signals, 2);
 });
 

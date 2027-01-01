@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { isolatedEnv, scratchLayout } from '../web/e2e/harness/env.ts';
+import { isolatedEnv, OWN_NAME, scratchLayout } from '../web/e2e/harness/env.ts';
 import { sweepStaleRoots, SCRATCH_PREFIX } from '../web/e2e/harness/scratch.ts';
 import { redact, registerSecret } from '../web/e2e/harness/redact.ts';
 import { mkdtempSync } from './tmpRegistry.mjs';
@@ -47,6 +47,7 @@ test('isolatedEnv keeps only the allowlist and points every path under the root'
   assert.equal(env.HOST, '127.0.0.1');
   assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
   assert.equal(env.CC_SKIP_WEB_BUILD, '1');
+  assert.equal(env.CC_DEFAULT_NAME, OWN_NAME, "never this machine's name");
   assert.equal(env.CLAUDE_CONFIG_DIR, dirs.claudeConfig);
   for (const k of ['HOME', 'PROJECTS_ROOT', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PROJECTS_ROOT', 'GIT_CONFIG_GLOBAL', 'FAKE_CLAUDE_ENV_DUMP']) {
     assert.ok(env[k] && under(root, env[k]), `${k}=${env[k]} is not under the scratch root`);

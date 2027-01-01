@@ -13,12 +13,12 @@ Showing other ccs in one page. What the user sees: [features/servers.md](../feat
 | sidebar | `sidebarPage()` | none; reads no list |
 | focus | a focus is in effect, and it is no server page | no bar and no frames; reads the list for its name in notifications |
 
-Main is the host page itself, not a frame.
+The portal (the cc that shows and forwards the others) is the host page itself, not a frame.
 
 A cc that holds one session names its focus after boot (`GET /api/health`):
 
 - **A server page** stays one, because the host wired itself to it. Only what it shows changes: no list, and on a phone a menu that holds the bar alone (`MenuButton` in `web/src/components/MenuButton.tsx`, `MenuDrawer` in `web/src/App.tsx`).
-- **A host page** stops being one. Its wiring stays and asks `hostPage()`: the server shown gives way to Main, every frame closes (`reconcile`), and `selectServer` / `openServerAt` do nothing. Gate any new way to show a server the same way.
+- **A host page** stops being one. Its wiring stays and asks `hostPage()`: the server shown gives way to the portal, every frame closes (`reconcile`), and `selectServer` / `openServerAt` do nothing. Gate any new way to show a server the same way.
 
 ## Boundary
 
@@ -39,12 +39,12 @@ The rest of the client does not know this feature. `web/src/serversGuard.test.ts
 | `shared/place.ts` | `place` (`hash`, `state`, `replace`, `push`, `back`), `onPlace`, `emitPlace`, `setPlaceBackend`: where this page is. `browserPlace` is the browser's own history |
 | `shared/servers.ts` | `serverHash` / `parseServerHash`: `#server/<id>/<its place>` |
 | `web/src/state/ccPage.ts` | `ccPageStore` (`shown`, `name`), `isPageShown`, `onPageShown` |
-| `shared/serverMessages.ts` | the message shapes and their validation, both directions |
-| `web/src/features/servers/store.ts` | `serversStore`, read on every WebSocket open and every `servers` hint |
+| `shared/serverMessages.ts` | the message shapes and their validation, both directions. `barFields` writes the bar as a message spells it ([why](../embedding.md#server-page)) |
+| `web/src/features/servers/store.ts` | `serversStore`: the list and this cc's own name, read on every WebSocket open and every `servers` hint |
 | `web/src/features/servers/places.ts` | `selectedStore`, each cc's held place, the host's history writes |
 | `web/src/features/servers/frames.ts` | `framesStore`, which page is ready, `paneOf`, the host's side of the messages |
-| `web/src/features/servers/serverPage.ts` | the server page's side: its place backend and `serverView` |
-| `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu. It carries everything the bar draws, Main's `canManage` included: a server page draws it, so `ServerBar` never asks the page it is in |
+| `web/src/features/servers/serverPage.ts` | the server page's side: its place backend and `serverView`; `serverPageStore` holds the bar and the portal's name it was sent |
+| `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu. It carries everything the bar draws, the portal's `canManage` included: a server page draws it, so `ServerBar` never asks the page it is in. `usePortalName()` is the portal's name on any page: a server page uses the one it was sent, and the address without one |
 | `web/src/features/servers/actions.ts` | `selectFromMenu`, `manageServers`, `editServer`, `removeServer` |
 | `web/src/features/servers/serversDraft.ts` | the unsaved form of Settings → Servers, which a server's message can open |
 | `web/src/features/servers/index.ts` | `startServers`: wiring per page kind, notification clicks |
@@ -59,7 +59,7 @@ The rest of the client does not know this feature. `web/src/serversGuard.test.ts
 - A server page replaces its own URL and reports the move (`serverMoved`); the host pushes or replaces `#server/<id>/…` when that server is the one shown, and only holds the place when it is not.
 - A history entry's state belongs to the cc the entry shows. It crosses to a framed page and back in the place fields (`placeFields` / `placeState`, `shared/serverMessages.ts`), so a new `PlaceState` field needs adding there and to `samePlaceState`, or it is lost in a frame.
 - `onPlace` keeps `popstate` and `hashchange` apart, as the browser does. A write through `place` fires neither.
-- Main returning to the place it was left at hears no event: its listeners would select again, and drop an ended session that no list carries.
+- The portal returning to the place it was left at hears no event: its listeners would select again, and drop an ended session that no list carries.
 - A native hash change inside a server page (an anchor's own navigation) is not reported. Navigate through `place`.
 - Held places are stored per tab under `server-places` ([browser-state.md](browser-state.md#keys)), and only once a server has a place.
 
@@ -72,7 +72,7 @@ The rest of the client does not know this feature. `web/src/serversGuard.test.ts
 - A server that is `checking` again keeps its page showing; any other state covers it with `ServerPane`, and the page stays mounted.
 - **Only the user replaces a page** (`openAgain`, a new iframe through `ServerFrame.load`), and only one that is not ready: a ready page can hold unsent text. A frame that holds the proxy's refusal page needs no help: that page loads itself again ([protocol/servers.md](../protocol/servers.md)). Never set `src` again instead: with a `#…` in it, the same address fetches nothing.
 - `serverPlace` is sent before `serverView`, so a page is at its place before it counts as seen.
-- While a server is shown, `ServerFrames` stops `keydown` at `document`, so Main's window-level shortcuts stay quiet.
+- While a server is shown, `ServerFrames` stops `keydown` at `document`, so the portal's window-level shortcuts stay quiet.
 
 ## The phone menu across a switch
 
@@ -98,10 +98,10 @@ A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, 
 | `web/src/features/servers/places.test.ts` | one entry per switch, Back, a hidden cc never writes history, unknown ids, held places |
 | `web/src/features/servers/frames.test.tsx`, `serverPage.test.ts` | frame lifetime, readiness, when this cc's own page is hidden, what each side is told, the trust rules |
 | `web/src/features/servers/store.test.tsx` | list answers in order, removal |
-| `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, names and clicks |
-| `web/src/features/settings/servers.test.tsx` | the section and its form |
+| `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, the portal's name in them, notification names and clicks |
+| `web/src/features/settings/servers.test.tsx` | the section, the own name and the form |
 | `web/src/appFocus.test.tsx` | the phone menu of a server that holds one session |
-| `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser; a focus learned after boot, in a server and in Main |
+| `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser; a focus learned after boot, in a server and in the portal; a full-length name in the tooltip |
 | `tests/servers-proxy.test.mjs` | the refusal page and when it loads itself again |
 | `web/e2e/server-states.spec.ts`, `server-settings.spec.ts`, `server-attention.spec.ts` | each state, the section, notifications and unread |
 

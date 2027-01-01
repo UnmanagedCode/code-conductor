@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useViewOnly } from '@/state/viewOnly';
 import { editServer } from './actions';
 import { testServer } from './api';
+import { usePortalName } from './bar';
 import { openAgain, type PaneState } from './frames';
 import { MenuBar } from './MenuBar';
 import { paneText } from './texts';
@@ -17,6 +18,7 @@ const stillAway = (cause: string | null) => (cause ? `Still not available: ${cau
 
 export function ServerPane({ server, state }: { server: ServerRow; state: PaneState }) {
   const viewOnly = useViewOnly();
+  const portalName = usePortalName();
   const [tries, setTries] = React.useState(0);
   const [slow, setSlow] = React.useState(false);
   React.useEffect(() => {
@@ -24,11 +26,11 @@ export function ServerPane({ server, state }: { server: ServerRow; state: PaneSt
     const timer = setTimeout(() => setSlow(true), OPENING_WAIT_MS);
     return () => { clearTimeout(timer); setSlow(false); };
   }, [state, tries]);
-  const { title, text, retry, edit, again } = paneText(server, state, slow);
+  const { title, text, retry, edit, again } = paneText(portalName, server, state, slow);
   const [result, setResult] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
-  // Only tells the user: main checks by itself and the page opens on what it finds.
+  // Only tells the user: the portal checks by itself and the page opens on what it finds.
   async function check() {
     setBusy(true);
     setResult('Checking…');

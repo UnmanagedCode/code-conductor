@@ -1,4 +1,4 @@
-// The list of other ccs this one forwards to, `servers.json` under
+// The list of other ccs this one (the portal) forwards to, `servers.json` under
 // `orchStoreRoot()`, in display order. A record holds the server's login in
 // plain text: only src/servers/ reads records, and every other surface gets a
 // ServerRow, which has none.
@@ -6,6 +6,8 @@
 // src/jsonDocument.ts owns reads, the write queue and what happens to a damaged
 // or unreadable file. A mutation that lands fires every onServersChanged
 // listener once; a refused or no-op one writes and fires nothing.
+//
+// The file also holds this cc's own name, which only the texts about servers use.
 
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -13,8 +15,9 @@ import { orchStoreRoot } from '../projects.ts';
 import { httpError } from '../httpError.ts';
 import { jsonDocument } from '../jsonDocument.ts';
 import { isRecord } from '../../shared/basics.ts';
-import { SERVER_LETTERS_MAX, SERVER_NAME_MAX, isServerId } from '../../shared/servers.ts';
+import { SERVER_LETTERS_MAX, SERVER_NAME_MAX, isServerId, tidyName } from '../../shared/servers.ts';
 import { TOPIC_COLOR_IDS } from '../../shared/topics.ts';
+import { defaultCcName } from './defaultName.ts';
 
 const VERSION = 1;
 
@@ -25,11 +28,12 @@ export interface ServerRecord extends ServerAddress { id: string; name: string; 
 /** A request body's fields, unvalidated; an absent one is `undefined`. */
 export interface ServerInput { name?: unknown; letters?: unknown; color?: unknown; url?: unknown; login?: unknown }
 
-interface ServersDoc { servers: ServerRecord[] }
+/** `name`: this cc's own, null while it goes by the default. */
+interface ServersDoc { name: string | null; servers: ServerRecord[] }
 
 function normalizeName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const name = raw.trim().replace(/\s+/g, ' ');
+  const name = tidyName(raw);
   return name && name.length <= SERVER_NAME_MAX ? name : null;
 }
 
@@ -64,6 +68,8 @@ function normalizeLogin(raw: unknown): ServerLogin | null | undefined {
 // The document from a parsed file; null when the file is not a servers document.
 function parseDoc(raw: unknown): ServersDoc | null {
   if (!isRecord(raw) || raw.version !== VERSION || !Array.isArray(raw.servers)) return null;
+  const ownName = raw.name === undefined ? null : normalizeName(raw.name);
+  if (ownName === null && raw.name !== undefined) return null;
   const servers: ServerRecord[] = [];
   for (const s of raw.servers as unknown[]) {
     if (!isRecord(s) || !isServerId(s.id)) return null;
@@ -76,14 +82,14 @@ function parseDoc(raw: unknown): ServersDoc | null {
     if (typeof color !== 'string' || !TOPIC_COLOR_IDS.includes(color)) return null;
     servers.push({ id: s.id, name, letters, color, url, login });
   }
-  return { servers };
+  return { name: ownName, servers };
 }
 
 const store = jsonDocument<ServersDoc>({
   file: () => path.join(orchStoreRoot(), 'servers.json'),
-  empty: () => ({ servers: [] }),
+  empty: () => ({ name: null, servers: [] }),
   parse: parseDoc,
-  serialize: doc => JSON.stringify({ version: VERSION, ...doc }, null, 2) + '\n',
+  serialize: ({ name, servers }) => JSON.stringify({ version: VERSION, ...(name === null ? {} : { name }), servers }, null, 2) + '\n',
   cached: true,
 });
 
@@ -109,6 +115,17 @@ export function listServers(): ServerRecord[] {
   return structuredClone(store.read().servers);
 }
 
+/** What this cc is called beside its servers: the name it was given, else the default. */
+export function ccName(): string {
+  return store.read().name ?? defaultCcName();
+}
+
+/** Gives this cc a name; a blank one goes back to the default. */
+export async function setCcName(raw: unknown): Promise<void> {
+  const name = typeof raw === 'string' && !raw.trim() ? null : validName(raw);
+  await mutate(doc => { doc.name = name; });
+}
+
 const notFound = (id: string) => httpError(404, `server ${id} not found`, { code: 'SERVER_NOT_FOUND' });
 
 function serverIndex(doc: ServersDoc, id: string): number {
@@ -119,7 +136,7 @@ function serverIndex(doc: ServersDoc, id: string): number {
 
 function validName(raw: unknown): string {
   const name = normalizeName(raw);
-  if (name === null) throw httpError(400, `server name must be 1–${SERVER_NAME_MAX} characters`, { code: 'SERVER_NAME_INVALID' });
+  if (name === null) throw httpError(400, `name must be 1–${SERVER_NAME_MAX} characters`, { code: 'SERVER_NAME_INVALID' });
   return name;
 }
 

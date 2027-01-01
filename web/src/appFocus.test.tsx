@@ -81,13 +81,13 @@ describe('focus mode', () => {
     await settle();
     expect(openSidebarButtons(), 'no bar, nothing to open').toHaveLength(0);
     const id = 's_aaaaaaaa';
-    host.deliver({ cc: 1, type: 'serverView', shown: true, name: 'Run', menu: true, bar: {
+    host.deliver({ cc: 1, type: 'serverView', shown: true, name: 'Run', portal: 'Desk', menu: true, bar: {
       selected: id, canManage: true, mainWaiting: 0, servers: [{ id, name: 'Run', letters: 'Ru', color: 'teal', state: 'ok', waiting: 0 }],
     } });
     await settle();
     expect(openSidebarButtons().length).toBeGreaterThan(0);
     expect(sidebars()).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Main' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Desk' }));
     expect(host.of('serverSelect')).toEqual([{ cc: 1, type: 'serverSelect', server: null }]);
     cleanup();
     stop();

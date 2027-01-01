@@ -7,7 +7,7 @@ import type { Cc } from './harness/boot.ts';
 import type { Page } from '@playwright/test';
 
 // A server that cannot be shown, and one that drops while it is: the front before a second cc goes down, asks for a
-// login, answers as something else or as an old cc. Main finds out by itself, by its own polling.
+// login, answers as something else or as an old cc. The portal finds out by itself, by its own polling.
 test.use({ ccOptions: { server: 'server-states' } });
 
 async function withFront(cc: Cc, run: (f: { other: Cc; front: ServerFront }) => Promise<void>): Promise<void> {
@@ -20,7 +20,7 @@ async function withFront(cc: Cc, run: (f: { other: Cc; front: ServerFront }) => 
   }
 }
 const pane = (page: Page) => page.locator('[data-server-pane]');
-/** Main polls a server that is up less often than the default wait. */
+/** The portal polls a server that is up less often than the default wait. */
 const POLLED = { timeout: 20_000 };
 
 test('each state has its own message instead of the page, and the page opens by itself once the server is up', async ({ page, cc }) => {
@@ -100,7 +100,7 @@ test('a page that became the "not reachable" one opens by itself at its place on
     await back('reloaded itself');
     await expect(composer(ui)).toHaveValue('unsent before the reload');
 
-    // Main's list still says the server is up when the frame is made.
+    // The portal's list still says the server is up when the frame is made.
     await page.goto('about:blank');
     await expect.poll(async () => (await listServers(cc))[0]?.status.state, POLLED).toBe('ok');
     await front.set('down');

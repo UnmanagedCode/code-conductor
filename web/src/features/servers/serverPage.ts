@@ -10,7 +10,8 @@ import { onHostMessage, postToHost } from '@/app/hostChannel';
 import { closeForSwitch, openAtOnce } from '@/app/ui';
 import { placeFields, placeState, type ServerBarModel } from '@shared/serverMessages';
 
-export const serverPageStore = createStore<{ bar: ServerBarModel | null }>({ bar: null });
+/** What the host said last; `portal`, its name, is null while it gave none. */
+export const serverPageStore = createStore<{ bar: ServerBarModel | null; portal: string | null }>({ bar: null, portal: null });
 
 /** The page's own URL and entry state are kept right with replace alone, so a reload restores its place. */
 const frameBackend: PlaceBackend = {
@@ -42,8 +43,8 @@ export function startServerPage(): () => void {
       if (moved) emitPlace('popstate');
       else syncRoute();
     }),
-    onHostMessage('serverView', ({ shown, name, menu, bar }) => {
-      serverPageStore.set({ bar });
+    onHostMessage('serverView', ({ shown, name, portal, menu, bar }) => {
+      serverPageStore.set({ bar, portal });
       const was = ccPageStore.get();
       if (was.shown !== shown || was.name !== name) ccPageStore.set({ shown, name });
       if (!shown) closeForSwitch();
@@ -54,7 +55,7 @@ export function startServerPage(): () => void {
     for (const off of offs) off();
     setPlaceBackend(null);
     ccPageStore.set({ shown: true, name: null });
-    serverPageStore.set({ bar: null });
+    serverPageStore.set({ bar: null, portal: null });
   };
 }
 

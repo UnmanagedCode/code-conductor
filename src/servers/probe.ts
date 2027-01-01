@@ -11,7 +11,7 @@ import { isServerTimeout, openServerRequest, serverErrorDetail, serverTimeout } 
 import { SERVER_TIMING, type ServerTiming } from './timing.ts';
 import type { ServerAddress } from './store.ts';
 
-const OUTDATED_DETAIL = 'This cc is too old to be shown here, or is still building its interface. Update that cc.';
+const OUTDATED_DETAIL = 'It needs an update, or is still building its interface.';
 
 export interface ProbeResult {
   state: Exclude<ServerState, 'checking'>;
@@ -74,7 +74,7 @@ export async function probeServer(address: ServerAddress, opts: ReadOptions = {}
   if (status !== 200) return result('not_cc', `HTTP ${status}`);
   const health = parseJson(body);
   if (!isRecord(health) || health.app !== 'code-conductor' || typeof health.bootId !== 'string') return result('not_cc', "the answer is not a cc's");
-  if (health.bootId === BOOT_ID) return result('self', 'this address is this cc itself');
+  if (health.bootId === BOOT_ID) return result('self', 'this address leads back here');
   if (health.canBeServer !== true) return result('outdated', OUTDATED_DETAIL);
   return result('ok', null);
 }

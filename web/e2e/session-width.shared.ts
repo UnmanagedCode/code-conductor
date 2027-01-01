@@ -42,7 +42,7 @@ export async function dragSessionHandle(page: Page, edge: Edge, dx: number, { re
   if (release) await page.mouse.up();
 }
 
-/** Main's width: more than enough pointer travel to pass the limit. */
+/** The width of the layer that holds the edge handles, which spans the session view: more than enough pointer travel to pass the limit. */
 export const layerWidth = async (page: Page) => (await layer(page).boundingBox())!.width;
 
 /** Drag the right handle far past the room and release: the column ends at the limit. */

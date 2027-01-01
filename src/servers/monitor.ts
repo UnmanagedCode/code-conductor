@@ -1,18 +1,18 @@
 // Watches every server on the list: checks each on its own timer, holds what
-// the last check found, and decides whether main forwards to it at all. It
+// the last check found, and decides whether the portal forwards to it at all. It
 // also holds each server's connections, so a server that goes down is cut and
 // a hanging one cannot keep the browser's connections. When a result takes
 // effect: docs/protocol/servers.md.
 
 import type http from 'node:http';
 import { SERVER_TIMEOUTS_TO_CUT, SERVER_TIMING, type ServerTiming } from './timing.ts';
-import { listServers, onServersChanged } from './store.ts';
+import { ccName, listServers, onServersChanged } from './store.ts';
 import type { ServerAddress, ServerRecord } from './store.ts';
 import { openServerRequest, serverAgent } from './outbound.ts';
 import { checkServer, probeServer, type CheckResult, type ProbeResult } from './probe.ts';
 import type { ServerRow, ServerState, ServerStatus } from '../../shared/wireRows.ts';
 
-/** A server main may forward to right now. */
+/** A server the portal may forward to right now. */
 export interface ServerRoute {
   name: string;
   address: ServerAddress;
@@ -175,7 +175,7 @@ export function createServerMonitor({ timing = SERVER_TIMING, log = console, che
         if (!w) {
           // Listed but not watched: this monitor is not running (a headless run), so nothing would bound a hang.
           const server = unsubscribe ? undefined : listServers().find(s => s.id === id);
-          return server ? { refused: { name: server.name, state: 'unreachable', detail: 'this cc is not forwarding to servers' } } : null;
+          return server ? { refused: { name: server.name, state: 'unreachable', detail: `${ccName()} is not forwarding to servers` } } : null;
         }
         const { state, detail } = w.status;
         if (state === 'ok') return { route: routeOf(w) };

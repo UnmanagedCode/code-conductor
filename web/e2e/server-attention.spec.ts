@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { test, expect } from './harness/fixtures.ts';
 import { bootCc, type Cc } from './harness/boot.ts';
+import { OWN_NAME } from './harness/env.ts';
 import { addServer, api, mcpCall, spawnSession } from './harness/api.ts';
 import { bar, composer, frameEl, serverUi } from './server-bar.shared.ts';
 
@@ -59,9 +60,9 @@ test('seen, named and clicked: a turn that ends in the open session of a hidden 
     await expect.poll(() => unread(other, theirs.sessionId), 'shown, so seen').toBe(false);
     await ui.locator('html').evaluate(() => navigator.serviceWorker.ready.then(() => {}));
 
-    // Main is hidden, on its own open session.
+    // The portal is hidden, on its own open session.
     await finish(cc, mine.sessionId);
-    await expect.poll(() => titles(page, '/')).toEqual(['✓ Main: api — finished']);
+    await expect.poll(() => titles(page, '/')).toEqual([`✓ ${OWN_NAME}: api — finished`]);
     expect(await unread(cc, mine.sessionId)).toBe(true);
     await clickIn(context, cc.url, '/');
     await expect(page.locator('[data-own-page]')).not.toHaveAttribute('inert', '');
@@ -76,7 +77,7 @@ test('seen, named and clicked: a turn that ends in the open session of a hidden 
     await expect(frameEl(page, id)).not.toHaveAttribute('inert', '');
     await expect.poll(() => unread(other, theirs.sessionId)).toBe(false);
 
-    // Its page not loaded: Main's page takes the click and shows the server at that session.
+    // Its page not loaded: the portal's page takes the click and shows the server at that session.
     await page.evaluate(() => { location.hash = ''; });
     await finish(other, theirs.sessionId);
     await expect.poll(() => titles(page, scope)).toHaveLength(1);

@@ -11,12 +11,12 @@ import { startServerFrames } from './frames';
 import { openServerAt, selectServer } from './places';
 import { announceServerPage } from './serverPage';
 import { serversStore, startServerList } from './store';
-import { MAIN_NAME } from './texts';
 
 /** Names this cc's own notifications while its list holds a server. A server page is named by its host instead. */
 function followName(): () => void {
   const sync = () => {
-    const name = serversStore.get().servers.length > 0 ? MAIN_NAME : null;
+    const { name: own, servers } = serversStore.get();
+    const name = servers.length > 0 ? own : null;
     if (ccPageStore.get().name !== name) ccPageStore.set({ name });
   };
   sync();

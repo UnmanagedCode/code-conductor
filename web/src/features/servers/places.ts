@@ -1,6 +1,6 @@
 // Which cc the page shows, and where each cc is. This page alone writes the
-// browser's history, for its own cc (Main) and for every server it frames: a
-// server's place is `#server/<id>/<its own hash>`, Main's places keep their plain
+// browser's history, for its own cc (the portal) and for every server it frames: a
+// server's place is `#server/<id>/<its own hash>`, the portal's places keep their plain
 // hashes, and an entry's state is that cc's own (docs/components/servers-ui.md).
 import { browserPlace, emitPlace, setPlaceBackend, type PlaceBackend, type PlaceEvent, type PlaceState } from '@shared/place';
 import { subscribeFocus } from '@shared/focus';
@@ -11,17 +11,18 @@ import { hostPage } from '@/state/embed';
 import { ccPageStore } from '@/state/ccPage';
 import { syncRoute } from '@/state/route';
 import { closeForSwitch } from '@/app/ui';
-import { MAIN } from '@shared/serverMessages';
 import { serversStore } from './store';
 
 const PLACES_KEY = 'code-conductor:server-places';
+/** The portal's key among the held places, where a server's id stands. */
+const PORTAL = 'portal';
 
-/** The server shown, or null for Main. */
+/** The server shown, or null for the portal. */
 export const selectedStore = createStore<{ id: string | null }>({ id: null });
 /** Bumped when a server's place changed by anything but that server's own page. */
 export const placesSignal = createSignal();
 
-/** Each cc's place, by MAIN or server id. */
+/** Each cc's place, by PORTAL or server id. */
 let held = new Map<string, string>();
 
 const selected = () => selectedStore.get().id;
@@ -31,7 +32,7 @@ function readHeld(): Map<string, string> {
     const stored: unknown = JSON.parse(tabStore()?.getItem(PLACES_KEY) ?? '{}');
     if (typeof stored !== 'object' || stored === null) return new Map();
     return new Map(Object.entries(stored).filter((e): e is [string, string] =>
-      (e[0] === MAIN || isServerId(e[0])) && typeof e[1] === 'string' && (e[1] === '' || e[1].startsWith('#'))));
+      (e[0] === PORTAL || isServerId(e[0])) && typeof e[1] === 'string' && (e[1] === '' || e[1].startsWith('#'))));
   } catch { return new Map(); }
 }
 
@@ -39,7 +40,7 @@ function persist(): void {
   try { tabStore()?.setItem(PLACES_KEY, JSON.stringify(Object.fromEntries(held))); } catch { /* storage unavailable */ }
 }
 
-/** Main's place alone needs no storing: the URL holds it whenever no server ever showed. */
+/** The portal's place alone needs no storing: the URL holds it whenever no server ever showed. */
 function hold(cc: string, hash: string): void {
   if (held.get(cc) === hash) return;
   held.set(cc, hash);
@@ -49,19 +50,19 @@ function hold(cc: string, hash: string): void {
 /** `hash` as the browser would spell it in the URL, for a place no history write normalizes. */
 const spelled = (hash: string): string => (hash ? new URL(hash, location.href).hash : '');
 
-const mainBackend: PlaceBackend = {
-  hash: () => (selected() === null ? browserPlace.hash() : held.get(MAIN) ?? ''),
+const portalBackend: PlaceBackend = {
+  hash: () => (selected() === null ? browserPlace.hash() : held.get(PORTAL) ?? ''),
   // A hidden cc has no entry of its own to step back from, so closing a view there never lands on another cc's.
   state: () => (selected() === null ? browserPlace.state() : null),
   replace(hash, state) {
-    if (selected() !== null) { hold(MAIN, spelled(hash)); return; }
+    if (selected() !== null) { hold(PORTAL, spelled(hash)); return; }
     browserPlace.replace(hash, state);
-    hold(MAIN, browserPlace.hash());
+    hold(PORTAL, browserPlace.hash());
   },
   push(hash, state) {
-    if (selected() !== null) { hold(MAIN, spelled(hash)); return; }
+    if (selected() !== null) { hold(PORTAL, spelled(hash)); return; }
     browserPlace.push(hash, state);
-    hold(MAIN, browserPlace.hash());
+    hold(PORTAL, browserPlace.hash());
   },
   back() { if (selected() === null) browserPlace.back(); },
 };
@@ -70,7 +71,7 @@ const mainBackend: PlaceBackend = {
 export const placeOf = (id: string): { hash: string; state: PlaceState } =>
   ({ hash: held.get(id) ?? '', state: selected() === id ? browserPlace.state() : null });
 
-/** Shows `id` (null: Main) with the browser already at its place. `event`: what Main's listeners hear once it is the one shown. */
+/** Shows `id` (null: the portal) with the browser already at its place. `event`: what the portal's listeners hear once it is the one shown. */
 function show(id: string | null, event: PlaceEvent | null = null): void {
   if (id !== null) {
     if (selected() === null) closeForSwitch();
@@ -92,9 +93,9 @@ function mayShow(id: string): boolean {
   return hostPage() && (!loaded || servers.some((s) => s.id === id));
 }
 
-/** The URL names a server that cannot be shown: its entry becomes Main's place. */
-function fallBackToMain(): void {
-  browserPlace.replace(held.get(MAIN) ?? '', null);
+/** The URL names a server that cannot be shown: its entry becomes the portal's place. */
+function fallBackToPortal(): void {
+  browserPlace.replace(held.get(PORTAL) ?? '', null);
   show(null);
 }
 
@@ -103,22 +104,22 @@ function onBrowserMove(type: PlaceEvent): void {
   const target = parseServerHash(browserPlace.hash());
   if (!target) {
     const hash = browserPlace.hash();
-    const moved = selected() === null || hash !== held.get(MAIN);
-    hold(MAIN, hash);
-    // Main as it was left hears nothing: its listeners would re-select, and drop a session no list carries.
+    const moved = selected() === null || hash !== held.get(PORTAL);
+    hold(PORTAL, hash);
+    // The portal as it was left hears nothing: its listeners would re-select, and drop a session no list carries.
     show(null, moved ? type : null);
   } else if (!mayShow(target.id)) {
-    fallBackToMain();
+    fallBackToPortal();
   } else {
     hold(target.id, target.hash);
     show(target.id);
   }
 }
 
-/** The user picks a cc (null: Main): a new history entry at the place it was left at. Shows no server on a page that may not. */
+/** The user picks a cc (null: the portal): a new history entry at the place it was left at. Shows no server on a page that may not. */
 export function selectServer(id: string | null): void {
   if (id === selected() || (id !== null && !hostPage())) return;
-  browserPlace.push(id === null ? held.get(MAIN) ?? '' : serverHash(id, held.get(id) ?? ''), null);
+  browserPlace.push(id === null ? held.get(PORTAL) ?? '' : serverHash(id, held.get(id) ?? ''), null);
   show(id);
 }
 
@@ -155,13 +156,13 @@ export function startServerPlaces(): () => void {
   held = readHeld();
   const target = parseServerHash(browserPlace.hash());
   if (target) hold(target.id, target.hash);
-  else hold(MAIN, browserPlace.hash());
+  else hold(PORTAL, browserPlace.hash());
   selectedStore.set({ id: target?.id ?? null });
   ccPageStore.set({ shown: !target });
-  setPlaceBackend(mainBackend);
+  setPlaceBackend(portalBackend);
   syncRoute();
   for (const type of ['popstate', 'hashchange'] as const) addEventListener(type, () => onBrowserMove(type), { signal: ac.signal });
-  const check = () => { const id = selected(); if (id !== null && !mayShow(id)) fallBackToMain(); };
+  const check = () => { const id = selected(); if (id !== null && !mayShow(id)) fallBackToPortal(); };
   ac.signal.addEventListener('abort', serversStore.subscribe(check));
   ac.signal.addEventListener('abort', subscribeFocus(check));
   return () => {
