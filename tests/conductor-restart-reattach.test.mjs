@@ -12,7 +12,9 @@ import { api, waitFor, instForSession, seedSessionJsonl } from './helpers.mjs';
 import { boot } from './relaunchCase.mjs';
 import { endTurn, say } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
+import { installUsageSeamTripwire, assertUsageSeamsInstalled } from './overageUsageSeam.mjs';
 import { Instance } from '../src/instances.ts';
+import { setOnOverageAction } from '../src/appSettings.ts';
 import { localPlace } from '../src/projects.ts';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 
@@ -98,6 +100,29 @@ function holdNextReplay(t) {
     return loadHistory.apply(this, args);
   };
   return { open };
+}
+
+// Turns the usage-limit lock on, and returns what lifts it.
+async function lockOverage(r, t) {
+  await assertUsageSeamsInstalled(r.instances, installUsageSeamTripwire(r.instances));
+  await setOnOverageAction('stop-resume');
+  t.after(() => { r.instances._clearOverage(); r.instances._overageResume.clearAll(); });
+  r.instances._handleOverageTrip(null, { resetsAt: Math.floor(Date.now() / 1000) + 3600 });
+  return () => r.instances._clearOverage();
+}
+
+// A turn the CLI opens by itself: no send reaches a worker under the lock.
+async function cliOpensTurn(w) {
+  say(w.proc, { type: 'system', subtype: 'init', session_id: w.backingSessionId, cwd: w.cwd, model: 'claude-sonnet-4-6', permissionMode: w.mode });
+  await waitFor(() => w.status === 'turn', { timeout: 3000, label: 'the turn the CLI opened' });
+}
+
+// A worker of `caller` that stays listed when its process ends.
+async function persistentWorker(r, caller) {
+  const w = await worker(r, caller);
+  await r.ok(r.track(api(r.baseUrl, 'POST', `/api/instances/${w.id}/persist`)));
+  await seedSessionJsonl(localPlace(path.join(r.projectsRoot, 'p')), w.backingSessionId);
+  return w;
 }
 
 // ── the link ─────────────────────────────────────────────────────────────────
@@ -376,3 +401,81 @@ test('a turn that ended while the spawner was down stays owed to it while anothe
   const count = (inst) => wakesAbout(r, w).filter(({ child }) => child === inst.proc).length;
   assert.deepEqual([count(back), count(other)], [1, 1]);
 });
+
+// Invariant: a report the conductor is owed when the usage-limit lock is on waits
+// for the lock to lift, and is then sent once.
+async function owedUnderTheLock(t, duringTheLock) {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await worker(r, c);
+  await stop(r, c);
+  await userTurn(r, w, 'finished while you were down');
+  const lift = await lockOverage(r, t);
+  const back = await start(r, c);
+  assert.equal(back.overageLocked, true, 'premise: the conductor is locked');
+  await duringTheLock(r, w);
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 0, 'nothing is sent under the lock');
+  lift();
+  return wokenOnceAbout(r, back, w);
+}
+test('a report owed to a conductor resumed under the usage-limit lock is sent once the lock lifts', async (t) => {
+  const text = await owedUnderTheLock(t, async () => {});
+  assert.ok(text.includes('> finished while you were down'), text);
+});
+test('a report owed under the usage-limit lock is sent once it lifts, also when the worker started a turn meanwhile', async (t) => {
+  await owedUnderTheLock(t, async (r, w) => {
+    await cliOpensTurn(w);
+    await r.finish(w);
+  });
+});
+
+// Invariant: the wake that says a worker exited covers the turns it ended before.
+test('a worker that exits while it owes its conductor a report wakes it once, and not again after its respawn', async (t) => {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await persistentWorker(r, c);
+  await stop(r, c);
+  await userTurn(r, w, 'first');
+  const replay = holdNextReplay(t);
+  const res = await api(r.baseUrl, 'POST', '/api/instances', resumeBody(c));
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const back = r.instances.get(res.body.id);
+  await w.prompt('second');
+  await r.die(w);
+  replay.open();
+  await waitFor(() => !back.replayPending);
+  const text = await wokenOnceAbout(r, back, w);
+  assert.match(text, /exited/i);
+  await r.respawned(w);
+  await r.ok(r.rewind(back));
+  await quiesceHub(r.hub);
+  assert.equal(r.wakes().length, 1, 'no second wake');
+});
+
+// ── a worker with no process ─────────────────────────────────────────────────
+
+// Invariant: a worker that has no process when its conductor comes back belongs to
+// it all the same, so it is listed there and wakes it once it runs again. A turn
+// it ended before it died adds no second wake.
+async function deadWorkerComesBack(t, { owing }) {
+  const r = await boot(t);
+  const c = await r.conductor();
+  const w = await persistentWorker(r, c);
+  if (!owing) await r.die(w);
+  await stop(r, c);
+  if (owing) {
+    await userTurn(r, w, 'before it died');
+    await r.die(w);
+  }
+  const back = await start(r, c);
+  const row = (await api(r.baseUrl, 'GET', '/api/instances')).body.find((x) => x.id === w.id);
+  assert.equal(row.callerInstanceId, back.id, 'listed under the new instance');
+  await neverWoken(r, back);
+  await r.respawned(w);
+  await neverWoken(r, back);
+  await userTurn(r, w, 'go');
+  await wokenOnceAbout(r, back, w);
+}
+test('a persistent worker that was dead when its conductor came back belongs to it and wakes it once after its respawn', (t) => deadWorkerComesBack(t, { owing: false }));
+test('a persistent worker that ended a turn and died while its conductor was down wakes it once after its respawn', (t) => deadWorkerComesBack(t, { owing: true }));

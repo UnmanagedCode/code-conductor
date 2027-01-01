@@ -287,8 +287,8 @@ export class IdleSubscriptionHub {
   _outsidePrompts: Map<string, OutsidePrompt[]>;
   // Targets whose last turn end never reached their spawner because it was away
   // (_spawnerAway, _noteUnreported). Reported by _reportUnreported once the
-  // spawner is back. Only _arm, for the spawner itself, and the target's purge
-  // drop a mark.
+  // spawner is back. Only sending the spawner's armed wake (_sendArmed) and the
+  // target leaving the registry drop a mark.
   _unreported: Set<string>;
 
   constructor(manager: InstanceManagerLike) {
@@ -492,8 +492,16 @@ export class IdleSubscriptionHub {
     const opts = outsidePrompts ? { ...abort, outsidePrompts } : abort;
     for (const [callerInstanceId, { timerId }] of entries) {
       clearInterval(timerId);
-      this.deliver(callerInstanceId, targetInstanceId, opts);
+      this._sendArmed(callerInstanceId, targetInstanceId, opts);
     }
+  }
+
+  // Deliver an armed wake just consumed. The spawner's covers every turn the worker
+  // ended before it, so the mark must not send a second one. Do not drop the mark
+  // when the wake is armed: an armed wake can be severed without being sent.
+  _sendArmed(callerInstanceId: string, targetInstanceId: string, opts?: DeliverOpts): void {
+    if (this.manager.byId.get(targetInstanceId)?.callerInstanceId === callerInstanceId) this._unreported.delete(targetInstanceId);
+    this.deliver(callerInstanceId, targetInstanceId, opts);
   }
 
   // A wait of `x` ended without x opening a turn. If x is idle with its owners'
@@ -612,7 +620,7 @@ export class IdleSubscriptionHub {
     const callers = [...subs.keys()];
     for (const callerInstanceId of callers) {
       this._dropArmed(targetInstanceId, callerInstanceId);
-      this.deliver(callerInstanceId, targetInstanceId, outsidePrompts ? { exited, outsidePrompts } : { exited });
+      this._sendArmed(callerInstanceId, targetInstanceId, outsidePrompts ? { exited, outsidePrompts } : { exited });
     }
     this.manager.emit('subscription_changed', { targetId: targetInstanceId });
   }
@@ -660,7 +668,7 @@ export class IdleSubscriptionHub {
     }
   }
 
-  // A resumed conductor has its running workers again (InstanceManager
+  // A resumed conductor has its workers again (InstanceManager
   // ._reclaimWorkers). Those mid-turn are armed here, since onTurnStart has been
   // and gone for that turn.
   onOwnerBack(ownerInstanceId: string): void {
@@ -886,9 +894,6 @@ export class IdleSubscriptionHub {
   // rotation's own completion, or the reseed turn's turn_end, would find nothing
   // armed and the owner would be left with "did NOT finish" as its last word).
   _arm(targetInstanceId: string, callerInstanceId: string): boolean {
-    // The spawner's armed wake covers every turn the worker ended before it, so the
-    // mark must not send a second one. Another caller's wake does not reach the spawner.
-    if (this.manager.byId.get(targetInstanceId)?.callerInstanceId === callerInstanceId) this._unreported.delete(targetInstanceId);
     let subs = this.subscribers.get(targetInstanceId);
     if (!subs) { subs = new Map(); this.subscribers.set(targetInstanceId, subs); }
     if (subs.has(callerInstanceId)) return false;
@@ -955,8 +960,8 @@ export class IdleSubscriptionHub {
   purge(instanceId: string, { release = true, removing }: { release?: boolean; removing?: ReadonlySet<string> } = {}): void {
     if (!instanceId) return;
     // A spawner that left the registry can be resumed: the wakes it was still owed
-    // for turns already ended are reported then. Not for one the overage stop
-    // severs, which is still registered.
+    // for turns already ended are reported then. An instance the overage stop
+    // severs is still registered: it is owed nothing new, and keeps its own mark.
     if (!this.manager.byId.has(instanceId)) {
       for (const { targetInstanceId, opts } of this._deferredWakes.get(instanceId) ?? []) {
         if (isTurnReport(opts)) this._noteUnreported(targetInstanceId, instanceId, opts?.outsidePrompts);
@@ -964,8 +969,8 @@ export class IdleSubscriptionHub {
       for (const [target, callers] of this.subscribers) {
         if (callers.has(instanceId) && this.manager.byId.get(target)?.status === 'idle') this._noteUnreported(target, instanceId);
       }
+      this._unreported.delete(instanceId);
     }
-    this._unreported.delete(instanceId);
     const waiters = [...this.subscribers.get(instanceId)?.keys() ?? []];
     this._asked.delete(instanceId);
     this._outsidePrompts.delete(instanceId);

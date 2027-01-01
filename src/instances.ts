@@ -4042,11 +4042,12 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return true;
   }
 
-  // A resumed session takes back the running workers that record it as their
-  // spawner: they name its previous instance, or none.
+  // A resumed session takes back the registered workers that record it as their
+  // spawner: they name its previous instance, or none. One with no process too,
+  // since its respawn keeps the link it has.
   _reclaimWorkers(spawner: Instance): void {
     for (const inst of this.byId.values()) {
-      if (inst === spawner || !inst.conducted || !inst.proc || inst.parentSessionId !== spawner.sessionId) continue;
+      if (inst === spawner || !inst.conducted || inst.parentSessionId !== spawner.sessionId) continue;
       this._linkToSpawner(inst, spawner);
     }
     this._idleHub.onOwnerBack(spawner.id);
