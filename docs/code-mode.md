@@ -32,7 +32,7 @@ A foreground call answers:
 
 - **JSON format:** all of the above are fields of `structuredContent`. **Text format:** content block 0 is the compact-JSON metadata (every field except `result` and `logs`), block 1 is `result` raw (empty when `null`), block 2 is `logs` raw.
 - An uncaught throw is **not** a failed call: the call answers normally and `error` carries the throw. `error.name` is `ConductorError` for a refused or faulted `cc` call, `SyntaxError` for a program that does not parse, `TypeError` for a non-string return value that is not JSON-serializable, `NoResult` when the process ended before the function returned (including a program whose event loop emptied while it awaited something that can never settle), `SpawnError` when the child could not start, `Cancelled` (`code: RUN_CANCELLED`) when the caller went away.
-- The schema is `OUTPUT_SCHEMAS.run_code` (`src/mcp/outputSchemas.ts`). Its description states the limits as built from `limits.ts`, and ends with what depends on the caller (`capableTools`, `src/mcp/tools.ts`): how to wait for a worker, where `spawn_instance` is offered, and the core method names the host serves it.
+- The schema is `OUTPUT_SCHEMAS.run_code` (`src/mcp/outputSchemas.ts`). Its description states the limits as built from `limits.ts`, and ends with what depends on the caller (`capableTools`, `src/mcp/tools.ts`): how to wait for a worker, where `spawn_instance` is offered, and the core method names the host serves it. What it says of where the program runs depends on whether the caller's project is on [another System](#a-session-on-another-system).
 - A run is not read-only: `run_code` carries no `readOnlyHint`.
 
 ## Background runs
@@ -141,7 +141,7 @@ In a background program `cc.agent` starts a worker, waits until it has really fi
 - **Reserved names** (`RESERVED_METHODS`, `src/codeMode/runtimeApi.ts`): `call`, `describe_tools`, `agent`, `parallel`, `pipeline`, `then`. `then` and symbol keys read as `undefined`, so `await cc.x` is never a thenable.
 - Every call into a tool is `POST <run url>/tools/<name>` on the REST alias, as the session. It returns the tool's JSON result.
 - **`ConductorError`** (`name`, `message` = `<code>: <reason>`, `code`, `reason`, `status`, `details?`) is thrown when the HTTP status is ≥ 400 or the body is `{ok:false}`, and is also raised inside the program itself for a plugin name only a program can call (`ARGS_INVALID`, `PLUGIN_LOAD_FAILED`, `TOOL_UNKNOWN`, `TOOL_UNAVAILABLE`). `status` 200 is the **tool's own refusal** (`PLAYBOOK_UNKNOWN`, `TOOL_DENIED_IN_STAGE`, `SESSION_UNKNOWN`, a plugin's code, …); 400 and up is a fault in the call (`TOOL_UNKNOWN` 404, `TOOL_UNAVAILABLE_IN_FORMAT` 404 for an untyped plugin tool, `TOOL_UNAVAILABLE_TO_CALLER` 403 for a tool outside the session's audience, `TOOL_UNAVAILABLE` 409, `PLUGIN_LOAD_FAILED` 500, `ARGS_INVALID` 400). Answers that read like failures but are results are returned: a non-zero `exitCode`, `sync_worktree`'s `action`.
-- Node built-ins load by dynamic import of a `node:` specifier. The working directory is the session's own checkout. A program's own `import()` resolves bare specifiers from cc's install (the location of `src/codeMode/runtime.ts`) and relative ones from `src/codeMode/`, never from the cwd: use `node:` specifiers or absolute paths. A plugin's own module imports resolve from the plugin's checkout instead.
+- Node built-ins load by dynamic import of a `node:` specifier. The working directory is the session's own checkout, except [on another System](#a-session-on-another-system). A program's own `import()` resolves bare specifiers from cc's install (the location of `src/codeMode/runtime.ts`) and relative ones from `src/codeMode/`, never from the cwd: use `node:` specifiers or absolute paths. A plugin's own module imports resolve from the plugin's checkout instead.
 - Some plugin names exist only inside a program: they are absent from `tools/list` and the REST listing, `describe_tools` lists them like any tool, and a call from outside a program is `TOOL_UNKNOWN`. Such a call runs inside the program, not through the tool gate. A plugin may also be unavailable on this machine (`TOOL_UNAVAILABLE` 409) or fail to load (`PLUGIN_LOAD_FAILED` 500). The mechanism is [plugins/manifest.md → `runCode`](plugins/manifest.md).
 - **A plugin tool with no `outputSchema` is not scriptable.** It is text-only: `describe_tools` lists it `scriptable: false`, the pre-check lets it through, and a call throws `TOOL_UNAVAILABLE_IN_FORMAT` 404. No spelling inside a program reaches it, `cc.call` included; call it as an ordinary MCP tool outside the program. The fix is the plugin's: declare an `outputSchema` on its `mcp.tools[]` entry ([plugins/tools.md → Typed plugin tools](plugins/tools.md#typed-plugin-tools-both-formats)).
 - `run_code` called from inside a program is refused [`SCRIPT_NESTED`](#refusals).
@@ -210,7 +210,6 @@ Soft refusals (`{ok:false, code, reason}`; in JSON format `isError`, over REST H
 | `AGENT_NEEDS_BACKGROUND` | the pre-check found `cc.agent` in a foreground program; nothing ran |
 | `SCRIPT_NESTED` | `run_code` was called from a run (a call carrying a run token). It guards accidental recursion, not a trust boundary: a hand-rolled request without the header is not detected |
 | `RUN_UNKNOWN` | `cancel_run` only: no running program of this session has that id; `active` lists those that do run |
-| `SCRIPT_UNAVAILABLE_REMOTE` | the session's project lives on another System; the child runs on cc's own machine |
 
 An anonymous caller (`/mcp`, no session) is a thrown `TOOL_ERROR`: the tool runs as a session.
 
@@ -237,6 +236,16 @@ All in `src/codeMode/limits.ts`.
 
 A session whose `mode` is `plan` when the run starts gets a child under the Node permission model (`childArgv`, `src/codeMode/runCode.ts`): `--permission --allow-fs-read=*`, plus `--allow-net` when the running Node knows that flag (a Node that does not know it does not gate the network, so the child's network is open on every Node). No write, child-process, worker, addon or WASI grant. Its calls back into cc still work (they are gated as the plan-mode session). A mode change mid-run does not re-flag the child.
 
+## A session on another System
+
+A caller whose project is on another System (`onAnotherSystem`, `src/codeMode/runCode.ts`) runs `run_code` like any other, and its program runs on cc's own machine: its checkout is not there, and `localhost` is cc's machine. The child is started with `REMOTE_SESSION_ARG`.
+
+- **Refused imports.** The program's own `import()` of `fs`, `fs/promises` or `child_process`, with or without `node:`, throws `MODULE_UNSUPPORTED_REMOTE` (a `resolve` hook in `src/codeMode/runtime.ts`). It keeps a program from taking cc's disk and processes for its System's; it is not a security limit, and `process.getBuiltinModule` stays open.
+- **Not limited:** what a plugin's own module imports and does, a module the program imports by path, and the file paths a plugin hands out. Those files are on cc's machine; `system_transfer` from `{system: 'local', path}` copies one to the caller's.
+- **Start directory:** `os.tmpdir()`.
+- A path that exists only on the other System fails its import with Node's own module-not-found error.
+- [Plan mode](#plan-mode) applies on top.
+
 ## Progress and cancellation
 
 A **single, non-batch** `tools/call` whose `Accept` includes `text/event-stream` may answer as an SSE stream (`createCallStream`, `src/mcp/callStream.ts`); every other request answers one `application/json` as before.
@@ -257,6 +266,7 @@ Between the child and cc; not an application API.
 |---|---|
 | Env overlay | `CC_RUN_URL` = `<origin>/mcp/<callerId>` (the origin from the request's own socket, `ctx.selfUrl`), `CC_RUN_TOKEN` |
 | Code in | the program is written to the child's stdin |
+| `REMOTE_SESSION_ARG` | the child's argument when the caller is [on another System](#a-session-on-another-system). An argument, not an env var, so that no process the run starts inherits it |
 | Token | minted per run (`RunRegistry.open`), revoked when the process settles (`close`); a grandchild that outlives the run cannot call afterwards |
 | `x-cc-run-token` (`RUN_TOKEN_HEADER`) | on every call and on the result delivery. A token that is unknown, spent, or belongs to another session is `403` `RUN_TOKEN_INVALID`. While the session's process is being replaced, a call waits for it (`RUN_CALLER_RETURN_WAIT_MS`) and the token is checked after the wait. A valid one sets `ctx.run` (so `run_code` refuses `SCRIPT_NESTED`) and composes `describe_tools` in |
 | `POST /mcp/<sid>/run-result` | authorised by the token and its session id alone, so it is accepted while the session has no process; body `{result: string \| null, resultKind?: 'text' \| 'json', resultChars: integer, truncated: boolean, error?: {name, message, code?, status?}}`, where `resultKind` is required iff `result` is non-null; `204` accepted; `403` `RUN_TOKEN_INVALID`; `400` `ARGS_INVALID` for another shape, a `resultKind` without a result or a result without one; `409` `RUN_RESULT_DELIVERED` — the first delivery wins |

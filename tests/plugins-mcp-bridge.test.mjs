@@ -44,7 +44,7 @@ async function withChild(body, fn, { tool = {}, session = null } = {}) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
 
-  const known = id => (session !== null && id === session ? { project: 'demo' } : undefined);
+  const known = id => (session !== null && id === session ? { project: 'demo', transcriptPlace: { system: 'local' } } : undefined);
   const bridge = createMcpBridge({
     instances: { anyForSession: known },
     listMcpPlugins: () => [{

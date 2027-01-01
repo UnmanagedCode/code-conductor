@@ -18,7 +18,7 @@ Setting `process.env.PATH` alone puts a stub in front of nothing under the gate,
 | Test | Under the gate | Why |
 |---|---|---|
 | `tests/mcp-inspect-tools.test.mjs`, a command that backgrounds a silent process | skipped unless the handle is a `LocalSystem` | a provider reports a command's end only when its output streams close ([systems-protocol.md](systems-protocol.md) §5) |
-| `tests/run-code.test.mjs`, a detached grandchild holding the pipes | skipped unless the handle is a `LocalSystem` | the same, and `run_code` is refused for a session on another system, so its program always runs on the in-process runner |
+| `tests/run-code.test.mjs`, a detached grandchild holding the pipes | skipped unless the handle is a `LocalSystem` | the same, and a program always runs through the `local` handle, which is in-process outside the gate |
 | `tests/run-code.test.mjs`, timeout kills the whole process group | without `processGroupSignal`, asserts that the grandchild survives | only the direct child can be signalled there |
 | `tests/projects.test.mjs`, the failing `git init` and no git on PATH | skipped unless the handle is a `LocalSystem` | they pin cc's own error mapping, forced through ambient `GIT_DIR` / `PATH` |
 | `tests/link-file-target.test.mjs`, explicit project | expects the handle's own `remoteId` | row 1 binds `local` to a named target; in-process it is null |

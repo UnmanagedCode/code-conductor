@@ -397,7 +397,7 @@ test('a run-result body past what the caps allow is refused 413 before it is par
 test('a detached grandchild holding the pipes does not hold the call or its token past the run', async (t) => {
   if (!(localSystem() instanceof LocalSystem)) {
     t.skip('a provider reports a command\'s end only when its output streams close, so the grandchild holds the call; '
-      + 'run_code is refused for a session on another system, so its program always runs on the in-process runner');
+      + 'a program always runs through the `local` handle, which is in-process outside the gate');
     return;
   }
   const t0 = Date.now();
