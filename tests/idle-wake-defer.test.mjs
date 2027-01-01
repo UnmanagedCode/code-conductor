@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { api, waitFor, instForSession, settle } from './helpers.mjs';
 import { WAKE_CALLBACK_MARKER, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import {
-  setupIdleWake, callTool, unwrap, spawnReady, spawnDriver, spawnReadyWithScenario,
+  setupIdleWake, callTool, placeBelow, unwrap, spawnReady, spawnDriver, spawnReadyWithScenario,
   countUserEchoes, findStubFor, SCENARIO_BG_HANG, SCENARIO_BG_COMPLETE,
   SCENARIO_BG_MIDTURN, SCENARIO_BG_CONSUMED,
 } from './idleWakeCase.mjs';
@@ -36,6 +36,7 @@ test('a renewal defers the wake to the reseed turn — exactly one, naming the p
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', RENEW);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
   const targetInstanceId = target.id;
@@ -89,6 +90,7 @@ test('a REQUESTED renewal wakes the conductor: one wake, after the reseed', asyn
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', REQUEST);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
   const targetInstanceId = target.id;
@@ -141,6 +143,7 @@ test('the wake DEFERS while the target has a live background Agent task', async 
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_BG_HANG);
+  placeBelow(targetId, callerId);
 
   await callTool('send_prompt',
     { sessionId: targetId, text: 'kick off a background agent' }, { caller: callerId });
@@ -171,6 +174,7 @@ test('the wake delivers exactly once after the subagent completes and a follow-u
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_BG_COMPLETE);
+  placeBelow(targetId, callerId);
 
   await callTool('send_prompt',
     { sessionId: targetId, text: 'kick off a background agent' }, { caller: callerId });
@@ -208,6 +212,7 @@ test('the wake defers a MID-TURN subagent completion until the re-invocation tur
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_BG_MIDTURN);
+  placeBelow(targetId, callerId);
 
   // Turn 1: spawns the agent and its task_notification fires MID-TURN, so
   // activeAgentTasks is back to 0 by this turn_end.
@@ -256,6 +261,7 @@ test('the wake fires at turn_end when a MID-TURN completion was consumed in-turn
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_BG_CONSUMED);
+  placeBelow(targetId, callerId);
 
   // One turn: agent launched (async ack) → task_notification MID-TURN → a
   // later Bash round-trip (the consuming top-level tool_result) → turn_end.

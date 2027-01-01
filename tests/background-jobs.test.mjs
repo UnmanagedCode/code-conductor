@@ -108,10 +108,10 @@ test('jobWaiters: a dead session with a leftover job seeds nothing', () => {
   assert.deepEqual([...jobWaiters(insts, graph({ W: ['P'] }))], []);
 });
 
-test('jobWaiters: cyclic ownership terminates', () => {
-  const insts = [inst('A', { jobs: 1 }), inst('B')];
-  const got = jobWaiters(insts, graph({ A: ['B'], B: ['A'] }));
-  assert.deepEqual([...got].sort(), ['A', 'B']);
+test('jobWaiters: owners reached along several paths are each marked once', () => {
+  const insts = [inst('P'), inst('C'), inst('W', { jobs: 1 })];
+  const got = jobWaiters(insts, graph({ W: ['C', 'P'], C: ['P'] }));
+  assert.deepEqual([...got].sort(), ['C', 'P', 'W']);
 });
 
 test('jobWaiters: a sibling of W and a session with no job below it stay unmarked', () => {

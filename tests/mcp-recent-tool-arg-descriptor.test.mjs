@@ -16,6 +16,7 @@ import { InstanceManager } from '../src/instances.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 import { buildRecentMessages } from '../src/mcp/handlers.ts';
 import { localPlace } from '../src/projects.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO_WS = path.join(__dirname, 'fixtures', 'scenario-ws.json');
@@ -29,7 +30,7 @@ const SCENARIO_WS = path.join(__dirname, 'fixtures', 'scenario-ws.json');
 // Instance._setStatus's 'turn_start' emit, which these injected fakes never run,
 // so the test drives onTurnStart directly.
 function armWake(instances, callerSid, targetSid, timeoutMs) {
-  instances.noteDispatch(callerSid, targetSid, timeoutMs);
+  noteOwner(instances, callerSid, targetSid, timeoutMs);
   instances._idleHub.onTurnStart(instances.liveForSession(targetSid).id);
 }
 

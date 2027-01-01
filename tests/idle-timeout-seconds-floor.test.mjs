@@ -32,6 +32,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { fileURLToPath } from 'node:url';
+import { placeUnder } from './placeUnder.mjs';
 
 // The constant is computed at module load from the env var, so this must be set
 // before src/idleSubscriptions.ts is pulled in — hence the dynamic import of the
@@ -121,6 +122,7 @@ test('the first second ABOVE the floored ceiling is refused, with the floored nu
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady();
+  placeUnder(instForSession(instances, targetId), instForSession(instances, callerId));
 
   // 1800 is exactly what round/ceil would have let through. The expected refusal
   // text is written out in full rather than interpolated, so a mutated constant
@@ -152,6 +154,7 @@ test('the LARGEST accepted window arms a heartbeat no longer than the ms ceiling
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady(SCENARIO_OPEN); // stays mid-turn, so the arm is observable
+  placeUnder(instForSession(instances, targetId), instForSession(instances, callerId));
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 

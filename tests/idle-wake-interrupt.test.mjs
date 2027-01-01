@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { api, waitFor, instForSession, settle } from './helpers.mjs';
 import { WAKE_CALLBACK_MARKER, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import {
-  setupIdleWake, callTool, unwrap, spawnReady, spawnDriver, waitParkedMidBlock,
+  setupIdleWake, callTool, placeBelow, unwrap, spawnReady, spawnDriver, waitParkedMidBlock,
   spawnReadyWithScenario, countUserEchoes, findStubFor, watchBeats,
   findInterruptedStubFor, SCENARIO_OPEN,
 } from './idleWakeCase.mjs';
@@ -32,6 +32,7 @@ test('interrupt_turn force:true wakes the INTERRUPTER not at all', async () => {
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -58,12 +59,13 @@ test('a forced interrupt silences ONLY the interrupter; every other owner is wok
   // The disarm is caller-scoped. Clearing the whole per-target map instead left
   // every other owner with no stub, no heartbeat, and a wait nothing could ever
   // end — and the interrupter need not be an owner at all, so any session that
-  // could address a target could silence its watchers. Multi-owner is
-  // first-class: the edge is spawn OR dispatch.
+  // could address a target could silence its watchers. Two owners: the target is
+  // below A, which is below B, and both prompt it.
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const aId = await spawnDriver();
   const bId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, aId, bId);
   const target = instForSession(instances, targetId);
   const a = instForSession(instances, aId);
   const b = instForSession(instances, bId);
@@ -103,6 +105,7 @@ test('the UI stop button (no interrupter) tells EVERY owner the turn was interru
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -129,6 +132,7 @@ test('a SOFT interrupt leaves the wake armed, and the heartbeat keeps firing', a
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -165,6 +169,7 @@ test('a soft interrupt by an IDENTIFIED caller disarms nothing — the heartbeat
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
   await callTool('send_prompt',

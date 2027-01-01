@@ -13,6 +13,7 @@ import { quiesceHub } from './hubQuiesce.mjs';
 import { settleSessionWrites } from '../src/sessionStore.ts';
 import { localPlace, sessionFilePath } from '../src/projects.ts';
 import { addCustomModel } from '../src/appSettings.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const SCENARIO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'scenario-resume-strict.json');
 
@@ -70,7 +71,7 @@ async function owned(w) {
   const o = await spawned();
   const sent = [];
   o.prompt = async (t) => { sent.push(t); };
-  instances.noteDispatch(o.sessionId, w.sessionId, 600_000);
+  noteOwner(instances, o.sessionId, w.sessionId, 600_000);
   w._setStatus('turn');
   w._setStatus('idle');
   assert.ok(instances._idleHub.hasArmedWake(w.id));
@@ -215,7 +216,7 @@ test('the last status frame of a refused rewind on a stopped session shows nothi
   await root.prompt('go');
   await waitFor(() => root.status === 'idle' && (root.summary().liveTurnEnds ?? 0) >= 1);
   const { inst } = await resumed();
-  instances.noteDispatch(root.sessionId, inst.sessionId, 600_000);
+  noteOwner(instances, root.sessionId, inst.sessionId, 600_000);
   await inst.kill({ graceMs: 50 });
   await quiesceHub(instances._idleHub);
   const frames = [];
@@ -363,7 +364,7 @@ test('a tree is not quiescent while a worker in it is relaunching', async () => 
   await root.prompt('go');
   await waitFor(() => root.status === 'idle' && (root.summary().liveTurnEnds ?? 0) >= 1);
   const { inst } = await resumed();
-  instances.noteDispatch(root.sessionId, inst.sessionId, 600_000);
+  noteOwner(instances, root.sessionId, inst.sessionId, 600_000);
   assert.equal(instances.isTreeQuiescent(root.id), true, 'premise: nothing under way');
   const held = holdNext(inst, 'launch');
   launcher.plan.push({ hold: true });

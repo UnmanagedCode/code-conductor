@@ -60,9 +60,9 @@ export function backgroundJobsNote(sessionId: string, jobs: BackgroundJob[], now
 }
 
 // Every instance that reads as waiting on a background job: each live instance
-// with a job of its own, and every live owner above it (spawn ∪ dispatch — the
-// owners the re-invocation turn will wake). A dead owner stops the climb; the
-// visited set makes cyclic ownership terminate.
+// with a job of its own, and every live owner above it (the owners the
+// re-invocation turn will wake). A dead owner stops the climb; the visited set
+// counts an owner reached along several paths once.
 export function jobWaiters(
   insts: Array<{ id: string; status: string; backgroundJobs: BackgroundJob[] }>,
   ownersOf: (id: string) => string[],

@@ -12,11 +12,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, waitFor, instForSession, settle } from './helpers.mjs';
 import {
-  setupIdleWake, callTool, spawnReady, spawnDriver, spawnReadyWithScenario, restWorker,
+  setupIdleWake, callTool, placeBelow, spawnReady, spawnDriver, spawnReadyWithScenario, restWorker,
   SCENARIO_OPEN,
 } from './idleWakeCase.mjs';
 import { parseWakeCallback } from '../shared/wakeCallback.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 let baseUrl, instances;
 setupIdleWake((c) => { ({ baseUrl, instances } = c); });
@@ -43,6 +44,7 @@ test('a NORMAL worker that crashes mid-turn wakes its owner once with EXITED, an
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const workerSid = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(workerSid, callerId);
   const caller = instForSession(instances, callerId);
   const worker = instForSession(instances, workerSid);
   await armedMidTurn(callerId, worker);
@@ -63,6 +65,7 @@ test('a PERSISTENT worker that crashes mid-turn wakes its owner with EXITED at o
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const worker = await restWorker('p', SCENARIO_OPEN);
+  placeBelow(worker.sessionId, callerId);
   const caller = instForSession(instances, callerId);
   await armedMidTurn(callerId, worker);
 
@@ -95,7 +98,7 @@ test('an EXITED wake held for a mid-turn recipient still names the sessionId aft
   instances.byId.set(cond.id, cond);
   instances.byId.set(work.id, work);
   try {
-    instances.noteDispatch(cond.sessionId, work.sessionId);
+    noteOwner(instances, cond.sessionId, work.sessionId);
     instances._idleHub.onTurnStart(work.id);
     work.proc = null;
     instances._idleHub.onTargetExit(work.id, { sessionId: work.sessionId, code: 1, signal: null });
@@ -124,6 +127,7 @@ test('an uncommanded CLEAN exit mid-turn still wakes the owner of a normal worke
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const workerSid = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(workerSid, callerId);
   const caller = instForSession(instances, callerId);
   const worker = instForSession(instances, workerSid);
   await armedMidTurn(callerId, worker);
@@ -144,11 +148,12 @@ test('every armed owner of a worker that exits on its own gets exactly one EXITE
   const aId = await spawnDriver();
   const bId = await spawnDriver();
   const workerSid = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(workerSid, aId, bId);
   const a = instForSession(instances, aId);
   const b = instForSession(instances, bId);
   const worker = instForSession(instances, workerSid);
   await armedMidTurn(aId, worker);
-  instances.noteDispatch(bId, workerSid); // mid-turn: arms b at once
+  noteOwner(instances, bId, workerSid); // mid-turn: arms b at once
   assert.deepEqual(Object.values(instances._idleSubscriberSnapshot()).flat().sort(), [aId, bId].sort(),
     'precondition: both owners armed');
 

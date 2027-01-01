@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor } from './helpers.mjs';
 import { encodeCwd } from '../src/projects.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-resume.json');
@@ -611,7 +612,7 @@ test('a subscriber woken by a prune does not hang, and is not told the worker fa
     // The arm itself is the real path — ownership recorded, then the target's turn
     // start — driven directly here because these instances came up over REST with
     // no conductor to dispatch from.
-    ctx.instances.noteDispatch(cInst.sessionId, tInst.sessionId, 600_000);
+    noteOwner(ctx.instances, cInst.sessionId, tInst.sessionId, 600_000);
     ctx.instances._idleHub.onTurnStart(tInst.id);
     assert.equal(ctx.instances._idleHub.hasArmedWake(tInst.id), true);
 

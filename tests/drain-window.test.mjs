@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
 import { SessionTransition } from '../src/sessionTransition.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-drain-window.json');
@@ -173,7 +174,7 @@ test('a queued write severed by the drain clears queuedPromptPending; a later id
   let parked;
   try {
     hub._buildFoldedStub = async () => 'stub';
-    instances.noteDispatch(inst.sessionId, worker.sessionId);
+    noteOwner(instances, inst.sessionId, worker.sessionId);
     hub.onTurnStart(worker.id);
     worker.status = 'idle';
     instances.emit('event', { id: worker.id, ev: { kind: 'turn_end', isError: false, stopReason: 'end_turn' } });

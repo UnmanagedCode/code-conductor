@@ -15,6 +15,7 @@ import { InstanceManager } from '../src/instances.ts';
 import { posixPlatform } from '../src/platform/posix.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 import { WAKE_BODY_SEP, parseWakeCallback } from '../shared/wakeCallback.ts';
+import { noteOwner, placeUnder } from './placeUnder.mjs';
 
 function rig(t) {
   const instances = new InstanceManager({ platform: posixPlatform });
@@ -39,7 +40,7 @@ function rig(t) {
     instances.byId.set(id, inst);
     return inst;
   };
-  const own = (owner, target) => instances.noteDispatch(owner.sessionId, target.sessionId);
+  const own = (owner, target) => noteOwner(instances, owner.sessionId, target.sessionId);
   const start = (x) => { x.status = 'turn'; hub.onTurnStart(x.id); };
   const emit = (x, ev) => instances.emit('event', { id: x.id, ev });
   const end = (x) => { x.status = 'idle'; emit(x, { kind: 'turn_end', isError: false, stopReason: 'end_turn' }); };
@@ -71,12 +72,13 @@ const UNSTEERABLE_BUSY = { status: 'turn', acceptsMidTurnSteering: false };
 const DELIVERED = { delivered: 1, held: 0 };
 const HELD = { delivered: 0, held: 1 };
 
-// Invariant: every conductor waiting on the sender gets the message — owner by
-// dispatch and owner by spawn alike — and an owner's own owner does not.
+// Invariant: every conductor waiting on the sender gets the message — its spawner,
+// and one further up that prompted it — and one that did not prompt it does not.
 test('both kinds of owner get the message; a grand-owner does not', async (t) => {
   const r = rig(t);
   const A = r.mk('A'), B = r.mk('B'), G = r.mk('G');
   const C = r.mk('C', { callerInstanceId: 'B' });
+  placeUnder(C, B, A, G);
   r.own(A, C);
   r.own(G, A);
   r.start(C);

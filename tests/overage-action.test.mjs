@@ -22,6 +22,7 @@ import { getAccountUsage } from '../src/accountUsage.ts';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { installUsageSeamTripwire, assertUsageSeamInjected, assertUsageSeamsInstalled } from './overageUsageSeam.mjs';
 import { ensureConductProject, CONDUCT_PROJECT_NAME, isConductorInstance } from '../src/conduct.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
@@ -803,21 +804,11 @@ test('cancelling a session\'s overage state clears its un-armed flag mid-window'
 // `internal:true` wake the queue intercept does not hold and starting a fresh turn
 // on the conductor just stopped.
 //
-// WHY THE TARGET IS NON-OWNED — do NOT "simplify" this back to a conducted worker.
-// This test used to stage a CONDUCTED ollama worker under the Claude conductor. Card
-// 2026-0212 root-scoped `_inUsageWindowFlow`, so such a worker is now IN the flow and
-// Pass 3 stops it — that staging no longer produces a target Pass 3 leaves running.
-// The only remaining reachable shape is a NON-OWNED one: `IdleSubscriptionHub`
-// imposes no ownership check, so a conductor can hold a wake (via `noteDispatch`) on
-// a standalone session it never spawned, which has no `callerInstanceId` for the root
-// walk to climb and so stays exempt. That non-owned wake edge is **card 2026-0213**
-// and is deliberately NOT fixed here.
-//
-// NOT FIX-DEPENDENT, and it never was: root-scoping changes nothing for a parentless
-// session, so this staging behaves identically either side of card 2026-0212. What
-// the card made unreachable was the OLD staging, not the invariant. The mutant this
-// test exists to kill is unchanged — delete `this._severOverageWakes(inst)` from
-// `_directOverageStop`.
+// THE TARGET HAS NO LIVE SPAWN LINK — do NOT "simplify" it to a spawned worker: the
+// usage-window flow is judged at the root of the live links (`agentTreeRoot`), so a
+// spawned ollama worker under the Claude conductor is in the flow and Pass 3 stops
+// it. This one only records the conductor as its parent. That makes the conductor's
+// prompt arm a wake, and leaves the target its own root, exempt.
 //
 // `claudeWorker` is what makes the conductor in-control (Pass 1 only sees instances
 // in the flow), which is what gets the conductor stopped in Pass 2 — and the stop is
@@ -828,33 +819,28 @@ test('cancelling a session\'s overage state clears its un-armed flag mid-window'
 // tests/deferred-wake.test.mjs → 'stopping a session drops a subscription held by a
 // caller that does not OWN it'; it cannot be staged here, because a wake on the
 // conductor would require the conductor to be mid-turn.
-test('an idle conductor\'s wake on a NON-OWNED target Pass 3 leaves running is severed by the stop', async () => {
+test('an idle conductor\'s wake on a target below it that Pass 3 leaves running is severed by the stop', async () => {
   await boot(resumeRoutingScenario(), 'stop-resume');
   const conductor = await createInst({});
   const claudeWorker = await createInst({ conducted: true, callerInstanceId: conductor.id });
-  const standalone = await createInst({});   // NOT conducted, NO callerInstanceId
+  const standalone = await createInst({});   // no callerInstanceId
   const tripper = await createInst({});
   const cEvs = collect(conductor);
 
   standalone.backend = 'ollama';
   standalone.model = 'deepseek-v4-flash:cloud';
   standalone._refreshModelCapabilities();
-  // No `callerInstanceId`, so the root walk has nothing to climb and this session is
-  // its own root — which is exactly why it is exempt under BOTH the old downward
-  // predicate and the new root-scoped one. Deliberately asserted through
-  // `_inUsageWindowFlow` alone (not `agentTreeRoot`) so this test stays runnable, and
-  // fix-independent, either side of card 2026-0212.
   assert.equal(instances._inUsageWindowFlow(standalone), false,
     'precondition: an ollama-only root tree is outside the usage-window flow');
 
-  // The owned Claude worker going mid-turn arms the conductor's spawn-ownership wake.
+  // The spawned Claude worker going mid-turn arms the conductor's spawn-ownership wake.
   claudeWorker.prompt('STAY');
-  // The non-owned wake: noteDispatch arms immediately when the target is already
+  // The other wake: noteDispatch arms immediately when the target is already
   // mid-turn, so drive the standalone session first.
   standalone.prompt('STAY');
   await waitFor(() => claudeWorker.status === 'turn' && standalone.status === 'turn');
-  instances.noteDispatch(conductor.sessionId, standalone.sessionId);
-  assert.equal(instances.hasArmedWake(standalone.id), true, 'precondition: the non-owned wake is armed');
+  noteOwner(instances, conductor.sessionId, standalone.sessionId);
+  assert.equal(instances.hasArmedWake(standalone.id), true, 'precondition: the wake on it is armed');
   assert.equal(instances.isIdleCaller(conductor.id), true, 'precondition: two armed wakes');
   assert.equal(conductor.status, 'idle', 'precondition: the conductor takes the IDLE branch');
 
@@ -862,7 +848,7 @@ test('an idle conductor\'s wake on a NON-OWNED target Pass 3 leaves running is s
   await waitFor(() => sub(cEvs, 'auto_stop_overage').length > 0, { timeout: 10000 });
 
   assert.equal(standalone.status, 'turn',
-    'Pass 3 leaves the non-owned exempt target running — so only the stop\'s sever can drop its wake');
+    'Pass 3 leaves the exempt target running — so only the stop\'s sever can drop its wake');
   assert.equal(instances.hasArmedWake(standalone.id), false,
     'the wake on the still-running target is severed');
   assert.equal(instances.isIdleCaller(conductor.id), false, 'the conductor holds no wait');
@@ -2357,7 +2343,7 @@ test('ARM-T4a a stopped-un-armed worker that loses a wake stays un-armed', async
   assert.equal(instances._ownerConductor(worker), null, 'precondition: its owner is gone');
 
   const other = await createInst({});
-  instances.noteDispatch(worker.sessionId, other.sessionId);
+  noteOwner(instances, worker.sessionId, other.sessionId);
   assert.equal(other._overageGate().active, true, 'precondition: the lockout is still live');
   assert.equal(worker._overageDroppedCallbacks, false, 'precondition: the worker has lost nothing yet');
   injectMessageStart(other);
@@ -2386,7 +2372,7 @@ test('ARM-T4b a worker under an armed conductor is skipped, and the conductor is
   assert.equal(worker._overageDroppedCallbacks, false, 'precondition: nor did the worker');
 
   const other = await createInst({});
-  instances.noteDispatch(worker.sessionId, other.sessionId);
+  noteOwner(instances, worker.sessionId, other.sessionId);
   injectMessageStart(other);
   assert.equal(instances.hasArmedWake(other.id), false, 'precondition: the guard severed the wake');
 
@@ -2413,8 +2399,8 @@ test('ARM-T5 REGRESSION: a worker severed before its conductor is never armed; t
   const other = await createInst({});
   const cEvs = collect(conductor);
   const wEvs = collect(worker);
-  // The worker owns `other` by dispatch; its wake arms at `other`'s next turn start.
-  instances.noteDispatch(worker.sessionId, other.sessionId);
+  // The worker owns `other`, which it prompted; its wake arms at `other`'s next turn start.
+  noteOwner(instances, worker.sessionId, other.sessionId);
   assertIdleNoWake(conductor);
 
   const arms = spyArms();
@@ -2458,7 +2444,7 @@ test('ARM-T6 plain Stop: a caller severed by the stop is not armed', async () =>
   const caller = await createInst({});
   target.prompt('STAY');
   await waitFor(() => target.status === 'turn');
-  instances.noteDispatch(caller.sessionId, target.sessionId);
+  noteOwner(instances, caller.sessionId, target.sessionId);
   assert.equal(instances.isIdleCaller(caller.id), true, 'precondition: the caller waits on the mid-turn target');
 
   trip();
@@ -2480,7 +2466,7 @@ test('ARM-T7 a root-exempt caller severed by the guard is not armed', async () =
   exempt._refreshModelCapabilities();
   assert.equal(instances._inUsageWindowFlow(exempt), false, 'precondition: exempt');
   assert.equal(instances._inUsageWindowFlow(target), true, 'precondition: the target is in flow');
-  instances.noteDispatch(exempt.sessionId, target.sessionId);
+  noteOwner(instances, exempt.sessionId, target.sessionId);
 
   trip();
   injectMessageStart(target);
@@ -2508,7 +2494,7 @@ test('ARM-T8 REGRESSION: a worker severed under a sub-conductor arms the sub-con
   const { top, sub: c, worker } = await chainTree();
   const other = await createInst({});
   const cEvs = collect(c);
-  instances.noteDispatch(worker.sessionId, other.sessionId);
+  noteOwner(instances, worker.sessionId, other.sessionId);
   assertIdleNoWake(top);
   assertIdleNoWake(c);
 
@@ -2550,7 +2536,7 @@ test('ARM-T9 a severed sub-conductor arms its owner, one hop up', async () => {
   const { top, sub: c, worker } = await chainTree();
   const other = await createInst({});
   const topEvs = collect(top);
-  instances.noteDispatch(c.sessionId, other.sessionId);
+  noteOwner(instances, c.sessionId, other.sessionId);
   assertIdleNoWake(top);
 
   const arms = spyArms();
@@ -2613,7 +2599,7 @@ test('ARM-T11 REGRESSION: a queued-only sub-conductor that loses a wake does not
   await boot(resumeRoutingScenario(), 'stop-resume');
   const { top, sub: c } = await chainTree();
   const other = await createInst({});
-  instances.noteDispatch(c.sessionId, other.sessionId);
+  noteOwner(instances, c.sessionId, other.sessionId);
 
   const arms = spyArms();
   try {
@@ -2644,7 +2630,7 @@ test('ARM-T12 an armed owner reached through a worker\'s sever keeps its resume 
   const { conductor, worker } = await idleTree();
   const other = await createInst({});
   const cEvs = collect(conductor);
-  instances.noteDispatch(worker.sessionId, other.sessionId);
+  noteOwner(instances, worker.sessionId, other.sessionId);
   conductor.prompt('STAY');
   await waitFor(() => conductor.status === 'turn');
 
@@ -2681,7 +2667,7 @@ test('ARM-T13 a worker whose conductor exited arms itself, not the dead conducto
   await boot(resumeRoutingScenario(), 'stop-resume');
   const { conductor, worker } = await idleTree();
   const other = await createInst({});
-  instances.noteDispatch(worker.sessionId, other.sessionId);
+  noteOwner(instances, worker.sessionId, other.sessionId);
   await conductor.kill({ graceMs: 500 });
   await waitFor(() => !conductor.proc, { timeout: 10000 });
   assert.equal(instances.get(conductor.id), conductor, 'precondition: the dead conductor stays registered');

@@ -136,7 +136,7 @@ export function renewalDeferredBy(inst: Pick<InstanceLike, '_overageQueue' | 'ac
 
 // The server-generated mechanical state block — a safety net for a degraded or
 // incomplete self-authored summary. Enumerates, from live manager state, every
-// instance the caller spawned (Instance.callerInstanceId, the same tracking
+// instance the caller spawned or adopted (Instance.callerInstanceId, the same tracking
 // `conductedSubtreeOf`/the sub-agent panel use) that is still live, plus the
 // caller's own owned wake targets. If the summary's roster and this
 // block disagree, this block wins for EXISTENCE (a worker it lists is really
@@ -147,7 +147,7 @@ function buildStateBlock(manager: InstanceManagerLike, callerInstanceId: string)
   const subs = manager.ownedWakeTargetsOf(callerInstanceId);
   const lines = [
     MECHANICAL_STATE_HEADER,
-    'Live instances you spawned:',
+    'Live instances you spawned or adopted:',
   ];
   lines.push(workers.length
     ? workers.map((w) => `  - sessionId=${w.sessionId} project=${w.project} `

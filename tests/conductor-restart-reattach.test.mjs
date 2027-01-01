@@ -365,15 +365,23 @@ test('a turn that ended while the conductor was down and one that ends during it
   assert.ok(text.includes('> first'), text);
 });
 
+// A section lead `c` of `other`, stopped, and its worker mid-turn on a prompt of
+// `other`: two owners, one of them away.
+async function leadDownAndTopWaiting(r) {
+  const other = await r.conductor();
+  const c = await sectionLead(r, other);
+  const w = await worker(r, c, freeform);
+  await seedSessionJsonl(localPlace(path.join(r.projectsRoot, CONDUCT_PROJECT_NAME)), c.backingSessionId);
+  await stop(r, c);
+  await r.dispatch(other, w);
+  return { other, c, w };
+}
+
 // Invariant: a report owed to the returned spawner is deferred like any wake while
 // the worker has a live subagent, and each of the two conductors then gets one.
 test('a report owed while the worker has a live subagent waits for it, and the spawner and another waiting conductor get one wake each', async (t) => {
   const r = await boot(t);
-  const c = await r.conductor();
-  const other = await r.conductor();
-  const w = await worker(r, c);
-  await stop(r, c);
-  await r.dispatch(other, w);
+  const { other, c, w } = await leadDownAndTopWaiting(r);
   // A live subagent defers the other conductor's wake, so it stays armed.
   say(w.proc, { type: 'system', subtype: 'task_started', task_id: 'bg1', task_type: 'local_agent', tool_use_id: 'tu1' });
   await r.finish(w);
@@ -393,18 +401,14 @@ test('a report owed while the worker has a live subagent waits for it, and the s
 // Invariant: only the spawner's own wake settles what the spawner is owed.
 test('a turn that ended while the spawner was down wakes the other conductor then, and the spawner once it is back', async (t) => {
   const r = await boot(t);
-  const c = await r.conductor();
-  const other = await r.conductor();
-  const w = await worker(r, c);
-  await stop(r, c);
-  await r.dispatch(other, w);
+  const { other, c, w } = await leadDownAndTopWaiting(r);
   await r.finish(w);
   wokenAbout(r, w, [other.proc]);
   await r.finish(other);
   const back = await start(r, c);
   await waitFor(() => r.wakes().length > 1, { timeout: 3000, label: 'the wake of the spawner' });
   await r.finish(back);
-  wokenAbout(r, w, [other.proc, back.proc]);
+  assert.ok(wakesAbout(r, w).length === 2 && wakesAbout(r, w)[1].child === back.proc, 'one wake for each');
   assert.match(wakesAbout(r, w)[1].text, /finished its turn/);
 });
 

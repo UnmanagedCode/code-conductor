@@ -26,7 +26,7 @@ function stateContentOf(stateBlock) {
 test('parseRenewSeed round-trips buildRenewSeed with summary, followUp and state', () => {
   const stateBlock = '--- MECHANICAL STATE (server-generated at renewal; safety net — if this '
     + 'disagrees with your summary above, this list wins for EXISTENCE, the summary wins for '
-    + 'INTENT) ---\nLive instances you spawned:\n  (none)\nWorkers you own (their next turn wakes '
+    + 'INTENT) ---\nLive instances you spawned or adopted:\n  (none)\nWorkers you own (their next turn wakes '
     + 'you):\n  (none)';
   const seed = buildRenewSeed({
     summary: 'HANDOFF-XYZ: finish task Q',
@@ -75,7 +75,7 @@ test('parseRenewSeed returns null for an ordinary prompt, a wake stub and a forw
 test('parseRenewSeed splits on the last mechanical-state header so a summary quoting it stays in the summary', () => {
   const stateBlock = '--- MECHANICAL STATE (server-generated at renewal; safety net — if this '
     + 'disagrees with your summary above, this list wins for EXISTENCE, the summary wins for '
-    + 'INTENT) ---\nLive instances you spawned:\n  (none)\nWorkers you own (their next turn wakes '
+    + 'INTENT) ---\nLive instances you spawned or adopted:\n  (none)\nWorkers you own (their next turn wakes '
     + 'you):\n  (none)';
   const summaryQuotingHeader =
     'Before the clear my summary quoted the mechanical state marker itself:\n\n'
@@ -103,7 +103,7 @@ test('parseRenewSeed splits on the last mechanical-state header so a summary quo
 test('parseRenewSeed splits the follow-up at the LAST fence, not the first, when the summary also quotes it', () => {
   const stateBlock = '--- MECHANICAL STATE (server-generated at renewal; safety net — if this '
     + 'disagrees with your summary above, this list wins for EXISTENCE, the summary wins for '
-    + 'INTENT) ---\nLive instances you spawned:\n  (none)\nWorkers you own (their next turn wakes '
+    + 'INTENT) ---\nLive instances you spawned or adopted:\n  (none)\nWorkers you own (their next turn wakes '
     + 'you):\n  (none)';
   const summaryQuotingFollowUp =
     'Earlier I quoted the fence format for reference:\n\n'

@@ -12,6 +12,7 @@ import { api, waitFor } from './helpers.mjs';
 import { boot, ollamaModels, ALPHA, TO_BETA } from './relaunchCase.mjs';
 import { endTurn } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
+import { placeUnder } from './placeUnder.mjs';
 import { heldRun } from './backgroundRunCase.mjs';
 import { addCustomModel } from '../src/appSettings.ts';
 import { DEFAULT_SUBSCRIBE_TIMEOUT_MS } from '../src/idleSubscriptions.ts';
@@ -349,6 +350,7 @@ test('20: forks ending during a respawn keep the decline note on the held wake',
   const r = await boot(t);
   const c = await r.conductor();
   const w = await r.session();
+  placeUnder(w, c);
   const res = await fetch(`${r.baseUrl}/mcp/${encodeURIComponent(c.sessionId)}?format=text`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -528,6 +530,7 @@ test('13h: a dead section lead with a kept wake does not hold back its owner\'s 
   const owner = await r.conductor();
   const lead = await r.conductor();
   const w = await r.session();
+  placeUnder(w, lead, owner);
   await r.dispatch(owner, lead);
   await r.dispatch(lead, w);
   await r.finish(lead);
@@ -553,6 +556,7 @@ async function leadOnProgram(t) {
   const r = await boot(t);
   const owner = await r.conductor();
   const lead = await r.conductor();
+  placeUnder(lead, owner);
   await r.dispatch(owner, lead);
   const run = heldRun(r.instances, lead);
   await r.finish(lead);

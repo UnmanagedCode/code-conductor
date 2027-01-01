@@ -22,6 +22,7 @@ import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { localPlace } from '../src/projects.ts';
 import { parseForwardFrame, splitForwardedMessages } from '../shared/forwardFrame.ts';
 import { mkdtemp } from './tmpRegistry.mjs';
+import { placeUnder } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO_WS = path.join(__dirname, 'fixtures', 'scenario-ws.json');
@@ -508,12 +509,12 @@ test('forward: a successful forward still arms the caller\'s wake', async () => 
   const sourceSid = await spawnReady('p');
   const targetSid = await spawnReady('p');
   instForSession(instances, sourceSid)._emitUi({ kind: 'text_delta', msgId: 'm1', blockIdx: 0, text: 'payload' });
+  placeUnder(instForSession(instances, targetSid), instForSession(instances, callerId));
 
   await callTool('send_prompt', {
     sessionId: targetSid, forward: { sessionId: sourceSid }, text: 'go',
   }, { caller: callerId });
-  // No result field says so any more — the wake is not a thing you opt into, so
-  // the observables are the ownership edge the send recorded and the stub it
+  // No result field reports an armed wake, so the observables are the ownership edge the send recorded and the stub it
   // eventually delivers.
   const target = instForSession(instances, targetSid);
   assert.deepEqual(instances._idleHub.ownersOf(target.id),

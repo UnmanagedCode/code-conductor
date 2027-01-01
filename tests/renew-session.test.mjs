@@ -27,6 +27,7 @@ import { heldRun } from './backgroundRunCase.mjs';
 import { isConducted, isPersistent, isArchived, getTitle, getSessionMode } from '../src/sessionStore.ts';
 import { rotate } from './segmentChain.mjs';
 import { encodeCwd } from '../src/projects.ts';
+import { noteOwner, placeUnder } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-renew.json');
@@ -47,7 +48,7 @@ let nextRpcId = 1;
 // without running a turn (the target must stay idle for the rotation under test)
 // drive onTurnStart directly — the same call Instance._setStatus makes.
 function armWake(instances, callerSid, targetSid, timeoutMs) {
-  instances.noteDispatch(callerSid, targetSid, timeoutMs);
+  noteOwner(instances, callerSid, targetSid, timeoutMs);
   instances._idleHub.onTurnStart(instances.liveForSession(targetSid).id);
 }
 
@@ -1298,7 +1299,7 @@ test("a rotation no init reports a mode for keeps the worker's recorded mode", a
 // ---------------------------------------------------------------------------
 
 // Spawn a `.conduct` conductor (the only kind offered the drive tools) + a `worker`
-// (both idle); the worker is in project p.
+// below it (both idle); the worker is in project p.
 async function pair(srv) {
   await api(srv.baseUrl, 'POST', '/api/projects', { name: 'p' });
   const conductor = await api(srv.baseUrl, 'POST', '/api/instances', { project: '.conduct', role: 'conductor', playbookEnforcement: 'warn', mode: 'bypassPermissions' });
@@ -1307,7 +1308,9 @@ async function pair(srv) {
   const wSid = worker.body.sessionId;
   await waitFor(() => instForSession(srv.instances, condSid)?.status === 'idle'
     && instForSession(srv.instances, wSid)?.status === 'idle');
-  return { condSid, wSid, cond: instForSession(srv.instances, condSid), worker: instForSession(srv.instances, wSid) };
+  const cond = instForSession(srv.instances, condSid), target = instForSession(srv.instances, wSid);
+  placeUnder(target, cond);
+  return { condSid, wSid, cond, worker: target };
 }
 
 const echoWith = (inst, needle) => inst.ringSnapshot().find(
@@ -1728,9 +1731,10 @@ test('the decline reaches the conductor that ASKED, not another watcher', async 
     const watcher = instForSession(srv.instances, watcherSid);
     const asker = instForSession(srv.instances, askerSid);
 
+    placeUnder(instForSession(srv.instances, wSid), asker, watcher);
     // The bystander OWNS the worker first, so insertion order would hand it the
     // note. Recorded without arming — the worker's own request turn arms both.
-    srv.instances.noteDispatch(watcherSid, wSid);
+    noteOwner(srv.instances, watcherSid, wSid);
     await callTool(srv.baseUrl, 'renew_session',
       { sessionId: wSid, directive: `${DIRECTIVE}: roster` }, { caller: askerSid });
     await callTool(srv.baseUrl, 'send_prompt', { sessionId: wSid, text: 'go1' });

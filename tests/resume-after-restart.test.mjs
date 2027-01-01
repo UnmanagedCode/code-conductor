@@ -35,6 +35,7 @@ import { quiesceHub } from './hubQuiesce.mjs';
 import { pidAlive } from './codeModeClient.mjs';
 import { gate, heldRun, pidProgram, startRun, wakesOf } from './backgroundRunCase.mjs';
 import { getDefaultPlaybookEnforcement, setDefaultPlaybookEnforcement } from '../src/conductorConventions.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
@@ -146,7 +147,7 @@ test('shutdownForResumeSync records no exit cause, logs no spontaneous exit, and
   };
   const owner = await spawnRest();
   const worker = await spawnRest();
-  instances.noteDispatch(owner.sessionId, worker.sessionId);
+  noteOwner(instances, owner.sessionId, worker.sessionId);
   instances._idleHub.onTurnStart(worker.id);
   assert.equal(instances.hasArmedWake(worker.id), true, 'precondition: the owner is armed on the worker');
 

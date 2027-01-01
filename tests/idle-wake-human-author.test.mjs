@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { waitFor, instForSession, driveTurn } from './helpers.mjs';
+import { quiesceHub } from './hubQuiesce.mjs';
 import { setupIdleWake, callTool, findInterruptedStubFor } from './idleWakeCase.mjs';
 import { HUMAN_PROMPT_QUOTE_MAX_CHARS } from '../src/promptAuthor.ts';
 import { parseWakeCallback, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
@@ -138,16 +139,14 @@ test('a human turn whose CLI exits on its own: the EXITED stub carries the notic
   assert.ok(summary.includes('> OPENTURN human before the crash'));
 });
 
-test('a hand-spawned session the conductor dispatched to gets no notice for a human prompt', async () => {
+test('a hand-spawned session the conductor prompted does not wake it', async () => {
   await createProject('p');
   const c = await spawnConductor();
   const h = await spawnHand('p', stdinFile());
   await driveTurn(instances, h, () => callTool('send_prompt', { sessionId: h, text: 'dispatch to hand' }, { caller: c }));
-  await nthCompletion(c, h, 0);
-  await waitFor(() => instForSession(instances, c).status === 'idle');
   await driveTurn(instances, h, () => wsPrompt(h, 'human into the hand-spawned session'));
-  const wake = await nthCompletion(c, h, 1);
-  assert.doesNotMatch(wake.text, /HUMAN/, 'no authorship outside conducted workers');
+  await quiesceHub(instances._idleHub);
+  assert.deepEqual(wakesFor(c, h), [], 'neither its own send nor the human\'s prompt wakes the conductor');
 });
 
 // A conducted worker whose owner is gone: its turns arm no wake, so nothing will

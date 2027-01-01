@@ -6,7 +6,7 @@
 //
 // Hub-level, on a real InstanceManager with plain-object fakes in byId (the
 // pattern of idle-wake-in-flight / idle-subagent-defer). Ownership is recorded
-// with noteDispatch; a turn is `status` + onTurnStart, as Instance._setStatus
+// with noteOwner (tests/placeUnder.mjs); a turn is `status` + onTurnStart, as Instance._setStatus
 // drives it; a fake's prompt() opens a turn the same way, so a delivered wake
 // puts its recipient into a turn exactly as a real send does.
 
@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { sleep, waitFor } from './poll.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { hold } from './transitionHolds.mjs';
+import { noteOwner } from './placeUnder.mjs';
 
 // Module-load-time constant, so it is set before the dynamic import.
 process.env.ORCH_IDLE_DRAIN_SETTLE_MS = '40';
@@ -59,7 +60,7 @@ function rig() {
     instances.byId.set(id, inst);
     return inst;
   };
-  const own = (owner, target, timeoutMs) => instances.noteDispatch(owner.sessionId, target.sessionId, timeoutMs);
+  const own = (owner, target, timeoutMs) => noteOwner(instances, owner.sessionId, target.sessionId, timeoutMs);
   const start = (x) => { x.status = 'turn'; hub.onTurnStart(x.id); };
   const end = (x) => {
     x.status = 'idle';
@@ -559,23 +560,22 @@ test('a chain P ← C ← G ← W wakes each level exactly once, bottom up', asy
   await r.teardown();
 });
 
-// Invariant: two sessions that own each other never hold each other's wake for
-// good — a target only waiting back on the session being decided does not count.
-test('mutual ownership does not deadlock the hold', async () => {
+// Invariant: a prompt up the tree makes no owner, so it neither holds the child's
+// wake nor brings the child one.
+test('a child that prompts its owner does not wait for it', async () => {
   const r = rig();
   const P = r.mk('P'), C = r.mk('C');
-  r.own(P, C); r.own(C, P);
+  r.own(P, C);
   r.start(C);
   r.start(P);
-  r.end(C);
-  await tick();
-  assert.equal(P.calls.length, 0, 'C ended while P was busy: held');
-  r.end(P);
-  await r.landed(() => C.calls.length >= 1);
-  assert.equal(C.calls.length, 1, 'P ended waiting only on C: not held');
+  assert.equal(r.instances.noteDispatch(C.sessionId, P.sessionId), false, 'the child is not called back');
   r.end(C);
   await r.landed(() => P.calls.length >= 1);
-  assert.equal(P.calls.length, 1, 'C\'s next turn end released P');
+  assert.equal(P.calls.length, 1, 'C\'s turn end is not held, though P is busy');
+  assert.equal(P.status, 'turn', 'premise: P was still busy');
+  r.end(P);
+  await r.quiesce();
+  assert.equal(C.calls.length, 0, 'P\'s turn end does not wake C');
   await r.teardown();
 });
 

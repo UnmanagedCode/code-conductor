@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { waitFor, instForSession, driveTurn } from './helpers.mjs';
+import { placeUnder } from './placeUnder.mjs';
 import { setupIdleWake, callTool, unwrap } from './idleWakeCase.mjs';
 import { HUMAN_PROMPT_QUOTE_MAX_CHARS } from '../src/promptAuthor.ts';
 import {
@@ -112,7 +113,8 @@ test('a wake held for ANOTHER conductor is not reported to the sender', async ()
   const { c, w, cInst, wInst } = await conducted();
   const c2 = await spawnConductor();
   const c2Inst = instForSession(instances, c2);
-  // C2 dispatches to W, so W's turns owe a wake to both conductors.
+  // C is below C2, and C2 prompts W, so W's turns owe a wake to both conductors.
+  placeUnder(cInst, c2Inst);
   await driveTurn(instances, w, () => callTool('send_prompt', { sessionId: w, text: 'brief from C2' }, { caller: c2 }));
   await waitFor(() => completions(c, w)[0] && completions(c2, w)[0]);
   await waitFor(() => cInst.status === 'idle' && c2Inst.status === 'idle');

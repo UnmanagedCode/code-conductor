@@ -11,6 +11,7 @@ import { bootServer, api, waitFor, instForSession, seedSessionJsonl } from './he
 import { ControllableLauncher } from './controllableLauncher.mjs';
 import { listen, textOf, endTurn } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
+import { placeUnder } from './placeUnder.mjs';
 import { localPlace } from '../src/projects.ts';
 import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { addCustomModel } from '../src/appSettings.ts';
@@ -67,10 +68,11 @@ export async function boot(t, server = {}) {
     await waitFor(() => target.status === 'turn');
   }
 
-  // A conductor, and a worker it has dispatched to, mid-turn.
+  // A conductor, and a session below it that it has prompted, mid-turn.
   async function pair({ cond = {}, work = {} } = {}) {
     const c = await conductor(cond);
     const w = await session(work);
+    placeUnder(w, c);
     await dispatch(c, w);
     return { c, w };
   }

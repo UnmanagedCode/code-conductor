@@ -409,6 +409,12 @@ export async function loadSessions(): Promise<SessionIndex> {
   return indexSessions(await loadLenient());
 }
 
+// A session's recorded parent, synchronously, as of the last read or write of the
+// store. Null before the first read.
+export function cachedParentOf(publicId: string): string | null {
+  return cache?.file === sessionsFile() ? cache.doc.get(publicId)?.parent ?? null : null;
+}
+
 // ── writes ───────────────────────────────────────────────────────────────────
 
 async function quarantine(file: string): Promise<void> {

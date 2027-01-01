@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, waitFor, instForSession, driveTurn, settle } from './helpers.mjs';
 import {
-  setupIdleWake, callTool, spawnReady, spawnDriver, spawnReadyWithScenario,
+  setupIdleWake, callTool, placeBelow, spawnReady, spawnDriver, spawnReadyWithScenario,
   countUserEchoes, findStubFor, SCENARIO_PACED, SCENARIO_NO_ACK,
   SCENARIO_ABORT_DEFER, SCENARIO_ABORT_DEFER_THEN_PROMPT,
 } from './idleWakeCase.mjs';
@@ -58,6 +58,7 @@ for (const mode of [
     await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
     const callerId = await spawnDriver();
     const targetId = await spawnReadyWithScenario('p', SCENARIO_PACED);
+    placeBelow(targetId, callerId);
     const target = instForSession(instances, targetId);
     const caller = instForSession(instances, callerId);
 
@@ -93,6 +94,7 @@ test('a REAL unanswered interrupt times out and still leaves the qualifier set',
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_NO_ACK);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -119,6 +121,7 @@ test('the abort qualifier survives an UNPROMPTED re-invocation turn that resolve
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_ABORT_DEFER);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -159,6 +162,7 @@ test('an unprompted turn after a DISARMED abort is reported on its own terms', a
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_ABORT_DEFER);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -191,6 +195,7 @@ test('a NEW prompt clears the abort qualifier even while the aborted wake is sti
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_ABORT_DEFER_THEN_PROMPT);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 

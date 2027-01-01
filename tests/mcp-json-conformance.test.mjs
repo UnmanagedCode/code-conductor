@@ -32,6 +32,7 @@ import { addCustomConvention } from '../src/projectConventions.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { _resetForTest as resetShellEnvCache } from '../src/claudeShellEnv.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 // The host's /etc/gitconfig could hold an identity, which would hide
 // `gitIdentityMissing` from the closed schemas below. Module scope, so it is set
@@ -311,7 +312,7 @@ test('a session in its turn notifies its conductor', async () => {
   const owner = await spawnRest('demo');
   const sender = await spawnRest('demo');
   await refused('notify_conductor', { message: 'news' }, 'NO_CONDUCTOR', { caller: sender });
-  srv.instances.noteDispatch(owner, sender);
+  noteOwner(srv.instances, owner, sender);
   const inst = instForSession(srv.instances, sender);
   inst._handleStdoutLine(JSON.stringify({ type: 'stream_event', event: { type: 'message_start',
     message: { id: 'msg_notify', role: 'assistant', usage: { input_tokens: 1, output_tokens: 1 } } } }));

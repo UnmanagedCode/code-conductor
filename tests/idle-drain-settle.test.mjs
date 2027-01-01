@@ -32,6 +32,7 @@ import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { fileURLToPath } from 'node:url';
 import { sleep } from './poll.mjs';
 import { SessionTransition } from '../src/sessionTransition.ts';
+import { noteOwner, placeUnder } from './placeUnder.mjs';
 
 const { InstanceManager, Instance } = await import('../src/instances.ts');
 const { bootServer, api, waitFor, settle, instForSession, freshProjectsRoot, rmrf, driveTurn, seedSessionJsonl } =
@@ -105,7 +106,7 @@ function inject(cond, work) {
 // Instance._setStatus's 'turn_start' emit, which these injected fakes never run,
 // so the test drives onTurnStart directly.
 function armWake(callerSid, targetSid, timeoutMs) {
-  instances.noteDispatch(callerSid, targetSid, timeoutMs);
+  noteOwner(instances, callerSid, targetSid, timeoutMs);
   instances._idleHub.onTurnStart(instances.liveForSession(targetSid).id);
 }
 function cleanup(cond, work) {
@@ -496,6 +497,7 @@ test('a caller-scoped disarm leaves a pending settle standing while another owne
   const b = makeFake({ id: 'cC2', sessionId: 'csC2' });
   const work = makeFake({ id: 'wC', sessionId: 'wsC' });
   instances.byId.set('cC1', a); instances.byId.set('cC2', b); instances.byId.set('wC', work);
+  placeUnder(work, a, b);
   armWake('csC1', 'wsC');
   armWake('csC2', 'wsC');
   assert.equal(instances._idleSubscribers.get('wC').size, 2, 'precondition: two owners armed');
@@ -646,6 +648,7 @@ test('e2e orphan: bg task drains at idle with no re-invocation → settle wakes 
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_IDLE_DRAIN);
+  placeUnder(instForSession(srvInstances, targetId), instForSession(srvInstances, callerId));
 
   // Drive the target's single turn: the send records ownership and the turn start
   // arms the wake, then turn_end fires while the bg task is live (deferred), then
@@ -674,6 +677,7 @@ test('e2e trap: idle completion WITH a re-invocation turn → no early wake, sin
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_IDLE_REINVOKE);
+  placeUnder(instForSession(srvInstances, targetId), instForSession(srvInstances, callerId));
 
   await driveTurn(srvInstances, targetId,
     () => callTool('send_prompt', { sessionId: targetId, text: 'go' }, { caller: callerId }));

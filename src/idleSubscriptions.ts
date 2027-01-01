@@ -12,13 +12,14 @@
 // (the worker removed, a wake to the child refused, a disarm) releases the hold at
 // that point (_releaseHeld).
 //
-// A conductor OWNS a target if it spawned it (`target.callerInstanceId`) or has
-// ever dispatched to it (noteDispatch, called by every turn-starting MCP
-// handler). On every transition into `turn` — a prompt() write, or the CLI's
-// opener of a turn it started on its own (Instance._resultSinceTurnStart) — the
-// manager calls onTurnStart(), which ARMS one entry per live owner; the entry is
-// consumed when the turn ends and a wake-stub user prompt is injected into the
-// owner.
+// A conductor OWNS a target it spawned or adopted (`target.callerInstanceId`), and
+// any other session below it in the spawn tree (`InstanceManager.isBelow`) once it
+// has prompted it (noteDispatch, called by every turn-starting MCP handler). A
+// session outside its tree never wakes it. On every transition into `turn` — a
+// prompt() write, or the CLI's opener of a turn it started on its own
+// (Instance._resultSinceTurnStart) — the manager calls onTurnStart(), which ARMS
+// one entry per live owner; the entry is consumed when the turn ends and a
+// wake-stub user prompt is injected into the owner.
 //
 // A turn end whose wake cannot reach the spawner because the spawner is stopped is
 // marked instead (_unreported), to be reported after the spawner is back.
@@ -118,9 +119,10 @@ interface SubscriptionEntry {
   timeoutMs: number;
 }
 
-// An OWNERSHIP edge established by dispatch (spawn-side ownership is read off
-// `Instance.callerInstanceId` instead — see ownersOf). `timeoutMs` is that
-// owner's preferred heartbeat window for this target, null until it names one.
+// What a caller's prompt or set_idle_timeout recorded about a target in its tree
+// (the spawner's ownership is read off `Instance.callerInstanceId` instead — see
+// ownersOf). `timeoutMs` is that owner's preferred heartbeat window for this
+// target, null until it names one.
 interface OwnerEntry {
   timeoutMs: number | null;
 }
@@ -221,9 +223,10 @@ export class IdleSubscriptionHub {
   // Armed by onTurnStart, or by noteDispatch on a running turn; the file header
   // says what consumes them.
   subscribers: Map<string, Map<string, SubscriptionEntry>>;
-  // OWNERSHIP edges established by dispatch, targetInstanceId →
+  // Which sessions prompted a target in their tree, targetInstanceId →
   // Map<callerInstanceId, OwnerEntry>. Durable across wakes, dropped only by
-  // purge. Spawn-side ownership is NOT mirrored here: it already lives on
+  // purge. An edge makes its session an owner only while the target is below it
+  // (ownersOf). The spawner's ownership is NOT mirrored here: it already lives on
   // `Instance.callerInstanceId`.
   _owners: Map<string, Map<string, OwnerEntry>>;
   // targetInstanceId → the callers armed on it when its turn_end fired, so that
@@ -443,10 +446,9 @@ export class IdleSubscriptionHub {
   // dirty idle window — which the target's next turn end, or, once the target is
   // gone for good, the heartbeat's retirement, ends), or is held and itself
   // waiting on work. The last
-  // clause recurses, and `seen` is what ends it: ownership is spawn OR dispatch,
-  // so two sessions can own each other, and a held target that is only waiting
-  // back on x must not count — each would otherwise hold the other's wake
-  // forever. Callers seed `seen` with the session being decided.
+  // clause recurses, and `seen` makes it visit each session once: a session can
+  // have several owners, so x can wait on one target along several paths. Callers
+  // seed `seen` with the session being decided.
   _waitsOnWork(x: string, seen: Set<string>): boolean {
     if (this._inFlight.has(x)) return true;
     const xi = this.manager.byId.get(x);
@@ -712,20 +714,31 @@ export class IdleSubscriptionHub {
     this._pendingSettles.clear();
   }
 
-  // Every owner of a target that is still in byId (such an owner can have no
-  // process). Self is excluded: a session cannot wait on its own turn. So is the
-  // spawner of a background program's agent: the program waits for the agent, and
-  // the spawner for the program (BackgroundRuns.owes).
+  // Every owner of a target (the file header's rule) that is still in byId (such an
+  // owner can have no process). The tree is read now, so a target that moves to
+  // another parent changes owners with no cleanup. The spawner of a background
+  // program's agent owns it only once it has prompted it: the program waits for the
+  // agent, and the spawner for the program (BackgroundRuns.owes).
   ownersOf(targetInstanceId: string): string[] {
-    const out = new Set<string>(this._owners.get(targetInstanceId)?.keys() ?? []);
     const target = this.manager.byId.get(targetInstanceId);
-    if (target?.callerInstanceId && !target.runId) out.add(target.callerInstanceId);
-    out.delete(targetInstanceId);
-    return [...out].filter(id => this.manager.byId.get(id) != null);
+    if (!target) return [];
+    const out = new Set<string>();
+    for (const id of this._owners.get(targetInstanceId)?.keys() ?? []) {
+      const owner = this.manager.byId.get(id);
+      if (owner && this._mayOwn(owner, target)) out.add(id);
+    }
+    if (target.callerInstanceId && !target.runId && this.manager.byId.has(target.callerInstanceId)) out.add(target.callerInstanceId);
+    return [...out];
   }
 
-  // Every instance in byId that `rootId` owns transitively, excluding the root.
-  // Ownership can be mutual, hence the visited set.
+  // Is `target` in the caller's tree: does prompting it make the caller its owner?
+  _mayOwn(caller: InstanceLike, target: InstanceLike): boolean {
+    if (target.callerInstanceId === caller.id) return true;
+    return !!caller.sessionId && !!target.sessionId && this.manager.isBelow(target.sessionId, caller.sessionId);
+  }
+
+  // Every instance in byId that `rootId` owns transitively, excluding the root,
+  // each once: a session can have several owners.
   ownedTreeOf(rootId: string): string[] {
     const seen = new Set<string>([rootId]);
     const out: string[] = [];
@@ -741,10 +754,12 @@ export class IdleSubscriptionHub {
     return out;
   }
 
-  // Record that `caller` dispatched to `target` — called by every turn-starting
+  // Record that `caller` prompted `target` — called by every turn-starting
   // MCP handler BEFORE the send, because the arm itself happens synchronously
   // inside prompt() → _setStatus('turn'), so a record made afterwards is already
-  // too late for the turn it was made for.
+  // too late for the turn it was made for. Returns whether the caller is woken
+  // when the target's turns end: false for a target outside its tree, where
+  // nothing is recorded or armed.
   //
   // If the target is ALREADY mid-turn, arm right here: onTurnStart has been and
   // gone for that turn, and a mid-turn steer from a conductor that did not
@@ -753,7 +768,7 @@ export class IdleSubscriptionHub {
   // the window counts from this dispatch — a held wake can stay armed across many
   // of the target's turns, and a beat timed from an older one would report a
   // target the owner just prompted as not finishing.
-  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): void {
+  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): boolean {
     if (typeof callerSessionId !== 'string' || !callerSessionId) {
       throw new Error('callerSessionId required');
     }
@@ -767,6 +782,7 @@ export class IdleSubscriptionHub {
     if (!caller) throw new Error(`caller session not live: ${callerSessionId}`);
     const target = this.manager.liveForSession(targetSessionId);
     if (!target) throw new Error(`target session not live: ${targetSessionId}`);
+    if (!this._mayOwn(caller, target)) return false;
     this._recordOwner(target.id, caller.id, timeoutMs);
     const armed = this.subscribers.get(target.id)?.get(caller.id);
     if (armed) {
@@ -776,6 +792,7 @@ export class IdleSubscriptionHub {
     } else if (target.status === 'turn' && this._arm(target.id, caller.id)) {
       this.manager.emit('subscription_changed', { targetId: target.id });
     }
+    return true;
   }
 
   // A target entered a turn, prompted or opened by the CLI itself. Arm one wake
@@ -811,23 +828,25 @@ export class IdleSubscriptionHub {
 
   // Adjust one owner's heartbeat window: records the preference for every future
   // turn AND re-arms a RUNNING heartbeat, so it applies to the wait under way.
-  // Returns whether a heartbeat was live to re-arm.
-  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean } {
+  // `armed` is whether a heartbeat was live to re-arm, `owned` whether the target is
+  // in the caller's tree: outside it nothing is recorded.
+  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean; owned: boolean } {
     const caller = this.manager.liveForSession(callerSessionId);
     if (!caller) throw new Error(`caller session not live: ${callerSessionId}`);
     const target = this.manager.liveForSession(targetSessionId);
     if (!target) throw new Error(`target session not live: ${targetSessionId}`);
     if (caller.id === target.id) throw new Error('cannot wait on self');
-    // Recording the preference also establishes the ownership edge: asking to be
-    // pinged about a worker is the same declaration of interest a dispatch makes.
+    if (!this._mayOwn(caller, target)) return { armed: false, owned: false };
+    // The preference lives on the ownership edge, so naming one makes the caller an
+    // owner, as a prompt does.
     this._recordOwner(target.id, caller.id, timeoutMs);
     const entry = this.subscribers.get(target.id)?.get(caller.id);
-    if (!entry) return { armed: false };
+    if (!entry) return { armed: false, owned: true };
     clearInterval(entry.timerId);
     this.subscribers.get(target.id)!.delete(caller.id);
     this._arm(target.id, caller.id);
     this.manager.emit('subscription_changed', { targetId: target.id });
-    return { armed: true };
+    return { armed: true, owned: true };
   }
 
   // Send a session's own words to the conductors waiting on it, without
@@ -857,8 +876,8 @@ export class IdleSubscriptionHub {
   // conductor still owns the worker, it just wants no report on the turn it
   // killed.
   //
-  // Scoped to the CALLER on purpose: a target can have several owners (spawn OR
-  // dispatch, and the interrupter need not be an owner at all), and clearing the
+  // Scoped to the CALLER on purpose: a target can have several owners (and the
+  // interrupter need not be one at all), and clearing the
   // whole per-target map would leave every other owner with no stub, no
   // heartbeat, and a wait that could never end. Those owners are woken instead,
   // and told the turn was interrupted rather than finished — see
@@ -871,7 +890,7 @@ export class IdleSubscriptionHub {
     this._releaseHeld(callerInstanceId);
   }
 
-  // Create/update one dispatch ownership edge. A usable timeoutMs wins; anything
+  // Create/update one `_owners` edge. A usable timeoutMs wins; anything
   // else preserves whatever window this owner already asked for.
   _recordOwner(targetInstanceId: string, callerInstanceId: string, timeoutMs?: number): void {
     let owners = this._owners.get(targetInstanceId);
@@ -1021,8 +1040,8 @@ export class IdleSubscriptionHub {
   // _severOverageWakes in src/instances/overageRouting.ts), and return the
   // instanceIds of the callers that lost a wait on it — the overage stop marks
   // each so its own resume prompt says the callbacks are gone. Key this on THIS
-  // graph, not the conducted-spawn one: ownership is spawn OR dispatch, so a
-  // conductor can be waiting on a session it never spawned.
+  // graph, not on `callerInstanceId`: a conductor can be waiting on a session
+  // further down its tree, which it never spawned.
   //
   // Both directions, because the session is stopped: its turn_end must wake nobody,
   // and nothing may later wake it. purge() covers all of that except one case it is

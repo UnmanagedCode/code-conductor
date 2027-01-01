@@ -1,9 +1,9 @@
 // Shared harness for the idle-wake-by-OWNERSHIP suite (cards 2026-0126, 2026-0221).
 //
 // The contract under test, in one sentence: an owned session enters a turn,
-// therefore its owner is woken when that turn ends. Ownership is spawn
-// (`callerInstanceId`) OR dispatch (any turn-starting MCP call), the arm happens
-// on the transition INTO `turn`, and there is no register verb and no opt-out.
+// therefore its owner is woken when that turn ends. Who owns a session is the rule
+// in the header of src/idleSubscriptions.ts, the arm happens on the transition INTO
+// `turn`, and there is no register verb and no opt-out.
 // When the *target* hits turn_end a stub user prompt lands in the *owner* (via
 // Instance.prompt(), the same path WS / auto-approve use). Caller identity is
 // read from the `/mcp/<sessionId>` MCP URL path. Alongside the armed wake runs a
@@ -17,7 +17,7 @@
 // import from here — one harness, many consumers, so the transport and the
 // lifecycle cannot drift between them:
 //
-//   idle-wake-ownership       the ownership edge (spawn OR dispatch), the arm
+//   idle-wake-ownership       the ownership edge (spawn, or a prompt), the arm
 //                             that follows it, purge on removal, the delivered
 //                             stub's shape, the caller-side awaitingWake flag
 //   idle-wake-defer           what holds a wake back: a session rotation, a
@@ -52,6 +52,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { bootServer, api, waitFor, instForSession, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { noteOwner, placeUnder } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const SCENARIO_WS = path.join(__dirname, 'fixtures', 'scenario-ws.json');
@@ -186,11 +187,17 @@ export async function spawnDriver(scenarioPath) {
   }
 }
 
-// Arm a wake without running a turn: `noteDispatch` records the ownership edge
+// Place the target below its callers (nearest first), so that a send by one of
+// them makes it an owner. No live spawn link: the send is what does it.
+export function placeBelow(targetSid, ...callerSids) {
+  placeUnder(...[targetSid, ...callerSids].map((sid) => instForSession(ctx.instances, sid)));
+}
+
+// Arm a wake without running a turn: `noteOwner` records the ownership edge
 // and `onTurnStart` is the exact call Instance._setStatus makes when a turn
 // begins. Used only where the target must STAY idle for the case under test.
 export function armWake(callerSid, targetSid, timeoutMs) {
-  ctx.instances.noteDispatch(callerSid, targetSid, timeoutMs);
+  noteOwner(ctx.instances, callerSid, targetSid, timeoutMs);
   ctx.instances._idleHub.onTurnStart(instForSession(ctx.instances, targetSid).id);
 }
 

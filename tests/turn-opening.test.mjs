@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { posixPlatform } from '../src/platform/posix.ts';
 import { InstanceManager } from '../src/instances.ts';
 import { load, kind, indexesOf, makeInstance, wire, feed, microtasks } from './cliQueueRig.mjs';
+import { noteOwner } from './placeUnder.mjs';
 
 const rowOf = (instances, id) => instances.list().find((r) => r.id === id);
 
@@ -46,7 +47,7 @@ test('a worker\'s idle-time re-invocation arms its owner at the worker\'s init',
     assert.equal(worker.status, 'idle', 'premise: the worker finished its turn');
     feed(conductor, c.slice(0, 1));
     assert.equal(conductor.status, 'turn', 'premise: the conductor is mid-turn');
-    instances.noteDispatch('c-sid', 'w-sid');
+    noteOwner(instances, 'c-sid', 'w-sid');
     assert.equal(instances._idleHub.hasArmedWake('w'), false, 'premise: nothing armed for the idle worker');
 
     feed(worker, w.slice(wResult + 1, wInit + 1));
@@ -82,8 +83,8 @@ test('a wake delivered after the conductor\'s opener parks and holds across that
     for (const w of [a, b]) { w.status = 'turn'; instances.byId.set(w.id, w); }
     wire(instances, conductor);
     feed(conductor, lines.slice(0, 1));
-    instances.noteDispatch('c-sid', 'a-sid');
-    instances.noteDispatch('c-sid', 'b-sid');
+    noteOwner(instances, 'c-sid', 'a-sid');
+    noteOwner(instances, 'c-sid', 'b-sid');
     instances._idleHub.onTurnStart('a');
     instances._idleHub.onTurnStart('b');
     const row = () => rowOf(instances, 'c');
@@ -138,7 +139,7 @@ test('a UserPromptSubmit hook_started after a parked conductor\'s result cancels
     instances.byId.set('w', worker);
     wire(instances, conductor);
     feed(conductor, lines.slice(0, 1));
-    instances.noteDispatch('c-sid', 'w-sid');
+    noteOwner(instances, 'c-sid', 'w-sid');
     hub.onTurnStart('w');
     worker.status = 'idle';
     instances.emit('event', { id: 'w', ev: { kind: 'turn_end', isError: false, stopReason: 'end_turn' } });

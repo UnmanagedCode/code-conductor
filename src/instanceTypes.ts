@@ -119,7 +119,7 @@ export interface InstanceLike {
   readonly submission: Submission | null;
   // The public sessionId of the conductor that spawned or resumed this session.
   readonly parentSessionId: string | null;
-  // The public sessionId of the run root this conducted session is attributed to (fixed at create).
+  // The public sessionId of the run root this conducted session is attributed to.
   readonly rootSessionId: string | null;
   readonly cwd: string;
   // WHERE THIS SESSION'S TRANSCRIPT LIVES — the cwd plus the machine coordinate
@@ -462,8 +462,11 @@ export interface InstanceManagerLike {
   isSessionLive(sessionId: string): boolean;
   remove(id: string, opts?: { actor?: Actor }): Promise<unknown>;
   respawn(id: string, opts?: { actor?: Actor }): Promise<InstanceLike>;
-  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): void;
-  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean };
+  // Is `sessionId` below `ownerId` in the spawn tree? See InstanceManager.isBelow.
+  isBelow(sessionId: string, ownerId: string): boolean;
+  // Both answer whether the caller owns the target (src/idleSubscriptions.ts).
+  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): boolean;
+  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean; owned: boolean };
   notifyOwners(senderSessionId: string, message: string): Promise<NotifyResult>;
   disarmIdleSilently(callerSessionId: string, targetInstanceId: string): void;
   armSessionRenew(instanceId: string, opts: { summary: string; followUp?: string | null }): void;

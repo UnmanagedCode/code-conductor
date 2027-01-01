@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { hold } from './transitionHolds.mjs';
 import { api, waitFor, instForSession } from './helpers.mjs';
 import {
-  setupIdleWake, callTool, spawnReady, spawnDriver, countUserEchoes, findStubFor,
+  setupIdleWake, callTool, placeBelow, spawnReady, spawnDriver, countUserEchoes, findStubFor,
   restWorker, SCENARIO_OPEN,
 } from './idleWakeCase.mjs';
 
@@ -32,6 +32,7 @@ test('a heartbeat inside a rotation gap does NOT retire — the wake is still ow
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const worker = await restWorker('p', SCENARIO_OPEN);
+  placeBelow(worker.sessionId, callerId);
   const caller = instForSession(instances, callerId);
   const beats = () => countUserEchoes(caller,
     ev => ev.text?.includes(worker.sessionId) && ev.text?.includes('did NOT finish'));
@@ -71,6 +72,7 @@ for (const gap of [
     await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
     const callerId = await spawnDriver();
     const worker = await restWorker('p', SCENARIO_OPEN);
+    placeBelow(worker.sessionId, callerId);
     const caller = instForSession(instances, callerId);
     const beats = () => countUserEchoes(caller,
       ev => ev.text?.includes(worker.sessionId) && ev.text?.includes('did NOT finish'));

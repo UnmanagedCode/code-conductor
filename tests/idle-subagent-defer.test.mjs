@@ -24,6 +24,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { sleep, waitFor } from './poll.mjs';
 import { SessionTransition } from '../src/sessionTransition.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 // The default heartbeat window is a module-load-time constant
 // (src/idleSubscriptions.ts DEFAULT_SUBSCRIBE_TIMEOUT_MS ←
@@ -89,7 +90,7 @@ function inject(cond, work) {
 // Instance._setStatus's 'turn_start' emit, which these injected fakes never run,
 // so the test drives onTurnStart directly.
 function armWake(callerSid, targetSid, timeoutMs) {
-  instances.noteDispatch(callerSid, targetSid, timeoutMs);
+  noteOwner(instances, callerSid, targetSid, timeoutMs);
   instances._idleHub.onTurnStart(instances.liveForSession(targetSid).id);
 }
 function cleanup(cond, work) {
