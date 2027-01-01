@@ -126,6 +126,25 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/plugins/`](components/plugin-host.md#srcplugins)
 - [`src/links/`](components/plugin-host.md#srclinks) — the `#open/<kind>/` link dispatch, with `shared/linkKinds.ts` and `web/src/features/links/`
 
+## [servers.md](components/servers.md) — the list of other ccs, their checks and the forwarding
+
+- [`src/servers/`](components/servers.md#srcservers)
+- [`src/routes/servers.ts`](components/servers.md#srcroutesserversts)
+- [`src/httpRelay.ts`](components/servers.md#srchttprelayts)
+- [`shared/servers.ts`](components/servers.md#sharedserversts)
+
+## [servers-ui.md](components/servers-ui.md) — other ccs shown in one page: places, frames, the bar
+
+- [Page kinds](components/servers-ui.md#page-kinds)
+- [Boundary](components/servers-ui.md#boundary)
+- [Modules](components/servers-ui.md#modules)
+- [Place and history](components/servers-ui.md#place-and-history)
+- [Frames](components/servers-ui.md#frames)
+- [The phone menu across a switch](components/servers-ui.md#the-phone-menu-across-a-switch)
+- [In view](components/servers-ui.md#in-view)
+- [Removal](components/servers-ui.md#removal)
+- [Tests](components/servers-ui.md#tests)
+
 ## [restart.md](components/restart.md) — routes, restart and resume, git and services
 
 - [`src/routes.ts`](components/restart.md#srcroutests)
@@ -196,6 +215,13 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`harness/mutation/`](components/web.md#harnessmutation)
 - [`harness/pluginDir.mjs`](components/web.md#harnessplugindirmjs)
 - [`migrations/`](components/web.md#migrations)
+
+## [browser-state.md](components/browser-state.md) — browser storage and notifications when several ccs share an address
+
+- [`shared/pageScope.ts`](components/browser-state.md#sharedpagescopets)
+- [Theme](components/browser-state.md#theme)
+- [Notifications](components/browser-state.md#notifications)
+- [Tests](components/browser-state.md#tests)
 
 ## [project-list.md](components/project-list.md) — the project listing's git facts, cache and change signal
 

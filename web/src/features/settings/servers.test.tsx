@@ -1,0 +1,340 @@
+// Settings → Servers: an address is tested before it is saved, a stored login is never shown, and a removal is asked for.
+import '@/test/browserHash';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ServerRow } from '@shared/wireRows';
+import { TOPIC_COLORS } from '@shared/topics';
+import { ConfirmHost, ToastHost } from '@/ui/feedback';
+import { held, routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
+import { settle } from '@/test/settle';
+import { setPageEmbed } from '@/state/embed';
+import { serversStore } from '@/features/servers/store';
+import { manageServers } from '@/features/servers/actions';
+import { A, B, row } from '@/features/servers/test/servers';
+import { closeServerForm } from '@/features/servers/serversDraft';
+import { ServersSection } from './ServersSection';
+
+const OK = { result: { state: 'ok', detail: null } };
+let calls: RoutedCall[];
+let listed: ServerRow[];
+
+function mount(servers: ServerRow[], routes: Record<string, Route> = {}) {
+  listed = servers;
+  calls = routeFetch({
+    'POST /api/servers/test': () => ({ json: OK }),
+    'PUT /api/servers/order': ({ ids }) => { listed = ids.map((id: string) => listed.find((s) => s.id === id)!); return { json: { servers: listed } }; },
+    ...routes,
+    'GET /api/servers': () => ({ json: { servers: listed } }),
+  });
+  serversStore.set({ servers, loaded: true });
+  return render(<><ServersSection /><ConfirmHost /></>);
+}
+const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const press = async (name: string | RegExp) => { fireEvent.click(screen.getByRole('button', { name })); await settle(); };
+const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`);
+const bodyOf = (call: string) => calls.find((c) => `${c.method} ${c.url}` === call)?.body;
+const statuses = () => screen.queryAllByRole('status').map((s) => s.textContent).join(' ');
+
+beforeEach(() => { history.replaceState(null, '', '/'); });
+afterEach(() => {
+  closeServerForm();
+  setPageEmbed(null, false, []);
+  serversStore.set({ servers: [], loaded: false });
+  vi.unstubAllGlobals();
+});
+
+function fill() {
+  type('Name', 'Work station');
+  type('Address', 'http://box.example:8787');
+}
+
+describe('adding', () => {
+  it('tests the address first, then saves; an empty icon takes the name\'s initials and the first unused colour', async () => {
+    mount([row(A, { color: TOPIC_COLORS[0].id })]);
+    fill();
+    await press('Test and add');
+    expect(writes()).toEqual(['POST /api/servers/test', 'POST /api/servers']);
+    expect(bodyOf('POST /api/servers/test')).toEqual({ url: 'http://box.example:8787' });
+    expect(bodyOf('POST /api/servers')).toEqual({ name: 'Work station', letters: 'WS', url: 'http://box.example:8787', color: TOPIC_COLORS[1].id });
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value, 'the form is empty again').toBe('');
+  });
+
+  it('a typed login goes with the test and the save', async () => {
+    mount([]);
+    fill();
+    type(/^User/, 'tester');
+    type(/^Password/, 'pw-1');
+    await press('Test and add');
+    for (const call of ['POST /api/servers/test', 'POST /api/servers']) expect(bodyOf(call).login).toEqual({ user: 'tester', password: 'pw-1' });
+  });
+
+  it('a failed test saves nothing and says why; "Add anyway" then saves without another test', async () => {
+    mount([], { 'POST /api/servers/test': () => ({ json: { result: { state: 'unreachable', detail: 'timed out' } } }) });
+    fill();
+    await press('Test and add');
+    expect(writes()).toEqual(['POST /api/servers/test']);
+    expect(statuses()).toContain('timed out');
+    await press('Add anyway');
+    expect(writes()).toEqual(['POST /api/servers/test', 'POST /api/servers']);
+  });
+
+  it('a change to the form makes the finding out of date, and with it "Add anyway"', async () => {
+    mount([], { 'POST /api/servers/test': () => ({ json: { result: { state: 'not_cc', detail: null } } }) });
+    fill();
+    await press('Test and add');
+    expect(screen.getByRole('button', { name: 'Add anyway' })).toBeTruthy();
+    type('Address', 'http://other.example');
+    expect(screen.queryByRole('button', { name: 'Add anyway' })).toBeNull();
+  });
+
+  it('an address the browser would refuse still reaches the server, whose refusal says what is needed', async () => {
+    mount([], { 'POST /api/servers/test': () => ({ status: 400, json: { error: 'raw text', code: 'SERVER_URL_INVALID' } }) });
+    type('Address', 'workstation');
+    await press('Test and add');
+    expect(statuses()).toContain('starting with http:// or https://');
+  });
+
+  it('a refused save keeps what was typed, and says it in the user\'s words', async () => {
+    mount([], { 'POST /api/servers': (_b, url) => (url.endsWith('/test') ? { json: OK } : { status: 409, json: { error: 'raw text', code: 'SERVER_URL_TAKEN' } }) });
+    fill();
+    await press('Test and add');
+    expect(statuses()).toContain('already has this address');
+    expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe('http://box.example:8787');
+  });
+});
+
+describe('editing', () => {
+  const lab = row(A, { name: 'Lab', hasLogin: true });
+
+  it.each([
+    ['Keep the stored login', undefined],
+    ['Remove it', null],
+    ['Replace it', { user: 'new', password: 'pw-2' }],
+  ])('a stored login: "%s" sends %j', async (choice, login) => {
+    mount([lab]);
+    await press('Edit Lab');
+    fireEvent.click(screen.getByRole('radio', { name: choice }));
+    if (login) { type(/^User/, 'new'); type(/^Password/, 'pw-2'); }
+    await press('Test and save');
+    for (const call of ['POST /api/servers/test', `PATCH /api/servers/${A}`]) {
+      const body = bodyOf(call);
+      expect('login' in body, call).toBe(login !== undefined);
+      expect(body.login).toEqual(login);
+    }
+    expect(bodyOf('POST /api/servers/test').id).toBe(A);
+  });
+
+  it('keeping the stored login is the default, and no field ever holds it', async () => {
+    mount([lab]);
+    await press('Edit Lab');
+    expect(screen.getByRole('radio', { name: 'Keep the stored login' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByLabelText(/^Password/)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Replace it' }));
+    expect((screen.getByLabelText(/^Password/) as HTMLInputElement).value).toBe('');
+  });
+
+  it('the edit in progress survives leaving the section', async () => {
+    const view = mount([lab]);
+    await press('Edit Lab');
+    type('Name', 'Lab two');
+    view.unmount();
+    render(<ServersSection />);
+    expect(screen.getByRole('form', { name: 'Edit server' })).toBeTruthy();
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Lab two');
+  });
+
+  it('Edit moves to the form, which is below the list; adding takes no focus by itself', async () => {
+    mount([lab]);
+    expect(document.activeElement).toBe(document.body);
+    await press('Edit Lab');
+    expect(document.activeElement).toBe(screen.getByRole('form', { name: 'Edit server' }));
+  });
+
+  it('while a test runs the form takes no change, no second test and no Cancel, and keeps the focus', async () => {
+    const test = held();
+    mount([lab], { 'POST /api/servers/test': () => test.answer });
+    await press('Edit Lab');
+    screen.getByLabelText('Name').focus();
+    await press('Test and save');
+    type('Name', 'Changed');
+    fireEvent.submit(screen.getByRole('form', { name: 'Edit server' }));
+    await press('Cancel');
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Lab');
+    expect(writes()).toEqual(['POST /api/servers/test']);
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+    test.release({ json: { result: { state: 'unreachable', detail: null } } });
+    await settle();
+    expect(statuses()).toContain('Nothing answers');
+    type('Name', 'Changed');
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value, 'and it takes changes again').toBe('Changed');
+  });
+
+  it('a second test that connects drops the finding of the first, also when the save is then refused', async () => {
+    const answers = ['unreachable', 'ok'];
+    mount([lab], {
+      'POST /api/servers/test': () => ({ json: { result: { state: answers.shift(), detail: null } } }),
+      [`PATCH /api/servers/${A}`]: () => ({ status: 400, json: { error: 'raw text', code: 'SERVER_NAME_INVALID' } }),
+    });
+    await press('Edit Lab');
+    await press('Test and save');
+    expect(screen.getByRole('button', { name: 'Save anyway' })).toBeTruthy();
+    await press('Test and save');
+    expect(statuses()).toContain('Enter a name');
+    expect(screen.queryByRole('button', { name: 'Save anyway' })).toBeNull();
+  });
+
+  it('Cancel drops the edit and brings the empty form back', async () => {
+    mount([lab]);
+    await press('Edit Lab');
+    await press('Cancel');
+    expect(screen.getByRole('form', { name: 'Add server' })).toBeTruthy();
+    expect(writes()).toEqual([]);
+  });
+});
+
+// Invariant: the answer to a test or a save only ever affects the form it was asked for, and nothing typed is lost to it.
+describe('while a test or a save runs', () => {
+  const lab = row(A, { name: 'Lab' });
+  const pi = row(B, { name: 'Pi' });
+  const AWAY = { json: { result: { state: 'unreachable', detail: null } } };
+  const name = () => (screen.getByLabelText('Name') as HTMLInputElement).value;
+
+  it('Edit on another server is refused: the form under test stays as typed and gets its own answer, and then Edit works', async () => {
+    const test = held();
+    mount([lab, pi], { 'POST /api/servers/test': () => test.answer });
+    render(<ToastHost />);
+    await press('Edit Lab');
+    type('Name', 'Lab two');
+    await press('Test and save');
+    await press('Edit Pi');
+    expect(name()).toBe('Lab two');
+    expect(await screen.findByText(/^A test or save is still running/)).toBeTruthy();
+    test.release(AWAY);
+    await settle();
+    expect([name(), statuses()]).toEqual(['Lab two', expect.stringContaining('Nothing answers')]);
+    await press('Edit Pi');
+    expect(name()).toBe('Pi');
+    expect(statuses()).not.toContain('Nothing answers');
+  });
+
+  it.each([
+    ['nothing answers', AWAY],
+    ['a cc answers', { json: OK }],
+    ['the test is refused', { status: 400, json: { error: 'x', code: 'SERVER_URL_INVALID' } }],
+  ])('the server under test is removed: its late answer (%s) saves nothing and leaves the form opened after it alone, also while that one is tested', async (_name, answer) => {
+    const tests = [held(), held()];
+    let asked = 0;
+    mount([lab, pi], { 'POST /api/servers/test': () => tests[asked++].answer, [`DELETE /api/servers/${A}`]: () => { listed = [pi]; return { json: { ok: true } }; } });
+    await press('Edit Lab');
+    await press('Test and save');
+    await press('Remove Lab');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await settle();
+    fill();
+    await press('Test and add');
+    tests[0].release(answer);
+    await settle();
+    expect([name(), statuses()], 'still the new form, still under its own test').toEqual(['Work station', 'Checking…']);
+    expect(writes()).toEqual(['POST /api/servers/test', `DELETE /api/servers/${A}`, 'POST /api/servers/test']);
+    tests[1].release(AWAY);
+    await settle();
+    expect([name(), statuses()]).toEqual(['Work station', expect.stringContaining('Nothing answers')]);
+  });
+
+  it('a save answered after its form is gone still updates the list and leaves the new form open as typed', async () => {
+    const save = held();
+    mount([lab, pi], { [`PATCH /api/servers/${A}`]: () => save.answer, [`DELETE /api/servers/${A}`]: () => { listed = [pi]; return { json: { ok: true } }; } });
+    await press('Edit Lab');
+    await press('Test and save');
+    await press('Remove Lab');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await settle();
+    fill();
+    listed = [row(B, { name: 'Pi renamed' })];
+    save.release({ json: { ok: true } });
+    await settle();
+    expect(name()).toBe('Work station');
+    expect(screen.getByRole('button', { name: 'Edit Pi renamed' })).toBeTruthy();
+  });
+
+  it.each([
+    ['nothing answers', AWAY, ['Lab two', 'Nothing answers']],
+    ['it is saved', { json: OK }, ['', '']],
+  ] as const)('Settings left and opened again: the form is as typed and still under test, and gets the answer (%s)', async (_name, answer, [left, said]) => {
+    const test = held();
+    const view = mount([lab], { 'POST /api/servers/test': () => test.answer, [`PATCH /api/servers/${A}`]: ({ name: n }) => { listed = [row(A, { name: n })]; return { json: { ok: true } }; } });
+    await press('Edit Lab');
+    type('Name', 'Lab two');
+    await press('Test and save');
+    view.unmount();
+    act(() => manageServers());
+    render(<ServersSection />);
+    expect([name(), statuses()]).toEqual(['Lab two', 'Checking…']);
+    test.release(answer);
+    await settle();
+    expect(name()).toBe(left);
+    expect(statuses()).toContain(said);
+    if (!left) expect(screen.getByRole('button', { name: 'Edit Lab two' }), 'the list has the saved name').toBeTruthy();
+  });
+});
+
+describe('the list', () => {
+  const rows = () => within(screen.getByRole('list', { name: 'Servers' })).getAllByRole('listitem');
+
+  it('a row tells the address, the live state, and only that a login is stored', () => {
+    mount([row(A, { name: 'Lab', hasLogin: true, state: 'outdated' }), row(B, { name: 'Pi' })]);
+    expect(rows()[0].textContent).toContain('Lab');
+    expect(rows()[0].textContent).toContain(`http://${A}.example`);
+    expect(rows()[0].textContent).toMatch(/Too old.*Login stored/);
+    expect(rows()[1].textContent).toContain('Connected');
+    expect(rows()[1].textContent).not.toContain('Login stored');
+  });
+
+  it('order: a move sends the whole new order; the ends go no further', async () => {
+    mount([row(A, { name: 'Lab' }), row(B, { name: 'Pi' })]);
+    const off = (name: string) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled;
+    expect([off('Move Lab up'), off('Move Lab down'), off('Move Pi up'), off('Move Pi down')]).toEqual([true, false, false, true]);
+    await press('Move Lab down');
+    expect(bodyOf('PUT /api/servers/order')).toEqual({ ids: [B, A] });
+    expect(rows().map((r) => r.getAttribute('data-server'))).toEqual([B, A]);
+  });
+
+  it('order: refused because the list changed, it says so and shows the list as it is', async () => {
+    mount([row(A, { name: 'Lab' }), row(B, { name: 'Pi' })], { 'PUT /api/servers/order': () => { listed = [row(B, { name: 'Pi' })]; return { status: 409, json: { error: 'x', code: 'SERVER_ORDER_MISMATCH' } }; } });
+    await press('Move Lab down');
+    expect(statuses()).toContain('The list changed');
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('remove: asked first; "Cancel" keeps the server, "Remove" deletes it', async () => {
+    mount([row(A, { name: 'Lab' })], { [`DELETE /api/servers/${A}`]: () => { listed = []; return { json: { ok: true } }; } });
+    await press('Remove Lab');
+    expect(screen.getByRole('dialog').textContent).toContain('unsent text');
+    await press('Cancel');
+    expect(writes()).toEqual([]);
+    await press('Remove Lab');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await settle();
+    expect(writes()).toEqual([`DELETE /api/servers/${A}`]);
+    expect(screen.queryByRole('list', { name: 'Servers' })).toBeNull();
+  });
+
+  it('remove: a refusal is shown and the server stays', async () => {
+    mount([row(A, { name: 'Lab' })], { [`DELETE /api/servers/${A}`]: () => ({ status: 500, json: { error: 'disk full' } }) });
+    await press('Remove Lab');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await settle();
+    expect(statuses()).toContain('disk full');
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('a server page says that this list is not the bar\'s', () => {
+    const { unmount } = mount([]);
+    const intro = () => screen.getByText(/another cc that you can open/).textContent;
+    expect(intro()).not.toContain('not this list');
+    unmount();
+    act(() => setPageEmbed(null, true, [], true));
+    render(<ServersSection />);
+    expect(intro()).toContain('not this list');
+  });
+});

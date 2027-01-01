@@ -6,7 +6,7 @@ import { useStore } from '@/state/createStore';
 import { appStore } from '@/state/app';
 import { useRoute } from '@/state/route';
 import { useViewOnly } from '@/state/viewOnly';
-import { uiStore } from '@/app/ui';
+import { closeSidebarOnMobile, openSidebar, uiStore } from '@/app/ui';
 import { themeStore } from '@/app/theme';
 import { ConfirmHost, ToastHost } from '@/ui/feedback';
 import { OpenWithHost } from '@/features/links/OpenWithHost';
@@ -14,6 +14,10 @@ import { ErrorBoundary, RegionFallback } from '@/ui/ErrorBoundary';
 import { TOAST_EDGE_GAP } from '@/ui/toastLayout';
 import { useSidebarless } from '@/state/focus';
 import { useSidebarPage } from '@/state/embed';
+import { useShell } from '@/app/shell';
+import { MenuBar, ServerColumn } from '@/features/servers/MenuBar';
+import { ServerFrames } from '@/features/servers/ServerFrames';
+import { ServerShell } from '@/features/servers/ServerShell';
 import { AppSidebar } from '@/features/sidebar/AppSidebar';
 import { SidebarPage } from '@/features/sidebar/SidebarPage';
 import { keepFilterEscape } from '@/features/sidebar/FilterBar';
@@ -88,47 +92,77 @@ export function App() {
   );
 }
 
-function AppShell() {
-  const sidebarOpen = useStore(uiStore, (s) => s.sidebarOpen);
-  const theme = useStore(themeStore, (s) => s.resolved);
+/** The phone menu's drawer: this cc's list, beside the bar of ccs where the menu holds one. Without a sidebar there is no list, and no drawer unless it holds the bar. */
+function MenuDrawer() {
+  const open = useStore(uiStore, (s) => s.sidebarOpen);
+  const instant = useStore(uiStore, (s) => s.sidebarInstant);
+  const withBar = useShell().menuBar !== null;
+  const sidebarless = useSidebarless();
+  if (sidebarless && !withBar) return null;
+  const list = sidebarless ? <p className="px-4 pt-14 text-sm text-muted-foreground">This cc shows one session, so it has no list.</p> : (
+    <ErrorBoundary fallback={sidebarFallback()}>
+      <AppSidebar mobile />
+    </ErrorBoundary>
+  );
+  return (
+    <Sheet open={open} onOpenChange={(o) => { if (o) openSidebar(); else closeSidebarOnMobile(); }}>
+      <SheetContent side="left" instant={instant} className="w-[88%] max-w-sm gap-0 p-0 md:hidden" onOpenAutoFocus={focusContent} onEscapeKeyDown={keepFilterEscape}>
+        <SheetTitle className="sr-only">Navigation</SheetTitle>
+        {withBar ? (
+          <div className="flex min-h-0 flex-1">
+            <MenuBar />
+            <div className="min-w-0 flex-1">{list}</div>
+          </div>
+        ) : list}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** This cc's own page: its sidebar, the routed view and the plugin column. */
+function OwnPage() {
   const columnFull = useStore(dockModeStore, (s) => s.mode === 'full');
   const sidebarless = useSidebarless();
+  return (
+    <>
+      {/* Focus mode (a headless run, a `--replay`, or a `?focus=<sid>` page): one session, no sidebar to pick another. */}
+      {!sidebarless && (
+        <div className="hidden shrink-0 md:flex">
+          <ErrorBoundary fallback={sidebarFallback('w-72 flex-none border-r border-sidebar-border bg-sidebar')}>
+            <AppSidebar />
+          </ErrorBoundary>
+        </div>
+      )}
+      <MenuDrawer />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <ResumeBanner />
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {/* Hidden, still mounted, while the plugin column fills the row (a split too narrow to fit shows over the session). */}
+          <div className="contents" hidden={columnFull}>
+            <MainPane />
+          </div>
+          <PluginView />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function AppShell() {
+  const theme = useStore(themeStore, (s) => s.resolved);
   const sidebarPage = useSidebarPage();
   return (
     <TooltipProvider delayDuration={400}>
       {/* Positioned: the backstop clip for an absolutely positioned box that no positioned pane or wrapper captures, so none can lengthen the page. */}
       <div className={`relative flex ${SHELL_BOX} overflow-hidden bg-background`}>
         {sidebarPage ? <SidebarPage /> : (
-          <>
-            {/* Focus mode (a headless run, a `--replay`, or a `?focus=<sid>` page): one session, no sidebar to pick another. */}
-            {!sidebarless && (
-              <>
-                <div className="hidden shrink-0 md:flex">
-                  <ErrorBoundary fallback={sidebarFallback('w-72 flex-none border-r border-sidebar-border bg-sidebar')}>
-                    <AppSidebar />
-                  </ErrorBoundary>
-                </div>
-                <Sheet open={sidebarOpen} onOpenChange={(o) => uiStore.set({ sidebarOpen: o })}>
-                  <SheetContent side="left" className="w-[88%] max-w-sm gap-0 p-0 md:hidden" onOpenAutoFocus={focusContent} onEscapeKeyDown={keepFilterEscape}>
-                    <SheetTitle className="sr-only">Navigation</SheetTitle>
-                    <ErrorBoundary fallback={sidebarFallback()}>
-                      <AppSidebar mobile />
-                    </ErrorBoundary>
-                  </SheetContent>
-                </Sheet>
-              </>
-            )}
-            <div className="flex min-w-0 flex-1 flex-col">
-              <ResumeBanner />
-              <div className="flex min-h-0 min-w-0 flex-1">
-                {/* Hidden, still mounted, while the plugin column fills the row (a split too narrow to fit shows over the session). */}
-                <div className="contents" hidden={columnFull}>
-                  <MainPane />
-                </div>
-                <PluginView />
-              </div>
+          <ServerShell>
+            <ServerColumn />
+            {/* Positioned: the servers' pages fill it, over this cc's own. */}
+            <div className="relative flex min-w-0 flex-1">
+              <ServerFrames><OwnPage /></ServerFrames>
             </div>
-          </>
+          </ServerShell>
         )}
       </div>
       <LazyDialogsHost />

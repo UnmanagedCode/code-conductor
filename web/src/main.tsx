@@ -24,12 +24,18 @@ import { startFocusHost } from '@/app/focusHost';
 import { startSidebarHost } from '@/features/sidebar/hostActive';
 import { startProjectsScopeHost } from '@/features/sidebar/hostScope';
 import { consumeOpenHash } from '@/features/links/bootHash';
+import { startServerPlaces } from '@/features/servers/places';
+import { startServerPage } from '@/features/servers/serverPage';
+import { startServers } from '@/features/servers';
 import { startEmbedLinkHost } from '@/features/links/embedLinkHost';
 
 // Before the first render, so a page marked `?focus=<sid>` never paints a sidebar.
 readPageFocus();
 // The sidebar page a host frames (`?view=sidebar`): decided here too, so the first paint is already the right page.
 readPageEmbed();
+// Who keeps the page's place, and which cc the URL shows: before the first render and before anything reads the place.
+startServerPlaces();
+startServerPage();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -60,3 +66,5 @@ startHostChannel();
 startFocusHost();
 startSidebarHost();
 startProjectsScopeHost();
+// After startHostChannel: a server page says it listens.
+startServers();

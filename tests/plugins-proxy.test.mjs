@@ -2,12 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { rawRequest } from './rawRequest.mjs';
 import { WebSocket } from 'ws';
 import { bootServer, waitFor, registerLocalProject } from './helpers.mjs';
 import { FAKE_PLUGIN_DIR } from './plugin-helpers.mjs';
 import { pidAlive } from '../src/plugins/ports.ts';
+import { buildPluginProxy } from '../src/plugins/proxy.ts';
+import { BAD_ANSWERS, TRAILER, UNASKED_101, settles, uncaughtDuring } from './badAnswers.mjs';
+import { assertPassedOn, fileNameAnswers, socketAnswer } from './fileNameAnswers.mjs';
 
 // Boot the full server (helpers tmp root) with the fake plugin installed as
 // a project and enabled — every test drives the real /plugins proxy.
@@ -464,5 +468,106 @@ test('proxy: a plugin response is neither re-encoded nor compressed', async () =
     assert.equal(large.body.length, 64 * 1024);
   } finally {
     await boot.close();
+  }
+});
+
+// Invariant: behind another cc the plugin's external prefix is the one that cc names, whatever this one's own
+// CC_BASE_PATH is, so a redirect never leaves the page it is shown on.
+test('X-CC-Forwarded-Base replaces the base in X-Forwarded-Prefix, Location and the bare-id redirect, and is handed on extended', async () => {
+  const mount = '/servers/s_ab12cd34';
+  for (const opts of [undefined, { basePath: BASE }]) {
+    const boot = await setup(opts);
+    try {
+      const get = (p) => fetch(`${boot.baseUrl}/plugins/fake-plugin${p}`, { redirect: 'manual', headers: { 'x-cc-forwarded-base': mount } });
+      const seen = await (await get('/request-headers')).json();
+      assert.equal(seen['x-forwarded-prefix'], `${mount}/plugins/fake-plugin`);
+      assert.equal(seen['x-cc-forwarded-base'], `${mount}/plugins/fake-plugin`);
+      assert.equal((await get('/redirect')).headers.get('location'), `${mount}/plugins/fake-plugin/somewhere`);
+      assert.equal((await get('?a=1')).headers.get('location'), `${mount}/plugins/fake-plugin/?a=1`);
+    } finally { await boot.close(); }
+  }
+});
+
+test('an X-CC-Forwarded-Base that is no clean path prefix is ignored', async () => {
+  const boot = await setup({ basePath: BASE });
+  try {
+    for (const bad of ['servers/x', '/', '//evil.example', '/a/../b', '/a/', '/a"b', '/a b', 'https://evil.example']) {
+      const r = await fetch(`${boot.baseUrl}/plugins/fake-plugin`, { redirect: 'manual', headers: { 'x-cc-forwarded-base': bad } });
+      assert.equal(r.headers.get('location'), `${BASE}/plugins/fake-plugin/`, bad);
+    }
+  } finally { await boot.close(); }
+});
+
+// Invariant: nothing a plugin answers can throw out of the relay or leave a request hanging. An answer that cannot
+// be passed on is cc's own 502, with cc's headers and none of the plugin's, and the plugin's connection is ended.
+test("proxy: a plugin answer that cannot be passed on is cc's own 502, its connection is ended, and cc keeps running", async (t) => {
+  const boot = await setup();
+  try {
+    for (const [name, bytes] of Object.entries({ ...BAD_ANSWERS, ...TRAILER, 'an unasked 101': UNASKED_101 })) {
+      await t.test(name, async () => {
+        const uncaught = await uncaughtDuring(async () => {
+          const r = await settles(rawRequest(`${boot.baseUrl}/plugins/fake-plugin/raw?${new URLSearchParams({ bytes })}`), name);
+          assert.equal(r.status, 502);
+          assert.match(JSON.parse(r.body.toString()).error, /^plugin upstream error: /);
+          assert.equal(r.headers['x-upstream'], undefined, "none of the plugin's headers");
+          assert.equal(r.headers['content-security-policy'], "frame-ancestors 'self'", "cc's own policy");
+          assert.equal(r.headers['x-content-type-options'], 'nosniff');
+          await waitFor(async () => (await (await fetch(`${boot.baseUrl}/plugins/fake-plugin/raw-open`)).json()).open === 0, { label: `${name}: connection ended` });
+        });
+        assert.deepEqual(uncaught, []);
+      });
+    }
+  } finally { await boot.close(); }
+});
+
+// Invariant: a Content-Disposition reaches the browser with the bytes the upstream sent, whatever the order of its headers, and never as a line break.
+test("proxy: a plugin's file name beyond ASCII arrives byte for byte, before or after its Content-Length", async () => {
+  const boot = await setup();
+  try {
+    for (const answer of fileNameAnswers()) {
+      assertPassedOn(await settles(socketAnswer(`${boot.baseUrl}/plugins/fake-plugin/raw?${new URLSearchParams({ bytes: answer.bytes })}`), answer.label), answer);
+    }
+  } finally { await boot.close(); }
+});
+
+// What a plugin's backend receives for one upgrade sent as `lines`, byte for byte: buildPluginProxy itself, between
+// a client and a backend that are bare sockets.
+async function replayedUpgrade(lines, { basePath, body = '' } = {}) {
+  const sockets = new Set();
+  const keep = (s) => { sockets.add(s); s.on('error', () => {}); return s; };
+  const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server.address().port)); });
+  let got = '';
+  const backend = net.createServer((s) => { keep(s).on('data', (d) => { got += d.toString('latin1'); }); });
+  const port = await listen(backend);
+  const proxy = buildPluginProxy({ basePath, pluginHost: { ensureStarted: async () => {}, runtimeInfo: () => ({ status: 'ready', port }), reportUpstreamFailure() {} } });
+  const front = http.createServer();
+  front.on('upgrade', (req, socket, head) => { keep(socket); void proxy.handleUpgrade(req, socket, head); });
+  try {
+    const client = keep(net.connect(await listen(front), '127.0.0.1'));
+    client.write(`GET /plugins/demo/ws?x=1 HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n${body}`);
+    await waitFor(() => got.includes('\r\n\r\n') && got.endsWith(body), { label: 'the upgrade reached the backend' });
+    return got;
+  } finally {
+    for (const s of sockets) s.destroy();
+    front.close();
+    backend.close();
+  }
+}
+const UPGRADE = ['hOST: main.example', 'Connection: Upgrade', 'upgrade: websocket', 'Sec-WebSocket-KEY: abc==', 'X-Twice: 1', 'x-twice: 2'];
+const upgradeAs = (lines, body = '') => `GET /ws?x=1 HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n${body}`;
+
+// Invariant: without X-CC-Forwarded-Base an upgrade is replayed byte for byte but for the request line, with a base path or not.
+test('a plugin WebSocket upgrade without X-CC-Forwarded-Base is replayed byte for byte, order, casing and repeats kept', async () => {
+  for (const basePath of ['', BASE]) assert.equal(await replayedUpgrade(UPGRADE, { basePath, body: 'early' }), upgradeAs(UPGRADE, 'early'), `base '${basePath}'`);
+});
+
+// Invariant: an upgrade names the same mount to the plugin as a request does (the test of X-CC-Forwarded-Base above).
+test("a plugin WebSocket upgrade with X-CC-Forwarded-Base carries it once, extended to the plugin's own prefix, and nothing else changes", async () => {
+  const sent = (...values) => [UPGRADE[0], ...values.map(v => `X-CC-Forwarded-Base: ${v}`), ...UPGRADE.slice(1)];
+  const mount = '/servers/s_ab12cd34';
+  for (const basePath of ['', BASE]) {
+    assert.equal(await replayedUpgrade(sent(mount), { basePath }), upgradeAs(sent(`${mount}/plugins/demo`)), `base '${basePath}'`);
+    assert.equal(await replayedUpgrade(sent('/a/../b'), { basePath }), upgradeAs(sent(`${basePath}/plugins/demo`)), 'an unclean one is replaced by the own base');
+    assert.equal(await replayedUpgrade(sent(mount, mount), { basePath }), upgradeAs(sent(`${basePath}/plugins/demo`)), 'a repeated one is no clean prefix');
   }
 });

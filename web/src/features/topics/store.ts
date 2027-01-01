@@ -3,6 +3,7 @@
 // document no longer lists falls back to All, as does Other while no topic exists.
 import { createStore } from '@/state/createStore';
 import { ALL_SCOPE, OTHER_SCOPE, isTopicId, resolveScope, type Scope } from '@shared/topics';
+import { localStore } from '@shared/pageScope';
 import type { TopicsDoc } from '@shared/wireRows';
 
 const SCOPE_KEY = 'code-conductor:topic-scope';
@@ -11,7 +12,7 @@ export const topicsStore = createStore<{ doc: TopicsDoc }>({ doc: { topics: [], 
 
 function readScope(): Scope {
   try {
-    const v = localStorage.getItem(SCOPE_KEY);
+    const v = localStore()?.getItem(SCOPE_KEY);
     return v === ALL_SCOPE || v === OTHER_SCOPE || isTopicId(v) ? v : ALL_SCOPE;
   } catch {
     return ALL_SCOPE;
@@ -22,7 +23,7 @@ export const scopeStore = createStore<{ scope: Scope }>({ scope: readScope() });
 
 export function setScope(scope: Scope): void {
   scopeStore.set({ scope });
-  try { localStorage.setItem(SCOPE_KEY, scope); } catch { /* storage unavailable */ }
+  try { localStore()?.setItem(SCOPE_KEY, scope); } catch { /* storage unavailable */ }
 }
 
 /** Takes a fetched document; a scope it no longer lists (Other with no topic included) resets to All. */

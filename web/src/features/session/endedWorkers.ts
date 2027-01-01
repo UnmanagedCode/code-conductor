@@ -5,11 +5,12 @@ import { createStore } from '@/state/createStore';
 import type { Instance } from '@/state/types';
 import { apiFetch } from '@shared/http';
 import { isLiveStatus } from '@shared/conductors';
+import { localStore } from '@shared/pageScope';
 import type { SpawnedSessionRow } from '@shared/wireRows';
 
 export const SHOW_ENDED_WORKERS_KEY = 'code-conductor:workers-show-ended';
 function readShowEnded(): boolean {
-  try { return localStorage.getItem(SHOW_ENDED_WORKERS_KEY) === '1'; } catch { return false; }
+  try { return localStore()?.getItem(SHOW_ENDED_WORKERS_KEY) === '1'; } catch { return false; }
 }
 export const showEndedWorkersStore = createStore<{ show: boolean }>({ show: readShowEnded() });
 
@@ -17,7 +18,7 @@ export const showEndedWorkersStore = createStore<{ show: boolean }>({ show: read
 export function setShowEndedWorkers(show: boolean) {
   if (showEndedWorkersStore.get().show === show) return;
   showEndedWorkersStore.set({ show });
-  try { localStorage.setItem(SHOW_ENDED_WORKERS_KEY, show ? '1' : '0'); } catch { /* storage unavailable */ }
+  try { localStore()?.setItem(SHOW_ENDED_WORKERS_KEY, show ? '1' : '0'); } catch { /* storage unavailable */ }
 }
 
 export type EndedWorker = {

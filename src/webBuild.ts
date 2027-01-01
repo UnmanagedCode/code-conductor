@@ -74,6 +74,19 @@ export const webInputs = (root: string): WebInputs => ({
 });
 const DEFAULT_INPUTS = webInputs(repoRoot);
 
+// A file of web/public, so a build carries it exactly when its sources did.
+export const CAN_BE_SERVER_MARKER = 'can-be-server.txt';
+
+/**
+ * Whether the build in `distDir` can be shown under another cc's address
+ * (GET /api/health's `canBeServer`). Read from the served build and never
+ * cached: cc keeps serving an older build after an update until the new one is
+ * in place.
+ */
+export function servedPageCanBeServer(distDir: string = WEB_DIST): boolean {
+  return fs.existsSync(path.join(distDir, CAN_BE_SERVER_MARKER));
+}
+
 /** Every file the hash covers, absolute and sorted. */
 export function webInputFiles({ dirs, files: inputFiles }: WebInputs = DEFAULT_INPUTS): string[] {
   const files: string[] = [];

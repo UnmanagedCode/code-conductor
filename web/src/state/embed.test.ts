@@ -2,7 +2,7 @@
 // the page is the sidebar page: framed, ?view=sidebar and no focus (A10 unframed → ordinary UI; a page or server focus wins).
 import { afterEach, describe, expect, it } from 'vitest';
 import { setFocus, setPageFocus } from '@shared/focus';
-import { hostOpensKinds, hostViewsShown, lensAllowed, parseEmbedOptions, parseHostOpens, projectsScope, setPageEmbed, setProjectsScope, sidebarPage } from './embed';
+import { hostOpensKinds, hostPage, hostViewsShown, lensAllowed, parseEmbedOptions, parseHostOpens, parseServerView, projectsScope, serverPage, setPageEmbed, setProjectsScope, sidebarPage } from './embed';
 
 afterEach(() => { setPageEmbed(null, false, []); setFocus(null); setPageFocus(null); });
 
@@ -152,5 +152,34 @@ describe('projectsScope', () => {
     setProjectsScope(ok);
     setPageFocus({ sessionId: 's1' });
     expect(projectsScope(), 'a focus wins').toBeNull();
+  });
+});
+
+describe('the kinds of page', () => {
+  const kind = () => [serverPage(), sidebarPage() !== null, hostPage()];
+  const become = (search: string, framed: boolean) => setPageEmbed(parseEmbedOptions(search), framed, [], parseServerView(search));
+
+  // Pins: a page is at most one of server, sidebar and host page; a `?focus=` page is none. A server page is one for its
+  // whole life: the focus its cc names later changes what it shows, never what it is.
+  it('is a server page only when framed with ?view=server and no focus in its URL, and stays one when its server names a focus', () => {
+    become('?view=server', true);
+    expect(kind()).toEqual([true, false, false]);
+    setFocus({ sessionId: 's1' });
+    expect(kind(), 'the server\'s focus').toEqual([true, false, false]);
+    setFocus(null);
+    setPageFocus({ sessionId: 's1' });
+    expect(kind(), 'the URL\'s focus wins').toEqual([false, false, false]);
+    setPageFocus(null);
+    become('?view=server', false);
+    expect(kind(), 'unframed: the ordinary UI').toEqual([false, false, true]);
+  });
+
+  it('is a host page when it is the ordinary UI, framed or not', () => {
+    for (const framed of [false, true]) {
+      become('', framed);
+      expect(kind()).toEqual([false, false, true]);
+    }
+    become('?view=sidebar', true);
+    expect(kind()).toEqual([false, true, false]);
   });
 });

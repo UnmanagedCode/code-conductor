@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
+import { serverPath } from '../../../shared/servers.ts';
 import { REPO_ROOT, type Cc } from './boot.ts';
 
 /** The model a LIVE worker under test runs on. Fake workers ignore the model. */
@@ -42,6 +43,20 @@ export async function spawnSession(
   });
   expect(r.status, `POST /api/instances: ${JSON.stringify(r.body)}`).toBeLessThan(300);
   return r.body as { id: string; sessionId: string };
+}
+
+type Listed = { id: string; name: string; url: string; status: { state: string; waiting: number | null; detail: string | null } };
+export const listServers = async (main: Pick<Cc, 'url'>): Promise<Listed[]> => (await api(main, 'GET', '/api/servers')).body.servers;
+
+/** Adds the address `other` to the list of `main`, waits until main finds it in `state`, and returns its id and the path its page is under (no trailing slash). */
+export async function addServer(
+  main: Pick<Cc, 'url'>, other: Pick<Cc, 'url'>, { state = 'ok', ...body }: { name?: string; letters?: string; color?: string; state?: string } = {},
+): Promise<{ id: string; mount: string }> {
+  const added = await api(main, 'POST', '/api/servers', { name: 'Other', letters: 'OT', color: 'teal', url: other.url, ...body });
+  expect(added.status, `POST /api/servers: ${JSON.stringify(added.body)}`).toBe(201);
+  const id: string = added.body.server.id;
+  await expect.poll(async () => (await listServers(main)).find((s) => s.id === id)?.status.state, `the other cc is ${state}`).toBe(state);
+  return { id, mount: serverPath(id) };
 }
 
 const FAKE_PLUGIN = path.join(REPO_ROOT, 'tests', 'fixtures', 'fake-plugin');

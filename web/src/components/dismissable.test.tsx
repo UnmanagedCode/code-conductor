@@ -74,7 +74,7 @@ describe('popovers and menus dismiss on an outside press and on Escape', () => {
 
   it('a non-modal dropdown menu (the session header actions menu)', async () => {
     // Invariant: the ⋮ menu closes on a press outside and on Escape.
-    wrap(<SessionHeader inst={inst()} onMenu={() => {}} />);
+    wrap(<SessionHeader inst={inst()} />);
     const trigger = () => screen.getByRole('button', { name: 'Session actions' });
     await dismissesOnOutsidePressAndEscape({
       open: async () => { await settle(); await act(async () => { trigger().focus(); fireEvent.keyDown(trigger(), { key: 'ArrowDown' }); }); await settle(); },

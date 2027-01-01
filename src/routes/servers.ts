@@ -1,0 +1,68 @@
+import express from 'express';
+import {
+  addServer, listServers, previewServer, previewServerAddress, removeServer, reorderServers, updateServer,
+} from '../servers/store.ts';
+import type { ServerAddress } from '../servers/store.ts';
+import type { ServerMonitor } from '../servers/monitor.ts';
+import type { ProbeResult } from '../servers/probe.ts';
+import { httpError } from '../httpError.ts';
+import { jsonBody } from './shared.ts';
+
+// The list of other ccs (src/servers/store.ts) and each one's status. A login
+// goes in and never comes out: every answer is a ServerRow. Literal paths
+// ahead of the `:id` twins. Contract: docs/protocol/servers.md.
+export function mountServers(r: express.Router, { monitor }: { monitor: ServerMonitor }): void {
+  const rows = () => listServers().map(monitor.row);
+
+  // Refuses an address that reaches this cc itself, by whatever name or front.
+  // One that does not answer passes: a sleeping computer can be added.
+  async function probeOther(address: ServerAddress): Promise<ProbeResult> {
+    const result = await monitor.probe(address);
+    if (result.state === 'self') throw httpError(409, 'this address is this cc itself', { code: 'SERVER_IS_SELF' });
+    return result;
+  }
+
+  r.get('/servers', (_req, res) => {
+    res.json({ servers: rows() });
+  });
+
+  r.post('/servers', async (req, res, next) => {
+    try {
+      const input = jsonBody(req);
+      await probeOther(previewServer(null, input));
+      res.status(201).json({ server: monitor.row(await addServer(input)) });
+    } catch (e) { next(e); }
+  });
+
+  r.post('/servers/test', async (req, res, next) => {
+    try {
+      const { id, url, login } = jsonBody(req);
+      const { state, detail } = await probeOther(previewServerAddress(id === undefined ? null : String(id), { url, login }));
+      res.json({ result: { state, detail } });
+    } catch (e) { next(e); }
+  });
+
+  r.put('/servers/order', async (req, res, next) => {
+    try {
+      await reorderServers(jsonBody(req).ids);
+      res.json({ servers: rows() });
+    } catch (e) { next(e); }
+  });
+
+  r.patch('/servers/:id', async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const input = jsonBody(req);
+      const changed = previewServer(id, input);
+      if (changed.url !== listServers().find(s => s.id === id)?.url) await probeOther(changed);
+      res.json({ server: monitor.row(await updateServer(id, input)) });
+    } catch (e) { next(e); }
+  });
+
+  r.delete('/servers/:id', async (req, res, next) => {
+    try {
+      await removeServer(req.params.id);
+      res.json({ ok: true });
+    } catch (e) { next(e); }
+  });
+}

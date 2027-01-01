@@ -33,6 +33,7 @@
 // (features/widgets/WidgetView.tsx, which owns those frames and their messages); a page here is refused it.
 import { appUrl } from '@shared/appUrl';
 import { ApiError, apiFetch, apiResponse, readApiBody } from '@shared/http';
+import { place } from '@shared/place';
 import { createSignal, createStore } from '@/state/createStore';
 import { ccLinkIntent, replaceHash, viewLinkHash, type LinkIntent } from '@/state/route';
 
@@ -45,7 +46,7 @@ export type FrameCcLink = { kind: 'view'; hash: string } | { kind: 'open'; inten
 /** The full view's mirror: the frame's route is the hash. */
 export const hashMirror: RouteMirror = (id, path) => {
   const hash = `#plugin/${id}${path}`;
-  if (location.hash !== hash) replaceHash(hash);
+  if (place.hash() !== hash) replaceHash(hash);
 };
 /** Parent-side session awareness (pluginSession.ts); `reply` posts to the frame that sent the message, `pluginId` is that frame's plugin. */
 export type BridgeHandler = {

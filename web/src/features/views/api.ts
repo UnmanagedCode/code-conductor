@@ -2,6 +2,8 @@
 // opened through here. Each pushes its hash (state/route.ts); the parameters a
 // hash can't carry ride in `viewStore`.
 import { createStore } from '@/state/createStore';
+import { tabStore } from '@shared/pageScope';
+import { place } from '@shared/place';
 import { openView, replaceHash } from '@/state/route';
 import { hostViewsShown, sidebarPage } from '@/state/embed';
 import { postToHost } from '@/app/hostChannel';
@@ -15,7 +17,7 @@ const PARAMS_KEY = 'code-conductor:view-params';
 
 function readParams(): { review: ReviewParams | null; commits: CommitsParams | null } {
   try {
-    const v = JSON.parse(sessionStorage.getItem(PARAMS_KEY) ?? 'null');
+    const v = JSON.parse(tabStore()?.getItem(PARAMS_KEY) ?? 'null');
     return { review: v?.review ?? null, commits: v?.commits ?? null };
   } catch {
     return { review: null, commits: null };
@@ -25,7 +27,7 @@ function readParams(): { review: ReviewParams | null; commits: CommitsParams | n
 export const viewStore = createStore<{ review: ReviewParams | null; commits: CommitsParams | null }>(readParams());
 
 viewStore.subscribe(() => {
-  try { sessionStorage.setItem(PARAMS_KEY, JSON.stringify(viewStore.get())); } catch { /* storage unavailable */ }
+  try { tabStore()?.setItem(PARAMS_KEY, JSON.stringify(viewStore.get())); } catch { /* storage unavailable */ }
 });
 
 /** In the sidebar page a full-page destination is the host's to show: it is handed over as an `openView` route (when the page offers them) and never opened here. True when handled so. */
@@ -55,7 +57,7 @@ export function openCosts() {
 export function openSettings(section?: string) {
   const hash = section ? `#settings/${section}` : '#settings';
   if (handedToHost(hash)) return;
-  if (location.hash.startsWith('#settings')) replaceHash(hash);
+  if (place.hash().startsWith('#settings')) replaceHash(hash);
   else openView(hash);
 }
 
@@ -63,6 +65,6 @@ export function openPlugin(id: string, subpath = '') {
   const hash = `#plugin/${encodeURIComponent(id)}/${subpath}`;
   if (handedToHost(hash)) return;
   // A switch between plugins replaces the entry, so a plugin visit costs one entry and Back lands on the session (the plugin as the rail where Collapse shows, else Conductor).
-  if (location.hash.startsWith('#plugin/')) replaceHash(hash);
+  if (place.hash().startsWith('#plugin/')) replaceHash(hash);
   else openView(hash);
 }

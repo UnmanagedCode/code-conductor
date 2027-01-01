@@ -6,6 +6,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { appStore } from '@/state/app';
 import { uiStore } from '@/app/ui';
+import { serversStore } from '@/features/servers/store';
+import { SERVER_BAR_WIDTH } from '@/features/servers/bar';
+import { ServerShell } from '@/features/servers/ServerShell';
+import { A, row, setServers } from '@/features/servers/test/servers';
 
 vi.mock('@/app/controller', () => ({
   selectInstance: vi.fn(), send: vi.fn(), refreshProjects: vi.fn(), refreshInstances: vi.fn(),
@@ -25,7 +29,7 @@ const widthPx = () => parseInt(aside().style.width, 10);
 /** Renders the desktop column over `stored` and returns its separator, asserted present. */
 function mount(stored: number | null) {
   if (stored !== null) localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(stored));
-  render(<TooltipProvider><AppSidebar /></TooltipProvider>);
+  render(<TooltipProvider><ServerShell><AppSidebar /></ServerShell></TooltipProvider>);
   const handle = screen.queryByRole('separator', { name: 'Resize sidebar' });
   expect(handle, 'the resize separator').not.toBeNull();
   return handle!;
@@ -41,6 +45,7 @@ function aria(handle: HTMLElement, name: 'aria-valuenow' | 'aria-valuemin' | 'ar
 beforeEach(() => {
   localStorage.clear();
   uiStore.set({ lens: 'conductors' });
+  serversStore.set({ servers: [], loaded: false });
   appStore.set({
     connection: 'open', everDropped: false, activeId: null, sidebarStatus: null,
     projects: [], workspaces: [], conductSessions: [], conductorSpawns: {}, instances: [],
@@ -66,6 +71,17 @@ describe('the sidebar resize separator', () => {
     expect(aria(handle, 'aria-valuenow')).toBe(300);
     expect(aria(handle, 'aria-valuemin')).toBe(SIDEBAR_MIN_WIDTH);
     expect(aria(handle, 'aria-valuemax')).toBe(SIDEBAR_MAX_WIDTH);
+  });
+
+  it('beside the bar of servers it gives up the bar\'s width at its limit, and takes the stored width back without one', () => {
+    // Invariant: a server on the list never leaves the page beside the sidebar less room than the widest sidebar alone does.
+    const handle = mount(SIDEBAR_MAX_WIDTH);
+    expect(widthPx()).toBe(SIDEBAR_MAX_WIDTH);
+    setServers(row(A));
+    expect(widthPx() + SERVER_BAR_WIDTH).toBe(SIDEBAR_MAX_WIDTH);
+    expect(aria(handle, 'aria-valuemax')).toBe(widthPx());
+    setServers();
+    expect(widthPx()).toBe(SIDEBAR_MAX_WIDTH);
   });
 
   it('ArrowRight widens and ArrowLeft narrows the column by the same step, the column follows the value and each key persists it', () => {

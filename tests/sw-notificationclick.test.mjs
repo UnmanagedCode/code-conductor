@@ -21,6 +21,7 @@ async function loadFakeSw({ clients = [] } = {}) {
   const fakeSelf = {
     addEventListener(type, fn) { handlers[type] = fn; },
     skipWaiting() {},
+    registration: { scope: 'http://h/' },
     clients: {
       async matchAll() { return clients; },
       async openWindow(url) { opened.push(url); return null; },

@@ -4,15 +4,16 @@
 import { stashCurrentAnchorForRelaunch } from '@shared/anchor';
 import { on } from '@/app/events';
 import { appStore, activeInstance } from '@/state/app';
+import { isPageShown } from '@/state/ccPage';
 import { routeStore } from '@/state/route';
 import { createAttentionNotifier, initNotifications } from './notifications';
 import { installExternalLinkOpener } from './externalLinks';
 
 let started = false;
 
-/** The user is looking at this session: tab visible, session pane showing, it is the active one. */
+/** The user is looking at this session: the page in view, session pane showing, it is the active one. */
 function isOnScreen(sessionId: string) {
-  return document.visibilityState === 'visible'
+  return isPageShown()
     && routeStore.get().route.view === 'session'
     && activeInstance(appStore.get())?.sessionId === sessionId;
 }

@@ -15,7 +15,7 @@ import { SERVER_UNREACHABLE_MESSAGE } from '@shared/http';
 import { syncRoute } from '@/state/route';
 import { SettingsView } from './SettingsView';
 
-const ALL = ['Models', 'Conventions', 'Plugins', 'Backends', 'Systems', 'Account', 'Voice', 'Archived', 'About'];
+const ALL = ['Models', 'Conventions', 'Plugins', 'Backends', 'Systems', 'Servers', 'Account', 'Voice', 'Archived', 'About'];
 const nav = () => within(screen.getByRole('navigation', { name: 'Settings sections' }));
 const navLabels = () => nav().getAllByRole('link').map((a) => a.textContent?.trim());
 

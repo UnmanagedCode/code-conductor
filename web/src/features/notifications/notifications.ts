@@ -12,8 +12,10 @@
 // window event.
 import { CONDUCTOR_LABEL } from '@shared/conductors';
 import { appUrl } from '@shared/appUrl';
+import { pageScoped } from '@shared/pageScope';
 import { askLabel } from '@shared/needsYou';
 import { createAttentionTracker, type AttentionInstance } from '@shared/attention';
+import { ccPageStore, onPageShown } from '@/state/ccPage';
 import { createStore } from '@/state/createStore';
 import { isSessionMuted } from './mutes';
 
@@ -74,9 +76,20 @@ export function setGlobalEnabled(on: boolean) {
 
 export type NotificationPayload = { title: string; body: string; tag: string; data: { project: string; instanceId: string; sessionId: string } };
 
+type ShowOptions = NotificationOptions & { renotify?: boolean };
+
+/**
+ * One notification as the browser gets it. The tag is this cc's own (`pageScoped`):
+ * ccs on one address share the tray, where an equal tag replaces. `data.page`, the
+ * page's directory, is where sw.js looks for this cc's pages besides its own scope.
+ */
+function browserOptions({ body, tag, data, ...rest }: { body: string; tag: string; data?: NotificationPayload['data'] } & Pick<ShowOptions, 'renotify' | 'silent'>): ShowOptions {
+  return { ...rest, body, tag: pageScoped(tag), icon: NOTIFICATION_ICON, data: { ...data, page: new URL('./', location.href).href } };
+}
+
 export function fire({ title, body, tag, data }: NotificationPayload): unknown {
   if (!isNotificationAPIAvailable() || Notification.permission !== 'granted') return null;
-  const opts: NotificationOptions = { body, tag, icon: NOTIFICATION_ICON, data };
+  const opts = browserOptions({ body, tag, data });
   const reg = swRegistration;
   if (reg) {
     enqueueSw('show a ping', () => reg.showNotification(title, opts));
@@ -95,8 +108,6 @@ export function fire({ title, body, tag, data }: NotificationPayload): unknown {
   }
 }
 
-type ShowOptions = NotificationOptions & { renotify?: boolean };
-
 /**
  * Every service-worker notification call runs through this chain, so a close
  * can never overtake the show it targets. A failed step warns and the chain
@@ -110,6 +121,9 @@ function enqueueSw(what: string, step: () => Promise<unknown>) {
 /** Resolves once every queued service-worker call has run. Test seam. */
 export function __notificationsSettledForTests() { return swQueue; }
 
+/** This cc's name, which leads every title once it is one of several ccs in a page; else nothing. */
+const ccPrefix = () => { const { name } = ccPageStore.get(); return name === null ? '' : `${name}: `; };
+
 /** The summary's wording for the sessions it names (`where` of each ping). */
 export function summaryText(names: readonly string[]) {
   const projects = [...new Set(names.filter(Boolean))];
@@ -117,7 +131,7 @@ export function summaryText(names: readonly string[]) {
   const overflow = projects.length - shown.length;
   let body = shown.join(', ');
   if (overflow > 0) body += ` …+${overflow} more`;
-  return { title: `${names.length} sessions need you`, body };
+  return { title: `${ccPrefix()}${names.length} sessions need you`, body };
 }
 
 export type SummaryAction =
@@ -139,7 +153,7 @@ export function summaryAction(prev: ReadonlySet<string>, next: ReadonlyMap<strin
 }
 
 async function openByTag(reg: ServiceWorkerRegistration, tag: string) {
-  return reg.getNotifications({ tag });
+  return reg.getNotifications({ tag: pageScoped(tag) });
 }
 
 /** Close one session's ping. SW path only. */
@@ -159,24 +173,24 @@ function applySummary(action: SummaryAction) {
   }
   const { title, body } = action;
   if (action.kind === 'alert') {
-    const opts: ShowOptions = { body, tag: SUMMARY_TAG, icon: NOTIFICATION_ICON, renotify: true };
+    const opts = browserOptions({ body, tag: SUMMARY_TAG, renotify: true });
     enqueueSw('show the summary', () => reg.showNotification(title, opts));
     return;
   }
   // A shrink updates an open summary in place, silently; a dismissed one stays dismissed.
   enqueueSw('refresh the summary', async () => {
     if ((await openByTag(reg, SUMMARY_TAG)).length === 0) return;
-    const opts: ShowOptions = { body, tag: SUMMARY_TAG, icon: NOTIFICATION_ICON, silent: true };
+    const opts = browserOptions({ body, tag: SUMMARY_TAG, silent: true });
     await reg.showNotification(title, opts);
   });
 }
 
-/** Coming back to the tab dismisses the pings it already answers. Queued behind any pending show. */
+/** Coming back to the page dismisses the pings it already answers. Queued behind any pending show. */
 export function closeAllOnFocus() {
   const reg = swRegistration;
   if (!reg) return swQueue;
   enqueueSw('close the pings on focus', async () => {
-    for (const n of await reg.getNotifications()) if (n.tag === SUMMARY_TAG || n.tag.startsWith('session:')) n.close();
+    for (const n of await reg.getNotifications()) if (n.tag === pageScoped(SUMMARY_TAG) || n.tag.startsWith(pageScoped('session:'))) n.close();
   });
   return swQueue;
 }
@@ -195,8 +209,8 @@ export type AttentionTransition = {
 export function attentionNotification(t: AttentionTransition): NotificationPayload {
   const where = t.entry.conductor ? CONDUCTOR_LABEL : `${t.entry.projectName}${t.entry.worktreeName ? ` · ${t.entry.worktreeName}` : ''}`;
   const title = t.kind === 'waiting'
-    ? `❓ ${where} — waiting on you (${askLabel(t.ask, t.source)})`
-    : t.isError ? `❌ ${where} — turn errored` : `✓ ${where} — finished`;
+    ? `❓ ${ccPrefix()}${where} — waiting on you (${askLabel(t.ask, t.source)})`
+    : t.isError ? `❌ ${ccPrefix()}${where} — turn errored` : `✓ ${ccPrefix()}${where} — finished`;
   return {
     title,
     body: t.entry.label ?? '',
@@ -260,7 +274,7 @@ export function initNotifications() {
   } else {
     registerServiceWorker().catch(() => {});
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void closeAllOnFocus(); });
+  onPageShown(() => { void closeAllOnFocus(); });
 }
 
 /** Test seam. */

@@ -1,0 +1,70 @@
+// The one place that opens a request to another cc, for checks and for
+// forwarding alike.
+
+import http from 'node:http';
+import https from 'node:https';
+import { errCode, errMsg } from '../../shared/basics.ts';
+import { SERVER_IDLE_SOCKET_MS } from './timing.ts';
+import type { ServerAddress } from './store.ts';
+
+const isHttps = (url: URL): boolean => url.protocol === 'https:';
+
+/** The address's own path with no trailing slash; '' at the root. */
+export const addressPath = (url: URL): string => url.pathname.replace(/\/+$/, '');
+
+/** The error of an answer or a connection that did not come in time. */
+export function serverTimeout(ms: number): Error {
+  return Object.assign(new Error(`no answer in ${ms / 1000} s`), { code: 'ETIMEDOUT' });
+}
+
+/** Whether `e` says only that nothing came back in time, by cc's clock or the OS's. A name with several addresses fails with one error per address. */
+export function isServerTimeout(e: unknown): boolean {
+  if (e instanceof AggregateError && e.errors.length > 0) return e.errors.some(isServerTimeout);
+  return errCode(e) === 'ETIMEDOUT';
+}
+
+/** The short cause a failed request is shown with. An AggregateError's own message is empty. */
+export function serverErrorDetail(e: unknown): string {
+  if (e instanceof AggregateError && e.errors.length > 0) return serverErrorDetail(e.errors[0]);
+  return errMsg(e) || errCode(e) || 'request failed';
+}
+
+/** A keep-alive agent for one server. */
+export function serverAgent({ url }: ServerAddress): http.Agent {
+  return new (isHttps(new URL(url)) ? https : http).Agent({ keepAlive: true, timeout: SERVER_IDLE_SOCKET_MS });
+}
+
+/**
+ * Opens a request to a server; `path` is the target below the address's own
+ * path. `Host` is the address's, so a front that routes by it finds the server,
+ * and a stored login replaces any `authorization` in `headers`. Without `agent`
+ * the request gets a connection of its own.
+ */
+export function openServerRequest({ url, login }: ServerAddress, { method = 'GET', path, headers = {}, agent, connectTimeoutMs }: {
+  method?: string; path: string; headers?: http.OutgoingHttpHeaders; agent?: http.Agent; connectTimeoutMs: number;
+}): http.ClientRequest {
+  const u = new URL(url);
+  const secure = isHttps(u);
+  const req = (secure ? https : http).request({
+    // An IPv6 literal is bracketed in a URL and bare for a connect.
+    hostname: u.hostname.replace(/^\[(.*)\]$/, '$1'),
+    port: u.port || (secure ? 443 : 80),
+    method,
+    path: addressPath(u) + path,
+    agent: agent ?? false,
+    headers: {
+      ...headers,
+      host: u.host,
+      ...(login ? { authorization: `Basic ${Buffer.from(`${login.user}:${login.password}`).toString('base64')}` } : {}),
+    },
+  });
+  req.once('socket', (socket) => {
+    // A reused keep-alive socket is connected already.
+    if (!socket.connecting) return;
+    const timer = setTimeout(() => req.destroy(serverTimeout(connectTimeoutMs)), connectTimeoutMs);
+    const connected = () => clearTimeout(timer);
+    socket.once(secure ? 'secureConnect' : 'connect', connected);
+    socket.once('close', connected);
+  });
+  return req;
+}

@@ -7,6 +7,7 @@
 import { createStore, useStore } from './createStore';
 import { readSessionAnchor, writeSessionAnchor } from '@shared/anchor';
 import { appUrl } from '@shared/appUrl';
+import { onPlace, place } from '@shared/place';
 
 export type MainView = 'session' | 'settings' | 'costs' | 'commits' | 'review' | 'plugin';
 
@@ -134,16 +135,16 @@ function entryFrom(state: unknown): string | null {
 }
 
 /** `from` is the plugin whose page a link left to push the current entry; null when the entry remembers none. */
-export const routeStore = createStore<{ route: Route; from: string | null }>({ route: parseHash(location.hash), from: entryFrom(history.state) });
+export const routeStore = createStore<{ route: Route; from: string | null }>({ route: parseHash(place.hash()), from: entryFrom(place.state()) });
 
 function sync() {
-  const next = parseHash(location.hash);
-  const from = entryFrom(history.state);
+  const next = parseHash(place.hash());
+  const from = entryFrom(place.state());
   if (next.hash !== routeStore.get().route.hash) routeStore.set({ route: next, from });
   else if (from !== routeStore.get().from) routeStore.set({ from });
 }
-addEventListener('hashchange', sync);
-addEventListener('popstate', sync);
+onPlace('hashchange', sync);
+onPlace('popstate', sync);
 
 export function useRoute(): Route {
   return useStore(routeStore, (s) => s.route);
@@ -164,14 +165,14 @@ const VIEW_ENTRY = { ccView: 1 } as const;
 
 /** Open a full-page view by pushing its hash; `from` is the plugin whose page's link opens it, remembered on the entry as `ccFrom`. */
 export function openView(hash: string, from?: string) {
-  if (location.hash === hash) return;
-  history.pushState(from ? { ...VIEW_ENTRY, ccFrom: from } : VIEW_ENTRY, '', `${location.pathname}${location.search}${hash}`);
+  if (place.hash() === hash) return;
+  place.push(hash, from ? { ...VIEW_ENTRY, ccFrom: from } : VIEW_ENTRY);
   sync();
 }
 
 /** Replace the current hash without a history entry (e.g. a settings section); the entry stays a pushed view's if it was one. */
 export function replaceHash(hash: string) {
-  history.replaceState(history.state, '', `${location.pathname}${location.search}${hash}`);
+  place.replace(hash, place.state());
   sync();
 }
 
@@ -180,8 +181,8 @@ export function replaceHash(hash: string) {
  * opened it, else (a deep link) to the active session's anchor.
  */
 export function closeView(activeSessionId: string | null) {
-  if (history.state?.ccView === VIEW_ENTRY.ccView) {
-    history.back();
+  if (place.state()?.ccView === VIEW_ENTRY.ccView) {
+    place.back();
     return;
   }
   writeSessionAnchor(activeSessionId);

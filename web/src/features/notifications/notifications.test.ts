@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   __setSwRegistrationForTests, attentionNotification, createAttentionNotifier, fire, initNotifications,
   notificationStore, registerServiceWorker, shouldNotify, summaryAction, summaryText, toggleNotifications,
-  __notificationsSettledForTests,
+  __notificationsSettledForTests, closeAllOnFocus,
   type AttentionTransition,
 } from './notifications';
 import { isSessionMuted, muteSession } from './mutes';
+import { ccPageStore } from '@/state/ccPage';
 
 const OPEN = { permission: 'granted' as const, globalEnabled: true, muted: false, onScreen: false };
 
@@ -87,6 +88,22 @@ describe('attentionNotification', () => {
   });
 });
 
+describe('a cc that is one of several', () => {
+  afterEach(() => ccPageStore.set({ shown: true, name: null }));
+  const t = (over: Partial<AttentionTransition> = {}): AttentionTransition => ({ kind: 'finished', sessionId: 's1', instanceId: 'i1', entry: { label: 'x', projectName: 'api' }, ...over });
+
+  it('its name leads every title and the summary\'s, and is neither in the tag nor the body', () => {
+    ccPageStore.set({ name: 'Workstation' });
+    expect(attentionNotification(t({ kind: 'waiting', ask: 'question', source: 'tool' })).title).toBe('❓ Workstation: api — waiting on you (question)');
+    expect(attentionNotification(t()).title).toBe('✓ Workstation: api — finished');
+    expect(attentionNotification(t({ isError: true })).title).toBe('❌ Workstation: api — turn errored');
+    expect(summaryText(['api', 'web', 'api'])).toEqual({ title: 'Workstation: 3 sessions need you', body: 'api, web' });
+    const { tag, body, data } = attentionNotification(t());
+    ccPageStore.set({ name: null });
+    expect(attentionNotification(t())).toMatchObject({ tag, body, data });
+  });
+});
+
 // ── The notifier, end to end over a fake SW registration ────────────────
 
 const inst = (sid: string, o: Record<string, unknown> = {}) => ({
@@ -134,7 +151,7 @@ function rig({ onScreen = new Set<string>(), bell = true } = {}) {
   const dismiss = (tag: string) => { tray.delete(tag); };
   const seed = (tag: string) => { tray.set(tag, { title: 'stale', tag, close: () => { tray.delete(tag); } }); };
   const observe = async (list: ReturnType<typeof inst>[]) => { notifier.observe(list); await __notificationsSettledForTests(); };
-  return { notifier, observe, holdShows, pings, summaryShows, summaryAlerts, summary, open, dismiss, seed, onScreen };
+  return { shown, notifier, observe, holdShows, pings, summaryShows, summaryAlerts, summary, open, dismiss, seed, onScreen };
 }
 
 describe('attention notifier', () => {
@@ -395,6 +412,54 @@ describe('fire without a service worker', () => {
   });
 });
 
+describe('ccs sharing one address', () => {
+  const ROOT_TAGS = ['cc-summary', 'session:X', 'session:Y'];
+  /** Both sessions of a cc at `pathname` finish: two pings and a summary. */
+  async function twoFinished(pathname: string) {
+    (window as any).happyDOM.setURL(`http://h${pathname}`);
+    const r = rig();
+    await r.observe([inst('X'), inst('Y')]);
+    await r.observe([done('X'), inst('Y')]);
+    await r.observe([done('X'), done('Y')]);
+    return r;
+  }
+  afterEach(() => {
+    __setSwRegistrationForTests(null);
+    (window as any).happyDOM.setURL('http://localhost:3000/');
+  });
+
+  it('separation: under a base path every ping and the summary carry a tag of that cc alone; at the root the tags stay plain', async () => {
+    expect((await twoFinished('/')).open()).toEqual(ROOT_TAGS);
+    const a = (await twoFinished('/servers/a/')).open();
+    const b = (await twoFinished('/servers/b/')).open();
+    expect([a.length, b.length]).toEqual([3, 3]);
+    expect(new Set([...ROOT_TAGS, ...a, ...b]).size).toBe(9);
+  });
+
+  it('routing: every ping and the summary, a silent refresh included, carry the directory of the page that fired them', async () => {
+    const r = await twoFinished('/servers/a/?focus=1');
+    await r.observe([done('X'), done('Y'), inst('Z')]);
+    await r.observe([done('X'), done('Y'), done('Z')]);
+    await r.observe([done('X'), done('Y'), inst('Z')]);
+    expect(r.shown.filter((n) => n.silent), 'fixture check: the shrink refreshed the summary').toHaveLength(1);
+    expect(r.shown.length).toBeGreaterThan(4);
+    expect(new Set(r.shown.map((n) => n.data?.page))).toEqual(new Set(['http://h/servers/a/']));
+  });
+
+  it('closing: under a base path a ping closes when its session runs again, and the summary closes below two', async () => {
+    const r = await twoFinished('/servers/a/');
+    await r.observe([inst('X'), done('Y')]);
+    expect(r.open()).toEqual(['cc@/servers/a/:session:Y']);
+  });
+
+  it('closing: coming back to the page clears its own pings and summary and no other cc\'s', async () => {
+    const r = await twoFinished('/servers/a/');
+    for (const tag of [...ROOT_TAGS, 'cc@/servers/b/:session:X', 'cc@/servers/b/:cc-summary']) r.seed(tag);
+    await closeAllOnFocus();
+    expect(r.open()).toEqual([...ROOT_TAGS, 'cc@/servers/b/:session:X', 'cc@/servers/b/:cc-summary'].sort());
+  });
+});
+
 describe('the root mount', () => {
   it('registers /sw.js at the root, so an installed client updates that one registration in place', async () => {
     __setSwRegistrationForTests(null);
@@ -478,5 +543,24 @@ describe('the bell', () => {
     (globalThis as any).Notification = class { static permission: NotificationPermission = 'granted'; };
     initNotifications();
     expect(notificationStore.get()).toMatchObject({ permission: 'granted', globalEnabled: true });
+  });
+});
+
+describe('coming back to the page', () => {
+  afterEach(() => { ccPageStore.set({ shown: true, name: null }); __setSwRegistrationForTests(null); delete (globalThis as any).Notification; });
+
+  it('its pings close when its cc becomes the one shown, not when the tab returns to another cc', async () => {
+    ccPageStore.set({ shown: false });
+    const r = rig();
+    initNotifications();
+    await r.observe([inst('s1')]);
+    await r.observe([done('s1')]);
+    expect(r.open(), 'fixture check').toEqual(['session:s1']);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await __notificationsSettledForTests();
+    expect(r.open()).toEqual(['session:s1']);
+    ccPageStore.set({ shown: true });
+    await __notificationsSettledForTests();
+    expect(r.open()).toEqual([]);
   });
 });

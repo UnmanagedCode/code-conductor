@@ -2,14 +2,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseServerHash } from '../../shared/servers.ts';
 
 const SW_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'sw.js');
 
-type FakeClient = { id: string; focused: boolean; visibilityState?: string; postedMessages: unknown[]; focus(): Promise<FakeClient>; postMessage(m: unknown): void };
+const SCOPE = 'http://h/';
 
-function makeClient({ id, visible = false, focused = false, focusThrows = false, omitVisibilityState = false }: { id: string; visible?: boolean; focused?: boolean; focusThrows?: boolean; omitVisibilityState?: boolean }): FakeClient {
+type FakeClient = { id: string; url: string; focused: boolean; visibilityState?: string; postedMessages: unknown[]; focus(): Promise<FakeClient>; postMessage(m: unknown): void };
+
+function makeClient({ id, url = `${SCOPE}?x=1#session=s`, visible = false, focused = false, focusThrows = false, omitVisibilityState = false }: { id: string; url?: string; visible?: boolean; focused?: boolean; focusThrows?: boolean; omitVisibilityState?: boolean }): FakeClient {
   const client: FakeClient = {
     id,
+    url,
     focused,
     postedMessages: [],
     async focus() {
@@ -22,12 +26,13 @@ function makeClient({ id, visible = false, focused = false, focusThrows = false,
   return client;
 }
 
-async function loadFakeSw(clients: FakeClient[]) {
+async function loadFakeSw(clients: FakeClient[], scope = SCOPE) {
   const opened: string[] = [];
   const handlers: Record<string, (e: any) => void> = {};
   vi.stubGlobal('self', {
     addEventListener(type: string, fn: (e: any) => void) { handlers[type] = fn; },
     skipWaiting() {},
+    registration: { scope },
     clients: {
       async matchAll() { return clients; },
       async openWindow(url: string) { opened.push(url); return null; },
@@ -116,5 +121,103 @@ describe('web service worker notificationclick', () => {
     const none = await loadFakeSw([]);
     await expect(fireClick(none.handlers, undefined)).resolves.toBeDefined();
     expect(none.opened).toHaveLength(1);
+  });
+});
+
+describe('which pages of a shared address a click reaches', () => {
+  const A = 'http://h/servers/a/';
+  const data = { project: 'p', instanceId: 'i-7', sessionId: 's-7', page: A };
+  const message = { type: 'cc-notification-click', instanceId: 'i-7', sessionId: 's-7' };
+
+  it.each([
+    ['a forwarded cc\'s click leaves the root cc alone', A, 'http://h/'],
+    ['a forwarded cc\'s click leaves another forwarded cc alone', A, 'http://h/servers/b/'],
+    ['the root cc\'s click leaves a forwarded cc alone, though that page is under its scope', 'http://h/', A],
+    ['a click leaves a page of another directory under the same path alone', A, 'http://h/servers/a/embed/'],
+  ])('separation: %s, even when that page is visible and listed first', async (_what, scope, otherUrl) => {
+    const other = makeClient({ id: 'other', url: `${otherUrl}#session=s-7`, visible: true, focused: true });
+    const mine = makeClient({ id: 'mine', url: `${scope}?focus=1#session=s-1` });
+    const { handlers, opened } = await loadFakeSw([other, mine], scope);
+    await fireClick(handlers, { ...data, page: scope });
+    expect(other.postedMessages).toEqual([]);
+    expect(mine.postedMessages).toEqual([message]);
+    expect(opened).toEqual([]);
+  });
+
+  it('separation: a plugin page and a client with no directory of its own never receive a click', async () => {
+    const frames = [`${A}plugins/code-git/`, 'about:srcdoc', 'about:blank', ''].map((url, i) => makeClient({ id: `f${i}`, url, visible: true }));
+    const mine = makeClient({ id: 'mine', url: A });
+    // With and without data.page: a notification fired by older code carries none.
+    for (const page of [A, undefined]) {
+      const { handlers } = await loadFakeSw([...frames, mine], A);
+      await fireClick(handlers, { ...data, page });
+    }
+    expect(frames.flatMap((f) => f.postedMessages)).toEqual([]);
+    expect(mine.postedMessages).toEqual([message, message]);
+  });
+
+  it('separation: with no page of its own cc open, a click opens the cc\'s own path instead of using another page', async () => {
+    const other = makeClient({ id: 'main', url: 'http://h/', visible: true });
+    const { handlers, opened } = await loadFakeSw([other], A);
+    await fireClick(handlers, data);
+    expect(other.postedMessages).toEqual([]);
+    // Relative: the browser resolves it against this worker's own URL.
+    expect(opened).toEqual(['./#session=s-7']);
+  });
+
+  it('embed: a page of this cc served outside the worker\'s scope receives the click of its own notification', async () => {
+    const embed = 'http://h/plugins/code-vscode/';
+    const page = makeClient({ id: 'embed', url: `${embed}?session=1`, visible: true });
+    const { handlers, opened } = await loadFakeSw([page]);
+    await fireClick(handlers, { ...data, page: embed });
+    expect(page.postedMessages).toEqual([message]);
+    expect(opened).toEqual([]);
+  });
+});
+
+describe('a server whose own page is not open', () => {
+  const ID = 's_ab12cd34';
+  const data = { project: 'p', instanceId: 'i-7', sessionId: 's-7' };
+  const click = { type: 'cc-notification-click', server: ID, instanceId: 'i-7', sessionId: 's-7' };
+
+  it.each([['at the root', 'http://h/'], ['under a base path', 'http://h/p/']])('the forwarding cc\'s page gets the click, told which server it is (%s)', async (_name, main) => {
+    const page = makeClient({ id: 'main', url: `${main}#session=m1` });
+    const { handlers, opened } = await loadFakeSw([page], `${main}servers/${ID}/`);
+    await fireClick(handlers, data);
+    expect(page.postedMessages).toEqual([click]);
+    expect(opened).toEqual([]);
+  });
+
+  it('its own page wins over the forwarding cc\'s, even when that one is visible', async () => {
+    const main = makeClient({ id: 'main', url: 'http://h/', visible: true });
+    const own = makeClient({ id: 'own', url: `http://h/servers/${ID}/?view=server` });
+    const { handlers } = await loadFakeSw([main, own], `http://h/servers/${ID}/`);
+    await fireClick(handlers, data);
+    expect(main.postedMessages).toEqual([]);
+    expect(own.postedMessages).toEqual([{ type: 'cc-notification-click', instanceId: 'i-7', sessionId: 's-7' }]);
+  });
+
+  it('never an embedded sidebar, a focus page, another server\'s page or a plugin page: a new page opens at that server and session', async () => {
+    const others = ['?view=sidebar', '?focus=s1', '?focus', 'servers/s_00000000/', 'plugins/code-git/'].map((path, i) => makeClient({ id: `o${i}`, url: `http://h/${path}`, visible: true }));
+    const { handlers, opened } = await loadFakeSw(others, `http://h/servers/${ID}/`);
+    await fireClick(handlers, data);
+    expect(others.flatMap((c) => c.postedMessages)).toEqual([]);
+    expect(opened).toHaveLength(1);
+    // The browser resolves it against the worker's own URL.
+    const url = new URL(opened[0], `http://h/servers/${ID}/sw.js`);
+    expect([url.origin + url.pathname, parseServerHash(url.hash)]).toEqual(['http://h/', { id: ID, hash: '#session=s-7' }]);
+  });
+
+  it('without a session it opens that server as it was left', async () => {
+    const { handlers, opened } = await loadFakeSw([], `http://h/servers/${ID}/`);
+    await fireClick(handlers, undefined);
+    expect(parseServerHash(new URL(opened[0], `http://h/servers/${ID}/sw.js`).hash)).toEqual({ id: ID, hash: '' });
+  });
+
+  it('a path that only looks like a server\'s keeps its own rule', async () => {
+    const main = makeClient({ id: 'main', url: 'http://h/x/', visible: true });
+    const { handlers, opened } = await loadFakeSw([main], 'http://h/x/servers/s_AB/');
+    await fireClick(handlers, data);
+    expect([main.postedMessages, opened]).toEqual([[], ['./#session=s-7']]);
   });
 });
