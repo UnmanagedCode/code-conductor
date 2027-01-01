@@ -200,9 +200,9 @@ const HOSTS = {
   'a plugin host whose toolsFor() throws': { init: async () => {}, toolsFor: () => { throw new Error('toolsFor boom'); } },
 };
 
-async function withRouter(pluginHost, fn) {
+async function withRouter(pluginHost, fn, { system = 'local' } = {}) {
   const sessions = {
-    work1: { project: 'proj', conducted: true, mode: 'bypassPermissions', cwd: await mkdtemp('cc-core-aud2-'), transcriptPlace: { system: 'local' } },
+    work1: { project: 'proj', conducted: true, mode: 'bypassPermissions', cwd: await mkdtemp('cc-core-aud2-'), transcriptPlace: { system } },
   };
   const router = buildMcpRouter({
     instances: {
@@ -246,13 +246,15 @@ test('with a plugin host, healthy or failing, a worker is still refused every co
 
 // Pins: ctx.coreTools is the caller kind's OWN registry set on BOTH request sites (the REST alias and the
 // JSON-RPC route build their ctx separately) — a worker's core-tool call still gets the project-ref guard,
-// which keys on that set's tool identity, on every host shape.
-test('a worker\'s own core tool call still gets the project-ref guard on REST and JSON-RPC, on every host shape', async t => {
+// which keys on that set's tool identity, on every host shape, whichever System its project is on (a worker
+// on another one is served from a registry of its own).
+test('a worker\'s own core tool call still gets the project-ref guard on REST and JSON-RPC, on every host shape and System', async t => {
   const rpcCall = (post, format, project) => post('', `?format=${format}`, {
     jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_sessions', arguments: { project } },
   });
-  for (const [label, host] of [['no plugin host', null], ...Object.entries(HOSTS)]) {
-    await t.test(label, async () => {
+  const shapes = [['no plugin host', null], ...Object.entries(HOSTS)];
+  for (const [label, host, system] of ['local', 'box'].flatMap(system => shapes.map(shape => [...shape, system]))) {
+    await t.test(`${label}, system ${system}`, async () => {
       await withRouter(host, async ({ post }) => {
         const ok = await post('/tools/list_sessions', '', { project: 'demo' });
         assert.notEqual(ok.body.code, 'BAD_REQUEST', 'control: a plain project name passes the guard');
@@ -267,7 +269,7 @@ test('a worker\'s own core tool call still gets the project-ref guard on REST an
           assert.match(badRpc, /invalid project name/, `JSON-RPC ${format}: ${badRpc}`);
           assert.doesNotMatch(badRpc, /PROJECT_UNKNOWN/, `JSON-RPC ${format}: the handler was reached`);
         }
-      });
+      }, { system });
     });
   }
 });
