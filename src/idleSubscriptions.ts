@@ -21,7 +21,7 @@
 // owner.
 //
 // A turn end whose wake cannot reach the spawner because the spawner is stopped is
-// marked instead (_unreported) and reported once when the spawner is back.
+// marked instead (_unreported), to be reported after the spawner is back.
 //
 // Keyed internally by the stable `instanceId` (NOT a sessionId): the
 // event stream carries the instanceId, and an in-place `/clear` rotates a
@@ -680,9 +680,10 @@ export class IdleSubscriptionHub {
   }
 
   // Send the owner one wake for each worker it spawned whose last turn end never
-  // reached it, once it can take one. A worker mid-turn again is armed already, and
-  // that turn's end reports it. The rest go through the hold decision, so a worker
-  // with live subagents or waiting on its own workers stays armed.
+  // reached it, once it can take one. A worker mid-turn is skipped and keeps its
+  // mark: the next wake sent to the owner for it covers the mark. The rest go
+  // through the hold decision, so a worker with live subagents or waiting on its
+  // own workers stays armed.
   _reportUnreported(ownerInstanceId: string): void {
     const owner = this.manager.byId.get(ownerInstanceId);
     if (!owner?.proc || owner.transition.deliveryWaits || owner.replayPending || owner.overageLocked) return;
