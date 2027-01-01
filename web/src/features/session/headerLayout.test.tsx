@@ -90,7 +90,7 @@ const base = (extra: Partial<Instance> = {}): Instance => ({
 });
 const stopped = (status: 'crashed' | 'exited', extra: Partial<Instance> = {}) => base({ status, displayStatus: status, ...extra });
 
-const tree = (inst: Instance) => <TooltipProvider><SessionHeader inst={inst} onMenu={() => {}} /></TooltipProvider>;
+const tree = (inst: Instance) => <TooltipProvider><SessionHeader inst={inst} /></TooltipProvider>;
 function mountHeader(inst: Instance) {
   const r = render(tree(inst));
   return { ...r, update: (next: Instance) => r.rerender(tree(next)) };

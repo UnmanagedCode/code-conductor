@@ -23,6 +23,7 @@ Never derive it from `location.pathname`: that gives the last row a state of its
 | `localStore()`, `tabStore()` | this cc's `localStorage` / `sessionStorage` as a `PageStorage`: `getItem`, `setItem`, `removeItem`, `keys()`, all by the unscoped name. `null` where the page has no storage; the methods throw as `Storage` does, so callers keep their `try`/`catch` |
 | `sharedStore()` | `localStorage` with the key as it is, for `SHARED_KEYS` only |
 | `SHARED_KEYS` | the keys every cc on the address shares |
+| `forgetServer(id)` | deletes both storages' entries of server `id` of this cc, and of the ccs it forwards to. Only for a removal the user confirmed (`removeServer`, `web/src/features/servers/actions.ts`): the entries hold unsent text, so a server missing from a list keeps them |
 
 - `keys()` lists this cc's names. At the root it lists every key of the address, so a caller filters by its own name, as the draft prune does.
 - **A new key** goes through `localStore()` or `tabStore()` and is separate per cc with nothing else to do. Sharing one means adding it to `SHARED_KEYS`.
@@ -51,6 +52,7 @@ Key names here and in the rest of the docs are the unscoped names. "Own" is one 
 | `unread` (only removed, at page load) | `web/src/app/viewedMarker.ts` | own |
 | `cc:session-stash` | `shared/anchor.ts` | own |
 | `view-params` (`sessionStorage`) | `web/src/features/views/api.ts` | own |
+| `server-places` (`sessionStorage`) | `web/src/features/servers/places.ts` | own |
 | `adopted` (no `code-conductor:`; both storages) | `shared/pageScope.ts` | own; see below |
 
 A plugin page's own keys are not scoped: every cc on the address shares them ([plugin-ui.md](../plugin-ui.md)).
@@ -81,6 +83,8 @@ The listener re-reads the key and never uses the event's `newValue`. The VS Code
 - **Tags.** The tray is per address, and an equal tag replaces. `session:<sessionId>` and `cc-summary` go through `pageScoped` at every point they meet the browser: showing, finding, closing, and the clear on focus.
 - **`data.page`.** Every notification, the summary included, carries the directory of the page that fired it.
 - **Clicks.** A service worker's `matchAll` lists every page of the address: other ccs, host pages, plugin frames. A click considers only a page whose directory **equals** the worker's `registration.scope` or `data.page`. Equality and not a prefix, because `/servers/<id>/` lies under the root cc's scope. `data.page` admits a page of this cc served outside the scope (the `<base href>` row above). The directory is the whole test: a host document in the cc's own directory (`/embed` beside a cc at the root) qualifies too. With no such page, `openWindow` opens a relative URL, so the cc's own path.
+- **Clicks in a forwarded cc.** With none of its own pages open, a cc whose scope is `/servers/<id>/` tries the forwarding cc's page: at that cc's directory, without `view` or `focus` in its query. The message then carries `server: <id>`, and that page shows the server on the session. Else `openWindow` opens the forwarding cc at `#server/<id>/session=<sessionId>`. A framed page that is clicked asks its host to show it (`serverShow`, [embedding.md](../embedding.md#server-page)).
+- **Titles** carry the cc's name (`ccPageStore`, `web/src/state/ccPage.ts`) when it is one of several in a page.
 
 ## Tests
 

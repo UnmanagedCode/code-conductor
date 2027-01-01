@@ -282,3 +282,94 @@ describe('projectsScope host message', () => {
     warn.mockRestore();
   });
 });
+
+describe('a server page (?view=server)', () => {
+  const ID = 's_aaaaaaaa';
+  const icon = { id: ID, name: 'Lab', letters: 'La', color: 'teal', state: 'ok', waiting: 2 };
+  const view = { cc: 1, type: 'serverView', shown: true, name: 'Lab', menu: false, bar: { selected: ID, canManage: true, mainWaiting: 0, servers: [icon] } };
+  const placeMsg = { cc: 1, type: 'serverPlace', hash: '#session=s1', view: true, from: 'plugin' };
+  /** Every message the page acted on, whatever its type. */
+  function hear(search: string) {
+    const host = frameAs(search);
+    const seen: any[] = [];
+    const offs = (['serverView', 'serverPlace', 'activeSession', 'showSession', 'projectsScope', 'linkOpenResult'] as const).map((t) => onHostMessage(t, (m) => seen.push(m)));
+    return { host, seen, off: () => { for (const f of offs) f(); } };
+  }
+
+  it('acts on its host\'s two messages, typed, with unknown fields dropped', () => {
+    const { host, seen, off } = hear('?view=server');
+    host.deliver({ ...view, extra: 1, bar: { ...view.bar, servers: [{ ...icon, url: 'http://x' }] } });
+    host.deliver(placeMsg);
+    off();
+    const { cc: _v, ...viewFields } = view;
+    const { cc: _p, ...placeOnly } = placeMsg;
+    expect(seen).toEqual([viewFields, placeOnly]);
+  });
+
+  it('modes: it hears nothing meant for a sidebar or focus page, and those hear nothing meant for it', () => {
+    const page = hear('?view=server&hostOpens=file');
+    page.host.deliver({ cc: 1, type: 'activeSession', sessionId: 's1' });
+    page.host.deliver({ cc: 1, type: 'showSession', sessionId: 's1' });
+    page.host.deliver({ cc: 1, type: 'projectsScope', scope: null });
+    page.host.deliver({ cc: 1, type: 'linkOpenResult', reqId: 'l1', result: 'handled' });
+    page.off();
+    expect(page.seen).toEqual([]);
+    for (const search of ['?view=sidebar', '?focus=root-1', '?view=server&focus=root-1', '']) {
+      unframe();
+      const other = hear(search);
+      other.host.deliver(view);
+      other.host.deliver(placeMsg);
+      other.off();
+      expect(other.seen, search).toEqual([]);
+    }
+  });
+
+  it('modes: it sends its own types only, and only it sends them', () => {
+    const send = () => {
+      postToHost('serverReady', { hash: '' });
+      postToHost('serverMoved', { hash: '#costs', view: true, from: null, push: true });
+      postToHost('serverBack', {});
+      postToHost('serverSelect', { server: null });
+      postToHost('serverManage', {});
+      postToHost('serverShow', {});
+      postToHost('openSession', { sessionId: 's1', rootSessionId: 's1' });
+      postToHost('sessionShown', { sessionId: 's1', rootSessionId: 's1' });
+    };
+    const page = frameAs('?view=server');
+    send();
+    expect(page.posted.map((p) => p.msg.type)).toEqual(['serverReady', 'serverMoved', 'serverBack', 'serverSelect', 'serverManage', 'serverShow']);
+    expect(new Set(page.posted.map((p) => p.origin))).toEqual(new Set([HOST_ORIGIN]));
+    unframe();
+    const sidebar = frameAs('?view=sidebar');
+    send();
+    expect(sidebar.posted.map((p) => p.msg.type)).toEqual(['openSession']);
+    unframe();
+    const focus = frameAs('?focus=root-1');
+    send();
+    expect(focus.posted.map((p) => p.msg.type)).toEqual(['sessionShown']);
+  });
+
+  it.each([
+    ['an untrusted event', view, { trusted: false }],
+    ['another window', view, { source: { postMessage() {} } }],
+    ['another origin', view, { origin: 'https://evil.example' }],
+    ['shown that is no boolean', { ...view, shown: 1 }, {}],
+    ['a missing name', { ...view, name: undefined }, {}],
+    ['a missing menu', { ...view, menu: undefined }, {}],
+    ['a missing bar', { ...view, bar: undefined }, {}],
+    ['a bar whose selection is no server', { ...view, bar: { ...view.bar, selected: 'x' } }, {}],
+    ['a bar that does not say whether servers can be managed', { ...view, bar: { ...view.bar, canManage: undefined } }, {}],
+    ['a bar with a negative count', { ...view, bar: { ...view.bar, mainWaiting: -1 } }, {}],
+    ['one icon with an unknown state', { ...view, bar: { ...view.bar, servers: [icon, { ...icon, state: 'constructor' }] } }, {}],
+    ['one icon with a malformed id', { ...view, bar: { ...view.bar, servers: [{ ...icon, id: '../x' }] } }, {}],
+    ['one icon with a fractional count', { ...view, bar: { ...view.bar, servers: [{ ...icon, waiting: 1.5 }] } }, {}],
+    ['a place without #', { ...placeMsg, hash: 'costs' }, {}],
+    ['a place without view', { ...placeMsg, view: undefined }, {}],
+    ['a place whose from is no text', { ...placeMsg, from: 5 }, {}],
+  ])('ignores %s', (_name, data, over) => {
+    const { host, seen, off } = hear('?view=server');
+    host.deliver(data, over);
+    off();
+    expect(seen).toEqual([]);
+  });
+});

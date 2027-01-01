@@ -89,6 +89,21 @@ test('list(): the built-in catalog serves with no library dir, uninstalled and u
   }
 });
 
+test('list(): the built-in entries that ship an info page name the cc-info branch, with no notice', async () => {
+  const env = await makePluginRoot();
+  try {
+    const { entries: rows, notices } = await createPluginLibrary().list();
+    for (const id of ['code-kanban', 'code-live', 'code-review', 'code-system', 'code-wiki', 'code-artifact', 'code-browser', 'code-git']) {
+      const row = rows.find(r => r.id === id);
+      assert.ok(row, `${id} is a built-in entry`);
+      assert.equal(row.infoBranch, 'cc-info', `${id} names its info branch`);
+    }
+    assert.deepEqual(notices, [], 'a built-in infoBranch is valid, so no notice');
+  } finally {
+    await env.restore();
+  }
+});
+
 test('list(): an entry\'s postClone/postPull reach the wire row; an entry without them omits both', async () => {
   const env = await makePluginRoot();
   try {
@@ -2060,6 +2075,79 @@ test('update(): a CRLF working tree of cc-generated files (core.autocrlf=true, L
     assert.deepEqual(await r.snapshot(), before);
   } finally {
     await r.cleanup();
+    await env.restore();
+  }
+});
+
+test('list(): an infoBranch reaches the row; an unusable one is a notice on an entry that still installs', async () => {
+  const env = await makePluginRoot();
+  try {
+    const drop = (id, infoBranch) => dropLibraryEntry(`${id}.json`, { id, name: id, repo: `https://example.com/org/${id}`, infoBranch });
+    await drop('paged', 'pages/info');
+    const unusable = { spaced: 'a b', empty: '', nul: 'a\0b', number: 7, nothing: null };
+    for (const [id, value] of Object.entries(unusable)) await drop(id, value);
+    const lib = createPluginLibrary({
+      _cloneImpl: async (_url, destDir) => { await fs.mkdir(destDir, { recursive: true }); return { code: 0, stdout: '', stderr: '' }; },
+    });
+
+    const { entries, skipped, notices } = await lib.list();
+    assert.equal(entries.find(r => r.id === 'paged').infoBranch, 'pages/info');
+    assert.deepEqual(skipped, []);
+    assert.equal(notices.length, Object.keys(unusable).length);
+    for (const id of Object.keys(unusable)) {
+      const row = entries.find(r => r.id === id);
+      assert.ok(row, `${id} keeps its row`);
+      assert.equal('infoBranch' in row, false, `${id} carries no infoBranch`);
+      assert.ok(notices.some(n => n.startsWith(path.join(libraryDir(), `${id}.json`))), `${id}'s file is named`);
+    }
+    assert.equal((await lib.install('spaced')).project, 'spaced');
+  } finally {
+    await env.restore();
+  }
+});
+
+test('list(): the infoBranch of an overridden entry is not reported', async () => {
+  const env = await makePluginRoot();
+  try {
+    await dropLibraryEntry('1.json', { id: OWN_ID, name: 'Old', repo: OWN_REPO, infoBranch: 'a b' });
+    await dropLibraryEntry('2.json', { id: OWN_ID, name: 'New', repo: OWN_REPO });
+    const { entries, notices } = await createPluginLibrary().list();
+    assert.equal(ownRow(entries).name, 'New');
+    assert.deepEqual(notices, []);
+  } finally {
+    await env.restore();
+  }
+});
+
+test('info(): the entry\'s own repo is asked — a URL as remote, a file: or catalog: repo as a local path', async () => {
+  const env = await makePluginRoot();
+  try {
+    const opened = [];
+    const kept = [];
+    const lib = createPluginLibrary({
+      _infoPages: {
+        prune: async (keep) => { kept.push(keep); }, idle: async () => {},
+        open: async (src) => { opened.push(src); return { commit: 'c', markdown: '', images: [] }; },
+        image: async () => { throw new Error('not asked'); },
+      },
+    });
+    const expected = [
+      ['remote', 'https://example.com/org/remote', { source: 'https://example.com/org/remote', local: false, branch: 'remote-info' }],
+      ['file', fileUrl(env.root, 'x.git'), { source: path.join(env.root, 'x.git'), local: true, branch: 'file-info' }],
+      ['cat', 'catalog:y.bundle', { source: path.join(libraryDir(), 'y.bundle'), local: true, branch: 'cat-info' }],
+    ];
+    for (const [id, repo] of expected) await dropLibraryEntry(`${id}.json`, { id, name: id, repo, infoBranch: `${id}-info` });
+    // Neither can have a cache: no branch, and a repo that is refused.
+    await dropLibraryEntry('plain.json', { id: 'plain', name: 'Plain', repo: 'https://example.com/org/plain' });
+    await dropLibraryEntry('bad.json', { id: 'bad', name: 'Bad', repo: 'ssh://example.com/x', infoBranch: 'info' });
+
+    for (const [id] of expected) await lib.info(id);
+    const sources = expected.map(([, , src]) => src);
+    assert.deepEqual(opened, sources);
+    const bySource = (a, b) => (a.source < b.source ? -1 : 1);
+    // The built-in entries that name cc-info are kept too, so they are left out of the comparison.
+    for (const keep of kept) assert.deepEqual(keep.filter(k => k.branch !== 'cc-info').sort(bySource), [...sources].sort(bySource));
+  } finally {
     await env.restore();
   }
 });

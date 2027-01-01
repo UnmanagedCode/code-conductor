@@ -19,6 +19,7 @@ import { startFocusHost } from '@/app/focusHost';
 import { frameAs, unframe, type HostStub } from '@/test/embedHost';
 import { routeFetch, type Route } from '@/test/routeFetch';
 import { conductor, worker } from '@/test/sidebarFleet';
+import { setFocus } from '@shared/focus';
 import { settle } from '@/test/settle';
 
 let stopHost: (() => void) | null = null;
@@ -168,6 +169,18 @@ describe('showSession (A9)', () => {
     host.deliver({ cc: 1, type: 'showSession', sessionId: 'LW2' }, { origin: 'https://evil.example' });
     await settle();
     expect(appStore.get().activeId).toBe('i-LW');
+  });
+});
+
+describe('a server page', () => {
+  // Invariant: a server page whose cc names a focus is not a focus page: no session is reported, and no root looked up for a report nobody gets.
+  it('reports no session and looks none up when its cc names a focus', async () => {
+    const { host, calls } = await mount({ search: '?view=server', show: null, routes: { 'GET /api/sessions/GONE/spawner': () => ({ status: 500, json: { error: 'boom' } }) } });
+    await act(async () => { setFocus({ sessionId: 'GONE' }); });
+    await act(async () => { appStore.set({ activeId: 'ended:GONE', ended: { id: 'ended:GONE', project: 'alpha', sessionId: 'GONE', status: 'exited', mode: 'plan', ended: { source: 'session', worktreeName: null } } as any }); });
+    await settle();
+    expect(host.posted).toEqual([]);
+    expect(calls.filter((c: any) => JSON.stringify(c).includes('/spawner'))).toEqual([]);
   });
 });
 

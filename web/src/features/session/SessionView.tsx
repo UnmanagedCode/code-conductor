@@ -1,10 +1,10 @@
 import * as React from 'react';
-import { MenuIcon, SparklesIcon, FolderPlusIcon } from 'lucide-react';
+import { SparklesIcon, FolderPlusIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { LogoMark } from '@/components/logo/Logo';
 import { useStore } from '@/state/createStore';
 import { appStore, activeInstance } from '@/state/app';
-import { uiStore } from '@/app/ui';
+import { MenuButton } from '@/components/MenuButton';
 import { useSessionColumn } from '@/app/sessionWidth';
 import { on } from '@/app/events';
 import { ConversationView } from '@/conversation/ConversationView';
@@ -56,7 +56,6 @@ export function SessionView() {
   const inst = useStore(appStore, activeInstance);
   // The Composer is this session's own control: live on the interactive session under `--ui interact`.
   const viewOnly = useSessionViewOnly(inst?.sessionId ?? null);
-  const focus = useFocusMode();
   const column = useSessionColumn();
   const composerRef = React.useRef<ComposerHandle>(null);
 
@@ -68,13 +67,11 @@ export function SessionView() {
     requestAnimationFrame(() => focusPromptAfterSelect(userGesture, promptBox()));
   }), []);
 
-  const openSidebar = () => uiStore.set({ sidebarOpen: true });
-
   if (!inst) {
     return (
       <main className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-(--header-height) shrink-0 items-center px-3 md:hidden">
-          {!focus && <Button variant="ghost" size="icon-sm" aria-label="Open sidebar" onClick={openSidebar}><MenuIcon /></Button>}
+          <MenuButton />
         </div>
         <EmptyState />
       </main>
@@ -84,7 +81,7 @@ export function SessionView() {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       {/* Keyed: another session gets a fresh header, so an open ⋮ closes and swipe tracking re-attaches. */}
-      <SessionHeader key={inst.id} inst={inst} onMenu={openSidebar} />
+      <SessionHeader key={inst.id} inst={inst} />
       <div data-session-body className="relative flex min-h-0 flex-1 flex-col">
         <ConversationView
           empty={

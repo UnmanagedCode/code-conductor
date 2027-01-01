@@ -18,8 +18,8 @@ export type SelfUpdateStatus = { version?: string; upstream?: string | null; ahe
 /** The version line and whether an Update button is offered. */
 export function describeUpdate(d: Omit<SelfUpdateStatus, 'restart'>): { text: string; canUpdate: boolean } {
   const v = d.version ? `v${d.version}` : 'version unknown';
-  if (!d.canCheck) return { text: `${v} · can't check for updates (no upstream branch)`, canUpdate: false };
-  if (d.diverged) return { text: `${v} · ${d.ahead} ahead, ${d.behind} behind ${d.upstream}; can't fast-forward`, canUpdate: false };
+  if (!d.canCheck) return { text: `${v} · can't check for updates (this copy doesn't follow a remote branch)`, canUpdate: false };
+  if (d.diverged) return { text: `${v} · can't update automatically: this copy is ${d.ahead} ahead, ${d.behind} behind ${d.upstream}`, canUpdate: false };
   if (d.updateAvailable) {
     const n = d.behind ?? 0;
     return { text: `${v} · update available (${n} commit${n === 1 ? '' : 's'}${d.upstream ? ` behind ${d.upstream}` : ''})`, canUpdate: true };
@@ -54,14 +54,14 @@ export function AboutSection() {
 
   async function update() {
     if (selfUpdateStore.get().updating) return;
-    selfUpdateStore.set({ updating: true, label: 'Updating…', line: { text: 'Updating conductor…' }, log: '' });
+    selfUpdateStore.set({ updating: true, label: 'Updating…', line: { text: 'Updating cc…' }, log: '' });
     try {
       const result = await streamAction('/api/settings/self-update', (t) => selfUpdateStore.set({ log: capLog(selfUpdateStore.get().log, t) }));
       if (result?.npm && !result.npm.ok) {
         // A refusal (a linked node_modules) never ran npm: its own message says what to do.
         const text = result.npm.ran === false && result.npm.error
           ? `The update was pulled but its dependencies were not installed: ${result.npm.error}`
-          : 'The update was pulled but npm install failed. Resolve it before restarting.';
+          : 'The update was downloaded, but npm install failed. Fix that and press Retry before you restart cc.';
         selfUpdateStore.set({ line: { text, tone: 'error' } });
         if (result.npm.tail) selfUpdateStore.set({ log: result.npm.tail });
         selfUpdateStore.set({ label: 'Retry', updating: false });
@@ -88,7 +88,7 @@ export function AboutSection() {
     <div className="space-y-6">
       <div className="space-y-2">
         <h2><LogoLockup className="block h-auto w-64 max-w-full" /></h2>
-        <p className="text-sm text-muted-foreground">Orchestrate multiple Claude Code CLI instances across projects from one browser tab.</p>
+        <p className="text-sm text-muted-foreground">Run and follow many Claude Code sessions across your projects from one browser tab.</p>
       </div>
       <SettingsCard
         title="Version"
@@ -108,7 +108,7 @@ export function AboutSection() {
         <Status text={line.text} tone={line.tone ?? 'muted'} />
         {restartState?.state === 'needed' && (
           <p role="note" className="text-sm text-muted-foreground">
-            Restart to run <code>{restartState.head.slice(0, 7)}</code> — the server is still running the code it started with. Restart from the sidebar's power menu.
+            Newer code is ready (<code>{restartState.head.slice(0, 7)}</code>). Restart cc from the power menu in the sidebar to use it.
           </p>
         )}
         {incompleteSetups > 0 && (

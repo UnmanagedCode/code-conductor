@@ -1,4 +1,4 @@
-// Settings → Models → MCP auto-background: the spawn.autoBackground /
+// Settings → Models → Background slow MCP calls: the spawn.autoBackground /
 // spawn.autoBackgroundMs keys behind GET /api/settings/spawn and POST
 // /api/settings/spawn/prefs, their bounds, and the getter/setter contract.
 

@@ -34,10 +34,11 @@ export function SettingsCard({ title, description, action, actionClassName, chil
 export type StatusLine = { text: string; tone?: 'error' | 'ok' | 'muted' };
 
 /** A one-line status: neutral, ok or error. `null`/'' renders nothing. */
-export function Status({ text, tone = 'muted', className }: { text?: React.ReactNode; tone?: 'muted' | 'ok' | 'error'; className?: string }) {
+export function Status({ text, tone = 'muted', className, ref }: { text?: React.ReactNode; tone?: 'muted' | 'ok' | 'error'; className?: string; ref?: React.Ref<HTMLDivElement> }) {
   if (!text) return null;
   return (
     <div
+      ref={ref}
       role="status"
       aria-live="polite"
       data-tone={tone}

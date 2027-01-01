@@ -80,7 +80,7 @@ export function mountSpawnPrefs(r: express.Router): void {
   // instances default to debug capture when a spawn call doesn't name `debug`;
   // an explicit per-spawn value always wins), taskTools (opt every launched
   // session into the CLI's task tools; see Instance.spawn) and autoBackground
-  // (opt worker launches into the CLI's MCP auto-background, with its threshold
+  // (Settings → Models → Background slow MCP calls, with its threshold
   // and the bounds the client's slider reads; see Instance.spawn).
   const spawnPrefs = () => ({
     debugByDefault: getDebugByDefault(),

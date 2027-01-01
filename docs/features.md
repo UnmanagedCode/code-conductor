@@ -25,6 +25,16 @@
 - [The UI](features/projects.md#the-ui)
 - [Projects & workspaces](features/projects.md#projects--workspaces)
 
+## [servers.md](features/servers.md) — the user's other ccs in one page
+
+- [Servers](features/servers.md#servers)
+- [The bar](features/servers.md#the-bar)
+- [Switching](features/servers.md#switching)
+- [When a server cannot show](features/servers.md#when-a-server-cannot-show)
+- [Settings → Servers](features/servers.md#settings--servers)
+- [Notifications](features/servers.md#notifications)
+- [Limits](features/servers.md#limits)
+
 ## [session-actions.md](features/session-actions.md) — summary, rename, model and effort, rewind, prune, recovery, spawn options
 
 - [Session actions and recovery](features/session-actions.md#session-actions-and-recovery)

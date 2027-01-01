@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const show = (inst: any) => render(<TooltipProvider><SessionHeader inst={inst} onMenu={() => {}} /></TooltipProvider>);
+const show = (inst: any) => render(<TooltipProvider><SessionHeader inst={inst} /></TooltipProvider>);
 const chip = () => document.querySelector('[data-owner-chip]') as HTMLElement | null;
 const back = (label: string) => screen.queryByRole('button', { name: `Back to ${label}` });
 const altUp = (target: Window | Element = window) => fireEvent.keyDown(target, { key: 'ArrowUp', altKey: true });

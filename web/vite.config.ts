@@ -68,6 +68,7 @@ export default defineConfig({
     proxy: {
       '/api': devServer,
       '/plugins': { target: devServer, ws: true },
+      '/servers': { target: devServer, ws: true },
       '/pluginBridge.js': devServer,
       '/pluginTheme': devServer,
       '/ws': { target: devServer.replace(/^http/, 'ws'), ws: true },

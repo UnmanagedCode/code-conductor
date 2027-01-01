@@ -63,7 +63,7 @@ export function ClaudeUpdateCard() {
   return (
     <SettingsCard
       title="Claude Code"
-      description={<>Runs <code>claude update</code> on the CLI cc launches sessions with.</>}
+      description="Updates the Claude Code CLI that your sessions run on."
       action={<Button size="sm" disabled={updating} onClick={() => void update()}><RefreshCwIcon className={updating ? 'animate-spin' : undefined} /> {updating ? 'Updating…' : 'Update'}</Button>}
     >
       <Status text={line.text} tone={line.tone ?? 'muted'} />

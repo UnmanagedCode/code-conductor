@@ -9,7 +9,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
 | Page | URL | When it is active | Otherwise |
 |---|---|---|---|
 | Sidebar page | `<cc page URL>?view=sidebar[&options]` | the page is framed (`window.parent !== window`) **and** no focus is in effect (no `?focus=`, and the server is not a headless run or replay) | the ordinary cc UI, exactly as today; nothing is sent and nothing is listened for |
-| Focus page | `<cc page URL>?focus=<sessionId>` (already exists) | the page is framed; a headless or replay server's own focus counts too | as today; nothing is sent and nothing is listened for |
+| Focus page | `<cc page URL>?focus=<sessionId>` (already exists) | the page is framed; a headless or replay server's own focus counts too, except on a [server page](#server-page) | as today; nothing is sent and nothing is listened for |
 
 - If `?view=sidebar` and a focus are both present, the focus wins and the page is a focus page.
 - **Sidebar page layout:** only cc's sidebar, filling the frame's width (designed for 220–560px). There is no main pane, no drawer or hamburger, no resize handle and no session-width control.
@@ -63,7 +63,7 @@ A host app frames cc's pages in `<iframe>`s: a **sidebar page** (cc's session li
   - `event.source === window.parent`;
   - `event.origin` equals that same resolved parent origin;
   - `data.cc === 1`;
-  - `data.type` is one the current page accepts (sidebar: `activeSession`, `projectsScope`; focus: `showSession`; either, only with `hostOpens`: `linkOpenResult`);
+  - `data.type` is one the current page accepts (sidebar: `activeSession`, `projectsScope`; focus: `showSession`; either, only with `hostOpens`: `linkOpenResult`; server: [its own](#server-page));
   - every field is well-formed: `sessionId` is a session-id string (or `null` for `activeSession`); `reqId` matches `^[A-Za-z0-9_-]+$` and `result` is `handled` or `declined`; `scope` is `null` or passes `parseProjectsScope` (`shared/projectsScope.ts`).
 - **Framing is the gate.** cc's own responses allow only same-origin framing (`Content-Security-Policy: frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`), and cc does not widen that. A same-origin host page works as is. A cross-origin host must reach cc through a proxy it controls that admits its origin in `frame-ancestors`.
 - **What messages can do.** They carry only ids and route fragments: no transcript text, no tokens. The one exception is `linkOpen`, which carries a resolved link target (absolute paths, project, worktree and System names, a line range), and only to a host whose page URL opted in with `hostOpens`. An incoming message can only highlight a row, set the Projects lens's host scope (which only narrows what the Projects lens lists, or with `null` returns it to the full list), switch which session is shown, or end or continue a pending link dispatch (`linkOpenResult`). It can never open, spawn, resume, prompt, navigate or change settings.
@@ -123,6 +123,27 @@ A host that opens files itself (an editor framing cc) declares it with `hostOpen
 
 ---
 
+## Server page
+
+The page cc itself frames for each server on its list ([components/servers-ui.md](components/servers-ui.md)). It is a contract between two ccs of one origin, not one for other hosts. The sidebar page and focus pages are unaffected: they take none of these messages.
+
+**URL:** `<cc page URL>servers/<id>/?view=server#<its place>`. Active when the page is framed and its URL has no `?focus=`: with one it is a focus page, and unframed it is the ordinary UI. That is decided once, at page load. A cc that holds one session (a headless run or a replay) names its focus only later, through `GET /api/health`; its page stays a server page, takes and sends the messages below and no focus-page message, and shows that session without a list. The page starts hidden and unnamed until the first `serverView`.
+
+Same envelope as above. A **place** is `hash: string` (`''` or `#…`), `view: boolean` (the entry is a full-page view the app pushed) and `from: string | null` (the plugin whose link opened it).
+
+| `type` | Direction | Fields | Sent / acted on |
+|---|---|---|---|
+| `serverReady` | server → host | `hash` | Once per page load, when the page listens. Until then the host covers the frame |
+| `serverMoved` | server → host | a place, `push: boolean` | The page moved. The host writes the history entry if that server is shown, and holds the place if not |
+| `serverBack` | server → host | — | The page wants one step back; ignored unless it is the one shown |
+| `serverSelect` | server → host | `server: string \| null` | An icon in the page's phone menu (`null`: Main). An id not on the list is ignored |
+| `serverManage` | server → host | — | The `+` in the page's phone menu |
+| `serverShow` | server → host | — | The user clicked one of the page's notifications |
+| `serverPlace` | host → server | a place | The page must go there: Back, Forward, an address, a notification |
+| `serverView` | host → server | `shown: boolean`, `name: string`, `menu: boolean`, `bar: ServerBarModel \| null` | Whether the user sees the page, the name its notifications carry, whether to open its phone menu now, and the bar that menu draws (`null` on a wide screen), which also says whether the host's cc can manage its servers (`canManage`). Sent on every change |
+
+**Trust.** The rules above hold on the server page's side. The host acts on a message only when the browser delivered it (`event.isTrusted`), its origin is the host's own, its `source` is the window of a frame the host opened, and its fields are well-formed (`parseServerPageMessage`, `shared/serverMessages.ts`); the server it concerns is the frame's, never one the message names. This validates shapes and is no boundary: every server's page runs on this cc's origin ([protocol/servers.md](protocol/servers.md#limits-and-exposures)).
+
 ## Where it lives
 
 | Module | Owns |
@@ -132,6 +153,7 @@ A host that opens files itself (an editor framing cc) declares it with `hostOpen
 | `shared/projectsScope.ts` | `ProjectsScope`, `parseProjectsScope` (the URL option's and the message's validator), `projectInScope` (the matching rule) |
 | `web/src/state/embed.ts` | `parseEmbedOptions`, `sidebarPage()` (framed, `view=sidebar`, no focus), `lensAllowed`, `hostViewsShown` and their hooks; `projectsScope()`, `setProjectsScope`, `inProjectsScope`, `useProjectsScope` (the host scope, null outside the sidebar page); `parseHostOpens` and `hostOpensKinds()` (the declared kinds while framed in either mode, else none); `subscribeEmbed` |
 | `web/src/app/hostChannel.ts` | `readPageEmbed`, `resolveParentOrigin`, `postToHost`, `parseHostMessage`, `onHostMessage`, `startHostChannel`; imports no controller |
+| `shared/serverMessages.ts`, `web/src/features/servers/` | the server page: shapes and validation, and both sides ([components/servers-ui.md](components/servers-ui.md)) |
 | `web/src/app/sessionRoot.ts` | `resolveRootSessionId`: a listed instance's root, else `GET /api/sessions/:sid/spawner` |
 | `web/src/app/sessionHandoff.ts` | `handOffInstance` / `handOffSession`: the `openSession` post, a later hand-off overtaking an earlier one |
 | `web/src/app/controller.ts`, `web/src/app/sessionActions.ts` | the chokepoint: `selectInstance`, `openEndedSession`, `resumeSessionByAnchor` and `resumeSession` hand a user's pick to the host in the sidebar page and do nothing else there; `resumeSessionByAnchor` takes `push` |
@@ -153,6 +175,7 @@ A host that opens files itself (an editor framing cc) declares it with `hostOpen
 | `web/src/state/embed.test.ts` | the URL options, `hostOpens` and `projectsScope` included, and when the sidebar page is active and `hostOpens` takes effect |
 | `web/src/app/hostChannel.test.ts` | the trust rules: origin resolution, explicit `targetOrigin`, incoming filters, no listener outside the two modes; `linkOpen` / `linkOpenResult` only with `hostOpens`, and `linkOpenResult`'s field rules; the `projectsScope` message and option warning |
 | `web/src/features/links/embedLinkHost.test.ts` | link opening: the `linkOpen` post, `handled` / `declined` / no answer, each ignored answer, a superseded request, both pages, and dispatch unchanged without the declaration |
+| `web/src/features/servers/frames.test.tsx`, `web/src/features/servers/serverPage.test.ts` | the server page's messages, each side |
 | `web/src/app/sessionRoot.test.ts` | the root resolver |
 | `web/src/features/sidebar/sidebarPage.test.tsx`, `sidebarPageLens.test.tsx`, `sidebarPageViews.test.tsx` | the page's layout, the `lenses` option, `hostViews` / `themeToggle` |
 | `web/src/features/sidebar/sidebarPageOpen.test.tsx`, `sidebarPageSpawn.test.tsx` | `openSession` per row kind, ordering, Conduct and the New session dialogs |

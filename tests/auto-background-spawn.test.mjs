@@ -1,4 +1,4 @@
-// Settings → Models → MCP auto-background: Instance.spawn owns
+// Settings → Models → Background slow MCP calls: Instance.spawn owns
 // CLAUDE_AUTO_BACKGROUND_TASKS and CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS on every
 // session launch. It strips both (host and backend-pair values alike), then
 // sets them only for a worker launch while spawn.autoBackground is on. The

@@ -7,6 +7,7 @@ import { ApiError, apiFetch } from '@shared/http';
 import type { SessionSpawner } from '@shared/wireRows';
 import { sessionViewOnly, setInstanceSessionLookup } from '@shared/viewOnly';
 import { readSessionAnchor, writeSessionAnchor, pushSessionAnchor, consumeStashedAnchor } from '@shared/anchor';
+import { onPlace } from '@shared/place';
 import { appStore, activeInstance, findInstance, worktreeRemoved, type AppState, type StaleList } from '@/state/app';
 import { syncRoute, routeStore } from '@/state/route';
 import type { Instance } from '@/state/types';
@@ -17,7 +18,7 @@ import { createLazyHistory } from '@/conversation/lazyHistory';
 import { createStickyPrompt } from '@/conversation/stickyPrompt';
 import { getTaskTracker, getUsageTracker, rateLimits, trackerSignal } from './trackers';
 import { emit } from './events';
-import { closeSidebarOnMobile } from './ui';
+import { closeSidebarOnMobile, closeSidebarOnRestore } from './ui';
 import { resumeSession } from './sessionActions';
 import { beginGesture, gestureOvertaken, gestureSelected } from './gestures';
 import { startPristineWatch } from './pristine';
@@ -311,7 +312,7 @@ export function selectInstance(id: string | null, opts: SelectOptions = {}) {
   if (opts.push) pushSessionAnchor(inst?.sessionId || null);
   else writeSessionAnchor(inst?.sessionId || null);
   syncRoute();
-  closeSidebarOnMobile();
+  if (opts.userGesture) closeSidebarOnMobile(); else closeSidebarOnRestore();
 }
 
 /**
@@ -319,8 +320,9 @@ export function selectInstance(id: string | null, opts: SelectOptions = {}) {
  * (newest first) and the composer stays disabled. The anchor names it, so a
  * reload reopens it the same way. With `userGesture` the open behaves as a user's
  * pick: it overtakes pending gestures, and the dock collapses where `select` says so.
+ * `restored`: it opened by itself, so it leaves a menu the user is in.
  */
-export function openEndedSession({ sessionId, project, worktreeName, title = null, push = false, userGesture = false }: { sessionId: string; project: string; worktreeName: string | null; title?: string | null; push?: boolean; userGesture?: boolean }) {
+export function openEndedSession({ sessionId, project, worktreeName, title = null, push = false, userGesture = false, restored = false }: { sessionId: string; project: string; worktreeName: string | null; title?: string | null; push?: boolean; userGesture?: boolean; restored?: boolean }) {
   if (sidebarPage()) {
     if (userGesture) void handOffSession(sessionId);
     return Promise.resolve();
@@ -338,7 +340,7 @@ export function openEndedSession({ sessionId, project, worktreeName, title = nul
   emit('select', { id: ended.id, sessionId, userGesture });
   if (push) pushSessionAnchor(sessionId); else writeSessionAnchor(sessionId);
   syncRoute();
-  closeSidebarOnMobile();
+  if (restored) closeSidebarOnRestore(); else closeSidebarOnMobile();
   void adoptEndedSpawner(ended);
   return lazyHistory.openNewest();
 }
@@ -396,7 +398,7 @@ export async function resumeSessionByAnchor(anchor: string, { clearAnchorOnMiss 
     // is gone cannot be, and no page load resumes a stopped one: each opens
     // read-only. Only a user's lookup resumes.
     if (!userGesture || sessionViewOnly(anchor) || hit.archived || worktreeRemoved(appStore.get().projects, hit.project, hit.worktreeName)) {
-      void openEndedSession({ sessionId: anchor, project: hit.project, worktreeName: hit.worktreeName, push });
+      void openEndedSession({ sessionId: anchor, project: hit.project, worktreeName: hit.worktreeName, push, restored: !userGesture });
       return true;
     }
     appStore.set({ sidebarStatus: { text: 'Resuming session…', warn: true } });
@@ -414,9 +416,14 @@ export async function resumeSessionByAnchor(anchor: string, { clearAnchorOnMiss 
   }
 }
 
-/** A notification click names an instance and/or a session; land on whichever still exists. */
-export async function handleNotificationClick(data: { instanceId?: string; sessionId?: string } | null) {
+/**
+ * A notification click names an instance and/or a session; land on whichever still exists. `server`: the click is
+ * another cc's, which this page shows (public/sw.js); its own page finds the session.
+ */
+export async function handleNotificationClick(data: { server?: string; instanceId?: string; sessionId?: string } | null) {
   if (!data) return;
+  emit('showPage', { server: data.server ?? null, sessionId: data.sessionId ?? null });
+  if (data.server) return;
   const { instances } = appStore.get();
   const target = (data.instanceId && instances.find((i) => i.id === data.instanceId))
     || (data.sessionId && instances.find((i) => i.sessionId === data.sessionId))
@@ -565,7 +572,7 @@ export function startController() {
   // Back / forward between session anchors (e.g. back from a worker to its conductor): select the
   // session the entry names if it is listed, else clear the anchor, so a reload never resumes it.
   signal.addEventListener('abort', routeStore.subscribe(followLive));
-  addEventListener('popstate', () => {
+  signal.addEventListener('abort', onPlace('popstate', () => {
     if (routeStore.get().route.view !== 'session') return;
     const anchor = readSessionAnchor();
     const { instances, pristine } = appStore.get();
@@ -581,7 +588,7 @@ export function startController() {
       writeSessionAnchor(null);
       syncRoute();
     }
-  }, { signal });
+  }));
 
   if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', (event) => {

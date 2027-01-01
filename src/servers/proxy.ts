@@ -102,11 +102,17 @@ function outwardHeaders(headers: http.IncomingHttpHeaders, mount: Mount): http.I
 
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-// Refreshes itself, so a frame opened while the server was down recovers alone.
-const refusalPage = (title: string, detail: string | null): string => `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="${SERVER_PAGE_REFRESH_S}">
+// The refusal page loads itself again, so a frame or tab that holds it opens the server alone once it is back, at the
+// same address. By script: a meta refresh of an address with a `#…` fetches nothing. It asks main first, because a
+// reload while main cannot be reached would put the browser's own error page here, which never tries again.
+const LOAD_AGAIN = `(function again() {
+  setTimeout(() => { fetch(location.href, { method: 'HEAD' }).then(() => location.reload(), again); }, ${SERVER_PAGE_REFRESH_S * 1000});
+})();`;
+
+const refusalPage = (title: string, detail: string | null): string => `<!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
 <body style="font:16px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#1c1917;color:#f5f5f4">
-<main style="max-width:32rem;padding:1rem;text-align:center"><p>${escapeHtml(title)}</p>${detail ? `<p style="opacity:.7">${escapeHtml(detail)}</p>` : ''}</main></body>`;
+<main style="max-width:32rem;padding:1rem;text-align:center"><p>${escapeHtml(title)}</p>${detail ? `<p style="opacity:.7">${escapeHtml(detail)}</p>` : ''}</main><script>${LOAD_AGAIN}</script></body>`;
 
 function refuse(req: http.IncomingMessage, res: http.ServerResponse, { name, state, detail }: { name: string; state: RefusedState; detail: string | null }): void {
   const { status, code, says } = REFUSALS[state];

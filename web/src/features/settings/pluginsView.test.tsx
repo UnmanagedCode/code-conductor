@@ -388,7 +388,7 @@ describe('Plugins → grid cards', () => {
     wrap();
     const list = await screen.findByTestId('plugin-list');
     const row = await waitFor(() => { const r = list.querySelector('[data-plugin="pl"]') as HTMLElement; expect(r).toBeTruthy(); return r; });
-    for (const name of ['Start', 'Disable', 'Backend log']) expect(within(row).getByRole('button', { name })).toBeTruthy();
+    for (const name of ['Start', 'Disable', 'Log']) expect(within(row).getByRole('button', { name })).toBeTruthy();
     expect(within(row).getByLabelText('Active version of Pl')).toBeTruthy();
     expect(within(row).getByRole('switch', { name: 'Auto-start Pl' })).toBeTruthy();
     expect(row.textContent).toContain('Last exit:');

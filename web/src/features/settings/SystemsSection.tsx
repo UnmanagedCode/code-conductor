@@ -75,7 +75,7 @@ export function SystemsSection() {
   return (
     <div className="space-y-6">
       <SectionIntro title="Systems">
-        A <strong>system</strong> is an execution environment a project's tree can live on: its git repo, its files and the commands run in it. <strong>This machine</strong> is built in and holds every project whose record names no other. A system's <strong>provider command</strong> is what cc runs to reach it; saving one connects to it first, and a system that doesn't answer is refused. A system with no command is a name only, and its projects can't be reached. One system can serve many named <strong>targets</strong> (one provider reaching a whole docker daemon, say); each project picks its target. A system a project still names can't be removed until the project moves.
+        A system is another machine or container where a project's files, git repo and commands live. <strong>This machine</strong> is built in. To add one, enter the <strong>provider command</strong> that reaches it; cc connects first and saves it only if it answers. One system can offer several <strong>targets</strong>, such as the containers of one Docker host, and each project picks one. You can't remove a system while a project still uses it.
       </SectionIntro>
       {systems && <Status text={`${systems.length} system${systems.length === 1 ? '' : 's'} · ${systems.filter((s) => s.managed).length} built in.`} />}
       <Status text={status} tone={status?.startsWith('Failed') || status?.startsWith('Remove') ? 'error' : 'muted'} />
@@ -99,7 +99,7 @@ export function SystemsSection() {
               </div>
               {!s.managed && (
                 <div className="mt-1.5 overflow-x-auto font-mono text-xs whitespace-nowrap text-muted-foreground" data-launch>
-                  {Array.isArray(s.launch) && s.launch.length ? s.launch.join(' ') : 'No provider command. This system is a name only, and its projects cannot be reached.'}
+                  {Array.isArray(s.launch) && s.launch.length ? s.launch.join(' ') : 'No provider command, so its projects can\'t be reached.'}
                 </div>
               )}
               {!s.managed && typeof s.worktreesDir === 'string' && s.worktreesDir && (
@@ -118,10 +118,10 @@ export function SystemsSection() {
         <form className="grid gap-3 @xl:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void save(); }} aria-label={editing ? 'Edit system' : 'Add system'}>
           <Field label="Id" htmlFor="sy-id"><Input id="sy-id" value={form.id} disabled={!!editing} onChange={(e) => setForm({ id: e.target.value })} placeholder="e.g. prod-box" autoComplete="off" /></Field>
           <Field label="Label" htmlFor="sy-label"><Input id="sy-label" value={form.label} onChange={(e) => setForm({ label: e.target.value })} placeholder="e.g. Prod box" autoComplete="off" /></Field>
-          <Field label="Provider command" htmlFor="sy-launch" className="@xl:col-span-2" hint="Run directly, never through a shell. Leave empty for a name-only system.">
+          <Field label="Provider command" htmlFor="sy-launch" className="@xl:col-span-2" hint="Runs exactly as typed, without a shell, so quotes, pipes and variables don't work. Without one, projects on this system can't be reached.">
             <Input id="sy-launch" className="font-mono" value={form.launch} onChange={(e) => setForm({ launch: e.target.value })} placeholder="e.g. docker exec -i ctr cc-provider" autoComplete="off" />
           </Field>
-          <Field label="Worktrees directory (optional)" htmlFor="sy-worktrees-dir" className="@xl:col-span-2" hint="Absolute path on the system. Default: beside each project.">
+          <Field label="Worktrees directory (optional)" htmlFor="sy-worktrees-dir" className="@xl:col-span-2" hint="Absolute path on the system. Leave empty to keep worktrees in a folder next to each project.">
             <Input id="sy-worktrees-dir" className="font-mono" value={form.worktreesDir} onChange={(e) => setForm({ worktreesDir: e.target.value })} autoComplete="off" />
           </Field>
           <div className="flex flex-wrap justify-end gap-2 @xl:col-span-2">

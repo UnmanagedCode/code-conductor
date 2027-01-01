@@ -17,7 +17,7 @@ export const SERVER_CONNECT_TIMEOUT_MS = 5_000;
 export const SERVER_IDLE_SOCKET_MS = 4_000;
 /** TCP keep-alive on forwarded WebSockets. */
 export const SERVER_KEEPALIVE_MS = 30_000;
-/** Self-refresh of the page shown for a server that cannot be forwarded to. */
+/** How long the page shown for a server that cannot be forwarded to waits before it loads itself again. */
 export const SERVER_PAGE_REFRESH_S = 3;
 
 /** The limits a test may shorten (`serverTiming` of createServer). */

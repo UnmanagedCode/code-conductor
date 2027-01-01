@@ -60,7 +60,7 @@ const ownStatus = () => Array.from(screen.getByTestId('plugin-list').parentEleme
 const line = () => ownStatus()?.textContent ?? '';
 const tone = () => ownStatus()?.dataset.tone;
 const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.url);
-const NOTICE_GONE = /no setup command for this plugin any more/;
+const NOTICE_GONE = /no longer has a setup command for this plugin/;
 
 async function ready(id = 'share') {
   wrap();
@@ -140,6 +140,16 @@ describe('Plugins → setup notice', () => {
   });
 });
 
+describe('Plugins → setup notice without a library', () => {
+  it('a library that cannot be loaded is not reported as one without a setup command', async () => {
+    serve({ 'GET /api/plugins/library': () => ({ status: 500, json: { error: 'library unavailable' } }) });
+    await ready('share');
+    expect(notice(card('share'))).not.toBeNull();
+    expect(notice(card('share'))!.textContent).not.toMatch(NOTICE_GONE);
+    expect(rerun(card('share'))).toBeNull();
+  });
+});
+
 describe('Plugins → Run setup again', () => {
   it('shows progress on the row, locks every other control, then clears the notice and announces one restart', async () => {
     rows = [ROW, { ...ROW, id: 'other', project: 'other', setup: null }];
@@ -173,7 +183,7 @@ describe('Plugins → Run setup again', () => {
     const s = await streamAt(0);
     rows = [{ ...ROW, setup: OK }];
     await finish(s, done({ ok: true, code: 0, tail: '' }, { ids: [], ok: false, error: 'boom' }));
-    await waitFor(() => expect(line()).toBe('Setup of Code Share finished, but restarting its backend failed: boom'));
+    await waitFor(() => expect(line()).toBe('Setup of Code Share finished, but restarting it failed: boom'));
     expect(tone()).toBe('error');
   });
 

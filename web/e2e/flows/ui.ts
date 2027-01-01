@@ -776,7 +776,7 @@ export const next: Ui = {
     await page.locator('[data-testid="custom-list"] li').filter({ hasText: model }).getByRole('button', { name: /^Remove / }).click();
   },
   compactWindow: (page) => ({
-    toggle: page.getByRole('switch', { name: 'Override the compact window for the Conduct session', exact: true }),
+    toggle: page.getByRole('switch', { name: 'Conductor auto-compact', exact: true }),
     slider: page.locator('#compact-window'),
     readout: page.locator('#compact-window + span'),
   }),
@@ -1104,7 +1104,7 @@ export const next: Ui = {
   },
 
   // Settings part 3c (card 2026-0654)
-  libraryUpdateAll: (page) => next.settingsView(page).locator('button[title="Update every installed library plugin that is behind its origin, one at a time"]'),
+  libraryUpdateAll: (page) => next.settingsView(page).locator('button[title="Update every installed plugin that has a newer version, one at a time"]'),
   pluginRow: (page, name) => page.locator('[data-testid="plugin-list"] [data-plugin]').filter({ has: page.getByText(name, { exact: true }) }),
   pluginAction: (row, label) => row.getByRole('button', { name: label, exact: true }),
   pluginLocalOnly: (row) => row.locator('[data-local-only]'),

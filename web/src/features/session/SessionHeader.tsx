@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   BarChart3Icon, BellIcon, BellOffIcon, BrainIcon, BugIcon, CheckIcon, ClockIcon, FileTextIcon,
-  GaugeIcon, GitBranchIcon, GitForkIcon, GitPullRequestArrowIcon, LockIcon, MenuIcon, MoreVerticalIcon, PencilIcon, PlayIcon,
+  GaugeIcon, GitBranchIcon, GitForkIcon, GitPullRequestArrowIcon, LockIcon, MoreVerticalIcon, PencilIcon, PlayIcon,
   PowerIcon, CornerUpLeftIcon, RefreshCwIcon, ScissorsIcon, ShieldAlertIcon, CpuIcon, TriangleAlertIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -33,7 +33,7 @@ import { isBackToOwnerKey, openOwner, useWorkerOwner, type WorkerOwner } from '.
 import { cn } from '@/lib/utils';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { useSessionViewOnly, useViewOnly } from '@/state/viewOnly';
-import { useFocusMode } from '@/state/focus';
+import { MenuButton } from '@/components/MenuButton';
 import { SessionTitleSwitcher } from '@/features/views/AppSwitcher';
 
 const BETWEEN_TURNS_TITLE = 'Model can only be changed between turns';
@@ -189,13 +189,12 @@ function OwnerChip({ owner }: { owner: Extract<WorkerOwner, { kind: 'owned' }> }
   );
 }
 
-export function SessionHeader({ inst, onMenu }: { inst: Instance; onMenu: () => void }) {
+export function SessionHeader({ inst }: { inst: Instance }) {
   useSignal(modelsSignal);
   useSignal(mutesSignal);
   const viewOnly = useViewOnly();
   // Only the crashed/exited Resume is this session's own control (live under `--ui interact` for the interactive session).
   const sessionViewOnly = useSessionViewOnly(inst.sessionId);
-  const focus = useFocusMode();
   const projectName = projectLabel(inst.project);
   const worktree = inst.worktree?.worktreeName ? inst.worktree : null;
   const canMenu = ['idle', 'turn', 'spawning'].includes(inst.status);
@@ -265,7 +264,7 @@ export function SessionHeader({ inst, onMenu }: { inst: Instance; onMenu: () => 
 
   return (
     <header ref={headerRef} className="touch-pan-x touch-pinch-zoom sticky top-[env(safe-area-inset-top,0px)] z-10 flex min-h-(--header-height) shrink-0 items-center gap-2 border-b bg-background/85 px-3 py-2 backdrop-blur md:px-5" data-session-header>
-      {!focus && <Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Open sidebar" onClick={onMenu}><MenuIcon /></Button>}
+      <MenuButton className="md:hidden" />
 
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Dot status={inst.displayStatus ?? inst.status} awaitingWake={inst.awaitingWake} waitingOnJob={inst.waitingOnJob} onRun={ownsRun(inst)}

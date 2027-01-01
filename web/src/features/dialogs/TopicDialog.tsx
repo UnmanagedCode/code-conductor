@@ -1,15 +1,13 @@
 import * as React from 'react';
-import { CheckIcon } from 'lucide-react';
-import { TOPIC_COLORS, TOPIC_NAME_MAX } from '@shared/topics';
+import { TOPIC_NAME_MAX } from '@shared/topics';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui';
+import { ColorSwatches, firstUnusedColor } from '@/components/ColorSwatches';
 import { useStore } from '@/state/createStore';
 import { createTopic, updateTopic } from '@/features/topics';
 import { topicsStore } from '@/features/topics/store';
-import { cn } from '@/lib/utils';
 import { closeDialog, dialogStore } from './api';
 import { FormError } from './FormError';
 import { useOpenKey } from './useOpenKey';
@@ -21,11 +19,7 @@ import { useOpenKey } from './useOpenKey';
 function TopicBody({ id, conductor }: { id: string | null; conductor?: string }) {
   const original = React.useMemo(() => (id ? topicsStore.get().doc.topics.find((t) => t.id === id) ?? null : null), [id]);
   const [name, setName] = React.useState(original?.name ?? '');
-  const [color, setColor] = React.useState(() => {
-    if (original) return original.color;
-    const used = new Set(topicsStore.get().doc.topics.map((t) => t.color));
-    return (TOPIC_COLORS.find((c) => !used.has(c.id)) ?? TOPIC_COLORS[0]).id;
-  });
+  const [color, setColor] = React.useState(() => original?.color ?? firstUnusedColor(topicsStore.get().doc.topics.map((t) => t.color)));
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
 
@@ -61,19 +55,7 @@ function TopicBody({ id, conductor }: { id: string | null; conductor?: string })
       </div>
       <div className="grid gap-2">
         <Label id="topic-color-label">Colour</Label>
-        <RadioGroupPrimitive.Root aria-labelledby="topic-color-label" value={color} onValueChange={setColor} className="flex flex-wrap gap-2">
-          {TOPIC_COLORS.map((c) => (
-            <RadioGroupPrimitive.Item
-              key={c.id}
-              value={c.id}
-              aria-label={c.id}
-              className={cn('grid size-8 place-items-center rounded-lg text-white outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 data-[state=checked]:ring-2 data-[state=checked]:ring-foreground data-[state=checked]:ring-offset-2')}
-              style={{ backgroundColor: c.color }}
-            >
-              <RadioGroupPrimitive.Indicator><CheckIcon className="size-4" /></RadioGroupPrimitive.Indicator>
-            </RadioGroupPrimitive.Item>
-          ))}
-        </RadioGroupPrimitive.Root>
+        <ColorSwatches labelledBy="topic-color-label" value={color} onChange={setColor} />
       </div>
       <FormError>{error}</FormError>
       <DialogFooter>

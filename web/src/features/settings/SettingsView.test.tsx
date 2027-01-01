@@ -104,7 +104,7 @@ describe('Settings view', () => {
     vi.mocked(loadCapabilities).mockResolvedValue({ remoteSystems: false, voice: false });
     openAt('#settings/systems');
     await waitFor(() => expect(location.hash).toBe('#settings/models'));
-    expect(navLabels()).toEqual(['Models', 'Conventions', 'Plugins', 'Backends', 'Account', 'Archived', 'About']);
+    expect(navLabels()).toEqual(['Models', 'Conventions', 'Plugins', 'Backends', 'Servers', 'Account', 'Archived', 'About']);
     act(() => { history.replaceState(null, '', '/#settings/voice'); syncRoute(); });
     await waitFor(() => expect(location.hash).toBe('#settings/models'));
     await act(async () => {});

@@ -4,11 +4,14 @@
 import '@/test/browserHash';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { setFocus, setPageFocus } from '@shared/focus';
 import { appStore } from '@/state/app';
 import { uiStore } from '@/app/ui';
 import { syncRoute } from '@/state/route';
+import { frameAs, unframe } from '@/test/embedHost';
+import { stubMediaFeatures } from '@/test/mediaFeatures';
+import { startServerPage } from '@/features/servers/serverPage';
 import { settle } from '@/test/settle';
 import { routeFetch } from '@/test/routeFetch';
 
@@ -66,6 +69,29 @@ describe('focus mode', () => {
     expect(drawerSidebar()).toHaveLength(0);
     expect(openSidebarButtons()).toHaveLength(0);
     expect(document.querySelector('[data-session-header]'), 'control: the session still renders').not.toBeNull();
+  });
+
+  it('as a server in another cc\'s page it still shows no list, and on a phone its menu holds the way back: the bar of ccs', async () => {
+    // Invariant: a user who switched to a cc that holds one session can always switch away.
+    stubMediaFeatures({ width: 390 });
+    const host = frameAs('?view=server');
+    const stop = startServerPage();
+    setFocus({ sessionId: 's1' });
+    render(<App />);
+    await settle();
+    expect(openSidebarButtons(), 'no bar, nothing to open').toHaveLength(0);
+    const id = 's_aaaaaaaa';
+    host.deliver({ cc: 1, type: 'serverView', shown: true, name: 'Run', menu: true, bar: {
+      selected: id, canManage: true, mainWaiting: 0, servers: [{ id, name: 'Run', letters: 'Ru', color: 'teal', state: 'ok', waiting: 0 }],
+    } });
+    await settle();
+    expect(openSidebarButtons().length).toBeGreaterThan(0);
+    expect(sidebars()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Main' }));
+    expect(host.of('serverSelect')).toEqual([{ cc: 1, type: 'serverSelect', server: null }]);
+    cleanup();
+    stop();
+    unframe();
   });
 
   it('control: without focus the column, the drawer and the button are there', async () => {

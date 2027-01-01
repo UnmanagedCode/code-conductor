@@ -187,3 +187,36 @@ describe('the one-time copy', () => {
     expect(warn, 'the second load succeeds').toHaveBeenCalledTimes(1);
   });
 });
+
+describe('forgetting a server', () => {
+  const ID = 's_ab12cd34';
+  const OTHER = 's_ef56gh78';
+  const DRAFT = 'code-conductor:draft:sid-1';
+  /** Every storage entry, for both storages. */
+  const all = () => [localStorage, sessionStorage].map((s) => Object.fromEntries(Array.from({ length: s.length }, (_, i) => [s.key(i)!, s.getItem(s.key(i)!)])));
+
+  it.each(['/', '/apps/cc/'])('removal: under %s it deletes that server\'s keys from both storages, drafts and the ccs nested under it included, and leaves every other entry byte-identical', async (base) => {
+    const { forgetServer } = await loadAt(base);
+    const mine = `${base}servers/${ID}/`;
+    const kept = {
+      [base === '/' ? DRAFT : scoped(base, DRAFT)]: 'main draft', 'code-conductor:theme': 'dark',
+      [scoped(`${base}servers/${OTHER}/`, DRAFT)]: 'other draft', [scoped(`/elsewhere/servers/${ID}/`, DRAFT)]: 'another address',
+      [scoped(`${base}servers/${ID}x/`, PIN)]: 'a longer id',
+    };
+    for (const s of [localStorage, sessionStorage]) for (const [k, v] of Object.entries(kept)) s.setItem(k, v);
+    const before = all();
+    for (const s of [localStorage, sessionStorage]) {
+      for (const k of [scoped(mine, DRAFT), scoped(mine, PIN), scoped(`${mine}servers/${OTHER}/`, DRAFT)]) s.setItem(k, 'x');
+    }
+    expect(all(), 'fixture check: the server stored entries').not.toEqual(before);
+    forgetServer(ID);
+    expect(all()).toEqual(before);
+  });
+
+  it('removal: refuses anything but one server id, and then deletes nothing', async () => {
+    const { forgetServer } = await loadAt('/');
+    localStorage.setItem(scoped(`/servers/${ID}/`, DRAFT), 'x');
+    for (const id of ['', 's_', '..', `${ID}/`]) expect(() => forgetServer(id)).toThrow(/not a server id/);
+    expect(localStorage.length).toBe(1);
+  });
+});

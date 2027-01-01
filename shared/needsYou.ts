@@ -6,7 +6,7 @@
 // The strip is built from live instances only, so an archived or disk-only
 // session never reaches it: opening an entry always selects a live instance.
 
-import { isLiveStatus, conductorTitle, ownsRun } from './conductors.ts';
+import { deriveConductors, isLiveStatus, conductorTitle, ownsRun } from './conductors.ts';
 import type { AskKind, AskSource, InstanceFields, LiveConductorRow } from './conductors.ts';
 import { ALL_SCOPE, OTHER_SCOPE, conductorScope, isParked, resolveScope } from './topics.ts';
 import type { Scope } from './topics.ts';
@@ -217,6 +217,11 @@ export function stripCounts({ conductors = [], instances = [], topics = NO_TOPIC
     out[entryScope(e, topics)][g]++;
   }
   return out;
+}
+
+/** How many of a cc's sessions wait on the user, from its `/api/instances` rows alone: what its sidebar header shows on All. */
+export function waitingCount(instances: readonly InstanceFields[]): number {
+  return stripCounts({ conductors: deriveConductors({ instances }).live, instances })[ALL_SCOPE].waiting;
 }
 
 /** The waiting entries outside `scope`; 0 on All. */

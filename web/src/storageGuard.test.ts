@@ -3,49 +3,16 @@
 // docs/components/browser-state.md. A Vitest file, not a node test: a node test that
 // walks web/src would make every web-only diff select the node suite.
 import { describe, expect, it } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
-import { parseSync } from 'vite';
 import { SHARED_KEYS } from '@shared/pageScope';
+import { clientSources, each, parse, readSource, spelled, type Node } from '@/test/sourceScan';
 
-const root = path.resolve(__dirname, '..', '..');
 const OWNER = 'shared/pageScope.ts';
 const STORAGES = new Set(['localStorage', 'sessionStorage', 'indexedDB']);
 
-function walk(dir: string): string[] {
-  const out: string[] = [];
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== 'e2e' && e.name !== 'test') out.push(...walk(p)); }
-    else if (/\.(ts|tsx|js)$/.test(e.name) && !/\.test\.|\.proof\./.test(e.name)) out.push(p);
-  }
-  return out;
-}
-
-type Node = { type: string; [field: string]: unknown };
-const isNode = (v: unknown): v is Node => !!v && typeof v === 'object' && typeof (v as Node).type === 'string';
-
-function parse(file: string, source: string): Node {
-  const { program, errors } = parseSync(file, source);
-  if (errors.length > 0) throw new Error(`${file}: ${errors[0]!.message}`);
-  return program as unknown as Node;
-}
-
-/** Calls `visit` on every node; a node it returns true for is not descended into. */
-function each(node: Node, visit: (n: Node) => boolean | void): void {
-  if (visit(node)) return;
-  for (const value of Object.values(node)) {
-    for (const child of Array.isArray(value) ? value : [value]) if (isNode(child)) each(child, visit);
-  }
-}
-
-/** The storage names a node spells: an identifier, a whole string literal, or a template with no expression. */
+/** The storage a node spells the name of, else null. */
 function named(n: Node): string | null {
-  const text = n.type === 'Identifier' ? n.name
-    : n.type === 'Literal' ? n.value
-      : n.type === 'TemplateLiteral' && (n.quasis as Node[]).length === 1 ? ((n.quasis as Node[])[0]!.value as { cooked: string }).cooked
-        : null;
-  return typeof text === 'string' && STORAGES.has(text) ? text : null;
+  const text = spelled(n);
+  return text !== null && STORAGES.has(text) ? text : null;
 }
 
 /** `localStorage.getItem('<shared key>')`, the one read index.html makes before any module loads. */
@@ -102,17 +69,15 @@ describe('browser storage guard', () => {
   });
 
   it('separation: no client source uses browser storage except through shared/pageScope.ts', () => {
-    const files = ['web/src', 'shared', 'web/public'].flatMap((d) => walk(path.join(root, d)))
-      .map((f) => path.relative(root, f).split(path.sep).join('/'));
+    const files = clientSources();
     expect(files.length, 'fixture check: the scan reads client sources').toBeGreaterThan(50);
     expect(files, 'fixture check: the service worker is scanned').toContain('web/public/sw.js');
-    const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
-    expect(storageUses(OWNER, read(OWNER)), 'fixture check: the owner is found using it').not.toEqual([]);
-    expect(files.filter((f) => f !== OWNER).flatMap((f) => storageUses(f, read(f)))).toEqual([]);
+    expect(storageUses(OWNER, readSource(OWNER)), 'fixture check: the owner is found using it').not.toEqual([]);
+    expect(files.filter((f) => f !== OWNER).flatMap((f) => storageUses(f, readSource(f)))).toEqual([]);
   });
 
   it('separation: the page\'s own script reads only shared keys', () => {
-    const html = fs.readFileSync(path.join(root, 'web', 'index.html'), 'utf8');
+    const html = readSource('web/index.html');
     expect(inlineScripts(html).join('\n'), 'fixture check: the theme script is scanned').toContain('localStorage');
     expect(pageUses(html)).toEqual([]);
   });

@@ -68,4 +68,18 @@ describe('the real on-screen predicate', () => {
     feed([done('s7')]);
     expect((await pings()).map((p) => p.tag)).toEqual(['session:s7']);
   });
+
+  it('a cc that is not the one shown counts as not on screen, in a visible tab on that very session', async () => {
+    // Invariant: a session nobody sees behind another cc notifies; the same page suppresses it once shown.
+    const { feed, pings } = await boot({ view: '#session=s7', active: 'i-s7' });
+    const { ccPageStore } = await import('@/state/ccPage');
+    ccPageStore.set({ shown: false });
+    feed([inst('s7')]);
+    feed([done('s7')]);
+    expect((await pings()).map((p) => p.tag)).toEqual(['session:s7']);
+    ccPageStore.set({ shown: true });
+    feed([inst('s7')]);
+    feed([inst('s7', { status: 'idle', liveTurnEnds: 2 })]);
+    expect(await pings()).toHaveLength(1);
+  });
 });

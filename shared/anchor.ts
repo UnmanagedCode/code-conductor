@@ -3,38 +3,35 @@
 // empty placeholder. The hash carries the sessionId (stable across crash /
 // resume cycles), not the transient instance id.
 
+import { place } from './place.ts';
 import { localStore, SESSION_STASH_KEY as STASH_KEY, type PageStorage } from './pageScope.ts';
 
 type StashStorage = Pick<PageStorage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export function readSessionAnchor(): string | null {
-  const h = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
+  const hash = place.hash();
+  const h = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!h) return null;
   const params = new URLSearchParams(h);
   return params.get('session') || null;
 }
 
+/** The hash that names a session. */
+export const sessionHash = (sessionId: string): string => `#session=${encodeURIComponent(sessionId)}`;
+
 // Writes the session anchor without polluting browser history (replaceState).
 // Passing null/undefined clears the hash.
 export function writeSessionAnchor(sessionId: string | null | undefined): void {
-  const base = location.pathname + location.search;
-  if (sessionId) {
-    history.replaceState(null, '', `${base}#session=${encodeURIComponent(sessionId)}`);
-  } else if (location.hash) {
-    history.replaceState(null, '', base);
-  }
+  if (sessionId) place.replace(sessionHash(sessionId), null);
+  else if (place.hash()) place.replace('', null);
 }
 
 // Pushes a new history entry so the browser back button can return to the
 // current page. Used when navigating into a sub-agent session so the
 // conductor session is preserved in the back stack.
 export function pushSessionAnchor(sessionId: string | null | undefined): void {
-  const base = location.pathname + location.search;
-  if (sessionId) {
-    history.pushState(null, '', `${base}#session=${encodeURIComponent(sessionId)}`);
-  } else if (location.hash) {
-    history.pushState(null, '', base);
-  }
+  if (sessionId) place.push(sessionHash(sessionId), null);
+  else if (place.hash()) place.push('', null);
 }
 
 // Persist the current session anchor to localStorage so it survives a PWA

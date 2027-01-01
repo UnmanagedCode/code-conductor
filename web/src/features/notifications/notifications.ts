@@ -15,6 +15,7 @@ import { appUrl } from '@shared/appUrl';
 import { pageScoped } from '@shared/pageScope';
 import { askLabel } from '@shared/needsYou';
 import { createAttentionTracker, type AttentionInstance } from '@shared/attention';
+import { ccPageStore, onPageShown } from '@/state/ccPage';
 import { createStore } from '@/state/createStore';
 import { isSessionMuted } from './mutes';
 
@@ -120,6 +121,9 @@ function enqueueSw(what: string, step: () => Promise<unknown>) {
 /** Resolves once every queued service-worker call has run. Test seam. */
 export function __notificationsSettledForTests() { return swQueue; }
 
+/** This cc's name, which leads every title once it is one of several ccs in a page; else nothing. */
+const ccPrefix = () => { const { name } = ccPageStore.get(); return name === null ? '' : `${name}: `; };
+
 /** The summary's wording for the sessions it names (`where` of each ping). */
 export function summaryText(names: readonly string[]) {
   const projects = [...new Set(names.filter(Boolean))];
@@ -127,7 +131,7 @@ export function summaryText(names: readonly string[]) {
   const overflow = projects.length - shown.length;
   let body = shown.join(', ');
   if (overflow > 0) body += ` …+${overflow} more`;
-  return { title: `${names.length} sessions need you`, body };
+  return { title: `${ccPrefix()}${names.length} sessions need you`, body };
 }
 
 export type SummaryAction =
@@ -181,7 +185,7 @@ function applySummary(action: SummaryAction) {
   });
 }
 
-/** Coming back to the tab dismisses the pings it already answers. Queued behind any pending show. */
+/** Coming back to the page dismisses the pings it already answers. Queued behind any pending show. */
 export function closeAllOnFocus() {
   const reg = swRegistration;
   if (!reg) return swQueue;
@@ -205,8 +209,8 @@ export type AttentionTransition = {
 export function attentionNotification(t: AttentionTransition): NotificationPayload {
   const where = t.entry.conductor ? CONDUCTOR_LABEL : `${t.entry.projectName}${t.entry.worktreeName ? ` · ${t.entry.worktreeName}` : ''}`;
   const title = t.kind === 'waiting'
-    ? `❓ ${where} — waiting on you (${askLabel(t.ask, t.source)})`
-    : t.isError ? `❌ ${where} — turn errored` : `✓ ${where} — finished`;
+    ? `❓ ${ccPrefix()}${where} — waiting on you (${askLabel(t.ask, t.source)})`
+    : t.isError ? `❌ ${ccPrefix()}${where} — turn errored` : `✓ ${ccPrefix()}${where} — finished`;
   return {
     title,
     body: t.entry.label ?? '',
@@ -270,7 +274,7 @@ export function initNotifications() {
   } else {
     registerServiceWorker().catch(() => {});
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void closeAllOnFocus(); });
+  onPageShown(() => { void closeAllOnFocus(); });
 }
 
 /** Test seam. */
