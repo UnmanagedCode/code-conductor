@@ -67,7 +67,7 @@ export function BackendPicker({ data, binding, enabled, rowLabel, idPrefix, wide
             </optgroup>
           )}
           {custom.length > 0 && (
-            <optgroup label="My Models">
+            <optgroup label="Custom models">
               {custom.map((c) => <option key={c.model} value={c.model}>{c.label} — {c.model}</option>)}
             </optgroup>
           )}
@@ -143,7 +143,7 @@ function TiersCard({ data }: { data: ModelsPayload }) {
   return (
     <SettingsCard
       title="Capability tiers"
-      description="The new-session dialog picks a tier; it resolves to the tier's backend and model. Each tier also has a default effort a spawn on it runs at unless the spawn names its own."
+      description="The choices you get when you start a session. Each tier sets a model and a default effort."
     >
       <div className="@container space-y-4">
         <div className="hidden grid-cols-[2.5rem_6rem_7.5rem_minmax(0,1fr)_6.5rem_4.5rem] gap-3 px-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase @min-[39rem]:grid">
@@ -261,7 +261,7 @@ function RolesCard({ data }: { data: ModelsPayload }) {
   return (
     <SettingsCard
       title="Roles"
-      description={<>A role follows a capability tier, or a <strong>Custom</strong> backend and model. The Conduct button uses the <strong>Conductor</strong> role; MCP <code>spawn_instance</code> can name any role as its <code>model</code>. A role's default effort follows its tier (<strong>Inherit</strong>) unless you pick one. Plugin roles can be rebound like any other, but belong to their plugin and disappear when it is disabled.</>}
+      description={<>A role sets the model for one kind of work. The Conduct button uses <strong>Conductor</strong>, and conductors can use any role for the sessions they start. A role follows a tier, or has its own model if you choose <strong>Custom</strong>. <strong>Inherit</strong> uses the tier's effort. Roles from a plugin disappear when you disable it.</>}
     >
       <ul className="@container divide-y" data-testid="role-list">
         {(data.roles || []).map((r) => {
@@ -302,12 +302,12 @@ function RolesCard({ data }: { data: ModelsPayload }) {
                 )}
               </div>
               <div className={cn('grid min-w-0 flex-1 gap-2', isCustom ? 'grid-cols-2 @min-[43rem]:grid-cols-[7rem_7rem_minmax(0,1fr)_8rem]' : 'grid-cols-2 @min-[43rem]:grid-cols-[7rem_8rem]')}>
-                <Captioned id={`models-role-${r.role}-binding`} caption="Binding" wide="role">
+                <Captioned id={`models-role-${r.role}-binding`} caption="Tier" wide="role">
                   <NativeSelect
                     id={`models-role-${r.role}-binding`}
                     size="sm"
                     className="w-full"
-                    aria-label={`Binding for ${rowLabel}`}
+                    aria-label={`Tier for ${rowLabel}`}
                     value={isCustom ? 'custom' : `tier:${rb.tier}`}
                     onChange={(e) => {
                       const v = e.target.value;
@@ -346,7 +346,7 @@ function RolesCard({ data }: { data: ModelsPayload }) {
         <Input id="role-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Role name (e.g. tester)" autoComplete="off" className="max-w-64 flex-1" aria-label="New role name" />
         <Button type="submit" variant="outline" disabled={busy}><PlusIcon /> Add role</Button>
       </form>
-      <p className="text-xs text-muted-foreground">New roles start on the Powerful tier. Rebind them with their picker.</p>
+      <p className="text-xs text-muted-foreground">New roles start on the Powerful tier.</p>
       <Status text={status?.text} tone={status?.tone} />
     </SettingsCard>
   );
@@ -416,7 +416,7 @@ function CustomModelsCard({ data }: { data: ModelsPayload }) {
   return (
     <SettingsCard
       title="Custom models"
-      description={<>A model served by one of your <strong>Backends</strong>. Bind it by picking that backend for a tier or role above. <strong>Context</strong> is the model's native window (<code>200000</code>, <code>200k</code> or <code>1m</code>); it drives the context bar and the CLI's auto-compact point, so a wrong value truncates or over-fills the window. Untick <strong>Accepts mid-turn steering</strong> if the model errors on, or ignores, a message sent into a running turn; such a send then stops the turn at a block boundary and arrives as a fresh turn. To change a model's backend or id, remove it and add it again.</>}
+      description={<>Add a model from one of your <strong>Backends</strong>, then pick that backend for a tier or role above. Set <strong>Context</strong> to the model's real context size: too low and long sessions are compacted early, too high and they can run out of room. Untick <strong>Accepts mid-turn steering</strong> if the model fails on or ignores messages you send while it is working; such a message then stops the current turn and starts a new one. To change a model's backend or id, remove it and add it again.</>}
     >
       {list.length === 0 ? (
         <p className="text-sm text-muted-foreground">No custom models yet.</p>
@@ -465,12 +465,12 @@ function ConductorSessionCard({ data }: { data: ModelsPayload }) {
   const save = (enabled: boolean, v: number) => void savePrefs({ conductorCompactWindow: { enabled, value: v } }, 'Update', false);
   return (
     <SettingsCard
-      title="Conductor session"
-      description="The context size at which the Conduct orchestrator session auto-compacts. Workers it spawns are not affected. Off by default."
-      action={<Switch checked={cw.enabled} aria-label="Override the compact window for the Conduct session" onCheckedChange={(on) => save(on, value)} />}
+      title="Conductor auto-compact"
+      description="Compact a conductor's conversation when it reaches this size. Applies when a conductor next starts or resumes; workers are not affected. Off by default."
+      action={<Switch checked={cw.enabled} aria-label="Conductor auto-compact" onCheckedChange={(on) => save(on, value)} />}
     >
       {cw.enabled && (
-        <RangeField id="compact-window" label="Window" min={100} max={1000} step={10} value={value} format={(v) => `${v}k`} onInput={setValue} onCommit={(v) => save(true, v)} />
+        <RangeField id="compact-window" label="Compact at" min={100} max={1000} step={10} value={value} format={(v) => `${v}k`} onInput={setValue} onCommit={(v) => save(true, v)} />
       )}
     </SettingsCard>
   );
@@ -485,7 +485,7 @@ function ConductorIdleNudgeCard({ data }: { data: ModelsPayload }) {
   return (
     <SettingsCard
       title="Idle renewal nudge"
-      description="Shortly before an idle top-level conductor's prompt cache expires, ask it once whether to renew its context, so your next message lands on a small fresh context instead of paying to re-cache a large one. Workers and section leads are never nudged. Off by default."
+      description="Ask an idle conductor, once, whether to continue from a short summary before its prompt cache expires, so your next message costs less. Workers and section leads are never asked. Off by default."
       action={<Switch checked={n.enabled} aria-label="Idle renewal nudge" onCheckedChange={(on) => save(on, value)} />}
     >
       {n.enabled && (
@@ -500,7 +500,7 @@ function LandingRenewNudgeCard({ data }: { data: ModelsPayload }) {
   return (
     <SettingsCard
       title="Landing renewal nudge"
-      description="When a conductor deletes a worktree whose work has landed, a reminder alongside the delete_worktree result tells it to send its landing report and, if more work follows in the session, renew its context. Workers, unlanded worktrees and deletes from this UI never nudge. On by default."
+      description="When a conductor deletes a worktree whose work was merged, remind it to report to you and, if more work follows, to continue from a short summary. On by default."
       action={<Switch checked={data.landingRenewNudge} aria-label="Landing renewal nudge" onCheckedChange={(on) => void savePrefs({ landingRenewNudge: on }, 'Update', false)} />}
     />
   );
@@ -562,7 +562,7 @@ function DebugDefaultCard() {
     <SpawnFlagCard
       prefKey="debugByDefault"
       title="Debug capture"
-      description="Mirror raw CLI traffic of new sessions to the debug directory unless a spawn sets debug itself (the new-session dialog's Advanced options always win). Off by default."
+      description="Save a full log of every new session, for troubleshooting. It contains everything the session reads and writes. You can change it per session under Advanced options in the New session dialog. Off by default."
       switchLabel="Enable debug capture by default for new sessions"
     />
   );
@@ -573,7 +573,7 @@ function TaskToolsCard() {
     <SpawnFlagCard
       prefKey="taskTools"
       title="Task tools"
-      description="Give every session cc launches the CLI's task-list tools (TaskCreate, TaskUpdate, …), so its task list shows in the task panel. Applies when a session next starts or resumes; a running session keeps the tools it launched with. Off by default."
+      description="Let sessions keep a task list, shown in the task panel. Running sessions get it when they next start or resume. Off by default."
       switchLabel="Enable the task tools for every session"
     />
   );
@@ -589,8 +589,8 @@ const fmtThreshold = (s: number) => {
   return r ? `${m} min ${r} s` : `${m} min`;
 };
 
-const AUTO_BACKGROUND_TITLE = 'MCP auto-background';
-const AUTO_BACKGROUND_DESCRIPTION = "When on, a worker's MCP call or explicit-foreground subagent that runs past the threshold moves to the background, and the worker is re-invoked when it finishes. Applies to project sessions, not the conductor; takes effect at a session's next launch. Off by default.";
+const AUTO_BACKGROUND_TITLE = 'Background slow MCP calls';
+const AUTO_BACKGROUND_DESCRIPTION = 'When an MCP tool call takes longer than the time below, move it to the background; the session continues when it finishes. Subagents move after 2 minutes, whatever you set here. Applies when a session next starts or resumes, never to conductors. Off by default.';
 
 function AutoBackgroundCard() {
   const [ab, setAb] = React.useState<AutoBackground | null>(null);
@@ -623,7 +623,7 @@ function AutoBackgroundCard() {
     <SettingsCard
       title={AUTO_BACKGROUND_TITLE}
       description={AUTO_BACKGROUND_DESCRIPTION}
-      action={<Switch checked={ab.enabled} aria-label="Enable MCP auto-background for workers" onCheckedChange={(v) => void save({ enabled: v })} />}
+      action={<Switch checked={ab.enabled} aria-label={AUTO_BACKGROUND_TITLE} onCheckedChange={(v) => void save({ enabled: v })} />}
     >
       <RangeField
         id="auto-background-threshold" label="Background after"
@@ -640,7 +640,7 @@ export function ModelsSection() {
   return (
     <div className="@container space-y-6">
       <SectionIntro title="Models">
-        Each capability tier binds to a backend (managed under <strong>Backends</strong>) and a model on it: a Claude version, or one of your custom models. Every model has one native context window, so there is no window to pick. Changes apply to new spawns immediately, with no restart.
+        Choose which model each tier and role uses. Changes apply to new sessions; running sessions keep their model.
       </SectionIntro>
       <Status text={error ?? status} tone="error" />
       {!data ? !error && <Status text="Loading…" /> : (

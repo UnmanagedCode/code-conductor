@@ -127,13 +127,13 @@ describe('Account → overage protection', () => {
 describe('Account → Claude login', () => {
   const signedIn = { loggedIn: true, authMethod: 'claude.ai', email: 'me@example.com', orgName: null, subscriptionType: 'pro', configDirectory: '/home/x/.claude' };
 
-  it('signed in: identity and plan, a Re-log in button, and no flow panel for an idle flow', async () => {
+  it('signed in: identity and plan, a Log in again button, and no flow panel for an idle flow', async () => {
     mockFetch({ 'GET /api/claude-auth/status': () => signedIn, 'GET /api/claude-auth/login': () => ({ state: 'idle' }) });
     wrap(<ClaudeLogin />);
     await screen.findByText('Signed in');
     expect(screen.getByText(/me@example.com · Pro plan · Claude subscription/)).toBeTruthy();
     expect(screen.queryByText(/null/)).toBeNull();
-    expect(screen.getByTestId('ca-login').textContent).toMatch('Re-log in');
+    expect(screen.getByTestId('ca-login').textContent).toMatch('Log in again');
     expect(screen.queryByTestId('ca-flow')).toBeNull();
   });
 
@@ -493,7 +493,7 @@ describe('Backends', () => {
     fireEvent.change(screen.getByLabelText('Id'), { target: { value: ' px ' } });
     fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Proxy' } });
     fireEvent.change(screen.getByLabelText('Template'), { target: { value: 'px {model}' } });
-    fireEvent.change(screen.getByLabelText('Env (optional)'), { target: { value: 'K=v\nZ=1=2' } });
+    fireEvent.change(screen.getByLabelText('Environment variables (optional)'), { target: { value: 'K=v\nZ=1=2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add backend' }));
     await waitFor(() => expect(applyModels).toHaveBeenCalled());
     expect(calls[0].body).toEqual({ id: 'px', label: 'Proxy', template: 'px {model}', env: [{ key: 'K', value: 'v' }, { key: 'Z', value: '1=2' }] });
@@ -554,7 +554,7 @@ describe('Backends', () => {
     expect((screen.getByLabelText('Id') as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText('Label') as HTMLInputElement).value).toBe('Mine draft');
     expect((screen.getByLabelText('Template') as HTMLInputElement).value).toBe('mine2 run {model}');
-    expect((screen.getByLabelText('Env (optional)') as HTMLTextAreaElement).value).toBe('A=1');
+    expect((screen.getByLabelText('Environment variables (optional)') as HTMLTextAreaElement).value).toBe('A=1');
     expect(screen.getByText('Edit Mine', { selector: '[data-slot="card-title"]' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeNull();
@@ -564,12 +564,12 @@ describe('Backends', () => {
 describe('Systems', () => {
   const list = { systems: [{ id: 'local', label: 'This machine', managed: true, projects: [] }, { id: 'box', label: 'Box', launch: null, projects: [{ name: 'p', remoteId: 'ctr' }] }] };
 
-  it('the built-in row is read-only; a row without a command says it is a name only and lists its projects', async () => {
+  it('the built-in row is read-only; a row without a command says its projects cannot be reached and lists them', async () => {
     mockFetch({ 'GET /api/settings/systems': () => list });
     wrap(<SystemsSection />);
     await screen.findByText('Box');
     expect(screen.queryByRole('button', { name: 'Edit This machine' })).toBeNull();
-    expect(screen.getByText(/This system is a name only/)).toBeTruthy();
+    expect(screen.getByText(/^No provider command, so its projects can't be reached\./)).toBeTruthy();
     expect(screen.getByText('projects: p (ctr)')).toBeTruthy();
   });
 
@@ -653,13 +653,13 @@ describe('Systems', () => {
     await waitFor(() => expect(systemIds()).toEqual(['local']));
   });
 
-  // A user row shows its provider command joined, a command-less user row says it is a name only, and the built-in row has no command line at all.
-  it('a row shows its provider command, a command-less row says it is a name only, and the built-in row shows neither', async () => {
+  // A user row shows its provider command joined, a command-less user row says its projects cannot be reached, and the built-in row has no command line at all.
+  it('a row shows its provider command, a command-less row says its projects cannot be reached, and the built-in row shows neither', async () => {
     mockFetch({ 'GET /api/settings/systems': () => rich });
     wrap(<SystemsSection />);
     await screen.findByText('Prod box');
     expect(document.querySelector('[data-system="prod-box"] [data-launch]')?.textContent).toBe('ssh prod cc-provider');
-    expect(document.querySelector('[data-system="namedonly"] [data-launch]')?.textContent).toMatch(/name only/);
+    expect(document.querySelector('[data-system="namedonly"] [data-launch]')?.textContent).toMatch(/projects can't be reached/);
     expect(document.querySelector('[data-system="local"] [data-launch]')).toBeNull();
   });
 
@@ -726,7 +726,7 @@ describe('Models', () => {
     expect(slider.max).toBe('600');
     expect(slider.value).toBe('120');
     expect(slider.disabled).toBe(true);
-    expect(screen.getByRole('switch', { name: 'Enable MCP auto-background for workers' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: 'Background slow MCP calls' }).getAttribute('aria-checked')).toBe('false');
   });
 
   it('toggling auto-background on posts only autoBackground.enabled and enables the slider', async () => {
@@ -736,7 +736,7 @@ describe('Models', () => {
     });
     modelsSettingsStore.set({ data: models() as any });
     wrap(<ModelsSection />);
-    fireEvent.click(await screen.findByRole('switch', { name: 'Enable MCP auto-background for workers' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Background slow MCP calls' }));
     await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ autoBackground: { enabled: true } }));
     await waitFor(() => expect((screen.getByRole('slider', { name: 'Background after' }) as HTMLInputElement).disabled).toBe(false));
   });
@@ -760,7 +760,7 @@ describe('Models', () => {
     wrap(<ModelsSection />);
     await screen.findByRole('switch', { name: 'Enable the task tools for every session' });
     await waitFor(() => expect(calls.filter((c) => c.url.startsWith('/api/settings/spawn')).length).toBeGreaterThanOrEqual(3));
-    expect(screen.queryByRole('switch', { name: 'Enable MCP auto-background for workers' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Background slow MCP calls' })).toBeNull();
     expect(screen.queryByRole('slider', { name: 'Background after' })).toBeNull();
   });
 
@@ -1015,7 +1015,7 @@ describe('Plugins', () => {
     wrap(<PluginsSection />);
     await screen.findByText('Pl');
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
-    expect(screen.getByText("on system 'box': PLUGIN_BACKEND_LOCAL_ONLY")).toBeTruthy();
+    expect(screen.getByText("This plugin's project is on box, so these don't work: its app and tools")).toBeTruthy();
   });
 
   it('Restart reports {action, ids}; Stop reports no change', async () => {
@@ -1069,6 +1069,6 @@ describe('Plugins', () => {
       'GET /api/projects': () => [], 'GET /api/plugins/library': () => lib,
     });
     wrap(<PluginsSection />);
-    await screen.findByText(/plugins.json was unreadable \(bad json\) — moved aside to plugins.json.bak/);
+    await screen.findByText(/plugins.json couldn't be read \(bad json\) and was reset, so check which plugins are on and which version they run\. The old file was kept as plugins.json.bak/);
   });
 });

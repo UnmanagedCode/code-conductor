@@ -60,7 +60,7 @@ const ownStatus = () => Array.from(screen.getByTestId('plugin-list').parentEleme
 const line = () => ownStatus()?.textContent ?? '';
 const tone = () => ownStatus()?.dataset.tone;
 const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.url);
-const NOTICE_GONE = /no setup command for this plugin any more/;
+const NOTICE_GONE = /no longer has a setup command for this plugin/;
 
 async function ready(id = 'share') {
   wrap();
@@ -183,7 +183,7 @@ describe('Plugins → Run setup again', () => {
     const s = await streamAt(0);
     rows = [{ ...ROW, setup: OK }];
     await finish(s, done({ ok: true, code: 0, tail: '' }, { ids: [], ok: false, error: 'boom' }));
-    await waitFor(() => expect(line()).toBe('Setup of Code Share finished, but restarting its backend failed: boom'));
+    await waitFor(() => expect(line()).toBe('Setup of Code Share finished, but restarting it failed: boom'));
     expect(tone()).toBe('error');
   });
 

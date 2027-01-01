@@ -22,7 +22,7 @@ import { makePluginRoot, readFixtureManifest, stopHosts, waitFor, FAKE_PLUGIN_DI
 
 const ID = 'dynplug';
 const PROJECT = 'dynproj';
-const TOOLS_PENDING = 'mcp tools are reported by the backend and none have been received yet — start the backend to list them';
+const TOOLS_PENDING = 'Start this plugin once to load its tools';
 
 const OUT = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false };
 const ECHO_IN = { type: 'object', properties: { message: { type: 'string' } }, required: ['message'], additionalProperties: false };

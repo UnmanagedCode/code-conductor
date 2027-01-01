@@ -38,7 +38,7 @@ The env var is used instead of `--tools`/`--allowedTools`: naming a task tool in
 `CLAUDE_CODE_ENABLE_TASKS` is left alone so the CLI keeps the `Task*` variant that the task panel tracks.
 Remote-system workers carry the var through the FUSE launch wrapper unchanged; the CLI's own task-store writes inside a remote worker's chroot are unmeasured.
 **Auto-background.**
-`Instance.spawn` owns `CLAUDE_AUTO_BACKGROUND_TASKS` and `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` on every session launch, after the backend pairs are applied: it deletes both (dropping a value inherited from cc's own env or set by a backend pair), then, when `spawn.autoBackground` is on (Settings → Models → MCP auto-background) and the session is not the conductor (`isConductorInstance`), sets `CLAUDE_AUTO_BACKGROUND_TASKS=1` and `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=<spawn.autoBackgroundMs>`.
+`Instance.spawn` owns `CLAUDE_AUTO_BACKGROUND_TASKS` and `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` on every session launch, after the backend pairs are applied: it deletes both (dropping a value inherited from cc's own env or set by a backend pair), then, when `spawn.autoBackground` is on (Settings → Models → Background slow MCP calls) and the session is not the conductor (`isConductorInstance`), sets `CLAUDE_AUTO_BACKGROUND_TASKS=1` and `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=<spawn.autoBackgroundMs>`.
 Read at each launch.
 The CLI ignores the threshold without the flag.
 Remote-system workers carry both through the FUSE launch wrapper unchanged.

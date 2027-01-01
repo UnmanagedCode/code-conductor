@@ -99,7 +99,7 @@ describe('Voice → Dictation', () => {
     await waitFor(() => expect(badge('Dictation', 'large')).toBe('not installed'));
     fireEvent.click(card('Dictation').querySelector('[data-item="large"]')!);
     expect(within(card('Dictation')).getByRole('button', { name: 'Install Large (1.1 GB)' })).toBeTruthy();
-    expect(within(card('Dictation')).getByText(/^The first install also builds whisper\.cpp from source/)).toBeTruthy();
+    expect(within(card('Dictation')).getByText(/^The first install also installs system packages/)).toBeTruthy();
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
   });
 

@@ -45,20 +45,20 @@ export function metaBits(row: PluginRow): string[] {
   if (row.version) bits.push(`v${row.version}`);
   if (row.state === 'ready') {
     bits.push(`running ${versionLabel(row)}${row.gitHead ? ` @ ${row.gitHead.slice(0, 7)}` : ''}`);
-    if (row.stale) bits.push('update available');
+    if (row.stale) bits.push('restart to use newer code');
     if (row.port) bits.push(`port ${row.port}`);
   } else if ((row.activeVersion?.type ?? 'main') === 'worktree') {
     bits.push(`version ${versionLabel(row)}`);
   }
-  if (row.manifestSource?.type === 'worktree') bits.push(`manifest from worktree ${row.manifestSource.name}`);
+  if (row.manifestSource?.type === 'worktree') bits.push(`found in worktree ${row.manifestSource.name}`);
   return bits;
 }
 
-/** One line for an exit record; a backend found gone says its exit status is unknown, since cc could not observe it. */
+/** One line for an exit record; a backend found gone says its reason is unknown, since cc could not observe it. */
 export function exitSummary(e: ExitRecord): string {
   const when = new Date(e.at).toLocaleString();
   if (e.how === 'stopped') return `stopped by cc · ${when}`;
-  if (e.how === 'gone') return `found gone, exit status unknown (it died while cc was not watching it) · ${when}`;
+  if (e.how === 'gone') return `ended while cc wasn't watching, reason unknown · ${when}`;
   const what = e.signal ? `killed by ${e.signal}` : `exited with code ${e.code}`;
   return `${what}${e.stopRequested ? ' (stop requested)' : ''} · ${when}`;
 }
@@ -74,6 +74,14 @@ export function contributions(row: PluginRow): string[] {
 
 export const isUsable = (row: PluginRow) => !['invalid', 'incompatible', 'conflict'].includes(row.state);
 export const backendLocalOnly = (row: PluginRow) => (Array.isArray(row.localOnly) ? row.localOnly : []).includes('PLUGIN_BACKEND_LOCAL_ONLY');
+
+const LOCAL_ONLY_PARTS: Record<string, string> = {
+  PLUGIN_BACKEND_LOCAL_ONLY: 'its app and tools',
+  PLUGIN_DIR_LOCAL_ONLY: 'its skills',
+  RUN_CODE_LOCAL_ONLY: 'its run_code functions',
+};
+/** A row's local-only codes in words; a code without words shows as it is. */
+export const localOnlyParts = (codes: string[]): string[] => codes.map((c) => LOCAL_ONLY_PARTS[c] ?? c);
 
 /** A plugin showing a per-row Restart: running, with code moved past its started-at sha. */
 export const canRestart = (row: PluginRow) =>
@@ -112,21 +120,21 @@ export type SetupResult = {
 /** A setup re-run that still needs the user's attention. */
 export function setupWarning(name: string, result: SetupResult): { text: string; tail?: string } | null {
   if (!result.setup.ok) return { text: `Setup of ${name} failed`, tail: result.setup.tail };
-  if (result.restarted && !result.restarted.ok) return { text: `Setup of ${name} finished, but restarting its backend failed: ${result.restarted.error}` };
+  if (result.restarted && !result.restarted.ok) return { text: `Setup of ${name} finished, but restarting it failed: ${result.restarted.error}` };
   return null;
 }
 
 /** Where a failed install or update sends the user. */
-const RUN_AGAIN = ' (run it again under Installed)';
+const RUN_AGAIN = ' (run setup again under Installed)';
 
 /** A succeeded update can still need the user's attention: a failed hook wins over a failed restart. */
 export function updateWarning(name: string, result: UpdateResult): { text: string; tail?: string } | null {
   const hookFailed = !!result.postPull?.ran && !result.postPull.ok;
   if (result.restarted?.skipped) {
-    return { text: `Updated ${name}, but its post-update command failed — its backend was left running the old code${RUN_AGAIN}`, tail: hookFailed ? result.postPull?.tail : undefined };
+    return { text: `Updated ${name}, but its setup failed, so it is still running the old version${RUN_AGAIN}`, tail: hookFailed ? result.postPull?.tail : undefined };
   }
-  if (hookFailed) return { text: `Updated ${name}, but its post-update command failed${RUN_AGAIN}`, tail: result.postPull?.tail };
-  if (result.restarted && !result.restarted.ok) return { text: `Updated ${name}, but restarting its backend failed: ${result.restarted.error}` };
+  if (hookFailed) return { text: `Updated ${name}, but its setup failed${RUN_AGAIN}`, tail: result.postPull?.tail };
+  if (result.restarted && !result.restarted.ok) return { text: `Updated ${name}, but restarting it failed: ${result.restarted.error}` };
   return null;
 }
 
@@ -137,9 +145,9 @@ export function updateChange(results: UpdateResult[], rows: PluginRow[]) {
 }
 
 /** A failed postClone after a good clone is a warning, not an install failure. */
-export function hookWarning(name: string, verb: string, hookLabel: string, hook?: { ran?: boolean; ok?: boolean; tail?: string }) {
+export function hookWarning(name: string, verb: string, hook?: { ran?: boolean; ok?: boolean; tail?: string }) {
   if (!hook?.ran || hook.ok) return null;
-  return { text: `${verb} ${name}, but its ${hookLabel} command failed${RUN_AGAIN}`, tail: hook.tail };
+  return { text: `${verb} ${name}, but its setup failed${RUN_AGAIN}`, tail: hook.tail };
 }
 
 /** A list filter's text match over the fields it searches: case-insensitive substring of the trimmed query; an empty query matches everything. */

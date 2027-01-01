@@ -3,7 +3,7 @@ import {
   describeBinding, defaultClaudeModel, envFromText, envToText, firstModelForBackend, fmtCtxTokens, launchFromText, modelsForBackend,
   parseCtxTokens, type ModelsPayload,
 } from './models/logic';
-import { availableCount, contributions, exitSummary, restartSkippedRows, restartableRows, rowEntry, setupEntry, setupLine, setupWarning, hookWarning, infoImageName, libraryEntryShown, libraryLine, matchesInstalledQuery, matchesLibraryQuery, metaBits, repoHref, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow, type PluginSetup } from './pluginLogic';
+import { availableCount, contributions, exitSummary, restartSkippedRows, restartableRows, rowEntry, setupEntry, setupLine, setupWarning, hookWarning, infoImageName, libraryEntryShown, libraryLine, localOnlyParts, matchesInstalledQuery, matchesLibraryQuery, metaBits, repoHref, updateChange, updateWarning, visibleLibrary, visibleRows, withShowing, type LibraryEntry, type PluginRow, type PluginSetup } from './pluginLogic';
 import { playbookOptions, ENFORCEMENT_LABELS } from './ConventionsSection';
 import { describeAuth } from './ClaudeLogin';
 import { describeUpdate } from './AboutSection';
@@ -72,7 +72,7 @@ describe('plugin logic', () => {
   ];
 
   it('the meta line names version, running checkout, staleness and port', () => {
-    expect(metaBits(rows[0])).toEqual(['project proj', 'v1.2.0', 'running main @ abcdef1', 'update available', 'port 4000']);
+    expect(metaBits(rows[0])).toEqual(['project proj', 'v1.2.0', 'running main @ abcdef1', 'restart to use newer code', 'port 4000']);
     expect(metaBits(rows[1])).toEqual(['project proj', 'version wt']);
   });
 
@@ -84,17 +84,17 @@ describe('plugin logic', () => {
     expect(updateChange([{ project: 'proj' }], rows)).toEqual({ action: 'update', ids: ['p1', 'p2'] });
   });
 
-  it('a failed post-update hook wins over a failed restart; a skipped restart says the old code still runs', () => {
+  it('a failed post-update hook wins over a failed restart; a skipped restart says the old version still runs', () => {
     expect(updateWarning('X', { project: 'p' })).toBeNull();
     expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { ok: false, error: 'e' } }))
-      .toEqual({ text: 'Updated X, but its post-update command failed (run it again under Installed)', tail: 't' });
-    expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { skipped: true } })!.text).toBe('Updated X, but its post-update command failed — its backend was left running the old code (run it again under Installed)');
-    expect(updateWarning('X', { project: 'p', restarted: { ok: false, error: 'boom' } })!.text).toBe('Updated X, but restarting its backend failed: boom');
+      .toEqual({ text: 'Updated X, but its setup failed (run setup again under Installed)', tail: 't' });
+    expect(updateWarning('X', { project: 'p', postPull: { ran: true, ok: false, tail: 't' }, restarted: { skipped: true } })!.text).toBe('Updated X, but its setup failed, so it is still running the old version (run setup again under Installed)');
+    expect(updateWarning('X', { project: 'p', restarted: { ok: false, error: 'boom' } })!.text).toBe('Updated X, but restarting it failed: boom');
   });
 
   it('a failed postClone after a good clone is a warning', () => {
-    expect(hookWarning('X', 'Installed', 'post-install', { ran: true, ok: false, tail: 'oops' })).toEqual({ text: 'Installed X, but its post-install command failed (run it again under Installed)', tail: 'oops' });
-    expect(hookWarning('X', 'Installed', 'post-install', { ran: false })).toBeNull();
+    expect(hookWarning('X', 'Installed', { ran: true, ok: false, tail: 'oops' })).toEqual({ text: 'Installed X, but its setup failed (run setup again under Installed)', tail: 'oops' });
+    expect(hookWarning('X', 'Installed', { ran: false })).toBeNull();
   });
 });
 
@@ -139,7 +139,7 @@ describe('plugin setup', () => {
   it('setupWarning: a failed command, a failed restart, and nothing when both passed', () => {
     const result = (ok: boolean, restarted: { ok: boolean; error?: string } | null) => ({ project: 'p', setup: { ran: true, ok, tail: 't' }, restarted });
     expect(setupWarning('X', result(false, null))).toEqual({ text: 'Setup of X failed', tail: 't' });
-    expect(setupWarning('X', result(true, { ok: false, error: 'e' }))).toEqual({ text: 'Setup of X finished, but restarting its backend failed: e' });
+    expect(setupWarning('X', result(true, { ok: false, error: 'e' }))).toEqual({ text: 'Setup of X finished, but restarting it failed: e' });
     expect(setupWarning('X', result(true, { ok: true }))).toBeNull();
     expect(setupWarning('X', result(true, null))).toBeNull();
   });
@@ -151,7 +151,7 @@ describe('conductor playbook prefs', () => {
   it('lists Unset, None and one row per playbook, labelling plugin playbooks, and preselects the stored choice', () => {
     const o = playbookOptions({ ...base, defaultPlaybook: { mode: 'playbook', id: 'solo' } });
     expect(o.opts.map((x) => x.value)).toEqual(['unset', 'none', 'playbook:solo', 'playbook:kb']);
-    expect(o.opts[0].label).toBe('Unset — falls back to relay');
+    expect(o.opts[0].label).toBe('Unset (uses relay)');
     expect(o.opts[3].label).toBe('kb — Kanban (plugin code-kanban)');
     expect(o.value).toBe('playbook:solo');
     expect(playbookOptions({ ...base, defaultPlaybook: { mode: 'none' } }).value).toBe('none');
@@ -161,12 +161,17 @@ describe('conductor playbook prefs', () => {
   it('a stored choice that is not loaded renders disabled with its reason; rejected definitions are surfaced', () => {
     const o = playbookOptions({ ...base, defaultPlaybook: { mode: 'playbook', id: 'gone' }, defaultPlaybookMissing: { id: 'gone', reason: 'gone is not loaded' }, playbookErrors: [{ id: 'bad', message: 'no stages' }] });
     expect(o.opts.at(-1)).toEqual({ value: 'playbook:gone', label: 'gone — not loaded', disabled: true });
-    expect(o.notes).toBe('gone is not loaded 1 playbook definition(s) rejected at load: bad: no stages');
+    expect(o.notes).toBe('gone is not loaded 1 playbook(s) could not be loaded: bad: no stages');
+  });
+
+  it('the local-only codes read as the parts that stop working, and an unknown code shows as it is', () => {
+    expect(localOnlyParts(['PLUGIN_BACKEND_LOCAL_ONLY', 'PLUGIN_DIR_LOCAL_ONLY', 'RUN_CODE_LOCAL_ONLY', 'NEW_LOCAL_ONLY']))
+      .toEqual(['its app and tools', 'its skills', 'its run_code functions', 'NEW_LOCAL_ONLY']);
   });
 
   it('enforcement levels carry explanatory labels', () => {
-    expect(ENFORCEMENT_LABELS.enforce).toMatch(/refused/);
-    expect(ENFORCEMENT_LABELS.warn).toMatch(/proceed/);
+    expect(ENFORCEMENT_LABELS.enforce).toMatch(/refuse/);
+    expect(ENFORCEMENT_LABELS.warn).toMatch(/log them/);
   });
 });
 
@@ -180,7 +185,7 @@ describe('account / about / archived', () => {
   });
 
   it('self-update offers Update only when a fast-forward is available', () => {
-    expect(describeUpdate({ version: '1.0', canCheck: false })).toEqual({ text: "v1.0 · can't check for updates (no upstream branch)", canUpdate: false });
+    expect(describeUpdate({ version: '1.0', canCheck: false })).toEqual({ text: "v1.0 · can't check for updates (this copy doesn't follow a remote branch)", canUpdate: false });
     expect(describeUpdate({ version: '1.0', canCheck: true, diverged: true, ahead: 1, behind: 2, upstream: 'origin/main' }).canUpdate).toBe(false);
     expect(describeUpdate({ version: '1.0', canCheck: true, updateAvailable: true, behind: 3, upstream: 'origin/main' }))
       .toEqual({ text: 'v1.0 · update available (3 commits behind origin/main)', canUpdate: true });
@@ -214,7 +219,7 @@ describe('exitSummary', () => {
     expect(exitSummary({ ...base, code: 1 })).not.toMatch(/stop/i);
   });
 
-  it('admits that a backend found gone has an unknown exit status', () => {
+  it('admits that a backend found gone has an unknown reason', () => {
     const s = exitSummary({ ...base, how: 'gone' });
     expect(s).toMatch(/unknown/i);
     expect(s).not.toMatch(/code/);
