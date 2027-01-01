@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { api, waitFor, instForSession, seedSessionJsonl } from './helpers.mjs';
-import { boot } from './relaunchCase.mjs';
+import { boot, callAs, worker, sectionLead, freeform } from './relaunchCase.mjs';
 import { boot as bootAgents } from './runAgentCase.mjs';
 import { endTurn, say } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
@@ -19,31 +19,6 @@ import { setOnOverageAction } from '../src/appSettings.ts';
 import { DEFAULT_SUBSCRIBE_TIMEOUT_MS } from '../src/idleSubscriptions.ts';
 import { localPlace } from '../src/projects.ts';
 import { CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
-
-async function callAs(r, caller, name, args) {
-  const res = await fetch(`${r.baseUrl}/mcp/${encodeURIComponent(caller.sessionId)}?format=text`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
-  });
-  return res.json();
-}
-
-// A worker spawned by `caller` through spawn_instance, idle.
-async function worker(r, caller, args = {}) {
-  const body = await callAs(r, caller, 'spawn_instance', { project: 'p', mode: 'bypassPermissions', ...args });
-  const { sessionId } = JSON.parse(body.result.content[0].text);
-  assert.ok(sessionId, JSON.stringify(body));
-  return waitFor(() => {
-    const inst = instForSession(r.instances, sessionId);
-    return inst?.status === 'idle' && inst;
-  });
-}
-
-const sectionLead = (r, caller) => worker(r, caller, {
-  project: CONDUCT_PROJECT_NAME, playbook: 'section-lead', stage: 'section-lead',
-});
-const freeform = { playbook: 'freeform', stage: 'freeform' };
 
 // × or Archive.
 async function stop(r, inst) {

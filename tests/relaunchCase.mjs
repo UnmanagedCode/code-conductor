@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { bootServer, api, waitFor, seedSessionJsonl } from './helpers.mjs';
+import { bootServer, api, waitFor, instForSession, seedSessionJsonl } from './helpers.mjs';
 import { ControllableLauncher } from './controllableLauncher.mjs';
 import { listen, textOf, endTurn } from './playedCli.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
@@ -169,6 +169,32 @@ export async function boot(t, server = {}) {
   return { ...ctx, launcher, hub, track, session, conductor, dispatch, pair, holdNext, wakes, finish,
     deliveredOnce, kept, nothingLeft, rewind, prune, respawn, remove, gap, ok, die, respawned };
 }
+
+// Calls an MCP tool as `caller`; the JSON-RPC body. `r` is what boot() returned.
+export async function callAs(r, caller, name, args) {
+  const res = await fetch(`${r.baseUrl}/mcp/${encodeURIComponent(caller.sessionId)}?format=text`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  });
+  return res.json();
+}
+
+// A worker spawned by `caller` through spawn_instance, idle.
+export async function worker(r, caller, args = {}) {
+  const body = await callAs(r, caller, 'spawn_instance', { project: 'p', mode: 'bypassPermissions', ...args });
+  const { sessionId } = JSON.parse(body.result.content[0].text);
+  assert.ok(sessionId, JSON.stringify(body));
+  return waitFor(() => {
+    const inst = instForSession(r.instances, sessionId);
+    return inst?.status === 'idle' && inst;
+  });
+}
+
+export const sectionLead = (r, caller) => worker(r, caller, {
+  project: CONDUCT_PROJECT_NAME, playbook: 'section-lead', stage: 'section-lead',
+});
+export const freeform = { playbook: 'freeform', stage: 'freeform' };
 
 export async function ollamaModels() {
   for (const model of ['alpha:cloud', 'beta:cloud']) {
