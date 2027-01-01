@@ -108,18 +108,30 @@ async function fetchLibrary(): Promise<{ library: LibraryEntry[]; libLoaded: Lin
   }
 }
 
+/** Loads are numbered as they start; `applied` is the newest one the store holds the answer (or the failure) of. */
+let started = 0;
+let applied = 0;
+
 /**
  * Reloads both lists and the load-owned status lines. `reset` also drops both
  * action notes and every live log; a remount's load keeps them. Each list loads
- * without the other, and one that fails keeps what it last loaded. Null when the
- * rows failed.
+ * without the other, and one that fails keeps what it last loaded. Of two loads
+ * that overlap the one started last decides: an older answer landing after it is
+ * dropped. Null when the rows failed.
  */
 export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
+  const mine = ++started;
   const [plugins, projects, lib] = await Promise.all([
     fetchRows(),
     json<ProjectWorktrees[]>('/api/projects').catch((): ProjectWorktrees[] => []),
     fetchLibrary(),
   ]);
+  const notes = reset ? { note: null, libNote: null, live: {} } : {};
+  if (mine < applied) {
+    pluginsStore.set(notes);
+    return pluginsStore.get().rows;
+  }
+  applied = mine;
   const worktrees: Record<string, string[]> = {};
   for (const p of projects) worktrees[p.name] = (p.worktrees || []).map((w) => w.worktreeName).filter((n): n is string => !!n);
   const rowsFailed = 'failed' in plugins;
@@ -128,7 +140,7 @@ export async function loadPlugins(reset: boolean): Promise<PluginRow[] | null> {
     ...(rowsFailed ? {} : { ...plugins, worktrees }),
     ...(libraryFailed ? {} : lib),
     loadError: { rows: rowsFailed ? plugins.failed : null, library: libraryFailed ? lib.failed : null },
-    ...(reset ? { note: null, libNote: null, live: {} } : {}),
+    ...notes,
   });
   return rowsFailed ? null : plugins.rows;
 }

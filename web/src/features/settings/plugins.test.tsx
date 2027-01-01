@@ -11,7 +11,7 @@ vi.mock('@/features/sidebar/restart', () => ({ performRestart: vi.fn(async () =>
 vi.mock('@shared/capabilities', () => ({ loadCapabilities: vi.fn(), capabilities: vi.fn(() => null) }));
 
 import { loadCapabilities } from '@shared/capabilities';
-import { pluginsStore } from './PluginsSection'; // step 2
+import { loadPlugins, pluginsStore } from './PluginsSection'; // step 2
 import type { LibraryEntry, PluginRow } from './pluginLogic';
 import { pluginsChangeStore, pluginsChangedSignal } from './pluginsSignal';
 import { leaveAndReenter, openAt, servePlugins, showTab, switchTo, wrap } from './test/pluginsHarness';
@@ -834,6 +834,48 @@ const localOnlyNote = (id: string) => plugin(id).querySelector('[data-local-only
 const postIndex = (url: string) => calls.findIndex((c) => c.method === 'POST' && c.url === url);
 /** The indexes of the library GETs recorded after call `from`. */
 const libraryGetsAfter = (from: number) => calls.flatMap((c, i) => (i > from && c.method === 'GET' && c.url === '/api/plugins/library' ? [i] : []));
+
+describe('Plugins → overlapping loads', () => {
+  const OLD: PluginRow = { ...PL, name: 'Old answer' };
+  const NEW: PluginRow = { ...PL, name: 'New answer' };
+  const shownRow = () => pluginsStore.get().rows?.map((r) => r.name) ?? null;
+
+  /** Two overlapping loads; each holds its rows answer until the test releases it. */
+  function startTwo(laterStatus = 200) {
+    const answers: Held[] = [];
+    serve({ 'GET /api/plugins': () => { const h = heldJson(answers.length ? laterStatus : 200); answers.push(h); return h.response; } });
+    const first = loadPlugins(false);
+    const second = loadPlugins(false);
+    return { first, second, answers };
+  }
+
+  it('the load started last decides, whichever answer lands first', async () => {
+    const late = startTwo();
+    await act(async () => { late.answers[1].release({ rows: [NEW], notices: [] }); await late.second; });
+    expect(shownRow(), 'fixture check: the later load is applied').toEqual(['New answer']);
+    let returned: PluginRow[] | null = null;
+    await act(async () => { late.answers[0].release({ rows: [OLD], notices: [] }); returned = await late.first; });
+    expect(shownRow()).toEqual(['New answer']);
+    // Invariant: a dropped load answers what the store holds, which is what its caller acts on.
+    expect(returned!.map((r) => r.name)).toEqual(['New answer']);
+
+    pluginsStore.set(PLUGINS0);
+    const inOrder = startTwo();
+    await act(async () => { inOrder.answers[0].release({ rows: [OLD], notices: [] }); await inOrder.first; });
+    await act(async () => { inOrder.answers[1].release({ rows: [NEW], notices: [] }); await inOrder.second; });
+    expect(shownRow()).toEqual(['New answer']);
+  });
+
+  it('a later load that failed still decides: the older answer changes neither the rows nor the error', async () => {
+    pluginsStore.set({ rows: [PL] });
+    const { first, second, answers } = startTwo(500);
+    await act(async () => { answers[1].release({ error: 'store unreadable' }); await second; });
+    expect(pluginsStore.get().loadError.rows, 'fixture check: the later load failed').toContain('store unreadable');
+    await act(async () => { answers[0].release({ rows: [OLD], notices: [] }); await first; });
+    expect(shownRow()).toEqual(['Pl']);
+    expect(pluginsStore.get().loadError.rows).toContain('store unreadable');
+  });
+});
 
 describe('Plugins → Update all', () => {
   // Update all counts exactly the entries showing a per-entry Update: an up-to-date entry and an uninstalled one flagged behind leave it offered disabled and unnumbered.
