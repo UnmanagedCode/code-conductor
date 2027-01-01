@@ -12,6 +12,11 @@ export function placeIn(scroller: Element, blocks: Element[]): ViewPlace {
   return { el, offset: el.getBoundingClientRect().top - edge };
 }
 
+// The parts of a plugin's details that can hold the place. The strip sticks to the top, so it cannot.
+const BLOCKS = ['h1', 'h2', 'h3', 'h4', 'p', 'li', 'img', 'pre', 'dt', 'button'].map((t) => `${t}:not([data-plugin-strip] *)`).join();
+/** Where `scroller` stands in a plugin's details. */
+export const placeInDetails = (scroller: Element, details: Element): ViewPlace => placeIn(scroller, Array.from(details.querySelectorAll(BLOCKS)));
+
 /** Scrolls `scroller`, which may be another element than the one the place was read from, to show that place. */
 export function showPlace(scroller: Element, place: ViewPlace): void {
   if (!place) scroller.scrollTop = 0;

@@ -313,6 +313,30 @@ describe('Plugins → details: actions and their results', () => {
     expect(control('Start')).toBeTruthy();
   });
 
+  it.each<[string, () => HTMLElement]>([
+    ['the info page', () => within(details()).getByRole('link', { name: 'guide' })],
+    ['the facts', () => details().querySelector<HTMLElement>(`aside a[href="${PAGED.repo}"]`)!],
+  ])('an install puts the facts before the info page and keeps what is in both, with the focus in %s', async (_name, where) => {
+    serve({ [`GET ${INFO}`]: () => ({ ...PAGE, markdown: 'Read the [guide](https://example.test/guide).' }) });
+    await show();
+    openPlugin('Paged');
+    const guide = await within(details()).findByRole('link', { name: 'guide' });
+    const facts = within(details()).getByRole('complementary');
+    const factsFirst = () => !!(facts.compareDocumentPosition(guide) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(factsFirst(), 'not installed: the info page is first').toBe(false);
+    fireEvent.click(control('Install'));
+    const focused = where();
+    focused.focus();
+    library = [installed(PAGED), PLAIN];
+    rows = [pluginRow('paged-project')];
+    await finish(INSTALL_OK);
+    await waitFor(() => expect(queryDetails('paged-project row')).not.toBeNull());
+    expect(facts.isConnected && guide.isConnected, 'both are still the same').toBe(true);
+    expect(factsFirst(), 'installed: the facts are first').toBe(true);
+    expect(document.activeElement).toBe(focused);
+    expect(infoGets()).toEqual([INFO]);
+  });
+
   it.each<[string, string, Partial<PluginRow>, string, 'ok' | 'muted' | 'error']>([
     ['Start that came up', 'Start', { state: 'ready' }, 'Started', 'ok'],
     ['Start that did not', 'Start', { state: 'crashed' }, 'Now crashed', 'error'],

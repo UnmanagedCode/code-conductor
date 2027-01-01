@@ -17,7 +17,7 @@ const AT = new Date(0).toISOString();
 const row = (n: number, over: Record<string, unknown> = {}) => ({
   id: `pane-plug-${n}`, name: `Pane Plug ${n}`, project: `pane-proj-${n}`, state: 'stopped', enabled: true, hasBackend: true, localOnly: [], ...over,
 });
-const entry = (n: number, over: Record<string, unknown> = {}) => ({
+const entry = (n: number, over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: `pane-lib-${n}`, name: `Pane Lib ${n}`, description: 'A page-local library entry.', repo: `https://example.test/pane-lib-${n}`,
   installed: false, installedAs: null, updateAvailable: false, ...over,
 });
@@ -206,6 +206,34 @@ test.describe('Settings → Plugins on a desktop', () => {
     expect(reads, 'the info page was read once').toBe(1);
   });
 
+  test('a pane that gains or loses the facts column keeps the open log, the focus and what is being read', async ({ page }) => {
+    let reads = 0;
+    page.on('request', (r) => { if (r.url().endsWith('/pane-lib-1/info')) reads++; });
+    await page.route('**/api/plugins/pane-plug-1/log', (r) => r.fulfill({ json: { text: 'listening on 41001', exists: true } }));
+    await openPlugins(page, {
+      viewport: { width: 2200, height: 900 }, rows: [row(1)], entries: [entry(1, { installed: true, installedAs: 'pane-proj-1', infoBranch: 'info' })], info: many(60, (n) => `Paragraph ${n}`).join('\n\n'),
+    });
+    await nameOf(page, 'Pane Plug 1').click();
+    const details = detailsOf(page, 'Pane Plug 1');
+    const log = details.getByRole('button', { name: 'Log', exact: true });
+    await log.click();
+    await expect(details.getByText('listening on 41001')).toBeVisible();
+    await log.focus();
+    const read = details.getByText('Paragraph 30', { exact: true });
+    await read.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    for (const [width, above] of [[1440, true], [2200, false]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => {
+        const [f, p] = [(await details.getByRole('complementary').boundingBox())!, (await details.getByText('Paragraph 1', { exact: true }).boundingBox())!];
+        return f.y + f.height <= p.y;
+      }, `the facts above the info page at ${width}px`).toBe(above);
+      await expect(log, `the focus at ${width}px`).toBeFocused();
+      await expect(details.getByText('listening on 41001'), `the log at ${width}px`).toBeAttached();
+      await expect(read, `what is read at ${width}px`).toBeInViewport();
+    }
+    expect(reads).toBe(1);
+  });
+
   test('beside the widest sidebar at 768px nothing scrolls sideways, and the row action fits', async ({ page }) => {
     await openPlugins(page, { viewport: { width: 768, height: 900 }, sidebar: 560 });
     await noSidewaysScroll(listOf(page), 'list @ 768');
@@ -346,6 +374,112 @@ test.describe('Settings → Plugins on either', () => {
     await expect(details.getByText(/busy elsewhere/)).toBeInViewport({ ratio: 1 });
   });
 
+  test('stacked, the facts of an installed plugin are above its info page and those of another below it, and Tab goes the same way', async ({ page }, testInfo) => {
+    const info = '# Links\n\nA [guide](https://example.test/guide) to read.';
+    const repo = (n: number) => `https://example.test/r${n}`;
+    const entries = [
+      entry(1, { name: 'Pane Plug 1', repo: repo(1), installed: true, installedAs: 'pane-proj-1', infoBranch: 'info' }),
+      entry(2, { name: 'Pane Plug 2', repo: repo(2), installed: true, installedAs: 'pane-proj-2' }),
+      entry(3, { repo: repo(3), infoBranch: 'info' }),
+    ];
+    const size = page.viewportSize()!;
+    const points = testInfo.project.name === 'phone' ? [{ width: 390, height: size.height }, { width: 320, height: size.height }] : [{ width: 1440, height: 900 }, { width: 2200, height: 1080 }];
+    const wrong: string[] = [];
+    for (const viewport of points) {
+      const column = viewport.width === 2200;
+      await openPlugins(page, { viewport, rows: [row(1), row(2)], entries, info });
+      for (const [name, n, factsFirst] of [['Pane Plug 1', 1, true], ['Pane Plug 2', 2, true], ['Pane Lib 3', 3, false]] as const) {
+        const at = `${name} at ${viewport.width}px`;
+        await nameOf(page, name).click();
+        const details = detailsOf(page, name);
+        const read = n === 2 ? details.getByText('No info page yet') : details.getByRole('link', { name: 'guide' });
+        const facts = details.getByRole('complementary');
+        await expect(read, at).toBeVisible();
+        const [f, i] = [(await facts.boundingBox())!, (await read.boundingBox())!];
+        const shown = f.x > i.x + i.width ? 'beside' : f.y + f.height <= i.y ? 'facts first' : i.y + i.height <= f.y ? 'info first' : 'over each other';
+        const want = column ? 'beside' : factsFirst ? 'facts first' : 'info first';
+        if (shown !== want) wrong.push(`${at}: ${shown}`);
+        if (n !== 2) {
+          const order: string[] = [];
+          await details.getByRole('heading', { name }).focus();
+          for (let k = 0; k < 20 && order.length < 2; k++) {
+            await page.keyboard.press('Tab');
+            const href = await page.evaluate(() => document.activeElement?.getAttribute('href') ?? '');
+            if (/guide|\/r\d/.test(href)) order.push(/guide/.test(href) ? 'info' : 'facts');
+          }
+          const tab = want === 'facts first' ? 'facts,info' : 'info,facts';
+          if (order.join() !== tab) wrong.push(`${at}: Tab goes ${order.join()}`);
+        }
+        const all = page.getByRole('button', { name: 'All plugins' });
+        if (await all.isVisible()) await all.click();
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test('stacked, short facts share a line down to 320px, and in their own column each has one', async ({ page }, testInfo) => {
+    const points = testInfo.project.name === 'phone' ? [[390, true], [320, true]] as const : [[1440, true], [2200, false]] as const;
+    const found: string[] = [];
+    await openPlugins(page, { viewport: { width: points[0][0], height: 900 }, rows: [row(1, { state: 'ready', port: 41001, version: '1.2.3' })], entries: [entry(1, { installed: true, installedAs: 'pane-proj-1', postPull: 'npm ci' })] });
+    await nameOf(page, 'Pane Plug 1').click();
+    const button = (name: string) => detailsOf(page, 'Pane Plug 1').getByRole('button', { name, exact: true });
+    const fact = (name: string) => detailsOf(page, 'Pane Plug 1').locator('dt', { hasText: name });
+    for (const [width, share] of points) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(fact('Version')).toBeVisible();
+      const top = async (name: string) => (await fact(name).boundingBox())!.y;
+      if (((await top('Version')) === (await top('Runs from'))) !== share) found.push(`${width}px`);
+      const [setup, log] = [(await button('Run setup again').boundingBox())!, (await button('Log').boundingBox())!];
+      if (setup.height > 33) found.push(`${width}px: the setup button is broken over lines`);
+      if (width === 1440 && setup.y !== log.y) found.push(`${width}px: Log is not beside the setup button`);
+    }
+    expect(found, 'wrong at').toEqual([]);
+  });
+
+  test('opening the log does not move the button that was pressed', async ({ page }, testInfo) => {
+    const widths = testInfo.project.name === 'phone' ? [390, 375, 320] : [2200, 1440];
+    const moved: string[] = [];
+    await openPlugins(page, { viewport: { width: widths[0], height: 900 }, rows: [row(1, { state: 'ready', port: 41001 })], entries: [entry(1, { installed: true, installedAs: 'pane-proj-1', postPull: 'npm ci' })] });
+    await nameOf(page, 'Pane Plug 1').click();
+    const button = (name: string) => detailsOf(page, 'Pane Plug 1').getByRole('button', { name, exact: true });
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      await button('Log').scrollIntoViewIfNeeded();
+      const top = (await button('Log').boundingBox())!.y;
+      await button('Log').click();
+      await expect(button('Previous run')).toBeVisible();
+      const by = (await button('Log').boundingBox())!.y - top;
+      if (by) moved.push(`${width}px: by ${by}`);
+      await button('Log').click();
+      await expect(button('Previous run')).toBeHidden();
+    }
+    expect(moved).toEqual([]);
+  });
+
+  test('an install that puts the facts above the info page keeps what is being read in view', async ({ page }) => {
+    let reads = 0;
+    page.on('request', (r) => { if (r.url().endsWith('/pane-lib-1/info')) reads++; });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route('**/api/plugins/library/pane-lib-1/install', async (r) => { await held; await r.fulfill({ contentType: 'application/x-ndjson', body: `${JSON.stringify({ type: 'result', ok: true, result: { postClone: null } })}\n` }); });
+    const rows: unknown[] = [];
+    const entries = [entry(1, { infoBranch: 'info' })];
+    await openPlugins(page, { viewport: page.viewportSize()!, rows, entries, info: many(60, (n) => `Paragraph ${n}`).join('\n\n') });
+    await nameOf(page, 'Pane Lib 1').click();
+    await detailsOf(page, 'Pane Lib 1').getByRole('button', { name: 'Install' }).click();
+    const details = page.getByRole('article');
+    const read = details.getByText('Paragraph 30', { exact: true });
+    await read.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    const before = (await read.boundingBox())!.y;
+    rows.push(row(1, { name: 'Pane Lib 1', project: 'pane-lib-1' }));
+    entries[0] = { ...entries[0], installed: true, installedAs: 'pane-lib-1' };
+    release();
+    await expect(details.getByText('Installed Pane Lib 1')).toBeVisible();
+    await expect.poll(async () => (await details.getByRole('complementary').boundingBox())!.y, 'the facts are above').toBeLessThan((await read.boundingBox())!.y);
+    expect(Math.abs((await read.boundingBox())!.y - before), 'the paragraph stays where it was').toBeLessThanOrEqual(2);
+    expect(reads).toBe(1);
+  });
+
   test('what gets the focus by the keyboard is never behind the strip with a result', async ({ page }, testInfo) => {
     const links = ['# Links', ...many(14, (n) => `Paragraph ${n} with [link ${n}](https://example.test/${n}) in it.`)].join('\n\n');
     await page.route('**/api/plugins/library/pane-lib-long/setup', (r) => r.fulfill({ status: 409, json: { error: 'busy elsewhere', tail: many(60, (n) => `line ${n}`).join('\n') } }));
@@ -360,11 +494,11 @@ test.describe('Settings → Plugins on either', () => {
       await details.getByRole('button', { name: 'Run setup again' }).click();
       await expect(details.getByText(/busy elsewhere/)).toBeVisible();
       expect((await details.locator('[data-plugin-strip]').boundingBox())!.height, `fixture check: a tall strip ${at}`).toBeGreaterThan(150);
-      await details.getByRole('button', { name: 'Log', exact: true }).focus();
+      await details.getByRole('button', { name: 'Disable', exact: true }).focus();
       const passed: string[] = [];
       const behind: string[] = [];
-      // Up through the page and the header, then down again.
-      for (const key of ['Shift+Tab', 'Tab']) {
+      // Down through the page, then up again from its last link.
+      for (const key of ['Tab', 'Shift+Tab']) {
         for (let n = 0; n < 40; n++) {
           await page.keyboard.press(key);
           const found = await details.evaluate((d) => {
@@ -379,9 +513,9 @@ test.describe('Settings → Plugins on either', () => {
           passed.push(found.name);
           if (found.hidden) behind.push(`${key}: ${found.name} (${found.at})`);
         }
-        if (key === 'Shift+Tab') await details.getByRole('button', { name: 'Disable', exact: true }).focus();
+        if (key === 'Tab') await details.getByRole('link', { name: 'link 14' }).focus();
       }
-      expect(passed.filter((n) => n.startsWith('link ')), `fixture check: every link was passed twice ${at}`).toHaveLength(28);
+      expect(passed.filter((n) => n.startsWith('link ')), `fixture check: every link was passed, and all but the last twice ${at}`).toHaveLength(27);
       expect(behind, `behind the strip or out of view ${at}`).toEqual([]);
     }
   });

@@ -15,6 +15,7 @@ import { PENDING_LABEL, pluginsStore, setAutoStart, switchVersion } from './plug
 import { ActionButton, useRunningOn } from './PluginControls';
 import { PluginInfo } from './PluginInfo';
 import { PluginTile } from './PluginMark';
+import { useArrangement } from './useArrangement';
 import { useKeepFocus } from './useKeepFocus';
 
 const BADGE: Record<PluginStatus['tone'], 'success' | 'info' | 'secondary' | 'warning' | 'destructive'> = { success: 'success', info: 'info', muted: 'secondary', warning: 'warning', destructive: 'destructive' };
@@ -32,7 +33,7 @@ const isManaged = (row: PluginRow) => isUsable(row) && !!row.enabled && hasLocal
 type LogView = { text: string; exists: boolean } | { error: string } | null;
 
 /** A backend's stdout+stderr file: the current run's tail, or the previous run's, fetched when asked for. */
-function BackendLog({ id }: { id: string }) {
+function BackendLog({ id, column }: { id: string; column: boolean }) {
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<LogView>(null);
   const seq = React.useRef(0);
@@ -45,15 +46,20 @@ function BackendLog({ id }: { id: string }) {
     if (mine === seq.current) setView(next);
   };
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2">
+    <>
+      {/* Wide enough for both buttons: a second line would push Log up as it is pressed. */}
+      <div className={cn('flex flex-wrap items-center gap-2 self-end', !column && '@min-[17rem]/details:col-span-2')}>
         <Button size="sm" variant="outline" aria-expanded={open} onClick={() => { const next = !open; setOpen(next); if (next) void load('current'); else seq.current++; }}>Log</Button>
         {open && <Button size="sm" variant="outline" onClick={() => void load('previous')}>Previous run</Button>}
       </div>
-      {open && view && ('error' in view
-        ? <Status className="mt-1" text={view.error} tone="error" />
-        : view.text ? <LogBox text={view.text} className="mt-1" /> : <div className="mt-1 text-xs text-muted-foreground">No output</div>)}
-    </div>
+      {open && view && (
+        <div className="col-span-full -mt-2 min-w-0">
+          {'error' in view
+            ? <Status text={view.error} tone="error" />
+            : view.text ? <LogBox text={view.text} /> : <div className="text-xs text-muted-foreground">No output</div>}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -168,8 +174,9 @@ function Actions({ item }: { item: PluginItem }) {
   ));
 }
 
-const Fact = ({ name, children }: { name: string; children: React.ReactNode }) => (
-  <div className="min-w-0"><dt className="text-xs text-muted-foreground">{name}</dt><dd className="text-sm [overflow-wrap:anywhere]">{children}</dd></div>
+/** `long` takes two columns where there are any. */
+const Fact = ({ name, long = false, className, children }: { name: string; long?: boolean; className?: string; children: React.ReactNode }) => (
+  <div className={cn('min-w-0', long && '@min-[17rem]/details:col-span-2', className)}><dt className="text-xs text-muted-foreground">{name}</dt><dd className="text-sm [overflow-wrap:anywhere]">{children}</dd></div>
 );
 const Under = ({ children }: { children: React.ReactNode }) => <div className="text-xs text-muted-foreground">{children}</div>;
 
@@ -204,7 +211,8 @@ function RunsFrom({ row, item }: { row: PluginRow; item: PluginItem }) {
   );
 }
 
-function Facts({ item }: { item: PluginItem }) {
+/** `column`: they have a narrow one of their own; else they use the width they get, so that what follows starts soon. */
+function Facts({ item, column }: { item: PluginItem; column: boolean }) {
   const { row, entry } = item;
   const contribs = row ? contributions(row) : [];
   const href = entry && repoHref(entry.repo);
@@ -228,26 +236,29 @@ function Facts({ item }: { item: PluginItem }) {
       )}
       <div className="space-y-3">
         <h4 className="text-sm font-semibold">Technical</h4>
-        <dl className="grid grid-cols-1 gap-3 @sm/details:grid-cols-2 @4xl/details:grid-cols-1">
-          {isInstalled(item) && (
-            <Fact name="Version">{row?.version || 'unknown'}{entry?.installed && !entry.updateAvailable && <Under>Up to date</Under>}</Fact>
-          )}
-          {row && <Fact name="Runs from"><RunsFrom row={row} item={item} /></Fact>}
-          {project && (
-            <Fact name="Project">{project}{row?.manifestSource?.type === 'worktree' && <Under>found in worktree {row.manifestSource.name}</Under>}</Fact>
-          )}
-          {row?.state === 'ready' && !!row.port && <Fact name="Port">{row.port}</Fact>}
-          {entry && (
-            <Fact name="Repository">
-              {href
-                ? <a className="inline-flex max-w-full items-start gap-1 text-primary hover:underline pointer-coarse:py-1.5" href={href} target="_blank" rel="noopener noreferrer"><span className={WRAP}><RepoText repo={entry.repo} /></span> <ExternalLinkIcon className="mt-1 size-3 shrink-0" /></a>
-                : <RepoText repo={entry.repo} />}
-            </Fact>
-          )}
-          {row && hasLocalBackend(row) && !!row.exits?.length && <Fact name="Last exit">{exitSummary(row.exits[0])}</Fact>}
-          {setupHere && <Fact name="Setup"><ActionButton item={item} action="setup" variant="outline" className="mt-1" /></Fact>}
-        </dl>
-        {row && hasLocalBackend(row) && isUsable(row) && <BackendLog id={row.id} />}
+        {/* The log's buttons are cells of the facts' grid, beside the last fact where there is room. */}
+        <div className={cn('grid grid-cols-1 gap-3', !column && '@min-[17rem]/details:grid-cols-2 @min-[29rem]/details:grid-cols-3 @min-[42rem]/details:grid-cols-4')}>
+          <dl className="contents">
+            {isInstalled(item) && (
+              <Fact name="Version">{row?.version || 'unknown'}{entry?.installed && !entry.updateAvailable && <Under>Up to date</Under>}</Fact>
+            )}
+            {row && <Fact name="Runs from"><RunsFrom row={row} item={item} /></Fact>}
+            {project && (
+              <Fact name="Project">{project}{row?.manifestSource?.type === 'worktree' && <Under>found in worktree {row.manifestSource.name}</Under>}</Fact>
+            )}
+            {row?.state === 'ready' && !!row.port && <Fact name="Port">{row.port}</Fact>}
+            {entry && (
+              <Fact name="Repository" long={!column}>
+                {href
+                  ? <a className="inline-flex max-w-full items-start gap-1 text-primary hover:underline pointer-coarse:py-1.5" href={href} target="_blank" rel="noopener noreferrer"><span className={WRAP}><RepoText repo={entry.repo} /></span> <ExternalLinkIcon className="mt-1 size-3 shrink-0" /></a>
+                  : <RepoText repo={entry.repo} />}
+              </Fact>
+            )}
+            {row && hasLocalBackend(row) && !!row.exits?.length && <Fact name="Last exit" long={!column}>{exitSummary(row.exits[0])}</Fact>}
+            {setupHere && <Fact name="Setup" className={column ? undefined : '@min-[17rem]/details:@max-[21rem]/details:col-span-2'}><ActionButton item={item} action="setup" variant="outline" className="mt-1" /></Fact>}
+          </dl>
+          {row && hasLocalBackend(row) && isUsable(row) && <BackendLog id={row.id} column={column} />}
+        </div>
       </div>
     </aside>
   );
@@ -267,6 +278,11 @@ export function PluginPane({ item, missing }: { item: PluginItem; missing: strin
     () => ref.current?.querySelector<HTMLElement>('[data-main-action]') ?? ref.current?.querySelector<HTMLElement>('[data-plugin-heading]'),
   );
   const known = libraryLoaded || !!entry;
+  const arrangement = useArrangement(ref, isInstalled(item));
+  const column = arrangement === 'column';
+  // Keyed, so that a change of order moves them and nothing in them is lost.
+  const info = known ? <PluginInfo key="info" entry={entry} /> : column && <div key="info" />;
+  const facts = <Facts key="facts" item={item} column={column} />;
   return (
     <article ref={ref} aria-labelledby={headingId} className={cn('min-w-0 @4xl/details:px-3 @4xl/details:py-2', CLEAR_OF_STRIP)} data-plugin-details {...keep}>
       <header className="pb-4">
@@ -289,9 +305,8 @@ export function PluginPane({ item, missing }: { item: PluginItem; missing: strin
         {missing.map((text) => <Status key={text} className={WRAP} text={text} tone="error" />)}
         <Notices item={item} libraryLoaded={libraryLoaded} />
       </div>
-      <div className="grid grid-cols-1 gap-8 pt-6 @4xl/details:grid-cols-[minmax(0,1fr)_18rem]">
-        {known ? <PluginInfo entry={entry} /> : <div className="hidden @4xl/details:block" />}
-        <Facts item={item} />
+      <div className={cn('grid gap-8 pt-6', column ? 'grid-cols-[minmax(0,1fr)_18rem]' : 'grid-cols-1')}>
+        {arrangement === 'facts-first' ? [facts, info] : [info, facts]}
       </div>
     </article>
   );

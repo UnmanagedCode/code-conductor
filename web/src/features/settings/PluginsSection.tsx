@@ -12,7 +12,7 @@ import { PENDING_LABEL, loadPlugins, pluginsStore, rescan, restartAll, stillLoad
 import { PluginList, ROW, rowName } from './PluginList';
 import { PluginPane } from './PluginPane';
 import { useSettingsHost } from './settingsHost';
-import { placeIn, showPlace, type ViewPlace } from './viewPlace';
+import { placeIn, placeInDetails, showPlace, type ViewPlace } from './viewPlace';
 
 /** The section width from which the list and the details stand side by side. */
 export const TWO_PANES_MIN_PX = 768;
@@ -103,9 +103,6 @@ type Layout = 'two' | 'list' | 'details';
 /** A list's scroll position and the plugin that was selected there when it was left. */
 type Left = { top: number; ident: string | null };
 
-// The parts of the details that can hold the place in a scrolled view. The strip sticks to its top, so it cannot.
-const READ = ['h1', 'h2', 'h3', 'h4', 'p', 'li', 'img', 'pre', 'dt', 'button'].map((t) => `${t}:not([data-plugin-strip] *)`).join();
-
 export function PluginsSection() {
   const state = useStore(pluginsStore, (s) => s);
   const { rows, library, query, notices, loadError, line, busy } = state;
@@ -126,8 +123,8 @@ export function PluginsSection() {
     if (!layout || fits(next) === (layout === 'two')) return;
     const list = listBox();
     const scroller = layout !== 'two' ? host.scroller.current : path !== null ? frame.current : list;
-    const blocks = path !== null ? frame.current!.querySelectorAll(READ) : list!.querySelectorAll(`[${ROW}]`);
-    crossing.current = { place: scroller && placeIn(scroller, Array.from(blocks)), focused: root.current!.contains(document.activeElement) };
+    const place = scroller && (path !== null ? placeInDetails(scroller, frame.current!) : placeIn(scroller, Array.from(list!.querySelectorAll(`[${ROW}]`))));
+    crossing.current = { place, focused: root.current!.contains(document.activeElement) };
     if (layout === 'two') left.current.pane = { top: list!.scrollTop, ident };
   });
   const measured = width !== null;
