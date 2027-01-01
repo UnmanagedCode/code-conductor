@@ -7,7 +7,7 @@ import {
 } from '../projects.ts';
 import { httpError } from '../httpError.ts';
 import { getProjectUpstreamStatus, runGit } from '../worktrees.ts';
-import { runGitLive, fetchOriginBounded } from '../gitLive.ts';
+import { runGitLive, runGitUnattended, fetchOriginBounded } from '../gitLive.ts';
 import { hostPlatform, samePath, type Platform } from '../platform/index.ts';
 import { runGroupedCommand, GROUP_OUTPUT_CAP } from '../groupedCommand.ts';
 import { localSystem } from '../systems/registry.ts';
@@ -15,6 +15,7 @@ import { renameWithRetry } from '../systems/localSystem.ts';
 import { pullPastGeneratedConventions } from '../conventionsCheckout.ts';
 import { getPluginLibrarySettings } from '../appSettings.ts';
 import { errCode, errMsg } from '../../shared/basics.ts';
+import { createInfoPages, type InfoImage, type InfoPage, type InfoPages, type InfoSource } from './infoPage.ts';
 import type { SetupHook, SetupRecord } from './store.ts';
 
 // Plugin Library — a catalog of installable plugins (git repo URLs) offered
@@ -39,9 +40,11 @@ import type { SetupHook, SetupRecord } from './store.ts';
 const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'git:', 'file:', 'catalog:']);
 const CLONE_TIMEOUT_MS = 120_000;
 const POST_HOOK_TIMEOUT_MS = 300_000; // longer than clone — installs pull deps (npm, browser binaries, ...)
+const REF_CHECK_TIMEOUT_MS = 10_000;
 
-// `description`/`postClone`/`postPull` are optional (a drop-in manifest may
-// omit them).
+// `description`/`postClone`/`postPull`/`infoBranch` are optional (a drop-in
+// manifest may omit them). `infoBranch` names the branch of `repo` that holds
+// the entry's info page (./infoPage.ts).
 interface LibraryEntry {
   id: string;
   name: string;
@@ -49,12 +52,15 @@ interface LibraryEntry {
   repo: string;
   postClone?: string;
   postPull?: string;
+  infoBranch?: string;
 }
 
 // An entry plus the catalog file it was read from — its `dir` is what a
 // catalog: repo resolves against. `null` for a built-in. Internal: list()
 // strips it from the wire row.
 type CatalogEntry = LibraryEntry & { source: { dir: string; file: string } | null };
+// As a layer gave it: `infoBranch` is not checked yet.
+type RawCatalogEntry = Omit<CatalogEntry, 'infoBranch'> & { infoBranch?: unknown };
 
 // `file` is null when a whole configured directory could not be read.
 export interface LibrarySkip {
@@ -67,7 +73,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-share',
     name: 'Code Share',
-    description: 'Peer-to-peer, read-only Git repo sharing: serve selected projects over LAN or a tunnel and pull-only sync from peers.',
+    description: 'Share chosen projects read-only with other people, over your local network or the internet, and pull theirs.',
     repo: 'https://github.com/UnmanagedCode/code-share',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -75,7 +81,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-playwright',
     name: 'Code Playwright',
-    description: 'Playwright + Chromium glue for visual UI debugging.',
+    description: 'Lets agents check a web app in a real browser, with screenshots.',
     repo: 'https://github.com/UnmanagedCode/code-playwright',
     postClone: 'bash install.sh',
     postPull: 'bash install.sh',
@@ -91,36 +97,39 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-wiki',
     name: 'Code Karpathy Wiki',
-    description: 'Durable-knowledge wiki conventions: a per-project .wiki/ plus the conductor\'s .conduct/wiki/.',
+    description: 'Gives each project and your conductors a wiki where agents record lasting knowledge, with a page to read them.',
     repo: 'https://github.com/UnmanagedCode/code-karpathy-wiki',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
   {
     id: 'code-kanban',
     name: 'Code Kanban',
-    description: 'A persistent, file-backed private task board for the conductor and its workers.',
+    description: 'A private task board for your conductor. Workers can add cards and notes.',
     repo: 'https://github.com/UnmanagedCode/code-kanban',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
   {
     id: 'code-dialectic',
     name: 'Code Dialectic',
-    description: 'Runs a structured dialectic (thesis → antithesis → synthesis) between two Dialectician workers to stress-test an idea or decision.',
+    description: 'Tests an idea or decision by having two agents argue for and against it, then combining the result.',
     repo: 'https://github.com/UnmanagedCode/code-dialectic',
   },
   {
     id: 'code-mutant',
     name: 'Code Mutant',
-    description: 'Mutation-proves test-coverage claims during review: a prover runs real mutants and reports survivors as blocking findings.',
+    description: 'Checks during review that your tests catch bugs: an agent breaks the code on purpose and reports what the tests miss.',
     repo: 'https://github.com/UnmanagedCode/code-mutant',
   },
   {
     id: 'code-system',
     name: 'Code System',
-    description: 'Reach remote dev targets — containers, SSH hosts — via docker/ssh System providers, nothing installed on the target.',
+    description: 'Work on projects in Docker containers or on SSH hosts, with nothing to install there.',
     repo: 'https://github.com/UnmanagedCode/code-system',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -135,24 +144,27 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-live',
     name: 'Code Live',
-    description: 'A voice console for code-conductor: talk to Gemini Live, which drives conductor sessions.',
+    description: 'Talk to your conductors by voice, through Google\'s Gemini Live.',
     repo: 'https://github.com/UnmanagedCode/code-live',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
   {
     id: 'code-review',
     name: 'Code Review',
-    description: 'Review a checkout\'s diff hunk-by-hunk with agents: a review UI, REST/SSE API, MCP tools and a Claude Code skill.',
+    description: 'Review changes piece by piece together with agents, and discuss them in threads.',
     repo: 'https://github.com/UnmanagedCode/code-review',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
   {
     id: 'code-git',
     name: 'Code Git',
-    description: 'A GitKraken-class git repository manager for cc projects, local and remote-System: every git command runs through cc\'s /api/exec.',
+    description: 'A full git client for your projects, on this machine or on other systems.',
     repo: 'https://github.com/UnmanagedCode/code-git',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -167,16 +179,18 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-browser',
     name: 'Code Browser',
-    description: 'A shared headless Chromium that agents drive with Playwright and a person watches and takes control of from a browser panel.',
+    description: 'A browser that agents drive while you watch, and that you can take control of.',
     repo: 'https://github.com/UnmanagedCode/code-browser',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
   {
     id: 'code-artifact',
     name: 'Code Artifact',
-    description: 'Publishes versioned, immutable artifacts — documents, static sites, files and runnable apps — and gives the user a link to open them in cc.',
+    description: 'Lets agents publish documents, sites, files and small apps that you open from a link in cc. A published version never changes.',
     repo: 'https://github.com/UnmanagedCode/code-artifact',
+    infoBranch: 'cc-info',
     postClone: 'npm install',
     postPull: 'npm install',
   },
@@ -189,7 +203,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-skill',
     name: 'Code Skill',
-    description: 'Inventory, usage analytics and safe authoring of the Claude Code skills your cc sessions get: what each costs in the system prompt and which ones ever fire.',
+    description: 'See which skills your sessions get, what each one costs and which are really used, and write your own.',
     repo: 'https://github.com/UnmanagedCode/code-skill',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -197,13 +211,13 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-library',
     name: 'Code Library',
-    description: 'Save reusable run_code modules and run them from any later program with cc.code_library.run.',
+    description: 'Lets agents save the scripts they write, so later sessions can run them again.',
     repo: 'https://github.com/UnmanagedCode/code-library',
   },
   {
     id: 'code-hindsight',
     name: 'Code Hindsight',
-    description: 'Runs the Hindsight agent-memory server in Docker on the cc host and gives cc sessions memory: hooks recall from and retain into its banks.',
+    description: 'Gives your sessions a long-term memory, using the Hindsight server in Docker on the machine cc runs on.',
     repo: 'https://github.com/UnmanagedCode/code-hindsight',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -211,7 +225,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-inbox',
     name: 'Code Inbox',
-    description: 'Lets your conductors and agents exchange signed messages with other cc installs over a shared folder, the network or a hub, so every sender can be verified.',
+    description: 'Lets your conductors and agents exchange messages with other cc installs. Messages are signed, so you know who sent them.',
     repo: 'https://github.com/UnmanagedCode/code-inbox',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -219,7 +233,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-editor',
     name: 'Code Editor',
-    description: 'Browse, view, edit and search the files of any cc project or worktree from the cc UI, on desktop and on a phone — local and remote-System projects alike.',
+    description: 'Browse, search and edit the files of any project or worktree, on desktop or phone.',
     repo: 'https://github.com/UnmanagedCode/code-editor',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -227,13 +241,13 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-gns3',
     name: 'Code GNS3',
-    description: 'Virtual GNS3 labs that agents build and drive: machines, switches, links, golden-image recipes, and screen, keyboard and serial access to guests.',
+    description: 'Virtual network labs in GNS3 that agents build and use: machines, switches and the links between them.',
     repo: 'https://github.com/UnmanagedCode/code-gns3',
   },
   {
     id: 'code-protocol',
     name: 'Code Protocol',
-    description: 'Protocols of steps the conductor defines, and runs where workers submit proof for each step and the conductor reviews it, with a page to define protocols and follow runs.',
+    description: 'Define the steps a job must follow. Workers hand in proof for each step and the conductor reviews it.',
     repo: 'https://github.com/UnmanagedCode/code-protocol',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -247,13 +261,13 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-focus',
     name: 'Code Focus',
-    description: 'Human-owned focus cards (a title, a description and todos) with attached cc sessions, grouped like cc\'s sidebar.',
+    description: 'Cards for what you are working on, each with a description, to-dos and its sessions.',
     repo: 'https://github.com/UnmanagedCode/code-focus',
   },
   {
     id: 'code-atlas',
     name: 'Code Atlas',
-    description: 'Code-anchored architecture views (element catalogue, maps and flows, Mermaid sketches, HTML canvases) that agents author and keep in sync with the code.',
+    description: 'Maps and diagrams of your code that agents draw and keep up to date.',
     repo: 'https://github.com/UnmanagedCode/code-atlas',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -269,7 +283,7 @@ const DEFAULT_ENTRIES: LibraryEntry[] = [
   {
     id: 'code-surface',
     name: 'Code Surface',
-    description: 'Full-screen pages where you answer, comment and approve with a conductor session instead of in its chat; the useful ones are saved to a library for the next job.',
+    description: 'Full-screen pages where you answer, comment and approve, instead of in a conductor\'s chat. Useful ones are saved for the next job.',
     repo: 'https://github.com/UnmanagedCode/code-surface',
     postClone: 'npm install',
     postPull: 'npm install',
@@ -357,9 +371,11 @@ function libraryDir(): string {
 // required field, or a configured directory that could not be read. list() adds
 // the entries whose repo or derived name is refused. A wrong-extension file is a
 // deliberate ignore, not a skip, and is never listed.
-async function readLibraryEntries(): Promise<{ entries: CatalogEntry[]; skipped: LibrarySkip[] }> {
+//
+// `notices` reports a field dropped from an entry that is otherwise kept.
+async function readLibraryEntries(platform: Platform): Promise<{ entries: CatalogEntry[]; skipped: LibrarySkip[]; notices: string[] }> {
   const { libraryDirs, builtinLibrary } = getPluginLibrarySettings();
-  const byId = new Map<string, CatalogEntry>(
+  const byId = new Map<string, RawCatalogEntry>(
     builtinLibrary ? DEFAULT_ENTRIES.map(e => [e.id, { ...e, source: null }]) : [],
   );
   const skipped: LibrarySkip[] = [];
@@ -367,10 +383,33 @@ async function readLibraryEntries(): Promise<{ entries: CatalogEntry[]; skipped:
   for (const dir of new Set([storeDir, ...libraryDirs])) {
     await readCatalogDir(dir, { reportUnreadable: dir !== storeDir }, byId, skipped);
   }
-  return { entries: [...byId.values()], skipped };
+  const notices: string[] = [];
+  const entries: CatalogEntry[] = [];
+  for (const { infoBranch, ...entry } of byId.values()) {
+    if (infoBranch === undefined) { entries.push(entry); continue; }
+    if (typeof infoBranch === 'string' && await isBranchName(infoBranch, platform)) { entries.push({ ...entry, infoBranch }); continue; }
+    entries.push(entry);
+    const where = entry.source ? path.join(entry.source.dir, entry.source.file) : entry.id;
+    notices.push(`${where}: infoBranch ${JSON.stringify(infoBranch)} is not a valid branch name, so the entry has no info page`);
+  }
+  return { entries, skipped, notices };
 }
 
-async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreadable: boolean }, byId: Map<string, CatalogEntry>, skipped: LibrarySkip[]): Promise<void> {
+// git's answer per name, kept for the process: it depends on the name alone.
+const branchNames = new Map<string, boolean>();
+
+async function isBranchName(value: string, platform: Platform): Promise<boolean> {
+  if (value.includes('\0')) return false; // cannot be an argument
+  const known = branchNames.get(value);
+  if (known !== undefined) return known;
+  const r = await runGitUnattended(['check-ref-format', `refs/heads/${value}`], projectsRoot(), { timeoutMs: REF_CHECK_TIMEOUT_MS, platform });
+  // A git that did not answer refuses nothing: opening the page reports it.
+  if (r.spawnError !== null || (r.code !== 0 && r.code !== 1)) return true;
+  branchNames.set(value, r.code === 0);
+  return r.code === 0;
+}
+
+async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreadable: boolean }, byId: Map<string, RawCatalogEntry>, skipped: LibrarySkip[]): Promise<void> {
   let names: string[];
   try { names = await fs.readdir(dir); }
   catch (e) {
@@ -398,7 +437,7 @@ async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreada
       continue;
     }
     const rec = (entry && typeof entry === 'object' && !Array.isArray(entry))
-      ? entry as { id?: unknown; name?: unknown; description?: unknown; repo?: unknown; postClone?: unknown; postPull?: unknown }
+      ? entry as { id?: unknown; name?: unknown; description?: unknown; repo?: unknown; postClone?: unknown; postPull?: unknown; infoBranch?: unknown }
       : null;
     if (!rec || typeof rec.id !== 'string' || !rec.id
       || typeof rec.name !== 'string' || !rec.name
@@ -413,6 +452,7 @@ async function readCatalogDir(dir: string, { reportUnreadable }: { reportUnreada
       repo: rec.repo,
       ...(typeof rec.postClone === 'string' ? { postClone: rec.postClone } : {}),
       ...(typeof rec.postPull === 'string' ? { postPull: rec.postPull } : {}),
+      infoBranch: rec.infoBranch,
       source: { dir, file: name },
     });
   }
@@ -614,17 +654,21 @@ async function cloneIntoPlace({ clone, cloneUrl, name, target, onChunk, platform
   }
 }
 
-export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pullImpl = null, _runHookImpl = null, platform = hostPlatform }: {
+export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pullImpl = null, _runHookImpl = null, _infoPages = null, platform = hostPlatform }: {
   pluginHost?: PluginHostLike | null;
   platform?: Platform;
   _cloneImpl?: CloneImpl | null;
   _pullImpl?: PullImpl | null;
   _runHookImpl?: RunHookImpl | null;
+  _infoPages?: InfoPages | null;
 } = {}): {
   list(): Promise<{
     entries: Array<LibraryEntry & { installed: boolean; installedAs: string | null; updateAvailable: boolean; behind: number | null }>;
     skipped: LibrarySkip[];
+    notices: string[];
   }>;
+  info(id: string): Promise<InfoPage>;
+  infoImage(id: string, name: string, commit: string): Promise<InfoImage>;
   install(id: string, opts?: InstallOpts): Promise<InstallResult>;
   update(id: string, opts?: UpdateOpts): Promise<UpdateResult>;
   setup(id: string, opts?: SetupOpts): Promise<SetupResult>;
@@ -632,6 +676,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
   const clone = _cloneImpl ?? cloneRepo;
   const pull = _pullImpl ?? pullRepo;
   const runHookImpl = _runHookImpl ?? runHookCommand;
+  const infoPages = _infoPages ?? createInfoPages({ platform });
 
   // Never throws — `command` unset means "nothing to run" (null). A failed
   // hook is reported, never masked and never fatal to its caller (see
@@ -656,8 +701,9 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
   async function list(): Promise<{
     entries: Array<LibraryEntry & { installed: boolean; installedAs: string | null; updateAvailable: boolean; behind: number | null }>;
     skipped: LibrarySkip[];
+    notices: string[];
   }> {
-    const { entries, skipped } = await readLibraryEntries();
+    const { entries, skipped, notices } = await readLibraryEntries(platform);
     // A refused entry goes to `skipped` instead of being offered, and still owns
     // its id (docs/plugins/rest.md → "Plugin Library — drop-in manifest"). A
     // built-in's refusal is a bug: thrown.
@@ -693,7 +739,7 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
       }
       return { ...entry, installed, installedAs: installed ? name : null, updateAvailable, behind };
     }));
-    return { entries: enriched, skipped };
+    return { entries: enriched, skipped, notices };
   }
 
   // Project names with an operation running. By name, not entry id: two entries
@@ -712,11 +758,35 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     finally { running.delete(name); }
   }
 
-  async function entryFor(id: string): Promise<CatalogEntry> {
-    const { entries } = await readLibraryEntries();
+  function entryIn(entries: CatalogEntry[], id: string): CatalogEntry {
     const entry = entries.find(e => e.id === id);
     if (!entry) throw httpError(404, `unknown library plugin '${id}'`);
     return entry;
+  }
+
+  async function entryFor(id: string): Promise<CatalogEntry> {
+    return entryIn((await readLibraryEntries(platform)).entries, id);
+  }
+
+  // Always the entry's own repo, never the installed checkout: "installed" is
+  // matched by project name, so the checkout can be a clone of another repo.
+  function infoSource(entry: CatalogEntry): InfoSource {
+    if (!entry.infoBranch) throw httpError(404, `library plugin '${entry.id}' has no info page`, { code: 'PLUGIN_INFO_NONE' });
+    const cloneUrl = resolveRepoUrl(entry.repo, entry.source?.dir ?? null);
+    return { source: cloneSource(cloneUrl), local: new URL(cloneUrl).protocol === 'file:', branch: entry.infoBranch };
+  }
+
+  async function info(id: string): Promise<InfoPage> {
+    const { entries } = await readLibraryEntries(platform);
+    const src = infoSource(entryIn(entries, id));
+    await infoPages.prune(entries.flatMap((e) => {
+      try { return [infoSource(e)]; } catch { return []; }
+    }));
+    return infoPages.open(src);
+  }
+
+  async function infoImage(id: string, name: string, commit: string): Promise<InfoImage> {
+    return infoPages.image(infoSource(await entryFor(id)), name, commit);
   }
 
   async function installedProject(name: string) {
@@ -894,5 +964,5 @@ export function createPluginLibrary({ pluginHost = null, _cloneImpl = null, _pul
     return { id: entry.id, name, project: name, path: target, hook, setup: out, restarted };
   }
 
-  return { list, install, update, setup };
+  return { list, info, infoImage, install, update, setup };
 }

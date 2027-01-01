@@ -312,8 +312,10 @@ All orchestrator-owned state in a single workspace-wide dotfolder — the centra
 │   │   │   └── <id>/
 │   │   ├── data/                             # plugin-owned, one dir per manifest id, handed to that plugin's backend as `CONDUCTOR_PLUGIN_DATA_DIR` (`pluginDataDir`, `src/plugins/store.ts`); cc creates, reads and deletes nothing here
 │   │   │   └── <id>/
+│   │   ├── info/                             # cache of Library info pages, safe to delete (`src/plugins/infoPage.ts`)
+│   │   │   └── <key>.git/                    # bare; <key> = a hash of the repo and the branch
 │   │   └── library/                          # Plugin Library drop-in manifests, one JSON file per entry
-│   │       └── <anything>.json               # {id, name, description?, repo} — external entries override a built-in with the same id
+│   │       └── <anything>.json               # {id, name, description?, repo, infoBranch?} — external entries override a built-in with the same id
 │   ├── events.jsonl                          # APPEND-ONLY event log (src/eventLog.ts) — governed calls, session lifecycle, conducted turns, wakes, enforcement changes; the playbook projection is folded from it (see [Playbooks](components/playbooks.md#playbooks); format: event-log.md)
 │   ├── migrated-backup-0041/                 # ONLY on an install upgraded past the event log: the old playbook-ledger.jsonl migrations/0041 converted, moved aside (a `-<ms>` suffix on a name clash), plus any `playbook-ledger.straggler-<ms>.jsonl` an old server recreated during the upgrade restart
 │   ├── playbooks/                            # user-authored playbook definitions, one JSON file per id; overrides a built-in of the same id

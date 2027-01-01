@@ -159,7 +159,10 @@ test.describe('Settings → Plugins grid on a phone', () => {
   // One column at the project's viewport and at the 320px floor, with every control inside its card and the tab list on screen.
   test('both lists stay one readable column with no sideways scroll, at the phone viewport and at 320px', async ({ page }) => {
     const size = page.viewportSize()!;
-    await openPlugins(page, { viewport: size, sidebar: 220, rows: [longRow, row(1), row(2)], entries: [longEntry, entry(1), entry(2)] });
+    // A running row behind its checkout has the most controls: Stop, Restart, version, Auto-start, Disable and Details.
+    const fullRow = row(1, { state: 'ready', stale: true });
+    const fullEntry = entry(1, { installed: true, installedAs: 'grid-proj-1', updateAvailable: true });
+    await openPlugins(page, { viewport: size, sidebar: 220, rows: [longRow, fullRow, row(2)], entries: [longEntry, fullEntry, entry(2)] });
     for (const width of [size.width, 320]) {
       await page.setViewportSize({ width, height: size.height });
       for (const tab of ['Installed', 'Library'] as const) {
@@ -180,6 +183,20 @@ test.describe('Settings → Plugins grid on a phone', () => {
         }));
         expect(stray, `${label}: controls outside their card`).toEqual([]);
       }
+      await showTab(page, 'Installed');
+      const card = page.locator('[data-plugin="grid-plug-1"]');
+      const controls = await card.locator('button, select').evaluateAll((els) => els.map((e) => {
+        const r = e.getBoundingClientRect();
+        return { name: e.getAttribute('aria-label') ?? e.textContent!.trim(), left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      }));
+      for (const name of ['Stop', 'Restart', 'Disable', 'Details of Grid Lib 1']) expect(controls.map((c) => c.name), `@ ${width}px`).toContain(name);
+      const overlaps = controls.flatMap((a, i) => controls.slice(i + 1).filter((b) => a.left < b.right - EPS && b.left < a.right - EPS && a.top < b.bottom - EPS && b.top < a.bottom - EPS).map((b) => `${a.name} / ${b.name}`));
+      expect(overlaps, `@ ${width}px: controls over one another`).toEqual([]);
+      await card.getByRole('button', { name: 'Details of Grid Lib 1' }).click();
+      const dialog = page.locator('[data-dialog="plugin-details"]');
+      await expect(dialog.getByText('No info page yet')).toBeInViewport({ ratio: 1 });
+      await dialog.getByRole('button', { name: 'Close' }).click();
+      await expect(card.getByRole('button', { name: 'Details of Grid Lib 1' })).toBeFocused();
     }
   });
 });

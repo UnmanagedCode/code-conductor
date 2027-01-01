@@ -637,7 +637,7 @@ reused by the Roles rows.
 - **`claude`** → the Claude version list, one option per version. Each model has a
   single native context window, so there is no window sub-choice.
 - **any other backend** → a curated optgroup (built-in `ollama` row only) + a
-  **"My Models"** optgroup filtered to that backend; `(add a model under Custom models)`
+  **"Custom models"** optgroup filtered to that backend; `(add a model under Custom models)`
   when it has none.
 
 **Custom models** fieldset: label + backend select + model id + **required** context

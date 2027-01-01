@@ -40,8 +40,8 @@ const CONDUCTOR_BASE = '/api/settings/conventions/conductor';
 /** The preferred-playbook options, from the payload: Unset, None, each loaded playbook, and a stored-but-missing one (disabled). */
 export function playbookOptions(data: ConventionsPayload) {
   const opts: { value: string; label: string; disabled?: boolean }[] = [
-    { value: 'unset', label: `Unset — falls back to ${data.defaultPlaybookFallback}` },
-    { value: 'none', label: 'None — no playbook convention injected' },
+    { value: 'unset', label: `Unset (uses ${data.defaultPlaybookFallback})` },
+    { value: 'none', label: 'None' },
     ...(data.playbooks || []).map((pb) => ({ value: `playbook:${pb.id}`, label: `${pb.id} — ${pb.name}${pb.plugin ? ` (plugin ${pb.plugin})` : ''}` })),
   ];
   const missing = data.defaultPlaybookMissing;
@@ -51,15 +51,15 @@ export function playbookOptions(data: ConventionsPayload) {
   const notes = [
     ...(missing ? [missing.reason] : []),
     ...((data.playbookErrors || []).length
-      ? [`${data.playbookErrors!.length} playbook definition(s) rejected at load: ${data.playbookErrors!.map((e) => `${e.id}: ${e.message}`).join('; ')}`]
+      ? [`${data.playbookErrors!.length} playbook(s) could not be loaded: ${data.playbookErrors!.map((e) => `${e.id}: ${e.message}`).join('; ')}`]
       : []),
   ].join(' ');
   return { opts, value, notes };
 }
 
 export const ENFORCEMENT_LABELS: Record<string, string> = {
-  enforce: 'Enforce — off-graph calls are refused',
-  warn: 'Warn — off-graph calls are logged and proceed',
+  enforce: 'Enforce: refuse disallowed steps',
+  warn: 'Warn: allow them, but log them',
 };
 
 function ConductorPlaybookPrefs({ data }: { data: ConventionsPayload }) {
@@ -96,7 +96,7 @@ function ConductorPlaybookPrefs({ data }: { data: ConventionsPayload }) {
       <Field
         label="Preferred playbook"
         htmlFor="dp-select"
-        hint={<>Its stages, intent and transitions are written into the conductor's prompt, so it knows its baseline graph without a tool call (<code>describe_playbook</code> stays the live authority). <em>Unset</em> uses the built-in named in that row; <em>None</em> injects nothing.</>}
+        hint={<>The workflow new conductors know from the start. <em>Unset</em> uses the built-in one shown in the list. Has no effect while the Playbooks convention is off.</>}
       >
         <NativeSelect id="dp-select" className="w-full" value={pbValue} onChange={(e) => void savePlaybook(e.target.value)}>
           {pb.opts.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
@@ -106,7 +106,7 @@ function ConductorPlaybookPrefs({ data }: { data: ConventionsPayload }) {
       <Field
         label="Playbook enforcement"
         htmlFor="dpe-select"
-        hint="The level new conductors start at. Enforce refuses an off-graph call; Warn records it and lets it through. A session's menu can override this for that session."
+        hint={<>Where new conductors start. Change it for one conductor with <strong>Enforce playbooks</strong> in its ⋮ menu.</>}
       >
         <NativeSelect id="dpe-select" className="w-full" value={enf} onChange={(e) => void saveEnforcement(e.target.value)}>
           {(data.playbookEnforcementModes || []).map((m) => <option key={m} value={m}>{ENFORCEMENT_LABELS[m] || m}</option>)}
@@ -235,7 +235,7 @@ export function ConventionsPanel({ scope, hasToggle, hasCoreRow, noun, bodyPlace
                   <span className="min-w-0 font-mono text-[11px] break-all text-muted-foreground">{c.slug}</span>
                   {c.plugin ? <Badge variant="plan"><PlugIcon />plugin: {c.plugin}</Badge> : c.builtin ? <Badge variant="outline">built-in</Badge> : null}
                   {c.skill && <Badge variant="secondary">skill</Badge>}
-                  {c.scaffold && <Badge variant="secondary">scaffolds</Badge>}
+                  {c.scaffold && <Badge variant="secondary">setup steps</Badge>}
                 </div>
                 <div className="text-xs break-words text-muted-foreground">{c.description}</div>
                 <Status text={c.skillError} tone="error" />
@@ -256,15 +256,15 @@ export function ConventionsPanel({ scope, hasToggle, hasCoreRow, noun, bodyPlace
       )}
       {form ? (
         <form className="grid gap-3 rounded-lg border border-dashed p-3 @xl:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void save(); }} aria-label={editingSlug ? `Edit ${noun}` : `Add ${noun}`}>
-          <Field label="Slug" htmlFor={`${base}-slug`}><Input id={`${base}-slug`} value={form.slug} disabled={!!editingSlug} placeholder="e.g. my-convention" onChange={(e) => setField({ slug: e.target.value })} autoFocus={!editingSlug} /></Field>
+          <Field label="Id" htmlFor={`${base}-slug`}><Input id={`${base}-slug`} value={form.slug} disabled={!!editingSlug} placeholder="e.g. my-convention" onChange={(e) => setField({ slug: e.target.value })} autoFocus={!editingSlug} /></Field>
           <Field label="Name" htmlFor={`${base}-name`}><Input id={`${base}-name`} value={form.name} placeholder="Short name" onChange={(e) => setField({ name: e.target.value })} autoFocus={!!editingSlug} /></Field>
           <Field label="Description" htmlFor={`${base}-desc`} className="@xl:col-span-2"><Input id={`${base}-desc`} value={form.description} placeholder="One-line description" onChange={(e) => setField({ description: e.target.value })} /></Field>
-          <Field label="Body (Markdown)" htmlFor={`${base}-body`} className="@xl:col-span-2" hint={<>A line <code>{'<!-- cc:skill <description> -->'}</code> hands everything below it to an on-demand skill; the text above stays in the system prompt.</>}>
+          <Field label="Body (Markdown)" htmlFor={`${base}-body`} className="@xl:col-span-2" hint={<>To keep prompts short, add a line <code>{'<!-- cc:skill <description> -->'}</code>: everything below it becomes a skill that Claude loads only when it needs it.</>}>
             <Textarea id={`${base}-body`} className="min-h-32 font-mono text-[13px]" value={form.body} placeholder={bodyPlaceholder} onChange={(e) => setField({ body: e.target.value })} />
           </Field>
-          <SkillPreview body={form.body} scope={scope} slug={form.slug.trim() || '<slug>'} />
+          <SkillPreview body={form.body} scope={scope} slug={form.slug.trim() || '<id>'} />
           {scope === 'project' && (
-            <Field label="Scaffold (one-time setup directive)" htmlFor={`${base}-scaffold`} className="@xl:col-span-2" hint="Returned once when this convention is picked as a project is created or added. A conductor calling create_project or adopt_project folds it into the project's first worker brief; the New project and Add project dialogs only show it, for you to paste into your first prompt. Never written to the project; leave empty for none.">
+            <Field label="One-time setup steps (optional)" htmlFor={`${base}-scaffold`} className="@xl:col-span-2" hint="Used once, when a project is created or added with this convention. A conductor passes them to the project's first worker; if you create the project yourself, cc shows them for you to paste into your first prompt.">
               <Textarea id={`${base}-scaffold`} className="min-h-20 text-[13px]" value={form.scaffold} onChange={(e) => setField({ scaffold: e.target.value })} />
             </Field>
           )}
@@ -289,12 +289,12 @@ function SkillPreview({ body, scope, slug }: { body: string; scope: ConventionSc
   const pre = 'max-h-40 overflow-auto rounded bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap break-words';
   return (
     <div className="grid gap-3 @xl:col-span-2 @xl:grid-cols-2">
-      <section aria-label="Stays in the system prompt" className="min-w-0 space-y-1">
-        <div className="text-xs font-medium">Stays in the system prompt</div>
+      <section aria-label="Always included" className="min-w-0 space-y-1">
+        <div className="text-xs font-medium">Always included</div>
         <pre className={pre}>{p.inline || '(nothing)'}</pre>
       </section>
-      <section aria-label={`Skill ${p.skill.invocation} — loads on demand`} className="min-w-0 space-y-1">
-        <div className="text-xs font-medium">Skill <code className="font-mono">{p.skill.invocation}</code> — loads on demand</div>
+      <section aria-label={`Skill ${p.skill.invocation}, loaded when needed`} className="min-w-0 space-y-1">
+        <div className="text-xs font-medium">Skill <code className="font-mono">{p.skill.invocation}</code>, loaded when needed</div>
         <div className="text-xs break-words text-muted-foreground">{p.skill.description}</div>
         <pre className={pre}>{p.skill.body}</pre>
       </section>
@@ -322,23 +322,23 @@ export function ConventionsSection() {
   return (
     <div className="space-y-6">
       <SectionIntro title="Conventions">
-        Markdown guidance composed into Claude sessions at three scopes. <strong>Workspace</strong> and <strong>Conductor</strong> each have an always-on core plus built-in conventions you switch on or off; <strong>Project</strong> conventions are picked per project when it is created. Built-in bodies are read-only; every scope takes custom conventions you can add, edit and delete.
+        Conventions are written instructions cc gives to Claude. Turn the built-in ones on or off, or add your own.
       </SectionIntro>
-      <Block scope="workspace" title="Workspace conventions" description={<>Composed into every project's own <code>CONVENTIONS.md</code> (above the project's own conventions) and into the conductor's role doc. A change regenerates all of those files immediately.</>}>
-        <ConventionsPanel scope="workspace" hasToggle hasCoreRow noun="workspace convention" bodyPlaceholder="Markdown composed into every project's CONVENTIONS.md" />
+      <Block scope="workspace" title="Workspace conventions" description={<>Given to every session in every project, conductors included. A change updates the <code>CONVENTIONS.md</code> file in every project right away, which can leave an uncommitted change there.</>}>
+        <ConventionsPanel scope="workspace" hasToggle hasCoreRow noun="workspace convention" bodyPlaceholder="Instructions for every project, in Markdown" />
       </Block>
-      <Block scope="conductor" title="Conductor conventions" description={<>Composed into the Conduct orchestrator's role doc (<code>.conduct/CONVENTIONS.md</code>) for every conductor, from its next spawn or context refresh. Keep the set lean: every convention costs tokens in every conductor session.</>}>
+      <Block scope="conductor" title="Conductor conventions" description="Given to conductors only, from the next time one starts, resumes or renews its context. Each one adds cost to every conductor session, so keep the list short.">
         <ConventionsPanel
           scope="conductor"
           hasToggle
           hasCoreRow
           noun="conductor convention"
-          bodyPlaceholder="Markdown composed into the conductor role prompt"
+          bodyPlaceholder="Instructions for conductors, in Markdown"
           renderExtras={(d) => <ConductorPlaybookPrefs data={d} />}
         />
       </Block>
-      <Block scope="project" title="Project conventions" description={<>Named sections picked per project at creation, composed into that project's <code>CONVENTIONS.md</code> and regenerated there.</>}>
-        <ConventionsPanel scope="project" hasToggle={false} hasCoreRow={false} noun="project convention" bodyPlaceholder="Markdown composed into a project's CONVENTIONS.md" />
+      <Block scope="project" title="Project conventions" description={<>Chosen per project when you create or add it, or later with <strong>Edit conventions…</strong> in its ⋮ menu. Editing one here updates the projects that use it.</>}>
+        <ConventionsPanel scope="project" hasToggle={false} hasCoreRow={false} noun="project convention" bodyPlaceholder="Instructions for the projects that use it, in Markdown" />
       </Block>
     </div>
   );

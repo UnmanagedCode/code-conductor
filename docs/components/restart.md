@@ -50,7 +50,7 @@ the Restart behind `POST /api/admin/restart` and the Shut down behind `POST /api
 
 ## `src/gitLive.ts`
 
-shared git-subprocess helpers for the paths that pull/fetch a managed checkout: `runGitLive(args, cwd, {timeoutMs, onChunk})` (streamed spawn, detached process-group timeout/kill, resolves `{code,stdout,stderr}`, never rejects), `fetchOriginBounded(cwd)` (bounded best-effort `git fetch` for update-detection, `NO_PROMPT_GIT_ENV` so private-repo auth fails fast). Imported by both `plugins/library.ts` and `selfUpdate.ts` — one implementation, no per-surface drift.
+shared git-subprocess helpers for the paths that pull/fetch a managed checkout: `runGitLive(args, cwd, {timeoutMs, onChunk})` (streamed spawn, detached process-group timeout/kill, resolves `{code,stdout,stderr}`, never rejects), `fetchOriginBounded(cwd)` (bounded best-effort `git fetch` for update-detection, `NO_PROMPT_GIT_ENV` so private-repo auth fails fast), `runGitUnattended(args, cwd, {timeoutMs, encoding, maxBufferBytes, platform})` (the same env on the grouped runner, resolving its whole `ExecResult`; `plugins/infoPage.ts` runs all its git through it). Imported by both `plugins/library.ts` and `selfUpdate.ts` — one implementation, no per-surface drift.
 
 ## `src/depsDrift.ts`
 

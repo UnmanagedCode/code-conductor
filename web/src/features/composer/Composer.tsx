@@ -425,7 +425,7 @@ export const Composer = React.forwardRef<ComposerHandle, { inst: Instance | null
     : !canSend || !hasContent || sending;
   const sendTitle = mode === 'recording' ? 'Recording · tap to stop and transcribe'
     : mode === 'transcribing' ? 'Transcribing…'
-    : mode === 'mic' ? (voice.micAvailable ? `Tap to dictate · tap again to stop · ${DICTATE_SHORTCUT} in the message box` : 'Install Whisper in Settings → Voice to dictate')
+    : mode === 'mic' ? (voice.micAvailable ? `Tap to dictate · tap again to stop · ${DICTATE_SHORTCUT} in the message box` : 'Install dictation in Settings → Voice')
     : queueMode ? 'Queue message · delivered when the rate-limit window resets'
     : dictateKeys ? `Send (hold to dictate, or ${DICTATE_SHORTCUT} in the message box)` : 'Send';
 

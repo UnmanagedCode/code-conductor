@@ -63,7 +63,7 @@ export function ArchivedSection() {
   async function remove(project: string, s: ArchivedSession, label: string) {
     const ok = await confirmDialog({
       title: `Delete the transcript of ${label}?`,
-      description: 'This permanently removes the session jsonl from disk. It cannot be undone.',
+      description: 'This removes the conversation for good. It cannot be undone.',
       confirmLabel: 'Delete permanently',
       destructive: true,
     });
@@ -85,7 +85,7 @@ export function ArchivedSection() {
   return (
     <div className="space-y-6">
       <SectionIntro title="Archived">
-        Archived sessions keep their transcript and stay resumable. Archive one with the × on a sidebar session. <strong>Open</strong> shows it read-only; <strong>Restore</strong> returns it to the sidebar and opens it; <strong>Delete</strong> permanently removes its transcript. Sessions of a deleted worktree are listed here too: they can be opened and deleted, not restored.
+        Sessions you archived, and sessions that ended without being persistent. <strong>Open</strong> shows one read-only, <strong>Restore</strong> returns it to the sidebar and resumes it, and <strong>Delete</strong> removes its conversation for good. A session whose worktree was deleted can't be restored.
       </SectionIntro>
       {error ? <Status text={error} tone="error" /> : !groups ? <Status text="Loading…" /> : (
         <Status text={total > 0 ? `${total} archived session${total === 1 ? '' : 's'} across ${groups.length} project${groups.length === 1 ? '' : 's'}.` : 'No archived sessions.'} />

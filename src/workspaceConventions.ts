@@ -17,27 +17,27 @@ import { conventionsDir } from './conventionsDir.ts';
 // Always-on core (conventions/workspace/core.md) — surfaced to the settings UI
 // as a non-toggleable row so users see what can't be turned off.
 export const CORE_META = {
-  name: 'Core (always on)',
-  description: 'Intro + the per-project CONVENTIONS.md delivery contract',
+  name: 'Core',
+  description: 'Tells Claude that these instructions apply to every project and are edited here',
 };
 
 // Built-in convention metadata (order = order they appear in the composed doc).
 // Bodies live in conventions/workspace/<slug>.md.
 export const SEED_CONVENTIONS: Array<{ slug: string; name: string; description: string }> = [
   { slug: 'git-hygiene', name: 'Git hygiene',
-    description: 'Commit per turn; never invent a git identity; .gitignore; no push; no hook bypass' },
+    description: 'Commit after every prompt that changes files; never push or skip hooks unless you ask' },
   { slug: 'readme-maintenance', name: 'README maintenance',
-    description: 'Read README before touching a project; create/update it; keep functional + technical in sync; write reference docs for retrieval and split before sprawl' },
+    description: 'Read the README first, and keep it and related docs up to date' },
   { slug: 'durable-content', name: 'Durable content',
-    description: 'Tracked files carry no dev history, unresolvable pointers or machine-specific content; cite names; never restate the code' },
+    description: 'Keep history, private references and machine details out of committed files' },
   { slug: 'system-prompt-docs', name: 'System-prompt docs',
-    description: 'Load the writing principles before editing or approving a CLAUDE.md, convention, skill or tool description' },
+    description: 'Follow the writing guidelines when changing a CLAUDE.md, convention, skill or tool description' },
   { slug: 'opening-urls', name: 'Opening URLs',
-    description: 'Give URLs to visit as ▶ links; never open them yourself; one or two per turn' },
+    description: 'Give you links to open instead of opening them' },
   { slug: 'answering-questions', name: 'Answering questions',
-    description: 'Answer a question before acting on it; name the implied work and wait for the go-ahead' },
+    description: 'Answer a question first, and wait for your go-ahead before doing the work' },
   { slug: 'guards', name: 'Guards',
-    description: 'Security protection only at an escalation boundary; no fuzzy matching; fix the cause; weigh a guard\'s complexity' },
+    description: 'Add security checks only where they protect something, and keep them simple' },
 ];
 
 const catalog = createFragmentCatalog({

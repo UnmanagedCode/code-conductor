@@ -95,7 +95,7 @@ describe('About', () => {
     const cases: [object, string[], boolean][] = [
       [{ version: '1.0', restart: CURRENT, canCheck: true }, ['v1.0', 'up to date'], false],
       [{ version: '1.0', restart: CURRENT, canCheck: true, diverged: true, ahead: 1, behind: 2, upstream: 'origin/main' }, ["1 ahead", '2 behind', 'origin/main'], false],
-      [{ version: '1.0', restart: CURRENT, canCheck: false }, ['v1.0', 'upstream'], false],
+      [{ version: '1.0', restart: CURRENT, canCheck: false }, ['v1.0', 'remote branch'], false],
       [available, ['v1.0', '3 commits', 'origin/main'], true],
     ];
     // Invariant: each update state's line carries its own facts (version, counts, upstream), and Update is offered only for an available fast-forward.
@@ -125,7 +125,7 @@ describe('About', () => {
     act(() => stream.push({ type: 'chunk', text: 'and one more\n' }));
     // Each chunk is appended to the log, never replacing it.
     await waitFor(() => expect(log()).toBe('Pulling 3 commits\nand one more\n'));
-    expect(line()).toBe('Updating conductor…');
+    expect(line()).toBe('Updating cc…');
     expect(buttons().map((b) => [b.textContent?.trim(), b.disabled])).toEqual([['Updating…', true]]);
     expect(performRestart).not.toHaveBeenCalled();
     act(() => { stream.push({ type: 'result', ok: true, result: {} }); stream.end(); });
@@ -233,7 +233,7 @@ describe('About', () => {
 
     render(<AboutSection />);
     await act(async () => {});
-    expect(line()).toBe('Updating conductor…');
+    expect(line()).toBe('Updating cc…');
     expect(log()).toContain('Pulling…');
     expect(buttons().map((b) => [b.textContent?.trim(), b.disabled])).toEqual([['Updating…', true]]);
     expect(calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/settings/self-update'))).toHaveLength(1);
@@ -360,7 +360,7 @@ describe('About: Update plugins', () => {
     view.unmount();
     render(<TooltipProvider><PluginsSection /></TooltipProvider>);
     showTab('library');
-    const libraryButton = await screen.findByTitle(/Update every installed library plugin/);
+    const libraryButton = await screen.findByTitle(/Update every installed plugin that has a newer version/);
     expect(libraryButton.textContent).toBe('Updating 1/2…');
     expect((libraryButton as HTMLButtonElement).disabled).toBe(true);
     library = upToDate();
@@ -383,6 +383,25 @@ describe('About: Update plugins', () => {
     await waitFor(() => expect(pluginButtons()).toEqual([['Updating 2/2…', true]]));
     act(() => { s2.push(OK); s2.end(); });
     await waitFor(() => expect(pluginButtons()).toEqual([]));
+  });
+
+  // Invariant: a failed library reload does not take the Update plugins button away.
+  it('Update plugins stays offered when a later library load fails', async () => {
+    library = [entry('a')];
+    let down = false;
+    const calls = mockFetch({
+      ...PLUGIN_ROUTES,
+      'GET /api/plugins/library': () => (down ? { status: 500, json: { error: 'library unavailable' } } : { entries: library, skipped: [] }),
+      'GET /api/settings/self-update': () => ({ version: '1.0', restart: CURRENT, canCheck: true }),
+    });
+    const view = render(<AboutSection />);
+    await waitFor(() => expect(pluginButtons()).toEqual([['Update plugins (1)', false]]));
+    down = true;
+    view.unmount();
+    render(<AboutSection />);
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/plugins/library')).toHaveLength(2));
+    await waitFor(() => expect(pluginsStore.get().loadError.library).toMatch(/library unavailable/));
+    expect(pluginButtons()).toEqual([['Update plugins (1)', false]]);
   });
 
   // Invariant: opening About leaves a running plugin action's status line and live output on the Plugins page.

@@ -80,7 +80,7 @@ describe('Models → backend picker', () => {
     show(PICK);
     expect(optionValues(select('Backend for the Fast tier'))).toEqual(['claude', 'ollama', 'px']);
     expect(optionTexts(select('Backend for the Fast tier'))).toEqual(['Claude', 'Ollama', 'My Proxy']);
-    expect(groupLabels(select('Model for the Powerful tier'))).toEqual(['My Models']);
+    expect(groupLabels(select('Model for the Powerful tier'))).toEqual(['Custom models']);
     expect(optionTexts(select('Model for the Powerful tier'))).toEqual(['Mine — mine:v1', 'Mine two — mine:v2']);
   });
 
@@ -108,7 +108,7 @@ describe('Models → backend picker', () => {
     show(PICK);
     expect(groupLabels(select('Model for the Fast tier'))).toEqual([]);
     expect(optionTexts(select('Model for the Fast tier'))).toEqual(['Sonnet 5.5', 'Haiku 4.5']);
-    expect(groupLabels(select('Model for the Frontier tier'))).toEqual(['Ollama Cloud', 'My Models']);
+    expect(groupLabels(select('Model for the Frontier tier'))).toEqual(['Ollama Cloud', 'Custom models']);
     expect(optionTexts(select('Model for the Frontier tier'))).toEqual(['GLM 5.2 — glm-5.2:cloud', 'Local — gemma4:cloud']);
     expect(groupLabels(select('Model for the Powerful tier'))).not.toContain('Ollama Cloud');
   });
@@ -394,9 +394,9 @@ describe('Models → role label', () => {
   });
 });
 
-describe('Models → Conductor session', () => {
-  const sw = () => screen.getByRole('switch', { name: 'Override the compact window for the Conduct session' });
-  const slider = () => screen.queryByLabelText('Window') as HTMLInputElement | null;
+describe('Models → Conductor auto-compact', () => {
+  const sw = () => screen.getByRole('switch', { name: 'Conductor auto-compact' });
+  const slider = () => screen.queryByLabelText('Compact at') as HTMLInputElement | null;
   const withWindow = (cw: { enabled: boolean; value: number }): ModelsPayload => ({ ...PICK, conductorCompactWindow: cw });
 
   // Off shows no slider; switching on POSTs the stored window (not the 200 default) without refreshing the model catalog, and the slider then shows that window with its bounds.
@@ -526,7 +526,7 @@ describe('Models → page actions', () => {
 describe('Models → spawn prefs failures', () => {
   const DEBUG = 'Enable debug capture by default for new sessions';
   const TASKS = 'Enable the task tools for every session';
-  const AB_SWITCH = 'Enable MCP auto-background for workers';
+  const AB_SWITCH = 'Background slow MCP calls';
   const refusal = (error: string) => ({ status: 500, json: { error } });
   const cardOf = (el: Element) => el.closest('[data-slot="card"]') as HTMLElement;
   const statusIn = (card: HTMLElement) => within(card).queryByRole('status');
@@ -548,7 +548,7 @@ describe('Models → spawn prefs failures', () => {
       expect(sw.disabled).toBe(true);
       expect(statusIn(cardOf(sw))?.textContent).toContain('spawn read refused');
     }
-    const ab = cardOf(screen.getByText('MCP auto-background'));
+    const ab = cardOf(screen.getByText('Background slow MCP calls'));
     expect(statusIn(ab)?.textContent).toContain('spawn read refused');
     expect(within(ab).queryByRole('switch')).toBeNull();
     expect(within(ab).queryByRole('slider')).toBeNull();
@@ -702,7 +702,7 @@ describe('Models → spawn prefs failures', () => {
     show(PICK);
     await waitFor(() => expect(spawnGets(calls)).toHaveLength(3));
     await waitFor(() => expect((screen.getByRole('switch', { name: TASKS }) as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.queryByText('MCP auto-background')).toBeNull();
+    expect(screen.queryByText('Background slow MCP calls')).toBeNull();
     expect(warn).toHaveBeenCalledTimes(0);
   });
 
