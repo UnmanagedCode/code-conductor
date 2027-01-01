@@ -57,6 +57,14 @@ describe('workerOwnerOf', () => {
     expect(ownerOf(f, { ...dead, callerInstanceId: 'i-gone' })).toEqual({ kind: 'unknown' });
   });
 
+  // Invariant: a worker of a restarted conductor resolves to that conductor's listed instance, before and after its row names the new instance.
+  it('a worker of a stopped and resumed conductor resolves to it with a stale caller and with the new one', () => {
+    const f = fleet();
+    const owned = { kind: 'owned', sessionId: C1, label: C1_LABEL, target: { kind: 'select', instanceId: f.c1.id } };
+    expect(ownerOf(f, { ...f.w1, callerInstanceId: 'i-before-restart' })).toMatchObject(owned);
+    expect(ownerOf(f, { ...f.w1, callerInstanceId: f.c1.id })).toMatchObject(owned);
+  });
+
   it('a live conducted worker resolves its owner\'s label and instance; C1 and C2 workers resolve differently', () => {
     const f = fleet();
     const o1 = ownerOf(f, f.w1);

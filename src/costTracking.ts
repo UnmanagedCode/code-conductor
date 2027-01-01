@@ -79,7 +79,7 @@ function numOrNull(v: unknown): number | null {
 // sessionId/model move on renewal/rewind/model-switch) and costsPath() reads
 // PROJECTS_ROOT live — resolving either at write time would capture whatever
 // they had become by the time the queue drained.
-function appendCostRow(inst: InstanceLike, ev: UiEventOf<'turn_end'>, parentSessionId: string | null): void {
+function appendCostRow(inst: InstanceLike, ev: UiEventOf<'turn_end'>): void {
   // Per-turn token totals come ONLY from the SDK `result.usage` (a genuine
   // per-turn sum, on every backend). A turn_end without one (ev.usage null)
   // OMITS the four token fields rather than persist fabricated 0s, and the read
@@ -109,10 +109,10 @@ function appendCostRow(inst: InstanceLike, ev: UiEventOf<'turn_end'>, parentSess
     project: inst.project ?? null,
     model: inst.model ?? null,
     sessionId: inst.sessionId ?? null,
-    // Durable link to the spawning conductor's CURRENT sessionId (resolved in
-    // the emit tick from the ephemeral callerInstanceId). null for a session with no live spawner
-    // (UI/HTTP-created, or its conductor not running). Drives the tree rollup in getSessionStats. Additive.
-    parentSessionId: parentSessionId ?? null,
+    // Durable link to the spawning conductor's permanent sessionId, whether or
+    // not that is running. null for a session no conductor spawned. Drives the
+    // tree rollup in getSessionStats. Additive.
+    parentSessionId: inst.parentSessionId ?? null,
     // Turn timing from the SDK result. duration_ms is the turn walltime (incl.
     // tool exec) and is genuinely per-turn. duration_api_ms (LLM/inference time)
     // is stored as the PER-TURN DELTA the parser derives from a cumulative SDK
@@ -155,12 +155,7 @@ export function initCostTracking(instances: InstanceManagerLike | null | undefin
     if (ev.costDelta == null && ev.cost == null) return;
     const inst = instances.get(id);
     if (!inst) return;
-    // Resolve the spawning conductor's sessionId from the worker's stable
-    // callerInstanceId.
-    const parentSessionId = inst.callerInstanceId
-      ? instances.sessionIdForInstance(inst.callerInstanceId)
-      : null;
-    appendCostRow(inst, ev, parentSessionId);
+    appendCostRow(inst, ev);
   });
 }
 

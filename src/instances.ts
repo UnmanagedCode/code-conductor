@@ -551,6 +551,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   pristine: boolean;
   draftTitle: string | null = null;
   conducted: boolean;
+  // The live form of parentSessionId: the spawner's instance. Resolved at create,
+  // re-formed when a stopped spawner is resumed (_reclaimWorkers) or resumes this
+  // worker itself (adoptOwnedResume). While the spawner is stopped it names an
+  // instance that is no longer registered.
   callerInstanceId: string | null;
   // The background program that started this worker with `cc.agent`, else null.
   // The program waits for the worker, so the spawner is not woken by it
@@ -562,7 +566,7 @@ export class Instance extends EventEmitter implements InstanceLike {
   // Recorded on the session as `parent` at spawn.
   parentSessionId: string | null;
   // Public sessionId of the root of this instance's live spawn chain, resolved at
-  // create (_doCreateResolved), re-formed by adoptOwnedResume, never persisted.
+  // create (_doCreateResolved), re-formed with callerInstanceId, never persisted.
   // summary() reports it only while this conducted instance is live.
   rootSessionId: string | null;
   // The sticky ask this session is waiting on the user for (src/awaitingUser.ts),
@@ -3838,12 +3842,6 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return inst && inst.sessionId === id ? id : null;
   }
 
-  // The current public sessionId of an instance, by its instanceId (a worker's
-  // stable callerInstanceId names its conductor this way).
-  sessionIdForInstance(instanceId: string): string | null {
-    return this.byId.get(instanceId)?.sessionId ?? null;
-  }
-
   hasArmedWake(instanceId: string): boolean { return this._idleHub.hasArmedWake(instanceId); }
 
   // True while instanceId is the *caller* (conductor) of a wake it has yet to
@@ -4021,20 +4019,38 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return this.idsForSession(sessionId).map(id => this.byId.get(id))
       .find((i): i is Instance => i != null && i.proc != null) ?? null;
   }
-  // A conductor's own live worker that came up before the conductor did (a user
-  // resumed it): re-form the spawn edge instead of refusing the conductor's
-  // spawn_instance({resume}). null keeps the "already attached" refusal.
+  // A conductor's spawn_instance({resume}) of a running worker that records it as
+  // its spawner: the worker it already owns, or one it owns from now on. null
+  // keeps the "already attached" refusal.
   adoptOwnedResume(resume: string, callerInstanceId: string): Instance | null {
     const caller = this.byId.get(callerInstanceId);
     const inst = this.liveForSession(resume);
     if (!caller?.sessionId || !inst || inst === caller || !inst.conducted) return null;
     if (inst.parentSessionId !== caller.sessionId) return null;
-    const owner = inst.callerInstanceId ? this.byId.get(inst.callerInstanceId) : undefined;
-    if (owner && isLiveOrComingUp(owner)) return null;
-    inst.callerInstanceId = caller.id;
-    inst.rootSessionId = rootSessionOf(caller);
-    inst.emit('status', inst.summary());
+    if (inst.callerInstanceId !== caller.id && !this._linkToSpawner(inst, caller)) return null;
     return inst;
+  }
+
+  // Makes `spawner` the worker's owner. False when a live (or coming-up) owner
+  // already has it.
+  _linkToSpawner(inst: Instance, spawner: Instance): boolean {
+    const owner = inst.callerInstanceId ? this.byId.get(inst.callerInstanceId) : undefined;
+    if (owner && isLiveOrComingUp(owner)) return false;
+    inst.callerInstanceId = spawner.id;
+    inst.rootSessionId = rootSessionOf(spawner);
+    inst.emit('status', inst.summary());
+    return true;
+  }
+
+  // A resumed session takes back the registered workers that record it as their
+  // spawner: they name its previous instance, or none. One with no process too,
+  // since its respawn keeps the link it has.
+  _reclaimWorkers(spawner: Instance): void {
+    for (const inst of this.byId.values()) {
+      if (inst === spawner || !inst.conducted || inst.parentSessionId !== spawner.sessionId) continue;
+      this._linkToSpawner(inst, spawner);
+    }
+    this._idleHub.onOwnerBack(spawner.id);
   }
 
   // THE liveness authority for a public sessionId (governance reads this, and
@@ -4708,7 +4724,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     await inst.launch({ resume, ...(launchCause ? { cause: launchCause } : {}), ...(actor ? { actor } : {}) });
     // The session is running again, so an earlier exit no longer describes it.
     // Guarded on `proc`: a relaunch that already died again recorded its own cause.
-    if (publicId && inst.proc) this._exitCauses.delete(publicId);
+    if (publicId && inst.proc) {
+      this._exitCauses.delete(publicId);
+      this._reclaimWorkers(inst);
+    }
     if (inst.pristine) this.pristine.track(id);
     this.emit('list_changed');
     return inst;

@@ -20,6 +20,9 @@
 // consumed when the turn ends and a wake-stub user prompt is injected into the
 // owner.
 //
+// A turn end whose wake cannot reach the spawner because the spawner is stopped is
+// marked instead (_unreported), to be reported after the spawner is back.
+//
 // Keyed internally by the stable `instanceId` (NOT a sessionId): the
 // event stream carries the instanceId, and an in-place `/clear` rotates a
 // session's backingSessionId while keeping its instanceId, so instanceId keying
@@ -171,6 +174,12 @@ interface DeliverOpts {
   run?: RunWake;
 }
 
+// Does this delivery report a turn's end, rather than a beat, a session's own
+// message or a program's end?
+function isTurnReport(opts: DeliverOpts | undefined): boolean {
+  return !opts?.timedOut && opts?.message === undefined && !opts?.run;
+}
+
 function runOutcomeOf({ cancelReason, meta }: RunWake): RunOutcomeKind {
   if (cancelReason) return cancelReason;
   if (meta.timedOut) return 'timed-out';
@@ -270,10 +279,17 @@ export class IdleSubscriptionHub {
   // The user's and plugins' prompts into a target since its owners' last wake,
   // oldest first (the user is recorded on a conducted worker only, a plugin on
   // every session — src/promptAuthor.ts). Taken by every consuming path
-  // (_consume, onTargetExit), dropped by purge and by a turn_end with nobody
-  // armed. Never cleared at a turn start: prompt() emits its echo BEFORE the turn
-  // begins, so that clear would lose the prompt that started the turn.
+  // (_consume, onTargetExit), put back when that wake is dropped for a stopped
+  // spawner (_noteUnreported), dropped by purge and by a turn_end with nobody
+  // armed and no spawner to come back. Never cleared at a turn start: prompt()
+  // emits its echo BEFORE the turn begins, so that clear would lose the prompt
+  // that started the turn.
   _outsidePrompts: Map<string, OutsidePrompt[]>;
+  // Targets whose last turn end never reached their spawner because it was away
+  // (_spawnerAway, _noteUnreported). Reported by _reportUnreported once the
+  // spawner is back. Only sending the spawner's armed wake (_sendArmed) and the
+  // target leaving the registry drop a mark.
+  _unreported: Set<string>;
 
   constructor(manager: InstanceManagerLike) {
     this.manager = manager;
@@ -292,6 +308,7 @@ export class IdleSubscriptionHub {
     this._suspended = false;
     this._holding = new Set();
     this._outsidePrompts = new Map();
+    this._unreported = new Set();
   }
 
   // Stop every delivery until resume(). Called by the resume-restart drain,
@@ -381,10 +398,12 @@ export class IdleSubscriptionHub {
     // A turn_end supersedes any pending idle-drain settle (the eager form: its
     // fire-time freeze check would drop it anyway).
     this._cancelSettle(targetInstanceId);
+    const spawnerAway = this._spawnerAway(target);
+    if (spawnerAway) this._unreported.add(targetInstanceId);
     const subs = this.subscribers.get(targetInstanceId);
     if (!subs || subs.size === 0) {
-      // Nobody to report this turn's outside prompts to.
-      this._outsidePrompts.delete(targetInstanceId);
+      // Nobody to report this turn's outside prompts to, now or later.
+      if (!spawnerAway) this._outsidePrompts.delete(targetInstanceId);
       return;
     }
     // Mark BEFORE the defer check / clearing so _isWaitingOn can still see that
@@ -473,8 +492,16 @@ export class IdleSubscriptionHub {
     const opts = outsidePrompts ? { ...abort, outsidePrompts } : abort;
     for (const [callerInstanceId, { timerId }] of entries) {
       clearInterval(timerId);
-      this.deliver(callerInstanceId, targetInstanceId, opts);
+      this._sendArmed(callerInstanceId, targetInstanceId, opts);
     }
+  }
+
+  // Deliver an armed wake just consumed. The spawner's covers every turn the worker
+  // ended before it, so the mark must not send a second one. Do not drop the mark
+  // when the wake is armed: an armed wake can be severed without being sent.
+  _sendArmed(callerInstanceId: string, targetInstanceId: string, opts?: DeliverOpts): void {
+    if (this.manager.byId.get(targetInstanceId)?.callerInstanceId === callerInstanceId) this._unreported.delete(targetInstanceId);
+    this.deliver(callerInstanceId, targetInstanceId, opts);
   }
 
   // A wait of `x` ended without x opening a turn. If x is idle with its owners'
@@ -593,7 +620,7 @@ export class IdleSubscriptionHub {
     const callers = [...subs.keys()];
     for (const callerInstanceId of callers) {
       this._dropArmed(targetInstanceId, callerInstanceId);
-      this.deliver(callerInstanceId, targetInstanceId, outsidePrompts ? { exited, outsidePrompts } : { exited });
+      this._sendArmed(callerInstanceId, targetInstanceId, outsidePrompts ? { exited, outsidePrompts } : { exited });
     }
     this.manager.emit('subscription_changed', { targetId: targetInstanceId });
   }
@@ -620,6 +647,53 @@ export class IdleSubscriptionHub {
     let notes = this._pendingDeclines.get(targetInstanceId);
     if (!notes) { notes = new Map(); this._pendingDeclines.set(targetInstanceId, notes); }
     notes.set(callerInstanceId, declineNote(sid));
+  }
+
+  // Is the conductor that spawned this worker stopped: recorded, but with no
+  // instance registered? It gets the worker back when it is resumed.
+  _spawnerAway(target: InstanceLike): boolean {
+    return !!target.conducted && !target.runId && !!target.parentSessionId
+      && !(target.callerInstanceId && this.manager.byId.has(target.callerInstanceId));
+  }
+
+  // A wake about `target` did not reach `caller`. If that is the target's spawner,
+  // the turn is reported when it is back (_reportUnreported), with the outside
+  // prompts the lost wake carried.
+  _noteUnreported(targetInstanceId: string, callerInstanceId: string, prompts: OutsidePrompt[] = []): void {
+    const target = this.manager.byId.get(targetInstanceId);
+    if (!target?.proc || target.runId || target.callerInstanceId !== callerInstanceId) return;
+    this._unreported.add(targetInstanceId);
+    if (prompts.length) {
+      this._outsidePrompts.set(targetInstanceId, [...prompts, ...this._outsidePrompts.get(targetInstanceId) ?? []]);
+    }
+  }
+
+  // A resumed conductor has its workers again (InstanceManager
+  // ._reclaimWorkers). Those mid-turn are armed here, since onTurnStart has been
+  // and gone for that turn.
+  onOwnerBack(ownerInstanceId: string): void {
+    for (const [targetId, target] of this.manager.byId.entries()) {
+      if (target.status !== 'turn' || !this.ownersOf(targetId).includes(ownerInstanceId)) continue;
+      if (this._arm(targetId, ownerInstanceId)) this.manager.emit('subscription_changed', { targetId });
+    }
+    this._reportUnreported(ownerInstanceId);
+  }
+
+  // Send the owner one wake for each worker it spawned whose last turn end never
+  // reached it, once it can take one. A worker mid-turn is skipped and keeps its
+  // mark: the next wake sent to the owner for it covers the mark. The rest go
+  // through the hold decision, so a worker with live subagents or waiting on its
+  // own workers stays armed.
+  _reportUnreported(ownerInstanceId: string): void {
+    const owner = this.manager.byId.get(ownerInstanceId);
+    if (!owner?.proc || owner.transition.deliveryWaits || owner.replayPending || owner.overageLocked) return;
+    for (const targetId of [...this._unreported]) {
+      const target = this.manager.byId.get(targetId);
+      if (target?.callerInstanceId !== ownerInstanceId || !target.proc || target.status === 'turn') continue;
+      if (this._arm(targetId, ownerInstanceId)) this.manager.emit('subscription_changed', { targetId });
+      this._holding.add(targetId);
+      this._releaseHeld(targetId);
+    }
   }
 
   // Cancel the pending settle for a target instance, if any. Idempotent.
@@ -886,6 +960,18 @@ export class IdleSubscriptionHub {
   // kill order must not decide whether its owner is woken.
   purge(instanceId: string, { release = true, removing }: { release?: boolean; removing?: ReadonlySet<string> } = {}): void {
     if (!instanceId) return;
+    // A spawner that left the registry can be resumed: the wakes it was still owed
+    // for turns already ended are reported then. An instance the overage stop
+    // severs is still registered: it is owed nothing new, and keeps its own mark.
+    if (!this.manager.byId.has(instanceId)) {
+      for (const { targetInstanceId, opts } of this._deferredWakes.get(instanceId) ?? []) {
+        if (isTurnReport(opts)) this._noteUnreported(targetInstanceId, instanceId, opts?.outsidePrompts);
+      }
+      for (const [target, callers] of this.subscribers) {
+        if (callers.has(instanceId) && this.manager.byId.get(target)?.status === 'idle') this._noteUnreported(target, instanceId);
+      }
+      this._unreported.delete(instanceId);
+    }
     const waiters = [...this.subscribers.get(instanceId)?.keys() ?? []];
     this._asked.delete(instanceId);
     this._outsidePrompts.delete(instanceId);
@@ -896,7 +982,7 @@ export class IdleSubscriptionHub {
       if (!owners.delete(instanceId)) continue;
       if (owners.size === 0) this._owners.delete(target);
     }
-    // As RECIPIENT: wakes held for this instance have nowhere to go. (As a
+    // As RECIPIENT: wakes held for this instance have nowhere to go now. (As a
     // deferred wake's TARGET it needs no cleanup — deliver() resolves a missing
     // target to its raw id and still reports honestly.)
     this._deferredWakes.delete(instanceId);
@@ -1028,10 +1114,14 @@ export class IdleSubscriptionHub {
     const caller = this.manager.byId.get(callerInstanceId);
     const mustWait = (c: InstanceLike): boolean => run ? this._runWakeWaits(c) : c.transition.deliveryWaits;
     const waits = caller != null && mustWait(caller);
+    const noteDropped = (): void => {
+      if (isTurnReport(opts)) this._noteUnreported(targetInstanceId, callerInstanceId, opts?.outsidePrompts);
+    };
     if (!caller || (!caller.proc && !waits)) {
       // Caller gone — drop silently, but consume its note: this wake is the one
       // that note was for, and nothing else will ever read it.
       takeNote();
+      noteDropped();
       if (run) this.manager.backgroundRuns.close(targetInstanceId);
       return 'dropped';
     }
@@ -1075,6 +1165,7 @@ export class IdleSubscriptionHub {
     // until then and _releaseHeld decides on the final state.
     const over = (outcome: 'sent' | 'dropped'): DeliverOutcome => {
       if (run) this.manager.backgroundRuns.close(targetInstanceId);
+      if (outcome === 'dropped') noteDropped();
       return outcome;
     };
     const send = async (): Promise<DeliverOutcome> => {
@@ -1202,6 +1293,7 @@ export class IdleSubscriptionHub {
   // respawn or a replay): deliver them if it can take them now.
   onPromptsUnblocked(callerInstanceId: string): void {
     this._flushDeferredWakes(callerInstanceId);
+    this._reportUnreported(callerInstanceId);
   }
 
   // One in-flight wake ended. If that leaves the caller with nothing armed,

@@ -2,7 +2,7 @@
 
 The per-module catalogue: one row per module or topic, each linking to its entry under `docs/components/`.
 
-## [instances.md](components/instances.md) — instances, idle wake and session renewal
+## [instances.md](components/instances.md) — instances and session renewal
 
 - [`server.ts`](components/instances.md#serverts)
 - [`src/securityHeaders.ts`](components/instances.md#srcsecurityheadersts)
@@ -11,7 +11,6 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/instances.ts`](components/instances.md#srcinstancests)
 - [`src/sessionTransition.ts`](components/instances.md#srcsessiontransitionts)
 - [`src/contextChip.ts`](components/instances.md#srccontextchipts)
-- [`src/idleSubscriptions.ts`](components/instances.md#srcidlesubscriptionsts)
 - [`src/sessionWatch.ts`](components/instances.md#srcsessionwatchts)
 - [`src/overageResume.ts`](components/instances.md#srcoverageresumets)
 - [`src/usageWindowDomains.ts`](components/instances.md#srcusagewindowdomainsts)
@@ -19,6 +18,10 @@ The per-module catalogue: one row per module or topic, each linking to its entry
 - [`src/sessionLineage.ts`](components/instances.md#srcsessionlineagets)
 - [`src/sessionRenew.ts`](components/instances.md#srcsessionrenewts)
 - [Overage trip detection + central routing](components/instances.md#overage-trip-detection--central-routing)
+
+## [idle-wake.md](components/idle-wake.md) — which conductor a worker's turn end wakes
+
+- [`src/idleSubscriptions.ts`](components/idle-wake.md#srcidlesubscriptionsts)
 
 ## [sessions.md](components/sessions.md) — hooks, transcripts, session edits and usage
 

@@ -236,25 +236,6 @@ test("nested: a UI resume of a section lead's worker restores the lead as parent
   assert.equal(sum.callerInstanceId, instForSession(instances, lead.sessionId).id);
 });
 
-// Conductor `a` (stopped, then resumed as `a2`) and its worker `w`, which a UI resume started
-// while `a` was down: running, conducted, recorded parent `a`, no owner.
-async function unownedWorkerWithResumedSpawner(project) {
-  const a = await driver();
-  const w = await stoppedOwnedWorker(project, a);
-  const aBacking = a.backingSessionId;
-  const aSid = a.sessionId;
-  await kill(aSid);
-  const inst = await uiResume(w);
-  assert.equal(inst.summary().callerInstanceId, null, 'premise: the worker came up before its spawner');
-  // The conductor's transcript must exist to resume it.
-  await seedSessionJsonl(localPlace(path.join(process.env.PROJECTS_ROOT, CONDUCT_PROJECT_NAME)), aBacking);
-  const r = await api(baseUrl, 'POST', '/api/instances', { project: CONDUCT_PROJECT_NAME, resume: aSid, playbookEnforcement: 'warn', mode: 'bypassPermissions' });
-  assert.equal(r.status, 201, JSON.stringify(r.body));
-  const a2 = instances.get(r.body.id);
-  await waitFor(() => a2.status === 'idle');
-  return { w, inst, a2, aSid };
-}
-
 // Records the `status` summaries `inst` emits while `fn` runs.
 async function statusesDuring(inst, fn) {
   const statuses = [];
@@ -264,44 +245,82 @@ async function statusesDuring(inst, fn) {
   return statuses;
 }
 
-test("a conductor's spawn_instance({resume}) adopts its own worker that a UI resume started before it was live; another conductor is refused", async () => {
+// Conductor `a` (stopped, then resumed as `a2`) and its worker `w`, which a UI resume started
+// while `a` was down: running, conducted, recorded parent `a`, no owner until `a2` is up.
+// `statuses`: what the worker emitted while `a2` came up.
+async function workerResumedBeforeItsSpawner(project) {
+  const a = await driver();
+  const w = await stoppedOwnedWorker(project, a);
+  const aBacking = a.backingSessionId;
+  const aSid = a.sessionId;
+  await kill(aSid);
+  const inst = await uiResume(w);
+  assert.equal(inst.summary().callerInstanceId, null, 'premise: the worker came up before its spawner');
+  // The conductor's transcript must exist to resume it.
+  await seedSessionJsonl(localPlace(path.join(process.env.PROJECTS_ROOT, CONDUCT_PROJECT_NAME)), aBacking);
+  let a2;
+  const statuses = await statusesDuring(inst, async () => {
+    const r = await api(baseUrl, 'POST', '/api/instances', { project: CONDUCT_PROJECT_NAME, resume: aSid, playbookEnforcement: 'warn', mode: 'bypassPermissions' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    a2 = instances.get(r.body.id);
+    await waitFor(() => a2.status === 'idle');
+  });
+  return { w, inst, a2, aSid, statuses };
+}
+
+test("a worker a UI resume started before its conductor is linked when the conductor is resumed; the conductor's spawn_instance({resume}) then returns it, and another conductor is refused", async () => {
   const b = await driver();
-  const { w, inst, a2, aSid } = await unownedWorkerWithResumedSpawner('own-adopt');
+  const { w, inst, a2, aSid } = await workerResumedBeforeItsSpawner('own-adopt');
+  assert.equal(inst.summary().callerInstanceId, a2.id, "linked by the conductor's own resume");
 
   const refused = await rpcJson(b.sessionId, 'spawn_instance', { resume: w.sessionId, mode: 'bypassPermissions' });
   assert.match(JSON.stringify(refused.body), /already attached/, 'a conductor that is not the recorded spawner is refused');
-  assert.equal(inst.summary().callerInstanceId, null, 'and the worker stays unowned');
+  assert.equal(inst.summary().callerInstanceId, a2.id, 'and the worker stays with its conductor');
 
   const view = unwrap(await callTool('spawn_instance', { resume: w.sessionId, title: 'adopted worker', mode: 'bypassPermissions' }, { caller: aSid }));
   assert.equal(view.sessionId, w.sessionId, JSON.stringify(view));
-  assert.equal(instForSession(instances, w.sessionId), inst, 'the running instance was adopted, not a second process');
-  assert.equal(inst.summary().title, 'adopted worker', "the adopting call's title is applied to the adopted session");
+  assert.equal(instForSession(instances, w.sessionId).id, inst.id, 'the running instance was returned, not a second process');
+  assert.equal(inst.summary().title, 'adopted worker', "the call's title is applied to the returned session");
   assert.equal(inst.summary().callerInstanceId, a2.id);
   assert.equal(inst.summary().parentSessionId, aSid);
   assert.equal(inst.summary().rootSessionId, aSid);
 });
 
-test('adoption broadcasts a status summary carrying the new owner on its own, with no title to emit one', async () => {
-  const { w, inst, a2, aSid } = await unownedWorkerWithResumedSpawner('own-adopt-emit');
-  const statuses = await statusesDuring(inst, async () => {
-    const view = unwrap(await callTool('spawn_instance', { resume: w.sessionId, mode: 'bypassPermissions' }, { caller: aSid }));
-    assert.equal(view.sessionId, w.sessionId, JSON.stringify(view));
-  });
-  assert.equal(inst.summary().callerInstanceId, a2.id, 'premise: the worker was adopted');
+test("linking a worker on its conductor's resume broadcasts a status summary carrying the new owner", async () => {
+  const { a2, statuses } = await workerResumedBeforeItsSpawner('own-adopt-emit');
   assert.ok(statuses.some(x => x.callerInstanceId === a2.id), 'a summary with the new owner is emitted, so lists refresh');
 });
 
-test('adoption refuses a worker whose owner is live, even its recorded spawner: already attached, instance unchanged', async () => {
+test('a conductor that resumes a running worker it already owns gets that worker: no second process, nothing re-formed or broadcast', async () => {
   const a = await driver();
   const w = await stoppedOwnedWorker('own-owned', a);
   await spawnFrom(a.sessionId, { resume: w.sessionId });
   const inst = instForSession(instances, w.sessionId);
+  const { proc } = inst;
   assert.equal(inst.summary().callerInstanceId, a.id, 'premise: the spawner already owns the running worker');
   const statuses = await statusesDuring(inst, async () => {
-    const refused = await rpcJson(a.sessionId, 'spawn_instance', { resume: w.sessionId, mode: 'bypassPermissions' });
+    const view = unwrap(await callTool('spawn_instance', { resume: w.sessionId, mode: 'bypassPermissions' }, { caller: a.sessionId }));
+    assert.equal(view.sessionId, w.sessionId, JSON.stringify(view));
+  });
+  assert.deepEqual(instances.idsForSession(w.sessionId), [inst.id], 'no second instance');
+  assert.ok(inst.proc === proc, 'the same process');
+  assert.equal(inst.summary().callerInstanceId, a.id);
+  assert.equal(inst.summary().parentSessionId, a.sessionId);
+  assert.equal(inst.summary().rootSessionId, a.sessionId);
+  assert.deepEqual(statuses, []);
+});
+
+test('a worker with a live owner is refused to another conductor: already attached, instance unchanged', async () => {
+  const a = await driver();
+  const b = await driver();
+  const w = await stoppedOwnedWorker('own-refused', a);
+  await spawnFrom(a.sessionId, { resume: w.sessionId });
+  const inst = instForSession(instances, w.sessionId);
+  const statuses = await statusesDuring(inst, async () => {
+    const refused = await rpcJson(b.sessionId, 'spawn_instance', { resume: w.sessionId, mode: 'bypassPermissions' });
     assert.match(JSON.stringify(refused.body), /already attached/);
   });
-  assert.equal(instForSession(instances, w.sessionId), inst, 'no second process');
+  assert.deepEqual(instances.idsForSession(w.sessionId), [inst.id], 'no second instance');
   assert.equal(inst.summary().callerInstanceId, a.id);
   assert.equal(inst.summary().parentSessionId, a.sessionId);
   assert.equal(inst.summary().rootSessionId, a.sessionId);
