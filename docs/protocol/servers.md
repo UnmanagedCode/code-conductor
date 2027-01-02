@@ -126,6 +126,7 @@ The portal checks each server with `GET /api/health`. The first matching row win
 - Over plain HTTP/1.1 a browser opens about six connections per origin, and all servers share the portal's. A hanging server can hold them until it is cut ([above](#when-a-result-takes-effect)). HTTP/2 has no such limit.
 - Every server's pages run on the portal's origin: one compromised server, or whatever later answers at its address, can drive the portal and every other server.
 - The portal has no login and supplies the stored ones: whoever reaches the portal can use every server on the list.
-- Logins are stored in plain text in `<store>/servers.json`, and of a key only its hash, in `<store>/servers-dialin.json`. Only HTTP Basic is supported; a front with a login form or single sign-on reads as `not_cc`.
+- Logins are stored in plain text in `<store>/servers.json`, and of a key only its hash. Only HTTP Basic is supported; a front with a login form or single sign-on reads as `not_cc`.
+- A cc version that knows no servers that dial in sets a `servers.json` that lists one aside whole, this cc's own name included: it starts with an empty list and the default name, and the file stays beside it as `servers.json.corrupt-<ms>`.
 
 **Pins:** `tests/servers-default-name.test.mjs`, `tests/servers-store.test.mjs`, `tests/servers-routes.test.mjs`, `tests/servers-probe.test.mjs`, `tests/servers-monitor.test.mjs`, `tests/servers-proxy.test.mjs`, `tests/servers-ws.test.mjs`, `tests/servers-real-cc.test.mjs`, `web/e2e/servers.spec.ts`.

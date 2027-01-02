@@ -1,19 +1,12 @@
-// The list of other ccs this one (the portal) forwards to, in display order. A
-// record holds the server's login in plain text, or the hash of the key it
-// dials in with: only src/servers/ and src/routes/servers.ts read records, and
-// every other surface gets a ServerRow, which has neither.
-//
-// Two files under `orchStoreRoot()`, one per kind of server, because a cc that
-// knows no servers that dial in sets a whole `servers.json` aside over one
-// record without a `url`, and drops a field it does not know when it saves:
-//   servers.json         the servers reached at an address, and this cc's own name
-//   servers-dialin.json  the servers that dial in, and the order of both kinds;
-//                        absent while there is none
-//
-// src/jsonDocument.ts owns reads, atomic writes and what happens to a damaged
+// The list of other ccs this one (the portal) forwards to, `servers.json` under
+// `orchStoreRoot()`, in display order. A record holds the server's login in
+// plain text, or the hash of the key it dials in with: only src/servers/ and
+// src/routes/servers.ts read records, and every other surface gets a ServerRow,
+// which has neither.
+// src/jsonDocument.ts owns reads, the write queue and what happens to a damaged
 // or unreadable file. A mutation that lands fires every onServersChanged
-// listener once, whichever files it wrote; a refused or no-op one writes and
-// fires nothing.
+// listener once; a refused or no-op one writes and fires nothing.
+// The file also holds this cc's own name, which only the texts about servers use.
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -40,11 +33,7 @@ export type ServerRecord = AddressedServer | DialInServer;
 export interface ServerInput { name?: unknown; letters?: unknown; color?: unknown; url?: unknown; login?: unknown }
 
 /** `name`: this cc's own, null while it goes by the default. */
-interface ServersDoc { name: string | null; servers: AddressedServer[] }
-/** `order`: the ids of both kinds; one that is missing goes last, one that is no longer listed is ignored. */
-interface DialInDoc { order: string[]; servers: DialInServer[] }
-/** What one mutation changes. */
-interface Lists { addressed: ServersDoc; dialIn: DialInDoc }
+interface ServersDoc { name: string | null; servers: ServerRecord[] }
 
 function normalizeName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -94,38 +83,33 @@ function parseLook(s: Record<string, unknown>): ServerLook | null {
   return typeof color === 'string' && TOPIC_COLOR_IDS.includes(color) ? { id, name, letters, color } : null;
 }
 
-// The documents from a parsed file; null when the file is not one.
+function parseServer(raw: unknown): ServerRecord | null {
+  const look = isRecord(raw) ? parseLook(raw) : null;
+  if (!look) return null;
+  const { url: rawUrl, login: rawLogin, keyHash } = raw as Record<string, unknown>;
+  if (rawUrl === null) {
+    return typeof keyHash === 'string' && /^[0-9a-f]{64}$/.test(keyHash) ? { ...look, url: null, login: null, keyHash } : null;
+  }
+  const url = normalizeUrl(rawUrl);
+  const login = normalizeLogin(rawLogin);
+  return url === null || login === undefined ? null : { ...look, url, login };
+}
+
+// The document from a parsed file; null when the file is not a servers document.
 function parseDoc(raw: unknown): ServersDoc | null {
   if (!isRecord(raw) || raw.version !== VERSION || !Array.isArray(raw.servers)) return null;
   const ownName = raw.name === undefined ? null : normalizeName(raw.name);
   if (ownName === null && raw.name !== undefined) return null;
-  const servers: AddressedServer[] = [];
+  const servers: ServerRecord[] = [];
   for (const s of raw.servers as unknown[]) {
-    const look = isRecord(s) ? parseLook(s) : null;
-    if (!look) return null;
-    const { url: rawUrl, login: rawLogin } = s as Record<string, unknown>;
-    const url = normalizeUrl(rawUrl);
-    const login = normalizeLogin(rawLogin);
-    if (url === null || login === undefined) return null;
-    servers.push({ ...look, url, login });
+    const server = parseServer(s);
+    if (!server) return null;
+    servers.push(server);
   }
   return { name: ownName, servers };
 }
 
-function parseDialInDoc(raw: unknown): DialInDoc | null {
-  if (!isRecord(raw) || raw.version !== VERSION || !Array.isArray(raw.servers) || !Array.isArray(raw.order)) return null;
-  if (!raw.order.every(isServerId)) return null;
-  const servers: DialInServer[] = [];
-  for (const s of raw.servers as unknown[]) {
-    const look = isRecord(s) ? parseLook(s) : null;
-    const keyHash = isRecord(s) ? s.keyHash : null;
-    if (!look || typeof keyHash !== 'string' || !/^[0-9a-f]{64}$/.test(keyHash)) return null;
-    servers.push({ ...look, url: null, login: null, keyHash });
-  }
-  return { order: raw.order, servers };
-}
-
-const addressedDoc = jsonDocument<ServersDoc>({
+const store = jsonDocument<ServersDoc>({
   file: () => path.join(orchStoreRoot(), 'servers.json'),
   empty: () => ({ name: null, servers: [] }),
   parse: parseDoc,
@@ -133,33 +117,9 @@ const addressedDoc = jsonDocument<ServersDoc>({
   cached: true,
 });
 
-const dialInDoc = jsonDocument<DialInDoc>({
-  file: () => path.join(orchStoreRoot(), 'servers-dialin.json'),
-  empty: () => ({ order: [], servers: [] }),
-  parse: parseDialInDoc,
-  serialize: ({ order, servers }) => (servers.length === 0 ? null
-    : JSON.stringify({ version: VERSION, order, servers: servers.map(({ id, name, letters, color, keyHash }) => ({ id, name, letters, color, keyHash })) }, null, 2) + '\n'),
-  cached: true,
-});
-
-const readLists = (): Lists => ({ addressed: addressedDoc.read(), dialIn: dialInDoc.read() });
-
-// Both kinds in display order.
-function merged({ addressed, dialIn }: Lists): ServerRecord[] {
-  const all: ServerRecord[] = [...addressed.servers, ...dialIn.servers];
-  const ordered = new Set<ServerRecord>();
-  for (const id of dialIn.order) {
-    const server = all.find(s => s.id === id);
-    if (server) ordered.add(server);
-  }
-  for (const server of all) ordered.add(server);
-  return [...ordered];
-}
-
-/** Drops the caches so the next read loads the files again (tests). */
+/** Drops the cache so the next read loads the file again (tests). */
 export function _resetServersCacheForTest(): void {
-  addressedDoc._resetForTest();
-  dialInDoc._resetForTest();
+  store._resetForTest();
 }
 
 const listeners = new Set<() => void>();
@@ -169,52 +129,33 @@ export function onServersChanged(fn: () => void): () => void {
   return () => { listeners.delete(fn); };
 }
 
-// One mutation at a time over both files. The documents have a write queue
-// each, which alone would let two mutations judge each other's half-written list.
-let chain: Promise<unknown> = Promise.resolve();
-function mutate<R>(apply: (lists: Lists) => R): Promise<R> {
-  const run = chain.then(async () => {
-    // A file that cannot be read refuses here, before `apply` judges a list without its servers.
-    await dialInDoc.mutate(() => {});
-    await addressedDoc.mutate(() => {});
-    const draft = structuredClone(readLists());
-    const result = apply(draft);
-    let changed = false;
-    try {
-      // This file first: while it exists its order is the one that counts, so
-      // a stop between the two writes leaves a whole list.
-      changed = (await dialInDoc.mutate(doc => { Object.assign(doc, draft.dialIn); })).changed;
-      changed = (await addressedDoc.mutate(doc => { Object.assign(doc, draft.addressed); })).changed || changed;
-    } finally {
-      if (changed) for (const fn of [...listeners]) fn();
-    }
-    return result;
-  });
-  chain = run.catch(() => {});
-  return run;
+async function mutate<R>(apply: (doc: ServersDoc) => R): Promise<R> {
+  const { result, changed } = await store.mutate(apply);
+  if (changed) for (const fn of [...listeners]) fn();
+  return result;
 }
 
 export function listServers(): ServerRecord[] {
-  return structuredClone(merged(readLists()));
+  return structuredClone(store.read().servers);
 }
 
 /** What this cc is called beside its servers: the name it was given, else the default. */
 export function ccName(): string {
-  return addressedDoc.read().name ?? defaultCcName();
+  return store.read().name ?? defaultCcName();
 }
 
 /** Gives this cc a name; a blank one goes back to the default. */
 export async function setCcName(raw: unknown): Promise<void> {
   const name = typeof raw === 'string' && !raw.trim() ? null : validName(raw);
-  await mutate(({ addressed }) => { addressed.name = name; });
+  await mutate(doc => { doc.name = name; });
 }
 
 const notFound = (id: string) => httpError(404, `server ${id} not found`, { code: 'SERVER_NOT_FOUND' });
 
-function serverOf(lists: Lists, id: string): ServerRecord {
-  const server = merged(lists).find(s => s.id === id);
-  if (!server) throw notFound(id);
-  return server;
+function serverIndex(doc: ServersDoc, id: string): number {
+  const i = doc.servers.findIndex(s => s.id === id);
+  if (i < 0) throw notFound(id);
+  return i;
 }
 
 const kindFixed = (message: string) => httpError(409, message, { code: 'SERVER_KIND_FIXED' });
@@ -248,9 +189,9 @@ export function validUrl(raw: unknown): string {
   return url;
 }
 
-function untakenUrl(raw: unknown, { addressed }: Lists, self: string | null): string {
+function untakenUrl(raw: unknown, doc: ServersDoc, self: string | null): string {
   const url = validUrl(raw);
-  const other = addressed.servers.find(s => s.id !== self && s.url === url);
+  const other = doc.servers.find(s => s.id !== self && s.url === url);
   if (other) throw httpError(409, `the server "${other.name}" already has this address`, { code: 'SERVER_URL_TAKEN' });
   return url;
 }
@@ -273,9 +214,9 @@ function resolvedLook(current: ServerRecord | null, { name, letters, color }: Se
   };
 }
 
-function resolvedAddress(lists: Lists, current: AddressedServer | null, { url, login }: ServerInput): ServerAddress {
+function resolvedAddress(doc: ServersDoc, current: AddressedServer | null, { url, login }: ServerInput): ServerAddress {
   return {
-    url: url === undefined && current ? current.url : untakenUrl(url, lists, current?.id ?? null),
+    url: url === undefined && current ? current.url : untakenUrl(url, doc, current?.id ?? null),
     login: login === undefined ? current?.login ?? null : validLogin(login),
   };
 }
@@ -284,53 +225,52 @@ function refuseAddress({ url, login }: ServerInput): void {
   if (url !== undefined || login !== undefined) throw kindFixed('a server that dials in has no address and no login');
 }
 
-function resolved(lists: Lists, id: string | null, input: ServerInput): ServerRecord {
-  const current = id === null ? null : serverOf(lists, id);
+function resolved(doc: ServersDoc, id: string | null, input: ServerInput): ServerRecord {
+  const current = id === null ? null : doc.servers[serverIndex(doc, id)];
   if (current && current.url === null) {
     refuseAddress(input);
     return { ...current, ...resolvedLook(current, input) };
   }
-  return { ...resolvedLook(current, input), ...resolvedAddress(lists, current, input) };
+  return { ...resolvedLook(current, input), ...resolvedAddress(doc, current, input) };
 }
 
 /** What saving `input` over server `id` (null: as a new one with an address) would store; throws what the save would. Writes nothing. */
 export function previewServer(id: string | null, input: ServerInput): ServerRecord {
-  return structuredClone(resolved(readLists(), id, input));
+  return structuredClone(resolved(store.read(), id, input));
 }
 
 /** previewServer for how the server is reached alone: the other fields are neither needed nor checked. */
 export function previewServerAddress(id: string | null, input: Pick<ServerInput, 'url' | 'login'>): ServerAddress | DialInServer {
-  const lists = readLists();
-  const current = id === null ? null : serverOf(lists, id);
-  if (current?.url !== null) return structuredClone(resolvedAddress(lists, current, input));
+  const doc = store.read();
+  const current = id === null ? null : doc.servers[serverIndex(doc, id)];
+  if (current?.url !== null) return structuredClone(resolvedAddress(doc, current, input));
   refuseAddress(input);
   return structuredClone(current);
 }
 
 export function addServer(input: ServerInput): Promise<AddressedServer> {
-  return mutate(lists => {
-    const server: AddressedServer = { ...resolvedLook(null, input), ...resolvedAddress(lists, null, input) };
-    lists.addressed.servers.push(server);
+  return mutate(doc => {
+    const server: AddressedServer = { ...resolvedLook(null, input), ...resolvedAddress(doc, null, input) };
+    doc.servers.push(server);
     return structuredClone(server);
   });
 }
 
 /** Adds a server that dials in. `key` is what it dials in with; only its hash is kept, so this is the one time it can be read. */
 export function addDialInServer(input: ServerInput): Promise<{ server: DialInServer; key: string }> {
-  return mutate(lists => {
+  return mutate(doc => {
     refuseAddress(input);
     const key = mintKey();
     const server: DialInServer = { ...resolvedLook(null, input), url: null, login: null, keyHash: hashKey(key) };
-    lists.dialIn.order = [...merged(lists).map(s => s.id), server.id];
-    lists.dialIn.servers.push(server);
+    doc.servers.push(server);
     return { server: structuredClone(server), key };
   });
 }
 
 /** Gives a server that dials in a new key, as addDialInServer does; the old one is no longer known. */
 export function renewServerKey(id: string): Promise<string> {
-  return mutate(lists => {
-    const server = serverOf(lists, id);
+  return mutate(doc => {
+    const server = doc.servers[serverIndex(doc, id)];
     if (server.url !== null) throw kindFixed('a server with an address has no key');
     const key = mintKey();
     server.keyHash = hashKey(key);
@@ -342,36 +282,30 @@ export function renewServerKey(id: string): Promise<string> {
 export function serverByKey(key: unknown): DialInServer | null {
   if (!isLinkKey(key)) return null;
   const keyHash = hashKey(key);
-  return structuredClone(dialInDoc.read().servers.find(s => s.keyHash === keyHash) ?? null);
+  const server = store.read().servers.find(s => s.url === null && s.keyHash === keyHash);
+  return structuredClone((server as DialInServer | undefined) ?? null);
 }
 
 /** Changes the given fields; an omitted one keeps its value, and `login: null` removes the login. */
 export function updateServer(id: string, input: ServerInput): Promise<ServerRecord> {
-  return mutate(lists => {
-    const server = resolved(lists, id, input);
-    // The draft's own record, so the change lands in the file of its kind.
-    Object.assign(serverOf(lists, id), server);
+  return mutate(doc => {
+    const server = resolved(doc, id, input);
+    doc.servers[serverIndex(doc, id)] = server;
     return structuredClone(server);
   });
 }
 
 export function removeServer(id: string): Promise<void> {
-  return mutate(lists => {
-    serverOf(lists, id);
-    lists.addressed.servers = lists.addressed.servers.filter(s => s.id !== id);
-    lists.dialIn.servers = lists.dialIn.servers.filter(s => s.id !== id);
-  });
+  return mutate(doc => { doc.servers.splice(serverIndex(doc, id), 1); });
 }
 
 /** Puts the servers in the order of `ids`, which must be a permutation of the current ids. */
 export function reorderServers(ids: unknown): Promise<void> {
-  return mutate(lists => {
-    const current = new Set(merged(lists).map(s => s.id));
+  return mutate(doc => {
+    const current = new Map(doc.servers.map(s => [s.id, s]));
     if (!Array.isArray(ids) || ids.length !== current.size || new Set(ids).size !== ids.length || !ids.every(id => current.has(id))) {
       throw httpError(400, 'ids must list every server id exactly once', { code: 'SERVER_ORDER_MISMATCH' });
     }
-    const order = ids as string[];
-    lists.dialIn.order = order;
-    lists.addressed.servers.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    doc.servers = (ids as string[]).map(id => current.get(id)!);
   });
 }
