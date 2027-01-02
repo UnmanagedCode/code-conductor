@@ -45,7 +45,7 @@ function rig({ drift = null, installFails = false, stageFails = false, clis = RE
   const exits = [];
   const run = (action, ctx, flags = { buildWeb: true, syncDeps: true }, extra = {}) => runRestart({
     action, flags, prep, recorder,
-    ctx: { server, wss, log: QUIET, graceMs: 2000, ...ctx },
+    ctx: { server, wss, stopServers: () => { order.push('stopServers'); }, log: QUIET, graceMs: 2000, ...ctx },
     onChunk: (phase, text) => chunks.push([phase, text]),
     onCommit: () => order.push('commit'),
     spawnAndExit: () => order.push('spawn'),
@@ -93,7 +93,7 @@ function resumeInstances(order, specs, { idleCallers = [], withRuns = [] } = {})
   };
 }
 
-const NETWORK_DOWN = ['ws.terminate', 'wss.close', 'server.close'];
+const NETWORK_DOWN = ['stopServers', 'ws.terminate', 'wss.close', 'server.close'];
 
 test('restart', async (t) => {
   t.beforeEach(() => clearResumeManifest());

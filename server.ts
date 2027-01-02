@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -51,6 +52,9 @@ import { setMergeHookVarsProvider } from './src/worktrees.ts';
 import { hostSecurityHeaders } from './src/securityHeaders.ts';
 import { createServerMonitor } from './src/servers/monitor.ts';
 import { buildServerProxy } from './src/servers/proxy.ts';
+import { createServerLinks } from './src/servers/links.ts';
+import { LINK_PATH } from './src/servers/linkSession.ts';
+import { createServerUplink } from './src/servers/uplink.ts';
 import { onServersChanged } from './src/servers/store.ts';
 import type { ServerTiming } from './src/servers/timing.ts';
 import { createUpgradeOriginGuard } from './src/upgradeOrigin.ts';
@@ -77,6 +81,7 @@ const PLUGIN_BRIDGE = path.join(WEB_ROOT, 'src', 'features', 'views', 'pluginBri
 interface ServerCtx {
   server?: http.Server | null;
   wss?: WebSocketServer | null;
+  stopServers?: () => void;
 }
 
 // `uiMode`: what GET /api/health advertises (shared/uiMode.ts); `interact`
@@ -169,8 +174,14 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
     onChange: () => broadcast({ t: 'resume_notices' }),
   }) : null;
   // The user's other ccs: their status (/api/servers) and whether this cc, the portal, forwards to them (/servers/<id>/).
-  const serverMonitor = createServerMonitor({ timing: serverTiming });
+  // Some dial in, and are reached over their link (/api/servers/link).
+  const serverLinks = createServerLinks();
+  const serverMonitor = createServerMonitor({ timing: serverTiming, links: serverLinks });
   serverMonitor.onStatus(() => broadcast({ t: 'servers' }));
+  // The other way round: the cc this one dials, so that one can show it.
+  const serverUplink = createServerUplink({ timing: serverTiming, own: () => server.address() as AddressInfo });
+  serverUplink.onStatus(() => broadcast({ t: 'servers' }));
+  const stopServers = () => { serverLinks.stop(); serverUplink.stop(); };
   // ONE gate, shared by the MCP and REST routers: it holds the folded playbook
   // projection and records the manager's session stream into the event log, so
   // a second instance would double-append those and read a projection the
@@ -192,7 +203,7 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   app.use('/api', buildRoutes({
     instances, serverCtx, relaunch, recorder: runningRecorder, pending: pendingContinue, pluginHost, pluginLibrary, playbookGate, capabilities: platform.capabilities,
     claudeLogin, claudeAuthStatus: claudeAuthStatus.get, restartStatus, uiMode, focus,
-    canBeServer: () => servedPageCanBeServer(webDistDir), serverMonitor,
+    canBeServer: () => servedPageCanBeServer(webDistDir), serverMonitor, serverUplink,
   }));
   app.use('/mcp', buildMcpRouter({ instances, pluginHost, playbookGate, capabilities: platform.capabilities, codeModeTiming }));
   const pluginProxy = buildPluginProxy({ pluginHost, basePath: base });
@@ -228,6 +239,8 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
     catch { socket.destroy(); return; }
     if (pathname === '/ws') {
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    } else if (pathname === LINK_PATH) {
+      serverLinks.handleUpgrade(req, socket, head);
     } else if (pathname === '/api/terminal') {
       terminalEndpoint.handleUpgrade(req, socket, head);
     } else if (pathname !== null && pathname.startsWith('/plugins/')) {
@@ -242,17 +255,21 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   if (instances) initCostTracking(instances);
   serverCtx.server = server;
   serverCtx.wss = wss;
+  serverCtx.stopServers = stopServers;
   server.on('close', () => claudeLogin.dispose());
   server.on('close', () => runningRecorder?.stop());
   server.on('listening', () => {
     const unsubscribe = onServersChanged(() => broadcast({ t: 'servers' }));
     server.on('close', unsubscribe);
     // A headless-family server shows one session and forwards nothing.
-    if (focus === null) serverMonitor.start();
+    if (focus !== null) return;
+    serverLinks.start();
+    serverMonitor.start();
+    serverUplink.start();
   });
-  server.on('close', () => serverMonitor.stop());
+  server.on('close', () => { stopServers(); serverMonitor.stop(); });
 
-  return { app, server, instances, wss, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor };
+  return { app, server, instances, wss, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, serverLinks, serverUplink, stopServers };
 }
 
 // `listen` with retry-on-EADDRINUSE — the self-respawn restart path

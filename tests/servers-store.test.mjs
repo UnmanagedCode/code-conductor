@@ -1,6 +1,6 @@
 // The servers store (src/servers/store.ts): `<store>/servers.json`, its field
-// rules and refusals, what counts as the same address, this cc's own name, and
-// the change signal.
+// rules and refusals, what counts as the same address, the servers that dial in
+// and their keys, this cc's own name, and the change signal.
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { freshProjectsRoot, rmrf } from './helpers.mjs';
 import {
   listServers, addServer, updateServer, removeServer, reorderServers, previewServerAddress,
-  ccName, setCcName, onServersChanged, _resetServersCacheForTest,
+  addDialInServer, renewServerKey, serverByKey, previewServer, ccName, setCcName, onServersChanged, _resetServersCacheForTest,
 } from '../src/servers/store.ts';
 import { orchStoreRoot } from '../src/projects.ts';
 import { isServerId } from '../shared/servers.ts';
@@ -193,4 +193,84 @@ test('a file that is not a servers document is moved aside, never deleted', asyn
   assert.deepEqual(reload(), []);
   const aside = (await fs.readdir(orchStoreRoot())).filter(n => n.startsWith('servers.json.corrupt-'));
   assert.equal(aside.length, 1);
+});
+
+const dialIn = (over = {}) => ({ name: 'Laptop', letters: 'LA', color: 'blue', ...over });
+
+test('both kinds of server share one order through add, remove, reorder and reload', async () => {
+  const a = await addServer(input());
+  const { server: b } = await addDialInServer(dialIn());
+  const c = await addServer(input({ url: 'http://c' }));
+  const { server: d } = await addDialInServer(dialIn({ name: 'Phone' }));
+  const ids = () => listServers().map(s => s.id);
+  assert.deepEqual(ids(), [a.id, b.id, c.id, d.id], 'each added last');
+  assert.deepEqual(reload(), [a, b, c, d]);
+  await reorderServers([d.id, c.id, b.id, a.id]);
+  assert.deepEqual(reload().map(s => s.id), [d.id, c.id, b.id, a.id]);
+  await removeServer(c.id);
+  await removeServer(d.id);
+  assert.deepEqual(reload().map(s => s.id), [b.id, a.id]);
+  await assert.rejects(reorderServers([a.id]), refusal(400, 'SERVER_ORDER_MISMATCH'), 'an order needs both kinds');
+});
+
+test('a list of servers with an address and an own name loads as it is, and a server that dials in goes after them', async () => {
+  const servers = [
+    { id: 's_ab12cd34', name: 'Studio', letters: 'ST', color: 'teal', url: 'http://studio:8787', login: { user: 'me', password: 'pw' } },
+    { id: 's_0123abcd', name: 'Attic', letters: 'A', color: 'blue', url: 'https://attic/cc', login: null },
+  ];
+  const text = JSON.stringify({ version: 1, name: 'Desk', servers }, null, 2) + '\n';
+  await fs.mkdir(orchStoreRoot(), { recursive: true });
+  await fs.writeFile(file(), text);
+  assert.deepEqual([reload(), ccName()], [servers, 'Desk']);
+  assert.equal(await fs.readFile(file(), 'utf8'), text);
+  const { server } = await addDialInServer(dialIn());
+  assert.deepEqual([reload(), ccName()], [[...servers, server], 'Desk']);
+});
+
+test('a server that dials in takes the common changes, and keeps its key through them', async () => {
+  const { server, key } = await addDialInServer(dialIn());
+  assert.deepEqual([server.url, server.login], [null, null]);
+  await updateServer(server.id, { name: ' My  laptop ', letters: 'ML', color: 'teal' });
+  const [s] = reload();
+  assert.deepEqual([s.name, s.letters, s.color, s.url], ['My laptop', 'ML', 'teal', null]);
+  assert.equal(serverByKey(key).id, server.id);
+  for (const bad of [{ name: '' }, { letters: 'ABC' }, { color: 'mauve' }]) await assert.rejects(addDialInServer(dialIn(bad)), (e) => e.statusCode === 400);
+});
+
+test('a key is known by its hash alone, is replaced by a new one, and goes with its server', async () => {
+  const one = await addDialInServer(dialIn());
+  const two = await addDialInServer(dialIn());
+  assert.notEqual(one.key, two.key);
+  assert.doesNotMatch(await fs.readFile(file(), 'utf8'), new RegExp(`${one.key}|${two.key}`));
+  reload();
+  assert.equal(serverByKey(one.key).id, one.server.id);
+  assert.equal(serverByKey(two.key).id, two.server.id);
+  const renewed = await renewServerKey(one.server.id);
+  assert.equal(serverByKey(one.key), null, 'the old key');
+  assert.equal(serverByKey(renewed).id, one.server.id);
+  await removeServer(one.server.id);
+  assert.equal(serverByKey(renewed), null);
+  for (const bad of [undefined, null, '', 'cck_', one.server.keyHash, two.key.slice(0, -1)]) assert.equal(serverByKey(bad), null);
+});
+
+test("each kind refuses the other's fields, by change, preview and add", async () => {
+  const a = await addServer(input());
+  const { server: d } = await addDialInServer(dialIn());
+  const fixed = refusal(409, 'SERVER_KIND_FIXED');
+  for (const field of [{ url: 'http://x' }, { login: null }, { login: { user: 'u', password: 'p' } }]) {
+    await assert.rejects(updateServer(d.id, field), fixed, JSON.stringify(field));
+    assert.throws(() => previewServer(d.id, field), fixed);
+    assert.throws(() => previewServerAddress(d.id, field), fixed);
+    await assert.rejects(addDialInServer(dialIn(field)), fixed);
+  }
+  await assert.rejects(renewServerKey(a.id), fixed);
+  await assert.rejects(renewServerKey('s_00000000'), refusal(404, 'SERVER_NOT_FOUND'));
+  assert.deepEqual(reload(), [a, d]);
+});
+
+test('changes asked for at the same moment all land, for both kinds of server', async () => {
+  const [a, { server: b }] = await Promise.all([addServer(input()), addDialInServer(dialIn())]);
+  assert.deepEqual(reload(), [a, b]);
+  const [c] = await Promise.all([addServer(input({ url: 'http://c' })), updateServer(b.id, { name: 'Renamed' }), removeServer(a.id)]);
+  assert.deepEqual(reload(), [{ ...b, name: 'Renamed' }, c]);
 });

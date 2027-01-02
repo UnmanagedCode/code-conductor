@@ -49,6 +49,21 @@ describe('per state: the message names the server and the cause, and offers what
     expect(buttons()).toEqual(actions);
   });
 
+  it.each<[PaneState, string, RegExp | null, string[]]>([
+    ['checking', 'Connecting to Lab…', null, []],
+    ['unreachable', 'Lab is offline', /Lab is not connected to Workbench\. It opens by itself once it connects\..*on Lab itself.*Settings → Servers/, ['Retry']],
+    ['login_refused', 'Lab asks for a login', /Lab wants a user name/, []],
+    ['not_cc', 'Lab is not a cc', /Something answers at Lab/, ['Retry']],
+    ['outdated', 'Lab is too old to show here', /Update Lab/, ['Retry']],
+    ['self', `Lab leads back to ${OWN}`, /Remove this server/, []],
+  ])('%s, for a server without an address: it names the server, and offers no Edit', (state, title, text, actions) => {
+    render(<ServerPane server={lab({ url: null, detail: 'it is not connected' })} state={state} />);
+    expect(screen.getByRole('heading').textContent).toBe(title);
+    if (text) expect(screen.getByRole('main').textContent).toMatch(text);
+    expect(screen.getByRole('main').textContent).not.toMatch(/null|address/);
+    expect(buttons()).toEqual(actions);
+  });
+
   it('read-only: the message without its buttons', () => {
     setUiMode('view');
     render(<ServerPane server={lab()} state="not_cc" />);

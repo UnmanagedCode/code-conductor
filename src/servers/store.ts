@@ -1,15 +1,14 @@
 // The list of other ccs this one (the portal) forwards to, `servers.json` under
 // `orchStoreRoot()`, in display order. A record holds the server's login in
-// plain text: only src/servers/ reads records, and every other surface gets a
-// ServerRow, which has none.
-//
+// plain text, or the hash of the key it dials in with: only src/servers/ and
+// src/routes/servers.ts read records, and every other surface gets a ServerRow,
+// which has neither.
 // src/jsonDocument.ts owns reads, the write queue and what happens to a damaged
 // or unreadable file. A mutation that lands fires every onServersChanged
 // listener once; a refused or no-op one writes and fires nothing.
-//
 // The file also holds this cc's own name, which only the texts about servers use.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { orchStoreRoot } from '../projects.ts';
 import { httpError } from '../httpError.ts';
@@ -24,7 +23,12 @@ const VERSION = 1;
 export interface ServerLogin { user: string; password: string }
 /** Where a server is and how to get in: all an outbound request needs. */
 export interface ServerAddress { url: string; login: ServerLogin | null }
-export interface ServerRecord extends ServerAddress { id: string; name: string; letters: string; color: string }
+interface ServerLook { id: string; name: string; letters: string; color: string }
+/** A server reached at its address. */
+export interface AddressedServer extends ServerLook, ServerAddress {}
+/** A server that dials in (src/servers/links.ts). */
+export interface DialInServer extends ServerLook { url: null; login: null; keyHash: string }
+export type ServerRecord = AddressedServer | DialInServer;
 /** A request body's fields, unvalidated; an absent one is `undefined`. */
 export interface ServerInput { name?: unknown; letters?: unknown; color?: unknown; url?: unknown; login?: unknown }
 
@@ -65,6 +69,32 @@ function normalizeLogin(raw: unknown): ServerLogin | null | undefined {
   return { user, password };
 }
 
+const KEY_RE = /^cck_[A-Za-z0-9_-]{43}$/;
+/** The key a server dials in with: 256 random bits. */
+const mintKey = (): string => `cck_${randomBytes(32).toString('base64url')}`;
+const hashKey = (key: string): string => createHash('sha256').update(key).digest('hex');
+export const isLinkKey = (raw: unknown): raw is string => typeof raw === 'string' && KEY_RE.test(raw);
+
+function parseLook(s: Record<string, unknown>): ServerLook | null {
+  const name = normalizeName(s.name);
+  const letters = normalizeLetters(s.letters);
+  const { id, color } = s;
+  if (!isServerId(id) || name === null || letters === null) return null;
+  return typeof color === 'string' && TOPIC_COLOR_IDS.includes(color) ? { id, name, letters, color } : null;
+}
+
+function parseServer(raw: unknown): ServerRecord | null {
+  const look = isRecord(raw) ? parseLook(raw) : null;
+  if (!look) return null;
+  const { url: rawUrl, login: rawLogin, keyHash } = raw as Record<string, unknown>;
+  if (rawUrl === null) {
+    return typeof keyHash === 'string' && /^[0-9a-f]{64}$/.test(keyHash) ? { ...look, url: null, login: null, keyHash } : null;
+  }
+  const url = normalizeUrl(rawUrl);
+  const login = normalizeLogin(rawLogin);
+  return url === null || login === undefined ? null : { ...look, url, login };
+}
+
 // The document from a parsed file; null when the file is not a servers document.
 function parseDoc(raw: unknown): ServersDoc | null {
   if (!isRecord(raw) || raw.version !== VERSION || !Array.isArray(raw.servers)) return null;
@@ -72,15 +102,9 @@ function parseDoc(raw: unknown): ServersDoc | null {
   if (ownName === null && raw.name !== undefined) return null;
   const servers: ServerRecord[] = [];
   for (const s of raw.servers as unknown[]) {
-    if (!isRecord(s) || !isServerId(s.id)) return null;
-    const name = normalizeName(s.name);
-    const letters = normalizeLetters(s.letters);
-    const url = normalizeUrl(s.url);
-    const login = normalizeLogin(s.login);
-    const { color } = s;
-    if (name === null || letters === null || url === null || login === undefined) return null;
-    if (typeof color !== 'string' || !TOPIC_COLOR_IDS.includes(color)) return null;
-    servers.push({ id: s.id, name, letters, color, url, login });
+    const server = parseServer(s);
+    if (!server) return null;
+    servers.push(server);
   }
   return { name: ownName, servers };
 }
@@ -134,6 +158,8 @@ function serverIndex(doc: ServersDoc, id: string): number {
   return i;
 }
 
+const kindFixed = (message: string) => httpError(409, message, { code: 'SERVER_KIND_FIXED' });
+
 function validName(raw: unknown): string {
   const name = normalizeName(raw);
   if (name === null) throw httpError(400, `name must be 1–${SERVER_NAME_MAX} characters`, { code: 'SERVER_NAME_INVALID' });
@@ -155,17 +181,22 @@ function validColor(raw: unknown): string {
 
 // The refusal never quotes the address: one may hold `user:password@`, and
 // route errors are logged.
-function validUrl(raw: unknown, doc: ServersDoc, self: string | null): string {
+export function validUrl(raw: unknown): string {
   const url = normalizeUrl(raw);
   if (url === null) {
     throw httpError(400, 'server address must be an http:// or https:// URL without a user name, query or fragment', { code: 'SERVER_URL_INVALID' });
   }
+  return url;
+}
+
+function untakenUrl(raw: unknown, doc: ServersDoc, self: string | null): string {
+  const url = validUrl(raw);
   const other = doc.servers.find(s => s.id !== self && s.url === url);
   if (other) throw httpError(409, `the server "${other.name}" already has this address`, { code: 'SERVER_URL_TAKEN' });
   return url;
 }
 
-function validLogin(raw: unknown): ServerLogin | null {
+export function validLogin(raw: unknown): ServerLogin | null {
   const login = normalizeLogin(raw);
   if (login === undefined) {
     throw httpError(400, 'server login must be null or {user, password}, the user name not empty and without ":", neither with control characters', { code: 'SERVER_LOGIN_INVALID' });
@@ -173,51 +204,86 @@ function validLogin(raw: unknown): ServerLogin | null {
   return login;
 }
 
-// The record adding (`id` null) or changing a server would store.
-function resolved(doc: ServersDoc, id: string | null, input: ServerInput): ServerRecord {
-  if (id === null) {
-    return {
-      id: `s_${randomUUID().slice(0, 8)}`,
-      name: validName(input.name),
-      letters: validLetters(input.letters),
-      color: validColor(input.color),
-      ...resolvedAddress(doc, null, input),
-    };
-  }
-  const s = doc.servers[serverIndex(doc, id)];
+// The look adding (`current` null) or changing a server would store.
+function resolvedLook(current: ServerRecord | null, { name, letters, color }: ServerInput): ServerLook {
   return {
-    id,
-    name: input.name === undefined ? s.name : validName(input.name),
-    letters: input.letters === undefined ? s.letters : validLetters(input.letters),
-    color: input.color === undefined ? s.color : validColor(input.color),
-    ...resolvedAddress(doc, s, input),
+    id: current?.id ?? `s_${randomUUID().slice(0, 8)}`,
+    name: name === undefined && current ? current.name : validName(name),
+    letters: letters === undefined && current ? current.letters : validLetters(letters),
+    color: color === undefined && current ? current.color : validColor(color),
   };
 }
 
-function resolvedAddress(doc: ServersDoc, current: ServerRecord | null, { url, login }: ServerInput): ServerAddress {
+function resolvedAddress(doc: ServersDoc, current: AddressedServer | null, { url, login }: ServerInput): ServerAddress {
   return {
-    url: url === undefined && current ? current.url : validUrl(url, doc, current?.id ?? null),
+    url: url === undefined && current ? current.url : untakenUrl(url, doc, current?.id ?? null),
     login: login === undefined ? current?.login ?? null : validLogin(login),
   };
 }
 
-/** What saving `input` over server `id` (null: as a new one) would store; throws what the save would. Writes nothing. */
+function refuseAddress({ url, login }: ServerInput): void {
+  if (url !== undefined || login !== undefined) throw kindFixed('a server that dials in has no address and no login');
+}
+
+function resolved(doc: ServersDoc, id: string | null, input: ServerInput): ServerRecord {
+  const current = id === null ? null : doc.servers[serverIndex(doc, id)];
+  if (current && current.url === null) {
+    refuseAddress(input);
+    return { ...current, ...resolvedLook(current, input) };
+  }
+  return { ...resolvedLook(current, input), ...resolvedAddress(doc, current, input) };
+}
+
+/** What saving `input` over server `id` (null: as a new one with an address) would store; throws what the save would. Writes nothing. */
 export function previewServer(id: string | null, input: ServerInput): ServerRecord {
-  return resolved(store.read(), id, input);
+  return structuredClone(resolved(store.read(), id, input));
 }
 
-/** previewServer for the address alone: the other fields are neither needed nor checked. */
-export function previewServerAddress(id: string | null, input: Pick<ServerInput, 'url' | 'login'>): ServerAddress {
+/** previewServer for how the server is reached alone: the other fields are neither needed nor checked. */
+export function previewServerAddress(id: string | null, input: Pick<ServerInput, 'url' | 'login'>): ServerAddress | DialInServer {
   const doc = store.read();
-  return resolvedAddress(doc, id === null ? null : doc.servers[serverIndex(doc, id)], input);
+  const current = id === null ? null : doc.servers[serverIndex(doc, id)];
+  if (current?.url !== null) return structuredClone(resolvedAddress(doc, current, input));
+  refuseAddress(input);
+  return structuredClone(current);
 }
 
-export function addServer(input: ServerInput): Promise<ServerRecord> {
+export function addServer(input: ServerInput): Promise<AddressedServer> {
   return mutate(doc => {
-    const server = resolved(doc, null, input);
+    const server: AddressedServer = { ...resolvedLook(null, input), ...resolvedAddress(doc, null, input) };
     doc.servers.push(server);
     return structuredClone(server);
   });
+}
+
+/** Adds a server that dials in. `key` is what it dials in with; only its hash is kept, so this is the one time it can be read. */
+export function addDialInServer(input: ServerInput): Promise<{ server: DialInServer; key: string }> {
+  return mutate(doc => {
+    refuseAddress(input);
+    const key = mintKey();
+    const server: DialInServer = { ...resolvedLook(null, input), url: null, login: null, keyHash: hashKey(key) };
+    doc.servers.push(server);
+    return { server: structuredClone(server), key };
+  });
+}
+
+/** Gives a server that dials in a new key, as addDialInServer does; the old one is no longer known. */
+export function renewServerKey(id: string): Promise<string> {
+  return mutate(doc => {
+    const server = doc.servers[serverIndex(doc, id)];
+    if (server.url !== null) throw kindFixed('a server with an address has no key');
+    const key = mintKey();
+    server.keyHash = hashKey(key);
+    return key;
+  });
+}
+
+/** The server that dials in with `key`, if there is one. */
+export function serverByKey(key: unknown): DialInServer | null {
+  if (!isLinkKey(key)) return null;
+  const keyHash = hashKey(key);
+  const server = store.read().servers.find(s => s.url === null && s.keyHash === keyHash);
+  return structuredClone((server as DialInServer | undefined) ?? null);
 }
 
 /** Changes the given fields; an omitted one keeps its value, and `login: null` removes the login. */

@@ -13,6 +13,7 @@ import { SESSION_WIDTH_DEFAULT, SESSION_WIDTH_MIN } from '../src/app/sessionWidt
 const LONG = 'Extremely_Long_Unbreakable_Token_For_Layout_Testing.v2';
 const LONG_SLUG = 'extremely-long-slug-for-layout-test-ab';
 const EPS = 0.5;
+const DIALS_IN = LONG.replace('v2', 'v3').slice(-SERVER_NAME_MAX);
 
 // SIDEBAR_WIDTH_STORAGE_KEY (web/src/features/sidebar/derive.ts) and the
 // clamp's min, default and max (derive.ts); `settle` checks each one lands.
@@ -21,9 +22,9 @@ const SIDEBARS = [220, 288, 560];
 // The session width setting (web/src/app/sessionWidth.ts, which e2e cannot import): Settings is the session column.
 const COLUMN_KEY = 'code-conductor:session-column';
 // Below md the sidebar is a drawer, so these widths take no sidebar.
-const NARROW = [320, 360, 412, 640, 767];
+const NARROW = [320, 360, 375, 412, 640, 767];
 const WIDE = [768, 900, 1024, 1140, 1280, 1440, 1920];
-const PHONE = [320, 360, 412];
+const PHONE = [320, 360, 375, 412];
 // The sections whose overflow was measured before this sweep existed.
 const MEASURED = ['conventions', 'backends', 'account', 'voice', 'about'];
 
@@ -57,6 +58,8 @@ test.beforeAll(async ({ cc }) => {
   await ok('/api/settings/systems', { id: 'prod-box', label: 'Production build box (eu-west)', worktreesDir: `/srv/worktrees/${LONG}` });
   // A server nothing answers at, with a stored login.
   await ok('/api/servers', { name: LONG.slice(0, SERVER_NAME_MAX), letters: 'WW', color: 'teal', url: `http://127.0.0.1:9/${LONG}/${LONG}`, login: { user: 'layout', password: 'layout' } });
+  // One that opens the connection itself, with a name as long as they get.
+  await ok('/api/servers', { name: DIALS_IN, letters: 'WW', color: 'pink', dialsIn: true });
   // This cc's own name, in the field and in the section's texts.
   expect((await api(cc, 'PUT', '/api/servers/name', { name: LONG.slice(0, SERVER_NAME_MAX) })).status).toBe(200);
 });
@@ -71,7 +74,13 @@ const LIBRARY = { entries: [
   { id: 'lib-plain', name: 'Plain entry', description: 'A short description.', repo: 'https://example.test/plain', installed: false },
 ], skipped: [] };
 
+const print = (byte: string) => Array(32).fill(byte).join(':');
+const UPLINK = { url: `https://${LONG.replaceAll('_', '-').toLowerCase()}.example:8443/${LONG}`, hasLogin: true, certificate: print('AA'), status: { state: 'certificate', name: LONG.slice(0, SERVER_NAME_MAX), detail: null, fingerprint: print('BB') } };
+
 async function serveWorstCaseRows(page: Page): Promise<void> {
+  // The state of this cc's own connection with the most to show, and a key as long as they are.
+  await page.route('**/api/servers/uplink', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { uplink: UPLINK } }) : r.abort()));
+  await page.route('**/api/servers/*/key', (r) => r.fulfill({ json: { key: `cck_${'W'.repeat(43)}` } }));
   await page.route('**/api/archived', (r) => r.fulfill({ json: ARCHIVED }));
   await page.route('**/api/plugins/library', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: LIBRARY }) : r.fallback()));
   // cc's own Update too, so About's Version header measures both buttons.
@@ -241,6 +250,29 @@ test.describe('Settings layout', () => {
         };
         await look(id);
         seen.add(id);
+        if (id === 'servers') {
+          // What opens on demand: a new key in its server's row, the other answer in the form, and the form of this cc's own connection.
+          const section = page.locator('[data-section="servers"]');
+          const own = section.getByRole('form', { name: /^Show .* in$/ });
+          await section.getByRole('button', { name: `New key for ${DIALS_IN}` }).click();
+          // Its title holds the name; every confirmation is this one dialog.
+          const cut = await page.getByRole('dialog').evaluate((e) => e.scrollWidth - e.clientWidth);
+          if (cut > 0) violations.push(`the confirmation for ${DIALS_IN} @ ${at(p)}: ${cut}px wider than the dialog`);
+          await page.getByRole('dialog').getByRole('button', { name: 'Make a new key' }).click();
+          await expect(section.getByRole('textbox', { name: `Key for ${DIALS_IN}` })).toBeVisible();
+          await expect(page.getByRole('dialog')).toHaveCount(0);
+          const answers = section.getByRole('radiogroup', { name: 'Who opens the connection?' }).getByRole('radio');
+          await answers.last().click();
+          await settle(page, inFlight);
+          await look('servers (key, added with a key)');
+          await answers.first().click();
+          await section.getByRole('button', { name: 'Edit', exact: true }).click();
+          await own.getByRole('radio', { name: 'Replace it' }).click();
+          await settle(page, inFlight);
+          await look('servers (own connection, edited)');
+          await own.getByRole('button', { name: 'Cancel' }).click();
+          await section.getByRole('button', { name: 'Done' }).click();
+        }
         if (id === 'plugins') {
           // The worst-case plugin's details, beside the list or in its place.
           const details = page.getByRole('article', { name: LONG, exact: true });

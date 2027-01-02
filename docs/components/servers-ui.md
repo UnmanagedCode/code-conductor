@@ -47,6 +47,9 @@ The rest of the client does not know this feature. `web/src/serversGuard.test.ts
 | `web/src/features/servers/bar.ts` | the bar's model (`ServerBarModel`), for the column and for the phone menu. It carries everything the bar draws, the portal's `canManage` included: a server page draws it, so `ServerBar` never asks the page it is in. `usePortalName()` is the portal's name on any page: a server page uses the one it was sent, and the address without one |
 | `web/src/features/servers/actions.ts` | `selectFromMenu`, `manageServers`, `editServer`, `removeServer` |
 | `web/src/features/servers/serversDraft.ts` | the unsaved form of Settings → Servers, which a server's message can open |
+| `web/src/features/servers/serverKeys.ts` | the keys made in this page and not put away yet, in memory only |
+| `web/src/features/servers/uplink.ts` | `uplinkStore`: the connection this cc opens itself, read only while Settings → Servers shows it (`watchUplink`). `uplinkDraftStore`: its unsaved form, apart from the status, so a hint never touches what is typed. Pass what a write answered to `showUplink`: it keeps that attempt in view for `ATTEMPT_SHOWN_MS`, during which `refreshUplink` does nothing, and then reads how it went. A refusal can be back before the page is painted once |
+| `web/src/features/servers/uplinkTexts.ts` | `uplinkText`: what each state of that connection says and offers |
 | `web/src/features/servers/index.ts` | `startServers`: wiring per page kind, notification clicks |
 | `ServerFrames.tsx`, `ServerPane.tsx`, `ServerBar.tsx`, `ServerTile.tsx`, `MenuBar.tsx` (`ServerColumn`, `MenuBar`), same directory | rendering |
 | `ServerShell.tsx`, same directory | what the rest of the page is told about the bar |
@@ -99,7 +102,9 @@ A switch opens the menu of the cc switched to, without its slide (`openAtOnce`, 
 | `web/src/features/servers/frames.test.tsx`, `serverPage.test.ts` | frame lifetime, readiness, when this cc's own page is hidden, what each side is told, the trust rules |
 | `web/src/features/servers/store.test.tsx` | list answers in order, removal |
 | `ServerBar.test.tsx`, `MenuButton.test.tsx`, `ServerPane.test.tsx`, `index.test.ts`, same directory | the bar, the counts, the messages, the portal's name in them, notification names and clicks |
-| `web/src/features/settings/servers.test.tsx` | the section, the own name and the form |
+| `web/src/features/settings/servers.test.tsx` | the section, the own name, the form, and the key of a server that connects by itself |
+| `web/src/features/settings/serversUplink.test.tsx` | **Show … in**: what its form sends and keeps, certificates, trying again, removal |
+| `web/src/features/servers/uplinkTexts.test.ts` | each state's remedy, and that no internal word reaches the user |
 | `web/src/appFocus.test.tsx` | the phone menu of a server that holds one session |
 | `web/e2e/server-bar.spec.ts` | switching, Back, reload and kept pages in a real browser; a focus learned after boot, in a server and in the portal; a full-length name in the tooltip |
 | `tests/servers-proxy.test.mjs` | the refusal page and when it loads itself again |

@@ -8,10 +8,11 @@ import { toast } from '@/ui/feedback';
 
 /** What saving does with a stored login. */
 export type LoginChoice = 'keep' | 'replace' | 'remove';
-/** `color` null: the first unused one. */
-export type ServerForm = { name: string; letters: string; url: string; color: string | null; loginChoice: LoginChoice; user: string; password: string };
+export type LoginForm = { loginChoice: LoginChoice; user: string; password: string };
+/** `opener`: who opens the connection, this cc or the server. `color` null: the first unused one. */
+export type ServerForm = LoginForm & { name: string; letters: string; opener: 'own' | 'server'; url: string; color: string | null };
 export type ServersDraft = {
-  editing: Pick<ServerRow, 'id' | 'name' | 'hasLogin'> | null;
+  editing: Pick<ServerRow, 'id' | 'name' | 'hasLogin' | 'url'> | null;
   form: ServerForm;
   /** What the last test found, while the form is still the one tested. */
   finding: TestResult | null;
@@ -21,7 +22,7 @@ export type ServersDraft = {
 
 /** A new `form` object each time: a running test or save knows its form by it, since that form takes no edits meanwhile. */
 const empty = (): ServersDraft => ({
-  editing: null, form: { name: '', letters: '', url: '', color: null, loginChoice: 'keep', user: '', password: '' }, finding: null, status: null, busy: false,
+  editing: null, form: { name: '', letters: '', opener: 'own', url: '', color: null, loginChoice: 'keep', user: '', password: '' }, finding: null, status: null, busy: false,
 });
 
 export const serversDraftStore = createStore<ServersDraft>(empty());
@@ -32,7 +33,7 @@ export const closeServerForm = (): void => { serversDraftStore.set(empty()); };
 export function openServerForm({ id, name, letters, url, color, hasLogin }: ServerRow): void {
   if (serversDraftStore.get().busy) { toast.info('A test or save is still running', 'Try again when it has its result.'); return; }
   const { form, ...rest } = empty();
-  serversDraftStore.set({ ...rest, editing: { id, name, hasLogin }, form: { ...form, name, letters, url, color } });
+  serversDraftStore.set({ ...rest, editing: { id, name, hasLogin, url }, form: { ...form, name, letters, opener: url === null ? 'server' : 'own', url: url ?? '', color } });
 }
 
 /** A change makes the last test's finding and any refusal out of date. While a test or save runs, the form takes none. */

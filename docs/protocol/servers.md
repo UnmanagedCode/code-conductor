@@ -1,22 +1,25 @@
 # Protocol: servers (forwarding to other ccs)
 
-One cc (the **portal**) keeps a list of the user's other ccs ("servers") and forwards each under `/servers/<id>/`, so a browser that reaches only the portal can use them all. Modules: [components/servers.md](../components/servers.md). The UI that shows them: [features/servers.md](../features/servers.md), [components/servers-ui.md](../components/servers-ui.md).
+One cc (the **portal**) keeps a list of the user's other ccs ("servers") and forwards each under `/servers/<id>/`, so a browser that reaches only the portal can use them all. It reaches a server at an address, or over a connection that server opened itself ([servers-link.md](servers-link.md)). Modules: [components/servers.md](../components/servers.md). The UI that shows them: [features/servers.md](../features/servers.md), [components/servers-ui.md](../components/servers-ui.md).
 
-The other cc needs no setup: its client derives its base from the page's directory (`shared/appUrl.ts`), and the portal names the mount in one request header. It must be new enough to say `canBeServer: true` ([States](#states)).
+A cc reached at an address needs no setup: its client derives its base from the page's directory (`shared/appUrl.ts`), and the portal names the mount in one request header. It must be new enough to say `canBeServer: true` ([States](#states)).
 
 ## REST: `/api/servers`
 
-`ServerRow` (`shared/wireRows.ts`) = `{id, name, letters, color, url, hasLogin, status: {state, waiting, detail}}`. No answer, frame or log line holds a stored login's user name or password.
+`ServerRow` (`shared/wireRows.ts`) = `{id, name, letters, color, url, hasLogin, status: {state, waiting, detail}}`. `url` is `null` and `hasLogin` false for a server that dials in. No answer, frame or log line holds a stored login's user name or password, and none but the two below holds a key.
 
 | Route | Body | Answer | Refusals |
 |---|---|---|---|
 | `GET /api/servers` | — | `{name, servers: ServerRow[]}`: this cc's own name, and the list in display order | — |
 | `PUT /api/servers/name` | `{name}` | `{name}`, the one now in effect | `SERVER_NAME_INVALID` |
 | `POST /api/servers` | `{name, letters, color, url, login?}` | **201** `{server}` (appended last) | the field codes, `SERVER_URL_TAKEN`, `SERVER_IS_SELF` |
-| `PATCH /api/servers/:id` | any of the same; an omitted field keeps its value, `login: null` removes the login, `{user, password}` replaces it | `{server}` | as POST, `SERVER_NOT_FOUND` |
+| `POST /api/servers` | `{name, letters, color, dialsIn: true}` | **201** `{server, key}`: a server that dials in, and the key it does so with. Only this answer and the next show it | the field codes, `SERVER_KIND_FIXED` |
+| `POST /api/servers/:id/key` | — | `{key}`, a new one; the old one stops at once and its link is cut | `SERVER_NOT_FOUND`, `SERVER_KIND_FIXED` |
+| `PATCH /api/servers/:id` | any of the same; an omitted field keeps its value, `login: null` removes the login, `{user, password}` replaces it | `{server}` | as POST, `SERVER_NOT_FOUND`, `SERVER_KIND_FIXED` |
 | `PUT /api/servers/order` | `{ids}` | `{servers}` | **400** `SERVER_ORDER_MISMATCH` (not every current id exactly once) |
 | `DELETE /api/servers/:id` | — | `{ok: true}` | `SERVER_NOT_FOUND` |
 | `POST /api/servers/test` | `{url?, login?, id?}`; with `id`, an omitted field is the stored one | **200** `{result: {state, detail}}`; nothing is saved | the codes saving that address would answer, and `SERVER_IS_SELF` for any address of the portal's |
+| `/api/servers/uplink` | | the portal this cc dials itself | [servers-link.md](servers-link.md#rest-apiserversuplink) |
 
 | Field | Rule | Code (400) |
 |---|---|---|
@@ -29,6 +32,7 @@ The other cc needs no setup: its client derives its base from the page's directo
 - **409** `SERVER_URL_TAKEN`: another entry has the same address. Host case, a default port and trailing slashes do not make a different one; another port does, and so does another name for the same computer.
 - **409** `SERVER_IS_SELF`: POST, and PATCH with a changed `url`, check the address first; a health answer with the portal's own `BOOT_ID` (`src/bootId.ts`) is the portal, by whatever name or front it was reached.
 - An address that does not answer is saved. If it turns out to be the portal's own, it shows as `self`.
+- **409** `SERVER_KIND_FIXED`: an address or a login for a server that dials in, or a key for one that does not. A server never changes from one kind to the other.
 - **404** `SERVER_NOT_FOUND`.
 
 ### This cc's own name
@@ -42,7 +46,7 @@ Every cc has one. The portal shows it on the house icon, in its notifications an
 
 ### The hint
 
-`{t:'servers'}` ([websocket.md](websocket.md)) goes to every client after each write that changed the list or this cc's own name and after each change of a server's `state`, `waiting` or `detail`.
+`{t:'servers'}` ([websocket.md](websocket.md)) goes to every client after each write that changed the list or this cc's own name and after each change of a server's `state`, `waiting` or `detail`. The uplink sends it too ([servers-link.md](servers-link.md#rest-apiserversuplink)).
 
 ## States
 
@@ -52,13 +56,14 @@ The portal checks each server with `GET /api/health`. The first matching row win
 |---|---|---|
 | `checking` | no result yet: just added, address or login edited, the portal just started | the request waits for the first result |
 | `login_refused` | 401 or 403 | no |
-| `unreachable` | DNS, connect or TLS error (a self-signed certificate included), a timeout, or 502/503/504 | no |
+| `unreachable` | DNS, connect or TLS error (a self-signed certificate included), a timeout, or 502/503/504. A server that dials in: also while it has no link, with the detail `it is not connected` | no |
 | `not_cc` | any other answer that is not a cc's (200 JSON with `app: 'code-conductor'` and a string `bootId`) | no |
 | `self` | a cc with the portal's own `bootId` | no |
 | `outdated` | a cc whose `canBeServer` is not exactly `true` ([rest.md](rest.md)) | no |
 | `ok` | a cc whose `canBeServer` is `true` | yes |
 
 - An older cc shown under the portal's address would overwrite the portal's own settings in the browser, so `outdated` is never forwarded. One that is `ok` keeps its browser state and notifications apart from the portal's ([browser-state.md](../components/browser-state.md)). It turns `ok` by itself once it says so.
+- A server that dials in is checked over its link, from the moment that opens. Without one it is `unreachable` at once, also right after the portal started, and nothing is checked.
 - `detail` is a short cause for a state other than `ok`, such as `HTTP 404`.
 - `waiting` is read from the server's `GET /api/instances` when it is `ok`: the number its own sidebar header shows as waiting on the user (`waitingCount`, `shared/needsYou.ts`). A failed or malformed read leaves it `null` and does not change the state.
 
@@ -109,7 +114,7 @@ The portal checks each server with `GET /api/health`. The first matching row win
 | `unreachable`, the connection fails, or the answer cannot be passed on: not valid HTTP, a status below 200, a 101 to a plain request, or a head Node refuses to write (`relayResponse`, `src/httpRelay.ts`) | **503** `SERVER_UNREACHABLE`; the request to the server is destroyed |
 | `outdated` / `not_cc` / `login_refused` / `self` | **502** `SERVER_OUTDATED` / `SERVER_NOT_CC` / `SERVER_LOGIN_REFUSED` / `SERVER_IS_SELF` |
 | the same for an upgrade | a raw 404, or 503 for every state |
-| the server goes down or hangs, its address or login is edited, it is removed | every open request and socket to it is cut: 503 if nothing was sent yet, else the connection is dropped |
+| the server goes down or hangs, its address or login is edited, its link ends, it is removed | every open request and socket to it is cut: 503 if nothing was sent yet, else the connection is dropped |
 | the server drops mid-response | the browser's response is destroyed, never ended as if complete |
 | the browser leaves | the request to the server is destroyed |
 
@@ -121,6 +126,7 @@ The portal checks each server with `GET /api/health`. The first matching row win
 - Over plain HTTP/1.1 a browser opens about six connections per origin, and all servers share the portal's. A hanging server can hold them until it is cut ([above](#when-a-result-takes-effect)). HTTP/2 has no such limit.
 - Every server's pages run on the portal's origin: one compromised server, or whatever later answers at its address, can drive the portal and every other server.
 - The portal has no login and supplies the stored ones: whoever reaches the portal can use every server on the list.
-- Logins are stored in plain text in `<store>/servers.json`. Only HTTP Basic is supported; a front with a login form or single sign-on reads as `not_cc`.
+- Logins are stored in plain text in `<store>/servers.json`, and of a key only its hash. Only HTTP Basic is supported; a front with a login form or single sign-on reads as `not_cc`.
+- A cc version that knows no servers that dial in sets a `servers.json` that lists one aside whole, this cc's own name included: it starts with an empty list and the default name, and the file stays beside it as `servers.json.corrupt-<ms>`.
 
 **Pins:** `tests/servers-default-name.test.mjs`, `tests/servers-store.test.mjs`, `tests/servers-routes.test.mjs`, `tests/servers-probe.test.mjs`, `tests/servers-monitor.test.mjs`, `tests/servers-proxy.test.mjs`, `tests/servers-ws.test.mjs`, `tests/servers-real-cc.test.mjs`, `web/e2e/servers.spec.ts`.

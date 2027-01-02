@@ -48,7 +48,7 @@ export async function makeTmpHome() {
 // `home` boots on an existing tmp home (one makeTmpHome made) instead of a fresh
 // one, and `keepHome` (here or as `close({keepHome})`) leaves the home on disk
 // at close — so two boots in a row can share one store, as a restart does.
-export async function bootServer({ scenarioPath, useRealClaude = false, realProcess = false, claudeLauncher: claudeLauncherOverride, platform, webDistDir, eventLogLease, relaunch, codeModeTiming, serverTiming, home, keepHome = false, basePath, uiMode, focus, launchless } = {}) {
+export async function bootServer({ scenarioPath, useRealClaude = false, realProcess = false, claudeLauncher: claudeLauncherOverride, platform, webDistDir, eventLogLease, relaunch, codeModeTiming, serverTiming, home, keepHome = false, basePath, uiMode, focus, launchless, host = '127.0.0.1' } = {}) {
   // Reset the projects git-facts cache so stale entries from a previous test
   // can't bleed into this one. TTL=0 gives pure-coalescing semantics:
   // concurrent requests coalesce but sequential requests always recompute,
@@ -88,10 +88,10 @@ export async function bootServer({ scenarioPath, useRealClaude = false, realProc
   // subprocess is spawned, but swaps the launcher itself).
   if (claudeLauncherOverride) claudeLauncher = claudeLauncherOverride;
 
-  const { server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor } = createServer({ claudeLauncher, platform, webDistDir, eventLogLease, relaunch, codeModeTiming, serverTiming, basePath, uiMode, focus, launchless });
+  const { server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, serverLinks, serverUplink, stopServers } = createServer({ claudeLauncher, platform, webDistDir, eventLogLease, relaunch, codeModeTiming, serverTiming, basePath, uiMode, focus, launchless });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
+    server.listen(0, host, resolve);
   });
   const { port } = server.address();
   // Mirror server.ts's start() flow — instances need the bound port to
@@ -104,8 +104,8 @@ export async function bootServer({ scenarioPath, useRealClaude = false, realProc
   // `_relaunchGraceMs` on its instance).
   if (instances && !useRealClaude) instances.relaunchGraceMs = 50;
   if (pluginHost) pluginHost.setServerPort(port);
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+  const baseUrl = `http://${host}:${port}`;
+  const wsUrl = `ws://${host}:${port}/ws`;
 
   async function close({ keepHome: keep = keepHome } = {}) {
     if (instances && typeof instances.shutdown === 'function') await instances.shutdown();
@@ -116,6 +116,8 @@ export async function bootServer({ scenarioPath, useRealClaude = false, realProc
     // instead of failing, which is strictly worse: it stalls the run and reads as
     // "no verdict" rather than "caught". Drop the sockets first so teardown is
     // unconditional and no future test can reintroduce that class.
+    // An open link is an upgraded socket, which closeAllConnections leaves alone.
+    stopServers();
     server.closeAllConnections?.();
     await new Promise(r => server.close(r));
     // Every store write resolves its file from PROJECTS_ROOT when it RUNS, so a
@@ -137,7 +139,7 @@ export async function bootServer({ scenarioPath, useRealClaude = false, realProc
     if (!keep) await rmrf(tmpHome);
   }
 
-  return { baseUrl, wsUrl, server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, tmpHome, projectsRoot, claudeProjectsRoot, close };
+  return { baseUrl, wsUrl, server, wss, instances, pluginHost, pluginLibrary, runningRecorder, pendingContinue, serverMonitor, serverLinks, serverUplink, tmpHome, projectsRoot, claudeProjectsRoot, close };
 }
 
 // MCP returns no longer carry the instanceId — resolve a live instance from

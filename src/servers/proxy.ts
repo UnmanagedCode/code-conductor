@@ -8,7 +8,6 @@
 // after the portal's own Origin check, and sees the full path.
 
 import http from 'node:http';
-import type net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { FORWARDED_BASE_HEADER, requestBase } from '../basePath.ts';
 import { isFinalStatus, joinSockets, relayResponse } from '../httpRelay.ts';
@@ -18,7 +17,7 @@ import { isServerId, serverPath } from '../../shared/servers.ts';
 import type { Admission, ServerMonitor } from './monitor.ts';
 import { addressPath, serverErrorDetail } from './outbound.ts';
 import { ccName, listServers } from './store.ts';
-import { SERVER_KEEPALIVE_MS, SERVER_PAGE_REFRESH_S } from './timing.ts';
+import { SERVER_PAGE_REFRESH_S } from './timing.ts';
 
 // One server as this request sees it.
 interface Mount {
@@ -230,13 +229,12 @@ export function buildServerProxy({ monitor, basePath = '' }: { monitor: ServerMo
       fail(503);
     };
     up.on('error', noAnswer);
-    up.on('upgrade', (upRes, upSocket: net.Socket, upHead: Buffer) => {
+    up.on('upgrade', (upRes, upSocket: Duplex, upHead: Buffer) => {
       answered = true;
       if (socket.destroyed) { upSocket.destroy(); return; }
       socket.write(rawHead(101, { ...outwardHeaders(upRes.headers, mount), connection: 'Upgrade', upgrade: upRes.headers.upgrade }), 'latin1');
       if (upHead.length) socket.write(upHead);
       if (head.length) upSocket.write(head);
-      upSocket.setKeepAlive(true, SERVER_KEEPALIVE_MS);
       joinSockets(upSocket, socket);
     });
     // Anything but a 101 is the server's refusal, relayed as it is.
