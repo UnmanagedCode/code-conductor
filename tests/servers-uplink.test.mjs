@@ -305,22 +305,44 @@ test('saving an uplink that is refused tries at once, also when nothing changed'
   await inState('connected');
 });
 
-test('saving an unchanged uplink during an attempt dials at once and drops that attempt; what was found before stays shown', async () => {
-  portal.upgrade = json(403, { code: 'LINK_KEY_REFUSED' });
+test('saving an unchanged uplink during an attempt dials at once and drops that attempt; it shows as connecting, with the name kept', async () => {
   await setUplink({ url: portal.url, key: KEY });
-  begin();
+  begin({ ...ONCE, retryMs: 10 });
+  await inState('connected');
+  portal.upgrade = json(403, { code: 'LINK_KEY_REFUSED' });
+  portal.links[0].ws.terminate();
   await inState('key_refused');
   portal.upgrade = 'hang';
   uplink.sync();
-  await waitFor(() => portal.upgrades().length === 2);
+  await waitFor(() => portal.upgrades().length === 3);
   uplink.sync();
-  await waitFor(() => portal.upgrades().length === 3, { label: 'dialled while the other attempt hangs' });
+  await waitFor(() => portal.upgrades().length === 4, { label: 'dialled while the other attempt hangs' });
   await waitFor(() => portal.connections() === 1, { label: 'the attempt before it is dropped' });
-  assert.equal(status().state, 'key_refused');
+  assert.deepEqual(status(), { state: 'connecting', name: 'Workstation', detail: null, fingerprint: null });
   portal.upgrade = 'accept';
   uplink.sync();
   await inState('connected');
-  assert.deepEqual(logs.map(l => l.split(' ')[2]), ['key_refused', 'connected']);
+  assert.deepEqual(logs.map(l => l.split(' ')[2]), ['connected', 'unreachable', 'key_refused', 'connected']);
+});
+
+test('a save that is refused again tells its listeners of the attempt and then of the same refusal; an automatic retry that fails the same way tells them nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  portal.upgrade = json(403, { code: 'LINK_KEY_REFUSED' });
+  await setUplink({ url: portal.url, key: KEY });
+  begin(SERVER_TIMING);
+  await until(() => status().state === 'key_refused', 'refused');
+  const told = [];
+  uplink.onStatus(() => { told.push(status().state); });
+  uplink.sync();
+  await until(() => told.length === 2, 'the save and its result');
+  assert.deepEqual(told, ['connecting', 'key_refused']);
+  // The next retry is armed once the one before it has failed, so the third one shows that the second told nothing.
+  for (const upgrades of [3, 4]) {
+    t.mock.timers.tick(UPLINK_REFUSED_RETRY_MS);
+    await until(() => portal.upgrades().length === upgrades, `automatic retry, upgrade ${upgrades}`);
+    await until(() => portal.connections() === 0, 'its answer is read');
+  }
+  assert.deepEqual(told, ['connecting', 'key_refused']);
 });
 
 test('an attempt for an uplink that is changed or removed meanwhile reports nothing', async () => {

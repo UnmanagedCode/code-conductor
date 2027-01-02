@@ -24,7 +24,8 @@ On the dialling cc. `UplinkRow` (`shared/wireRows.ts`) = `{url, hasLogin, certif
 
 ### Uplink states
 
-While an attempt runs, the last failure stays shown.
+- While an automatic attempt runs, the last failure stays shown, and one that fails the same way sends no hint.
+- A write that dials shows `connecting` until that attempt has its result, so a user who retries sees both. One that changed nothing keeps `name`.
 
 | `state` | When | Next attempt after |
 |---|---|---|
