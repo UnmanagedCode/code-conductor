@@ -175,6 +175,7 @@ describe('a server that opens the connection itself', () => {
     await press('Add and get a key');
     expect([keyIn(B, 'Laptop'), screen.getAllByRole('textbox', { name: /^Key for/ })]).toEqual([KEY, [expect.anything()]]);
     expect(itemOf(B)!.contains(document.activeElement)).toBe(true);
+    expect(itemOf(B)!.textContent, 'the steps fit a computer with a connection and one without').toMatch(/On Laptop.*"Set up".*"Edit" if it is already set up.*opens Workbench in a browser on Laptop/);
     view.unmount();
     render(<Section />);
     expect(keyIn(B, 'Laptop')).toBe(KEY);
@@ -197,13 +198,12 @@ describe('a server that opens the connection itself', () => {
     expect([itemOf(B), serverKeysStore.get().keys]).toEqual([null, {}]);
   });
 
-  it('a new key is asked for first: Cancel sends nothing; then the new one replaces the one shown, and the steps are those for a connection that is set up', async () => {
+  it('a new key is asked for first: Cancel sends nothing; then the new one replaces the one shown', async () => {
     const NEW = `cck_${'n'.repeat(43)}`;
     mount([], { [`POST /api/servers/${B}/key`]: () => ({ json: { key: NEW } }), ...addsWithKey });
     type('Name', 'Laptop');
     choose(1);
     await press('Add and get a key');
-    expect(itemOf(B)!.textContent).toContain('"Set up"');
     const before = writes().length;
     await press('New key for Laptop');
     await confirm('Cancel');
@@ -213,7 +213,6 @@ describe('a server that opens the connection itself', () => {
     await confirm('Make a new key');
     expect(writes().slice(before)).toEqual([`POST /api/servers/${B}/key`]);
     expect(keyIn(B, 'Laptop')).toBe(NEW);
-    expect(itemOf(B)!.textContent).toContain('"Save and connect"');
   });
 
   it('a refused new key says so and shows none', async () => {

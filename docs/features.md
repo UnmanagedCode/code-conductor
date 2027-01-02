@@ -32,6 +32,7 @@
 - [Switching](features/servers.md#switching)
 - [When a server cannot show](features/servers.md#when-a-server-cannot-show)
 - [Settings → Servers](features/servers.md#settings--servers)
+- [Connecting a server that cannot be reached](features/servers.md#connecting-a-server-that-cannot-be-reached)
 - [Notifications](features/servers.md#notifications)
 - [Limits](features/servers.md#limits)
 

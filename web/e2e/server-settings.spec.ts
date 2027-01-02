@@ -191,6 +191,31 @@ test.describe('below a long list, a result comes into view with the form\'s butt
   }
 });
 
+test('below a long list, Add and get a key brings the new server\'s key into view, focused, with the button that puts it away', async ({ page, cc }) => {
+  await withOther(cc, async () => {
+    // Low enough that the form covers it: what is below the form is too little to scroll the list out of a tall window.
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
+    for (let i = 1; i <= 6; i++) await addServer(cc, { url: `http://127.0.0.1:9/${i}` }, { name: `Extra ${i}`, state: 'unreachable' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/#settings/servers');
+    await expect(rows(page)).toHaveCount(6);
+    const form = page.getByRole('form', { name: 'Add server' });
+    await form.getByLabel('Name').fill('Laptop');
+    await form.getByRole('radio', { name: 'Laptop' }).click();
+    const add = form.getByRole('button', { name: 'Add and get a key' });
+    // The form's button at the top edge: the list is above what is in view.
+    await add.evaluate((el: HTMLElement) => { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'start' }); });
+    const list = page.getByTestId('server-list');
+    await expect(list, 'fixture check: the list is out of view').not.toBeInViewport();
+    await page.keyboard.press('Enter');
+    const panel = list.getByRole('group', { name: 'Connect Laptop' });
+    await expect(panel).toBeFocused();
+    await expect(panel.getByRole('textbox', { name: 'Key for Laptop' })).toHaveValue(/^cck_/);
+    await expect(form.getByLabel('Name'), 'the form is empty again').toHaveValue('');
+    expect(await cutOff({ panel, Done: panel.getByRole('button', { name: 'Done' }) }), 'out of view').toEqual([]);
+  });
+});
+
 // Invariant: an answer reaches the form it was asked for, whatever the user did meanwhile, and no other form.
 test('a form under test stays as typed through Edit on another server, a server\'s message, + and leaving Settings, and gets its answer; a removed one\'s late answer leaves the next form alone', async ({ page, cc }) => {
   await withOther(cc, async (other) => {

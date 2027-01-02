@@ -21,7 +21,7 @@ import {
 import { removeServer } from '@/features/servers/actions';
 import { usePortalName } from '@/features/servers/bar';
 import { ServerTile, isAway } from '@/features/servers/ServerTile';
-import { dropServerKey, serverKeysStore, showServerKey, type ShownKey } from '@/features/servers/serverKeys';
+import { dropServerKey, serverKeysStore, showServerKey } from '@/features/servers/serverKeys';
 import { refreshServers, serversStore } from '@/features/servers/store';
 import { closeServerForm, editServerForm, openServerForm, serversDraftStore, type LoginChoice, type LoginForm, type ServerForm } from '@/features/servers/serversDraft';
 import { closeUplinkForm, editUplinkForm, openUplinkForm, refreshUplink, showUplink, uplinkDraftStore, uplinkStore, watchUplink } from '@/features/servers/uplink';
@@ -107,7 +107,7 @@ async function submit(anyway: boolean): Promise<void> {
     else if (editing) await patchServer(editing.id, look);
     else {
       const { server, key } = await postDialInServer(look);
-      showServerKey(server.id, key, false);
+      showServerKey(server.id, key);
     }
     await refreshServers();
     if (open()) closeServerForm();
@@ -288,10 +288,10 @@ function NameAndState({ name, dot, label }: { name: string; dot: Dot; label: str
 }
 
 /** A server's new key and what to do with it, until the user is done. */
-function KeyPanel({ id, name, own, shown: { key, renewed } }: { id: string; name: string; own: string; shown: ShownKey }) {
+function KeyPanel({ id, name, own, value }: { id: string; name: string; own: string; value: string }) {
   const ref = React.useRef<HTMLDivElement>(null);
   // The form that asked for the key can be far below this row.
-  React.useEffect(() => { ref.current?.focus(); }, [key]);
+  React.useEffect(() => { ref.current?.focus(); }, [value]);
   return (
     <div ref={ref} tabIndex={-1} role="group" aria-labelledby={`sv-key-${id}`} className="grid w-full scroll-my-16 grid-cols-1 gap-3 rounded-lg border bg-muted/40 p-3 text-sm [overflow-wrap:anywhere] outline-none">
       <div id={`sv-key-${id}`} className="font-medium">Connect {name}</div>
@@ -299,12 +299,12 @@ function KeyPanel({ id, name, own, shown: { key, renewed } }: { id: string; name
         <li>
           Copy this key:
           <div className="mt-1.5 flex gap-1">
-            <Input readOnly value={key} aria-label={`Key for ${name}`} className="bg-background font-mono" onFocus={(e) => e.currentTarget.select()} />
-            <CopyButton getText={() => key} label="Copy key" className="size-9" />
+            <Input readOnly value={value} aria-label={`Key for ${name}`} className="bg-background font-mono" onFocus={(e) => e.currentTarget.select()} />
+            <CopyButton getText={() => value} label="Copy key" className="size-9" />
           </div>
         </li>
-        <li>On {name}, open its own cc, go to Settings → Servers and press &quot;{renewed ? 'Edit' : 'Set up'}&quot; at &quot;Show … in&quot;.</li>
-        <li>{renewed ? 'Paste the key and press "Save and connect".' : `Enter the address that opens ${own} in a browser on ${name}, paste the key and press "Connect".`}</li>
+        <li>On {name}, open its own cc, go to Settings → Servers and press &quot;Set up&quot; at &quot;Show … in&quot;, or &quot;Edit&quot; if it is already set up.</li>
+        <li>Enter the address that opens {own} in a browser on {name}, if it is not there yet. Paste the key and press the button to connect.</li>
       </ol>
       <p className="text-xs leading-relaxed text-muted-foreground">The key is shown only now. If you close this without copying it, press &quot;New key&quot; to make another one.</p>
       <div className="flex justify-end"><Button variant="outline" size="sm" onClick={() => dropServerKey(id)}>Done</Button></div>
@@ -332,7 +332,7 @@ function ServerItem({ server, own, first, last, onMove, onNewKey, onRemove }: { 
         {url === null && <Button variant="ghost" size="sm" onClick={onNewKey} aria-label={`New key for ${name}`}><KeyRoundIcon /> New key</Button>}
         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove} aria-label={`Remove ${name}`}><Trash2Icon /> Remove</Button>
       </div>
-      {shownKey && <KeyPanel id={id} name={name} own={own} shown={shownKey} />}
+      {shownKey && <KeyPanel id={id} name={name} own={own} value={shownKey} />}
     </li>
   );
 }
@@ -488,7 +488,7 @@ export function ServersSection() {
     });
     if (!ok) return;
     await act(async () => {
-      try { showServerKey(id, (await renewServerKey(id)).key, true); } finally { await refreshServers(); }
+      try { showServerKey(id, (await renewServerKey(id)).key); } finally { await refreshServers(); }
     });
   }
 
