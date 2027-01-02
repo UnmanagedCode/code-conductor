@@ -90,15 +90,12 @@ test('list(): the built-in catalog serves with no library dir, uninstalled and u
   }
 });
 
-test('list(): the built-in entries that ship an info page name the cc-info branch, with no notice', async () => {
+test('list(): every built-in entry names the cc-info branch, with no notice', async () => {
   const env = await makePluginRoot();
   try {
     const { entries: rows, notices } = await createPluginLibrary().list();
-    for (const id of ['code-kanban', 'code-live', 'code-review', 'code-system', 'code-wiki', 'code-artifact', 'code-browser', 'code-git']) {
-      const row = rows.find(r => r.id === id);
-      assert.ok(row, `${id} is a built-in entry`);
-      assert.equal(row.infoBranch, 'cc-info', `${id} names its info branch`);
-    }
+    assert.ok(rows.length > 0, 'the built-in catalog serves');
+    assert.deepEqual(rows.filter(r => r.infoBranch !== 'cc-info').map(r => r.id), [], 'each names its info branch');
     assert.deepEqual(notices, [], 'a built-in infoBranch is valid, so no notice');
   } finally {
     await env.restore();
