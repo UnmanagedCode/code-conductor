@@ -423,7 +423,8 @@ function UplinkStatusView({ own, row, act, onEdit }: { own: string; row: UplinkR
       )}
       {retries && <p className="text-sm text-muted-foreground"><Name>{retries}</Name></p>}
       <div className="flex flex-wrap gap-2 @xl:justify-end">
-        {accept && fingerprint && <Button variant="outline" size="sm" onClick={() => write(() => acceptCertificate(fingerprint).then(showUplink))}>{accept}</Button>}
+        {/* Its label wraps: beside a wide sidebar it is longer than the card is wide. */}
+        {accept && fingerprint && <Button variant="outline" size="sm" className="h-auto min-h-8 shrink whitespace-normal" onClick={() => write(() => acceptCertificate(fingerprint).then(showUplink))}>{accept}</Button>}
         {/* Also while it connects, so it keeps the focus after a press. */}
         {state !== 'connected' && <Button variant="outline" size="sm" onClick={() => write(() => putUplink({}).then(showUplink))}><RotateCwIcon /> Try again</Button>}
         <Button variant="ghost" size="sm" onClick={onEdit}><PencilIcon /> Edit</Button>
