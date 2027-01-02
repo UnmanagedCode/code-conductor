@@ -213,8 +213,11 @@ describe('Plugins → addresses', () => {
     ['an empty first segment', `${LIST}//project/bb-project/bb`],
   ])('%s shows the list and says the plugin is not there', async (_name, address) => {
     openAt(address);
-    await waitFor(() => expect(screen.queryByText('That plugin is no longer here.')).not.toBeNull());
-    await waitFor(() => expect(location.hash).toBe(LIST));
-    expect(listed()).toHaveLength(3);
+    // One wait for all three: the details show the same message for a moment before the redirect.
+    await waitFor(() => {
+      expect(location.hash).toBe(LIST);
+      expect(listed()).toHaveLength(3);
+      expect(screen.queryByText('That plugin is no longer here.')).not.toBeNull();
+    });
   });
 });
