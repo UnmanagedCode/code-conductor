@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ServerRow } from '@shared/wireRows';
 import { TOPIC_COLORS } from '@shared/topics';
 import { bus } from '@shared/ws';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { ConfirmHost, ToastHost } from '@/ui/feedback';
 import { held, routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
@@ -15,12 +16,17 @@ import { serversStore, startServerList } from '@/features/servers/store';
 import { manageServers } from '@/features/servers/actions';
 import { A, B, OWN, row } from '@/features/servers/test/servers';
 import { closeServerForm } from '@/features/servers/serversDraft';
+import { serverKeysStore } from '@/features/servers/serverKeys';
+import { uplinkStore } from '@/features/servers/uplink';
 import { ServersSection } from './ServersSection';
 
 const OK = { result: { state: 'ok', detail: null } };
 let calls: RoutedCall[];
 let listed: ServerRow[];
 let named: string;
+
+/** With what App puts around it. */
+const Section = () => <TooltipProvider><ServersSection /><ConfirmHost /></TooltipProvider>;
 
 function mount(servers: ServerRow[], routes: Record<string, Route> = {}) {
   listed = servers;
@@ -30,10 +36,11 @@ function mount(servers: ServerRow[], routes: Record<string, Route> = {}) {
     'PUT /api/servers/order': ({ ids }) => { listed = ids.map((id: string) => listed.find((s) => s.id === id)!); return { json: { servers: listed } }; },
     'PUT /api/servers/name': ({ name }) => { named = name.trim() || OWN; return { json: { name: named } }; },
     ...routes,
+    'GET /api/servers/uplink': () => ({ json: { uplink: null } }),
     'GET /api/servers': () => ({ json: { name: named, servers: listed } }),
   });
   serversStore.set({ name: named, servers, loaded: true });
-  return render(<><ServersSection /><ConfirmHost /></>);
+  return render(<Section />);
 }
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const press = async (name: string | RegExp) => { fireEvent.click(screen.getByRole('button', { name })); await settle(); };
@@ -44,6 +51,8 @@ const statuses = () => screen.queryAllByRole('status').map((s) => s.textContent)
 beforeEach(() => { history.replaceState(null, '', '/'); });
 afterEach(() => {
   closeServerForm();
+  serverKeysStore.set({ keys: {} });
+  uplinkStore.set({ row: null, loaded: false });
   setPageEmbed(null, false, []);
   serversStore.set({ servers: [], loaded: false });
   vi.unstubAllGlobals();
@@ -106,6 +115,126 @@ describe('adding', () => {
     await press('Test and add');
     expect(statuses()).toContain('already has this address');
     expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe('http://box.example:8787');
+  });
+});
+
+const KEY = `cck_${'k'.repeat(43)}`;
+const dialsIn = (id: string, name: string) => row(id, { name, url: null, state: 'unreachable', detail: 'it is not connected' });
+/** POST answers with a key and puts the server on the list. */
+const addsWithKey: Record<string, Route> = {
+  'POST /api/servers': (body, url) => {
+    if (url !== '/api/servers') return { json: OK };
+    const server = dialsIn(B, body.name);
+    listed = [...listed, server];
+    return { status: 201, json: { server, key: KEY } };
+  },
+};
+const answers = () => within(screen.getByRole('radiogroup', { name: 'Who opens the connection?' })).getAllByRole('radio');
+const choose = (i: 0 | 1) => fireEvent.click(answers()[i]!);
+const itemOf = (id: string) => document.querySelector<HTMLElement>(`[data-server="${id}"]`);
+const keyIn = (id: string, name: string) => (within(itemOf(id)!).queryByRole('textbox', { name: `Key for ${name}` }) as HTMLInputElement | null)?.value;
+const confirm = async (name: string) => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name })); await settle(); };
+
+describe('a server that opens the connection itself', () => {
+  it('adding one sends its name, letters and colour alone, without a test, whatever was typed as address and login before', async () => {
+    mount([row(A, { color: TOPIC_COLORS[0].id })], addsWithKey);
+    fill();
+    type(/^User/, 'tester');
+    type(/^Password/, 'pw-1');
+    choose(1);
+    expect([screen.queryByLabelText('Address'), screen.queryByLabelText(/^User/)]).toEqual([null, null]);
+    await press('Add and get a key');
+    expect(writes()).toEqual(['POST /api/servers']);
+    expect(bodyOf('POST /api/servers')).toEqual({ name: 'Work station', letters: 'WS', color: TOPIC_COLORS[1].id, dialsIn: true });
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value, 'the form is empty again').toBe('');
+  });
+
+  it('this cc opens the connection unless chosen otherwise; the other answer is "The new server" until it has a name, then that name', () => {
+    mount([]);
+    const names = () => answers().map((a) => a.closest('label')!.textContent!.trim());
+    expect(answers().map((a) => a.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    expect(names()).toEqual([OWN, 'The new server']);
+    type('Name', 'Laptop');
+    expect(names()).toEqual([OWN, 'Laptop']);
+  });
+
+  it('a refused one keeps what was typed and the answer chosen, and shows no key', async () => {
+    mount([], { 'POST /api/servers': () => ({ status: 400, json: { error: 'raw text', code: 'SERVER_NAME_INVALID' } }) });
+    type('Name', 'Laptop');
+    choose(1);
+    await press('Add and get a key');
+    expect(statuses()).toContain('Enter a name');
+    expect([(screen.getByLabelText('Name') as HTMLInputElement).value, answers()[1]!.getAttribute('aria-checked')]).toEqual(['Laptop', 'true']);
+    expect(serverKeysStore.get().keys).toEqual({});
+  });
+
+  it('its key shows in its own row and takes the focus, is still there after leaving the section, and is gone after Done', async () => {
+    const view = mount([row(A, { name: 'Lab' })], addsWithKey);
+    type('Name', 'Laptop');
+    choose(1);
+    await press('Add and get a key');
+    expect([keyIn(B, 'Laptop'), screen.getAllByRole('textbox', { name: /^Key for/ })]).toEqual([KEY, [expect.anything()]]);
+    expect(itemOf(B)!.contains(document.activeElement)).toBe(true);
+    view.unmount();
+    render(<Section />);
+    expect(keyIn(B, 'Laptop')).toBe(KEY);
+    await press('Done');
+    expect(screen.queryByRole('textbox', { name: /^Key for/ })).toBeNull();
+    expect(serverKeysStore.get().keys).toEqual({});
+  });
+
+  it('removing it forgets a key still shown; the question says that its computer keeps trying, which one with an address does not', async () => {
+    mount([row(A, { name: 'Lab' })], { ...addsWithKey, [`DELETE /api/servers/${B}`]: () => { listed = listed.filter((s) => s.id !== B); return { json: { ok: true } }; } });
+    type('Name', 'Laptop');
+    choose(1);
+    await press('Add and get a key');
+    await press('Remove Lab');
+    expect(screen.getByRole('dialog').textContent).not.toContain('keeps trying');
+    await confirm('Cancel');
+    await press('Remove Laptop');
+    expect(screen.getByRole('dialog').textContent).toContain('keeps trying to connect');
+    await confirm('Remove');
+    expect([itemOf(B), serverKeysStore.get().keys]).toEqual([null, {}]);
+  });
+
+  it('a new key is asked for first: Cancel sends nothing; then the new one replaces the one shown, and the steps are those for a connection that is set up', async () => {
+    const NEW = `cck_${'n'.repeat(43)}`;
+    mount([], { [`POST /api/servers/${B}/key`]: () => ({ json: { key: NEW } }), ...addsWithKey });
+    type('Name', 'Laptop');
+    choose(1);
+    await press('Add and get a key');
+    expect(itemOf(B)!.textContent).toContain('"Set up"');
+    const before = writes().length;
+    await press('New key for Laptop');
+    await confirm('Cancel');
+    expect(writes()).toHaveLength(before);
+    expect(keyIn(B, 'Laptop')).toBe(KEY);
+    await press('New key for Laptop');
+    await confirm('Make a new key');
+    expect(writes().slice(before)).toEqual([`POST /api/servers/${B}/key`]);
+    expect(keyIn(B, 'Laptop')).toBe(NEW);
+    expect(itemOf(B)!.textContent).toContain('"Save and connect"');
+  });
+
+  it('a refused new key says so and shows none', async () => {
+    mount([dialsIn(B, 'Laptop')], { [`POST /api/servers/${B}/key`]: () => { listed = []; return { status: 404, json: { error: 'x', code: 'SERVER_NOT_FOUND' } }; } });
+    await press('New key for Laptop');
+    await confirm('Make a new key');
+    expect(statuses()).toContain('no longer on the list');
+    expect([itemOf(B), serverKeysStore.get().keys]).toEqual([null, {}]);
+  });
+
+  it('editing it offers no question, address or login, and saves without them or a test', async () => {
+    mount([dialsIn(B, 'Laptop')]);
+    await press('Edit Laptop');
+    const form = within(screen.getByRole('form', { name: 'Edit server' }));
+    expect([form.queryByRole('radiogroup', { name: 'Who opens the connection?' }), form.queryByLabelText('Address'), form.queryByLabelText(/^User/)]).toEqual([null, null, null]);
+    type('Name', 'Notebook');
+    fireEvent.click(form.getByRole('button', { name: 'Save' }));
+    await settle();
+    expect(writes()).toEqual([`PATCH /api/servers/${B}`]);
+    expect(bodyOf(`PATCH /api/servers/${B}`)).toEqual({ name: 'Notebook', letters: B.slice(2, 4), color: 'teal' });
+    expect(screen.getByRole('form', { name: 'Add server' })).toBeTruthy();
   });
 });
 
@@ -296,14 +425,15 @@ describe('the list', () => {
     expect(rows()[1].textContent).not.toContain('Login stored');
   });
 
-  it('a server without an address has its name and state, and can be moved and removed but not edited', () => {
-    mount([row(A, { name: 'Lab', url: null, state: 'unreachable', detail: 'it is not connected' }), row(B, { name: 'Pi' })]);
+  it('a server without an address has its name and state, and can be moved, edited, given a new key and removed; one with an address has no key', () => {
+    mount([dialsIn(A, 'Lab'), row(B, { name: 'Pi' })]);
     const item = within(screen.getAllByRole('listitem')[0]!);
     expect(item.getByText('Lab')).toBeTruthy();
     expect(item.getByText('Offline')).toBeTruthy();
     expect(screen.getAllByRole('listitem')[0]!.textContent).not.toMatch(/null|http/);
-    expect(item.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Move Lab up', 'Move Lab down', 'Remove Lab']);
+    expect(item.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Move Lab up', 'Move Lab down', 'Edit Lab', 'New key for Lab', 'Remove Lab']);
     expect(screen.getByRole('button', { name: 'Edit Pi' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'New key for Pi' })).toBeNull();
   });
 
   it('order: a move sends the whole new order; the ends go no further', async () => {

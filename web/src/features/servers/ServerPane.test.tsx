@@ -51,7 +51,7 @@ describe('per state: the message names the server and the cause, and offers what
 
   it.each<[PaneState, string, RegExp | null, string[]]>([
     ['checking', 'Connecting to Lab…', null, []],
-    ['unreachable', 'Lab is offline', /Lab is not connected to Workbench\. It opens by itself once it connects\./, ['Retry']],
+    ['unreachable', 'Lab is offline', /Lab is not connected to Workbench\. It opens by itself once it connects\..*on Lab itself.*Settings → Servers/, ['Retry']],
     ['login_refused', 'Lab asks for a login', /Lab wants a user name/, []],
     ['not_cc', 'Lab is not a cc', /Something answers at Lab/, ['Retry']],
     ['outdated', 'Lab is too old to show here', /Update Lab/, ['Retry']],

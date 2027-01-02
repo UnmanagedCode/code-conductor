@@ -26,7 +26,7 @@ export function paneText(portal: string, { name, url, hasLogin, status: { detail
     case 'opening': return { title: `Opening ${name}…`, ...(slow ? { text: 'This takes longer than usual.', again: true } : {}) };
     case 'unreachable': return {
       title: `${name} is offline`, retry: true,
-      text: url === null ? `${name} is not connected to ${portal}. It opens by itself once it connects.` : `${portal} cannot reach ${url}${cause(detail)}. It opens by itself once it answers.`,
+      text: url === null ? `${name} is not connected to ${portal}. It opens by itself once it connects. To see why it does not, open cc on ${name} itself and look in Settings → Servers.` : `${portal} cannot reach ${url}${cause(detail)}. It opens by itself once it answers.`,
     };
     case 'login_refused': return hasLogin
       ? { title: `${name} refused the login`, text: `${where} does not accept the stored user name and password.`, retry: true, edit }

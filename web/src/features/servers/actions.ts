@@ -1,9 +1,10 @@
 // What a user does with the servers: switch, manage, remove.
 import { flushSync } from 'react-dom';
 import { forgetServer } from '@shared/pageScope';
+import type { ServerRow } from '@shared/wireRows';
 import { closeSidebarOnMobile, openAtOnce } from '@/app/ui';
 import { openSettings } from '@/features/views/api';
-import { openServerForm, type AddressedRow } from './serversDraft';
+import { openServerForm } from './serversDraft';
 import { deleteServer } from './api';
 import { openMenuOf } from './frames';
 import { dropPlace, selectServer, selectedStore } from './places';
@@ -26,7 +27,7 @@ export function manageServers(): void {
 }
 
 /** This cc's Settings → Servers with `server` in the form. */
-export function editServer(server: AddressedRow): void {
+export function editServer(server: ServerRow): void {
   openServerForm(server);
   manageServers();
 }

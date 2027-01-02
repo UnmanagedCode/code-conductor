@@ -9,7 +9,6 @@ import { testServer } from './api';
 import { usePortalName } from './bar';
 import { openAgain, type PaneState } from './frames';
 import { MenuBar } from './MenuBar';
-import { hasAddress } from './serversDraft';
 import { paneText } from './texts';
 
 /** How long a page may take to open before the message offers to open it again. */
@@ -54,7 +53,7 @@ export function ServerPane({ server, state }: { server: ServerRow; state: PaneSt
         {!viewOnly && (retry || edit) && (
           <div className="mt-1 flex flex-wrap justify-center gap-2">
             {retry && <Button variant="outline" disabled={busy} onClick={() => void check()}><RotateCwIcon /> Retry</Button>}
-            {edit && hasAddress(server) && <Button variant="outline" onClick={() => editServer(server)}><PencilIcon /> Edit server</Button>}
+            {edit && <Button variant="outline" onClick={() => editServer(server)}><PencilIcon /> Edit server</Button>}
           </div>
         )}
         {/* In a read-only UI mode too: it writes nothing. */}
