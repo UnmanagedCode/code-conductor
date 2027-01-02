@@ -175,7 +175,7 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
   }) : null;
   // The user's other ccs: their status (/api/servers) and whether this cc, the portal, forwards to them (/servers/<id>/).
   // Some dial in, and are reached over their link (/api/servers/link).
-  const serverLinks = createServerLinks({ timing: serverTiming });
+  const serverLinks = createServerLinks();
   const serverMonitor = createServerMonitor({ timing: serverTiming, links: serverLinks });
   serverMonitor.onStatus(() => broadcast({ t: 'servers' }));
   // The other way round: the cc this one dials, so that one can show it.
@@ -240,7 +240,7 @@ export function createServer({ withInstances = true, claudeLauncher, platform = 
     if (pathname === '/ws') {
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
     } else if (pathname === LINK_PATH) {
-      void serverLinks.handleUpgrade(req, socket, head);
+      serverLinks.handleUpgrade(req, socket, head);
     } else if (pathname === '/api/terminal') {
       terminalEndpoint.handleUpgrade(req, socket, head);
     } else if (pathname !== null && pathname.startsWith('/plugins/')) {

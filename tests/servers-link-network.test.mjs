@@ -15,15 +15,15 @@ import { openServerRequest } from '../src/servers/outbound.ts';
 import { SERVER_TIMING, SERVER_TIMEOUTS_TO_CUT, UPLINK_SILENT_TICKS } from '../src/servers/timing.ts';
 
 // docs/protocol/servers-link.md → Dead links and retries.
-const recovery = (t) => Math.max(t.connectTimeoutMs, t.uplinkAnswerMs, t.probeTimeoutMs, UPLINK_SILENT_TICKS * t.uplinkTickMs) + t.retryMs + t.linkChallengeMs;
+const recovery = (t) => Math.max(t.connectTimeoutMs, t.uplinkAnswerMs, t.probeTimeoutMs, UPLINK_SILENT_TICKS * t.uplinkTickMs) + t.retryMs;
 const offline = (t) => t.pollMs + t.retryMs + SERVER_TIMEOUTS_TO_CUT * t.probeTimeoutMs;
 
 test('whatever hangs when the network returns, the next attempt connects within 15 s, round trips included', () => {
-  assert.ok(recovery(SERVER_TIMING) <= 14_000, `${recovery(SERVER_TIMING)} ms before any round trip`);
+  assert.ok(recovery(SERVER_TIMING) <= 12_000, `${recovery(SERVER_TIMING)} ms before any round trip`);
 });
 
 // The retry after a refusal stays long: a hang taken for one would show.
-const TIMING = { ...SERVER_TIMING, pollMs: 500, retryMs: 200, probeTimeoutMs: 1000, connectTimeoutMs: 1000, linkChallengeMs: 200, uplinkAnswerMs: 1000, uplinkTickMs: 300 };
+const TIMING = { ...SERVER_TIMING, pollMs: 500, retryMs: 200, probeTimeoutMs: 1000, connectTimeoutMs: 1000, uplinkAnswerMs: 1000, uplinkTickMs: 300 };
 const LOAD_MS = 6000;
 let portal, laptop, network, id;
 before(async () => {

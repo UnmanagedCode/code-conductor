@@ -24,8 +24,8 @@ interface RestartLog {
 // Close the WebSocket server (terminating held-open sockets) and stop accepting
 // HTTP connections. Not awaited: server.close() would wait on the very
 // connections being terminated.
-// The links go too: this process lingers while its replacement starts, which
-// would be refused as long as an old link holds its place on the other cc.
+// The links go too: this process lingers while its replacement starts, and would
+// dial in again and push the replacement's link out.
 function teardownNetworking({ server, wss, stopServers }: Pick<RestartCtx, 'server' | 'wss' | 'stopServers'> = {}): void {
   try { stopServers?.(); } catch { /* ignore */ }
   if (wss) {

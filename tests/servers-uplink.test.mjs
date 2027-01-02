@@ -72,7 +72,7 @@ test('it sends the key, its boot id and the login, and the other cc reaches this
 
 const json = (status_, body) => ({ status: status_, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const REFUSED_BY_CODE = [
-  ['LINK_KEY_REFUSED', 403, 'key_refused'], ['LINK_IS_SELF', 409, 'self'], ['LINK_VERSION', 400, 'outdated'], ['LINK_IN_USE', 409, 'in_use'], ['LINK_OFF', 503, 'unreachable'],
+  ['LINK_KEY_REFUSED', 403, 'key_refused'], ['LINK_IS_SELF', 409, 'self'], ['LINK_VERSION', 400, 'outdated'], ['LINK_OFF', 503, 'unreachable'],
 ];
 for (const [code, http, state] of REFUSED_BY_CODE) {
   test(`${code} reads as ${state}, from the code alone and with nothing else asked`, async () => {
@@ -207,7 +207,7 @@ test('it tries again SERVER_RETRY_MS after a failure that can pass by itself, an
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const refusal = (code) => ({ upgrade: json(409, { code }) });
   const cases = [
-    ['in_use', refusal('LINK_IN_USE'), SERVER_RETRY_MS], ['outdated', refusal('LINK_VERSION'), SERVER_RETRY_MS], ['unreachable', refusal('LINK_OFF'), SERVER_RETRY_MS],
+    ['outdated', refusal('LINK_VERSION'), SERVER_RETRY_MS], ['unreachable', refusal('LINK_OFF'), SERVER_RETRY_MS],
     ['key_refused', refusal('LINK_KEY_REFUSED'), UPLINK_REFUSED_RETRY_MS], ['self', refusal('LINK_IS_SELF'), UPLINK_REFUSED_RETRY_MS],
     ['login_refused', { upgrade: { status: 401 } }, UPLINK_REFUSED_RETRY_MS],
   ];

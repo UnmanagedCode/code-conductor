@@ -19,7 +19,7 @@ export const LINK_BOOT_HEADER = 'x-cc-link-boot';
 export const LINK_NAME_HEADER = 'cc-name';
 
 /** Why a portal refuses a link: the `code` of its JSON answer. */
-export type LinkRefusal = 'LINK_KEY_REFUSED' | 'LINK_IS_SELF' | 'LINK_VERSION' | 'LINK_IN_USE' | 'LINK_OFF';
+export type LinkRefusal = 'LINK_KEY_REFUSED' | 'LINK_IS_SELF' | 'LINK_VERSION' | 'LINK_OFF';
 
 /** One WebSocket message. HTTP/2 writes one frame at a time, far below this. */
 const LINK_MAX_PAYLOAD = 1024 * 1024;

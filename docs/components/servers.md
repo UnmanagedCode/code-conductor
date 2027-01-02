@@ -32,7 +32,7 @@ The contract (REST, states, headers, failures) is [protocol/servers.md](../proto
     | fast, 250 ms round trip | 545 ms | not measured |
     | 400 kbit/s, 50 ms round trip | about 1.4 s | none: the window is the smallest |
   - The portal resets a stream it gives up with CANCEL. Without a code the dialling end would keep the stream and its TCP connection.
-- **links.ts** — the portal's end: `createServerLinks` answers upgrades at `LINK_PATH`, holds one link per server and ends those whose server was removed or got a new key.
+- **links.ts** — the portal's end: `createServerLinks` answers upgrades at `LINK_PATH`, holds one link per server, the newest, and ends those whose server was removed or got a new key.
 - **uplink.ts** — the dialling end: `createServerUplink` dials what `uplinkStore.ts` holds, tells failures apart, tries again, watches for silence. Every connection comes from `openChecked`, which lets none through before its certificate passed. `ownAddress` is where streams are joined to: what the server listens on, a wildcard bind over loopback.
 
 `server.ts` starts links, monitor and uplink on `listening` (none on a headless-family server). Its `stopServers` ends both kinds of link, on `close` and first of all in a restart ([restart.md](restart.md)).

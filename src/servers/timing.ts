@@ -22,8 +22,6 @@ export const SERVER_KEEPALIVE_MS = 30_000;
 /** How long the page shown for a server that cannot be forwarded to waits before it loads itself again. */
 export const SERVER_PAGE_REFRESH_S = 3;
 
-/** How long a link that is open already may take to show it lives when another arrives with the same key. */
-export const LINK_CHALLENGE_MS = 2_000;
 /** From asking for the upgrade to its whole answer. */
 export const UPLINK_ANSWER_MS = 8_000;
 /** Time between two pings on an open link. */
@@ -42,7 +40,6 @@ export interface ServerTiming {
   probeTimeoutMs: number;
   probeMaxBytes: number;
   connectTimeoutMs: number;
-  linkChallengeMs: number;
   uplinkAnswerMs: number;
   uplinkTickMs: number;
   uplinkRefusedRetryMs: number;
@@ -54,7 +51,6 @@ export const SERVER_TIMING: ServerTiming = {
   probeTimeoutMs: SERVER_PROBE_TIMEOUT_MS,
   probeMaxBytes: SERVER_PROBE_MAX_BYTES,
   connectTimeoutMs: SERVER_CONNECT_TIMEOUT_MS,
-  linkChallengeMs: LINK_CHALLENGE_MS,
   uplinkAnswerMs: UPLINK_ANSWER_MS,
   uplinkTickMs: UPLINK_TICK_MS,
   uplinkRefusedRetryMs: UPLINK_REFUSED_RETRY_MS,

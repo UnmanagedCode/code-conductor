@@ -332,7 +332,7 @@ test('no answer, hint or log line carries a key, an uplink\'s login or a refused
     const answers = [await call('GET', '')];
     const link = await dialLink(portal.baseUrl, { key, port: fake.port });
     await inState(server.id, 'ok');
-    answers.push(await dialLink(portal.baseUrl, { key }), await dialLink(portal.baseUrl, { key: `${key}a` }));
+    answers.push(await dialLink(portal.baseUrl, { key: `${key}a` }));
     link.end.destroy();
     await inState(server.id, 'unreachable');
     answers.push(await call('PUT', '/uplink', { url: 'http://zaphod:hunter2@studio', key }));

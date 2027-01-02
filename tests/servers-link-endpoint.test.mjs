@@ -3,7 +3,6 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { bootServer, waitFor } from './helpers.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { dialLink, startNetwork } from './linkRig.mjs';
@@ -11,8 +10,8 @@ import { bootPortal, FAST } from './serversRig.mjs';
 import { BOOT_ID } from '../src/bootId.ts';
 import { addDialInServer, listServers, removeServer, renewServerKey, setCcName, updateServer } from '../src/servers/store.ts';
 
-// A check that does not time out under load; the challenge is what these tests wait for.
-const TIMING = { ...FAST, probeTimeoutMs: 5000, linkChallengeMs: 300 };
+// A check that does not time out under load.
+const TIMING = { ...FAST, probeTimeoutMs: 5000 };
 let portal, other;
 const open = [];
 before(async () => { portal = await bootPortal({ serverTiming: TIMING }); other = await startFakeOtherCc(); });
@@ -66,91 +65,45 @@ test('the portal itself is refused as itself, and another protocol as such, also
   assert.ok(link.isOpen());
 });
 
-// Invariant: two ccs with one key never take turns; the first keeps the entry while it lives.
-test('a second cc with the same key is refused each time it tries, and the first stays connected', async () => {
-  const first = await linked();
-  const before = portal.serverLinks.get(id);
-  for (let i = 0; i < 4; i++) await refused(409, 'LINK_IN_USE');
-  assert.ok(first.isOpen());
-  assert.equal(portal.serverLinks.get(id), before);
-  first.end.destroy();
-  await linked();
+test('a newcomer with the key replaces a living link at once: what ran over the old one is cut, and its close leaves the new one alone', async () => {
+  const next = await startFakeOtherCc();
+  try {
+    const first = await linked();
+    const held = portal.serverLinks.get(id);
+    const res = await fetch(`${portal.baseUrl}/servers/${id}/endless`);
+    const reader = res.body.getReader();
+    assert.ok((await reader.read()).value.length > 0);
+    const cut = assert.rejects(async () => { while (!(await reader.read()).done) { /* more */ } }, 'cut, not ended as if complete');
+    const second = await linked({ port: next.port });
+    const now = portal.serverLinks.get(id);
+    assert.ok(now !== null && now !== held);
+    await Promise.all([first.closed, cut]);
+    const before = next.requests.length;
+    assert.equal((await fetch(`${portal.baseUrl}/servers/${id}/echo`)).status, 200);
+    assert.ok(next.requests.slice(before).some(r => r.url === '/echo'), 'the new cc answers');
+    assert.equal(portal.serverLinks.get(id), now);
+    assert.ok(second.isOpen());
+  } finally { await next.close(); }
 });
 
-test('of several that arrive at once one gets in', async () => {
-  const all = await Promise.all(Array.from({ length: 4 }, () => dial()));
-  assert.deepEqual(all.map(l => (l.ws ? 'open' : l.body.code)).sort(), ['LINK_IN_USE', 'LINK_IN_USE', 'LINK_IN_USE', 'open']);
-});
-
-test('a link that fell silent gives way to a new one after the challenge, and not before', async () => {
+test('a link that fell silent is replaced at once', async () => {
   const network = await startNetwork({ target: Number(new URL(portal.baseUrl).port) });
   try {
     await linked({}, network.url);
     const silent = portal.serverLinks.get(id);
     network.freeze();
-    const began = performance.now();
-    const next = await dial();
-    assert.ok(next.ws);
-    assert.ok(performance.now() - began >= TIMING.linkChallengeMs - 20);
-    assert.notEqual(portal.serverLinks.get(id), silent);
+    await dial();
+    const now = portal.serverLinks.get(id);
+    assert.ok(now !== null && now !== silent, 'by the time the newcomer is connected');
     await portal.inState(id, 'ok');
   } finally { await network.close(); }
 });
 
-// Arrivals take turns: judged side by side, both would find the silent link gone.
-test('of two that arrive together while the old link is silent one gets in, and the other is told that the entry is in use', async () => {
-  const network = await startNetwork({ target: Number(new URL(portal.baseUrl).port) });
-  try {
-    await linked({}, network.url);
-    network.freeze();
-    const both = await Promise.all([dial(), dial()]);
-    assert.deepEqual(both.map(l => (l.ws ? 'open' : l.body.code)).sort(), ['LINK_IN_USE', 'open']);
-    await portal.inState(id, 'ok');
-    assert.ok(both.find(l => l.ws).isOpen(), 'the one that got in stays');
-  } finally { await network.close(); }
-});
-
-const ENTRY_CHANGES = [['gets a new key', () => renewServerKey(id)], ['is removed', () => removeServer(id)]];
-for (const [what, change] of ENTRY_CHANGES) {
-  test(`a newcomer that waits out the challenge is refused when the server ${what} meanwhile, and no link is left`, async () => {
-    // Only the change ends this challenge, and no check makes the old link speak.
-    const slow = await bootServer({ home: portal.tmpHome, keepHome: true, serverTiming: { ...TIMING, linkChallengeMs: 3_600_000, pollMs: 3_600_000 } });
-    try {
-      const silent = await dial({ autoPong: false }, slow.baseUrl);
-      await waitFor(() => slow.serverMonitor.row(listServers().find(s => s.id === id)).status.state === 'ok');
-      const asked = once(silent.ws, 'ping');
-      const newcomer = refused(403, 'LINK_KEY_REFUSED', {}, slow.baseUrl);
-      await asked;
-      await change();
-      await newcomer;
-      await silent.closed;
-      assert.equal(slow.serverLinks.get(id), null);
-    } finally { await slow.close(); }
-  });
-}
-
-test('a newcomer that leaves while the old link is tried changes nothing, and the next one is not kept waiting for it', async () => {
-  // Nothing but an answer or the newcomer's leaving ends this challenge, and no check makes the old link speak.
-  const slow = await bootServer({ home: portal.tmpHome, keepHome: true, serverTiming: { ...TIMING, linkChallengeMs: 3_600_000, pollMs: 3_600_000 } });
-  try {
-    const first = await dial({ autoPong: false }, slow.baseUrl);
-    const row = () => slow.serverMonitor.row(listServers().find(s => s.id === id)).status.state;
-    await waitFor(() => row() === 'ok');
-    const held = slow.serverLinks.get(id);
-    let asked = 0;
-    first.ws.on('ping', () => { asked++; });
-    const network = await startNetwork({ target: Number(new URL(slow.baseUrl).port) });
-    const left = dial({}, network.url).then(() => 'answered', () => 'left');
-    await waitFor(() => asked === 1);
-    await network.close();
-    assert.equal(await left, 'left');
-    const next = dial({}, slow.baseUrl);
-    await waitFor(() => asked === 2, { label: 'the next one has its turn' });
-    first.ws.pong();
-    assert.equal((await next).body.code, 'LINK_IN_USE');
-    assert.equal(slow.serverLinks.get(id), held);
-    assert.ok(first.isOpen());
-  } finally { await slow.close(); }
+test('of several that arrive at once one link is left, and the portal forwards to it', async () => {
+  const all = await Promise.all(Array.from({ length: 4 }, () => dial()));
+  await waitFor(() => all.filter(l => l.isOpen()).length === 1, { label: 'the others are closed' });
+  await portal.inState(id, 'ok');
+  assert.equal((await fetch(`${portal.baseUrl}/servers/${id}/echo`)).status, 200);
 });
 
 test('a new key and a removal end the link at once; that cc is then told its key is refused', async () => {

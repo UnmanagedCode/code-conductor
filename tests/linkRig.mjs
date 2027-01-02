@@ -152,9 +152,9 @@ export async function startFront({ target, login = null, tls = null, webSockets 
 }
 
 /** A cc's end of a link, dialled by hand: a key and a boot id of the test's choosing, joined to the cc at `port`. Answers {ws} once open, else {status, body}. */
-export function dialLink(baseUrl, { key, bootId = randomUUID(), protocol = LINK_PROTOCOL, headers = {}, port = null, onName = () => {}, autoPong = true } = {}) {
+export function dialLink(baseUrl, { key, bootId = randomUUID(), protocol = LINK_PROTOCOL, headers = {}, port = null, onName = () => {} } = {}) {
   const ws = new WebSocket(`${baseUrl.replace(/^http/, 'ws')}${LINK_PATH}`, [protocol], {
-    ...LINK_WS_OPTIONS, autoPong, headers: { ...(key === undefined ? {} : { [LINK_KEY_HEADER]: key }), [LINK_BOOT_HEADER]: bootId, ...headers },
+    ...LINK_WS_OPTIONS, headers: { ...(key === undefined ? {} : { [LINK_KEY_HEADER]: key }), [LINK_BOOT_HEADER]: bootId, ...headers },
   });
   return new Promise((resolve, reject) => {
     ws.on('error', reject);

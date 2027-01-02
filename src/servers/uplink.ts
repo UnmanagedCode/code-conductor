@@ -41,7 +41,6 @@ const REFUSALS: Record<LinkRefusal, Failure> = {
   LINK_KEY_REFUSED: { state: 'key_refused', detail: null },
   LINK_IS_SELF: { state: 'self', detail: 'this address leads back here' },
   LINK_VERSION: { state: 'outdated', detail: 'it speaks another version of the link' },
-  LINK_IN_USE: { state: 'in_use', detail: null },
   LINK_OFF: { state: 'unreachable', detail: 'it takes no connections now' },
 };
 const REFUSAL_MAX_BYTES = 4 * 1024;

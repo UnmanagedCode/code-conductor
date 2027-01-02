@@ -328,7 +328,7 @@ export interface ServerRow {
 
 // GET /api/servers/uplink (src/servers/uplink.ts): the cc this one dials, so
 // that one can show it. What each state means: docs/protocol/servers-link.md.
-export type UplinkState = 'connecting' | 'connected' | 'unreachable' | 'login_refused' | 'certificate' | 'key_refused' | 'in_use' | 'self' | 'outdated' | 'not_cc';
+export type UplinkState = 'connecting' | 'connected' | 'unreachable' | 'login_refused' | 'certificate' | 'key_refused' | 'self' | 'outdated' | 'not_cc';
 // `name`: the other cc's own, once a link was up. `fingerprint`: the SHA-256 of
 // the certificate to accept, in state `certificate` alone.
 export interface UplinkStatus { state: UplinkState; name: string | null; detail: string | null; fingerprint: string | null }
