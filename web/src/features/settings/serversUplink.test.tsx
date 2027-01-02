@@ -219,6 +219,19 @@ describe('the status', () => {
     expect(button('Try again')).toBeNull();
   });
 
+  // Invariant: a user who tries again sees the attempt, also when its refusal is back before the status is read again.
+  it('Try again that is refused the same way at once shows the attempt, and then the refusal', async () => {
+    const refused = uplink({ state: 'key_refused' });
+    await mount(refused);
+    const read = held();
+    calls = routeFetch({ [PUT]: () => ({ json: { uplink: uplink({ state: 'connecting' }) } }), 'GET /api/servers/uplink': () => read.answer });
+    await press('Try again');
+    expect([said().includes('Connecting…'), said().includes('Key refused')]).toEqual([true, false]);
+    read.release({ json: { uplink: refused } });
+    await settle();
+    expect(said()).toContain('Key refused');
+  });
+
   it('a refused press says why, also when the connection is gone by then', async () => {
     await mount(uplink({ state: 'certificate', fingerprint: NEW_PRINT }), { [ACCEPT]: () => { stored = null; return { status: 404, json: { error: 'raw text', code: 'UPLINK_NOT_SET' } }; } });
     await press('Accept this certificate');

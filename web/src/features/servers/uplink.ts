@@ -11,7 +11,7 @@ import type { LoginForm } from './serversDraft';
 export const uplinkStore = createStore<{ row: UplinkRow | null; loaded: boolean }>({ row: null, loaded: false });
 
 let asked = 0;
-/** The newest request answered so far: an answer to an older one is dropped. */
+/** The newest request whose answer still counts as old: an answer up to it is dropped. */
 let settled = 0;
 
 export async function refreshUplink(): Promise<void> {
@@ -21,6 +21,12 @@ export async function refreshUplink(): Promise<void> {
   catch { return; /* the next open or hint reads again */ }
   if (mine <= settled) return;
   settled = mine;
+  uplinkStore.set({ row, loaded: true });
+}
+
+/** Shows what a write answered, which is the attempt it began: a refusal can be back before the next read, and would hide it. An answer to an earlier read is dropped. */
+export function showUplink(row: UplinkRow): void {
+  settled = asked;
   uplinkStore.set({ row, loaded: true });
 }
 

@@ -24,7 +24,7 @@ import { ServerTile, isAway } from '@/features/servers/ServerTile';
 import { dropServerKey, serverKeysStore, showServerKey, type ShownKey } from '@/features/servers/serverKeys';
 import { refreshServers, serversStore } from '@/features/servers/store';
 import { closeServerForm, editServerForm, openServerForm, serversDraftStore, type LoginChoice, type LoginForm, type ServerForm } from '@/features/servers/serversDraft';
-import { closeUplinkForm, editUplinkForm, openUplinkForm, refreshUplink, uplinkDraftStore, uplinkStore, watchUplink } from '@/features/servers/uplink';
+import { closeUplinkForm, editUplinkForm, openUplinkForm, refreshUplink, showUplink, uplinkDraftStore, uplinkStore, watchUplink } from '@/features/servers/uplink';
 import { uplinkPlace, uplinkText } from '@/features/servers/uplinkTexts';
 import { SectionIntro, SettingsCard, Status, Field } from './ui';
 import { errText } from './api';
@@ -345,7 +345,7 @@ async function submitUplink(): Promise<void> {
   const key = form.key.trim();
   uplinkDraftStore.set({ busy: true, status: null });
   try {
-    await putUplink({ url: form.url, ...(key ? { key } : {}), ...loginField(!!uplinkStore.get().row?.hasLogin, form) });
+    showUplink(await putUplink({ url: form.url, ...(key ? { key } : {}), ...loginField(!!uplinkStore.get().row?.hasLogin, form) }));
     await refreshUplink();
     if (open()) closeUplinkForm();
   } catch (e) {
@@ -423,9 +423,9 @@ function UplinkStatusView({ own, row, act, onEdit }: { own: string; row: UplinkR
       )}
       {retries && <p className="text-sm text-muted-foreground"><Name>{retries}</Name></p>}
       <div className="flex flex-wrap gap-2 @xl:justify-end">
-        {accept && fingerprint && <Button variant="outline" size="sm" onClick={() => write(() => acceptCertificate(fingerprint))}>{accept}</Button>}
+        {accept && fingerprint && <Button variant="outline" size="sm" onClick={() => write(() => acceptCertificate(fingerprint).then(showUplink))}>{accept}</Button>}
         {/* Also while it connects, so it keeps the focus after a press. */}
-        {state !== 'connected' && <Button variant="outline" size="sm" onClick={() => write(() => putUplink({}))}><RotateCwIcon /> Try again</Button>}
+        {state !== 'connected' && <Button variant="outline" size="sm" onClick={() => write(() => putUplink({}).then(showUplink))}><RotateCwIcon /> Try again</Button>}
         <Button variant="ghost" size="sm" onClick={onEdit}><PencilIcon /> Edit</Button>
         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => void remove()}><Trash2Icon /> Remove</Button>
       </div>

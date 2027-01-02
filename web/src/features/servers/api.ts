@@ -29,12 +29,15 @@ export const putServerOrder = (ids: string[]) => apiFetch<{ servers: ServerRow[]
 export const testServer = (body: { id?: string; url?: string; login?: ServerLogin | null }) =>
   apiFetch<{ result: TestResult }>('/api/servers/test', json('POST', body)).then((d) => d.result);
 
-// The cc this one opens a connection to (docs/protocol/servers-link.md). Each write dials at once.
+// The cc this one opens a connection to (docs/protocol/servers-link.md). Each write dials at once and answers the status as that begins.
 const UPLINK = '/api/servers/uplink';
+const rowOf = (d: { uplink: UplinkRow }) => d.uplink;
 export const fetchUplink = () => apiFetch<{ uplink: UplinkRow | null }>(UPLINK).then((d) => d.uplink);
 /** An omitted field keeps what is stored; `{}` only dials. */
-export const putUplink = (body: { url?: string; key?: string; login?: ServerLogin | null }) => apiFetch<{ uplink: UplinkRow }>(UPLINK, json('PUT', body));
-export const acceptCertificate = (fingerprint: string) => apiFetch<{ uplink: UplinkRow }>(`${UPLINK}/certificate`, json('PUT', { fingerprint }));
+export const putUplink = (body: { url?: string; key?: string; login?: ServerLogin | null }) =>
+  apiFetch<{ uplink: UplinkRow }>(UPLINK, json('PUT', body)).then(rowOf);
+export const acceptCertificate = (fingerprint: string) =>
+  apiFetch<{ uplink: UplinkRow }>(`${UPLINK}/certificate`, json('PUT', { fingerprint })).then(rowOf);
 export const deleteUplink = () => apiFetch<{ ok: true }>(UPLINK, { method: 'DELETE' });
 
 /** The refusal code of a failed call, or null. */
