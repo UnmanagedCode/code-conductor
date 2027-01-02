@@ -267,3 +267,10 @@ test("each kind refuses the other's fields, by change, preview and add", async (
   await assert.rejects(renewServerKey('s_00000000'), refusal(404, 'SERVER_NOT_FOUND'));
   assert.deepEqual(reload(), [a, d]);
 });
+
+test('changes asked for at the same moment all land, for both kinds of server', async () => {
+  const [a, { server: b }] = await Promise.all([addServer(input()), addDialInServer(dialIn())]);
+  assert.deepEqual(reload(), [a, b]);
+  const [c] = await Promise.all([addServer(input({ url: 'http://c' })), updateServer(b.id, { name: 'Renamed' }), removeServer(a.id)]);
+  assert.deepEqual(reload(), [{ ...b, name: 'Renamed' }, c]);
+});
