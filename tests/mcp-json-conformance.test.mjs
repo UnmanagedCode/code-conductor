@@ -326,6 +326,15 @@ test('a conductor takes over a session started by hand', async () => {
   await refused('adopt_session', { sessionId: callerSid }, 'INVALID_ADOPT_TARGET', { caller: callerSid });
 });
 
+// Invariant: the schema of a call that can say `noCallback` admits it.
+for (const [tool, args] of [['send_prompt', { text: 'go' }], ['set_idle_timeout', { timeoutSeconds: 60 }]]) {
+  test(`${tool} on a session outside the caller's tree carries noCallback`, async () => {
+    const outside = await spawnRest('demo');
+    const res = await ok(tool, { sessionId: outside, ...args }, { caller: callerSid });
+    assert.equal(typeof res.noCallback, 'string', JSON.stringify(res));
+  });
+}
+
 test('a playbook-tracked worker reports the tracked playbook_state', async () => {
   const solo = await ok('describe_playbook', { id: 'solo' });
   const tracked = await ok('spawn_instance', { project: 'demo', playbook: 'solo', stage: solo.entryStages[0] }, { caller: conductorSid });

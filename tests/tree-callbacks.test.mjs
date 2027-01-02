@@ -288,13 +288,15 @@ test('after a cc restart an adopted session belongs to its conductor again', asy
 });
 
 // Invariant: lists show the session, and what runs below it, under the conductor at
-// once.
+// once. Another conductor's worker stays where it is.
 test('an adopted session reports its new parent and root, and so do its own workers', async (t) => {
   const r = await boot(t);
   const c = await r.conductor();
   const h = await r.conductor();
   const x = await worker(r, h, freeform);
-  assert.equal(x.summary().rootSessionId, h.sessionId, 'premise');
+  const other = await r.conductor();
+  const y = await worker(r, other, freeform);
+  assert.deepEqual([x, y].map((inst) => inst.summary().rootSessionId), [h.sessionId, other.sessionId], 'premise');
   const { events } = await changesDuring(r, h, () => adopt(r, c, h));
   const rows = (await api(r.baseUrl, 'GET', '/api/instances')).body;
   const view = (inst) => {
@@ -303,6 +305,7 @@ test('an adopted session reports its new parent and root, and so do its own work
   };
   assert.deepEqual(view(h), { conducted: true, callerInstanceId: c.id, parentSessionId: c.sessionId, rootSessionId: c.sessionId });
   assert.deepEqual(view(x), { conducted: true, callerInstanceId: h.id, parentSessionId: h.sessionId, rootSessionId: c.sessionId });
+  assert.deepEqual(view(y), { conducted: true, callerInstanceId: other.id, parentSessionId: other.sessionId, rootSessionId: other.sessionId });
   for (const inst of [h, x]) assert.ok(events.some(([kind, id]) => kind === 'status' && id === inst.id), 'the live row is announced');
   assert.ok(events.some(([kind]) => kind === 'list_changed'), 'the stored rows are announced');
 });
@@ -386,6 +389,32 @@ test('a session whose conductor has stopped can be adopted', async (t) => {
   await userTurn(r, w);
   assert.deepEqual(wakesAbout(r, w).map(({ child }) => child === c.proc), [true]);
   assert.equal(back.status, 'idle');
+});
+
+// Invariant: a prompt makes its sender an owner only for as long as the session is
+// below it.
+test('a conductor that prompted a session is no longer woken by it once a conductor outside its tree adopts it', async (t) => {
+  const r = await boot(t);
+  const [a, b] = [await r.conductor(), await r.conductor()];
+  const lead = await sectionLead(r, a);
+  const s = await worker(r, lead, freeform);
+  const [procA, procB] = [a.proc, b.proc];
+  const wakesFromS = () => {
+    const to = wakesAbout(r, s).map(({ child }) => child);
+    return { a: to.filter((p) => p === procA).length, b: to.filter((p) => p === procB).length };
+  };
+  await r.dispatch(a, s);
+  await r.finish(s);
+  assert.deepEqual(wakesFromS(), { a: 1, b: 0 }, 'premise: a was woken by the session it prompted');
+  await playOut(r, [a, lead]);
+  await stop(r, lead);
+  assert.equal(r.instances.isBelow(b.sessionId, a.sessionId), false, 'premise: b is outside a\'s tree');
+
+  assert.equal((await adopt(r, b, s)).adopted, true);
+  assert.ok(r.hub._owners.get(s.id)?.has(a.id), 'premise: the edge of a\'s prompt is still recorded');
+  assert.deepEqual(wakesFromS(), { a: 1, b: 0 }, 'premise: the adoption itself wakes neither');
+  await userTurn(r, s);
+  assert.deepEqual(wakesFromS(), { a: 1, b: 1 }, 'the next turn wakes b and not a');
 });
 
 // Invariant: a turn end the stopped conductor never heard of is reported to the one
