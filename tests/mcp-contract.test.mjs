@@ -494,6 +494,7 @@ test('tools/list emits readOnly / destructive / idempotent annotations', async (
   assert.equal(byName.system_transfer.readOnlyHint, undefined);
   assert.equal(byName.set_project_workspace.idempotentHint, true);
   assert.equal(byName.set_idle_timeout.idempotentHint, true);
+  assert.equal(byName.adopt_session.idempotentHint, true);
   // A mutating, non-idempotent tool carries no hints.
   assert.deepEqual(byName.send_prompt, {});
 });

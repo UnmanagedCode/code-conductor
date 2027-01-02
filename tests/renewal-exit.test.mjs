@@ -6,6 +6,7 @@ import { bootServer, api, waitFor, freshProjectsRoot, rmrf, seedSessionJsonl } f
 import { SwitchLauncher } from './switchLauncher.mjs';
 import { settleSessionWrites } from '../src/sessionStore.ts';
 import { quiesceHub } from './hubQuiesce.mjs';
+import { noteOwner } from './placeUnder.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let ctx, baseUrl, instances, launcher, home;
 before(async () => { launcher = new SwitchLauncher(); ctx = await bootServer({ scenarioPath: path.join(__dirname, 'fixtures', 'scenario-instance.json'), claudeLauncher: launcher }); ({ baseUrl, instances } = ctx); });
@@ -24,7 +25,7 @@ async function pair({ persistent = true } = {}) {
   const sent = [];
   o.prompt = async (t) => { sent.push(t); };   // records the wake, opens no turn
   const w = await spawn({ persistent }, { hold: true });
-  instances.noteDispatch(o.sessionId, w.sessionId, 600_000);
+  noteOwner(instances, o.sessionId, w.sessionId, 600_000);
   w._setStatus('turn');
   assert.ok(instances._idleHub.hasArmedWake(w.id));
   return { o, w, child: launcher.ctl.last, sent };

@@ -27,6 +27,7 @@ import { ensureConductProject, CONDUCT_PROJECT_NAME } from '../src/conduct.ts';
 import { addCustomModel } from '../src/appSettings.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { pidIsAlive } from '../src/systems/fuse/driver.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 // How long anything that should happen may take before it is a failure.
 const CEILING_MS = 5000;
@@ -155,7 +156,7 @@ const entryFor = (entries, inst) => entries.find((e) => e.sessionId === inst.ses
 async function conductorMidRewind(r) {
   const conductor = await r.session({ project: CONDUCT_PROJECT_NAME });
   const worker = await r.session({ conducted: true, callerInstanceId: conductor.id });
-  r.instances.noteDispatch(conductor.sessionId, worker.sessionId, 600_000);
+  noteOwner(r.instances, conductor.sessionId, worker.sessionId, 600_000);
   const held = r.holdNext(conductor, 'launch');
   const rewinding = r.track(settled(conductor.rewindToUserMessage(1, 'p2')));
   await held.entered;
@@ -459,7 +460,7 @@ test('16: an install that fails after the limit leaves nothing blocked', async (
   await waitFor(() => fresh.status === 'idle' && fresh.proc);
   await waitFor(() => readRunningRecord().instances.some((e) => e.sessionId === fresh.sessionId));
 
-  r.instances.noteDispatch(caller.sessionId, fresh.sessionId, 600_000);
+  noteOwner(r.instances, caller.sessionId, fresh.sessionId, 600_000);
   await turn(fresh);
   endTurn(fresh);
   await wasSent(caller.proc, fresh.sessionId);

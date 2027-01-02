@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { api, waitFor, instForSession } from './helpers.mjs';
 import { DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS } from '../src/idleSubscriptions.ts';
 import {
-  setupIdleWake, rpc, callTool, unwrap, spawnReady, spawnDriver,
+  setupIdleWake, rpc, callTool, placeBelow, unwrap, spawnReady, spawnDriver,
   spawnReadyWithScenario, findTimeoutStubFor, SCENARIO_OPEN,
 } from './idleWakeCase.mjs';
 
@@ -49,6 +49,7 @@ test('a dispatch with no idleTimeoutSeconds preserves an earlier set_idle_timeou
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -72,6 +73,7 @@ test('set_idle_timeout re-arms a RUNNING heartbeat', async () => {
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -93,6 +95,7 @@ test('set_idle_timeout on an idle target records the preference and reports arme
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   const res = unwrap(await callTool('set_idle_timeout',
     { sessionId: targetId, timeoutSeconds: 5 }, { caller: callerId }));
@@ -112,6 +115,7 @@ test('the heartbeat window is clamped: above the default is refused, zero is ref
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
   const over = DEFAULT_SUBSCRIBE_TIMEOUT_SECONDS + 1;
 
   for (const [tool, args] of [

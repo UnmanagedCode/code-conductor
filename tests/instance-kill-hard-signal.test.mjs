@@ -11,6 +11,7 @@ import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs
 import { posixPlatform } from '../src/platform/posix.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 import { CLEAN_STOP_GRACE_MS, InstanceManager } from '../src/instances.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-deferred-interrupt.json');
@@ -122,7 +123,7 @@ test('a killing worker whose turn was not interrupted still consumes the wake', 
   const instances = new InstanceManager({ platform: posixPlatform });
   const worker = mkFake('w', 'ws'); const conductor = mkFake('c', 'cs');
   instances.byId.set('w', worker); instances.byId.set('c', conductor);
-  instances.noteDispatch('cs', 'ws');
+  noteOwner(instances, 'cs', 'ws');
   instances._idleHub.onTurnStart('w');
   worker._killing = true;
   instances.emit('event', { id: 'w', ev: { kind: 'turn_end', isError: false, stopReason: 'end_turn' } });
@@ -136,7 +137,7 @@ test('the interrupted turn_end of a killed worker does not wake the conductor', 
   const instances = new InstanceManager({ platform: posixPlatform });
   const worker = mkFake('w', 'ws'); const conductor = mkFake('c', 'cs');
   instances.byId.set('w', worker); instances.byId.set('c', conductor);
-  instances.noteDispatch('cs', 'ws');
+  noteOwner(instances, 'cs', 'ws');
   instances._idleHub.onTurnStart('w');
   worker._stopInterruptedTurn = true;
   instances.emit('event', { id: 'w', ev: { kind: 'turn_end', isError: false, stopReason: 'end_turn' } });

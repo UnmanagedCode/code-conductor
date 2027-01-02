@@ -19,6 +19,7 @@ import { parseWakeCallback } from '../shared/wakeCallback.ts';
 import { waitFor } from './poll.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { SessionTransition } from '../src/sessionTransition.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const instances = new InstanceManager();
 after(() => instances.shutdown().catch(() => {}));
@@ -61,7 +62,7 @@ function makeFake({ id, sessionId, status = 'idle', acceptsMidTurnSteering = tru
 // Instance._setStatus's 'turn_start' emit, which these injected fakes never run,
 // so the test drives onTurnStart directly.
 function armWake(callerSid, targetSid, timeoutMs) {
-  instances.noteDispatch(callerSid, targetSid, timeoutMs);
+  noteOwner(instances, callerSid, targetSid, timeoutMs);
   instances._idleHub.onTurnStart(instances.liveForSession(targetSid).id);
 }
 
@@ -367,15 +368,14 @@ test('a worker with a steer parked does NOT consume its subscription at that tur
 // intercept deliberately does NOT hold, so a delivered wake starts a fresh turn
 // INSIDE the lockout — the burn the stop exists to prevent.
 
-test('stopping a session drops a subscription held by a caller that does not OWN it', async () => {
-  // Invariant: `_directOverageStop` severs on the SUBSCRIPTION graph, not the
-  // conducted-ownership graph — `subscribe()` imposes no ownership check, so a
-  // conductor can be waiting on a session it never spawned. The caller loses its
-  // wait, is marked so its own resume prompt says so, and the stopped session's
-  // turn_end wakes nobody.
+test('stopping a session drops a subscription held by a caller with no live spawn link to it', async () => {
+  // Invariant: `_directOverageStop` severs on the SUBSCRIPTION graph, not on live
+  // spawn links: a conductor can be waiting on a session below it that it prompted
+  // but did not spawn. The caller loses its wait, is marked so its own resume
+  // prompt says so, and the stopped session's turn_end wakes nobody.
   const cond = makeFake({ id: 'c8', sessionId: 'cs8' });
-  // Deliberately NOT conducted and with no callerInstanceId: nothing links these
-  // two except the subscription itself.
+  // Deliberately NOT conducted and with no callerInstanceId: only its recorded
+  // parent and the prompt make the caller its owner.
   const other = makeFake({ id: 'o8', sessionId: 'os8', status: 'turn' });
   inject(cond, other);
   armWake('cs8', 'os8');

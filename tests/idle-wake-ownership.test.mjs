@@ -1,5 +1,5 @@
-// The ownership EDGE and the arm that follows it: the two ways an edge is
-// established (spawn or dispatch), that every turn-starting tool records one and
+// Ownership and the arm that follows it: the two ways a session owns one below it
+// (it spawned it, or it prompted it), that every turn-starting tool records one and
 // none can opt out, purge when either end is removed, the delivered stub's shape
 // (plain vs folded), and the caller-side awaitingWake flag the UI reads.
 //
@@ -15,7 +15,7 @@ import { api, waitFor, instForSession, driveTurn } from './helpers.mjs';
 import { quiesceHub } from './hubQuiesce.mjs';
 import { WAKE_CALLBACK_MARKER, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import {
-  setupIdleWake, callTool, unwrap, spawnReady, spawnDriver, armWake,
+  setupIdleWake, callTool, placeBelow, unwrap, spawnReady, spawnDriver, armWake,
   spawnReadyWithScenario, countUserEchoes, findStubFor,
   findCompletionStubFor, SCENARIO_QUESTION, SCENARIO_SLOW,
   SCENARIO_PACED, SCENARIO_LONG, SCENARIO_UNPROMPTED,
@@ -36,6 +36,7 @@ test('happy path: caller receives a stub user_echo when target hits turn_end', a
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   // One call, no registration: the send records ownership and the turn it starts
   // arms the wake (driveTurn ensures turn_end fires before we assert).
@@ -62,6 +63,7 @@ test('fold: real turn_end to an idle caller folds the recent-messages payload in
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   // Drive the target through turn 1 of scenario-ws (emits the prose "First ").
   await driveTurn(instances, targetId, () => callTool('send_prompt',
@@ -92,6 +94,7 @@ test('steering: caller mid-turn at delivery gets the plain stub delivered LIVE',
   // must NOT fold.
   const callerId = await spawnDriver(SCENARIO_SLOW);
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   // Kick the caller into its slow turn. No caller path on THIS send, so nothing
   // starts owning the caller.
@@ -145,6 +148,7 @@ test('ownership is durable: a second target turn wakes the owner again', async (
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   // Turn 1: the send records ownership and its turn arms the first wake.
   await driveTurn(instances, targetId, () => callTool('send_prompt',
@@ -170,6 +174,7 @@ test('caller removed before target turn_end: the wake is purged, no crash', asyn
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   armWake(callerId, targetId, 600_000);
 
@@ -193,6 +198,7 @@ test('target removed before turn_end: the wake is purged', async () => {
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   armWake(callerId, targetId, 600_000);
   assert.deepEqual(instances._idleSubscriberSnapshot(),
@@ -236,6 +242,7 @@ test('a first-time dispatch to a MID-TURN target arms for the turn it just steer
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_PACED);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -259,6 +266,7 @@ test('an UNPROMPTED turn re-arms: the auto-approved-plan gap', async () => {
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_UNPROMPTED);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -279,6 +287,7 @@ test('awaitingWake tracks the TURN, not a registration', async () => {
   // the turn is still running, and the 1s window (the MCP minimum) does not fit
   // inside the paced turn's ~1.2s span with room to read the flag afterwards.
   const targetId = await spawnReadyWithScenario('p', SCENARIO_LONG);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
   const flag = (sid) => instances.list().find(i => i.sessionId === sid)?.awaitingWake;
@@ -331,6 +340,7 @@ test('approve_plan / reject_plan / answer_question each wake their caller', asyn
   ]) {
     const callerId = await spawnDriver();
     const targetId = await spawnReady('p');
+    placeBelow(targetId, callerId);
     const [tool, args] = build(targetId);
     const res = unwrap(await callTool(tool, args, { caller: callerId }));
     assert.equal(res.subscribed, undefined, `${tool} reports no subscription field`);
@@ -341,6 +351,7 @@ test('approve_plan / reject_plan / answer_question each wake their caller', asyn
   // answer_question needs a pending AskUserQuestion to answer.
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_QUESTION);
+  placeBelow(targetId, callerId);
   await driveTurn(instances, targetId,
     () => callTool('send_prompt', { sessionId: targetId, text: 'go' }));
   const target = instForSession(instances, targetId);
@@ -354,8 +365,8 @@ test('approve_plan / reject_plan / answer_question each wake their caller', asyn
 });
 
 // Invariant: a background program's agent is not owned by the session that spawned
-// it, so its turn end wakes nobody; a session that dispatches to it owns it.
-test("a program's agent is owned by whoever prompts it, not by its spawner", async () => {
+// it, so its turn end wakes nobody, until that session prompts it.
+test("a program's agent does not wake its spawner until the spawner prompts it", async () => {
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const caller = instForSession(instances, callerId);

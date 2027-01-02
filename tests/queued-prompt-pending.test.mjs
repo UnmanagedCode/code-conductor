@@ -37,6 +37,7 @@ import { posixPlatform } from '../src/platform/posix.ts';
 import { InstanceManager } from '../src/instances.ts';
 import { PARKED_BACKSTOP_MS } from '../src/idleSubscriptions.ts';
 import { load, kind, indexesOf, asHook, nested, makeInstance, wire, feed, countEmits, microtasks } from './cliQueueRig.mjs';
+import { noteOwner } from './placeUnder.mjs';
 
 // Invariant (INV-1, opener `system/init`): a prompt written into a running turn
 // sets queuedPromptPending; it survives the turn's `result`, and the queued
@@ -214,7 +215,7 @@ test('exit: the flag is cleared before the exit event, and a parked hold is rele
     wire(instances, conductor);
     instances.byId.set('xw', worker);
     feed(conductor, lines.slice(0, 1));
-    instances.noteDispatch('xc-sid', 'xw-sid');
+    noteOwner(instances, 'xc-sid', 'xw-sid');
     instances._idleHub.onTurnStart('xw');
     const seen = [];
     conductor.on('event', (ev) => {
@@ -264,7 +265,7 @@ test('end to end: a queued wake keeps list() awaitingWake:true across the conduc
     instances.byId.set('w', worker);
     feed(conductor, lines.slice(0, 1));
     assert.equal(conductor.status, 'turn');
-    instances.noteDispatch('c-sid', 'w-sid');
+    noteOwner(instances, 'c-sid', 'w-sid');
     instances._idleHub.onTurnStart('w');
     const row = () => instances.list().find((r) => r.id === 'c');
 
@@ -309,7 +310,7 @@ test('a wake written between a result and the queued turn\'s opener is marked qu
     assert.equal(conductor.status, 'idle');
     assert.equal(conductor.queuedPromptPending, true, 'premise: the CLI still holds the first message');
 
-    instances.noteDispatch('c-sid', 'w-sid');
+    noteOwner(instances, 'c-sid', 'w-sid');
     instances._idleHub.onTurnStart('w');
     // The caller is idle, so the hub folds the worker's output; no transcript here.
     instances._idleHub._buildFoldedStub = async () => 'stub';
@@ -361,7 +362,7 @@ async function wakeAfterConsumedGapWrite(after) {
   now = RESULT_AT;
   feed(conductor, lines.slice(results[0] + 1, results[1] + 1));
   const premise = { status: conductor.status, pending: conductor.queuedPromptPending };
-  instances.noteDispatch('c-sid', 'w-sid');
+  noteOwner(instances, 'c-sid', 'w-sid');
   instances._idleHub.onTurnStart('w');
   instances._idleHub._buildFoldedStub = async () => 'stub';
   now = RESULT_AT + after;

@@ -8,22 +8,27 @@ import type { InstanceLike } from '../instanceTypes.ts';
 import type { OutsidePromptFields } from '../promptAuthor.ts';
 import type { PromptAuthor } from '../../shared/uiEvent.ts';
 
+// The `noCallback` result field of a call to a session outside the caller's tree.
+export const NO_CALLBACK = 'You will not be woken when this session\'s turn ends: it is not in your tree. '
+  + 'A conductor the user handed it to can take it over with adopt_session.';
+
 // Record the caller's OWNERSHIP of the target, so the wake the turn arms goes
 // to the conductor that drove it. Call it BEFORE the send: the arm happens
 // synchronously inside prompt() → _setStatus('turn'), so a later record is too
-// late for that turn.
+// late for that turn. True when the target is outside the caller's tree, so the
+// result must say that no wake will come.
 //
-// Result-free by design, and a failure to record (e.g. the caller died in
-// between) must never turn a successful prompt-send into an error.
+// A failure to record (e.g. the caller died in between) must never turn a
+// successful prompt-send into an error.
 // `idleTimeoutSeconds` is the MCP param, in whole seconds; everything below
 // this call is ms.
-function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleTimeoutSeconds?: number): void {
-  if (!callerId) return;                  // anonymous /mcp — a UI/REST-shaped call
-  if (callerId === sessionId) return;     // a session cannot wait on its own turn
-  if (!instances) return;                 // unreachable (getInst threw)
+function noteOwnership({ instances, callerId }: McpCtx, sessionId: string, idleTimeoutSeconds?: number): boolean {
+  if (!callerId) return false;            // anonymous /mcp — a UI/REST-shaped call
+  if (callerId === sessionId) return false; // a session cannot wait on its own turn
+  if (!instances) return false;           // unreachable (getInst threw)
   try {
-    instances.noteDispatch(callerId, sessionId, idleTimeoutSeconds == null ? undefined : idleTimeoutSeconds * 1000);
-  } catch { /* soft: a lost wake must not fail the send */ }
+    return !instances.noteDispatch(callerId, sessionId, idleTimeoutSeconds == null ? undefined : idleTimeoutSeconds * 1000);
+  } catch { return false; /* soft: a lost wake must not fail the send */ }
 }
 
 // The conductor sends' `humanPrompts` and `pluginPrompts` result fields: the
@@ -117,7 +122,7 @@ async function goneRefusal({ instances }: McpCtx, sessionId: string): Promise<So
 export async function deliver(
   ctx: McpCtx, inst: InstanceLike, text: string,
   opts: { idleTimeoutSeconds?: number; author?: PromptAuthor; undo?: () => void | Promise<unknown> } = {},
-): Promise<{ soft: SoftRefusal } | OutsidePromptFields> {
+): Promise<{ soft: SoftRefusal } | (OutsidePromptFields & { noCallback?: string })> {
   const sessionId = inst.sessionId as string;
   const { author = 'conductor' } = opts;
   const rewriting = rewriteRefusal(inst, sessionId);
@@ -125,11 +130,11 @@ export async function deliver(
   const refused = rewriting ?? (gone ? null : overageUnarmedRefusal(inst));
   let failure: unknown;
   if (!refused && !gone) {
-    noteOwnership(ctx, sessionId, opts.idleTimeoutSeconds);
+    const outsideTree = noteOwnership(ctx, sessionId, opts.idleTimeoutSeconds);
     const outsidePrompts = outsidePromptsFields(ctx, inst);
     try {
       await inst.promptOrQueueSteer(text, [], { author, ...(author === 'conductor' ? senderActor(ctx.callerId) : {}) });
-      return outsidePrompts;
+      return { ...outsidePrompts, ...(outsideTree ? { noCallback: NO_CALLBACK } : {}) };
     } catch (e) { failure = e; }
   }
   await opts.undo?.();   // a throw here reaches the caller: something did change

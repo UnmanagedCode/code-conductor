@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { api, waitFor, instForSession, driveTurn, settle } from './helpers.mjs';
 import { WAKE_CALLBACK_MARKER, WAKE_BODY_SEP } from '../shared/wakeCallback.ts';
 import {
-  setupIdleWake, callTool, spawnReady, spawnDriver, spawnReadyWithScenario,
+  setupIdleWake, callTool, placeBelow, spawnReady, spawnDriver, spawnReadyWithScenario,
   countUserEchoes, findStubFor, findCompletionStubFor,
   findTimeoutStubFor, restWorker, SCENARIO_LONG, SCENARIO_OPEN,
 } from './idleWakeCase.mjs';
@@ -37,6 +37,7 @@ test('the heartbeat repeats without consuming, and the real turn_end wake still 
   // 1s × 2 inside ~4s tolerates a stall of nearly 1s per beat. On the old ~1s
   // span the margin was ~350ms, and that is what flaked under a loaded machine.
   const targetId = await spawnReadyWithScenario('p', SCENARIO_LONG);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -74,6 +75,7 @@ test('turn_end before the first heartbeat wins: exactly one stub, and it is the 
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   // A window nothing can beat, so the completion is guaranteed to be first.
   // MEASURED dispatch→delivered-stub: min 1ms, p50 3ms, max 11ms quiet; under
@@ -111,6 +113,7 @@ test('a heartbeat on a target that is GONE FOR GOOD retires itself after one pin
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const worker = await restWorker('p', SCENARIO_OPEN);
+  placeBelow(worker.sessionId, callerId);
   const caller = instForSession(instances, callerId);
   const beats = () => countUserEchoes(caller,
     ev => ev.text?.includes(worker.sessionId) && ev.text?.includes('did NOT finish'));

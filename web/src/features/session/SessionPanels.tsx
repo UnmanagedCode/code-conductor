@@ -68,7 +68,7 @@ function openEnded(w: EndedWorker, label: string) {
   else void openEndedSession({ sessionId: w.sessionId, project: w.project, worktreeName: w.worktreeName, title: label, push: true });
 }
 
-/** Workers this conductor spawned (MCP spawn_instance), one tap away; behind a switch, the ended ones too. */
+/** Workers this conductor spawned or adopted (MCP spawn_instance, adopt_session), one tap away; behind a switch, the ended ones too. */
 export function SubagentPanel({ inst }: { inst: Instance }) {
   const instances = useStore(appStore, (s) => s.instances);
   const showEnded = useStore(showEndedWorkersStore, (s) => s.show);

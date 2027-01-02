@@ -22,11 +22,12 @@ import { fileURLToPath } from 'node:url';
 import { api, waitFor, instForSession, settle } from './helpers.mjs';
 import { WAKE_BODY_SEP, parseWakeCallback } from '../shared/wakeCallback.ts';
 import {
-  setupIdleWake, callTool, spawnReady, spawnDriver, spawnReadyWithScenario, restWorker,
+  setupIdleWake, callTool, placeBelow, spawnReady, spawnDriver, spawnReadyWithScenario, restWorker,
   findCompletionStubFor,
 } from './idleWakeCase.mjs';
 import { InstanceManager } from '../src/instances.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
+import { noteOwner, placeUnder } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO_BG_BASH_JOB = path.join(__dirname, 'fixtures', 'scenario-bg-bash-job.json');
@@ -62,7 +63,7 @@ function cleanup(...fakes) {
   for (const f of fakes) hub.byId.delete(f.id);
 }
 function armWake(callerSid, targetSid) {
-  hub.noteDispatch(callerSid, targetSid);
+  noteOwner(hub, callerSid, targetSid);
   hub._idleHub.onTurnStart(hub.liveForSession(targetSid).id);
 }
 const emitTurnEnd = (id) => hub.emit('event', { id, ev: { kind: 'turn_end', isError: false, stopReason: 'end_turn' } });
@@ -147,6 +148,7 @@ test('no jobs: the stub carries no jobs block', async () => {
   const m = makeFake({ id: 'm6', sessionId: 'ms6', status: 'turn' });
   const w = makeFake({ id: 'w6', sessionId: 'ws6' });
   inject(c, m, w);
+  placeUnder(w, c, m);
   armWake('cs6', 'ws6');
   armWake('ms6', 'ws6');
   emitTurnEnd('w6');
@@ -214,6 +216,7 @@ test('e2e: the stub lists the job, both rows wait on it, and its exit re-invokes
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const workerSid = await spawnReadyWithScenario('p', SCENARIO_BG_BASH_JOB);
+  placeBelow(workerSid, callerId);
   const caller = instForSession(instances, callerId);
   const worker = await startJob(callerId, workerSid);
 
@@ -242,6 +245,7 @@ test('e2e kill: kill_instance on the worker clears its owner\'s waitingOnJob', a
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const workerSid = await spawnReadyWithScenario('p', SCENARIO_BG_BASH_JOB);
+  placeBelow(workerSid, callerId);
   const caller = instForSession(instances, callerId);
   await startJob(callerId, workerSid);
   await waitFor(async () => (await waitingOnJob(caller.id)) === true);
@@ -255,6 +259,7 @@ test('e2e crash: a worker killed outright with a job tracked leaves no row waiti
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const worker = await restWorker('p', SCENARIO_BG_BASH_JOB);
+  placeBelow(worker.sessionId, callerId);
   const caller = instForSession(instances, callerId);
   await startJob(callerId, worker.sessionId);
   await waitFor(async () => (await waitingOnJob(caller.id)) === true);

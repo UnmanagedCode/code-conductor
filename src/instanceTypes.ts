@@ -117,9 +117,9 @@ export interface InstanceLike {
   readonly runId: string | null;
   // The result of a session started with an output schema, else null.
   readonly submission: Submission | null;
-  // The public sessionId of the conductor that spawned or resumed this session.
+  // The public sessionId of the conductor that spawned, adopted or resumed this session.
   readonly parentSessionId: string | null;
-  // The public sessionId of the run root this conducted session is attributed to (fixed at create).
+  // The public sessionId of the run root this conducted session is attributed to.
   readonly rootSessionId: string | null;
   readonly cwd: string;
   // WHERE THIS SESSION'S TRANSCRIPT LIVES — the cwd plus the machine coordinate
@@ -301,6 +301,15 @@ export interface InstanceLike {
   readonly contextChip: ContextChipSlot;
 }
 
+export interface AdoptRefusal {
+  ok: false;
+  code: 'INVALID_ADOPT_TARGET' | 'SESSION_HAS_CONDUCTOR';
+  sessionId: string;
+  reason: string;
+}
+// `adopted` is false for a session that was the caller's own worker already.
+export type AdoptResult = { sessionId: string; adopted: boolean } | AdoptRefusal;
+
 // One session spawned (transitively) under a root, as the resume manifest
 // carries it — see InstanceManager.conductedSubtreeOf.
 export interface SubtreeRow {
@@ -451,6 +460,8 @@ export interface InstanceManagerLike {
   pristine: PristineTracker;
   pristineFor(sessionId: string): InstanceLike | null;
   liveForSession(sessionId: string): InstanceLike | null;
+  // See InstanceManager.adoptSession.
+  adoptSession(inst: InstanceLike, caller: InstanceLike): Promise<AdoptResult>;
   // See InstanceManager.adoptOwnedResume.
   adoptOwnedResume(resume: string, callerInstanceId: string): InstanceLike | null;
   // The last spontaneous exit of a session by its exact PUBLIC id, or null. In
@@ -462,8 +473,11 @@ export interface InstanceManagerLike {
   isSessionLive(sessionId: string): boolean;
   remove(id: string, opts?: { actor?: Actor }): Promise<unknown>;
   respawn(id: string, opts?: { actor?: Actor }): Promise<InstanceLike>;
-  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): void;
-  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean };
+  // Is `sessionId` below `ownerId` in the spawn tree? See InstanceManager.isBelow.
+  isBelow(sessionId: string, ownerId: string): boolean;
+  // Both answer whether the caller owns the target (src/idleSubscriptions.ts).
+  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): boolean;
+  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean; owned: boolean };
   notifyOwners(senderSessionId: string, message: string): Promise<NotifyResult>;
   disarmIdleSilently(callerSessionId: string, targetInstanceId: string): void;
   armSessionRenew(instanceId: string, opts: { summary: string; followUp?: string | null }): void;

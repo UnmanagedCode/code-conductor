@@ -82,13 +82,13 @@ Under `--output-format text` a completed schema run prints the value as one JSON
 - **Consumers ignore unknown `type`s**: the CLI's own line types are not cc's to fix.
 
 **`--include-workers`** (only with `stream-json`) streams every session in the run's tree, each line labelled.
-- **Membership:** the tree `InstanceManager.isTreeQuiescent` judges (`runTreeIds`, `inRunTree`): the root, every conducted session attributed to the root at create (`rootSessionId`, so a grandchild whose section lead has left still counts), and everything those own transitively. A session admitted once streams for the rest of the run, even after it leaves the tree. A session found outside is re-checked on its next line after any manager `status` or `subscription_changed` event (a dispatch from a tree member brings one in before its turn's lines).
+- **Membership:** the tree `InstanceManager.isTreeQuiescent` judges (`runTreeIds`, `inRunTree`): the root, every conducted session attributed to the root (`rootSessionId`, so a grandchild whose section lead has left still counts), and everything those own transitively. A session admitted once streams for the rest of the run, even after it leaves the tree. A session found outside is re-checked on its next line after any manager `status` or `subscription_changed` event (a spawn or an `adopt_session` by a tree member brings one in). A session outside the spawn tree that a member merely prompts is neither waited for nor streamed.
 - **Labels** — read from the instance when the line arrives, never from the line. Every key in the table is always present; a missing value is JSON `null`, never an absent key.
 
 | Field | Value |
 |---|---|
 | `cc_session_id` | The session's cc public id — stable when the CLI's `session_id` rotates on `/clear`. |
-| `cc_parent_session_id` | The public id of the conductor that spawned or resumed it, or `null`. |
+| `cc_parent_session_id` | The public id of the conductor that spawned, adopted or resumed it, or `null`. |
 | `cc_root_session_id` | The run root's public id. |
 | `cc_role` | `conductor` for a `.conduct` session — the root and section leads — else `worker`. |
 | `cc_project` | The session's project. |

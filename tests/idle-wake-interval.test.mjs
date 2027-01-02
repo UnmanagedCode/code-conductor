@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, waitFor, instForSession, driveTurn, settle } from './helpers.mjs';
 import {
-  setupIdleWake, callTool, spawnReady, spawnDriver, spawnReadyWithScenario,
+  setupIdleWake, callTool, placeBelow, spawnReady, spawnDriver, spawnReadyWithScenario,
   countUserEchoes, findStubFor, findCompletionStubFor,
   findTimeoutStubFor, SCENARIO_PACED, SCENARIO_OPEN,
 } from './idleWakeCase.mjs';
@@ -26,6 +26,7 @@ test('idempotency: a dispatch plus a mid-turn steer produce exactly ONE wake', a
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_PACED);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 
@@ -59,6 +60,7 @@ test('idempotency is ONE INTERVAL, not one map entry: no beat survives the turn_
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_PACED);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
   const beats = () => countUserEchoes(caller,
@@ -116,6 +118,7 @@ test('a turn_end DELIVERY clears the interval — no spurious heartbeat follows'
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReady('p');
+  placeBelow(targetId, callerId);
 
   const caller = instForSession(instances, callerId);
   await driveTurn(instances, targetId, () => callTool('send_prompt',
@@ -142,6 +145,7 @@ test('control — an armed heartbeat DOES fire inside the same window', async ()
   await api(baseUrl, 'POST', '/api/projects', { name: 'p' });
   const callerId = await spawnDriver();
   const targetId = await spawnReadyWithScenario('p', SCENARIO_OPEN);
+  placeBelow(targetId, callerId);
   const target = instForSession(instances, targetId);
   const caller = instForSession(instances, callerId);
 

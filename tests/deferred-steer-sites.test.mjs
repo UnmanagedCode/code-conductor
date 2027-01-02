@@ -23,6 +23,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { placeUnder } from './placeUnder.mjs';
 import { MID_TURN_NOTE, POST_STOP_STEER_NOTE } from '../src/instances.ts';
 import { addCustomModel } from '../src/appSettings.ts';
 import { approvePlan, rejectPlan, answerQuestion, sendPrompt } from '../src/mcp/handlers.ts';
@@ -236,6 +237,7 @@ test('C-T4 unflagged + mid-turn is byte-identical for all three handlers', async
 test('C-T5 the armed idle wake survives the stop and fires on the steered turn', async () => {
   const caller = await setupWorker({ flagged: false });
   const target = await busyMidTextBlock();
+  placeUnder(target, caller);
 
   await approvePlan(
     { sessionId: target.sessionId }, { instances, callerId: caller.sessionId });

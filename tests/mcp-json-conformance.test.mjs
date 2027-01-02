@@ -32,6 +32,7 @@ import { addCustomConvention } from '../src/projectConventions.ts';
 import { disposeSystemHandles } from '../src/systems/registry.ts';
 import { hostPlatform } from '../src/platform/index.ts';
 import { _resetForTest as resetShellEnvCache } from '../src/claudeShellEnv.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 // The host's /etc/gitconfig could hold an identity, which would hide
 // `gitIdentityMissing` from the closed schemas below. Module scope, so it is set
@@ -311,13 +312,28 @@ test('a session in its turn notifies its conductor', async () => {
   const owner = await spawnRest('demo');
   const sender = await spawnRest('demo');
   await refused('notify_conductor', { message: 'news' }, 'NO_CONDUCTOR', { caller: sender });
-  srv.instances.noteDispatch(owner, sender);
+  noteOwner(srv.instances, owner, sender);
   const inst = instForSession(srv.instances, sender);
   inst._handleStdoutLine(JSON.stringify({ type: 'stream_event', event: { type: 'message_start',
     message: { id: 'msg_notify', role: 'assistant', usage: { input_tokens: 1, output_tokens: 1 } } } }));
   assert.equal(inst.status, 'turn', 'premise: the sender is in a turn');
   assert.deepEqual(await ok('notify_conductor', { message: 'news' }, { caller: sender }), { delivered: 1, held: 0 });
 });
+
+test('a conductor takes over a session started by hand', async () => {
+  const hand = await spawnRest('demo');
+  assert.deepEqual(await ok('adopt_session', { sessionId: hand }, { caller: callerSid }), { sessionId: hand, adopted: true });
+  await refused('adopt_session', { sessionId: callerSid }, 'INVALID_ADOPT_TARGET', { caller: callerSid });
+});
+
+// Invariant: the schema of a call that can say `noCallback` admits it.
+for (const [tool, args] of [['send_prompt', { text: 'go' }], ['set_idle_timeout', { timeoutSeconds: 60 }]]) {
+  test(`${tool} on a session outside the caller's tree carries noCallback`, async () => {
+    const outside = await spawnRest('demo');
+    const res = await ok(tool, { sessionId: outside, ...args }, { caller: callerSid });
+    assert.equal(typeof res.noCallback, 'string', JSON.stringify(res));
+  });
+}
 
 test('a playbook-tracked worker reports the tracked playbook_state', async () => {
   const solo = await ok('describe_playbook', { id: 'solo' });

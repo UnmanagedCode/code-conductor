@@ -15,7 +15,7 @@ import { mkdtemp } from './tmpRegistry.mjs';
 // The reviewed conductor-only set: a tool that spawns, drives, lands or retires a
 // session, or mutates the project/workspace registry. A flip must be deliberate.
 const CONDUCTOR_ONLY = [
-  'spawn_instance', 'send_prompt', 'set_mode', 'approve_plan', 'reject_plan', 'answer_question',
+  'spawn_instance', 'adopt_session', 'send_prompt', 'set_mode', 'approve_plan', 'reject_plan', 'answer_question',
   'set_idle_timeout', 'prune_session', 'interrupt_turn', 'kill_instance',
   'create_worktree', 'delete_worktree', 'sync_worktree', 'merge_worktree',
   'create_workspace', 'delete_workspace', 'rename_workspace', 'set_project_workspace',

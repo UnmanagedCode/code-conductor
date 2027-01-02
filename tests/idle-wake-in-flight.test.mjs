@@ -11,6 +11,7 @@ import { InstanceManager } from '../src/instances.ts';
 import { SessionTransition } from '../src/sessionTransition.ts';
 import { PARKED_BACKSTOP_MS } from '../src/idleSubscriptions.ts';
 import { hold } from './transitionHolds.mjs';
+import { noteOwner } from './placeUnder.mjs';
 
 const mkFake = (id, sessionId, over = {}) => ({
   id, sessionId, project: 'p', proc: { pid: 1 }, status: 'idle', acceptsMidTurnSteering: true,
@@ -25,7 +26,7 @@ function rig(conductorOver = {}) {
   const conductor = mkFake('c', 'cs', conductorOver);
   const worker = mkFake('w', 'ws', { status: 'turn' });
   instances.byId.set('w', worker); instances.byId.set('c', conductor);
-  instances.noteDispatch('cs', 'ws');
+  noteOwner(instances, 'cs', 'ws');
   hub.onTurnStart('w');
   const changes = [];
   instances.on('subscription_changed', (e) => changes.push(e));

@@ -75,7 +75,7 @@ import { getTitle } from '../sessionStore.ts';
 import { validateArgs } from '../argValidation.ts';
 import { buildRenewRequest, renewalDeferredBy } from '../sessionRenew.ts';
 import { getInst, getInstOrDisk, notLiveRefusal, type SoftRefusal } from './sessionLookup.ts';
-import { findSendTarget, deliver } from './workerSend.ts';
+import { findSendTarget, deliver, NO_CALLBACK } from './workerSend.ts';
 import { buildForwardFrame } from '../../shared/forwardFrame.ts';
 import { contextReading } from '../sessionPrune.ts';
 import type { PlaybookGate } from './playbookGate.ts';
@@ -907,9 +907,9 @@ export async function spawnInstance(args: SpawnArgs, ctx: McpCtx) {
       // create()'s store recovery (isPersistent(resume)) decides, so a
       // session the human made persistent stays persistent.
       debug: args.debug,
-      // Marks a "conducted" session (a worker an orchestrator conducts). This
-      // is the ONLY place a session is first marked; the browser UI / HTTP
-      // spawn path leaves it false.
+      // Marks a "conducted" session (a worker an orchestrator conducts). Only
+      // this and adopt_session first mark one; the browser UI / HTTP spawn path
+      // leaves it false.
       conducted: true,
       // Which conductor spawned this worker, for the frontend's sub-agent
       // panel. An instanceId, not a sessionId: SubagentPanel and
@@ -1058,8 +1058,8 @@ export async function setMode({ sessionId, mode }: { sessionId: string; mode: st
 // Shorten the heartbeat window on one of the caller's sessions, for a
 // heartbeat that is already running and for the target's later turns. It arms
 // no wake (a target entering a turn does, see src/idleSubscriptions.ts), but
-// it does record the caller as an owner of the target. `armed` says whether a
-// live heartbeat was re-armed; an idle target whose wake is held for
+// it does record the caller as an owner of a target in its tree. `armed` says
+// whether a live heartbeat was re-armed; an idle target whose wake is held for
 // background work still has one.
 export async function setIdleTimeout({ sessionId, timeoutSeconds }: { sessionId: string; timeoutSeconds: number }, { instances, callerId }: McpCtx) {
   if (!instances) throw new Error('orchestrator has no InstanceManager');
@@ -1074,7 +1074,24 @@ export async function setIdleTimeout({ sessionId, timeoutSeconds }: { sessionId:
   const r = await getInst(instances, sessionId);
   if ('soft' in r) return r.soft;
   const res = instances.setIdleTimeout(callerId, sessionId, timeoutSeconds * 1000);
-  return { sessionId, armed: res.armed };
+  return { sessionId, armed: res.armed, ...(res.owned ? {} : { noCallback: NO_CALLBACK }) };
+}
+
+// Take a running session over as the caller's worker. The rules are
+// InstanceManager.adoptSession's.
+export async function adoptSession({ sessionId }: { sessionId: string }, { instances, callerId }: McpCtx) {
+  if (!instances) throw new Error('orchestrator has no InstanceManager');
+  if (!callerId) {
+    throw new Error(
+      'caller identity missing — call the MCP URL as `/mcp/<sessionId>`. ' +
+      'Spawn this instance through the orchestrator so its MCP config carries the caller sessionId.',
+    );
+  }
+  const r = await getInst(instances, sessionId);
+  if ('soft' in r) return r.soft;
+  const caller = instances.liveForSession(callerId);
+  if (!caller) throw new Error(`caller session not live: ${callerId}`);
+  return instances.adoptSession(r.inst, caller);
 }
 
 // Title the CALLING session. There is no target argument: callerId is the
@@ -1234,7 +1251,10 @@ export async function renewSession(
   return {
     requested: true,
     sessionId: inst.sessionId,
-    note: 'the worker writes its own summary and may decline; you are woken either way.',
+    ...(sent.noCallback
+      ? { note: 'the worker writes its own summary and may decline, and nothing tells you which. '
+          + 'describe_session shows a new lastRotatedAt once it has renewed.', noCallback: sent.noCallback }
+      : { note: 'the worker writes its own summary and may decline; you are woken either way.' }),
   };
 }
 

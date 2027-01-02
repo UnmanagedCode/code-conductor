@@ -13,6 +13,7 @@ import { hold } from './transitionHolds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, freshProjectsRoot, rmrf } from './helpers.mjs';
+import { placeUnder } from './placeUnder.mjs';
 import { settleSessionWrites, getSessionMode } from '../src/sessionStore.ts';
 import { sendPrompt, approvePlan, rejectPlan, answerQuestion, renewSession } from '../src/mcp/handlers.ts';
 import { deliver } from '../src/mcp/workerSend.ts';
@@ -68,6 +69,7 @@ for (const [hold, [code, apply]] of Object.entries(HOLD)) {
   for (const [tool, run] of Object.entries(TOOLS)) {
     test(`${tool} refuses (${hold}) with ${code} and changes nothing`, async () => {
       const cond = await spawn('plan'); const w = await spawn('plan');
+      placeUnder(w, cond);
       if (tool === 'answer_question') await ask(w);
       await apply(w);
       const echoesBefore = echoes(w);
@@ -116,6 +118,7 @@ for (const [what, code, change] of [
 ]) {
   test(`approve_plan sends nothing and restores plan mode when ${what} while the mode is being set`, async () => {
     const cond = await spawn('plan'); const w = await spawn('plan');
+    placeUnder(w, cond);
     const setMode = w.setMode.bind(w);
     w.setMode = async (mode) => {
       const out = await setMode(mode);
@@ -132,6 +135,7 @@ for (const [what, code, change] of [
 
 test('approve_plan reports the exit cause when the worker crashes while the mode is being set', async () => {
   const cond = await spawn('plan'); const w = await spawn('plan');
+  placeUnder(w, cond);
   const setMode = w.setMode.bind(w);
   w.setMode = async (mode) => {
     const out = await setMode(mode);
@@ -176,6 +180,7 @@ test('approve_plan restores plan mode while the worker is being stopped but stil
 
 test('send_prompt with forward refuses when the target starts rewinding during the source read', async () => {
   const cond = await spawn('plan'); const src = await spawn('plan'); const w = await spawn('plan');
+  placeUnder(w, cond);
   src._emitUi({ kind: 'text_delta', msgId: 'm-src', blockIdx: 0, text: 'findings' });
   src._emitUi({ kind: 'turn_end' });
   const snapshot = src.ringSnapshot.bind(src);
@@ -192,6 +197,7 @@ test('send_prompt with forward refuses when the target starts rewinding during t
 for (const [tool, run] of Object.entries(TOOLS)) {
   test(`${tool} records ownership before it sends`, async () => {
     const cond = await spawn('plan'); const w = await spawn('plan');
+    placeUnder(w, cond);
     if (tool === 'answer_question') await ask(w);
     let atSend = null;
     w.prompt = async () => { atSend = { owned: owned(cond), renewalRequested: instances._sessionRenew.pending.has(w.id) }; };
@@ -202,6 +208,7 @@ for (const [tool, run] of Object.entries(TOOLS)) {
 
 test('renew_session drops its request when the send throws', async () => {
   const cond = await spawn('plan'); const w = await spawn('plan');
+  placeUnder(w, cond);
   sendFails(w);
   await assert.rejects(() => renewSession({ sessionId: w.sessionId }, { instances, callerId: cond.sessionId }), /send blew up/);
   assert.equal(instances._sessionRenew.pending.has(w.id), false);

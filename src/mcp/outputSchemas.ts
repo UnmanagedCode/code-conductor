@@ -182,7 +182,9 @@ const SESSION_ROW = obj({
 });
 
 const OUTSIDE_PROMPTS = { humanPrompts: strArr, pluginPrompts: strArr };
-const SENT = obj({ sessionId: nullable(str), mode: str, sentText: str, ...OUTSIDE_PROMPTS }, { optional: Object.keys(OUTSIDE_PROMPTS) });
+// The optional fields of every conductor send (deliver, src/mcp/workerSend.ts).
+const SEND_NOTES = { ...OUTSIDE_PROMPTS, noCallback: str };
+const SENT = obj({ sessionId: nullable(str), mode: str, sentText: str, ...SEND_NOTES }, { optional: Object.keys(SEND_NOTES) });
 
 const SYNC_BASE = { ok: lit(true), ahead: int, behind: int };
 
@@ -271,12 +273,13 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
     lastSeq: int, trimmedBefore: int, hasMore: bool, nextFrom: int,
   }),
   spawn_instance: CONDUCTOR_VIEW,
-  send_prompt: obj({ sessionId: nullable(str), status: str, forwarded: int, ...OUTSIDE_PROMPTS }, { optional: ['forwarded', ...Object.keys(OUTSIDE_PROMPTS)] }),
+  adopt_session: obj({ sessionId: str, adopted: bool }),
+  send_prompt: obj({ sessionId: nullable(str), status: str, forwarded: int, ...SEND_NOTES }, { optional: ['forwarded', ...Object.keys(SEND_NOTES)] }),
   set_mode: obj({ sessionId: nullable(str), mode: str }),
   approve_plan: SENT,
   reject_plan: SENT,
   answer_question: SENT,
-  set_idle_timeout: obj({ sessionId: str, armed: bool }),
+  set_idle_timeout: obj({ sessionId: str, armed: bool, noCallback: str }, { optional: ['noCallback'] }),
   set_session_title: obj({ sessionId: str, title: nullable(str) }),
   notify_conductor: obj({ delivered: int, held: int }),
   run_code: variants(
@@ -290,7 +293,7 @@ export const OUTPUT_SCHEMAS: Record<string, Schema> = {
   cancel_run: obj({ runId: str, cancelling: lit(true) }),
   renew_session: variants(
     obj({ ok: lit(true), sessionId: str, willClearAtTurnEnd: lit(true), message: str }),
-    obj({ requested: lit(true), sessionId: nullable(str), note: str }),
+    obj({ requested: lit(true), sessionId: nullable(str), note: str, noCallback: str }, { optional: ['noCallback'] }),
   ),
   prune_session: obj({
     ok: lit(true), sessionId: nullable(str), keptTurns: int, prunedTurns: int,

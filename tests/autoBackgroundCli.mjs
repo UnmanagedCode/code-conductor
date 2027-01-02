@@ -1,5 +1,5 @@
 // Shared rig for the two gated auto-background-cli*.real.test.mjs files: a
-// REAL `claude` worker behind a real cc, owned by an in-process fake that
+// REAL `claude` worker behind a real cc, placed below an in-process fake that
 // dispatches to it with send_prompt (so the wake is armed as in production).
 // The worker is told to call cc's own run_code with a program that waits
 // RUN_CODE_WAIT_MS, then reply DONE.
@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootServer, api, waitFor, instForSession } from './helpers.mjs';
 import { InProcessClaudeLauncher } from './inProcessLauncher.mjs';
+import { placeUnder } from './placeUnder.mjs';
 import { RealClaudeLauncher } from '../src/claudeLauncher.ts';
 import { setAutoBackground, AUTO_BACKGROUND_MIN_MS } from '../src/appSettings.ts';
 import { claudeConfigDir } from '../src/claudeConfigDir.ts';
@@ -71,6 +72,7 @@ export async function runRealWorker({ enabled, done, timeout = 55_000 }) {
     finally { if (prev === undefined) delete process.env.CC_TEST_REAL_WORKER; else process.env.CC_TEST_REAL_WORKER = prev; }
     await waitFor(() => instForSession(instances, w.sessionId)?.status === 'idle', { timeout: 30_000 });
     worker = instForSession(instances, w.sessionId);
+    placeUnder(worker, instForSession(instances, owner.sessionId));
 
     // One ordered log: worker events (with the agent count at that moment) and wakes.
     const log = [];

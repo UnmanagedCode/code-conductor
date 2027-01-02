@@ -46,7 +46,7 @@ import type { LaunchWrap } from './systems/fuse/wrap.ts';
 import { pidIsAlive, procStartSync } from './systems/fuse/driver.ts';
 import {
   getTitle as getSessionTitle, getSessionBackend, setSessionBackend, getSessionMode, setSessionMode,
-  loadSessions, resolveOwner, markConducted, setSessionPlace, isPersistent, setSegmentPersistent, getTurnMarks, recordTurnEnd,
+  loadSessions, resolveOwner, cachedParentOf, markConducted, setSessionPlace, isPersistent, setSegmentPersistent, getTurnMarks, recordTurnEnd,
   type SessionBackendRecord, type TurnMarks,
 } from './sessionStore.ts';
 import { conductedLineage } from './conductorSpawns.ts';
@@ -112,7 +112,7 @@ import { segmentsOf } from './instances/segments.ts';
 export { sessionTmpDir, sweepSessionTmpDirs } from './instances/sessionTmp.ts';
 import { defaultClaudeLauncher, RealClaudeLauncher, resolveClaudeBin, resolveBackendLaunch } from './claudeLauncher.ts';
 import { hostPlatform, type Platform } from './platform/index.ts';
-import type { Actor, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
+import type { Actor, AdoptRefusal, AdoptResult, CreateInstanceInput, ExitCause, InstanceLike, InstanceManagerLike, InstanceSummary, LaunchCause, ModelSwitchState, RingSeam, SubtreeRow } from './instanceTypes.ts';
 import type { UiEvent, UiEventOf, UserEchoAttachment, PromptAuthor } from '../shared/uiEvent.ts';
 import { formatWidgetReplyBlock, promptTextBlock, type WidgetReply } from '../shared/widget.ts';
 import { authorMarkerBlock, outsidePromptFields, type HumanPromptQuote, type OutsidePromptFields } from './promptAuthor.ts';
@@ -554,10 +554,10 @@ export class Instance extends EventEmitter implements InstanceLike {
   pristine: boolean;
   draftTitle: string | null = null;
   conducted: boolean;
-  // The live form of parentSessionId: the spawner's instance. Resolved at create,
-  // re-formed when a stopped spawner is resumed (_reclaimWorkers) or resumes this
-  // worker itself (adoptOwnedResume). While the spawner is stopped it names an
-  // instance that is no longer registered.
+  // The live form of parentSessionId: the instance of the conductor that spawned
+  // adopted or resumed this session. Resolved at create, re-formed through
+  // _linkToSpawner. While that conductor is stopped it names an instance that is no
+  // longer registered.
   callerInstanceId: string | null;
   // The background program that started this worker with `cc.agent`, else null.
   // The program waits for the worker, so the spawner is not woken by it
@@ -568,12 +568,13 @@ export class Instance extends EventEmitter implements InstanceLike {
   // Built with the instance, so the CLI's first tools/list carries the tool, and
   // never persisted.
   readonly submission: Submission | null;
-  // Public sessionId of the conductor that spawned this worker, resolved once at
-  // create: from the caller, or on a caller-less resume from the stored chain.
-  // Recorded on the session as `parent` at spawn.
+  // Public sessionId of the conductor directly above this worker in the spawn
+  // tree, resolved at create: from the caller, or on a caller-less resume from the
+  // stored chain. Replaced by adoptSession. Recorded on the session as `parent`.
   parentSessionId: string | null;
   // Public sessionId of the root of this instance's live spawn chain, resolved at
-  // create (_doCreateResolved), re-formed with callerInstanceId, never persisted.
+  // create (_doCreateResolved), re-formed when this session or one above it gets
+  // another spawner (_linkToSpawner), never persisted.
   // summary() reports it only while this conducted instance is live.
   rootSessionId: string | null;
   // The sticky ask this session is waiting on the user for (src/awaitingUser.ts),
@@ -3747,10 +3748,10 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
 
   // Idle-wake graph — see src/idleSubscriptions.ts. The manager forwards to the
   // hub so MCP handlers, wsHub, the resume path, and tests all reach one surface.
-  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): void {
+  noteDispatch(callerSessionId: string, targetSessionId: string, timeoutMs?: number): boolean {
     return this._idleHub.noteDispatch(callerSessionId, targetSessionId, timeoutMs);
   }
-  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean } {
+  setIdleTimeout(callerSessionId: string, targetSessionId: string, timeoutMs: number): { armed: boolean; owned: boolean } {
     return this._idleHub.setIdleTimeout(callerSessionId, targetSessionId, timeoutMs);
   }
   notifyOwners(senderSessionId: string, message: string): Promise<NotifyResult> {
@@ -3886,7 +3887,7 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // isIdleCaller covers.
   //
   // The tree is every conducted session carrying the root's durable attribution
-  // (rootSessionId, fixed at create) plus everything those and the root own
+  // (rootSessionId) plus everything those and the root own
   // transitively (ownedTreeOf). The ownership walk alone is not enough: a section
   // lead that leaves byId (a normal one's exit, a remove) takes its ownership edges
   // with it, while its workers may still be mid-turn.
@@ -4039,15 +4040,71 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return inst;
   }
 
-  // Makes `spawner` the worker's owner. False when a live (or coming-up) owner
-  // already has it.
+  // Public ids of every session above `sessionId` in the spawn tree. Each step takes
+  // the registered instance's parent, else the recorded one, so a session in
+  // between that is stopped or has left the registry does not break the chain. Ends
+  // on a cycle in the records (one a conductor-side resume can create).
+  ancestorsOf(sessionId: string): Set<string> {
+    const above = new Set<string>();
+    const parentOf = (id: string): string | null =>
+      (this.liveForSession(id) ?? this.anyForSession(id))?.parentSessionId ?? cachedParentOf(id);
+    for (let p = parentOf(sessionId); p && p !== sessionId && !above.has(p); p = parentOf(p)) above.add(p);
+    return above;
+  }
+  // In a recorded cycle each session is above the other, and then neither is below.
+  isBelow(sessionId: string, ownerId: string): boolean {
+    return this.ancestorsOf(sessionId).has(ownerId) && !this.ancestorsOf(ownerId).has(sessionId);
+  }
+
+  // Makes `spawner` the worker's owner, and its root the root of everything below
+  // the worker. False when a live (or coming-up) owner already has it, or when the
+  // worker is above `spawner`: each would then be the other's owner, and they would
+  // wake each other without end.
   _linkToSpawner(inst: Instance, spawner: Instance): boolean {
     const owner = inst.callerInstanceId ? this.byId.get(inst.callerInstanceId) : undefined;
     if (owner && isLiveOrComingUp(owner)) return false;
+    if (spawner.sessionId && inst.sessionId && this.ancestorsOf(spawner.sessionId).has(inst.sessionId)) return false;
+    const root = rootSessionOf(spawner);
     inst.callerInstanceId = spawner.id;
-    inst.rootSessionId = rootSessionOf(spawner);
+    inst.rootSessionId = root;
     inst.emit('status', inst.summary());
+    for (const x of this.byId.values()) {
+      if (x === inst || !x.conducted || x.rootSessionId === root || !x.sessionId || !inst.sessionId) continue;
+      if (!this.ancestorsOf(x.sessionId).has(inst.sessionId)) continue;
+      x.rootSessionId = root;
+      x.emit('status', x.summary());
+    }
     return true;
+  }
+
+  // `adopt_session`: `caller` takes a running session over as its worker, whoever
+  // started it. A session with a running conductor, and one above the caller, are
+  // refused. No await before the store write: two conductors adopting at once must
+  // not both win.
+  async adoptSession(inst: Instance, caller: Instance): Promise<AdoptResult> {
+    const callerSid = caller.sessionId as string;
+    const sid = inst.sessionId as string;
+    const refuse = (code: AdoptRefusal['code'], reason: string): AdoptResult => ({ ok: false, code, sessionId: sid, reason });
+    if (inst === caller) return refuse('INVALID_ADOPT_TARGET', 'that sessionId is your own.');
+    const adopted = inst.callerInstanceId !== caller.id;
+    if (adopted) {
+      if (this.ancestorsOf(callerSid).has(sid)) {
+        return refuse('INVALID_ADOPT_TARGET', 'that session is above you in the spawn tree, so it cannot become your worker.');
+      }
+      const parent = inst.parentSessionId;
+      if (parent && parent !== callerSid && this.isSessionLive(parent)) {
+        return refuse('SESSION_HAS_CONDUCTOR',
+          `session \`${parent}\` is running and conducts it. It can be adopted once that session has stopped.`);
+      }
+      inst.conducted = true;
+      inst.parentSessionId = callerSid;
+      inst._setAwaitingUser(null);
+      this._linkToSpawner(inst, caller);
+      this._idleHub.onAdopted(caller.id, inst.id);
+    }
+    await markConducted(sid, { parent: callerSid });
+    if (adopted) this.emit('list_changed');
+    return { sessionId: sid, adopted };
   }
 
   // A resumed session takes back the registered workers that record it as their
@@ -5047,8 +5104,8 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
   // reconstructing it from a transcript; `parentSessionId` is the spawner's
   // CURRENT sessionId (a rotated parent resolves), so whoever resumes a row knows
   // which session re-spawns it. A background program's agents are left out: they
-  // end with their program. The spawn graph needs no visited set: a caller
-  // exists before its child, so it is acyclic.
+  // end with their program. The walk needs no visited set: _linkToSpawner refuses
+  // a link that would close a cycle.
   conductedSubtreeOf(rootId: string): SubtreeRow[] {
     const out: SubtreeRow[] = [];
     const queue = [rootId];
@@ -5069,9 +5126,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return out;
   }
 
-  // Live (proc-attached) instances spawned by conductorId, for the renewal state
-  // block (src/sessionRenew.ts): a safety net so a worker missing from a degraded
-  // self-authored summary is never orphaned. A background program's agents are left
+  // Live (proc-attached) instances conductorId spawned or adopted, for the renewal
+  // state block (src/sessionRenew.ts): a safety net so a worker missing from a
+  // degraded self-authored summary is never orphaned. A background program's agents are left
   // out: the block names the program, and it retires them.
   liveOwnedBy(conductorId: string): Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> {
     const out: Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> = [];

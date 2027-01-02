@@ -18,6 +18,7 @@ import { SessionTransition } from '../src/sessionTransition.ts';
 import { sleep, waitFor } from './poll.mjs';
 import { hold } from './transitionHolds.mjs';
 import { heldRun } from './backgroundRunCase.mjs';
+import { noteOwner } from './placeUnder.mjs';
 
 const tick = () => sleep(15);
 
@@ -45,7 +46,7 @@ function rig() {
     instances.byId.set(id, inst);
     return inst;
   };
-  const own = (owner, target) => instances.noteDispatch(owner.sessionId, target.sessionId);
+  const own = (owner, target) => noteOwner(instances, owner.sessionId, target.sessionId);
   const start = (x) => { x.status = 'turn'; hub.onTurnStart(x.id); };
   const end = (x) => {
     x.status = 'idle';
@@ -213,9 +214,11 @@ test('an exited or crashed worker does not block; a live busy one does', async (
   await r.teardown();
 });
 
-test('ownedTreeOf follows spawn and dispatch ownership transitively, and only below the root', async () => {
+test('ownedTreeOf follows spawned and prompted sessions transitively, and only below the root', async () => {
   const r = rig();
   const R = r.mk('R'), C = r.mk('C');
+  const outside = r.mk('Z', { status: 'turn' });
+  assert.equal(r.instances.noteDispatch(R.sessionId, outside.sessionId), false, 'premise: the root prompted a session outside its tree');
   r.mk('S', { callerInstanceId: 'R' });
   const G = r.mk('G', { callerInstanceId: 'C' });
   const other = r.mk('X'), Y = r.mk('Y');
@@ -226,11 +229,13 @@ test('ownedTreeOf follows spawn and dispatch ownership transitively, and only be
   await r.teardown();
 });
 
-test('ownedTreeOf terminates on mutual ownership and never lists the root', async () => {
+test('a worker that prompts the root does not put the root in a tree', async () => {
   const r = rig();
   const R = r.mk('R'), C = r.mk('C');
-  r.own(R, C); r.own(C, R);
+  r.own(R, C);
+  assert.equal(r.instances.noteDispatch(C.sessionId, R.sessionId), false);
   assert.deepEqual(r.hub.ownedTreeOf('R'), ['C']);
+  assert.deepEqual(r.hub.ownedTreeOf('C'), []);
   assert.equal(r.instances.isTreeQuiescent('R'), true);
   await r.teardown();
 });

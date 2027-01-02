@@ -15,6 +15,7 @@ import { settleSessionWrites } from '../src/sessionStore.ts';
 import { sessionTmpDir } from '../src/instances.ts';
 import { localPlace } from '../src/projects.ts';
 import { conventionSkillsDir } from '../src/conventionSkills.ts';
+import { noteOwner } from './placeUnder.mjs';
 
 const SCENARIO = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'scenario-instance.json');
 let ctx, baseUrl, instances, launcher, home;
@@ -102,7 +103,7 @@ async function owned(inst) {
   const owner = await spawn({ project: 'q' });
   const sent = [];
   owner.prompt = async (t) => { sent.push(t); };
-  instances.noteDispatch(owner.sessionId, inst.sessionId, 600_000);
+  noteOwner(instances, owner.sessionId, inst.sessionId, 600_000);
   instances._idleHub.onTurnStart(inst.id);
   assert.ok(instances._idleSubscribers.get(inst.id)?.has(owner.id), 'premise: armed');
   return { owner, sent };
@@ -127,8 +128,8 @@ cell('idle wakes', 'project deleted, as one group', async (t) => {
       const G = await spawn({ persistent });
       const sent = [];
       for (const x of [O, C]) x.prompt = async (text) => { sent.push(text); };
-      instances.noteDispatch(O.sessionId, C.sessionId, 600_000);
-      instances.noteDispatch(C.sessionId, G.sessionId, 600_000);
+      noteOwner(instances, O.sessionId, C.sessionId, 600_000);
+      noteOwner(instances, C.sessionId, G.sessionId, 600_000);
       G._setStatus('turn'); C._setStatus('turn');
       C._setStatus('idle'); C._emitUi({ kind: 'turn_end' });
       assert.ok(instances._idleHub._holding.has(C.id), 'premise: O\'s wake is held on C');

@@ -9,6 +9,7 @@ import { settleSessionWrites } from '../src/sessionStore.ts';
 import { localPlace } from '../src/projects.ts';
 import { setOnOverageAction, addCustomModel } from '../src/appSettings.ts';
 import { installUsageSeamTripwire, assertUsageSeamsInstalled, assertUsageSeamInjected } from './overageUsageSeam.mjs';
+import { noteOwner } from './placeUnder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCENARIO = path.join(__dirname, 'fixtures', 'scenario-resume-strict.json');
@@ -285,7 +286,7 @@ test('a pause stopped mid-turn during a rewrite is kept until the rewrite ends',
   const a = await session({ persistent: true });
   const worker = await session();
   // `a` waits on a worker: a stop that cuts that wait off marks `a` as paused.
-  instances.noteDispatch(a.sessionId, worker.sessionId);
+  noteOwner(instances, a.sessionId, worker.sessionId);
   instances._idleHub.onTurnStart(worker.id);
   const gate = Promise.withResolvers();
   const entered = Promise.withResolvers();
