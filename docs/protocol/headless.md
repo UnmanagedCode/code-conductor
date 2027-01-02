@@ -88,7 +88,7 @@ Under `--output-format text` a completed schema run prints the value as one JSON
 | Field | Value |
 |---|---|
 | `cc_session_id` | The session's cc public id — stable when the CLI's `session_id` rotates on `/clear`. |
-| `cc_parent_session_id` | The public id of the conductor that spawned or resumed it, or `null`. |
+| `cc_parent_session_id` | The public id of the conductor that spawned, adopted or resumed it, or `null`. |
 | `cc_root_session_id` | The run root's public id. |
 | `cc_role` | `conductor` for a `.conduct` session — the root and section leads — else `worker`. |
 | `cc_project` | The session's project. |

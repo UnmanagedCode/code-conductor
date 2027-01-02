@@ -5126,9 +5126,9 @@ export class InstanceManager extends EventEmitter implements InstanceManagerLike
     return out;
   }
 
-  // Live (proc-attached) instances spawned by conductorId, for the renewal state
-  // block (src/sessionRenew.ts): a safety net so a worker missing from a degraded
-  // self-authored summary is never orphaned. A background program's agents are left
+  // Live (proc-attached) instances conductorId spawned or adopted, for the renewal
+  // state block (src/sessionRenew.ts): a safety net so a worker missing from a
+  // degraded self-authored summary is never orphaned. A background program's agents are left
   // out: the block names the program, and it retires them.
   liveOwnedBy(conductorId: string): Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> {
     const out: Array<{ sessionId: string | null; project: string; worktree: string | null; status: string }> = [];

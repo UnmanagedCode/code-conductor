@@ -10,7 +10,7 @@ import type { PromptAuthor } from '../../shared/uiEvent.ts';
 
 // The `noCallback` result field of a call to a session outside the caller's tree.
 export const NO_CALLBACK = 'You will not be woken when this session\'s turn ends: it is not in your tree. '
-  + 'If the user handed it to you, take it over with adopt_session.';
+  + 'A conductor the user handed it to can take it over with adopt_session.';
 
 // Record the caller's OWNERSHIP of the target, so the wake the turn arms goes
 // to the conductor that drove it. Call it BEFORE the send: the arm happens

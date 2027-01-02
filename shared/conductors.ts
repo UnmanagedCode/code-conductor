@@ -271,9 +271,9 @@ export function sectionLeadRow(inst: InstanceFields & { sessionId: string }, con
   return row;
 }
 
-// Who owns a worker, nearest first: the instance that spawned it when that is
-// a live section lead (conducted, in `.conduct`, with a session), else the
-// root the server reports (`rootSessionId`).
+// Who owns a worker, nearest first: the instance that spawned or adopted it
+// when that is a live section lead (conducted, in `.conduct`, with a session),
+// else the root the server reports (`rootSessionId`).
 export function directOwnerOf(inst: InstanceFields, instances: readonly InstanceFields[]): string | null {
   const spawner = inst.callerInstanceId ? instances.find(i => i.id === inst.callerInstanceId) : undefined;
   if (spawner && spawner.project === CONDUCT_PROJECT && spawner.conducted && isLiveStatus(spawner.status) && spawner.sessionId) return spawner.sessionId;
