@@ -15,6 +15,7 @@ import { appStore } from '@/state/app';
 import { stickyPrompt } from '@/app/controller';
 import { setSessionFull, setSessionWidth } from '@/app/sessionWidth';
 import type { Instance } from '@/state/types';
+import { routeFetch } from '@/test/routeFetch';
 import { SessionView } from './SessionView';
 
 const inst: Instance = {
@@ -24,6 +25,8 @@ const inst: Instance = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  // The workers panel reads the session's spawned sessions; answer it (and any other read) with `{}`.
+  routeFetch({});
   localStorage.clear();
   act(() => { setSessionWidth(768); setSessionFull(false); });
   appStore.set({
