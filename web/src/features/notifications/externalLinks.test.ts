@@ -23,9 +23,12 @@ function click(doc: Document, href: string, { target = '_blank', ctrlKey = false
   a.setAttribute('href', href);
   if (target) a.setAttribute('target', target);
   doc.body.appendChild(a);
-  const ev = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey });
-  a.dispatchEvent(ev);
-  return ev;
+  // happy-dom follows an un-prevented link for real. This listener runs after the opener's, so it records the opener's
+  // verdict before cancelling the click; `undefined` means it never ran, which fails either assertion.
+  let defaultPrevented: boolean | undefined;
+  doc.addEventListener('click', (e) => { defaultPrevented = e.defaultPrevented; e.preventDefault(); }, { once: true });
+  a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey }));
+  return { defaultPrevented };
 }
 
 describe('external links in the installed PWA', () => {
