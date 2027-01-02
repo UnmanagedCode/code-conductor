@@ -4,7 +4,9 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { api, makeTmpHome, rmrf } from './helpers.mjs';
+import http from 'node:http';
+import { once } from 'node:events';
+import { api, makeTmpHome, rmrf, waitFor } from './helpers.mjs';
 import { bootPortal, FAST } from './serversRig.mjs';
 import { startFront, startNetwork } from './linkRig.mjs';
 import { otherDist, startOtherCc, usableUnderItsMount } from './realCcChecks.mjs';
@@ -65,6 +67,30 @@ for (const [at, { base, login }] of SETUPS) {
     await portal.removeAll();
   });
 }
+
+test('an upgrade to a plugin without WebSockets gets its plain answer, and leaves no stream and no connection open', async (t) => {
+  const later = undo(t);
+  const portal = await bootPortal({ serverTiming });
+  later(() => portal.close());
+  const s = await connect(portal, laptop);
+  const { target } = portal.serverLinks.get(s.id);
+  const streams = [];
+  const { dial } = target;
+  target.dial = () => { const stream = dial(); streams.push(stream); return stream; };
+  const upgrade = http.request(`${s.url}/plugins/plain-plugin/live`, {
+    agent: false, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'AAAAAAAAAAAAAAAAAAAAAA==' },
+  });
+  upgrade.end();
+  const [res] = await once(upgrade, 'response');
+  const asked = [...streams];
+  let body = '';
+  for await (const chunk of res) body += chunk;
+  assert.deepEqual([res.statusCode, body], [200, 'plain']);
+  assert.ok(asked.length > 0, 'fixture check: it went over the link');
+  await waitFor(() => asked.every(stream => stream.destroyed), { label: 'its stream is closed' });
+  await laptop.message('closed /plugins/plain-plugin/live');
+  assert.equal((await api(laptop.url, 'DELETE', '/api/servers/uplink')).status, 200);
+});
 
 const health = async (base) => (await api(base, 'GET', '/api/health')).body;
 

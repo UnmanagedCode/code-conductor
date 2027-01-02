@@ -1,0 +1,11 @@
+{
+  "id": "plain-plugin",
+  "name": "Plain Plugin",
+  "version": "1.0.0",
+  "pluginApi": 1,
+  "backend": {
+    "start": "node server.mjs",
+    "healthPath": "/health"
+  },
+  "frontend": { "path": "/", "navLabel": "Plain" }
+}

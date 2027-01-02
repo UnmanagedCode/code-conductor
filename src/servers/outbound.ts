@@ -67,8 +67,9 @@ export function openServerRequest({ url, login, dial }: ServerTarget, { method =
     },
   });
   if (dial) {
-    // Node ends a finished request's socket with destroySoon, which an HTTP/2
-    // stream does not have: left alone, each request would leave its stream open.
+    // For an upgrade that gets a plain answer: its `Connection` header makes Node
+    // keep the connection for a next request, and without an agent none comes, so
+    // the stream would stay open as long as the link. Node ends any other itself.
     req.once('response', (res) => { res.once('close', () => { dialled?.destroy(); }); });
     return req;
   }
