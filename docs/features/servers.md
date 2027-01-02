@@ -121,6 +121,7 @@ Which address, by how Laptop gets to Workstation:
 ## Limits
 
 - Laptop's Settings work the same inside Workstation's page as at its own address. Changing or removing the connection there can close the very page it is done in, and a mistake is then put right on Laptop itself.
+- Every cc that connects by itself needs a key of its own: two with the same key keep cutting each other off.
 - The bar appears once the list has loaded, so a reload shifts the page once.
 - A plugin page's own history entries join the browser's. One Back at a time is safe; a jump over several steps can move a plugin page in a cc that is not shown.
 - After switching away and back, a view opened from a plugin's link closes to the session instead of **Back to** that plugin.

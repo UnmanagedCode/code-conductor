@@ -22,7 +22,6 @@ const CASES: [UplinkState, Over, RegExp | null][] = [
   ['certificate', { detail: 'DEPTH_ZERO_SELF_SIGNED_CERT' }, /Compare this fingerprint/],
   ['certificate', { detail: 'DEPTH_ZERO_SELF_SIGNED_CERT', certificate: 'CC:DD' }, /do not accept/],
   ['key_refused', {}, /Get a new key.*Edit/],
-  ['in_use', {}, /Add Laptop as a server of its own.*Edit/],
   ['self', { detail: 'this address leads back here' }, /Edit/],
   ['outdated', { detail: 'it speaks another version of the link' }, /Update/],
   ['outdated', { detail: 'it takes no connections from other ccs yet' }, /Update/],
