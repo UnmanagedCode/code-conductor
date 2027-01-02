@@ -14,6 +14,7 @@ import { appStore } from '@/state/app';
 import { setSessionFull, setSessionWidth } from '@/app/sessionWidth';
 import { SESSION_WIDTH_GUTTER } from '@/app/sessionWidthScale';
 import type { Instance } from '@/state/types';
+import { routeFetch } from '@/test/routeFetch';
 import { SessionView } from './SessionView';
 
 const KEY = 'code-conductor:session-column';
@@ -24,6 +25,8 @@ const inst: Instance = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  // The workers panel reads the session's spawned sessions; answer it (and any other read) with `{}`.
+  routeFetch({});
   act(() => { setSessionWidth(768); setSessionFull(false); });
   localStorage.clear();
   appStore.set({
