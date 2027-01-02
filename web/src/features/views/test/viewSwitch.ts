@@ -38,8 +38,9 @@ export async function open(view: View) {
   await act(async () => { OPEN[view](); });
   await only(view, `${view} opened`);
 }
-/** Escape: every full-page view's Back. */
+/** Escape: every full-page view's Back. Settles first: a view listens for the key from an effect, which can run after a wait has seen the view. */
 export async function escape() {
+  await settle();
   await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); });
   await settle();
 }
