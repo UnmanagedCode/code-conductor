@@ -1,5 +1,6 @@
 // The link-handler fan-out (src/links/handlers.ts) against throwaway node:http backends: the query/open wire bodies,
-// parallel asking, every failure counted as "can't", and the open reply's coded outcomes. Timeouts are injected short.
+// parallel asking, every failure counted as "can't", and the open reply's coded outcomes. Timeouts are injected, short only where a
+// handler never answers.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -7,6 +8,9 @@ import { queryHandlers, openWithHandler } from '../src/links/handlers.ts';
 
 const TARGET = { project: 'p', worktree: null, system: 'local', remoteId: null, root: '/r', path: 'a.ts', absPath: '/r/a.ts', line: 3, endLine: null, col: null, endCol: null };
 const ASK = { verb: 'open', kind: 'file', target: TARGET };
+// The deadline of a handler that answers, out of reach on a busy machine; only one that never answers gets the short one.
+const ANSWERS_MS = 30_000;
+const NEVER_MS = 50;
 const servers = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) { s.closeAllConnections(); await new Promise((r) => s.close(r)); }
@@ -43,7 +47,7 @@ function deps(handlers) {
 test('query: the wire body, the endpoint and the lazy start', async () => {
   const a = await backend((_b, res) => send(res, { willing: true }));
   const d = deps([{ id: 'a', port: a.port, endpoint: '/api/cc-open' }]);
-  const r = await queryHandlers(ASK, d, 500);
+  const r = await queryHandlers(ASK, d, ANSWERS_MS);
   assert.deepEqual(a.got, [{ url: '/api/cc-open', ct: 'application/json', body: { phase: 'query', verb: 'open', kind: 'file', target: TARGET } }]);
   assert.deepEqual(d.started, ['a']);
   assert.deepEqual(r, { asked: 1, handlers: [{ id: 'a', name: 'N-a', navLabel: null, icon: null }] });
@@ -57,7 +61,7 @@ test('query: handlers are asked in parallel', async () => {
   const hold = (_b, res) => { pending.push(res); if (pending.length === 2) release(); };
   const a = await backend(hold);
   const b = await backend(hold);
-  const q = queryHandlers(ASK, deps([{ id: 'a', port: a.port }, { id: 'b', port: b.port }]), 5000);
+  const q = queryHandlers(ASK, deps([{ id: 'a', port: a.port }, { id: 'b', port: b.port }]), ANSWERS_MS);
   await allAsked;
   for (const res of pending) send(res, { willing: true });
   assert.deepEqual((await q).handlers.map((h) => h.id), ['a', 'b']);
@@ -75,25 +79,30 @@ test('query: every failure is a can\'t; only willing:true handlers return', asyn
   const truthy = await backend((_b, res) => send(res, { willing: 'yes' }));
   const silent = await backend(() => {});
   const stall = await backend((_b, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"willing":'); });
+  // Unreachable, but still listening: a port closed here could be handed to another process's server, which would answer.
   const dead = await backend(() => {});
-  const deadPort = dead.port;
-  await new Promise((r) => { servers.splice(servers.length - 1, 1)[0].close(r); });
+  servers.at(-1).on('connection', (socket) => socket.destroy());
+  const warned = [];
+  const ask = async (d, timeoutMs) => {
+    const warn = console.warn;
+    console.warn = (m) => warned.push(/handler '([^']+)'/.exec(m)[1]);
+    try { return await queryHandlers(ASK, d, timeoutMs); } finally { console.warn = warn; }
+  };
   const d = deps([
     { id: 'yes', port: yes.port }, { id: 'no', port: no.port }, { id: 's500', port: s500.port }, { id: 's204', port: s204.port },
-    { id: 'text', port: text.port }, { id: 'missing', port: missing.port }, { id: 'truthy', port: truthy.port },
-    { id: 'silent', port: silent.port }, { id: 'stall', port: stall.port }, { id: 'dead', port: deadPort },
+    { id: 'text', port: text.port }, { id: 'missing', port: missing.port }, { id: 'truthy', port: truthy.port }, { id: 'dead', port: dead.port },
     { id: 'refused', port: yes.port, start: async () => { throw Object.assign(new Error('remote'), { statusCode: 501 }); } },
     { id: 'noport', port: null },
   ]);
-  const warn = console.warn;
-  const warned = [];
-  console.warn = (m) => warned.push(m);
-  let r;
-  try { r = await queryHandlers(ASK, d, 50); } finally { console.warn = warn; }
-  assert.deepEqual(r, { asked: 12, handlers: [{ id: 'yes', name: 'N-yes', navLabel: null, icon: null }] });
-  const warnedIds = warned.map((m) => /handler '([^']+)'/.exec(m)[1]).sort();
-  assert.deepEqual(warnedIds, ['dead', 'missing', 'noport', 'refused', 's204', 's500', 'silent', 'stall', 'text', 'truthy'], 'a clean willing:false is silent; every failure warns once');
+  assert.deepEqual(await ask(d, ANSWERS_MS), { asked: 10, handlers: [{ id: 'yes', name: 'N-yes', navLabel: null, icon: null }] });
+  assert.deepEqual(warned.splice(0).sort(), ['dead', 'missing', 'noport', 'refused', 's204', 's500', 'text', 'truthy'], 'a clean willing:false is silent; every failure warns once');
   assert.deepEqual(d.reported, ['dead'], 'only a connection error reports an upstream failure');
+
+  // A query has one deadline for all its handlers, so the ones that run into it are asked apart from the ones that answer.
+  const never = deps([{ id: 'silent', port: silent.port }, { id: 'stall', port: stall.port }]);
+  assert.deepEqual(await ask(never, NEVER_MS), { asked: 2, handlers: [] });
+  assert.deepEqual(warned.sort(), ['silent', 'stall'], 'each one that never answers warns once');
+  assert.deepEqual(never.reported, [], 'a timeout reports no upstream failure');
 });
 
 // PINS: a kind no plugin declares asks nobody.
@@ -104,7 +113,7 @@ test('query: no handlers → asked 0', async () => {
 // PINS: open POSTs {phase:'open', verb, kind, target} (no pluginId) and a route reply becomes the plugin view hash.
 test('open: route → #plugin/<id><route>', async () => {
   const a = await backend((_b, res) => send(res, { result: 'route', route: '/edit?file=src%2Fa.ts&line=3' }));
-  const r = await openWithHandler({ ...ASK, pluginId: 'a' }, deps([{ id: 'a', port: a.port }]), 500);
+  const r = await openWithHandler({ ...ASK, pluginId: 'a' }, deps([{ id: 'a', port: a.port }]), ANSWERS_MS);
   assert.deepEqual(r, { result: 'route', hash: '#plugin/a/edit?file=src%2Fa.ts&line=3' });
   assert.deepEqual(a.got[0].body, { phase: 'open', verb: 'open', kind: 'file', target: TARGET });
 });
@@ -112,10 +121,10 @@ test('open: route → #plugin/<id><route>', async () => {
 // PINS: a handled reply returns handled.
 test('open: handled', async () => {
   const a = await backend((_b, res) => send(res, { result: 'handled' }));
-  assert.deepEqual(await openWithHandler({ ...ASK, pluginId: 'a' }, deps([{ id: 'a', port: a.port }]), 500), { result: 'handled' });
+  assert.deepEqual(await openWithHandler({ ...ASK, pluginId: 'a' }, deps([{ id: 'a', port: a.port }]), ANSWERS_MS), { result: 'handled' });
 });
 
-const openRejects = async (fn, { pluginId = 'a', start, timeout = 500 } = {}) => {
+const openRejects = async (fn, { pluginId = 'a', start, timeout = ANSWERS_MS } = {}) => {
   const a = await backend(fn);
   const err = console.error;
   console.error = () => {};
@@ -136,7 +145,7 @@ test('open: coded refusals', async () => {
   e = await openRejects((_b, res) => send(res, { result: 'handled' }), { start: async () => { throw new Error('crashed'); } });
   assert.deepEqual([e.statusCode, e.code], [502, 'LINK_OPEN_FAILED']);
   assert.match(e.message, /crashed/);
-  e = await openRejects(() => {}, { timeout: 50 });
+  e = await openRejects(() => {}, { timeout: NEVER_MS });
   assert.deepEqual([e.statusCode, e.code], [504, 'LINK_OPEN_TIMEOUT']);
   e = await openRejects((_b, res) => send(res, { result: 'redirect', route: '/x' }));
   assert.deepEqual([e.statusCode, e.code], [502, 'PLUGIN_REPLY_INVALID']);
@@ -145,7 +154,7 @@ test('open: coded refusals', async () => {
     assert.deepEqual([e.statusCode, e.code], [502, 'PLUGIN_REPLY_INVALID'], JSON.stringify(route)?.slice(0, 20));
   }
   const max = await backend((_b, res) => send(res, { result: 'route', route: '/' + 'a'.repeat(1999) }));
-  assert.equal((await openWithHandler({ ...ASK, pluginId: 'm' }, deps([{ id: 'm', port: max.port }]), 500)).result, 'route', 'a 2000-char route is accepted');
+  assert.equal((await openWithHandler({ ...ASK, pluginId: 'm' }, deps([{ id: 'm', port: max.port }]), ANSWERS_MS)).result, 'route', 'a 2000-char route is accepted');
 });
 
 // PINS: open to a plugin that is not a current handler of the kind is refused before any request.

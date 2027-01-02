@@ -214,7 +214,7 @@ describe('Plugins → addresses', () => {
   ])('%s shows the list and says the plugin is not there', async (_name, address) => {
     openAt(address);
     await waitFor(() => expect(screen.queryByText('That plugin is no longer here.')).not.toBeNull());
-    expect(location.hash).toBe(LIST);
+    await waitFor(() => expect(location.hash).toBe(LIST));
     expect(listed()).toHaveLength(3);
   });
 });
