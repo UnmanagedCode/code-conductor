@@ -3,6 +3,7 @@
 
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { bootServer, waitFor } from './helpers.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { dialLink, startNetwork } from './linkRig.mjs';
@@ -95,6 +96,38 @@ test('a link that fell silent gives way to a new one after the challenge, and no
     await portal.inState(id, 'ok');
   } finally { await network.close(); }
 });
+
+// Arrivals take turns: judged side by side, both would find the silent link gone.
+test('of two that arrive together while the old link is silent one gets in, and the other is told that the entry is in use', async () => {
+  const network = await startNetwork({ target: Number(new URL(portal.baseUrl).port) });
+  try {
+    await linked({}, network.url);
+    network.freeze();
+    const both = await Promise.all([dial(), dial()]);
+    assert.deepEqual(both.map(l => (l.ws ? 'open' : l.body.code)).sort(), ['LINK_IN_USE', 'open']);
+    await portal.inState(id, 'ok');
+    assert.ok(both.find(l => l.ws).isOpen(), 'the one that got in stays');
+  } finally { await network.close(); }
+});
+
+const ENTRY_CHANGES = [['gets a new key', () => renewServerKey(id)], ['is removed', () => removeServer(id)]];
+for (const [what, change] of ENTRY_CHANGES) {
+  test(`a newcomer that waits out the challenge is refused when the server ${what} meanwhile, and no link is left`, async () => {
+    // Only the change ends this challenge, and no check makes the old link speak.
+    const slow = await bootServer({ home: portal.tmpHome, keepHome: true, serverTiming: { ...TIMING, linkChallengeMs: 3_600_000, pollMs: 3_600_000 } });
+    try {
+      const silent = await dial({ autoPong: false }, slow.baseUrl);
+      await waitFor(() => slow.serverMonitor.row(listServers().find(s => s.id === id)).status.state === 'ok');
+      const asked = once(silent.ws, 'ping');
+      const newcomer = refused(403, 'LINK_KEY_REFUSED', {}, slow.baseUrl);
+      await asked;
+      await change();
+      await newcomer;
+      await silent.closed;
+      assert.equal(slow.serverLinks.get(id), null);
+    } finally { await slow.close(); }
+  });
+}
 
 test('a newcomer that leaves while the old link is tried changes nothing, and the next one is not kept waiting for it', async () => {
   // Nothing but an answer or the newcomer's leaving ends this challenge, and no check makes the old link speak.

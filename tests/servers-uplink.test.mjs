@@ -5,6 +5,8 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import net from 'node:net';
+import { WebSocket } from 'ws';
 import { api, bootServer, freshProjectsRoot, rmrf, waitFor } from './helpers.mjs';
 import { startFakeOtherCc } from './fakeOtherCc.mjs';
 import { startFakePortal, startFront } from './linkRig.mjs';
@@ -13,7 +15,7 @@ import { removeUplink, setUplink, _resetUplinkCacheForTest } from '../src/server
 import { openServerRequest } from '../src/servers/outbound.ts';
 import { LINK_KEY_HEADER } from '../src/servers/linkSession.ts';
 import { BOOT_ID } from '../src/bootId.ts';
-import { SERVER_RETRY_MS, SERVER_TIMING, UPLINK_REFUSED_RETRY_MS, UPLINK_TICK_MS } from '../src/servers/timing.ts';
+import { SERVER_RETRY_MS, SERVER_TIMING, UPLINK_LINGER_MS, UPLINK_REFUSED_RETRY_MS, UPLINK_TICK_MS } from '../src/servers/timing.ts';
 
 const KEY = `cck_${'k'.repeat(43)}`;
 /** Nothing is tried again by itself. */
@@ -274,16 +276,21 @@ test('without an uplink nothing is dialled; a stored one is dialled at once, a c
   uplink.sync();
   await inState('connected');
   assert.ok(hints >= 2);
+  const isOpen = (link) => link.ws.readyState === WebSocket.OPEN;
   const [first] = portal.links;
   uplink.sync();
+  // A link cut by that save, and a dial in its place, would reach the stand-in before this request.
+  await (await fetch(portal.url)).arrayBuffer();
+  assert.ok(isOpen(first), 'saved unchanged, the link stays open');
+  assert.equal(portal.upgrades().length, 1, 'and nothing is dialled');
   await setUplink({ login: { user: 'me', password: 'pw' } });
   uplink.sync();
-  await once(first.ws, 'close');
+  await waitFor(() => !isOpen(first), { label: 'the changed one cuts the link' });
+  await waitFor(() => portal.links.length === 2, { label: 'the changed one is dialled' });
   await inState('connected');
-  assert.equal(portal.upgrades().length, 2, 'the unchanged one in between dialled nothing');
   await removeUplink();
   uplink.sync();
-  await once(portal.links[1].ws, 'close');
+  await waitFor(() => !isOpen(portal.links[1]), { label: 'the removed one is cut' });
   assert.equal(uplink.row(), null);
 });
 
@@ -354,6 +361,59 @@ test('a stop lets an answer under way end, takes no new connection, and then end
   await closed;
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(portal.upgrades().length, 1);
+});
+
+/** Stops the uplink, lets `ended` come and then every retry period pass, and expects nothing of it but silence; `dialled` counts the connections it made. */
+async function stopsSilently(t, ended, dialled) {
+  let hints = 0;
+  uplink.onStatus(() => { hints++; });
+  const before = { logs: [...logs], dialled: await dialled() };
+  uplink.stop();
+  const shown = uplink.row();
+  await ended();
+  assert.equal(await dialled(), before.dialled);
+  t.mock.timers.tick(UPLINK_REFUSED_RETRY_MS);
+  assert.equal(await dialled(), before.dialled, 'no further attempt');
+  assert.deepEqual([uplink.row(), logs, hints], [shown, before.logs, 0], 'no new state, no log line, no hint');
+}
+
+test('an attempt that a stop ends while it connects reports nothing and is not tried again', async (t) => {
+  // Takes a connection and never answers its TLS handshake.
+  const sockets = [];
+  const mute = net.createServer((s) => { s.on('error', () => {}); s.resume(); sockets.push(s); }).listen(0, '127.0.0.1');
+  await once(mute, 'listening');
+  closing.push({ close: async () => { for (const s of sockets) s.destroy(); mute.close(); } });
+  const { port } = mute.address();
+  // Connections are taken in order: with this test's own one, every earlier one of the uplink is in.
+  const ours = new Set();
+  const dialled = async () => {
+    const s = net.connect(port, '127.0.0.1');
+    await once(s, 'connect');
+    const isOurs = (taken) => taken.remotePort === s.localPort;
+    await until(() => sockets.some(isOurs), 'the barrier');
+    ours.add(sockets.find(isOurs));
+    return sockets.filter(x => !ours.has(x)).length;
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  await setUplink({ url: `https://127.0.0.1:${port}`, key: KEY });
+  begin(SERVER_TIMING);
+  await until(() => sockets.length === 1, 'the connection');
+  const [hanging] = sockets;
+  await stopsSilently(t, () => until(() => hanging.destroyed, 'the attempt is dropped'), dialled);
+});
+
+test('a link that closes after a stop reports nothing and is not dialled again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  await setUplink({ url: portal.url, key: KEY });
+  begin(SERVER_TIMING);
+  await until(() => status().state === 'connected', 'connected');
+  const [{ ws }] = portal.links;
+  barriers = 0;
+  await stopsSilently(t, async () => {
+    assert.equal(ws.readyState, WebSocket.OPEN, 'fixture check: it closes after the stop');
+    await until(() => { t.mock.timers.tick(UPLINK_LINGER_MS); return ws.readyState === WebSocket.CLOSED; }, 'the link ends');
+  }, attempts);
+  barriers = 0;
 });
 
 // HOST can bind cc to one address, and then loopback is refused.
