@@ -51,11 +51,15 @@ test('a cc with the key is connected, and the portal forwards to it over the lin
   } finally { await setCcName(''); }
 });
 
-test('a wrong or missing key is refused, whatever else the request holds', async () => {
+test('a wrong or missing key is refused, also with another protocol', async () => {
   const old = key;
   key = await renewServerKey(id);
   for (const bad of [undefined, '', old, `${key}a`, listServers()[0].keyHash]) await refused(403, 'LINK_KEY_REFUSED', { key: bad });
-  await refused(403, 'LINK_KEY_REFUSED', { key: old, bootId: BOOT_ID, protocol: 'cc-link.99' });
+  await refused(403, 'LINK_KEY_REFUSED', { key: old, protocol: 'cc-link.99' });
+});
+
+test('the portal itself is told so, also with a key no server has', async () => {
+  for (const unknown of [undefined, `${key}a`]) await refused(409, 'LINK_IS_SELF', { key: unknown, bootId: BOOT_ID });
 });
 
 test('the portal itself is refused as itself, and another protocol as such, also while a link is open', async () => {

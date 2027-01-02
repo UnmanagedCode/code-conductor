@@ -56,8 +56,8 @@ A refusal is a plain HTTP answer with `{error, code}`. The first matching row wi
 
 | Code | Status | When |
 |---|---|---|
-| `LINK_KEY_REFUSED` | 403 | no server on the list has this key |
 | `LINK_IS_SELF` | 409 | the boot id is the portal's own |
+| `LINK_KEY_REFUSED` | 403 | no server on the list has this key |
 | `LINK_VERSION` | 400 | `cc-link.1` is not among the subprotocols |
 | `LINK_OFF` | 503 | the portal is stopping, or is a headless-family server |
 

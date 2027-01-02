@@ -90,9 +90,9 @@ export function createServerLinks(): ServerLinks {
     onChange(fn) { listeners.push(fn); },
     handleUpgrade(req, socket, head) {
       socket.on('error', () => { socket.destroy(); });
+      if (req.headers[LINK_BOOT_HEADER] === BOOT_ID) { refuse(socket, 'LINK_IS_SELF'); return; }
       const server = serverByKey(req.headers[LINK_KEY_HEADER]);
       if (!server) { refuse(socket, 'LINK_KEY_REFUSED'); return; }
-      if (req.headers[LINK_BOOT_HEADER] === BOOT_ID) { refuse(socket, 'LINK_IS_SELF'); return; }
       const offered = (req.headers['sec-websocket-protocol'] ?? '').split(',').map(p => p.trim());
       if (!offered.includes(LINK_PROTOCOL)) { refuse(socket, 'LINK_VERSION'); return; }
       if (!unsubscribe) { refuse(socket, 'LINK_OFF'); return; }
