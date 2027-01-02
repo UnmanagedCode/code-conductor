@@ -259,9 +259,11 @@ export function createServerUplink({ own, timing = SERVER_TIMING, log = console 
     const uplink = readUplink();
     if (dial && uplink && sameUplink(dial.uplink, uplink)) {
       if (dial.cut) return;
-      // An attempt under way may end in what the user has just put right, so it starts over. What the last one found stays shown.
+      // An attempt under way may end in what the user has just put right, so it starts over. What the last one
+      // found goes: a failure that stayed the same would otherwise tell the user nothing of this attempt.
       end(dial);
-      begin(uplink, dial.status);
+      begin(uplink, { state: 'connecting', name: dial.status.name, detail: null, fingerprint: null });
+      for (const fn of listeners) fn();
       return;
     }
     if (dial) end(dial);
