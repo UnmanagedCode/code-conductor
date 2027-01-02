@@ -9,7 +9,7 @@ import { ConfirmHost } from '@/ui/feedback';
 import { held, routeFetch, type Route, type RoutedCall } from '@/test/routeFetch';
 import { settle } from '@/test/settle';
 import { serversStore } from '@/features/servers/store';
-import { closeUplinkForm, uplinkStore } from '@/features/servers/uplink';
+import { ATTEMPT_SHOWN_MS, closeUplinkForm, uplinkStore } from '@/features/servers/uplink';
 import { OWN } from '@/features/servers/test/servers';
 import { ServersSection } from './ServersSection';
 
@@ -55,10 +55,14 @@ const confirm = async (name: string) => { fireEvent.click(within(screen.getByRol
 const form = () => ui().queryByRole('form', { name: `Show ${OWN} in` });
 const field = (label: string | RegExp) => within(form()!).getByLabelText(label) as HTMLInputElement;
 const type = (label: string | RegExp, value: string) => fireEvent.change(field(label), { target: { value } });
+/** Lets the time pass for which an attempt the user started shows at least. */
+const shownLongEnough = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(ATTEMPT_SHOWN_MS); }); await settle(); };
 const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => [`${c.method} ${c.url}`, c.body]);
 
-beforeEach(() => { history.replaceState(null, '', '/'); });
-afterEach(() => {
+beforeEach(() => { vi.useFakeTimers(); history.replaceState(null, '', '/'); });
+afterEach(async () => {
+  await shownLongEnough();
+  vi.useRealTimers();
   closeUplinkForm();
   uplinkStore.set({ row: null, loaded: false });
   serversStore.set({ servers: [], loaded: false });
@@ -215,28 +219,57 @@ describe('the status', () => {
     expect(said()).toContain('Connecting…');
     expect(document.activeElement).toBe(button('Try again'));
     await hint(uplink({ state: 'connected', name: 'Desk' }));
+    await shownLongEnough();
     expect(said()).toContain('Shown in Desk');
     expect(button('Try again')).toBeNull();
+    expect(document.activeElement, 'the focus stays in the card').toBe(button('Edit'));
   });
 
-  // Invariant: a user who tries again sees the attempt, also when its refusal is back before the status is read again.
-  it('Try again that is refused the same way at once shows the attempt, and then the refusal', async () => {
-    const refused = uplink({ state: 'key_refused' });
-    await mount(refused);
-    const read = held();
-    calls = routeFetch({ [PUT]: () => ({ json: { uplink: uplink({ state: 'connecting' }) } }), 'GET /api/servers/uplink': () => read.answer });
+  // Invariant: a user who starts an attempt sees it, however soon its result is back.
+  it.each<[string, () => Promise<void>, UplinkRow]>([
+    ['Try again', () => press('Try again'), uplink({ state: 'key_refused' })],
+    ['Accept', () => press('Accept this certificate'), uplink({ state: 'certificate', fingerprint: NEW_PRINT })],
+    ['a save', async () => { await press('Edit'); await press('Save and connect'); }, uplink({ state: 'key_refused' })],
+  ])('%s: the attempt shows for a while although the refusal is there at once, hints included, and then the refusal', async (_name, start, before) => {
+    const attempt = () => ({ json: { uplink: uplink({ state: 'connecting' }) } });
+    await mount(before, { [PUT]: attempt, [ACCEPT]: attempt });
+    stored = uplink({ state: 'key_refused' });
+    await start();
+    await hint(stored);
+    const shows = () => [said().includes('Connecting…'), said().includes('Key refused')];
+    expect([form(), shows()]).toEqual([null, [true, false]]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(ATTEMPT_SHOWN_MS - 1); });
+    expect(shows()).toEqual([true, false]);
+    await shownLongEnough();
+    expect(shows()).toEqual([false, true]);
+  });
+
+  it('a second press during an attempt shows that one as long again', async () => {
+    await mount(uplink({ state: 'key_refused' }), { [PUT]: () => ({ json: { uplink: uplink({ state: 'connecting' }) } }) });
     await press('Try again');
-    expect([said().includes('Connecting…'), said().includes('Key refused')]).toEqual([true, false]);
-    read.release({ json: { uplink: refused } });
-    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(ATTEMPT_SHOWN_MS - 1); });
+    await press('Try again');
+    await act(async () => { await vi.advanceTimersByTimeAsync(ATTEMPT_SHOWN_MS - 1); });
+    expect(said()).toContain('Connecting…');
+    await shownLongEnough();
     expect(said()).toContain('Key refused');
+  });
+
+  it('a retry of this cc itself shows its result at once', async () => {
+    await mount(uplink({ state: 'unreachable' }));
+    await hint(uplink({ state: 'connected', name: 'Desk' }));
+    expect(said()).toContain('Shown in Desk');
   });
 
   it('a refused press says why, also when the connection is gone by then', async () => {
     await mount(uplink({ state: 'certificate', fingerprint: NEW_PRINT }), { [ACCEPT]: () => { stored = null; return { status: 404, json: { error: 'raw text', code: 'UPLINK_NOT_SET' } }; } });
     await press('Accept this certificate');
     expect(said()).toContain('removed meanwhile');
-    expect(button('Set up')).toBeTruthy();
+    await press('Set up');
+    type('Address', 'http://desk.example:8787');
+    type('Key', KEY);
+    await press('Connect');
+    expect([form(), said().includes('removed meanwhile')], 'a save that works takes the old refusal away').toEqual([null, false]);
   });
 
   it('Remove asks first, naming both ccs: Cancel sends nothing; Remove deletes it and closes the form', async () => {
@@ -250,6 +283,37 @@ describe('the status', () => {
     await confirm('Remove');
     expect(writes()).toEqual([['DELETE /api/servers/uplink', null]]);
     expect([form(), !!button('Set up')]).toEqual([null, true]);
+  });
+});
+
+// Invariant: the keyboard keeps its place in the card when the control it was on goes.
+describe('the focus, when its control goes, moves to the button that opens the form', () => {
+  const pressFocused = async (name: string) => { ui().getByRole('button', { name }).focus(); await press(name); };
+
+  it('after Cancel: Set up with nothing stored, else Edit', async () => {
+    await mount(null);
+    await press('Set up');
+    await pressFocused('Cancel');
+    expect(document.activeElement).toBe(button('Set up'));
+    await hint(uplink());
+    await press('Edit');
+    await pressFocused('Cancel');
+    expect(document.activeElement).toBe(button('Edit'));
+  });
+
+  it('after a save, also one with Enter in a field', async () => {
+    await mount(null);
+    await press('Set up');
+    field('Key').focus();
+    fireEvent.submit(form()!);
+    await settle();
+    expect([form(), document.activeElement]).toEqual([null, button('Edit')]);
+  });
+
+  it('after Accept', async () => {
+    await mount(uplink({ state: 'certificate', fingerprint: NEW_PRINT }), { [ACCEPT]: () => ({ json: { uplink: uplink({ state: 'connecting' }) } }) });
+    await pressFocused('Accept this certificate');
+    expect(document.activeElement).toBe(button('Edit'));
   });
 });
 

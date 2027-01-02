@@ -41,7 +41,8 @@ export function ConfirmHost() {
     <Dialog open={!!pending} onOpenChange={(o) => { if (!o) settle(false); }}>
       <DialogContent showCloseButton={false} className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{pending?.title}</DialogTitle>
+          {/* A title can hold a name without spaces. */}
+          <DialogTitle className="[overflow-wrap:anywhere]">{pending?.title}</DialogTitle>
           {pending?.description && (
             <DialogDescription asChild={typeof pending.description !== 'string'}>
               {typeof pending.description === 'string'

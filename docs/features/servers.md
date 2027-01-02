@@ -63,7 +63,7 @@ Its icon stays, and a message takes the page's place (`paneText`, `web/src/featu
   - **Who opens the connection?** is asked when adding only. This cc is preselected. The other answer, named as the new server, is for a computer this cc cannot reach: address, login and test fall away, and **Add and get a key** saves it. What was typed as address or login stays in the form but is not sent.
   - Editing a server that connects by itself changes its name, letters and colour. To make it one with an address, remove it and add it again.
   - **Test and add** / **Test and save** checks the address first. A finding is shown and nothing is saved; **Add anyway** / **Save anyway** then saves it untested, for a computer that is asleep.
-  - A finding or a refusal scrolls into view together with the form's buttons, unless both are visible already. While a test or save runs, the form is dimmed and takes no changes; the focus stays where it was.
+  - A finding or a refusal scrolls into view together with the form's buttons, unless both are visible already. While a test or save runs, the form is dimmed and takes no changes; the focus stays where it was. When an edit ends, the focus goes to **Edit** on that server's row.
   - **Edit** on another server is refused with a notice while a test or save runs, from the list and from a server's message alike. Leaving Settings does not stop it: the form is there with its result on return. Removing the server closes its form, and a late answer changes no other.
   - A stored login is never shown. Editing offers **Keep the stored login**, **Replace it** and **Remove it**.
 - **The key** of a server that connects by itself shows in its row with the steps to take there, until **Done** or a page reload. It is shown only then; **New key** makes another one, after asking: the old key stops working and the connection is cut at once.
@@ -92,7 +92,7 @@ Shows this cc in the bar of one that cannot reach it (`UplinkCard` in `ServersSe
 | Version too old | update the other cc, then this one |
 | Not a cc | check the address; a share with a sign-in page of its own does not work |
 
-- **Try again** connects at once, without waiting for the next attempt.
+- **Try again** connects at once, without waiting for the next attempt. An attempt you start, also by saving or accepting a certificate, shows as "Connecting…" for half a second at least (`ATTEMPT_SHOWN_MS` in `web/src/features/servers/uplink.ts`), so you see that it ran when the same refusal comes back at once.
 - **Remove** asks first. It cuts the connection and deletes the key and the login here. This cc stays on the other one's list, offline, until it is removed there.
 
 The meaning of each state: [protocol/servers-link.md](../protocol/servers-link.md#uplink-states).

@@ -48,7 +48,7 @@ The rest of the client does not know this feature. `web/src/serversGuard.test.ts
 | `web/src/features/servers/actions.ts` | `selectFromMenu`, `manageServers`, `editServer`, `removeServer` |
 | `web/src/features/servers/serversDraft.ts` | the unsaved form of Settings → Servers, which a server's message can open |
 | `web/src/features/servers/serverKeys.ts` | the keys made in this page and not put away yet, in memory only |
-| `web/src/features/servers/uplink.ts` | `uplinkStore`: the connection this cc opens itself, read only while Settings → Servers shows it (`watchUplink`). `uplinkDraftStore`: its unsaved form, apart from the status, so a hint never touches what is typed. Pass what a write answered to `showUplink` before reading again: a refusal can be back before that read, and the user would see nothing of the attempt |
+| `web/src/features/servers/uplink.ts` | `uplinkStore`: the connection this cc opens itself, read only while Settings → Servers shows it (`watchUplink`). `uplinkDraftStore`: its unsaved form, apart from the status, so a hint never touches what is typed. Pass what a write answered to `showUplink`: it keeps that attempt in view for `ATTEMPT_SHOWN_MS`, during which `refreshUplink` does nothing, and then reads how it went. A refusal can be back before the page is painted once |
 | `web/src/features/servers/uplinkTexts.ts` | `uplinkText`: what each state of that connection says and offers |
 | `web/src/features/servers/index.ts` | `startServers`: wiring per page kind, notification clicks |
 | `ServerFrames.tsx`, `ServerPane.tsx`, `ServerBar.tsx`, `ServerTile.tsx`, `MenuBar.tsx` (`ServerColumn`, `MenuBar`), same directory | rendering |

@@ -255,6 +255,9 @@ test.describe('Settings layout', () => {
           const section = page.locator('[data-section="servers"]');
           const own = section.getByRole('form', { name: /^Show .* in$/ });
           await section.getByRole('button', { name: `New key for ${DIALS_IN}` }).click();
+          // Its title holds the name; every confirmation is this one dialog.
+          const cut = await page.getByRole('dialog').evaluate((e) => e.scrollWidth - e.clientWidth);
+          if (cut > 0) violations.push(`the confirmation for ${DIALS_IN} @ ${at(p)}: ${cut}px wider than the dialog`);
           await page.getByRole('dialog').getByRole('button', { name: 'Make a new key' }).click();
           await expect(section.getByRole('textbox', { name: `Key for ${DIALS_IN}` })).toBeVisible();
           await expect(page.getByRole('dialog')).toHaveCount(0);

@@ -9,6 +9,9 @@ type Over = Partial<Omit<UplinkRow, 'status'>> & { name?: string | null; detail?
 const row = (state: UplinkState, { name = null, detail = null, ...rest }: Over = {}): UplinkRow =>
   ({ url: 'http://desk.example:8787/cc', hasLogin: false, certificate: null, status: { state, name, detail, fingerprint: state === 'certificate' ? PRINT : null }, ...rest });
 
+/** The failures that are tried again after SERVER_RETRY_MS, the others after UPLINK_REFUSED_RETRY_MS (docs/protocol/servers-link.md → Uplink states). */
+const FAST: readonly UplinkState[] = ['unreachable', 'outdated', 'not_cc'];
+
 /** Every state, with what the server says in it (src/servers/uplink.ts, src/servers/probe.ts), and the key word of its remedy. */
 const CASES: [UplinkState, Over, RegExp | null][] = [
   ['connecting', {}, null],
@@ -34,10 +37,12 @@ it('the other cc goes by its name, and until that is known by the host and port 
 });
 
 describe.each(CASES)('%s %j', (state, over, remedy) => {
-  it('a failure says what to do about it and that this cc tries again by itself; anything else says neither', () => {
+  it('a failure says what to do about it and how soon this cc tries again by itself; anything else says neither', () => {
     const { text, retries } = uplinkText(OWN, row(state, over));
     if (remedy) expect(text).toMatch(remedy);
-    expect([!!text, !!retries]).toEqual([!!remedy, !!remedy]);
+    expect(!!text).toBe(!!remedy);
+    if (!remedy) expect(retries).toBeUndefined();
+    else expect(retries).toMatch(FAST.includes(state) ? /every few seconds/ : /about once a minute/);
   });
 
   // Invariant: the two computers go by their names, and no internal word reaches the user.

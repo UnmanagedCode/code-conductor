@@ -13,8 +13,12 @@ export const uplinkStore = createStore<{ row: UplinkRow | null; loaded: boolean 
 let asked = 0;
 /** The newest request whose answer still counts as old: an answer up to it is dropped. */
 let settled = 0;
+/** Runs while an attempt the user started is held in view. */
+let holding: ReturnType<typeof setTimeout> | undefined;
 
+/** Reads the status. While an attempt is held in view it does nothing: the end of that time reads. */
 export async function refreshUplink(): Promise<void> {
+  if (holding !== undefined) return;
   const mine = ++asked;
   let row: UplinkRow | null;
   try { row = await fetchUplink(); }
@@ -24,10 +28,15 @@ export async function refreshUplink(): Promise<void> {
   uplinkStore.set({ row, loaded: true });
 }
 
-/** Shows what a write answered, which is the attempt it began: a refusal can be back before the next read, and would hide it. An answer to an earlier read is dropped. */
+/** How long an attempt the user started shows at least: a refusal can be back before the page is painted once. */
+export const ATTEMPT_SHOWN_MS = 500;
+
+/** Shows what a write answered, which is the attempt it began, for ATTEMPT_SHOWN_MS, and then reads how it went. An answer to an earlier read is dropped. */
 export function showUplink(row: UplinkRow): void {
   settled = asked;
   uplinkStore.set({ row, loaded: true });
+  clearTimeout(holding);
+  holding = setTimeout(() => { holding = undefined; void refreshUplink(); }, ATTEMPT_SHOWN_MS);
 }
 
 /** Keeps the status up to date until the returned stop is called. */

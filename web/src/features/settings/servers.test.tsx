@@ -175,11 +175,13 @@ describe('a server that opens the connection itself', () => {
     await press('Add and get a key');
     expect([keyIn(B, 'Laptop'), screen.getAllByRole('textbox', { name: /^Key for/ })]).toEqual([KEY, [expect.anything()]]);
     expect(itemOf(B)!.contains(document.activeElement)).toBe(true);
-    expect(itemOf(B)!.textContent, 'the steps fit a computer with a connection and one without').toMatch(/On Laptop.*"Set up".*"Edit" if it is already set up.*opens Workbench in a browser on Laptop/);
+    expect(itemOf(B)!.textContent, 'the steps fit a computer with a connection and one without').toMatch(/On Laptop.*"Set up".*"Edit" if it is already set up.*opens Workbench in a browser on Laptop.*"Connect" or "Save and connect"/);
     view.unmount();
     render(<Section />);
     expect(keyIn(B, 'Laptop')).toBe(KEY);
+    screen.getByRole('button', { name: 'Done' }).focus();
     await press('Done');
+    expect(document.activeElement, 'the focus stays in the row').toBe(screen.getByRole('button', { name: 'New key for Laptop' }));
     expect(screen.queryByRole('textbox', { name: /^Key for/ })).toBeNull();
     expect(serverKeysStore.get().keys).toEqual({});
   });
@@ -317,10 +319,21 @@ describe('editing', () => {
     expect(screen.queryByRole('button', { name: 'Save anyway' })).toBeNull();
   });
 
-  it('Cancel drops the edit and brings the empty form back', async () => {
+  it('a save moves the focus from the form to Edit on that server\'s row', async () => {
+    mount([lab, row(B, { name: 'Pi' })]);
+    await press('Edit Lab');
+    screen.getByLabelText('Name').focus();
+    await press('Test and save');
+    expect(screen.getByRole('form', { name: 'Add server' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Lab' }));
+  });
+
+  it('Cancel drops the edit and brings the empty form back, with the focus on Edit on that server\'s row', async () => {
     mount([lab]);
     await press('Edit Lab');
+    screen.getByRole('button', { name: 'Cancel' }).focus();
     await press('Cancel');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Lab' }));
     expect(screen.getByRole('form', { name: 'Add server' })).toBeTruthy();
     expect(writes()).toEqual([]);
   });

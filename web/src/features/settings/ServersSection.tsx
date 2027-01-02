@@ -28,6 +28,7 @@ import { closeUplinkForm, editUplinkForm, openUplinkForm, refreshUplink, showUpl
 import { uplinkPlace, uplinkText } from '@/features/servers/uplinkTexts';
 import { SectionIntro, SettingsCard, Status, Field } from './ui';
 import { errText } from './api';
+import { useKeepFocus } from './useKeepFocus';
 
 const STATE_LABELS: Record<Exclude<ServerState, 'self'>, string> = {
   ok: 'Connected', checking: 'Connecting…', unreachable: 'Offline', login_refused: 'Login refused', not_cc: 'Not a cc', outdated: 'Too old, needs an update',
@@ -304,7 +305,7 @@ function KeyPanel({ id, name, own, value }: { id: string; name: string; own: str
           </div>
         </li>
         <li>On {name}, open its own cc, go to Settings → Servers and press &quot;Set up&quot; at &quot;Show … in&quot;, or &quot;Edit&quot; if it is already set up.</li>
-        <li>Enter the address that opens {own} in a browser on {name}, if it is not there yet. Paste the key and press the button to connect.</li>
+        <li>Enter the address that opens {own} in a browser on {name}, if it is not there yet. Paste the key and press &quot;Connect&quot; or &quot;Save and connect&quot;.</li>
       </ol>
       <p className="text-xs leading-relaxed text-muted-foreground">The key is shown only now. If you close this without copying it, press &quot;New key&quot; to make another one.</p>
       <div className="flex justify-end"><Button variant="outline" size="sm" onClick={() => dropServerKey(id)}>Done</Button></div>
@@ -315,8 +316,10 @@ function KeyPanel({ id, name, own, value }: { id: string; name: string; own: str
 function ServerItem({ server, own, first, last, onMove, onNewKey, onRemove }: { server: ServerRow; own: string; first: boolean; last: boolean; onMove: (by: -1 | 1) => void; onNewKey: () => void; onRemove: () => void }) {
   const { id, name, letters, color, url, hasLogin, status: { state } } = server;
   const shownKey = useStore(serverKeysStore, (s) => s.keys[id]);
+  const newKeyRef = React.useRef<HTMLButtonElement>(null);
+  const keep = useKeepFocus(() => true, () => newKeyRef.current);
   return (
-    <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-card px-4 py-3 shadow-xs" data-server={id}>
+    <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-card px-4 py-3 shadow-xs" data-server={id} {...keep}>
       <ServerTile server={{ letters, color, state }} />
       <div className="min-w-0 flex-1 basis-48">
         <NameAndState name={name} dot={state === 'ok' ? 'up' : isAway(state) ? 'away' : 'pending'} label={stateLabel(state, own)} />
@@ -328,8 +331,8 @@ function ServerItem({ server, own, first, last, onMove, onNewKey, onRemove }: { 
       <div className="ml-auto flex flex-wrap gap-1">
         <Button variant="ghost" size="icon-sm" disabled={first} onClick={() => onMove(-1)} aria-label={`Move ${name} up`}><ArrowUpIcon /></Button>
         <Button variant="ghost" size="icon-sm" disabled={last} onClick={() => onMove(1)} aria-label={`Move ${name} down`}><ArrowDownIcon /></Button>
-        <Button variant="ghost" size="sm" onClick={() => openServerForm(server)} aria-label={`Edit ${name}`}><PencilIcon /> Edit</Button>
-        {url === null && <Button variant="ghost" size="sm" onClick={onNewKey} aria-label={`New key for ${name}`}><KeyRoundIcon /> New key</Button>}
+        <Button variant="ghost" size="sm" onClick={() => openServerForm(server)} aria-label={`Edit ${name}`} data-edit-server><PencilIcon /> Edit</Button>
+        {url === null && <Button ref={newKeyRef} variant="ghost" size="sm" onClick={onNewKey} aria-label={`New key for ${name}`}><KeyRoundIcon /> New key</Button>}
         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove} aria-label={`Remove ${name}`}><Trash2Icon /> Remove</Button>
       </div>
       {shownKey && <KeyPanel id={id} name={name} own={own} value={shownKey} />}
@@ -346,7 +349,6 @@ async function submitUplink(): Promise<void> {
   uplinkDraftStore.set({ busy: true, status: null });
   try {
     showUplink(await putUplink({ url: form.url, ...(key ? { key } : {}), ...loginField(!!uplinkStore.get().row?.hasLogin, form) }));
-    await refreshUplink();
     if (open()) closeUplinkForm();
   } catch (e) {
     if (open()) uplinkDraftStore.set({ status: refusalText(e) });
@@ -355,11 +357,11 @@ async function submitUplink(): Promise<void> {
   }
 }
 
-function UplinkFormView({ ref, own, row }: { ref: React.Ref<HTMLFormElement>; own: string; row: UplinkRow | null }) {
+function UplinkFormView({ ref, own, row, onSubmit }: { ref: React.Ref<HTMLFormElement>; own: string; row: UplinkRow | null; onSubmit: () => void }) {
   const { form, status, busy } = useStore(uplinkDraftStore, (s) => s);
   return (
     <DraftForm
-      ref={ref} label={`Show ${own} in`} busy={busy} busyText="Saving…" result={status} onSubmit={() => void submitUplink()}
+      ref={ref} label={`Show ${own} in`} busy={busy} busyText="Saving…" result={status} onSubmit={onSubmit}
       buttons={<>
         <Button type="button" variant="ghost" onClick={() => { if (!busy) closeUplinkForm(); }}>Cancel</Button>
         <Button type="submit">{row ? 'Save and connect' : 'Connect'}</Button>
@@ -392,7 +394,7 @@ const Fingerprint = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
-function UplinkStatusView({ own, row, act, onEdit }: { own: string; row: UplinkRow; act: (run: () => Promise<unknown>) => Promise<void>; onEdit: () => void }) {
+function UplinkStatusView({ editRef, own, row, act, onEdit }: { editRef: React.Ref<HTMLButtonElement>; own: string; row: UplinkRow; act: (run: () => Promise<unknown>) => Promise<void>; onEdit: () => void }) {
   const { url, hasLogin, certificate, status: { state, fingerprint } } = row;
   const place = uplinkPlace(row);
   const { label, text, accept, retries } = uplinkText(own, row);
@@ -427,7 +429,7 @@ function UplinkStatusView({ own, row, act, onEdit }: { own: string; row: UplinkR
         {accept && fingerprint && <Button variant="outline" size="sm" className="h-auto min-h-8 shrink whitespace-normal" onClick={() => write(() => acceptCertificate(fingerprint).then(showUplink))}>{accept}</Button>}
         {/* Also while it connects, so it keeps the focus after a press. */}
         {state !== 'connected' && <Button variant="outline" size="sm" onClick={() => write(() => putUplink({}).then(showUplink))}><RotateCwIcon /> Try again</Button>}
-        <Button variant="ghost" size="sm" onClick={onEdit}><PencilIcon /> Edit</Button>
+        <Button ref={editRef} variant="ghost" size="sm" onClick={onEdit}><PencilIcon /> Edit</Button>
         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => void remove()}><Trash2Icon /> Remove</Button>
       </div>
     </div>
@@ -440,6 +442,9 @@ function UplinkCard({ own }: { own: string }) {
   const open = useStore(uplinkDraftStore, (s) => s.open);
   const [error, act] = useAction();
   const formRef = React.useRef<HTMLFormElement>(null);
+  /** "Set up" or "Edit", whichever is there. */
+  const openerRef = React.useRef<HTMLButtonElement>(null);
+  const keep = useKeepFocus(() => true, () => openerRef.current);
   React.useEffect(watchUplink, []);
   if (!loaded) return null;
 
@@ -453,15 +458,15 @@ function UplinkCard({ own }: { own: string }) {
       title={<>Show <Name>{own}</Name> in</>}
       description={<>Shows <Name>{own}</Name> in the bar of a cc that cannot reach it. <Name>{own}</Name> opens the connection and keeps it open.</>}
     >
-      <div className="grid grid-cols-1 gap-4">
+      <div className="grid grid-cols-1 gap-4" {...keep}>
         <Alert variant="warning" role="note">
           <TriangleAlertIcon />
           <AlertDescription className="block">Everyone who can open that address gets full control of <Name>{own}</Name>.</AlertDescription>
         </Alert>
-        {row && <UplinkStatusView own={own} row={row} act={act} onEdit={edit} />}
-        {!row && !open && <div><Button variant="outline" onClick={edit}>Set up</Button></div>}
+        {row && <UplinkStatusView editRef={openerRef} own={own} row={row} act={act} onEdit={edit} />}
+        {!row && !open && <div><Button ref={openerRef} variant="outline" onClick={edit}>Set up</Button></div>}
         <Status text={error} tone="error" />
-        {open && <UplinkFormView ref={formRef} own={own} row={row} />}
+        {open && <UplinkFormView ref={formRef} own={own} row={row} onSubmit={() => void act(submitUplink)} />}
       </div>
     </SettingsCard>
   );
@@ -473,6 +478,9 @@ export function ServersSection() {
   const editing = useStore(serversDraftStore, (s) => s.editing);
   const framed = useServerPage();
   const [error, act] = useAction();
+  const listRef = React.useRef<HTMLUListElement>(null);
+  // Here, not in the form: that one is remounted when an edit ends.
+  const keep = useKeepFocus(() => editing?.id ?? null, (id) => listRef.current?.querySelector<HTMLElement>(`[data-server="${id}"] [data-edit-server]`));
 
   const move = (i: number, by: -1 | 1) => act(async () => {
     const ids = servers.map((s) => s.id);
@@ -520,13 +528,13 @@ export function ServersSection() {
       {!loaded && <Status text="Loading…" />}
       {loaded && servers.length === 0 && <p className="text-sm text-muted-foreground">No other servers yet. The bar on the left appears once you add one.</p>}
       {servers.length > 0 && (
-        <ul className="grid gap-3" aria-label="Servers" data-testid="server-list">
+        <ul ref={listRef} className="grid gap-3" aria-label="Servers" data-testid="server-list">
           {servers.map((s, i) => (
             <ServerItem key={s.id} server={s} own={own} first={i === 0} last={i === servers.length - 1} onMove={(by) => void move(i, by)} onNewKey={() => void newKey(s)} onRemove={() => void remove(s)} />
           ))}
         </ul>
       )}
-      <ServerFormCard key={editing?.id ?? ''} own={own} />
+      <div {...keep}><ServerFormCard key={editing?.id ?? ''} own={own} /></div>
       {loaded && <UplinkCard own={own} />}
     </div>
   );
